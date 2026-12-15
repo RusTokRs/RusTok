@@ -3217,6 +3217,64 @@ struct Ordinary { source: String }
 }
 
 #[test]
+fn ast_execution_context_does_not_leak_into_nested_const_or_static_items() {
+    // Syntactic fixtures deliberately exercise calls irrespective of const evaluation.
+    let source = r#"async fn run() {
+    loop {
+        const C: () = {
+            std::thread::sleep(duration);
+            let scratch = Vec::with_capacity(8);
+        };
+        static S: () = {
+            std::fs::read(path);
+            let scratch = Vec::with_capacity(8);
+        };
+        std::thread::sleep(duration);
+        let scratch = Vec::with_capacity(8);
+        break;
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/runtime.rs"), source);
+    for (rule, expected) in [
+        ("P-SYNC-SLEEP-AWAIT", &[11][..]),
+        ("P-BLOCKING-IO-IN-ASYNC", &[][..]),
+        ("P-RUST-REUSE-HOT-ALLOCATIONS", &[12][..]),
+    ] {
+        let lines: Vec<_> = findings.iter()
+            .filter(|f| f.pattern_id == rule && f.evidence == rustok_doctor::Evidence::Ast)
+            .map(|f| f.line)
+            .collect();
+        assert_eq!(lines, expected, "{rule}");
+    }
+}
+
+#[test]
+fn ast_test_only_array_and_repeat_expressions_do_not_leak_into_production() {
+    let source = r#"async fn run() {
+    #[cfg(test)]
+    [std::fs::read(path)];
+    #[cfg(test)]
+    [std::thread::sleep(duration); 1];
+    #[cfg(any(test, feature = "optional"))]
+    [std::fs::read(path)];
+    [std::thread::sleep(duration); 1];
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/runtime.rs"), source);
+    for (rule, expected) in [
+        ("P-BLOCKING-IO-IN-ASYNC", &[7][..]),
+        ("P-SYNC-SLEEP-AWAIT", &[8][..]),
+    ] {
+        let lines: Vec<_> = findings.iter()
+            .filter(|f| f.pattern_id == rule && f.evidence == rustok_doctor::Evidence::Ast)
+            .map(|f| f.line)
+            .collect();
+        assert_eq!(lines, expected, "{rule}");
+    }
+}
+
+#[test]
 fn async_blocking_io_respects_execution_boundaries() {
     let source = r#"async fn outer() {
     std::thread::sleep(duration);

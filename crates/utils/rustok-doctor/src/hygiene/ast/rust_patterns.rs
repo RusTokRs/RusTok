@@ -45,19 +45,23 @@ struct TransactionEvidence {
 // block is not a cfg on the enclosing statement.
 pub(super) fn expression_attributes(expr: &Expr) -> &[syn::Attribute] {
     match expr {
+        Expr::Array(expr) => &expr.attrs,
         Expr::Assign(expr) => &expr.attrs,
         Expr::Async(expr) => &expr.attrs,
         Expr::Await(expr) => &expr.attrs,
         Expr::Binary(expr) => &expr.attrs,
         Expr::Block(expr) => &expr.attrs,
+        Expr::Break(expr) => &expr.attrs,
         Expr::Call(expr) => &expr.attrs,
         Expr::Cast(expr) => &expr.attrs,
         Expr::Closure(expr) => &expr.attrs,
+        Expr::Continue(expr) => &expr.attrs,
         Expr::Field(expr) => &expr.attrs,
         Expr::ForLoop(expr) => &expr.attrs,
         Expr::Group(expr) => &expr.attrs,
         Expr::If(expr) => &expr.attrs,
         Expr::Index(expr) => &expr.attrs,
+        Expr::Let(expr) => &expr.attrs,
         Expr::Lit(expr) => &expr.attrs,
         Expr::Loop(expr) => &expr.attrs,
         Expr::Macro(expr) => &expr.attrs,
@@ -65,7 +69,9 @@ pub(super) fn expression_attributes(expr: &Expr) -> &[syn::Attribute] {
         Expr::MethodCall(expr) => &expr.attrs,
         Expr::Paren(expr) => &expr.attrs,
         Expr::Path(expr) => &expr.attrs,
+        Expr::Range(expr) => &expr.attrs,
         Expr::Reference(expr) => &expr.attrs,
+        Expr::Repeat(expr) => &expr.attrs,
         Expr::Return(expr) => &expr.attrs,
         Expr::Struct(expr) => &expr.attrs,
         Expr::Try(expr) => &expr.attrs,
@@ -793,16 +799,24 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
         if !is_test_item(&item.attrs) {
             let outer = std::mem::take(&mut self.transaction);
+            let loop_depth = std::mem::take(&mut self.loop_depth);
+            let async_context = std::mem::take(&mut self.async_context);
             visit::visit_item_static(self, item);
             self.transaction = outer;
+            self.loop_depth = loop_depth;
+            self.async_context = async_context;
         }
     }
 
     fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
         if !is_test_item(&item.attrs) {
             let outer = std::mem::take(&mut self.transaction);
+            let loop_depth = std::mem::take(&mut self.loop_depth);
+            let async_context = std::mem::take(&mut self.async_context);
             visit::visit_item_const(self, item);
             self.transaction = outer;
+            self.loop_depth = loop_depth;
+            self.async_context = async_context;
         }
     }
 
