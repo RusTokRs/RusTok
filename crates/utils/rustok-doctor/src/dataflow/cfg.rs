@@ -58,7 +58,7 @@ enum NodeKind<'ast> {
     Condition(&'ast Expr),
     Pattern(&'ast Pat),
     PatternBind(&'ast Pat),
-    Return,
+    Return(&'ast Expr),
     Try,
     LoopHeader,
     IteratorNext,
@@ -180,6 +180,13 @@ impl<'ast> Graph<'ast> {
         omitted: Option<NodeId>,
         work: &mut QueryBudget,
     ) -> Result<Vec<bool>, GraphError> {
+        self.reachable_excluding(start, omitted, None, work)
+    }
+
+    fn reachable_excluding(
+        &self, start: NodeId, omitted: Option<NodeId>, omitted_edge: Option<(NodeId, Edge)>,
+        work: &mut QueryBudget,
+    ) -> Result<Vec<bool>, GraphError> {
         if self.node(start).is_none() || omitted.is_some_and(|id| self.node(id).is_none()) {
             return Err(GraphError::InvalidNode);
         }
@@ -196,7 +203,8 @@ impl<'ast> Graph<'ast> {
             work.charge(1)?;
             for edge in self.successors(id)? {
                 work.charge(1)?;
-                if omitted == Some(edge.target) || reached[edge.target.0] {
+                if omitted_edge == Some((id, *edge))
+                    || omitted == Some(edge.target) || reached[edge.target.0] {
                     continue;
                 }
                 reached[edge.target.0] = true;
@@ -212,6 +220,20 @@ impl<'ast> Graph<'ast> {
             return Err(GraphError::InvalidNode);
         }
         Ok(self.reachable(from, None, work)?[to.0])
+    }
+
+    /// A shared successor can dominate a use without its incoming edge
+    /// dominating that use (notably short-circuit boolean joins).
+    fn edge_dominates(
+        &self, from: NodeId, edge: Edge, usage: NodeId, work: &mut QueryBudget,
+    ) -> Result<bool, GraphError> {
+        let node = self.node(from).ok_or(GraphError::InvalidNode)?;
+        if self.node(usage).is_none() { return Err(GraphError::InvalidNode); }
+        work.charge(node.successors.len())?;
+        if !node.successors.contains(&edge) { return Err(GraphError::InvalidNode); }
+        let reached = self.reachable(self.entry, None, work)?;
+        if !reached[usage.0] || !reached[from.0] { return Ok(false); }
+        Ok(!self.reachable_excluding(self.entry, None, Some((from, edge)), work)?[usage.0])
     }
 
     /// Structural domination only: every modeled entry-to-use path visits
@@ -750,6 +772,13 @@ impl<'ast> Lower<'ast> {
                 }
                 self.call_effect(tail, expr)
             }
+            // The operand is evaluated even when Not is overloaded. Keep
+            // its effects and the opaque operator boundary; never infer
+            // arbitrary Not implementations are pure boolean inversions.
+            Expr::Unary(value) if matches!(&value.op, syn::UnOp::Not(_)) => {
+                let tail = self.expr(&value.expr, from, depth)?;
+                self.opaque(tail, expr.span())
+            }
             Expr::Assign(value) if matches!(transparent(&value.left, MAX_DEPTH),
                 Some(Expr::Path(path)) if path.qself.is_none() && path.path.get_ident().is_some() && path.attrs.is_empty()) =>
             {
@@ -795,7 +824,7 @@ impl<'ast> Lower<'ast> {
                 } else {
                     from
                 };
-                let returned = self.append(tail, NodeKind::Return, expr.span())?;
+                let returned = self.append(tail, NodeKind::Return(expr), expr.span())?;
                 self.terminate(returned, EdgeKind::Return, expr.span())
             }
             Expr::Try(value) => {
@@ -896,7 +925,7 @@ mod tests {
         let graph = Lower::block(&source, Limits::default()).expect("graph");
         assert!(reachable_from(&graph, graph.entry)[evaluation(&graph, "after").0]);
         for node in &graph.nodes {
-            if matches!(&node.kind, NodeKind::Return) {
+            if matches!(&node.kind, NodeKind::Return(_)) {
                 assert_eq!(node.successors, [Edge { target: graph.exit, kind: EdgeKind::Return }]);
             }
         }

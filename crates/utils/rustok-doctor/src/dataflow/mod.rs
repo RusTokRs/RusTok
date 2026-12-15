@@ -47,3 +47,10 @@ pub(crate) enum GuardOutcome {
     False,
     Merged,
 }
+
+/// A rule-selected sink either consumes a direct receiver or explicitly
+/// returns from the current execution root.
+pub(crate) enum GuardSink<'a> {
+    Receiver(&'a syn::Expr),
+    Exit,
+}

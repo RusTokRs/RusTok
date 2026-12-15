@@ -160,16 +160,24 @@ target work and evidence, not functionality that already exists.
   and uncertainty. Changed definitions and shadowing do not pair; unresolved
   or ambiguous receiver provenance marks incomplete. Five regression
   fixtures authored, unrun. Input main: `bfaf5a1ab1be4e40bc41465a8d2aad828cfe6fb4`.
-- Next implementation task: D04.2 — support negated predicates and refine
-  guard/outcome and invalidation evidence, then migrate inverted-result and
-  ignored-validation candidates. The initial projection is not a purity,
-  preserved-value or safety proof; repeated loop definitions, unresolved
-  predicates/types and opaque effects remain limitations. D04.1 explicit
-  reset/mutation coverage and verification, D03 real-consumer exit evidence,
-  D04.3 corpus parity and scoped verification remain outstanding; no verified
-  phase closure or cutover.
+- D04.2 predicate/outcome slice: lower the operand of Not before its opaque
+  operator effect; recognize conventional is_some/is_none/is_ok/is_err and
+  bounded negation syntax in the rule-owned selector. Branch outcome uses
+  exact edge exclusion dominance, not shared-successor dominance. Explicit
+  return nodes retain AST identity; fixture-only inverted-result candidates
+  compare conventional predicate polarity with Ok(())/Err returns on
+  dominated paths and the checked local's candidate definition at exit.
+  Six regression fixtures authored, unrun. Input main: `734bb1385a9855ce31ec0b3b0d562914b2f96575`.
+- Next implementation task: D04.2 — refine guard/return and loop invalidation
+  evidence, migrate ignored-validation and named-validation-before-success
+  candidates. Compound negation, custom Not/predicates, resolved types,
+  repeated loop definitions and opaque effects remain limitations; the
+  preview is advisory and may differ from the legacy sole-return shape.
+  D04.1 coverage/verification, D03 real-consumer exit evidence, D04.3 corpus
+  parity and scoped verification remain outstanding; no verified closure
+  or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.2 check-then-unwrap fixture projection (see above).
+- Latest implementation slice: D04.2 predicate outcomes and inverted-result fixture projection (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

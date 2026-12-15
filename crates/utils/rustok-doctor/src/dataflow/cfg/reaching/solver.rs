@@ -7,7 +7,7 @@ use super::{
     Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget, UseLink,
     evidence::{Evidence, EvidenceError}, transfer::{Mutation, Transfers},
 };
-use crate::dataflow::{Classification, GuardOutcome, MutationPolicy, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};
+use crate::dataflow::{Classification, GuardOutcome, GuardSink, MutationPolicy, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
 
 const ROOT_VISITS: usize = 65_536;
@@ -379,13 +379,14 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
 
 /// Project rule-selected condition/use pairs from completed roots. The
 /// receiver must resolve to the same root-local binding and singleton
-/// candidate definition at both operand nodes. Unknown effects deliberately
+/// candidate definition at both operand nodes. Exit sites instead query
+/// the checked local at the return. Unknown effects deliberately
 /// prevent interpreting this relation as a preserved-value or safety proof.
 /// Return true on incomplete coverage or exhausted shared query budget.
 pub(crate) fn visit_guarded_receivers(
     file: &syn::File,
     mut guard: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
-    mut sink: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut sink: impl for<'a> FnMut(&'a syn::Expr) -> Option<GuardSink<'a>>,
     mut visit: impl FnMut(&syn::Expr, &syn::Expr, GuardOutcome, bool),
 ) -> bool {
     use super::super::EdgeKind;
@@ -437,19 +438,49 @@ pub(crate) fn visit_guarded_receivers(
 
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
             if work.charge(1).is_err() { return true; }
-            let NodeKind::Call(expression) = &node.kind else { continue; };
+            let (expression, is_return) = match &node.kind {
+                NodeKind::Call(expression) => (*expression, false),
+                NodeKind::Return(expression) => (*expression, true),
+                _ => continue,
+            };
             let use_node = NodeId(index);
             if !solution.at(use_node).is_some_and(State::is_reachable) { continue; }
-            let Some(operand) = sink(expression) else { continue; };
-            let (binding, definition, uncertain) = match receiver(operand, &mut work) {
-                Ok(Some(value)) => value,
-                Ok(None) => { incomplete = true; continue; }
-                Err(_) => return true,
+            let Some(selected) = sink(expression) else { continue; };
+            let receiver_facts = match selected {
+                GuardSink::Receiver(operand) if !is_return => match receiver(operand, &mut work) {
+                    Ok(Some(value)) => Some(value),
+                    Ok(None) => { incomplete = true; continue; }
+                    Err(_) => return true,
+                },
+                GuardSink::Exit if is_return => None,
+                _ => { incomplete = true; continue; }
             };
-            let Some(candidates) = guards.get(&binding) else { continue; };
-            for &(condition, checked, checked_definition, checked_uncertain) in candidates {
+            // Receiver sites use the indexed local only. Return sites have
+            // no receiver, so inspect the bounded guard set and require
+            // matching origin evidence at the actual return node.
+            let candidates: Box<dyn Iterator<Item = _>> = match receiver_facts {
+                Some((binding, _, _)) => Box::new(guards.get_key_value(&binding).into_iter()
+                    .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry)))),
+                None => Box::new(guards.iter()
+                    .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry)))),
+            };
+            for (binding, &(condition, checked, checked_definition, checked_uncertain)) in candidates {
                 if work.charge(1).is_err() { return true; }
-                if checked_definition != definition { continue; }
+                let uncertain = if let Some((_, definition, uncertain)) = receiver_facts {
+                    if checked_definition != definition { continue; }
+                    uncertain
+                } else {
+                    let Some(state) = solution.at(use_node) else { return true; };
+                    if work.charge(state.entries() + 1).is_err() { return true; }
+                    let Some(origins) = state.origins_for(binding) else { return true; };
+                    let Some(ids) = origins.candidates() else { incomplete = true; continue; };
+                    if ids.len() != 1 {
+                        incomplete |= ids.contains(&checked_definition);
+                        continue;
+                    }
+                    if ids.first() != Some(&checked_definition) { continue; }
+                    origins.has_unknown()
+                };
                 match analysis.graph.dominates(condition, use_node, &mut work) {
                     Ok(true) => {}
                     Ok(false) => continue,
@@ -464,7 +495,7 @@ pub(crate) fn visit_guarded_receivers(
                         EdgeKind::False => GuardOutcome::False,
                         _ => continue,
                     };
-                    match analysis.graph.dominates(edge.target, use_node, &mut work) {
+                    match analysis.graph.edge_dominates(condition, *edge, use_node, &mut work) {
                         Ok(true) => { outcome = selected; break; }
                         Ok(false) => {}
                         Err(_) => return true,
