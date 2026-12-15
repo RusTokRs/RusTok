@@ -1984,3 +1984,42 @@ fn public_schema_is_branch_independent_but_runtime_reads_selected_branch_only() 
         "Brand"
     );
 }
+
+#[test]
+fn active_call_and_reference_depth_is_bounded_and_next_lookup_recovers() {
+    use fluent_bundle::{FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError};
+
+    // A chain with one authored placeable per node stays below the 100
+    // placeable and 4096-step limits, but each step nests argument evaluation
+    // inside a message reference.
+    let mut source = String::new();
+    for index in 0..70 {
+        source.push_str(&format!("depth-{index} = {{ IDENTITY(depth-{}) }}\n", index + 1));
+    }
+    source.push_str("depth-70 = End\nsafe = { IDENTITY(\"Safe\") }\n");
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.set_use_isolating(false);
+    bundle.add_function("IDENTITY", |args, _| match args.first() {
+        Some(FluentValue::String(value)) => FluentValue::from(value.to_string()),
+        _ => FluentValue::Error,
+    }).unwrap();
+    bundle.add_resource(FluentResource::try_new(source).unwrap()).unwrap();
+    let deep = bundle.get_message("depth-0").unwrap();
+    let pattern = deep.value().unwrap();
+    let expected = FluentError::ResolverError(ResolverError::ResolutionDepthExceeded { max_depth: 100 });
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(pattern, None, &mut errors), "");
+    assert_eq!(errors, vec![expected.clone()]);
+
+    errors.clear();
+    let mut streamed = String::new();
+    assert!(bundle.write_pattern(&mut streamed, pattern, None, &mut errors).is_err());
+    assert_eq!(errors, vec![expected]);
+
+    for (key, value) in [("depth-50", "End"), ("safe", "Safe")] {
+        errors.clear();
+        let message = bundle.get_message(key).unwrap();
+        assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), value);
+        assert!(errors.is_empty());
+    }
+}

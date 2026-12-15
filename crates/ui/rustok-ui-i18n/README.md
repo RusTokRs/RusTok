@@ -418,3 +418,14 @@ patterns permit fallback; formatting failures in an existing pattern terminate
 the lookup. Eager and lazy facades share this rule. Unlike Rust's value-only
 aliases, next-fluent additionally supports dotted attribute paths, with value
 precedence within a bundle and bundle precedence across locales.
+
+### Active resolver depth
+
+The vendored Rust resolver also limits the combined active message/term pattern
+references and call-argument evaluation frames to 100. This is independent of
+the cumulative placeable and operation budgets, so a chain of nested function
+calls spanning otherwise shallow messages cannot exhaust the native stack
+before the resolver stops. Exhaustion is fatal for buffered and streaming
+formatting and reports `ResolverError::ResolutionDepthExceeded`. The counter
+is local to a resolution. The next-fluent resolver limits active expression
+frames to 100; the two implementations do not count identical frame types.

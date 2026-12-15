@@ -64,6 +64,8 @@ pub enum ResolverError {
     PluralRulesUnavailable,
     Cyclic,
     TooManyPlaceables,
+    /// Too many active recursive reference and call-argument frames.
+    ResolutionDepthExceeded { max_depth: usize },
     /// The per-resolution work budget was exhausted.
     ResolutionLimitExceeded {
         max_steps: usize,
@@ -124,6 +126,9 @@ impl std::fmt::Display for ResolverError {
             }
             Self::Cyclic => f.write_str("Cyclical dependency detected"),
             Self::TooManyPlaceables => f.write_str("Too many placeables"),
+            Self::ResolutionDepthExceeded { max_depth } => {
+                write!(f, "Fluent resolution depth exceeds {max_depth}")
+            }
             Self::ResolutionLimitExceeded { max_steps } => {
                 write!(f, "Fluent resolution exceeds the {max_steps}-step budget")
             }
