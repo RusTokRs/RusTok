@@ -441,24 +441,12 @@ pub(crate) fn visit_guarded_receivers(
         // A direct if condition has a distinct statement anchor. Do not
         // attribute short-circuit operands, while guards or other conditions
         // to an unrelated if merely because their source ranges overlap.
-        fn direct_guard_condition(mut expression: &syn::Expr) -> Option<&syn::Expr> {
-            for _ in 0..128 {
-                expression = match expression {
-                    syn::Expr::Paren(value) if value.attrs.is_empty() => &value.expr,
-                    syn::Expr::Group(value) if value.attrs.is_empty() => &value.expr,
-                    syn::Expr::Unary(value) if value.attrs.is_empty()
-                        && matches!(&value.op, syn::UnOp::Not(_)) => &value.expr,
-                    _ => return Some(expression),
-                };
-            }
-            None
-        }
         let mut if_anchors = BTreeMap::new();
         for node in &analysis.graph.nodes {
             if work.charge(1).is_err() { return true; }
             if let NodeKind::IfFalse(value) = &node.kind {
                 if work.charge(128).is_err() { return true; }
-                if let Some(condition) = direct_guard_condition(&value.cond)
+                if let Some(condition) = transparent(&value.cond, 128)
                     && guard(condition).is_some()
                 {
                     if_anchors.insert(std::ptr::from_ref(condition), value.if_token.span);
@@ -470,10 +458,9 @@ pub(crate) fn visit_guarded_receivers(
             if work.charge(1).is_err() { return true; }
             let NodeKind::Condition(expression) = &node.kind else { continue; };
             if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
-            // A short-circuit operand is not itself an if guard. Require the
-            // exact top-level predicate (after transparent !/paren wrappers)
-            // to belong to a real if statement before pairing it with a sink.
-            let Some(&if_anchor) = if_anchors.get(&std::ptr::from_ref(*expression)) else { continue; };
+            // Receiver review also includes compound-condition operands.
+            // Only a direct if condition has a legacy return-rule anchor.
+            let if_anchor = if_anchors.get(&std::ptr::from_ref(*expression)).copied();
             let Some(operand) = guard(expression) else { continue; };
             match receiver(operand, &mut work) {
                 Ok(Some((binding, definition, uncertain))) => {
@@ -514,6 +501,9 @@ pub(crate) fn visit_guarded_receivers(
             };
             for (binding, &(condition, checked, checked_definition, checked_uncertain, if_anchor)) in candidates {
                 if work.charge(1).is_err() { return true; }
+                // Return polarity is a direct-if review, not an inference
+                // from an isolated short-circuit or loop operand.
+                if is_return && if_anchor.is_none() { continue; }
                 // Reject unrelated branches before querying return-state
                 // origins. An exited local must not abort other roots.
                 match analysis.graph.dominates(condition, use_node, &mut work) {
@@ -564,7 +554,7 @@ pub(crate) fn visit_guarded_receivers(
                 // unchanged across a loop, a custom predicate or a call.
                 let conditional = root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(checked)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression));
                 visit(checked, expression, outcome, uncertain || checked_uncertain || conditional, conditional,
-                    Some(if_anchor));
+                    if_anchor);
             }
         }
     }
@@ -814,6 +804,7 @@ pub(crate) fn visit_ordered_targets(
                             // guard already dominates it for the same version.
                             let mut previously_validated = false;
                             for &(prior, prior_guard, (binding, version, _), _, named) in &guards {
+                                if work.charge(1).is_err() { return true; }
                                 if prior == continuation || named || binding != checked
                                     || version != checked_definition
                                     || !compatible_guard(prior_guard, guard)
@@ -965,7 +956,14 @@ pub(crate) fn visit_replaced_results(
             if replacement(value) {
                 let previous = match definition.kind {
                     super::DefinitionKind::Assignment => Some(definition.binding),
-                    super::DefinitionKind::Declaration => analysis.root.shadows.get(&definition.binding).copied(),
+                    super::DefinitionKind::Declaration => analysis.root.shadows.get(&definition.binding)
+                        .copied().filter(|previous| {
+                            // A nested declaration does not overwrite the
+                            // outer decision; that binding survives its block.
+                            analysis.root.bindings.binding(*previous)
+                                .zip(analysis.root.bindings.binding(definition.binding))
+                                .is_some_and(|(old, new)| old.scope == new.scope)
+                        }),
                     _ => None,
                 };
                 if let Some(previous) = previous {

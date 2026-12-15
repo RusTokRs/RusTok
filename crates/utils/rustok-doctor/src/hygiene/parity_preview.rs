@@ -301,9 +301,15 @@ fn groups_keep_independent_exclusions() {
     assert!(report.shared.contains(&(RAW_SQL_INTERP.id(), 2)));
     assert!(report.shared.contains(&("P-CHECK-THEN-UNWRAP", 3)));
     assert!(report.excluded.contains(&("P-RUST-IGNORED-VALIDATION-RESULT", 4)));
+    // A migration-only path must not also match the test-file suffix.
+    let report = compare(Path::new("src/migrations/m20260101_create_table.rs"), source);
+    assert!(report.excluded.contains(&(RAW_SQL_INTERP.id(), 2)), "{report:?}");
+    assert!(report.shared.contains(&("P-RUST-IGNORED-VALIDATION-RESULT", 4)), "{report:?}");
     let report = compare(Path::new("src/migrations/m20260101_test.rs"), source);
-    assert!(report.excluded.contains(&(RAW_SQL_INTERP.id(), 2)));
-    assert!(report.shared.contains(&("P-RUST-IGNORED-VALIDATION-RESULT", 4)));
+    assert!(report.excluded.contains(&(RAW_SQL_INTERP.id(), 2)), "{report:?}");
+    assert!(report.excluded.contains(&("P-RUST-IGNORED-VALIDATION-RESULT", 4)), "{report:?}");
+    assert!(report.excluded.contains(&("P-CHECK-THEN-UNWRAP", 3)), "{report:?}");
+    assert!(report.shared.is_empty(), "{report:?}");
 }
 
 // An intentionally fixed initial corpus, not a claim of repository-wide

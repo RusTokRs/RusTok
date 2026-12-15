@@ -387,7 +387,7 @@ mod tests {
 
     #[test]
     fn guarded_match_binds_the_same_pattern_in_cfg_and_resolution() {
-        let item = syn::parse_str("fn f(input: Option<bool>) {\n match input {\n Some(ref value) if value => {\n value;\n }\n _ => {}\n }\n}").unwrap();
+        let item = syn::parse_str("fn f(input: Option<bool>) {\n match input {\n Some(value @ true) if value => {\n value;\n }\n _ => {}\n }\n}").unwrap();
         let analysis = function(&item);
         let (_, guard) = read(&analysis, 3);
         let (_, body) = read(&analysis, 4);

@@ -72,8 +72,9 @@ pub(super) struct Root {
     // the original statement expression span for diagnostic projection.
     pub(super) discarded_expressions: BTreeMap<*const Expr, Span>,
     pub(super) pattern_defs: BTreeMap<*const Pat, Vec<BindingId>>,
-    // Same-scope, unconditional direct declaration shadows only. This
-    // records lexical predecessor identity, not a value transfer.
+    // Unconditional direct declaration shadows, including nested scopes.
+    // Records lexical predecessor identity, not a value transfer. Consumers
+    // distinguish same-scope replacement from a nested shadow.
     pub(super) shadows: BTreeMap<BindingId, BindingId>,
     pub(super) parameter_count: usize,
     pub(super) scopes: BTreeMap<ScopeKey, ScopeId>,
