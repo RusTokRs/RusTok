@@ -8,9 +8,10 @@ use rustok_api::Permission;
 use rustok_api::locale_tags_match;
 use rustok_api::{
     AuthContext, RequestContext, TenantContext,
-    graphql::{GraphQLError, require_module_enabled},
+    graphql::{GraphQLError, GraphqlRuntimeInputs, require_module_enabled},
 };
 use rustok_cart::{CartStorefrontReadRequest, in_process_cart_storefront_port};
+use rustok_channel_ports::{CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort};
 use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 use rustok_fulfillment::{
     FulfillmentService, ListAllShippingOptionProjectionsRequest,
@@ -315,23 +316,43 @@ impl CommerceQuery {
         tenant_id: Option<Uuid>,
     ) -> Result<Vec<GqlPricingChannelOption>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        super::require_storefront_channel_enabled(ctx).await?;
-
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
-        if tenant_id.is_some_and(|requested_tenant_id| requested_tenant_id != tenant.id) {
+        let request = ctx.data_opt::<RequestContext>();
+        if tenant_id.is_some_and(|id| id != tenant.id)
+            || request.is_some_and(|request| request.tenant_id != tenant.id)
+        {
             return Err(<FieldError as GraphQLError>::permission_denied(
                 "Storefront catalog reads must use the current tenant",
             ));
         }
-        let tenant_id = tenant.id;
-        let channel_service = rustok_channel::ChannelService::new(db.clone());
-        // Storefront selectors must offer only channels that can actually
-        // resolve, and must never silently drop options past a page size.
-        let channels = channel_service
-            .list_channel_options(tenant_id, false)
-            .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+        super::require_storefront_channel_enabled(ctx).await?;
+
+        let map_error = super::query_error_boundary::pricing_channel_options_port_error;
+        let provider = ctx
+            .data_opt::<GraphqlRuntimeInputs>()
+            .and_then(|inputs| {
+                inputs.shared_get::<std::sync::Arc<dyn ChannelPublicOptionsReadPort>>()
+            })
+            .ok_or_else(|| map_error(rustok_api::PortErrorKind::Unavailable))?;
+        let correlation_id = request
+            .map(|request| request.correlation_id.clone())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let deadline = std::time::Duration::from_secs(2);
+        let context = rustok_api::PortContext::new(
+            tenant.id.to_string(),
+            rustok_api::PortActor::service(MODULE_SLUG),
+            request.map_or(tenant.default_locale.as_str(), |request| {
+                request.locale.as_str()
+            }),
+            correlation_id,
+        )
+        .with_claim(CHANNEL_PUBLIC_OPTIONS_READ_CLAIM)
+        .with_deadline(deadline);
+        let channels =
+            tokio::time::timeout(deadline, provider.list_active_channel_options(context))
+                .await
+                .map_err(|_| map_error(rustok_api::PortErrorKind::Timeout))?
+                .map_err(|error| map_error(error.kind))?;
 
         Ok(channels.into_iter().map(Into::into).collect())
     }

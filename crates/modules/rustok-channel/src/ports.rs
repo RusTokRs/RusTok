@@ -138,7 +138,12 @@ impl ChannelPublicOptionsReadPort for crate::ChannelService {
                 "Channel options deadline exceeds 30 seconds",
             ));
         }
-        let options = within_deadline(budget, self.list_channel_options(tenant_id, false)).await?;
+        let options = bounded_channel_read(
+            budget,
+            self.list_channel_options(tenant_id, false),
+            project_channel_error,
+        )
+        .await?;
         Ok(options.into_iter().map(|channel| ActiveChannelOption {
             id: channel.id,
             slug: channel.slug,
@@ -350,8 +355,16 @@ async fn within_deadline<T, F>(budget: std::time::Duration, future: F) -> Result
 where
     F: std::future::Future<Output = crate::ChannelResult<T>>,
 {
+    bounded_channel_read(budget, future, map_channel_error).await
+}
+
+async fn bounded_channel_read<T>(
+    budget: std::time::Duration,
+    future: impl std::future::Future<Output = crate::ChannelResult<T>>,
+    map_error: fn(crate::ChannelError) -> PortError,
+) -> Result<T, PortError> {
     match tokio::time::timeout(budget, future).await {
-        Ok(result) => result.map_err(map_channel_error),
+        Ok(result) => result.map_err(map_error),
         Err(_) => Err(PortError::timeout(
             "port.deadline_exceeded",
             "channel read port call exceeded the caller's deadline budget",
@@ -428,6 +441,20 @@ fn ensure_tenant_scope(tenant_id: Uuid, detail: &ChannelDetailResponse) -> Resul
 }
 
 pub(crate) fn map_channel_error(error: crate::ChannelError) -> PortError {
+    match &error {
+        crate::ChannelError::Database(error) => {
+            tracing::error!(error = ?error, "channel port storage operation failed");
+        }
+        crate::ChannelError::Serialization(error) => {
+            tracing::error!(error = ?error, "channel port projection encoding failed");
+        }
+        _ => {}
+    }
+    project_channel_error(error)
+}
+
+// The public directory must not put database or serialization payloads in logs.
+fn project_channel_error(error: crate::ChannelError) -> PortError {
     match error {
         crate::ChannelError::NotFound(_) => PortError::new(
             PortErrorKind::NotFound,
@@ -457,24 +484,18 @@ pub(crate) fn map_channel_error(error: crate::ChannelError) -> PortError {
         | crate::ChannelError::Conflict(message) => {
             PortError::new(PortErrorKind::Conflict, "channel.conflict", message, false)
         }
-        crate::ChannelError::Database(error) => {
-            tracing::error!(error = ?error, "channel port storage operation failed");
-            PortError::new(
-                PortErrorKind::Unavailable,
-                "channel.read_failed",
-                "channel storage is temporarily unavailable",
-                true,
-            )
-        }
-        crate::ChannelError::Serialization(error) => {
-            tracing::error!(error = ?error, "channel port projection encoding failed");
-            PortError::new(
-                PortErrorKind::InvariantViolation,
-                "channel.serialization_failed",
-                "channel projection could not be encoded",
-                false,
-            )
-        }
+        crate::ChannelError::Database(_) => PortError::new(
+            PortErrorKind::Unavailable,
+            "channel.read_failed",
+            "channel storage is temporarily unavailable",
+            true,
+        ),
+        crate::ChannelError::Serialization(_) => PortError::new(
+            PortErrorKind::InvariantViolation,
+            "channel.serialization_failed",
+            "channel projection could not be encoded",
+            false,
+        ),
     }
 }
 

@@ -66,6 +66,56 @@ impl BoundaryError {
     }
 }
 
+/// The directory port's public envelope uses only its coarse error category,
+/// never provider-supplied messages, codes, or metadata.
+pub(crate) fn pricing_channel_options_port_error(kind: PortErrorKind) -> BoundaryError {
+    let (message, code, retryable) = match kind {
+        PortErrorKind::Validation | PortErrorKind::Forbidden => {
+            ("Channel query is invalid", "CHANNEL_REQUEST_INVALID", false)
+        }
+        PortErrorKind::NotFound => (
+            "Channel data was not found",
+            "CHANNEL_RESOURCE_NOT_FOUND",
+            false,
+        ),
+        PortErrorKind::Conflict => (
+            "Channel query conflicted with a concurrent channel update",
+            "CHANNEL_CONCURRENT_CONFLICT",
+            true,
+        ),
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => (
+            "Channel data is temporarily unavailable",
+            "CHANNEL_TEMPORARILY_UNAVAILABLE",
+            true,
+        ),
+        PortErrorKind::InvariantViolation => (
+            "Channel query could not be completed safely",
+            "CHANNEL_OPERATION_FAILED",
+            false,
+        ),
+    };
+
+    if matches!(
+        kind,
+        PortErrorKind::Unavailable | PortErrorKind::Timeout | PortErrorKind::InvariantViolation
+    ) {
+        tracing::error!(
+            ?kind,
+            code,
+            retryable,
+            "Commerce GraphQL channel directory failed"
+        );
+    } else {
+        tracing::warn!(
+            ?kind,
+            code,
+            retryable,
+            "Commerce GraphQL channel directory was rejected"
+        );
+    }
+    BoundaryError::public(message, code, retryable)
+}
+
 pub(crate) struct ShippingOptionGraphqlMessage {
     context: PortContext,
     error: PortError,
