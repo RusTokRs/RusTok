@@ -130,23 +130,22 @@ function stripStringLiterals(pattern) {
  * @returns {Set<string>}
  */
 export function patternVariables(pattern) {
-  const variables = new Set();
-  if (!pattern) return variables;
-  for (const match of stripStringLiterals(pattern).matchAll(
-    /\$([a-zA-Z][a-zA-Z0-9_-]*)/g,
-  )) {
-    variables.add(match[1]);
-  }
-  return variables;
+  return scanPattern(pattern).variables;
 }
 
 /** Extract exact pattern references, excluding text, strings and call names.
  * This lightweight scanner is not a replacement for the runtime FTL parser.
  */
 export function patternReferences(pattern) {
+  const { messages, terms } = scanPattern(pattern);
+  return { messages, terms };
+}
+
+function scanPattern(pattern) {
   const messages = new Set();
   const terms = new Set();
-  if (!pattern) return { messages, terms };
+  const variables = new Set();
+  if (!pattern) return { messages, terms, variables };
   const modes = [];
   const identifier = /(\$|-)?([a-zA-Z][a-zA-Z0-9_-]*)(?:\.([a-zA-Z][a-zA-Z0-9_-]*))?/y;
   const number = /-?[0-9]+(?:\.[0-9]+)?/y;
@@ -178,35 +177,44 @@ export function patternReferences(pattern) {
     const target = name + (attribute ? "." + attribute : "");
     let next = i;
     while (next < pattern.length && /\s/.test(pattern[next])) next++;
-    if (prefix === "$") continue;
+    if (prefix === "$") { variables.add(name); continue; }
     if (prefix === "-") terms.add(target);
     else if (pattern[next] !== "(" && pattern[next] !== ":") messages.add(target);
   }
-  return { messages, terms };
+  return { messages, terms, variables };
 }
 
-/** Validate exact pattern edges and detect cycles without native recursion. */
-export function referenceGraphProblems(entries) {
+const MAX_SCHEMA_EXPANSION_UNITS = 16 * 1024 * 1024;
+
+/** Validate exact pattern edges and extract transitive public caller schemas.
+ * Invalid graphs never produce partial schemas. Term bodies are checked for
+ * missing references and cycles, but their variables stay in local scope.
+ */
+export function analyzeReferenceGraph(entries) {
   const graph = new Map();
   const problems = [];
   for (const entry of entries) {
     const owner = (entry.kind === "term" ? "-" : "") + entry.id;
     for (const { part, pattern } of entryPatterns(entry)) {
       const key = owner + (part === "value" ? "" : part);
-      const { messages, terms } = patternReferences(pattern);
-      graph.set(key, new Set([...messages, ...Array.from(terms, term => "-" + term)]));
+      const { messages, terms, variables } = scanPattern(pattern);
+      graph.set(key, {
+        targets: new Set([...messages, ...Array.from(terms, term => "-" + term)]),
+        variables,
+      });
     }
   }
-  for (const [key, targets] of graph) {
+  for (const [key, { targets }] of graph) {
     for (const target of targets) {
       if (!graph.has(target)) problems.push("'" + key + "' references missing pattern '" + target + "'");
     }
   }
   const active = new Set();
   const complete = new Set();
+  const finished = [];
   for (const root of graph.keys()) {
     if (complete.has(root)) continue;
-    const stack = [{ key: root, edges: graph.get(root).values() }];
+    const stack = [{ key: root, edges: graph.get(root).targets.values() }];
     active.add(root);
     while (stack.length) {
       const frame = stack.at(-1);
@@ -214,6 +222,7 @@ export function referenceGraphProblems(entries) {
       if (edge.done) {
         active.delete(frame.key);
         complete.add(frame.key);
+        finished.push(frame.key);
         stack.pop();
         continue;
       }
@@ -224,10 +233,44 @@ export function referenceGraphProblems(entries) {
         continue;
       }
       active.add(target);
-      stack.push({ key: target, edges: graph.get(target).values() });
+      stack.push({ key: target, edges: graph.get(target).targets.values() });
     }
   }
-  return problems;
+  if (problems.length > 0) return { problems, schemas: null };
+
+  const schemas = new Map();
+  let remaining = MAX_SCHEMA_EXPANSION_UNITS;
+  const charge = (variable) => {
+    // Fluent identifiers are ASCII. Count both union attempts and exported
+    // public variables, matching the Rust and next-fluent logical budget.
+    remaining -= 64 + variable.length;
+    return remaining >= 0;
+  };
+  const limit = () => ({
+    problems: ["Fluent schema expansion exceeds the 16777216-unit budget."],
+    schemas: null,
+  });
+  for (const key of finished) {
+    if (key.startsWith("-")) continue;
+    const { targets, variables } = graph.get(key);
+    const schema = new Set();
+    for (const variable of variables) {
+      if (!charge(variable)) return limit();
+      schema.add(variable);
+    }
+    for (const target of targets) {
+      if (target.startsWith("-")) continue;
+      for (const variable of schemas.get(target)) {
+        if (!charge(variable)) return limit();
+        schema.add(variable);
+      }
+    }
+    for (const variable of schema) {
+      if (!charge(variable)) return limit();
+    }
+    schemas.set(key, schema);
+  }
+  return { problems, schemas };
 }
 
 /**
