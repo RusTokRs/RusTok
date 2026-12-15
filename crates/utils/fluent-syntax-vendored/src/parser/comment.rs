@@ -50,18 +50,19 @@ where
         Ok((ast::Comment { content }, level))
     }
 
-    pub(super) fn skip_comment(&mut self) {
-        loop {
-            while self.ptr < self.length && !self.is_eol() {
-                self.ptr += 1;
-            }
-            self.ptr += 1;
-            if self.is_current_byte(b'#') {
-                self.ptr += 1;
-            } else {
-                break;
-            }
+    // Validate one runtime comment line without allocating comment text.
+    // Leave the next line to normal entry recovery, so an invalid comment
+    // cannot disappear inside a block of otherwise valid comments.
+    pub(super) fn skip_comment(&mut self) -> Result<()> {
+        self.get_comment_level();
+        if !self.is_eol() {
+            self.expect_byte(b' ')?;
         }
+        while !self.is_eol() {
+            self.ptr += 1;
+        }
+        self.skip_eol();
+        Ok(())
     }
 
     fn get_comment_level(&mut self) -> Level {

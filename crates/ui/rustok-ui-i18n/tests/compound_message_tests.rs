@@ -1507,3 +1507,34 @@ fn placeable_limit_discards_buffered_output_and_fails_streaming() {
     assert!(errors.is_empty());
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn raw_runtime_parser_validates_comment_syntax_without_losing_following_entries() {
+    use fluent_bundle::FluentResource;
+    use fluent_syntax::parser::{parse, parse_runtime, ErrorKind};
+    use rustok_ui_i18n::build_fluent_bundle;
+
+    for bad in ["#invalid", "##invalid", "#### invalid", "#\tinvalid"] {
+        let source = format!("# valid\r\n{bad}\r\n### valid\r\nvalue = Value\r\n");
+        let (_, full_errors) = parse(source.as_str()).expect_err("invalid comment");
+        let (_, runtime_errors) = parse_runtime(source.as_str()).expect_err("invalid comment");
+        assert_eq!(runtime_errors.len(), 1, "{bad}");
+        assert_eq!(runtime_errors[0].kind, ErrorKind::ExpectedToken(' '), "{bad}");
+        assert_eq!(runtime_errors[0].kind, full_errors[0].kind, "{bad}");
+        let Err((resource, errors)) = FluentResource::try_new(source.clone()) else {
+            panic!("raw resource accepted an invalid comment");
+        };
+        assert_eq!(errors.len(), 1);
+        let mut bundle = fluent_bundle::FluentBundle::new(vec!["en".parse().unwrap()]);
+        bundle.add_resource(resource).unwrap();
+        assert!(bundle.has_message("value"), "{bad}");
+        assert!(matches!(build_fluent_bundle("en", &source), Err(BundleBuildError::FluentParse { .. })));
+        assert!(matches!(extract_locale_entry_schemas("en", &source), Err(BundleBuildError::FluentParse { .. })));
+    }
+
+    for source in ["#\n##\n###\nvalue = Value\n", "value = Value\r\n# valid", "value = Value\n###"] {
+        assert!(parse(source).is_ok(), "{source}");
+        assert!(parse_runtime(source).is_ok(), "{source}");
+        assert!(build_fluent_bundle("en", source).is_ok(), "{source}");
+    }
+}

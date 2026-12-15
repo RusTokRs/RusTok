@@ -633,3 +633,11 @@ formatting discards its partial result; streaming reports a write failure
 without attempting subsequent callbacks. The regression source covers the
 100/101 boundary, both raw paths and independent subsequent resolution.
 Scoped verification is pending.
+
+Catalog admission follow-up: the vendored runtime parser validates the same
+comment prefixes and required separating space as the reference parser while
+still discarding comments and avoiding comment allocations. Invalid comments
+are diagnosed through ordinary parser recovery even in raw FluentResource.
+The UI bundle builder no longer needs a second conditional full parse for
+comment validation. Regression sources cover mixed valid/invalid comment
+blocks, CRLF, EOF, recovery and schema/bundle admission. Verification pending.
