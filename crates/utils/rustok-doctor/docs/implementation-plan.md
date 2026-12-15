@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 singleton-origin uncertainty hardening (see D05; D04 verification remains pending).
+- Latest implementation slice: D05.2 success-before-mutation CFG preview (see D05; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -692,6 +692,16 @@ Adjacent effects, local transaction evidence and call names; external effects, r
   one-definition proof. Two preview regressions cover unknown effects between
   validation/replacement and mutation. Fixtures authored, unrun; no activation.
   Input main: `f49dcfc03ba892e77a0166a22dfa2d02caebf6c3`.
+  Sixth implementation slice: direct named-field assignments through a local
+  base now have an explicit CFG node and a bounded place-mutation transfer.
+  The test-only success-before-mutation preview links a true success-shaped
+  field write to a later ?-propagated mutation only when the write dominates,
+  the base is not rebound, any method receiver remains the same singleton
+  local definition and does not observably alias the success base, and no
+  intervening call, await, fallible operation, opaque effect or field write
+  exists. Direct free-function and awaited method forms are covered. Three
+  regression fixtures plus a CFG residual-edge fixture authored, unrun;
+  preview is not activated. Input main: `3a6ba8a87822e0a55137b36d0e29340bc2d9433e`.
 #### D05.3 — Lost values and branch invariants (26)
 
 Adjacent statements, bounded literal gaps and syntactic predicates; reaching definitions, side effects, aliasing and path coverage unresolved.
