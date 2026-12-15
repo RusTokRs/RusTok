@@ -148,3 +148,6 @@ product-shop-new-products = Новинки
 product-shop-search-submit = Искать в каталоге
 product-shop-view-all-products = Смотреть весь каталог
 product-shop-browse-category = Категория: { $category }
+
+product-list-ajax-updating = Обновляем товары…
+product-list-ajax-error = Не удалось обновить каталог. Пока показаны предыдущие результаты.

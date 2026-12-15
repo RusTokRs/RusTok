@@ -122,7 +122,8 @@ export function ProductFilters({
     currentSortDirection !== "desc";
 
   return (
-    <aside aria-label={facetPanel.title} className="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4">
+    <aside aria-label={facetPanel.title} aria-busy={isPending}
+      className="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4 aria-busy:opacity-70">
       <div className="flex min-w-0 flex-col gap-3">
         <form
           className="relative min-w-0"
@@ -236,6 +237,7 @@ export function ProductFilters({
             {facetPanel.clearHref && (
               <Link
                 href={facetPanel.clearHref}
+                prefetch={false}
                 className="text-xs font-medium text-muted-foreground hover:text-foreground transition"
               >
                 {facetPanel.clearLabel}
@@ -258,6 +260,7 @@ export function ProductFilters({
                     {facet.clearHref && (
                       <Link
                         href={facet.clearHref}
+                        prefetch={false}
                         className="text-[11px] font-medium text-muted-foreground hover:text-foreground transition"
                       >
                         {facet.clearLabel}
@@ -276,6 +279,7 @@ export function ProductFilters({
                       <li key={bucket.value}>
                         <Link
                           href={bucket.href}
+                          prefetch={false}
                           aria-pressed={bucket.selected}
                           className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs transition ${
                             bucket.selected

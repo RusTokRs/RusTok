@@ -19,6 +19,13 @@ wires Cart SSR and the optional buyer assets explicitly.
 
 ## Responsibilities
 
+- On the SSR catalog route, the Product navigation asset submits discovery GET
+  actions asynchronously and replaces only Product markup, keeping applied
+  values in the URL and restoring them on browser Back/Forward. Plain links
+  and GET forms work without JavaScript. Buyer controls, product links and
+  other modules are not intercepted. An unchanged Page Builder category
+  layout stays mounted; switching to a different published layout uses a
+  normal document navigation to deliver its CSP and assets.
 - Request up to eight distinct, valid facet codes in catalog order. The advanced
   attribute input also accepts open domains and attributes outside the counted
   panel, through the same URL selection as the Product list.

@@ -149,3 +149,6 @@ product-shop-new-products = New products
 product-shop-search-submit = Search catalog
 product-shop-view-all-products = View all products
 product-shop-browse-category = Category: { $category }
+
+product-list-ajax-updating = Updating products…
+product-list-ajax-error = Could not update the catalog. The previous results are still shown.

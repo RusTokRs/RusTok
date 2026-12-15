@@ -28,3 +28,6 @@ pub use ui::buyer::mount_product_buyer;
 
 #[cfg(feature = "ssr")]
 pub const PRODUCT_DETAIL_BOOTSTRAP: &[u8] = include_bytes!("../assets/product-detail.js");
+
+#[cfg(feature = "ssr")]
+pub const PRODUCT_CATALOG_BOOTSTRAP: &[u8] = include_bytes!("../assets/product-catalog.js");

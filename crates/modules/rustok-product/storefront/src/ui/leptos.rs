@@ -184,8 +184,23 @@ pub fn ProductView() -> impl IntoView {
     );
 
     let shell_title = shell.title;
+    let ajax_catalog = cfg!(feature = "ssr")
+        && route_input.product_id.is_none() && route_input.handle.is_none();
+    let updating = t(route_input.locale.as_deref(), "product-list-ajax-updating", "Updating products…");
+    let update_failed = t(route_input.locale.as_deref(), "product-list-ajax-error", "Could not update the catalog. The previous results are still shown.");
+    let try_again = t(route_input.locale.as_deref(), "product-shop-retry", "Try again");
     view! {
-        <section class="rounded-[2rem] border border-border bg-card p-4 shadow-sm sm:p-6 lg:p-8">
+        <section data-product-catalog-navigation=ajax_catalog.then_some("true")
+            class="rounded-[2rem] border border-border bg-card p-4 shadow-sm sm:p-6 lg:p-8">
+            {ajax_catalog.then(|| view! {
+                <p role="status" class="sr-only" data-product-catalog-pending=updating></p>
+                <div role="alert" data-product-catalog-error="" hidden
+                    class="mb-4 rounded-lg border border-destructive/30 p-3 text-sm text-foreground">
+                    <p>{update_failed}</p>
+                    <a href=facet_route_base.clone() data-product-catalog-link=""
+                        class="mt-2 inline-block underline underline-offset-2">{try_again}</a>
+                </div>
+            })}
             <div class="space-y-3">
                 <span class="inline-flex items-center rounded-full border border-border px-3 py-1 text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">{shell.badge}</span>
                 <Suspense fallback=|| ()>
@@ -264,9 +279,11 @@ pub fn ProductView() -> impl IntoView {
                     })
                 }}
             </Suspense>
-            <div class="mt-6 grid min-w-0 items-start gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] xl:gap-6">
+            <div data-product-catalog-controls=""
+                class="mt-6 grid min-w-0 items-start gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] xl:gap-6">
                 <aside aria-label=filters_label class="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4">
-                    <form method="get" class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-1">
+                    <form method="get" data-product-catalog-form=ajax_catalog.then_some("true")
+                        class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-1">
                         <div class="min-w-0 space-y-2">
                             <label for="product-catalog-search" class="text-sm font-medium text-foreground">
                                 {search_label}
@@ -355,7 +372,7 @@ pub fn ProductView() -> impl IntoView {
                                 {submit_label}
                             </button>
                             {reset_href.map(|href| view! {
-                                <a class="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground" href=href>{reset_label}</a>
+                                <a data-product-catalog-link="" class="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground" href=href>{reset_label}</a>
                             })}
                         </div>
                     </form>
@@ -382,7 +399,7 @@ pub fn ProductView() -> impl IntoView {
                         }}
                     </Suspense>
                 </aside>
-                <div id="product-results" tabindex="-1" class="min-w-0 scroll-mt-24">
+                <div id="product-results" tabindex="-1" class="min-w-0 scroll-mt-24 aria-busy:opacity-60">
                     <Suspense fallback=|| view! { <div class="grid grid-cols-2 gap-3 sm:grid-cols-3"><div class="h-48 animate-pulse rounded-lg bg-muted"></div><div class="h-48 animate-pulse rounded-lg bg-muted"></div></div> }>
                         {move || {
                             let resource = resource;
@@ -432,7 +449,7 @@ fn CatalogCategoryHeader(
             <ul class="flex flex-wrap gap-2">
                 {links.into_iter().map(|link| view! {
                     <li>
-                        <a href=link.href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start"))>
+                        <a data-product-catalog-link="" href=link.href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start"))>
                             {link.label}
                         </a>
                     </li>
@@ -445,7 +462,7 @@ fn CatalogCategoryHeader(
             <ProductBreadcrumbs label=navigation.breadcrumb_label crumbs=navigation.breadcrumbs />
             <h2 class="text-3xl font-semibold text-card-foreground">{navigation.title}</h2>
             {category_links}
-            {decoration}
+            {decoration.map(|layout| view! { <div data-product-catalog-decoration="">{layout}</div> })}
         </div>
     }
 }
@@ -476,7 +493,7 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
                     view! {
                         <a
                             class="text-xs font-medium text-muted-foreground underline-offset-2 transition hover:text-foreground hover:underline"
-                            href=href
+                            data-product-catalog-link="" href=href
                         >
                             {clear_label}
                         </a>
@@ -498,7 +515,7 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
                                 {facet_clear_href.map(|href| view! {
                                     <a
                                         class="shrink-0 text-xs text-muted-foreground transition hover:text-foreground"
-                                        href=href
+                                        data-product-catalog-link="" href=href
                                     >
                                         {facet_clear_label.clone()}
                                     </a>
@@ -512,7 +529,7 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
                                     <li>
                                         <a
                                             class="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm text-foreground transition hover:bg-muted"
-                                            href=value.href
+                                            data-product-catalog-link="" href=value.href
                                             aria-pressed=value.selected.to_string()
                                         >
                                             <span class="flex min-w-0 items-center gap-2">
@@ -851,7 +868,7 @@ fn ProductBreadcrumbs(label: String, crumbs: Vec<UiBreadcrumb>) -> impl IntoView
                         })}
                         {match crumb.href {
                             Some(href) => view! {
-                                <a href=href class="min-w-0 break-words rounded underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                                <a data-product-catalog-link="" href=href class="min-w-0 break-words rounded underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                                     {crumb.label}
                                 </a>
                             }.into_any(),
@@ -1224,7 +1241,7 @@ fn CatalogSortMenu(route_context: UiRouteContext, catalog_base: String) -> impl 
                             &[("sort_by", Some(by.to_owned())), ("sort_direction", Some(direction.to_owned()))],
                         );
                         view! {
-                            <a href=href class="block rounded px-2 py-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">{label}</a>
+                            <a data-product-catalog-link="" href=href class="block rounded px-2 py-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">{label}</a>
                         }.into_any()
                     };
                     view! { <li>{choice}</li> }
@@ -1274,7 +1291,7 @@ fn CatalogRail(
                     <span class="font-medium">{label}": "</span>
                     <bdi dir="auto" class="break-words">{applied.query}</bdi>
                 </p>
-                <a href=applied.clear_href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start"))>
+                <a data-product-catalog-link="" href=applied.clear_href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start"))>
                     {clear}
                 </a>
             </div>
@@ -1285,7 +1302,7 @@ fn CatalogRail(
         let label = t(locale.as_deref(), "product-list-tag-filter", "Tag");
         let remove = t(locale.as_deref(), "product-list-remove-tag", "Remove tag");
         view! {
-            <a href=href aria-label=remove
+            <a data-product-catalog-link="" href=href aria-label=remove
                 class=button_classes(ButtonVariant::Outline, Size::Sm,
                     Some("h-auto max-w-full whitespace-normal text-start"))>
                 {label}
@@ -1350,9 +1367,9 @@ fn CatalogRail(
                 {toolbar}
                 <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                     <p>{empty_message}</p>
-                    {previous.map(|href| view! { <a class="underline" href=href>{pagination.first_page}</a> })}
+                    {previous.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href>{pagination.first_page}</a> })}
                     {reset_filters.map(|href| view! {
-                        <a href=href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal"))>
+                        <a data-product-catalog-link="" href=href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal"))>
                             {t(locale.as_deref(), "product-list-reset-search-and-filters", "Reset search and filters")}
                         </a>
                     })}
@@ -1390,9 +1407,9 @@ fn CatalogRail(
                 catalog_query=catalog_query.to_vec() />
             {has_links.then(|| view! {
                 <nav aria-label=pagination.navigation class="flex items-center gap-4 text-sm">
-                    {previous.map(|href| view! { <a class="underline" href=href rel="prev">{pagination.previous_page}</a> })}
+                    {previous.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href rel="prev">{pagination.previous_page}</a> })}
                     <span>{catalog.page}</span>
-                    {next.map(|href| view! { <a class="underline" href=href rel="next">{pagination.next_page}</a> })}
+                    {next.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href rel="next">{pagination.next_page}</a> })}
                 </nav>
             })}
         </div>
@@ -1422,7 +1439,7 @@ fn active_attribute_filter_links(
                     );
                     view! {
                         <li class="min-w-0 max-w-full">
-                            <a href=filter.remove_href aria-label=remove
+                            <a data-product-catalog-link="" href=filter.remove_href aria-label=remove
                                 class=button_classes(ButtonVariant::Outline, Size::Sm,
                                     Some("h-auto max-w-full whitespace-normal text-start [overflow-wrap:anywhere]"))>
                                 <span class="min-w-0">

@@ -348,6 +348,18 @@ fn render_document(
     } else {
         String::new()
     };
+    let product_catalog_bootstrap = if enabled_modules.iter().any(|module| module == "product")
+        && app_html.contains(r#"data-product-catalog-navigation="true""#)
+    {
+        csp_nonce.map(|nonce| {
+            format!(
+                r#"<script nonce="{}" type="module" src="/assets/product-catalog.js"></script>"#,
+                nonce.as_str()
+            )
+        }).unwrap_or_default()
+    } else {
+        String::new()
+    };
     format!(
         r#"<!DOCTYPE html>
 <html lang="{locale}">
@@ -363,6 +375,7 @@ fn render_document(
   {comment_bootstrap}
   {buyer_bootstrap}
   {product_detail_bootstrap}
+  {product_catalog_bootstrap}
 </body>
 </html>"#,
         locale = rustok_core::html_escape(locale),
@@ -372,6 +385,7 @@ fn render_document(
         comment_bootstrap = comment_bootstrap,
         buyer_bootstrap = buyer_bootstrap,
         product_detail_bootstrap = product_detail_bootstrap,
+        product_catalog_bootstrap = product_catalog_bootstrap,
     )
 }
 
@@ -1511,6 +1525,17 @@ async fn app_css_handler() -> impl axum::response::IntoResponse {
 }
 
 #[cfg(feature = "ssr")]
+async fn product_catalog_handler(headers: axum::http::HeaderMap) -> axum::response::Response {
+    rustok_web::embedded_asset_response(
+        &headers,
+        rustok_product_storefront::PRODUCT_CATALOG_BOOTSTRAP,
+        "text/javascript; charset=utf-8",
+        "public, max-age=0, must-revalidate",
+        "static Product catalog asset",
+    )
+}
+
+#[cfg(feature = "ssr")]
 async fn product_detail_handler(headers: axum::http::HeaderMap) -> axum::response::Response {
     rustok_web::embedded_asset_response(
         &headers,
@@ -1707,7 +1732,8 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
     }
     let public_resources = Router::new()
         .route("/assets/app.css", get(app_css_handler))
-        .route("/assets/product-detail.js", get(product_detail_handler));
+        .route("/assets/product-detail.js", get(product_detail_handler))
+        .route("/assets/product-catalog.js", get(product_catalog_handler));
     #[cfg(feature = "ui-blog")]
     let public_resources = with_blog_feed_routes(public_resources, &runtime);
     let public_resources = public_resources.layer(from_fn_with_state(
@@ -2007,6 +2033,17 @@ mod tests {
         let no_nonce = super::render_document("en", "Title", "", markers.into(), None, &both);
         assert!(!no_nonce.contains("/assets/product-buyer-bootstrap.js"));
         assert!(!no_nonce.contains("/assets/blog-comment-bootstrap.js"));
+
+        let catalog = r#"<section data-product-catalog-navigation="true"></section>"#;
+        let product = ["product".into()];
+        assert!(super::render_document("en", "Title", "", catalog.into(), Some(&nonce), &product)
+            .contains("/assets/product-catalog.js"));
+        assert!(!super::render_document("en", "Title", "", catalog.into(), Some(&nonce), &[])
+            .contains("/assets/product-catalog.js"));
+        assert!(!super::render_document("en", "Title", "", catalog.into(), None, &product)
+            .contains("/assets/product-catalog.js"));
+        assert!(!super::render_document("en", "Title", "", "<section></section>".into(), Some(&nonce), &product)
+            .contains("/assets/product-catalog.js"));
 
         let gallery = r#"<div data-product-gallery="true"></div>"#;
         let product = ["product".into()];

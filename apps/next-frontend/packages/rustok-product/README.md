@@ -19,6 +19,8 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   and query serialization (`attribute_filters`). The panel requests at most eight distinct, valid
   owner codes in catalog order. Advanced attribute input also accepts open domains and attributes
   outside the counted panel. A count failure is not an empty facet result.
+  Filter actions use the storefront router to update the current route
+  without a document reload; speculative facet-link requests are disabled.
 - Product specifications presentation (`buildProductSpecifications`) with localized boolean labels (`Yes`/`No`, `Да`/`Нет`) and display-ready attributes.
 - Authoritative pricing overlays (`mergeProductPricing`) joining strictly by variant ID without numeric coercion or stale fallback.
 - Typed GraphQL data fetching operations (`STOREFRONT_PRODUCTS_QUERY`, `STOREFRONT_PRODUCT_QUERY`, `STOREFRONT_PRICING_PRODUCT_QUERY`, `STOREFRONT_CATALOG_FACETS_QUERY`, `STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY`).
