@@ -44,6 +44,7 @@
 - `sync_module_category_copy_in_tx` synchronizes localized copy and hierarchy while retaining presentation state and extending owner-managed route history.
 - `TaxonomyOwnerReader::load_terms_for_module_in` and `load_term_ids_for_module_in` read global and module terms on the caller's connection.
 - `TaxonomyService::delete_module_category_with_cleanup` preserves the callback's typed error while rolling back the canonical delete on refusal.
+- `move_module_category_in_tx` moves a module-owned Category under the hierarchy writer lock, validates the candidate graph, normalizes both affected sibling sets and advances the canonical owner revision for every category whose parent or position actually changes. The consumer owns authorization, expected-revision/sibling-snapshot admission, policy checks and transactional events.
 - `delete_module_leaf_category_in_tx` shares canonical deletion evidence with the existing command, compares a positive owner revision, requires a leaf, compacts siblings and calls explicit host cleanup in the caller transaction. The caller owns authorization and must roll back on every refusal.
 - `TaxonomyCategoryDeleteCleanupPort`: Cleans category tree references and compacts siblings upon category deletion.
 - `TaxonomyTranslationTargetProvider`: Handles exact-locale translation synchronization and change tracking.

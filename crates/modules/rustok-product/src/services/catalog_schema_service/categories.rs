@@ -524,7 +524,7 @@ impl ProductCatalogSchemaService {
         Ok(result)
     }
 
-    pub async fn list_categories(    pub async fn list_categories(
+    pub async fn list_categories(
         &self,
         tenant_id: Uuid,
         locale: &str,

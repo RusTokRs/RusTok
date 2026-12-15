@@ -1465,6 +1465,7 @@ pub struct MoveCatalogCategoryInput {
     /// Exact ordered destination sibling IDs from catalogCategoryMoveSnapshot.
     pub expected_destination_sibling_ids: Vec<Uuid>,
     pub parent_id: Option<Uuid>,
+    pub position: i32,
 }
 
 #[derive(InputObject)]
