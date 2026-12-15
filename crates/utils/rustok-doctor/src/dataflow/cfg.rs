@@ -25,6 +25,11 @@ enum EdgeKind {
     TrySuccess,
     TryResidual,
     Return,
+    Break,
+    Continue,
+    Backedge,
+    IteratorItem,
+    IteratorExhausted,
     UnknownExit,
 }
 
@@ -45,6 +50,10 @@ enum NodeKind<'ast> {
     PatternBind(&'ast Pat),
     Return,
     Try,
+    LoopHeader,
+    IteratorNext,
+    Break,
+    Continue,
     Cfg,
     Join,
     /// The operation may have effects or internal control flow not modeled
@@ -138,13 +147,22 @@ impl<'ast> Graph<'ast> {
 /// retain a possible normal continuation and an unknown exit. A detached
 /// continuation after a terminator preserves source nodes without making them
 /// reachable from that terminator.
+#[derive(Clone, Copy)]
+struct Target<'ast> {
+    label: Option<&'ast syn::Lifetime>,
+    exit: NodeId,
+    // Labeled blocks allow break, but not continue.
+    header: Option<NodeId>,
+}
+
 struct Lower<'ast> {
     graph: Graph<'ast>,
+    targets: Vec<Target<'ast>>,
 }
 
 impl<'ast> Lower<'ast> {
     fn block(block: &'ast Block, limits: Limits) -> Result<Graph<'ast>, GraphError> {
-        let mut lower = Self { graph: Graph::new(limits)? };
+        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new() };
         let entry = lower.graph.entry;
         let tail = lower.statements(block, entry, limits.depth)?;
         let exit = lower.graph.exit;
@@ -153,7 +171,7 @@ impl<'ast> Lower<'ast> {
     }
 
     fn expression(expression: &'ast Expr, limits: Limits) -> Result<Graph<'ast>, GraphError> {
-        let mut lower = Self { graph: Graph::new(limits)? };
+        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new() };
         let entry = lower.graph.entry;
         let tail = lower.expr(expression, entry, limits.depth)?;
         let exit = lower.graph.exit;
@@ -176,6 +194,14 @@ impl<'ast> Lower<'ast> {
         let node = self.append(from, NodeKind::Opaque, origin)?;
         let exit = self.graph.exit;
         self.graph.connect(node, exit, EdgeKind::UnknownExit)?;
+        // Opaque syntax may contain a hidden transfer to an enclosing
+        // loop or block. Do not prove an infinite loop from missing detail.
+        for target in &self.targets {
+            self.graph.connect(node, target.exit, EdgeKind::UnknownExit)?;
+            if let Some(header) = target.header {
+                self.graph.connect(node, header, EdgeKind::UnknownExit)?;
+            }
+        }
         Ok(node)
     }
 
@@ -184,11 +210,58 @@ impl<'ast> Lower<'ast> {
     }
 
     fn terminate(&mut self, from: NodeId, kind: EdgeKind, origin: Span) -> Result<NodeId, GraphError> {
-        let exit = self.graph.exit;
-        self.graph.connect(from, exit, kind)?;
+        self.jump(from, self.graph.exit, kind, origin)
+    }
+
+    fn jump(&mut self, from: NodeId, target: NodeId, kind: EdgeKind, origin: Span) -> Result<NodeId, GraphError> {
+        self.graph.connect(from, target, kind)?;
         // No edge to the detached continuation. It can only become reachable
         // through another genuine predecessor in later lowering.
         self.join(origin)
+    }
+
+    fn with_target(
+        &mut self,
+        target: Target<'ast>,
+        lower: impl FnOnce(&mut Self) -> Result<NodeId, GraphError>,
+    ) -> Result<NodeId, GraphError> {
+        if self.targets.len() >= self.graph.limits.depth {
+            return Err(GraphError::Nesting);
+        }
+        self.targets.push(target);
+        let result = lower(self);
+        let _popped = self.targets.pop();
+        result
+    }
+
+    fn resolve_target(&self, label: Option<&syn::Lifetime>, continuing: bool) -> Option<NodeId> {
+        let target = if let Some(label) = label {
+            // A matching block label shadows a loop label too. It must
+            // not be skipped when resolving an invalid continue.
+            self.targets.iter().rev().find(|target| {
+                target.label.is_some_and(|candidate| candidate.ident == label.ident)
+            })
+        } else {
+            self.targets.iter().rev().find(|target| target.header.is_some())
+        }?;
+        if continuing { target.header } else { Some(target.exit) }
+    }
+
+    fn control_transfer(
+        &mut self,
+        from: NodeId,
+        label: Option<&syn::Lifetime>,
+        continuing: bool,
+        origin: Span,
+    ) -> Result<NodeId, GraphError> {
+        let kind = if continuing { NodeKind::Continue } else { NodeKind::Break };
+        let node = self.append(from, kind, origin)?;
+        if let Some(target) = self.resolve_target(label, continuing) {
+            let edge = if continuing { EdgeKind::Continue } else { EdgeKind::Break };
+            self.jump(node, target, edge, origin)
+        } else {
+            self.terminate(node, EdgeKind::UnknownExit, origin)
+        }
     }
 
     fn optional(
@@ -330,9 +403,19 @@ impl<'ast> Lower<'ast> {
             _ => {
                 let tail = self.expr(expr, from, depth)?;
                 let test = self.append(tail, NodeKind::Condition(expr), expr.span())?;
-                // Do not infer truth from names or unresolved calls.
-                self.graph.connect(test, yes, EdgeKind::True)?;
-                self.graph.connect(test, no, EdgeKind::False)
+                // Prune only supported literal truth, never a name or call.
+                if let Expr::Lit(value) = expr
+                    && let syn::Lit::Bool(value) = &value.lit
+                {
+                    if value.value {
+                        self.graph.connect(test, yes, EdgeKind::True)
+                    } else {
+                        self.graph.connect(test, no, EdgeKind::False)
+                    }
+                } else {
+                    self.graph.connect(test, yes, EdgeKind::True)?;
+                    self.graph.connect(test, no, EdgeKind::False)
+                }
             }
         }
     }
@@ -380,9 +463,74 @@ impl<'ast> Lower<'ast> {
         Ok(join)
     }
 
+    fn loop_body(
+        &mut self,
+        body: &'ast Block,
+        start: NodeId,
+        target: Target<'ast>,
+        depth: usize,
+    ) -> Result<NodeId, GraphError> {
+        let tail = self.with_target(target, |this| this.statements(body, start, depth))?;
+        let header = target.header.ok_or(GraphError::InvalidNode)?;
+        self.graph.connect(tail, header, EdgeKind::Backedge)?;
+        Ok(target.exit)
+    }
+
     fn expr_body(&mut self, expr: &'ast Expr, from: NodeId, depth: usize) -> Result<NodeId, GraphError> {
         match expr {
-            Expr::Block(value) if value.label.is_none() => self.statements(&value.block, from, depth),
+            Expr::Block(value) => {
+                if let Some(label) = &value.label {
+                    let exit = self.join(expr.span())?;
+                    let target = Target { label: Some(&label.name), exit, header: None };
+                    let tail = self.with_target(target, |this| this.statements(&value.block, from, depth))?;
+                    self.graph.connect(tail, exit, EdgeKind::Normal)?;
+                    Ok(exit)
+                } else {
+                    self.statements(&value.block, from, depth)
+                }
+            }
+            Expr::Loop(value) => {
+                let header = self.append(from, NodeKind::LoopHeader, expr.span())?;
+                let exit = self.join(expr.span())?;
+                let target = Target { label: value.label.as_ref().map(|label| &label.name), exit, header: Some(header) };
+                self.loop_body(&value.body, header, target, depth)
+            }
+            Expr::While(value) => {
+                let header = self.append(from, NodeKind::LoopHeader, expr.span())?;
+                let exit = self.join(expr.span())?;
+                let body = self.join(value.body.span())?;
+                let target = Target { label: value.label.as_ref().map(|label| &label.name), exit, header: Some(header) };
+                let tail = self.with_target(target, |this| {
+                    this.condition(&value.cond, header, body, exit, depth)?;
+                    this.statements(&value.body, body, depth)
+                })?;
+                self.graph.connect(tail, header, EdgeKind::Backedge)?;
+                Ok(exit)
+            }
+            Expr::ForLoop(value) => {
+                // Evaluate the iterable once; continue advances next().
+                let tail = self.expr(&value.expr, from, depth)?;
+                let header = self.append(tail, NodeKind::LoopHeader, expr.span())?;
+                let exit = self.join(expr.span())?;
+                let next = self.append(header, NodeKind::IteratorNext, expr.span())?;
+                let item = self.join(value.pat.span())?;
+                self.graph.connect(next, item, EdgeKind::IteratorItem)?;
+                self.graph.connect(next, exit, EdgeKind::IteratorExhausted)?;
+                // IteratorNext represents unknown iterator effects too.
+                self.graph.connect(next, self.graph.exit, EdgeKind::UnknownExit)?;
+                let body = self.append(item, NodeKind::PatternBind(&value.pat), value.pat.span())?;
+                let target = Target { label: value.label.as_ref().map(|label| &label.name), exit, header: Some(header) };
+                self.loop_body(&value.body, body, target, depth)
+            }
+            Expr::Break(value) => {
+                let tail = if let Some(operand) = &value.expr {
+                    self.expr(operand, from, depth)?
+                } else {
+                    from
+                };
+                self.control_transfer(tail, value.label.as_ref(), false, expr.span())
+            }
+            Expr::Continue(value) => self.control_transfer(from, value.label.as_ref(), true, expr.span()),
             Expr::Paren(value) => self.expr(&value.expr, from, depth),
             Expr::Group(value) => self.expr(&value.expr, from, depth),
             Expr::Lit(_) | Expr::Path(_) => self.append(from, NodeKind::Evaluate(expr), expr.span()),
@@ -482,7 +630,7 @@ mod tests {
 
     #[test]
     fn unsupported_flow_has_unknown_exit_but_deferred_body_is_not_executed() {
-        let block = block("{\n let f = || { return 1; };\n loop { break; }\n 2\n}");
+        let block = block("{\n let f = || { return 1; };\n unsupported();\n 2\n}");
         let graph = Lower::block(&block, Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
         let NodeKind::Deferred(expr) = &graph.nodes[2].kind else { panic!("deferred node"); };
         assert!(matches!(expr, Expr::Closure(_)));
@@ -591,6 +739,83 @@ mod tests {
         let rejected = pattern.successors.iter().find(|edge| edge.kind == EdgeKind::NoMatch).unwrap();
         assert!(!reachable_from(&graph, rejected.target)[evaluation(&graph, "guard").0]);
         assert!(graph.nodes.iter().any(|node| matches!(&node.kind, NodeKind::PatternBind(_))));
+    }
+
+    #[test]
+    fn loops_preserve_zero_iteration_paths_and_literal_infinite_loops() {
+        let source = block("{ while false { never; } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let reached = reachable_from(&graph, graph.entry);
+        assert!(!reached[evaluation(&graph, "never").0]);
+        assert!(reached[evaluation(&graph, "after").0]);
+        let source = block("{ loop { body; } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let reached = reachable_from(&graph, graph.entry);
+        assert!(reached[evaluation(&graph, "body").0]);
+        assert!(!reached[evaluation(&graph, "after").0]);
+        assert!(!reached[graph.exit.0]);
+        assert!(graph.nodes.iter().any(|node| node.successors.iter().any(|edge| edge.kind == EdgeKind::Backedge)));
+    }
+
+    #[test]
+    fn nested_labeled_transfers_reach_the_correct_target() {
+        let source = block("{ 'outer: loop { loop { if flag { continue 'outer; } break 'outer; } skipped; } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let headers: Vec<_> = graph.nodes.iter().enumerate()
+            .filter_map(|(index, node)| matches!(&node.kind, NodeKind::LoopHeader).then_some(NodeId(index)))
+            .collect();
+        assert_eq!(headers.len(), 2);
+        let continued = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Continue)).unwrap();
+        assert_eq!(continued.successors, [Edge { target: headers[0], kind: EdgeKind::Continue }]);
+        let broken = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Break)).unwrap();
+        assert_eq!(broken.successors.len(), 1);
+        assert_eq!(broken.successors[0].kind, EdgeKind::Break);
+        let reached = reachable_from(&graph, broken.successors[0].target);
+        assert!(reached[evaluation(&graph, "after").0]);
+        assert!(!reached[evaluation(&graph, "skipped").0]);
+        assert!(!reached[headers[0].0]);
+    }
+
+    #[test]
+    fn for_continue_does_not_reevaluate_iterable_and_exhaustion_bypasses_body() {
+        let source = block("{ for item in items { body; continue; skipped; } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let iterator = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::IteratorNext)).unwrap();
+        let exhausted = iterator.successors.iter().find(|edge| edge.kind == EdgeKind::IteratorExhausted).unwrap();
+        let reached = reachable_from(&graph, exhausted.target);
+        assert!(reached[evaluation(&graph, "after").0]);
+        assert!(!reached[evaluation(&graph, "body").0]);
+        let continued = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Continue)).unwrap();
+        let reached = reachable_from(&graph, continued.successors[0].target);
+        assert!(reached[evaluation(&graph, "body").0]);
+        assert!(!reached[evaluation(&graph, "items").0]);
+        assert!(!reached[evaluation(&graph, "skipped").0]);
+    }
+
+    #[test]
+    fn labeled_block_break_and_while_let_continue_are_separate_targets() {
+        let source = block("{ 'done: { while let Some(item) = input { if flag { break 'done; } continue; } fallback; } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let broken = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Break)).unwrap();
+        let reached = reachable_from(&graph, broken.successors[0].target);
+        assert!(reached[evaluation(&graph, "after").0]);
+        assert!(!reached[evaluation(&graph, "fallback").0]);
+        let continued = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Continue)).unwrap();
+        let reached = reachable_from(&graph, continued.successors[0].target);
+        assert!(reached[evaluation(&graph, "input").0]);
+        assert!(reached[evaluation(&graph, "fallback").0]);
+    }
+
+    #[test]
+    fn opaque_loop_effect_and_conditional_break_do_not_prove_infinite_execution() {
+        let source = block("{ loop { unknown!(); } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        assert!(reachable_from(&graph, graph.entry)[evaluation(&graph, "after").0]);
+        let source = block("{ loop { #[cfg(feature = \"extra\")] break; body; } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let reached = reachable_from(&graph, graph.entry);
+        assert!(reached[evaluation(&graph, "body").0]);
+        assert!(reached[evaluation(&graph, "after").0]);
     }
 
     #[test]
