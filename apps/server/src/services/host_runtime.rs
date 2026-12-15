@@ -136,7 +136,7 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     let host = attach_forum_media_asset_read_provider(host, ctx);
 
     #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
-    let host = attach_category_media_retention(host, ctx)?;
+    let host = attach_category_media_retention(host)?;
 
     #[cfg(feature = "mod-alloy")]
     let host = if let Some(alloy_runtime) = ctx.shared_get::<alloy::SharedAlloyRuntime>() {
@@ -268,15 +268,13 @@ fn attach_cache_runtime(
 }
 
 #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
-fn attach_category_media_retention(
-    host: HostRuntimeContext,
-    ctx: &ServerRuntimeContext,
-) -> Result<HostRuntimeContext> {
+fn attach_category_media_retention(host: HostRuntimeContext) -> Result<HostRuntimeContext> {
     use rustok_distribution::TaxonomyCategoryMediaRuntime;
     use rustok_media::{MediaAssetPorts, MediaPublicImageProvider};
 
-    // Independent public and asset selections do not prove common authority.
-    let Some(binding) = ctx.shared_get::<TaxonomyCategoryMediaRuntime>() else {
+    // Only the admitted shared extension generation supplies the binding.
+    // Do not resolve a second deployment candidate after listener composition.
+    let Some(binding) = host.shared_get::<TaxonomyCategoryMediaRuntime>() else {
         return Ok(host);
     };
     let public = host.shared_get::<MediaPublicImageProvider>();

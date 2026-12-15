@@ -130,7 +130,7 @@ mod translation_target_tests;
 #[cfg(feature = "server")]
 pub mod module;
 #[cfg(feature = "server")]
-pub use module::TaxonomyModule;
+pub use module::{TaxonomyCategoryMediaReleaseListener, TaxonomyModule};
 
 #[cfg(test)]
 #[cfg(feature = "server")]

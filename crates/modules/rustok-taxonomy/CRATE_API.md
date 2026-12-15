@@ -102,3 +102,13 @@
 contract for an already authorized, newly allocated slot identity. A success
 requires current exact hold confirmation. It is not a local presentation commit,
 public delivery guarantee or release authorization. No active writer uses it yet.
+
+The explicit deployment binding is now admitted in the common host extension
+composition and captured by the Taxonomy module listener registry. Request and
+dispatcher snapshots share the same selected public/read/write instances.
+Absent bindings register no listener; inconsistent or duplicate selection fails
+closed. A running dispatcher cannot switch its binding, and the worker profile
+requires the existing durable transactional Events writer. The owner commands
+still do not publish detachment events or populate assignment IDs. Remote Media
+namespace authorization, digest admission and coordinated cutover remain pending.
+The registration regression is authored, not compiled or executed.

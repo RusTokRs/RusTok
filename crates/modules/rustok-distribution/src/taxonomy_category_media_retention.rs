@@ -4,13 +4,18 @@ use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_core::{Error, events::{DomainEvent, EventEnvelope, EventHandler, HandlerResult}};
+use rustok_core::{
+    Error, ModuleRuntimeExtensions,
+    events::{DomainEvent, EventEnvelope, EventHandler, HandlerResult},
+};
 use rustok_events::{ContractEventEnvelope, ContractEventPayload};
 use rustok_media_ports::{
     MediaAssetPorts, MediaAssetReference, MediaAssetReferenceInput,
     MediaAssetReferenceLookupRequest, MediaPublicImageProvider, parse_tenant_id,
 };
-use rustok_taxonomy::{TaxonomyCategoryMediaId, TaxonomyCategoryMediaRetentionPort};
+use rustok_taxonomy::{
+    TaxonomyCategoryMediaId, TaxonomyCategoryMediaReleaseListener, TaxonomyCategoryMediaRetentionPort,
+};
 use uuid::Uuid;
 
 const OWNER: &str = "taxonomy";
@@ -44,6 +49,33 @@ impl TaxonomyCategoryMediaRuntime {
         Arc::ptr_eq(&self.public.port(), &public.port())
             && Arc::ptr_eq(&self.assets.read(), &assets.read())
             && Arc::ptr_eq(&self.assets.write(), &assets.write())
+    }
+
+    /// Publish one admitted immutable binding for both request and event consumers.
+    /// This does not authorize a writer or populate the assignment slots.
+    pub fn register_selected(
+        &self,
+        extensions: &mut ModuleRuntimeExtensions,
+        public: &MediaPublicImageProvider,
+        assets: &MediaAssetPorts,
+    ) -> rustok_core::Result<()> {
+        if !self.matches_selected(public, assets) {
+            return Err(Error::Validation("Category Media retention binding does not match selected Media authority".into()));
+        }
+        if extensions.contains::<Self>()
+            || extensions.contains::<TaxonomyCategoryMediaReleaseListener>()
+        {
+            return Err(Error::Validation("Category Media retention binding is already registered".into()));
+        }
+        extensions.insert(assets.clone());
+        extensions.insert(self.clone());
+        extensions.insert(TaxonomyCategoryMediaReleaseListener::new(self.release_handler()));
+        Ok(())
+    }
+
+    pub fn same_binding(&self, other: &Self) -> bool {
+        self.matches_selected(&other.public, &other.assets)
+            && Arc::ptr_eq(&self.retention, &other.retention)
     }
 
     pub fn retention(&self) -> Arc<dyn TaxonomyCategoryMediaRetentionPort> {
