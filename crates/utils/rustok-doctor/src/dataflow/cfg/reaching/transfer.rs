@@ -269,7 +269,7 @@ impl Transfers {
     }
 }
 
-fn rhs<'ast>(kind: &NodeKind<'ast>, definition: DefinitionKind) -> Option<&'ast syn::Expr> {
+pub(super) fn rhs<'ast>(kind: &NodeKind<'ast>, definition: DefinitionKind) -> Option<&'ast syn::Expr> {
     match kind {
         NodeKind::Bind(local) if definition == DefinitionKind::Declaration
             && direct_pattern(&local.pat, DEPTH).is_some() =>

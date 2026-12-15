@@ -6,7 +6,7 @@
 mod evidence;
 mod solver;
 
-pub(crate) use solver::{visit_completed_calls, visit_guarded_receivers, visit_result_lifecycle, visit_ordered_targets};
+pub(crate) use solver::{visit_completed_calls, visit_guarded_receivers, visit_result_lifecycle, visit_ordered_targets, visit_replaced_results};
 mod transfer;
 
 use std::collections::{BTreeMap, BTreeSet};

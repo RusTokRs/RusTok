@@ -7,7 +7,7 @@ mod traversal;
 mod positions;
 
 // Internal consumer boundary, currently built only for migration fixtures.
-pub(crate) use cfg::reaching::{visit_completed_calls, visit_guarded_receivers, visit_result_lifecycle, visit_ordered_targets};
+pub(crate) use cfg::reaching::{visit_completed_calls, visit_guarded_receivers, visit_result_lifecycle, visit_ordered_targets, visit_replaced_results};
 pub(crate) use positions::SourceMap;
 
 /// Rule-owned syntax contract for a possible append or a direct reset.
@@ -61,4 +61,5 @@ pub(crate) enum GuardSink<'a> {
 pub(crate) enum TargetRelation {
     GuardBeforeDifferentBinding,
     OperationBeforeSameDefinition,
+    GuardBeforeReplacement,
 }

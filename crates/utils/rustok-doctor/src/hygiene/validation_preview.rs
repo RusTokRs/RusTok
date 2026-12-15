@@ -6,7 +6,8 @@ use syn::{Expr, spanned::Spanned};
 use crate::{
     catalog::rule::{CHECK_THEN_UNWRAP, RUST_INVERTED_RESULT_GUARD,
         RUST_IGNORED_VALIDATION_RESULT, RUST_VALIDATION_BEFORE_SUCCESS,
-        RUST_GUARD_TARGET_MISMATCH, RUST_MUTATION_BEFORE_VALIDATION},
+        RUST_GUARD_TARGET_MISMATCH, RUST_MUTATION_BEFORE_VALIDATION,
+        RUST_VALIDATION_RESULT_REPLACED, RUST_STALE_VALIDATION},
     dataflow::{self, GuardOutcome, GuardSink, SourceMap, TargetRelation},
 };
 
@@ -38,6 +39,7 @@ struct Preview {
     candidates: Vec<Candidate>,
     lifecycle: Vec<LifecycleCandidate>,
     targets: Vec<TargetCandidate>,
+    replacements: Vec<LifecycleCandidate>,
     incomplete: bool,
 }
 
@@ -247,6 +249,9 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 TargetRelation::OperationBeforeSameDefinition
                     if mutation && kind != CheckKind::OptionResult =>
                     RUST_MUTATION_BEFORE_VALIDATION.id(),
+                TargetRelation::GuardBeforeReplacement
+                    if mutation && kind != CheckKind::OptionResult =>
+                    RUST_STALE_VALIDATION.id(),
                 _ => return,
             };
             let (Some(guard), Some(operation)) = (map.range(guard.span()), map.range(operation.span())) else {
@@ -256,6 +261,32 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             result.targets.push(TargetCandidate { rule_id, guard, operation });
         });
     result.incomplete |= targets_incomplete;
+    let replacements_incomplete = dataflow::visit_replaced_results(&file, validation_result,
+        |mut expr| {
+            for _ in 0..128 {
+                match expr {
+                    Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                    Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                    Expr::Lit(value) if value.attrs.is_empty() =>
+                        return matches!(&value.lit, syn::Lit::Bool(_)),
+                    _ => return false,
+                }
+            }
+            false
+        },
+        |source, replacement| {
+            let (Some(source), Some(replacement)) = (map.range(source.span()), map.range(replacement.span())) else {
+                result.incomplete = true;
+                return;
+            };
+            result.replacements.push(LifecycleCandidate {
+                rule_id: RUST_VALIDATION_RESULT_REPLACED.id(), source, success: Some(replacement),
+            });
+        });
+    result.incomplete |= replacements_incomplete;
+    result.replacements.sort_by_key(|candidate| (candidate.source.start,
+        candidate.success.as_ref().map(|range| range.start)));
+    result.replacements.dedup();
     result.targets.sort_by_key(|candidate| (candidate.operation.start, candidate.guard.start));
     result.targets.dedup();
     result.lifecycle.sort_by_key(|candidate|
@@ -603,4 +634,89 @@ fn separate_execution_roots_do_not_share_target_identities() {
     Ok(())
 }"#;
     assert!(preview(text).unwrap().targets.is_empty());
+}
+
+#[test]
+fn validation_result_replacement_tracks_assignment_and_same_scope_shadow() {
+    let text = r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    let gap = 1;
+    decision = true;
+}
+fn g(input: Input) {
+    let decision = authorize(input);
+    let decision = false;
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.replacements.len(), 2);
+    assert!(result.replacements.iter().all(|candidate|
+        candidate.rule_id == RUST_VALIDATION_RESULT_REPLACED.id()));
+    assert_eq!(&text[result.replacements[0].success.clone().unwrap()], "true");
+    assert_eq!(&text[result.replacements[1].success.clone().unwrap()], "false");
+}
+
+#[test]
+fn consumed_decision_inner_shadow_and_detached_replacement_do_not_pair() {
+    let text = r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    consume(decision);
+    decision = true;
+}
+fn g(input: Input) {
+    let decision = validate(input);
+    { let decision = false; }
+    return;
+    let decision = true;
+}"#;
+    assert!(preview(text).unwrap().replacements.is_empty());
+}
+
+#[test]
+fn stale_validation_tracks_whole_value_assignment_and_shadow() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    input = other;
+    save(input)?;
+    Ok(())
+}
+fn g(input: u8) -> Result<(), E> {
+    if !authorize(input) { return Err(error); }
+    let input = 7;
+    save(input)?;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.targets.len(), 2);
+    assert!(result.targets.iter().all(|candidate| candidate.rule_id == RUST_STALE_VALIDATION.id()));
+}
+
+#[test]
+fn fresh_check_and_non_dominating_replacement_suppress_stale_candidate() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    input = other;
+    if !validate(input) { return Err(error); }
+    save(input)?;
+    Ok(())
+}
+fn g(mut input: Input, other: Input, flag: bool) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    if flag { input = other; }
+    save(input)?;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.iter().all(|candidate|
+        candidate.rule_id != RUST_STALE_VALIDATION.id()));
+}
+
+#[test]
+fn same_value_self_assignment_is_not_selected_as_stale() {
+    let text = r#"fn f(mut input: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    input = input;
+    save(input)?;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.iter().all(|candidate|
+        candidate.rule_id != RUST_STALE_VALIDATION.id()));
 }

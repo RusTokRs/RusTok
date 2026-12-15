@@ -71,6 +71,9 @@ pub(super) struct Root {
     // Whole expression statements with a semicolon, not their operands.
     pub(super) discarded_expressions: BTreeSet<*const Expr>,
     pub(super) pattern_defs: BTreeMap<*const Pat, Vec<BindingId>>,
+    // Same-scope, unconditional direct declaration shadows only. This
+    // records lexical predecessor identity, not a value transfer.
+    pub(super) shadows: BTreeMap<BindingId, BindingId>,
     pub(super) parameter_count: usize,
     pub(super) scopes: BTreeMap<ScopeKey, ScopeId>,
     transfers: Vec<Transfer>,
@@ -136,6 +139,7 @@ impl Root {
             optional_calls: BTreeSet::new(),
             discarded_expressions: BTreeSet::new(),
             pattern_defs: BTreeMap::new(),
+            shadows: BTreeMap::new(),
             parameter_count: 0,
             scopes: BTreeMap::new(),
             transfers: Vec::new(),
@@ -277,9 +281,22 @@ impl Root {
             return;
         }
         let start = self.bindings.len();
+        let previous = if !optional && !self.optional_binding && !refutable {
+            direct_pattern(pattern, self.nesting).and_then(|name| match self.bindings.resolve(name) {
+                Resolution::Local(binding) => Some(binding),
+                _ => None,
+            })
+        } else { None };
         let result = self.bindings.declare_bounded(pattern, optional || self.optional_binding, refutable, &mut self.remaining);
         if result.is_ok() {
-            let _previous = self.pattern_defs.insert(std::ptr::from_ref(pattern), self.bindings.ids_from(start).collect());
+            let ids: Vec<_> = self.bindings.ids_from(start).collect();
+            if let (Some(previous), [current]) = (previous, ids.as_slice())
+                && self.bindings.binding(previous).zip(self.bindings.binding(*current))
+                    .is_some_and(|(old, new)| old.scope == new.scope)
+            {
+                let _previous = self.shadows.insert(*current, previous);
+            }
+            let _previous = self.pattern_defs.insert(std::ptr::from_ref(pattern), ids);
         }
         self.record(result);
     }

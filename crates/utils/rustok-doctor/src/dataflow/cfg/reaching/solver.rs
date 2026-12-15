@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
     Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget, UseLink,
-    evidence::{Evidence, EvidenceError}, transfer::{Mutation, Transfers},
+    evidence::{Evidence, EvidenceError}, transfer::{Mutation, Transfers, rhs},
 };
 use crate::dataflow::{Classification, GuardOutcome, GuardSink, MutationPolicy, TargetRelation, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
@@ -700,7 +700,7 @@ pub(crate) fn visit_ordered_targets(
                 _ => {}
             }
         }
-        for (continuation, guard, (checked, checked_definition, check_node)) in guards {
+        for &(continuation, guard, (checked, checked_definition, check_node)) in &guards {
             for &(operation, expression, (target, target_definition, target_node)) in &operations {
                 if work.charge(1).is_err() { return true; }
                 if checked == target && checked_definition == target_definition
@@ -710,6 +710,47 @@ pub(crate) fn visit_ordered_targets(
                         Ok(true) => visit(guard, expression, TargetRelation::OperationBeforeSameDefinition),
                         Ok(false) => {}
                         Err(_) => return true,
+                    }
+                } else if matches!(expression, syn::Expr::Try(_))
+                    && checked_definition != target_definition
+                    && (checked == target || analysis.root.shadows.get(&target) == Some(&checked))
+                {
+                    // Only explicit whole-binding replacements with a
+                    // literal or a different resolved direct local qualify.
+                    let Some(definition) = analysis.definitions.get(target_definition.0) else { return true; };
+                    let Some(node) = analysis.graph.node(definition.node) else { return true; };
+                    let Some(value) = rhs(&node.kind, definition.kind) else { continue; };
+                    let replacement = if Literal::from_expr(value).is_some() { true }
+                    else {
+                        match operand(value, &mut work) {
+                            Ok(Some((source, _, _))) => source != checked && source != target,
+                            Ok(None) => false,
+                            Err(_) => return true,
+                        }
+                    };
+                    if !replacement { continue; }
+                    // Never emit from a branch-local replacement.
+                    match (analysis.graph.dominates(continuation, definition.node, &mut work),
+                        analysis.graph.dominates(definition.node, target_node, &mut work)) {
+                        (Ok(true), Ok(true)) => {}
+                        (Ok(_), Ok(_)) => continue,
+                        _ => return true,
+                    }
+                    let mut rechecked = false;
+                    for &(fresh, _, (binding, version, _)) in &guards {
+                        if work.charge(1).is_err() { return true; }
+                        if binding != target || version != target_definition { continue; }
+                        // A possible fresh check on a route to the operation
+                        // suppresses this narrow stale candidate, even when
+                        // the check is not unconditional.
+                        match analysis.graph.may_reach(fresh, operation, &mut work) {
+                            Ok(true) => { rechecked = true; break; }
+                            Ok(false) => {}
+                            Err(_) => return true,
+                        }
+                    }
+                    if !rechecked {
+                        visit(guard, expression, TargetRelation::GuardBeforeReplacement);
                     }
                 } else if checked != target {
                     match analysis.graph.dominates(continuation, operation, &mut work) {
@@ -728,6 +769,86 @@ pub(crate) fn visit_ordered_targets(
                     visit(guard, expression, TargetRelation::GuardBeforeDifferentBinding);
                 }
             }
+        }
+    }
+    incomplete
+}
+
+/// Compare an explicitly selected result declaration with a selected
+/// whole-binding replacement. A shadow is only linked by traversal's
+/// recorded lexical predecessor, never by comparing names.
+pub(crate) fn visit_replaced_results(
+    file: &syn::File,
+    mut select: impl FnMut(&syn::Expr) -> bool,
+    mut replacement: impl FnMut(&syn::Expr) -> bool,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr),
+) -> bool {
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        let mut sources = BTreeMap::new();
+        let mut replacements = Vec::new();
+        for (index, definition) in analysis.definitions.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let Some(node) = analysis.graph.node(definition.node) else { return true; };
+            if !solution.at(definition.node).is_some_and(State::is_reachable) { continue; }
+            let Some(value) = rhs(&node.kind, definition.kind) else { continue; };
+            if definition.kind == super::DefinitionKind::Declaration && select(value) {
+                sources.insert(DefinitionId(index), value);
+            }
+            if replacement(value) {
+                let previous = match definition.kind {
+                    super::DefinitionKind::Assignment => Some(definition.binding),
+                    super::DefinitionKind::Declaration => analysis.root.shadows.get(&definition.binding).copied(),
+                    _ => None,
+                };
+                if let Some(previous) = previous {
+                    replacements.push((definition.node, previous, value));
+                }
+            }
+        }
+        for (node, previous, value) in replacements {
+            let Some(state) = solution.at(node) else { return true; };
+            if work.charge(state.entries() + 1).is_err() { return true; }
+            let Some(origins) = state.origins_for(previous) else { continue; };
+            let Some(ids) = origins.candidates() else { incomplete = true; continue; };
+            if ids.len() != 1 { continue; }
+            let Some(id) = ids.first() else { continue; };
+            let Some(&source) = sources.get(id) else { continue; };
+            let Some(definition) = analysis.definitions.get(id.0) else { return true; };
+            match analysis.graph.dominates(definition.node, node, &mut work) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => return true,
+            }
+            let mut consumed = false;
+            // A potential read between source and replacement is sufficient
+            // to suppress this narrow unconsumed-decision candidate.
+            let reached = match analysis.graph.reachable(definition.node, None, &mut work) {
+                Ok(reached) => reached,
+                Err(_) => return true,
+            };
+            for (index, usage) in analysis.root.uses.iter().enumerate() {
+                if work.charge(1).is_err() { return true; }
+                if usage.resolution != Resolution::Local(previous) || usage.access == Access::Write {
+                    continue;
+                }
+                let Some(use_node) = analysis.use_nodes[index] else {
+                    incomplete = true;
+                    consumed = true;
+                    break;
+                };
+                if !reached[use_node.0] { continue; }
+                match analysis.graph.may_reach(use_node, node, &mut work) {
+                    Ok(true) => { consumed = true; break; }
+                    Ok(false) => {}
+                    Err(_) => return true,
+                }
+            }
+            if !consumed { visit(source, value); }
         }
     }
     incomplete

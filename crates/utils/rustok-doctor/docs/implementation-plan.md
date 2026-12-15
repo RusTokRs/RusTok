@@ -184,15 +184,23 @@ target work and evidence, not functionality that already exists.
   bindings do not prove distinct objects, and operation ordering does not
   determine precondition versus postcondition semantics. Six fixtures
   authored, unrun. Input main: `3683103c18b04e9d5bb323fc7ca3a78dec97579c`.
-- Next implementation task: D04.2 — validation result replacement and stale
-  validation; refine guard/return and loop invalidation evidence. Nested
-  success expressions, ambiguous or opaque uses/captures, custom predicates,
-  alias completeness and suspension effects remain limitations. The preview
-  is advisory and may differ from legacy adjacent-statement shapes. D04.1
-  coverage/verification, D03 real-consumer exit evidence, D04.3 corpus parity
+- D04.2 invalidation slice: root traversal records direct unconditional
+  same-scope shadow predecessors. Fixture-only validation-result replacement
+  pairs a selected declaration with a boolean replacement using incoming
+  definition identity and suppresses candidates with possible intervening
+  reads. Direct rejecting guards pair with explicit literal or different-local
+  target replacements dominating a propagated mutation; possible fresh
+  checks suppress stale candidates. Five fixtures authored, unrun.
+  Input main: `4d70d6c2d86523b9b4a4c05ed0262b50a448b6f6`.
+- Next implementation task: D04.2 — reconcile the eight fixture producers
+  (including named-decision stale guards, repeated loop checks and opaque
+  consumers), establish the acceptance matrix and compare legacy findings
+  before D04.3. Nested success expressions, alias completeness, type and
+  predicate resolution, suspension and arbitrary mutations remain limited.
+  D04.1 verification, D03 real-consumer exit evidence, D04.3 corpus parity
   and scoped verification remain outstanding; no verified closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.2 validation target identity fixture projection (see above).
+- Latest implementation slice: D04.2 validation invalidation fixture projection (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
