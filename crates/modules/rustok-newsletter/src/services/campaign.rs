@@ -1,8 +1,9 @@
 use crate::model::{CampaignStatus, NewsletterApiError};
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -171,13 +172,26 @@ impl CampaignService {
         campaign_id: Uuid,
         input: ScheduleCampaignInput,
     ) -> NewsletterResult<CampaignResponse> {
+        let tx = self.db.begin().await?;
+        let response = self.schedule_in(&tx, tenant_id, campaign_id, input).await?;
+        tx.commit().await?;
+        Ok(response)
+    }
+
+    pub(crate) async fn schedule_in(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+        campaign_id: Uuid,
+        input: ScheduleCampaignInput,
+    ) -> NewsletterResult<CampaignResponse> {
         if tenant_id.is_nil() {
             return Err(NewsletterError::validation("Tenant ID must not be nil"));
         }
         if campaign_id.is_nil() {
             return Err(NewsletterError::validation("Campaign ID must not be nil"));
         }
-        let campaign = self.find_campaign(tenant_id, campaign_id).await?;
+        let campaign = Self::find_campaign_on(tx, tenant_id, campaign_id).await?;
         let status = parse_status(&campaign.status)?;
 
         if !CampaignLifecycle::can_transition(status, CampaignStatus::Scheduled) {
@@ -199,7 +213,7 @@ impl CampaignService {
         active_model.status = Set("scheduled".to_string());
         active_model.scheduled_at = Set(Some(input.scheduled_at.into()));
         active_model.updated_at = Set(now.into());
-        self.save_in_status(tenant_id, expected_status, active_model)
+        self.save_in_status_on(tx, tenant_id, expected_status, active_model)
             .await
     }
 
@@ -210,13 +224,25 @@ impl CampaignService {
         tenant_id: Uuid,
         campaign_id: Uuid,
     ) -> NewsletterResult<CampaignResponse> {
+        let tx = self.db.begin().await?;
+        let response = self.cancel_in(&tx, tenant_id, campaign_id).await?;
+        tx.commit().await?;
+        Ok(response)
+    }
+
+    pub(crate) async fn cancel_in(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+        campaign_id: Uuid,
+    ) -> NewsletterResult<CampaignResponse> {
         if tenant_id.is_nil() {
             return Err(NewsletterError::validation("Tenant ID must not be nil"));
         }
         if campaign_id.is_nil() {
             return Err(NewsletterError::validation("Campaign ID must not be nil"));
         }
-        let campaign = self.find_campaign(tenant_id, campaign_id).await?;
+        let campaign = Self::find_campaign_on(tx, tenant_id, campaign_id).await?;
         let status = parse_status(&campaign.status)?;
 
         if !CampaignLifecycle::can_transition(status, CampaignStatus::Cancelled) {
@@ -231,7 +257,7 @@ impl CampaignService {
         let mut active_model: campaign::ActiveModel = campaign.into();
         active_model.status = Set("cancelled".to_string());
         active_model.updated_at = Set(now.into());
-        self.save_in_status(tenant_id, expected_status, active_model)
+        self.save_in_status_on(tx, tenant_id, expected_status, active_model)
             .await
     }
 
@@ -332,19 +358,31 @@ impl CampaignService {
         active_model: campaign::ActiveModel,
     ) -> NewsletterResult<CampaignResponse> {
         let transaction = self.db.begin().await?;
+        let response = self
+            .save_in_status_on(&transaction, tenant_id, expected_status, active_model)
+            .await?;
+        transaction.commit().await?;
+        Ok(response)
+    }
+
+    async fn save_in_status_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        expected_status: String,
+        active_model: campaign::ActiveModel,
+    ) -> NewsletterResult<CampaignResponse> {
         let updated = Campaign::update(active_model)
             .validate()?
             .filter(campaign::Column::TenantId.eq(tenant_id))
             .filter(campaign::Column::Status.eq(expected_status))
-            .exec(&transaction)
+            .exec(transaction)
             .await
             .map_err(|error| match error {
                 DbErr::RecordNotUpdated => campaign_state_changed(),
                 other => NewsletterError::from(other),
             })?;
-        let response = self.to_response(updated)?;
-        transaction.commit().await?;
-        Ok(response)
+        self.to_response(updated)
     }
 
     async fn delete_in_status(
@@ -369,6 +407,14 @@ impl CampaignService {
         tenant_id: Uuid,
         campaign_id: Uuid,
     ) -> NewsletterResult<campaign::Model> {
+        Self::find_campaign_on(&self.db, tenant_id, campaign_id).await
+    }
+
+    async fn find_campaign_on(
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        campaign_id: Uuid,
+    ) -> NewsletterResult<campaign::Model> {
         if tenant_id.is_nil() || campaign_id.is_nil() {
             return Err(NewsletterError::validation(
                 "Tenant ID and Campaign ID must not be nil",
@@ -376,7 +422,7 @@ impl CampaignService {
         }
         Campaign::find_by_id(campaign_id)
             .filter(campaign::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(db)
             .await?
             .ok_or_else(|| NewsletterError::not_found(format!("campaign {campaign_id}")))
     }

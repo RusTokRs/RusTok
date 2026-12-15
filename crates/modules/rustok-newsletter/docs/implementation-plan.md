@@ -45,12 +45,14 @@ Content reads fail explicitly if the host has no content registry.
 Tests through the registered port use SQLite, a policy fixture and a content
 provider fixture. No installed deployment, live grant issuance or remote
 profile was verified. Consumers must supply trusted tenant-bound grants.
-Draft creation requires the caller to retain a single key across retries.
-It uses the platform's owner-operation receipt in the same transaction as
-the draft insert. Authorization and module policy are checked before any
-replay. No database effect is retained when receipt completion fails and
-the transaction rolls back. Schedule/cancel do not replay outcomes and
-the port does not enforce a deadline. No fallback provider exists.
+Draft creation, scheduling and cancellation require the caller to retain
+one key per command across retries. They commit success receipts with
+their campaign changes through the platform's owner-operation storage.
+Authorization and module policy are checked before every replay. An exact
+retry does not reapply a past transition, even if the campaign has since
+changed. A receipt completion failure rolls back the campaign change.
+This applies to the embedded port, not the GraphQL surface, and does not
+enforce a deadline. No fallback provider exists.
 
 ## Release and Data Rollback Readiness
 

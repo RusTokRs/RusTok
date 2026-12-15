@@ -22,10 +22,11 @@
     it requires the Newsletter runtime extension and the host's effective
     module-policy reader. A disabled tenant is denied before service access.
     Content reads require `Arc<ContentProviderRegistry>` in the host runtime.
-    Port draft creation requires a non-empty `PortContext.idempotency_key`.
-    For the same tenant and actor, replay returns the original draft ID while
-    its platform receipt is retained. Reusing the key for different creation
-    input returns a conflict. The draft and receipt commit together.
+    All three port writes require a non-empty `PortContext.idempotency_key`.
+    For the same tenant, actor and operation, an exact retry replays the
+    original draft ID or transition acknowledgement while the platform receipt
+    is retained. A different subject or input under the same key conflicts.
+    The campaign mutation and its success receipt commit together.
 - **Content Aggregation**:
   - `ContentProviderRegistry` / `NewsletterContentProvider`: Dynamic digest content aggregator for Blog, Forum, and Products.
 
