@@ -522,7 +522,7 @@ fn scan_crate_source_observed(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
     mut observe_line: impl FnMut(usize, bool, bool, bool),
-    mut observe_ast: impl FnMut(usize, &'static str, Option<usize>),
+    mut observe_occurrence: impl FnMut(usize, &'static str, Option<usize>),
 ) -> (Vec<Finding>, Option<String>) {
     let file = source::report_path(path);
     let name = path
@@ -969,6 +969,7 @@ fn scan_crate_source_observed(
                 dev_only_crates,
             },
             &mut sql_bindings,
+            &mut observe_occurrence,
         );
 
         has_shadow_shim |= !test_context
@@ -1007,7 +1008,7 @@ fn scan_crate_source_observed(
             let anchor = _span.and_then(|span| map.as_ref()?.range(span).map(|range| range.start));
             #[cfg(not(test))]
             let anchor = None;
-            observe_ast(line, rule, anchor);
+            observe_occurrence(line, rule, anchor);
         }
         for finding in ast_findings {
             if finding.line == 0 || finding.line > scan.lines.len() {
@@ -1062,6 +1063,7 @@ fn check_rules(
     scan: &mut Scan<'_>,
     context: RuleContext<'_>,
     sql_bindings: &mut BTreeMap<usize, BTreeMap<String, bool>>,
+    observe_occurrence: &mut impl FnMut(usize, &'static str, Option<usize>),
 ) {
     let RuleContext {
         index,
@@ -1266,9 +1268,9 @@ fn check_rules(
         if !test_context
             && !scan.build_file
             && let Some(captures) =
-                re!(r"\bif\s+(?:!\s*)?([a-zA-Z_]\w*)\.(?:is_some|is_ok)\s*\(\s*\)").captures(text)
+                re!(r"\bif\s+((?:!\s*)?([a-zA-Z_]\w*)\.(?:is_some|is_ok)\s*\(\s*\))").captures(text)
         {
-            let var = &captures[1];
+            let var = &captures[2];
             let window = scan.lines[index..index.saturating_add(6).min(scan.lines.len())]
                 .iter()
                 .map(|l| l.syntax.trim())
@@ -1277,6 +1279,9 @@ fn check_rules(
             let unwrap_pattern = format!("{var}.unwrap()");
             let expect_prefix = format!("{var}.expect(");
             if window.contains(&unwrap_pattern) || window.contains(&expect_prefix) {
+                let anchor = captures.get(1).map(|predicate|
+                    lines[index].start + syntax.len() - syntax.trim_start().len() + predicate.start());
+                observe_occurrence(number, CHECK_THEN_UNWRAP.id(), anchor);
                 scan.add(
                     number,
                     CHECK_THEN_UNWRAP,
@@ -1619,7 +1624,8 @@ fn check_rules(
     {
         let code_window = scan.code_window(index, 16);
         let syntax_window = scan.syntax_window(index, 16);
-        if sql::check(code_window, syntax_window, depth, sql_bindings) {
+        if let Some(anchor) = sql::check(code_window, syntax_window, depth, sql_bindings) {
+            observe_occurrence(number, RAW_SQL_INTERP.id(), Some(lines[index].start + anchor));
             scan.add(number, RAW_SQL_INTERP, "Unprepared SQL Interpolation", Severity::Critical,
                 "Unprepared SQL contains formatted values. Verify their origin and parameterize query data.",
                 "Statement::from_sql_and_values(db.get_database_backend(), sql, values)");

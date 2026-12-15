@@ -99,7 +99,7 @@ pub(super) fn check(
     syntax: &str,
     depth: usize,
     bindings: &mut BTreeMap<usize, BTreeMap<String, bool>>,
-) -> bool {
+) -> Option<usize> {
     let declaration = re!(r"^\s*let\s+(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:\s*[^=;]+)?\s*=\s*")
         .captures(syntax);
     let is_declaration = declaration.is_some();
@@ -198,20 +198,20 @@ pub(super) fn check(
             .filter(|found| found.start() == call.end())
             && dynamic_format(code, syntax, found.end() - 1)
         {
-            return true;
+            return Some(call.start());
         }
         if let Some(argument) = re!(r"^([A-Za-z_]\w*)\s*,?\s*\)").captures(&syntax[call.end()..]) {
             for scope in bindings.values().rev() {
                 if let Some(dynamic) = scope.get(&argument[1]) {
                     if *dynamic {
-                        return true;
+                        return Some(call.start());
                     }
                     break;
                 }
             }
         }
     }
-    false
+    None
 }
 
 

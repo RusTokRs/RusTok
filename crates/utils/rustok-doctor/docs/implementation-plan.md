@@ -345,6 +345,13 @@ target work and evidence, not functionality that already exists.
   anchors block rehearsal and corpus readiness independently of line parity.
   Public diagnostics and lexical comparison are unchanged. Unicode/same-line
   regression authored, unrun. Input main: `8fe9155881633000e4a118b41b22f70fa8516ec1`.
+- D04.3 lexical primary-anchor slice: observe the actual matched SQL call
+  dot and lexical guard predicate (including negation) in the existing scan.
+  Extend shared-key anchor reconciliation to all nine rules; repeated SQL
+  origin witnesses do not duplicate a lexical call anchor, while multiple
+  origins/sinks still block review. Preserve first-positive lexical reporting
+  and existing public findings. Two regression fixtures authored, unrun.
+  Input main: `5f5325a900e75673e203f2658feb63a272fdf23a`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -353,7 +360,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 exact AST primary-anchor reconciliation (see above).
+- Latest implementation slice: D04.3 lexical primary-anchor reconciliation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
