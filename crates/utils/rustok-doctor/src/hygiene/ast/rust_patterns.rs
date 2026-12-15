@@ -1268,6 +1268,15 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         {
             self.report_intermediate_collect(collected.span().start().line);
         }
+        if self.async_context && matches!(method.as_str(), "status" | "output" | "spawn")
+            && item.args.is_empty() && item.turbofish.is_none()
+            && direct_std_command(&item.receiver)
+        {
+            self.add(item.span().start().line, BLOCKING_IO_IN_ASYNC, "Blocking Process Execution in Async Code",
+                Severity::High,
+                "A synchronous std::process::Command operation appears directly in an async body. Process execution or creation can block an executor worker.",
+                "Use tokio::process::Command or execute inside tokio::task::spawn_blocking.");
+        }
         if method == "abort" && item.args.is_empty() && item.turbofish.is_none()
             && is_blocking_spawn(&item.receiver)
         {
@@ -1513,6 +1522,25 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
             if function.qself.is_none() {
+                if self.async_context && item.args.len() == 1
+                    && path_matches(path, &["std::thread::sleep"])
+                {
+                    self.add(item.span().start().line, SYNC_SLEEP_AWAIT, "Sync Sleep in Async Code",
+                        Severity::Critical,
+                        "Blocking sleep appears in an async function. Verify which thread executes it.",
+                        "Use tokio::time::sleep(duration).await on executor workers.");
+                }
+                if self.async_context && path_matches(path, &[
+                    "std::fs::read", "std::fs::read_to_string", "std::fs::write",
+                    "std::fs::remove_file", "std::fs::remove_dir", "std::fs::remove_dir_all",
+                    "std::fs::create_dir", "std::fs::create_dir_all", "std::fs::copy",
+                    "std::fs::rename", "std::fs::File::open", "std::fs::File::create",
+                ]) {
+                    self.add(item.span().start().line, BLOCKING_IO_IN_ASYNC, "Blocking I/O in Async Code",
+                        Severity::High,
+                        "Synchronous std::fs I/O appears directly in an async body. Verify whether this blocks an executor worker.",
+                        "Use tokio::fs or execute blocking filesystem operations inside tokio::task::spawn_blocking.");
+                }
                 if self.loop_depth > 0 {
                     if item.args.len() == 1
                         && path_matches(path, &[
@@ -2264,8 +2292,9 @@ fn collect_duplicate_bounds(
 }
 
 fn single_argument_call(expression: &Expr, candidates: &[&str]) -> bool {
-    matches!(strip_parens(expression), Expr::Call(call)
-        if call.args.len() == 1
+    !conditional_expression(expression)
+        && matches!(strip_parens(expression), Expr::Call(call)
+        if call.attrs.is_empty() && call.args.len() == 1
             && matches!(call.func.as_ref(), Expr::Path(path)
                 if path.qself.is_none() && path_matches(&path.path, candidates)))
 }
@@ -2401,6 +2430,24 @@ fn qualified_fallible_io(expression: &Expr) -> bool {
             if function.qself.is_none() && blocking_filesystem_path(&function.path)))
 }
 
+fn direct_std_command(mut expression: &Expr) -> bool {
+    loop {
+        if conditional_expression(expression) {
+            return false;
+        }
+        match strip_parens(expression) {
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && matches!(call.method.to_string().as_str(),
+                    "arg" | "args" | "env" | "envs" | "env_remove" | "env_clear"
+                    | "current_dir" | "stdin" | "stdout" | "stderr") =>
+            {
+                expression = &call.receiver;
+            }
+            _ => return single_argument_call(expression, &["std::process::Command::new"]),
+        }
+    }
+}
+
 fn is_blocking_spawn(expression: &Expr) -> bool {
     single_argument_call(expression, &["tokio::task::spawn_blocking"])
         || matches!(strip_parens(expression), Expr::Call(call)
@@ -2452,8 +2499,8 @@ fn result_variant(pattern: &syn::Pat) -> Option<&'static str> {
     let syn::Pat::TupleStruct(pattern) = pattern else {
         return None;
     };
-    if pattern.qself.is_some() || pattern.elems.len() != 1
-        || !matches!(pattern.elems.first(), Some(syn::Pat::Wild(_)))
+    if pattern.qself.is_some() || !pattern.attrs.is_empty() || pattern.elems.len() != 1
+        || !matches!(pattern.elems.first(), Some(syn::Pat::Wild(wild)) if wild.attrs.is_empty())
     {
         return None;
     }
@@ -2476,12 +2523,12 @@ fn retry_without_visible_bound(loop_: &ExprLoop) -> Option<usize> {
     let mut success = false;
     let mut failure = false;
     for arm in &dispatch.arms {
-        if !arm.attrs.is_empty() {
+        if !arm.attrs.is_empty() || conditional_expression(&arm.body) {
             return None;
         }
         match (result_variant(&arm.pat)?, strip_parens(&arm.body)) {
-            ("Ok", Expr::Break(exit)) if exit.label.is_none() => success = true,
-            ("Err", Expr::Continue(next)) if next.label.is_none() => failure = true,
+            ("Ok", Expr::Break(exit)) if exit.label.is_none() && exit.attrs.is_empty() => success = true,
+            ("Err", Expr::Continue(next)) if next.label.is_none() && next.attrs.is_empty() => failure = true,
             _ => return None,
         }
     }
@@ -3062,7 +3109,7 @@ fn stringifying_error(expr: &Expr) -> bool {
             if path.qself.is_none() && path.path.is_ident(binding))
 }
 
-fn path_matches(path: &Path, candidates: &[&str]) -> bool {
+pub(super) fn path_matches(path: &Path, candidates: &[&str]) -> bool {
     candidates.iter().any(|candidate| {
         let mut expected = candidate.split("::");
         path.segments.iter().all(|segment|

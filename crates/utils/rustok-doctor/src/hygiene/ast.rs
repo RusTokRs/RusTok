@@ -337,7 +337,7 @@ impl<'ast> Visit<'ast> for AstVisitor {
     }
 
     fn visit_macro(&mut self, item: &'ast Macro) {
-        if last_segment(&item.path).as_deref() == Some("select")
+        if rust_patterns::path_matches(&item.path, &["select", "tokio::select"])
             && let Some(method) = select_cancel_unsafe_method(&item.tokens)
         {
             self.add(
@@ -601,6 +601,8 @@ fn method_call_in_tokens(tokens: &[TokenTree]) -> Option<&'static str> {
     for (index, token) in tokens.iter().enumerate() {
         if is_punct(token, '.')
             && let Some(TokenTree::Ident(method)) = tokens.get(index + 1)
+            && matches!(tokens.get(index + 2), Some(TokenTree::Group(group))
+                if group.delimiter() == proc_macro2::Delimiter::Parenthesis)
             && let Some(unsafe_method) = cancel_unsafe_method(&method.to_string())
         {
             return Some(unsafe_method);

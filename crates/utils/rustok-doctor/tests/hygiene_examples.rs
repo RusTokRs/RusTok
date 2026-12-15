@@ -3167,3 +3167,70 @@ struct Ordinary { source: String }
     assert!(collisions.iter().all(|f| f.evidence == rustok_doctor::Evidence::Ast
         && !f.suggested_fix.as_deref().unwrap_or("").contains("source(false)")));
 }
+
+#[test]
+fn async_blocking_io_respects_execution_boundaries() {
+    let source = r#"async fn outer() {
+    std::thread::sleep(duration);
+    std::fs::read(path);
+    let builder = std::process::Command::new("tool");
+    std::process::Command::new("tool").arg("arg").output();
+    let later = || { std::thread::sleep(duration); std::fs::read(path); };
+    tokio::task::spawn_blocking(|| std::fs::read(path)).await;
+    fn nested() { std::thread::sleep(duration); std::fs::read(path); }
+    let future = async { std::fs::read(path); };
+}
+fn sync() {
+    let future = async { std::thread::sleep(duration); };
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/runtime.rs"), source);
+    for (rule, expected) in [
+        ("P-SYNC-SLEEP-AWAIT", &[2, 12][..]),
+        ("P-BLOCKING-IO-IN-ASYNC", &[3, 5, 9][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == rule)
+            .map(|f| { assert_eq!(f.evidence, rustok_doctor::Evidence::Ast); f.line }).collect();
+        assert_eq!(lines, expected, "{rule}");
+    }
+}
+
+#[test]
+fn unrelated_checks_do_not_suppress_network_allocation_candidates() {
+    let source = r#"fn unbounded() {
+    let len = u32::from_be_bytes(buf) as usize;
+    validate_header(header)?;
+    let limit = MAX_OTHER;
+    let capacity = len.max(32);
+    let bytes = vec![0u8; len];
+}
+fn other_name() {
+    let len = u32::from_be_bytes(buf) as usize;
+    let bytes = vec![0u8; length];
+}
+fn bounded() {
+    let len = u32::from_be_bytes(buf) as usize;
+    ensure_frame_size(len, max)?;
+    let bytes = Vec::with_capacity(len);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/protocol.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-UNBOUNDED-ALLOC-OOM")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [2]);
+}
+
+#[test]
+fn select_review_requires_a_call_in_a_tokio_shaped_macro() {
+    let source = r#"async fn run() {
+    tokio::select! { _ = writer.write_all(bytes) => {} }
+    custom::select! { _ = writer.write_all(bytes) => {} }
+    tokio::select! { _ = operation(writer.lock) => {} }
+    tokio::select! { _ = rx.recv() => { writer.write_all(bytes).await; } }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/runtime.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RUST-SELECT-CANCEL-UNSAFE")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [2]);
+}

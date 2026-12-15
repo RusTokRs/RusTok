@@ -285,24 +285,31 @@ fn unbounded_network_allocation(window: &[&str]) -> Option<String> {
     let captures = parse_len.captures(line)?;
     let var_name = captures[1].to_owned();
 
-    for following in window.iter().skip(1).take(8) {
-        if following.contains("MAX_")
-            || following.contains("ensure_")
-            || following.contains("validate_")
-            || following.contains(".min(")
-            || following.contains(".max(")
-            || following.contains(&format!("{var_name} >"))
-            || following.contains(&format!("{var_name} <"))
-            || following.contains(&format!("{var_name} =="))
-            || following.contains(&format!("contains(&{var_name})"))
-            || following.contains(&format!("contains(&&{var_name})"))
+    let allocation = re!(r"\b(?:vec!\s*\[[^;\]]*;\s*([A-Za-z_]\w*)\s*\]|Vec\s*::\s*with_capacity\s*\(\s*([A-Za-z_]\w*)\s*\))");
+    let ensure = re!(r"^\s*ensure_frame_size\s*\(\s*([A-Za-z_]\w*)\s*,\s*(?:[A-Za-z_]\w*|\d+)\s*\)\s*\?\s*;");
+    let upper = re!(r"^\s*if\s+([A-Za-z_]\w*)\s*>\s*(?:MAX_[A-Za-z_0-9]+|\d+)\s*\{\s*$");
+    let inline_upper = re!(r"^\s*if\s+([A-Za-z_]\w*)\s*>\s*(?:MAX_[A-Za-z_0-9]+|\d+)\s*\{\s*return\s+Err\s*\([^;]*\)\s*;\s*\}\s*$");
+    let reject = re!(r"^\s*return\s+Err\s*\([^;]*\)\s*;\s*$");
+    for (index, following) in window.iter().enumerate().skip(1).take(8) {
+        if ensure.captures(following).is_some_and(|c| c[1] == var_name)
+            || inline_upper.captures(following).is_some_and(|c| c[1] == var_name)
+            || (upper.captures(following).is_some_and(|c| c[1] == var_name)
+                && window.get(index + 1).is_some_and(|line| reject.is_match(line))
+                && window.get(index + 2).is_some_and(|line| line.trim() == "}"))
         {
             return None;
         }
-        if re!(r"\b(?:vec!\s*\[|Vec\s*::\s*with_capacity\s*\()").is_match(following)
-            && following.contains(&var_name)
+        if allocation.captures_iter(following).any(|c|
+            c.get(1).or_else(|| c.get(2)).is_some_and(|name| name.as_str() == var_name))
         {
             return Some(var_name);
+        }
+        // Do not associate the parsed length with a later function or binding.
+        if following.trim_start().starts_with('}')
+            || re!(r"^\s*let\s+(?:mut\s+)?([A-Za-z_]\w*)\b")
+                .captures(following).is_some_and(|c| c[1] == var_name)
+        {
+            break;
         }
     }
     None
@@ -823,7 +830,9 @@ pub(crate) fn scan_crate_source_with_status(
             pending_async = false;
         }
         if async_depth.is_some() && !test_context {
-            if re!(r"\bstd::thread::sleep\s*\(").is_match(code_part) {
+            if (parsed.is_none() || scan.vendored || scan.build_file)
+                && re!(r"\bstd::thread::sleep\s*\(").is_match(code_part)
+            {
                 scan.add(
                     line_number,
                     SYNC_SLEEP_AWAIT,
@@ -836,7 +845,7 @@ pub(crate) fn scan_crate_source_with_status(
             let blocking_fs = re!(
                 r"\bstd::fs::(?:read|read_to_string|write|remove_file|remove_dir|remove_dir_all|create_dir|create_dir_all|copy|rename|File::open|File::create)\s*\("
             );
-            if blocking_fs.is_match(code_part) {
+            if (parsed.is_none() || scan.vendored || scan.build_file) && blocking_fs.is_match(code_part) {
                 scan.add(
                     line_number,
                     BLOCKING_IO_IN_ASYNC,
@@ -846,7 +855,9 @@ pub(crate) fn scan_crate_source_with_status(
                     "Use tokio::fs or execute blocking filesystem operations inside tokio::task::spawn_blocking.",
                 );
             }
-            if re!(r"\bstd::process::Command::new\s*\(").is_match(code_part) {
+            if (parsed.is_none() || scan.vendored || scan.build_file)
+                && re!(r"\bstd::process::Command::new\s*\(").is_match(code_part)
+            {
                 scan.add(
                     line_number,
                     BLOCKING_IO_IN_ASYNC,
