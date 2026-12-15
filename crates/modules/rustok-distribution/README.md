@@ -155,3 +155,31 @@ UI surface or missing historical publication is fabricated by this bridge.
 With `mod-ai` and `mod-order`, `build_runtime_extensions` installs one
 read-only factory when both owners are registered. See the
 [conversion example](../../../docs/modules/module-presets-plan.md#ai-order-worked-example).
+
+## Staged Category Media release listener
+
+The staged binding now supplies a named `taxonomy_category_media_release`
+EventHandler from the exact selected Media pair. It accepts only the validated
+sealed committed-detachment fact; calls Media release for the exact tenant,
+Taxonomy namespace, assignment and asset; then confirms absence by exact lookup.
+Failures return a handler error and do not acknowledge delivery. The same
+assignment/asset uses the same release key on replay. Registration into the
+boot-owned dispatcher and the authorized Media service identity remain pending;
+no publisher or subscriber is active. Regression definitions are unrun.
+
+Staged administrative cleanup accepts only an exact retired, never-committed
+journal identity, checks the permanent assignment registry and live slot
+absence, and mints an opaque Taxonomy proof for the selected Media cleanup
+port. The explicit Distribution maintenance adapter requires prior deployment
+admission of the permanent Media generation fence; ordinary port presence
+does not establish this. It uses a separate stable cleanup receipt key and
+confirms current absence after release. No database transaction crosses Media
+I/O. A failed/unknown result leaves Retired; a successful confirmation records
+the operator in the journal and inventory reports Released. Replay after a
+local unknown commit is safe under the same admitted authority. Already
+retired identities can be cleaned even if the Category is gone; retirement of
+previously unretired deleted-category attempts remains open. Released history
+is not current Media evidence after an authority change/restore and does not
+permit tenant deletion. Migration rollback refuses to discard cleanup evidence.
+No admin transport, automatic runtime activation, or old-writer cutover is
+enabled. Source regression definitions are unrun.

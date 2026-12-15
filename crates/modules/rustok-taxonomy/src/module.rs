@@ -8,15 +8,29 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use rustok_api::Permission;
 use rustok_core::{
     HealthStatus, MigrationDependencyDescriptor, MigrationSource, ModuleKind,
-    ModuleRuntimeExtensions, RusToKModule,
+    ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleRuntimeExtensions, RusToKModule,
+    events::EventHandler,
 };
 use sea_orm_migration::MigrationTrait;
 
 use crate::{migrations, seo_targets};
+
+/// Deployment-admitted bridge to the Media owner. Taxonomy registers the
+/// listener through the ordinary module registry, never a second dispatcher.
+#[derive(Clone)]
+pub struct TaxonomyCategoryMediaReleaseListener(Arc<dyn EventHandler>);
+
+impl TaxonomyCategoryMediaReleaseListener {
+    pub fn new(handler: Arc<dyn EventHandler>) -> Self {
+        Self(handler)
+    }
+}
 
 /// Scope-aware taxonomy dictionary for shared and module-local terms.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -67,6 +81,16 @@ impl RusToKModule for TaxonomyModule {
 
     async fn health(&self) -> HealthStatus {
         HealthStatus::Healthy
+    }
+
+    fn register_event_listeners(
+        &self,
+        registry: &mut ModuleEventListenerRegistry,
+        ctx: &ModuleEventListenerContext<'_>,
+    ) {
+        if let Some(listener) = ctx.extensions.get::<TaxonomyCategoryMediaReleaseListener>() {
+            registry.register_boxed(listener.0.clone());
+        }
     }
 
     fn register_runtime_extensions(

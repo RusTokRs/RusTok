@@ -194,3 +194,8 @@ Explicit `FluentValue::None` arguments now produce a missing-reference error
 when read. Callback results of `None` are failures, not successful empty
 interpolations or default selectors. Unused optional arguments, explicit
 empty strings and omitted term-local selectors retain their distinct meanings.
+
+- The resolver separately bounds active expression frames to 100 across
+  reference and argument evaluation. Depth exhaustion is a fatal
+  `ExpressionDepthLimitExceeded` diagnostic, independent of placeable,
+  work and UTF-8 materialization budgets.

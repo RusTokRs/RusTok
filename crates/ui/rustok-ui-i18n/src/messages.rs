@@ -601,7 +601,9 @@ fn insert_schema_node(
 /// strategy. Units are not measured heap bytes. The budget is independent of reference-chain depth.
 pub const MAX_SCHEMA_EXPANSION_UNITS: usize = 16 * 1024 * 1024;
 
-/// Aggregate retained variable-schema budget for a strict multi-locale catalog.
+/// Aggregate retained public schema budget for a strict multi-locale catalog.
+/// This accounts for entries, values, attributes and variable names, including
+/// schemas with no caller variables. Units are not measured heap bytes.
 pub(crate) const MAX_CATALOG_SCHEMA_UNITS: usize = 64 * 1024 * 1024;
 
 pub(crate) fn charge_retained_catalog_schema(
@@ -609,16 +611,23 @@ pub(crate) fn charge_retained_catalog_schema(
     remaining: &mut usize,
     schemas: &LocaleSchema,
 ) -> Result<(), BundleBuildError> {
-    for entry in schemas.values() {
-        for schema in entry.value.iter().chain(entry.attributes.values()) {
+    let mut charge = |cost: usize| -> Result<(), BundleBuildError> {
+        *remaining = remaining.checked_sub(cost).ok_or_else(|| {
+            BundleBuildError::SchemaExpansionLimit {
+                locale: locale.to_string(),
+                max_units: MAX_CATALOG_SCHEMA_UNITS,
+            }
+        })?;
+        Ok(())
+    };
+    for (message, entry) in schemas {
+        charge(64usize.saturating_add(message.len()))?;
+        for (name_len, schema) in entry.value.iter().map(|value| (0, value)).chain(
+            entry.attributes.iter().map(|(name, schema)| (name.len(), schema)),
+        ) {
+            charge(64usize.saturating_add(name_len))?;
             for variable in &schema.variables {
-                let cost = 64usize.saturating_add(variable.len());
-                *remaining = remaining.checked_sub(cost).ok_or_else(|| {
-                    BundleBuildError::SchemaExpansionLimit {
-                        locale: locale.to_string(),
-                        max_units: MAX_CATALOG_SCHEMA_UNITS,
-                    }
-                })?;
+                charge(64usize.saturating_add(variable.len()))?;
             }
         }
     }
@@ -930,6 +939,30 @@ pub fn extract_locale_schemas(
         .collect())
 }
 
+/// Cross-locale public caller-variable compatibility policy.
+///
+/// Neither policy permits extra localized message identities, values, or
+/// attributes. Missing localized patterns remain eligible for fallback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SchemaVariablePolicy {
+    /// Preserve the strict workspace contract: every present localized
+    /// pattern must declare exactly the default pattern's variable set.
+    #[default]
+    Exact,
+    /// Match next-fluent's caller compatibility rule: translations may omit
+    /// variables but cannot introduce new caller requirements.
+    AllowSubset,
+}
+
+impl SchemaVariablePolicy {
+    fn accepts(self, expected: &MessageSchema, actual: &MessageSchema) -> bool {
+        match self {
+            Self::Exact => actual.variables == expected.variables,
+            Self::AllowSubset => actual.variables.is_subset(&expected.variables),
+        }
+    }
+}
+
 /// Validates that message value and attribute schemas match the default locale.
 ///
 /// Missing localized values/attributes are allowed because runtime lookup falls
@@ -939,6 +972,19 @@ pub fn extract_locale_schemas(
 pub fn validate_catalog_schemas(
     bundles: &[(&str, &str)],
     default_locale: &str,
+) -> Result<(), BundleBuildError> {
+    validate_catalog_schemas_with_policy(bundles, default_locale, SchemaVariablePolicy::Exact)
+}
+
+/// Validates catalog schemas with an explicit public variable policy.
+///
+/// Resource syntax, exact reference integrity, normalized locale identity,
+/// expansion limits and extra-pattern checks are identical to the strict
+/// validator. This is runtime compatibility, not a translation completeness check.
+pub fn validate_catalog_schemas_with_policy(
+    bundles: &[(&str, &str)],
+    default_locale: &str,
+    policy: SchemaVariablePolicy,
 ) -> Result<(), BundleBuildError> {
     let normalized_default = normalize_default_locale(default_locale)?;
     check_catalog_limits(bundles)?;
@@ -956,12 +1002,13 @@ pub fn validate_catalog_schemas(
         locale_schemas.insert(normalized, schemas);
     }
 
-    validate_schema_parity(&locale_schemas, &normalized_default)
+    validate_schema_parity(&locale_schemas, &normalized_default, policy)
 }
 
 fn validate_schema_parity(
     locale_schemas: &CatalogSchemas,
     normalized_default: &str,
+    policy: SchemaVariablePolicy,
 ) -> Result<(), BundleBuildError> {
     let default_schemas = match locale_schemas.get(normalized_default) {
         Some(schemas) => schemas,
@@ -998,7 +1045,7 @@ fn validate_schema_parity(
                         message: message.clone(),
                     });
                 }
-                (Some(expected), Some(actual)) if actual.variables != expected.variables => {
+                (Some(expected), Some(actual)) if !policy.accepts(expected, actual) => {
                     return Err(BundleBuildError::MessageSchemaMismatch {
                         locale: locale.clone(),
                         message: message.clone(),
@@ -1021,7 +1068,7 @@ fn validate_schema_parity(
 
             for (attribute, expected) in &default_schema.attributes {
                 if let Some(actual) = locale_schema.attributes.get(attribute)
-                    && actual.variables != expected.variables
+                    && !policy.accepts(expected, actual)
                 {
                     return Err(BundleBuildError::MessageAttributeSchemaMismatch {
                         locale: locale.clone(),
@@ -1076,10 +1123,18 @@ impl UiMessages {
     /// This is intended for tests and CI. Production startup code that wants to
     /// validate once and reuse the exact validated catalog should call [`Self::prepare`].
     pub fn validate(&self) -> Result<(), BundleBuildError> {
+        self.validate_with_schema_policy(SchemaVariablePolicy::Exact)
+    }
+
+    /// Validates all resources with an explicit caller-variable policy.
+    pub fn validate_with_schema_policy(
+        &self,
+        policy: SchemaVariablePolicy,
+    ) -> Result<(), BundleBuildError> {
         let default_locale = normalize_default_locale(self.default_locale)?;
         let (fluent_catalog, schemas) = try_build_fluent_catalog_with_schemas(self.bundles)?;
         ensure_default_locale_present(&fluent_catalog, &default_locale)?;
-        validate_schema_parity(&schemas, &default_locale)
+        validate_schema_parity(&schemas, &default_locale, policy)
     }
 
     /// Builds a fail-closed catalog once and returns an owned prepared runtime.
@@ -1089,10 +1144,18 @@ impl UiMessages {
     /// default locale must be present in that exact catalog, and message schemas
     /// must match across all locales.
     pub fn prepare(&self) -> Result<PreparedUiMessages, BundleBuildError> {
+        self.prepare_with_schema_policy(SchemaVariablePolicy::Exact)
+    }
+
+    /// Prepares a fail-closed catalog using an explicit caller-variable policy.
+    pub fn prepare_with_schema_policy(
+        &self,
+        policy: SchemaVariablePolicy,
+    ) -> Result<PreparedUiMessages, BundleBuildError> {
         let default_locale = normalize_default_locale(self.default_locale)?;
         let (fluent_catalog, schemas) = try_build_fluent_catalog_with_schemas(self.bundles)?;
         ensure_default_locale_present(&fluent_catalog, &default_locale)?;
-        validate_schema_parity(&schemas, &default_locale)?;
+        validate_schema_parity(&schemas, &default_locale, policy)?;
         Ok(PreparedUiMessages {
             default_locale,
             fluent_catalog,
@@ -1829,7 +1892,9 @@ mod retained_schema_budget_tests {
                 attributes: BTreeMap::from([(String::from("label"), schema)]),
             },
         )]);
-        let mut remaining = 4 * (64 + 4);
+        let per_locale = (64 + "message".len()) + 64 + (64 + "label".len())
+            + 2 * (64 + "name".len());
+        let mut remaining = 2 * per_locale;
         charge_retained_catalog_schema("en", &mut remaining, &entries).unwrap();
         charge_retained_catalog_schema("fr", &mut remaining, &entries).unwrap();
         assert_eq!(remaining, 0);
@@ -1839,4 +1904,32 @@ mod retained_schema_budget_tests {
                 if locale == "de" && max_units == MAX_CATALOG_SCHEMA_UNITS
         ));
     }
+    #[test]
+    fn retained_budget_counts_empty_values_and_attribute_only_entries() {
+        let empty = MessageSchema { variables: BTreeSet::new() };
+        let entries = BTreeMap::from([
+            (
+                String::from("plain"),
+                MessageEntrySchema { value: Some(empty.clone()), attributes: BTreeMap::new() },
+            ),
+            (
+                String::from("field"),
+                MessageEntrySchema {
+                    value: None,
+                    attributes: BTreeMap::from([(String::from("hint"), empty)]),
+                },
+            ),
+        ]);
+        let cost = (64 + 5) + 64 + (64 + 5) + (64 + 4);
+        let mut remaining = cost;
+        charge_retained_catalog_schema("en", &mut remaining, &entries).unwrap();
+        assert_eq!(remaining, 0);
+        let mut remaining = cost - 1;
+        assert!(matches!(
+            charge_retained_catalog_schema("en", &mut remaining, &entries),
+            Err(BundleBuildError::SchemaExpansionLimit { locale, max_units })
+                if locale == "en" && max_units == MAX_CATALOG_SCHEMA_UNITS
+        ));
+    }
+
 }

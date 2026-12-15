@@ -81,3 +81,22 @@
 
 - `MediaService::inventory_storage` and `storage_inventory::MediaStorageInventory`:
   trusted operator-only tenant inventory, no transport port or deletion authority.
+
+## Reserved Taxonomy reference namespace (source only)
+
+The existing Media reference ports reserve normalized `taxonomy` for trusted
+owner grants: `media.reference.taxonomy.read` (lookup/list),
+`media.reference.taxonomy.retain`, and `media.reference.taxonomy.release`.
+Release also requires a service actor. Authorization precedes persistence and
+receipt replay. gRPC checks authenticated context (client claims are replaced
+by server authority) before invoking even an alternate provider. Embedded
+trusted adapters supply the required grants; raw in-process owner methods
+remain trusted owner internals. Other reference namespaces are unchanged.
+
+Standalone Media denies this namespace by default. A trusted deployment may
+explicitly set `RUSTOK_MEDIA_TAXONOMY_REFERENCE_ACCESS=true` to grant all three
+capabilities to its existing authenticated bearer principal. This is not a new
+per-tenant or per-module credential system; enable only for an already trusted
+Media host. No activation or migration is implied. Regressions are unrun.
+
+Embedded tenant hard-delete admission is now conservatively fenced by each owner when the local `tenants` relation exists at migration time. Taxonomy refuses deletion with legacy/protected Media slots or any retain journal history (including committed attempts until explicit retirement evidence is available). Media refuses native tenant cascades with live `taxonomy` holds. PostgreSQL uses nonwaiting relation/parent locks, read-committed visibility and RLS checks for parent admission; SQLite serializes writes. PostgreSQL tenant TRUNCATE is refused. New local Media-bearing rows/attempts cannot target a missing tenant. No cross-owner private-table query, synchronous release, or automatic tenant purge is added. Extracted profiles or a later-installed Tenant schema require separate coordinated retirement admission and verification; absence of a local trigger is not proof of safety. Existing temporary slot fence remains. Regression definitions are unrun.

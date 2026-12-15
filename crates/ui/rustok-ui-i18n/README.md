@@ -189,9 +189,21 @@ Missing term-local interpolation values produce resolver errors
 through the workspace-patched Fluent dependency; strict lookup fails and lenient lookup
 uses the literal fallback. Omitted term-local selectors may still select their default
 branch, and external arguments never supply term-local values.
+Public caller schemas are branch-independent: they include external selectors
+and variables in every variant, including through message references. A missing
+external selector is a runtime error, while a variable in an unselected branch
+need not be read at runtime. The workspace key inventory checks the full declared
+contract for statically known argument sets, matching next-fluent typegen rather
+than attempting to predict which variant a call will select.
 High-level lookup rejects explicit `FluentValue::Error` arguments before selection. Cross-locale
 validation rejects duplicate normalized locale identities and normalizes the configured
 default locale before comparing values and attributes with default-locale contracts.
+The default `Exact` policy requires equal variable sets. Callers that need
+next-fluent-compatible variable admission can explicitly select
+`SchemaVariablePolicy::AllowSubset` with `validate_catalog_schemas_with_policy`,
+`validate_with_schema_policy`, or `prepare_with_schema_policy`. Extra public
+patterns and additional variables remain errors; missing patterns can fall back.
+The workspace authoring gate retains its stricter completeness and exact-variable policy.
 
 ## Interactions
 
@@ -220,8 +232,14 @@ and are **not** implemented by the current runtime:
   Explicit rounding uses half-expand and updates the selector value and visible
   fraction scale before plural selection. An explicit maximum fraction precision
   clamps inherited literal/nested NUMBER scale instead of erasing it. An explicit minimum is a padding floor and retains inherited scale within the maximum. Fraction and significant digit options
-  cannot be mixed in the same call. Rounded values must remain representable by
-  Fluent's bounded f64/u64 plural contract. Numeric FTL literals (including selector keys and
+  cannot be mixed in the same call. Nested calls can change precision mode after
+  the inner value is normalized; sign is retained when a negative number rounds
+  to zero, while exact selectors treat both zero signs equally.
+  Rounded values must remain representable by
+  Fluent's bounded f64/u64 plural contract. Decimal NUMBER additionally enforces
+  the shared JavaScript safe-integer magnitude (2^53 - 1) before and after rounding,
+  including directly authored NUMBER operands. Raw interpolation and dimension
+  display retain their own existing bounds. Numeric FTL literals (including selector keys and
   function arguments) must preserve their decimal value through Fluent's f64 conversion;
   trailing fractional zeroes remain valid. Large integral f64 values whose shortest
   decimal differs from their exact binary integer are rejected as well; use exact
@@ -253,7 +271,10 @@ and are **not** implemented by the current runtime:
   A percent maximum clamps the scaled input's visible fractional scale without
   discarding trailing zeroes that fit; a minimum is a padding floor. Numeric
   precision options treat signed zero as zero where zero is within their bounds.
-  Direct use of either style as a Fluent selector is rejected. Both use locale-default
+  The direct FTL functions `CURRENCY($amount, currency: "USD")` and
+  `PERCENT($ratio, maximumFractionDigits: 2)` share the same options, validation and
+  cached display formatters. They do not accept a `style` override.
+  Direct use of either style or display function as a Fluent selector is rejected. Both use locale-default
   grouping (`useGrouping: "true"` or `1`; disabling grouping is unsupported);
   currency display is the standard symbol only. ICU4X 2.2's experimental
   formatters are pinned behind private adapters. Accounting patterns, currency name/code
@@ -265,14 +286,21 @@ and are **not** implemented by the current runtime:
   Literal Fluent options `calendar`, `hourCycle` and `numberingSystem` override the
   corresponding source-catalog preferences; the input remains ISO Gregorian.
   A bounded per-bundle preference/style cache isolates these overrides.
-  No options means medium date. Without a zone, offset-free wall times retain
+  No options means medium date. Nested DATETIME calls retain the original
+  typed temporal value and explicit style/preferences rather than reparsing
+  localized text. Outer options override matching inner options; a resolved
+  instant remains an instant when its zone changes. Direct DATETIME selectors
+  are rejected; use a separate selector argument.
+  Without a zone, offset-free wall times retain
   their fields and offset-bearing timestamps are converted to UTC, like Unix
   milliseconds. Both paths accept 1–9 fractional digits. An explicit IANA `timeZone` or Rust
   `format_in_time_zone` / `format_unix_millis_in_time_zone` uses bundled chrono-tz
   rules, including DST and historical offsets. IANA identifiers are ASCII case-insensitive.
-  Zoned strings accept Z, ±HH:MM and
-  optional 1–9 fractional digits. Offset-free local times in gaps or overlaps
-  are rejected; date-only values are not instants. The host chooses the zone.
+  Zoned Fluent DATETIME requires an instant (Unix milliseconds or an ISO
+  timestamp with Z or ±HH:MM); offset-free civil values cannot be zoned,
+  including through nested calls. ISO strings accept 1–9 fractional digits.
+  The direct Rust API additionally resolves unambiguous local wall times
+  in a chosen zone and rejects gaps or overlaps. The host chooses the zone.
   Localized zone-name display, fractional-second display, individual ECMA-402
   fields and time styles long/full remain unsupported. The explicit formatter
   honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
@@ -338,8 +366,10 @@ sets are not materialized or charged as public caller schemas. Exceeding the bud
 `BundleBuildError::SchemaExpansionLimit`; it is not a measured memory cap or
 a limit on reference depth, catalog count, or raw FTL source size. Strict
 multi-locale validation and construction also share a 67,108,864-unit budget
-for retained public variable sets across all locale schemas, with the same
-64-plus-name-length accounting. The per-resource expansion budget remains
+for retained public entries, value/attribute patterns and variable sets across all
+locale schemas. Each entry, pattern and variable costs 64 logical units plus
+its retained identifier length (a value pattern has no separate identifier).
+Empty variable sets therefore cannot bypass the aggregate budget. The per-resource expansion budget remains
 independent; lazy and lenient construction do not retain all locale schemas.
 
 The patched Fluent resolver reports failed registered functions as
@@ -393,3 +423,37 @@ FTL resources may start with one UTF-8 BOM; LF and CRLF files are supported.
 The leading BOM counts toward the original source-byte limit, and parser
 error offsets retain their original positions. Duplicate-entry rejection is
 unchanged.
+
+### Value aliases and explicit attribute fallback
+
+Rust dotted message keys are aliases of kebab-case value identifiers, not
+implicit attribute paths. Use the explicit attribute APIs to address a message
+attribute, even when its spelling collides with a dashed value identifier.
+Each requested pattern follows the locale fallback chain independently. Missing
+patterns permit fallback; formatting failures in an existing pattern terminate
+the lookup. Eager and lazy facades share this rule. Unlike Rust's value-only
+aliases, next-fluent additionally supports dotted attribute paths, with value
+precedence within a bundle and bundle precedence across locales.
+
+### Active resolver depth
+
+The vendored Rust resolver also limits the combined active message/term pattern
+references and call-argument evaluation frames to 100. This is independent of
+the cumulative placeable and operation budgets, so a chain of nested function
+calls spanning otherwise shallow messages cannot exhaust the native stack
+before the resolver stops. Exhaustion is fatal for buffered and streaming
+formatting and reports `ResolverError::ResolutionDepthExceeded`. The counter
+is local to a resolution. The next-fluent resolver limits active expression
+frames to 100; the two implementations do not count identical frame types.
+
+`MAX_EXPRESSION_DEPTH` (100 active resolver frames) bounds nested expression
+evaluation across message references and call arguments, separately from the
+parser's per-source nesting limit, counted steps and expanded placeables.
+Exhaustion produces `ExpressionDepthLimitExceeded`, aborts buffered and
+streaming resolution, and does not carry state into subsequent formatting calls.
+
+Raw Rust function calls reject non-finite numeric arguments and results with
+`ResolverError::InvalidNumber` before evaluating later arguments, invoking
+an enclosing callback or selecting a default variant. This also applies to
+raw bundle use outside the checked UI facade. Finite custom numeric values
+retain the existing formatting and selector-specific admission rules.

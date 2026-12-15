@@ -55,9 +55,18 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                     scope.write_ref_error(w, self)
                 }
             }
-            Self::NumberLiteral { .. } => {
-                let value = self.resolve(scope);
-                scope.write_value(w, &value)
+            Self::NumberLiteral { value } => {
+                // The enclosing expression has already acquired a frame.
+                // Do not count its numeric leaf again as an argument frame.
+                let number = match FluentNumber::try_exact_literal(value) {
+                    Ok(number) => FluentValue::Number(number),
+                    Err(_) => {
+                        scope.add_error(ResolverError::InvalidNumber);
+                        scope.dirty = true;
+                        FluentValue::Error
+                    }
+                };
+                scope.write_value(w, &number)
             }
             Self::TermReference {
                 id,
@@ -210,7 +219,7 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
         R: Borrow<FluentResource>,
         M: MemoizerKind,
     {
-        match self {
+        scope.with_expression(FluentValue::Error, |scope| match self {
             Self::StringLiteral { value } => {
                 // Decode into a bounded buffer instead of allocating from the
                 // authored length (which may include escapes).
@@ -293,6 +302,6 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                     result.into()
                 }
             }
-        }
+        })
     }
 }

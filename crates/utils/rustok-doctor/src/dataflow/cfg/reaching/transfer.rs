@@ -1,10 +1,11 @@
 //! Map CFG nodes and edges to the shared transfer primitives. No solver or
 //! semantic call summaries live here. Unsupported effects remain explicit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Analysis, DefinitionId, DefinitionKind, Error, NodeId, NodeKind, QueryBudget};
 use crate::dataflow::{
+    Classification, MutationPolicy,
     bindings::{BindingId, Resolution, ScopeId},
     facts::{FactError, State, transfer::{Effect, Literal, Value}},
     traversal::{Access, ScopeKey, direct_pattern, transparent},
@@ -12,12 +13,9 @@ use crate::dataflow::{
 
 const DEPTH: usize = 128;
 
-pub(super) type AppendSelector = for<'a> fn(&'a syn::Expr) -> Option<(&'a syn::Expr, &'a syn::Expr)>;
-
-pub(super) struct Append<P> {
-    target: BindingId,
-    source: Option<BindingId>,
-    property: Option<P>,
+pub(super) enum Mutation<P> {
+    Append { target: BindingId, source: Option<BindingId>, property: Option<P> },
+    Reset(BindingId),
 }
 
 enum Operation {
@@ -45,9 +43,10 @@ impl Transfers {
         let mut paths = BTreeMap::new();
         for usage in &analysis.root.uses {
             work.charge(1)?;
-            if !usage.optional
-                && let Resolution::Local(binding) = usage.resolution
-            {
+            // Conditional execution is represented by CFG edges. A
+            // resolved local on the enabled path keeps its identity; an
+            // ambiguous conditional shadow still resolves as Unknown.
+            if let Resolution::Local(binding) = usage.resolution {
                 let _previous = paths.insert(usage.path, (binding, usage.access));
             }
         }
@@ -97,16 +96,17 @@ impl Transfers {
     /// identities and direct-pattern policy as ordinary transfer lowering.
     pub(super) fn seed_properties<P: Clone + Ord>(
         analysis: &Analysis<'_>, work: &mut QueryBudget,
-        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
-    ) -> Result<BTreeMap<DefinitionId, P>, Error> {
+        classify: &mut impl FnMut(&syn::Expr) -> Classification<P>,
+    ) -> Result<BTreeMap<DefinitionId, Classification<P>>, Error> {
         let mut seeds = BTreeMap::new();
         for (index, definition) in analysis.definitions.iter().enumerate() {
             work.charge(1)?;
             let node = analysis.graph.node(definition.node).ok_or(Error::Identity)?;
-            if let Some(expr) = rhs(&node.kind, definition.kind)
-                && let Some(property) = classify(expr)
-            {
-                let _previous = seeds.insert(DefinitionId(index), property);
+            if let Some(expr) = rhs(&node.kind, definition.kind) {
+                let classification = classify(expr);
+                if !matches!(&classification, Classification::Unknown) {
+                    let _previous = seeds.insert(DefinitionId(index), classification);
+                }
             }
         }
         Ok(seeds)
@@ -115,19 +115,30 @@ impl Transfers {
     /// Lower selected append shapes once. Compound assignments retain their
     /// opaque ordering; restrict the source to direct value/borrow or a
     /// rule-classified expression, never invent a nested evaluation result.
-    pub(super) fn seed_appends<P: Clone + Ord>(
+    pub(super) fn seed_mutations<P: Clone + Ord>(
         analysis: &Analysis<'_>, work: &mut QueryBudget,
-        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
-        select: AppendSelector,
-    ) -> Result<BTreeMap<NodeId, Append<P>>, Error> {
+        classify: &mut impl FnMut(&syn::Expr) -> Classification<P>,
+        policy: MutationPolicy,
+    ) -> Result<BTreeMap<NodeId, Mutation<P>>, Error> {
         let mut paths = BTreeMap::new();
         for usage in &analysis.root.uses {
             work.charge(1)?;
-            if !usage.optional && let Resolution::Local(binding) = usage.resolution {
+            if let Resolution::Local(binding) = usage.resolution {
                 let _previous = paths.insert(usage.path, (binding, usage.access));
             }
         }
-        let mut appends = BTreeMap::new();
+        let mut reset_locals = BTreeSet::new();
+        for definition in &analysis.definitions {
+            work.charge(1)?;
+            let node = analysis.graph.node(definition.node).ok_or(Error::Identity)?;
+            if let NodeKind::Bind(local) = &node.kind
+                && direct_pattern(&local.pat, DEPTH).is_some()
+                && (policy.reset_pattern)(&local.pat)
+            {
+                reset_locals.insert(definition.binding);
+            }
+        }
+        let mut mutations = BTreeMap::new();
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
             work.charge(1)?;
             let (expression, access) = match &node.kind {
@@ -135,19 +146,34 @@ impl Transfers {
                 NodeKind::Compound(expr) => (*expr, Access::ReadWrite),
                 _ => continue,
             };
-            let Some((target, source)) = select(expression) else { continue; };
+            let Some((target, source)) = (policy.select)(expression) else { continue; };
+            let Some(source) = source else {
+                // A direct method receiver or explicitly borrowed local,
+                // never a projection, dereference or untyped alias.
+                if !matches!(&node.kind, NodeKind::Call(_)) { continue; }
+                let binding = local(target, &paths, Access::Value).or_else(|| {
+                    match value(target, &paths) {
+                        Value::Borrow { target, mutable: true } => Some(target),
+                        _ => None,
+                    }
+                });
+                if let Some(binding) = binding && reset_locals.contains(&binding) {
+                    let _previous = mutations.insert(NodeId(index), Mutation::Reset(binding));
+                }
+                continue;
+            };
             let Some(target) = local(target, &paths, access) else { continue; };
-            let property = classify(source);
+            let property = classify(source).candidate();
             let source = match value(source, &paths) {
                 Value::Local(binding) | Value::CloneCandidate(binding)
                 | Value::Borrow { target: binding, mutable: false } => Some(binding),
                 _ => None,
             };
             if property.is_some() || source.is_some() {
-                let _previous = appends.insert(NodeId(index), Append { target, source, property });
+                let _previous = mutations.insert(NodeId(index), Mutation::Append { target, source, property });
             }
         }
-        Ok(appends)
+        Ok(mutations)
     }
 
     pub(super) fn apply_node<P: Clone + Ord>(
@@ -165,15 +191,14 @@ impl Transfers {
 
     pub(super) fn apply_node_seeded<P: Clone + Ord, E: From<FactError>>(
         &self, node: NodeId, state: &mut State<Literal, P>,
-        seeds: &BTreeMap<DefinitionId, P>,
-        appends: &BTreeMap<NodeId, Append<P>>,
+        seeds: &BTreeMap<DefinitionId, Classification<P>>,
+        mutations: &BTreeMap<NodeId, Mutation<P>>,
         charge: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<(), E> {
         charge(state.entries() + 1)?;
         let mut next = state.clone();
-        if let Some(append) = appends.get(&node) {
-            charge(8 * (next.entries() + 4))?;
-            next.append_candidate(append.target, append.source, node.0, append.property.clone())?;
+        if let Some(Mutation::Append { target, source, property }) = mutations.get(&node) {
+            next.append_candidate(*target, *source, node.0, property.clone(), charge)?;
         }
         for operation in &self.nodes[node.0] {
             // Account for nested snapshots, alias scans and property copies
@@ -181,12 +206,25 @@ impl Transfers {
             charge(8 * (next.entries() + 4))?;
             match operation {
                 Operation::Assign(binding, definition, value) => {
-                    next.assign_with_property(*binding, *definition, value.clone(),
-                        seeds.get(definition).cloned())?;
+                    let classification = seeds.get(definition).cloned()
+                        .unwrap_or(Classification::Unknown);
+                    let value = if matches!(&classification, Classification::Independent(_))
+                        && matches!(value, Value::Unknown)
+                    {
+                        Value::Independent
+                    } else {
+                        value.clone()
+                    };
+                    next.assign_with_property(*binding, *definition, value,
+                        classification.candidate())?;
                 }
                 Operation::Mutate(binding) => next.effect(Effect::Places(&[*binding]))?,
                 Operation::Unknown => next.effect(Effect::Unknown)?,
             }
+        }
+        if let Some(Mutation::Reset(binding)) = mutations.get(&node) {
+            charge(8 * (next.entries() + 4))?;
+            next.reset_properties(*binding)?;
         }
         *state = next;
         Ok(())
@@ -231,7 +269,7 @@ impl Transfers {
     }
 }
 
-fn rhs<'ast>(kind: &NodeKind<'ast>, definition: DefinitionKind) -> Option<&'ast syn::Expr> {
+pub(super) fn rhs<'ast>(kind: &NodeKind<'ast>, definition: DefinitionKind) -> Option<&'ast syn::Expr> {
     match kind {
         NodeKind::Bind(local) if definition == DefinitionKind::Declaration
             && direct_pattern(&local.pat, DEPTH).is_some() =>

@@ -95,3 +95,132 @@
   persistence entities or creating a Taxonomy -> Forum dependency. Its real-owner
   transaction/rollback tests and the strict-reader missing-placement regression
   are authored but unexecuted until a Rust-enabled environment runs them.
+
+## Staged Category Media retention
+
+`TaxonomyCategoryMediaRetentionPort::retain_confirmed` is the narrow owner-side
+contract for an already authorized, newly allocated slot identity. A success
+requires current exact hold confirmation. It is not a local presentation commit,
+public delivery guarantee or release authorization. No active writer uses it yet.
+
+The explicit deployment binding is now admitted in the common host extension
+composition and captured by the Taxonomy module listener registry. Request and
+dispatcher snapshots share the same selected public/read/write instances.
+Absent bindings register no listener; inconsistent or duplicate selection fails
+closed. A running dispatcher cannot switch its binding, and the worker profile
+requires the existing durable transactional Events writer. The owner commands
+still do not publish detachment events or populate assignment IDs. Remote Media
+namespace authorization, digest admission and coordinated cutover remain pending.
+The registration regression is authored, not compiled or executed.
+
+The staged owner preparation now binds a nonnegative exact presentation revision,
+tenant/category identity and both slot generations before external retention.
+It allocates independent UUIDs for changed nonempty slots, validates only
+changed images, confirms every candidate before returning the opaque preparation,
+and checks the same snapshot under the canonical Category lock. Unchanged
+protected slots keep their UUID; unchanged legacy nonempty slots require the
+explicit backfill. The legacy writer/delete guard uses the same exact detachment
+calculation. At this preparation stage no SQL assignment write or event publication was
+enabled; the subsequent writer stage is recorded below. Regression definitions are unrun.
+
+Preparation also binds the canonical scope/key, checks tenant context before Media access, and tests partial confirmation failure. Generic retained preparation is restricted to full-scope global Categories; scoped module preparation is separate.
+
+The staged retained writer now consumes the opaque preparation, including its
+normalized presentation input, and rechecks the exact owner and slot snapshot
+under the Category lock. It shares the existing presentation CAS, persists
+asset and assignment IDs together, verifies the saved row, and appends each
+removed assignment through the transactional Events write-once API with the
+assignment UUID as envelope ID. A savepoint rolls back presentation and event
+writes together on error. No Media calls occur inside it. The SQL detachment
+fence remains installed and no live command invokes the staged writer; module
+membership admission, all-writer/deletion integration, digest regeneration,
+backfill, reconciliation and cutover remain pending. Source tests are unrun.
+
+Category hard-delete now captures exact protected generations under the owner
+lock, verifies Category/presentation absence after the owner delete and uses
+the same transactional write-once detachment publisher as presentation updates.
+Generic and cleanup-backed service deletes use their selected Events bus and
+roll back on a publication failure. Bare transaction-bound module term/leaf
+deletes have no admitted Events authority and refuse protected assignments;
+Product already refuses any thumbnail or cover in its deletion preflight and
+locked command, so its existing policy is unchanged. No synchronous Media
+call is added. The temporary SQL fence still blocks protected deletes in
+deployed schemas. Test-only fence removal exercises the staged path. All
+writer/provider admission and tenant-wide cascade handling, backfill,
+reconciliation, digest regeneration and production verification remain open.
+
+A staged tenant-scoped backfill scans only nonempty slots without assignment
+IDs in bounded UUID order (maximum 100 Categories). It retains and confirms
+only missing generations, preserves the existing asset and presentation fields,
+and commits each Category through the shared locked CAS writer. Failed
+candidates stop the page and are not advanced past the last committed cursor.
+Committed rows are skipped on retry; an uncommitted or ambiguous attempt can
+leave conservative orphan holds. This stage allocates fresh IDs for a new
+attempt; durable resume of uncommitted candidate IDs is not implemented and
+requires reconciliation before activation. No public-image visibility check
+is imposed on historical assets: the selected Media owner must confirm the
+exact hold or the candidate remains unprotected. No runtime caller is wired.
+Only run during the coordinated maintenance window; do not infer readiness
+from a completed page or skip failed candidates. The SQL fence remains.
+Source regression definitions are unrun.
+
+Staged Category Media reconciliation is read-only and walks independent
+Category and Media-hold pages (maximum 50 rows each; up to 100 exact hold
+identities per Category page). The selected Media pair supplies exact lookup
+and namespace-scoped list. Audit reports legacy slots, missing/mismatched
+holds, duplicate assignment observations, invalid local slots and orphan
+candidates. It rejects out-of-scope, duplicate or non-progressing Media
+responses, and bounds reverse lookup results. An orphan observation is not
+positive committed-detachment evidence: in-flight retain, partial backfill
+and ambiguous commits remain possible. Neither scan is a distributed
+snapshot; run both under quiescence for cutover evidence. No repair, release,
+durable pending-attempt recovery or runtime operator endpoint is enabled.
+Index/plan verification and owner-real integration remain pending. Source
+regression definitions are unrun.
+
+Staged command composition now includes an explicit retained Global Category
+service command and an opt-in in-process Product Taxonomy adapter constructor.
+Both require durable Events before retaining; Product checks the request's
+public provider identity against the selected retention runtime, preserves
+its membership recheck and presentation CAS, and constructs clear context
+without public Media access. The default Product factory and existing
+transport routes are unchanged; no deployment automatically selects the
+retained constructor. These are source entry points, not activation or a
+cutover admission token. The SQL fence, proposed ADR, missing durable
+pending-attempt recovery, all-writer/tenant cascade coverage, digest
+regeneration and owner-real verification still block production cutover.
+Source regression definitions are unrun.
+
+The staged permanent generation identity guard adds a single owner-local
+append-only registry for committed assignment UUIDs across both slots and
+all tenants in the Taxonomy database. A transactional unique primary key
+serializes concurrent claims, and triggers reserve new IDs only on actual
+presentation insertion/update. Retired IDs remain reserved; unchanged
+generations cannot be rebound to another owner or asset. Migration seeding
+fails on invalid/duplicate protected assignments, rather than guessing a
+replacement. Rollback refuses to discard any committed identity history.
+SQLite normalizes UUID representations and rejects protected-row replacement
+and conflict-policy bypasses. The registry records committed identity use,
+not Media hold evidence, pending retain attempts, or release authority.
+The original detachment fence is unchanged. PostgreSQL migration locking
+and registry storage growth need deployment review; the new race and
+rollback regressions are unrun. No retention activation is implied.
+
+Staged retain recovery now writes pending per-slot candidates to an owner-local
+journal before any retain I/O, under the canonical Category lock (SQLite
+reserves its writer first). Exact normalized intent, actor, owner incarnation,
+prior revision and generations determine retry identity; another intent does
+not adopt the hold. Both candidate rows are reserved in one transaction.
+A reauthorized retry confirms the same IDs through Media's assignment-scoped
+receipt and live lookup. The local writer consumes pending rows atomically
+with the presentation and Events; an outer rollback keeps them pending.
+Stale owner snapshots and completed rows cannot be replayed. No journal
+entry is a detachment fact; no automatic release, expiry, or abandonment
+is enabled. A terminal Media failure may require explicit authorized recovery
+rather than endless replay of a finalized receipt. Historical pending rows
+from a losing intent remain conservative evidence for quiescent reconciliation.
+Journal inventory/administrative resolution and cutover remain open; migration
+rollback refuses to discard any journal evidence. Existing transports and
+the temporary SQL fence remain unchanged. Source regressions are unrun.
+
+Embedded tenant hard-delete admission is now conservatively fenced by each owner when the local `tenants` relation exists at migration time. Taxonomy refuses deletion with legacy/protected Media slots or any retain journal history (including committed attempts until explicit retirement evidence is available). Media refuses native tenant cascades with live `taxonomy` holds. PostgreSQL uses nonwaiting relation/parent locks, read-committed visibility and RLS checks for parent admission; SQLite serializes writes. PostgreSQL tenant TRUNCATE is refused. New local Media-bearing rows/attempts cannot target a missing tenant. No cross-owner private-table query, synchronous release, or automatic tenant purge is added. Extracted profiles or a later-installed Tenant schema require separate coordinated retirement admission and verification; absence of a local trigger is not proof of safety. Existing temporary slot fence remains. Regression definitions are unrun.

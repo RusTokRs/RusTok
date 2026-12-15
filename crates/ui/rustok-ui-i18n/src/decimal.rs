@@ -11,7 +11,7 @@
 use std::fmt;
 
 use fixed_decimal::{SignedRoundingMode, UnsignedRoundingMode};
-use fluent_bundle::types::{FluentNumber, FluentNumberStyle};
+use fluent_bundle::types::{FluentNumber, FluentNumberCurrencyDisplayStyle, FluentNumberStyle};
 use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_decimal::DecimalFormatter;
@@ -143,6 +143,13 @@ pub(crate) const MAX_FLUENT_FRACTION_DIGITS: usize = 19;
 const FLUENT_INTEGER_LIMIT: f64 = (1_u128 << u64::BITS) as f64;
 const MAX_FLUENT_INTEGER_DIGITS: usize = 21;
 const MAX_FLUENT_SIGNIFICANT_DIGITS: usize = 21;
+// Decimal NUMBER shares the ECMAScript safe-integer boundary with next-fluent.
+// Raw Fluent interpolation and exact display strings have their own contracts.
+const MAX_SHARED_NUMBER_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+pub(crate) fn is_shared_number_operand(number: &FluentNumber) -> bool {
+    number.value.abs() <= MAX_SHARED_NUMBER_INTEGER && is_safe_fluent_number(number)
+}
 
 pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
     let options = &number.options;
@@ -150,6 +157,7 @@ pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
         || number.value.abs() >= FLUENT_INTEGER_LIMIT
         || options.style != FluentNumberStyle::Decimal
         || options.currency.is_some()
+        || options.currency_display != FluentNumberCurrencyDisplayStyle::Symbol
         || options.maximum_fraction_digits.is_some()
         || options.minimum_significant_digits.is_some()
         || options.maximum_significant_digits.is_some()
@@ -181,13 +189,13 @@ pub(crate) fn checked_number<'a>(
     named: &FluentArgs,
 ) -> FluentValue<'a> {
     if dimension_style(named) {
-        return dimensions.format(positional, named);
+        return dimensions.format(positional, named, None);
     }
     let [FluentValue::Number(input)] = positional else {
         mark_format_failure(FormattingFailure::Number);
         return FluentValue::Error;
     };
-    if !is_safe_fluent_number(input) || !valid_number_options(named) {
+    if !is_shared_number_operand(input) || !valid_number_options(named) {
         mark_format_failure(FormattingFailure::Number);
         return FluentValue::Error;
     }
@@ -237,10 +245,11 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
     let significant =
         opts.minimum_significant_digits.is_some() || opts.maximum_significant_digits.is_some();
     if !significant && opts.maximum_fraction_digits.is_none() {
-        return is_safe_fluent_number(&number).then_some(number);
+        return is_shared_number_operand(&number).then_some(number);
     }
 
     let mut decimal = Decimal::try_from_str(&number.value.to_string()).ok()?;
+    let original_sign = decimal.sign;
     let minimum_fraction = if significant {
         let minimum = i16::try_from(opts.minimum_significant_digits.unwrap_or(1)).ok()?;
         let maximum = i16::try_from(
@@ -280,6 +289,10 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
     // Fluent still represents the selector as f64. Refuse a rounded decimal
     // that would change value on that conversion; use the exact formatter for
     // quantities beyond Fluent's representable range.
+    // Intl's default signDisplay preserves negative zero, including when a
+    // negative magnitude rounds to zero. Keep the sign independently of the
+    // decimal rounding operation; exact and plural matching use the magnitude.
+    decimal.sign = original_sign;
     let canonical = decimal.to_string();
     number.value = canonical.parse::<f64>().ok()?;
     if number.value.to_string() != canonical {
@@ -290,7 +303,7 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
     opts.maximum_significant_digits = None;
     opts.minimum_fraction_digits = (visible_fraction != 0).then_some(visible_fraction);
 
-    is_safe_fluent_number(&number).then_some(number)
+    is_shared_number_operand(&number).then_some(number)
 }
 
 pub(crate) fn bounded_integer(value: &FluentValue<'_>, min: usize, max: usize) -> Option<usize> {
@@ -441,7 +454,10 @@ pub(crate) fn valid_number_literal(raw: &str) -> bool {
     decimal_parts(raw) == decimal_parts(&number.value.to_string())
 }
 
-pub(crate) fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
+pub(crate) fn valid_number_call(
+    arguments: &ast::CallArguments<&str>,
+    implicit_style: Option<&str>,
+) -> bool {
     let [positional] = arguments.positional.as_slice() else {
         return false;
     };
@@ -458,9 +474,16 @@ pub(crate) fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
         };
         named.set(argument.name.name, value);
     }
-    if dimension_style(&named) {
-        return valid_dimension_call(positional, &named);
+    if implicit_style.is_some() || dimension_style(&named) {
+        return valid_dimension_call(positional, &named, implicit_style);
     }
-    !matches!(positional, ast::InlineExpression::StringLiteral { .. })
-        && valid_number_options(&named)
+    let valid_operand = match positional {
+        ast::InlineExpression::StringLiteral { .. } => false,
+        ast::InlineExpression::NumberLiteral { value } => {
+            valid_number_literal(value)
+                && value.parse::<FluentNumber>().is_ok_and(|number| is_shared_number_operand(&number))
+        }
+        _ => true,
+    };
+    valid_operand && valid_number_options(&named)
 }

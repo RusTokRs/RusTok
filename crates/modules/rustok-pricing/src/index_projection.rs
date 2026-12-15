@@ -1,6 +1,6 @@
 //! Pricing-owned read contract for embedded Index admission.
 
-use rustok_channel::index_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
+use rustok_channel_ports::postgres_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
 use rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
 use thiserror::Error;

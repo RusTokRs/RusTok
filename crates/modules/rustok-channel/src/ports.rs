@@ -1,5 +1,18 @@
 use async_trait::async_trait;
-use rustok_channel_ports::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
+use rustok_channel_ports::{
+    ActiveChannelOption, AdminChannelOption, CHANNEL_ACTIVE_IDENTITY_READ_CLAIM,
+    CHANNEL_ADMIN_OPTIONS_READ_CLAIM, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM,
+    ChannelActiveIdentityReadPort, ChannelAdminOptionsReadPort, ChannelPublicOptionsReadPort,
+};
+use rustok_channel_ports::{
+    ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
+    ChannelSelection, normalize_channel_selection_slug,
+};
+use rustok_channel_ports::{
+    ChannelIdentity, ChannelReferenceConnection, ChannelReferenceReadError,
+    ChannelReferenceReadPort, ChannelWriteReferenceError, ChannelWriteReferencePort,
+};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -101,6 +114,310 @@ impl ChannelActiveIdentityReadPort for crate::ChannelService {
             Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// Build the owner-controlled adapter for storefront Channel selectors.
+pub fn in_process_public_options_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelPublicOptionsReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelPublicOptionsReadPort for crate::ChannelService {
+    async fn list_active_channel_options(
+        &self,
+        context: PortContext,
+    ) -> Result<Vec<ActiveChannelOption>, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::Service
+            || context.actor.id.trim().is_empty()
+            || !context.claims.iter().any(|claim| claim == CHANNEL_PUBLIC_OPTIONS_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.public_options_forbidden",
+                "Channel options require the dedicated service grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        if budget > std::time::Duration::from_secs(30) {
+            return Err(PortError::validation(
+                "channel.public_options_deadline_invalid",
+                "Channel options deadline exceeds 30 seconds",
+            ));
+        }
+        let options = bounded_channel_read(
+            budget,
+            self.list_channel_options(tenant_id, false),
+            project_channel_error,
+        )
+        .await?;
+        Ok(options.into_iter().map(|channel| ActiveChannelOption {
+            id: channel.id,
+            slug: channel.slug,
+            name: channel.name,
+            is_default: channel.is_default,
+        }).collect())
+    }
+}
+
+/// Build the owner-controlled adapter for authenticated Channel selectors.
+pub fn in_process_admin_options_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelAdminOptionsReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelAdminOptionsReadPort for crate::ChannelService {
+    async fn list_admin_channel_options(
+        &self,
+        context: PortContext,
+    ) -> Result<Vec<AdminChannelOption>, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::User
+            || !context
+                .actor
+                .id
+                .parse::<Uuid>()
+                .is_ok_and(|id| !id.is_nil())
+            || !context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_ADMIN_OPTIONS_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.admin_options_forbidden",
+                "Channel admin options require a trusted user and the dedicated grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        if budget > std::time::Duration::from_secs(30) {
+            return Err(PortError::validation(
+                "channel.admin_options_deadline_invalid",
+                "Channel admin options deadline exceeds 30 seconds",
+            ));
+        }
+        let options = bounded_channel_read(
+            budget,
+            self.list_channel_options(tenant_id, true),
+            project_channel_error,
+        )
+        .await?;
+        Ok(options
+            .into_iter()
+            .map(|channel| AdminChannelOption {
+                id: channel.id,
+                slug: channel.slug,
+                name: channel.name,
+                is_active: channel.is_active,
+                is_default: channel.is_default,
+            })
+            .collect())
+    }
+}
+
+pub fn in_process_active_selection_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ActiveChannelSelectionPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ActiveChannelSelectionPort for crate::ChannelService {
+    async fn resolve_active_selection(
+        &self,
+        context: PortContext,
+        selector: ChannelSelection,
+    ) -> Result<ActiveChannelSelection, PortError> {
+        use crate::entities::channel;
+
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::Service
+            || context.actor.id.trim().is_empty()
+            || !context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.active_selection_forbidden",
+                "Active Channel selection requires the dedicated service grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        let (id, slug) = match selector {
+            ChannelSelection::Id(id) => (Some(id), None),
+            ChannelSelection::Slug(slug) => (None, Some(normalize_channel_selection_slug(&slug)?)),
+            ChannelSelection::IdAndSlug { id, slug } => {
+                (Some(id), Some(normalize_channel_selection_slug(&slug)?))
+            }
+        };
+        if id.is_some_and(|id| id.is_nil()) || budget > std::time::Duration::from_secs(30) {
+            return Err(PortError::validation(
+                "channel.active_selection_invalid",
+                "Active Channel selection requires a non-nil ID and a deadline within 30 seconds",
+            ));
+        }
+
+        let query = channel::Entity::find()
+            .select_only()
+            .columns([channel::Column::Id, channel::Column::Slug])
+            .filter(channel::Column::TenantId.eq(tenant_id))
+            .filter(channel::Column::IsActive.eq(true));
+        let query = if let Some(id) = id {
+            query.filter(channel::Column::Id.eq(id))
+        } else if let Some(slug) = slug.as_deref() {
+            query.filter(channel::Column::Slug.eq(slug))
+        } else {
+            return Err(PortError::validation(
+                "channel.active_selection_invalid",
+                "Channel selector is required",
+            ));
+        };
+        let (id, stored_slug) = bounded_channel_read(
+            budget,
+            async { Ok(query.into_tuple::<(Uuid, String)>().one(&self.db).await?) },
+            project_channel_error,
+        )
+        .await?
+        .ok_or_else(|| {
+            PortError::not_found(
+                "channel.not_found",
+                "The selected channel is not available in this tenant",
+            )
+        })?;
+        if id.is_nil() {
+            return Err(PortError::invariant_violation(
+                "channel.projection_invalid",
+                "The Channel owner returned a nil channel ID",
+            ));
+        }
+        let canonical_slug = normalize_channel_selection_slug(&stored_slug).map_err(|_| {
+            PortError::invariant_violation(
+                "channel.projection_invalid",
+                "The Channel owner returned an invalid channel slug",
+            )
+        })?;
+        if slug
+            .as_ref()
+            .is_some_and(|requested| requested != &canonical_slug)
+        {
+            return Err(PortError::validation(
+                "channel.selector_mismatch",
+                "Channel ID and slug must identify the same channel",
+            ));
+        }
+        Ok(ActiveChannelSelection {
+            tenant_id,
+            id,
+            slug: canonical_slug,
+        })
+    }
+}
+
+/// Embedded Channel reference reader using the caller's exact storage view.
+pub fn in_process_channel_reference_read_port() -> std::sync::Arc<dyn ChannelReferenceReadPort> {
+    std::sync::Arc::new(EmbeddedChannelReferenceRead)
+}
+
+struct EmbeddedChannelReferenceRead;
+
+#[async_trait]
+impl ChannelReferenceReadPort for EmbeddedChannelReferenceRead {
+    async fn read_channel_reference(
+        &self,
+        connection: ChannelReferenceConnection<'_>,
+        tenant_id: Uuid,
+        selector: ChannelSelection,
+    ) -> Result<ChannelIdentity, ChannelReferenceReadError> {
+        use crate::{ChannelError, ChannelService};
+
+        let (id, slug) = match &selector {
+            ChannelSelection::Id(id) => (Some(*id), None),
+            ChannelSelection::Slug(slug) => (None, Some(slug.as_str())),
+            ChannelSelection::IdAndSlug { id, slug } => (Some(*id), Some(slug.as_str())),
+        };
+        if slug.is_some_and(|slug| slug.trim().is_empty()) {
+            return Err(ChannelReferenceReadError::InvalidReference(
+                "Channel reference requires a non-empty slug".into(),
+            ));
+        }
+        let result = match connection {
+            ChannelReferenceConnection::Connection(conn) => {
+                ChannelService::resolve_channel_identity_in_conn(conn, tenant_id, id, slug).await
+            }
+            ChannelReferenceConnection::Transaction(txn) => {
+                ChannelService::resolve_channel_identity_in_conn(txn, tenant_id, id, slug).await
+            }
+        };
+        result
+            .map_err(|error| match error {
+                ChannelError::Database(error) => ChannelReferenceReadError::Storage(error),
+                ChannelError::Validation(message) => {
+                    ChannelReferenceReadError::InvalidReference(message)
+                }
+                other => ChannelReferenceReadError::InvalidReference(other.to_string()),
+            })?
+            .ok_or_else(|| {
+                ChannelReferenceReadError::InvalidReference("Channel reference is missing".into())
+            })
+    }
+}
+
+/// Embedded Channel participant in a caller-owned database transaction.
+pub fn in_process_channel_write_reference_port() -> std::sync::Arc<dyn ChannelWriteReferencePort> {
+    std::sync::Arc::new(EmbeddedChannelWriteReference)
+}
+
+struct EmbeddedChannelWriteReference;
+
+#[async_trait]
+impl ChannelWriteReferencePort for EmbeddedChannelWriteReference {
+    async fn lock_channel_reference(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        selector: ChannelSelection,
+    ) -> Result<ChannelIdentity, ChannelWriteReferenceError> {
+        use crate::ChannelError;
+
+        let (id, slug) = match &selector {
+            ChannelSelection::Id(id) => (Some(*id), None),
+            ChannelSelection::Slug(slug) => (None, Some(slug.as_str())),
+            ChannelSelection::IdAndSlug { id, slug } => (Some(*id), Some(slug.as_str())),
+        };
+        if slug.is_some_and(|slug| slug.trim().is_empty()) {
+            return Err(ChannelWriteReferenceError::InvalidReference(
+                "Channel write reference requires a non-empty slug".into(),
+            ));
+        }
+        crate::ChannelService::resolve_channel_identity_for_write_in_tx(
+            transaction,
+            tenant_id,
+            id,
+            slug,
+        )
+        .await
+        .map_err(|error| match error {
+            ChannelError::Conflict(message) => {
+                ChannelWriteReferenceError::RetryTransaction(message)
+            }
+            ChannelError::Database(error) => ChannelWriteReferenceError::Storage(error),
+            ChannelError::Validation(message) => {
+                ChannelWriteReferenceError::InvalidReference(message)
+            }
+            other => ChannelWriteReferenceError::InvalidReference(other.to_string()),
+        })?
+        .ok_or_else(|| {
+            ChannelWriteReferenceError::InvalidReference(
+                "Channel write reference is missing".into(),
+            )
+        })
     }
 }
 
@@ -306,8 +623,16 @@ async fn within_deadline<T, F>(budget: std::time::Duration, future: F) -> Result
 where
     F: std::future::Future<Output = crate::ChannelResult<T>>,
 {
+    bounded_channel_read(budget, future, map_channel_error).await
+}
+
+async fn bounded_channel_read<T>(
+    budget: std::time::Duration,
+    future: impl std::future::Future<Output = crate::ChannelResult<T>>,
+    map_error: fn(crate::ChannelError) -> PortError,
+) -> Result<T, PortError> {
     match tokio::time::timeout(budget, future).await {
-        Ok(result) => result.map_err(map_channel_error),
+        Ok(result) => result.map_err(map_error),
         Err(_) => Err(PortError::timeout(
             "port.deadline_exceeded",
             "channel read port call exceeded the caller's deadline budget",
@@ -384,6 +709,20 @@ fn ensure_tenant_scope(tenant_id: Uuid, detail: &ChannelDetailResponse) -> Resul
 }
 
 pub(crate) fn map_channel_error(error: crate::ChannelError) -> PortError {
+    match &error {
+        crate::ChannelError::Database(error) => {
+            tracing::error!(error = ?error, "channel port storage operation failed");
+        }
+        crate::ChannelError::Serialization(error) => {
+            tracing::error!(error = ?error, "channel port projection encoding failed");
+        }
+        _ => {}
+    }
+    project_channel_error(error)
+}
+
+// The public directory must not put database or serialization payloads in logs.
+fn project_channel_error(error: crate::ChannelError) -> PortError {
     match error {
         crate::ChannelError::NotFound(_) => PortError::new(
             PortErrorKind::NotFound,
@@ -413,24 +752,18 @@ pub(crate) fn map_channel_error(error: crate::ChannelError) -> PortError {
         | crate::ChannelError::Conflict(message) => {
             PortError::new(PortErrorKind::Conflict, "channel.conflict", message, false)
         }
-        crate::ChannelError::Database(error) => {
-            tracing::error!(error = ?error, "channel port storage operation failed");
-            PortError::new(
-                PortErrorKind::Unavailable,
-                "channel.read_failed",
-                "channel storage is temporarily unavailable",
-                true,
-            )
-        }
-        crate::ChannelError::Serialization(error) => {
-            tracing::error!(error = ?error, "channel port projection encoding failed");
-            PortError::new(
-                PortErrorKind::InvariantViolation,
-                "channel.serialization_failed",
-                "channel projection could not be encoded",
-                false,
-            )
-        }
+        crate::ChannelError::Database(_) => PortError::new(
+            PortErrorKind::Unavailable,
+            "channel.read_failed",
+            "channel storage is temporarily unavailable",
+            true,
+        ),
+        crate::ChannelError::Serialization(_) => PortError::new(
+            PortErrorKind::InvariantViolation,
+            "channel.serialization_failed",
+            "channel projection could not be encoded",
+            false,
+        ),
     }
 }
 

@@ -49,13 +49,13 @@ const ARGUMENT_BASELINE_PATH = path.join(
 
 /** Call shapes and the zero-based argument index that carries the key. */
 const FUNCTION_CALLS = new Map([
-  ["t", { key: 1, fallback: 2 }],
-  ["t_for_locale", { key: 1, fallback: 2 }],
-  ["format", { key: 1, fallback: 3, acceptsArguments: true }],
-  ["try_format", { key: 1, acceptsArguments: true }],
-  ["try_format_with_locale", { key: 1, acceptsArguments: true }],
-  ["format_attribute", { key: 1, attribute: 2, fallback: 4, acceptsArguments: true }],
-  ["try_format_attribute", { key: 1, attribute: 2, acceptsArguments: true }],
+  ["t", { key: 1, fallback: 2, arity: 3, bound: true }],
+  ["t_for_locale", { key: 1, fallback: 2, arity: 3 }],
+  ["format", { key: 1, fallback: 3, argument: 2, arity: 4, bound: true }],
+  ["try_format", { key: 1, argument: 2, arity: 3, bound: true }],
+  ["try_format_with_locale", { key: 1, argument: 2, arity: 3, bound: true }],
+  ["format_attribute", { key: 1, attribute: 2, fallback: 4, argument: 3, arity: 5, bound: true }],
+  ["try_format_attribute", { key: 1, attribute: 2, argument: 3, arity: 4, bound: true }],
 ]);
 
 const MACRO_CALLS = new Map([
@@ -147,7 +147,7 @@ function splitArguments(source, openParenIndex) {
     }
     if (character === "(" || character === "[" || character === "{") {
       depth += 1;
-      if (depth === 1 && character === "(") continue;
+      if (index === openParenIndex) continue;
       current += character;
       continue;
     }
@@ -180,6 +180,48 @@ function literalOf(argument) {
   return match ? match[1] : null;
 }
 
+// Only recognize names that can be proved from the source. In the arrow
+// form even a bare identifier is a dynamic expression, not a literal name.
+function macroArgumentName(argument) {
+  const assignment = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=(?!=|>)/.exec(argument);
+  if (assignment) return assignment[1];
+  const arrow = /^\s*"([a-zA-Z][a-zA-Z0-9_-]*)"\s*=>/.exec(argument);
+  return arrow ? arrow[1] : null;
+}
+
+function looksLikeNamedArgument(argument) {
+  return macroArgumentName(argument) !== null
+    || /^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*=>/.test(argument);
+}
+
+function macroArgumentNames(args) {
+  const names = args.map(macroArgumentName);
+  return {
+    known: names.filter(name => name !== null),
+    complete: names.every(name => name !== null),
+  };
+}
+
+// Recognize only self-contained argument constructors. Variables, helper
+// results and other expressions may contain arbitrary names at runtime.
+function inlineArgumentNames(argument) {
+  const expression = argument.trim();
+  if (/^(?:(?:::)?(?:core|std)::option::Option::|Option::)?None$/.test(expression)) {
+    return { known: [], complete: true };
+  }
+
+  const prefix = /^(?:(?:::)?(?:core|std)::option::Option::|Option::)?Some\s*\(\s*&\s*(?:(?:::)?[a-zA-Z_][a-zA-Z0-9_]*::)*(fluent_args|try_fluent_args)\s*!\s*([({[])/.exec(expression);
+  if (!prefix) return null;
+  const parsed = splitArguments(expression, prefix[0].length - 1);
+  if (!parsed) return null;
+
+  const suffix = expression.slice(parsed.endIndex + 1).trim();
+  if (prefix[1] === "fluent_args" && suffix !== ")") return null;
+  if (prefix[1] === "try_fluent_args"
+      && !/^(?:\?|\.\s*unwrap\s*\(\s*\))\s*\)$/.test(suffix)) return null;
+  return macroArgumentNames(parsed.args);
+}
+
 const CALL_RE = /\b([a-zA-Z_][a-zA-Z0-9_]*)\s*(!?)\s*\(/g;
 
 function extractOccurrences(source) {
@@ -190,12 +232,41 @@ function extractOccurrences(source) {
   let match;
   while ((match = CALL_RE.exec(code)) !== null) {
     const [, name, bang] = match;
-    const spec = bang ? MACRO_CALLS.get(name) : FUNCTION_CALLS.get(name);
+    let spec = bang ? MACRO_CALLS.get(name) : FUNCTION_CALLS.get(name);
     if (!spec) continue;
 
     const openParenIndex = code.indexOf("(", match.index + name.length);
     const parsed = splitArguments(code, openParenIndex);
     if (!parsed) continue;
+
+    if (!bang) {
+      if (parsed.args.length === spec.arity - 1 && spec.bound
+          && code.slice(0, match.index).trimEnd().endsWith(".")) {
+        spec = { ...spec, key: spec.key - 1 };
+        for (const field of ["fallback", "attribute", "argument"]) {
+          if (spec[field] !== undefined) spec[field]--;
+        }
+      } else if (parsed.args.length !== spec.arity) {
+        continue;
+      }
+    }
+
+    // t!(translator, key, fallback, ...) is distinct from the unbound
+    // t!(catalog, locale, key, fallback, ...) form.
+    if (bang && name === "t") {
+      if (parsed.args.length === 3
+          || (parsed.args.length > 3 && looksLikeNamedArgument(parsed.args[3]))) {
+        spec = { key: 1, fallback: 2, argumentsFrom: 3 };
+      } else if (parsed.args.length < 4) {
+        continue;
+      } else if (literalOf(parsed.args[1]) !== null
+          && literalOf(parsed.args[2]) !== null
+          && literalOf(parsed.args[3]) === null) {
+        // An expression-valued fallback or dynamic argument name may be
+        // ambiguous. Do not invent a key for this unsupported call shape.
+        continue;
+      }
+    }
 
     const key = literalOf(parsed.args[spec.key]);
     if (key === null) continue;
@@ -207,6 +278,10 @@ function extractOccurrences(source) {
     // A dynamic attribute cannot be resolved to a specific pattern statically.
     if (spec.attribute !== undefined && attribute === null) continue;
 
+    const argumentNames = spec.argumentsFrom !== undefined
+      ? macroArgumentNames(parsed.args.slice(spec.argumentsFrom))
+      : spec.argument !== undefined ? inlineArgumentNames(parsed.args[spec.argument]) : null;
+
     occurrences.push({
       line: code.slice(0, match.index).split("\n").length,
       call: bang ? `${name}!` : name,
@@ -215,12 +290,12 @@ function extractOccurrences(source) {
       attribute,
       fallback:
         spec.fallback === undefined ? null : literalOf(parsed.args[spec.fallback]),
-      // The macro forms carry arguments only when pairs follow the fallback.
-      // Function forms with an argument slot are not statically checked for
-      // individual argument names.
+      argumentNames,
+      // Unknown argument expressions may supply names; do not guess.
       suppliesArguments: spec.argumentsFrom !== undefined
         ? parsed.args.length > spec.argumentsFrom
-        : spec.acceptsArguments === true,
+        : spec.argument !== undefined
+          && (argumentNames === null || !argumentNames.complete || argumentNames.known.length > 0),
     });
   }
 
@@ -401,6 +476,37 @@ for (const pkg of packages) {
       const patternKey = message.id + (occurrence.attribute === null
         ? "" : "." + occurrence.attribute);
       const variables = schemas?.get(patternKey);
+      // Keep the existing no-argument legacy ratchet separate. For named
+      // macro arguments compare the statically known names to the same
+      // declared schema used by next-fluent type generation. This is a
+      // branch-independent authoring contract, not a prediction that every
+      // variable will be read on every runtime path. Term-local variables
+      // are excluded by graph analysis. Dynamic name expressions prevent
+      // a sound missing-name conclusion.
+      if (variables && occurrence.suppliesArguments && occurrence.argumentNames) {
+        const { known, complete } = occurrence.argumentNames;
+        const seen = new Set();
+        const duplicates = new Set();
+        const unknown = new Set();
+        for (const name of known) {
+          if (seen.has(name)) duplicates.add(name);
+          seen.add(name);
+          if (!variables.has(name)) unknown.add(name);
+        }
+        const absent = complete ? [...variables].filter(name => !seen.has(name)) : [];
+        const issues = [
+          ...(duplicates.size ? ["duplicate arguments [" + [...duplicates].sort().join(", ") + "]"] : []),
+          ...(unknown.size ? ["unknown arguments [" + [...unknown].sort().join(", ") + "]"] : []),
+          ...(absent.length ? ["missing declared arguments [" + absent.sort().join(", ") + "]"] : []),
+        ];
+        if (issues.length) {
+          missing.push({
+            file: path.relative(workspaceRoot, filePath),
+            line: occurrence.line,
+            detail: `"${occurrence.key}" ${issues.join("; ")} in \`${occurrence.call}\``,
+          });
+        }
+      }
       if (variables?.size > 0 && !occurrence.suppliesArguments) {
         const baselineId = `${pkg.name} ${occurrence.key}`;
         if (argumentBaseline.has(baselineId)) {

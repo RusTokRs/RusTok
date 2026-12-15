@@ -2,6 +2,10 @@ use crate::catalog::{Rule, rule::*};
 
 mod ast;
 mod sql;
+#[cfg(test)]
+mod validation_preview;
+#[cfg(test)]
+mod parity_preview;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -508,6 +512,17 @@ pub(crate) fn scan_crate_source_with_status(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
 ) -> (Vec<Finding>, Option<String>) {
+    scan_crate_source_observed(path, content, dev_only_crates, |_, _, _, _| {})
+}
+
+// Migration fixtures observe the scanner's existing SQL, lexical guard
+// and AST file eligibility. The observer never publishes findings.
+fn scan_crate_source_observed(
+    path: &Path,
+    content: &str,
+    dev_only_crates: &BTreeSet<String>,
+    mut observe_line: impl FnMut(usize, bool, bool, bool),
+) -> (Vec<Finding>, Option<String>) {
     let file = source::report_path(path);
     let name = path
         .file_name()
@@ -736,6 +751,10 @@ pub(crate) fn scan_crate_source_with_status(
             pending_test = true;
         }
         let test_context = scan.test_file || !test_scopes.is_empty() || pending_test;
+        observe_line(line_number,
+            sql_scope_eligible(has_unprepared_sql, test_context, scan.migration),
+            !test_context && !scan.build_file,
+            !scan.test_file && !scan.build_file && !scan.vendored);
         if pending_test {
             if opens > 0 {
                 test_scopes.push(depth);
@@ -1022,6 +1041,10 @@ struct RuleContext<'a> {
     has_unprepared_sql: bool,
     has_bounded_facts: bool,
     dev_only_crates: &'a BTreeSet<String>,
+}
+
+fn sql_scope_eligible(has_unprepared_sql: bool, test_context: bool, migration: bool) -> bool {
+    has_unprepared_sql && !test_context && !migration
 }
 
 fn check_rules(
@@ -1579,9 +1602,7 @@ fn check_rules(
             "Suspected hidden N+1 query: calling database helper function inside loop body. Batch before the loop.",
             "Batch retrieve entities before the loop into a HashMap keyed by entity ID.");
     }
-    if has_unprepared_sql
-        && !test_context
-        && !scan.migration
+    if sql_scope_eligible(has_unprepared_sql, test_context, scan.migration)
         && (syntax.contains("execute_unprepared") || text.contains('=')
             || syntax.contains("push_str") || syntax.contains("clear"))
     {

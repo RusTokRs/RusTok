@@ -93,3 +93,67 @@ values. Both features and both registry entries are necessary. Missing policy
 or settings ports yield no reader. A previous pair entry or unresolved tenant
 row blocks enrichment until a reviewed transition. No pair feature, module,
 worker or independent settings writer is registered.
+
+## Staged Category Media retention adapter
+
+With `mod-taxonomy` and `mod-media`, `TaxonomyCategoryMediaRetentionAdapter::new`
+accepts one selected `MediaAssetPorts` pair and implements Taxonomy's confirmed
+retain contract. It checks exact tenant/asset/assignment/owner identity on the
+retain response and a fresh lookup. It is not registered automatically; the host
+must prove paired public-delivery and retention authority and owner namespace
+admission before activation. No release or presentation mutation is implemented.
+
+`TaxonomyCategoryMediaRuntime` is an explicit trusted deployment binding of public image delivery and paired asset ports. The server publishes the retention port only if the selected public/read/write instances match the binding. Deployment selection must attest that all three belong to one Media owner. No automatic seed or fallback.
+
+The staged binding now supplies a named `taxonomy_category_media_release`
+EventHandler from the exact selected Media pair. It accepts only the validated
+sealed committed-detachment fact; calls Media release for the exact tenant,
+Taxonomy namespace, assignment and asset; then confirms absence by exact lookup.
+Failures return a handler error and do not acknowledge delivery. The same
+assignment/asset uses the same release key on replay. Registration into the
+boot-owned dispatcher and the authorized Media service identity remain pending;
+no publisher or subscriber is active. Regression definitions are unrun.
+
+The explicit deployment binding is now admitted in the common host extension
+composition and captured by the Taxonomy module listener registry. Request and
+dispatcher snapshots share the same selected public/read/write instances.
+Absent bindings register no listener; inconsistent or duplicate selection fails
+closed. A running dispatcher cannot switch its binding, and the worker profile
+requires the existing durable transactional Events writer. The owner commands
+still do not publish detachment events or populate assignment IDs. Remote Media
+namespace authorization, digest admission and coordinated cutover remain pending.
+The registration regression is authored, not compiled or executed.
+
+The staged bridge supplies distinct namespace grants for retain/lookup and
+service release/lookup. Media owner ports and authenticated gRPC dispatch
+enforce them before receipt replay; the standalone bearer needs explicit
+authorization. Existing deployment-wide bearer trust is unchanged. No writer,
+protected assignment, digest admission or production activation is implied.
+Regression definitions are unrun.
+
+Staged Category Media reconciliation is read-only and walks independent
+Category and Media-hold pages (maximum 50 rows each; up to 100 exact hold
+identities per Category page). The selected Media pair supplies exact lookup
+and namespace-scoped list. Audit reports legacy slots, missing/mismatched
+holds, duplicate assignment observations, invalid local slots and orphan
+candidates. It rejects out-of-scope, duplicate or non-progressing Media
+responses, and bounds reverse lookup results. An orphan observation is not
+positive committed-detachment evidence: in-flight retain, partial backfill
+and ambiguous commits remain possible. Neither scan is a distributed
+snapshot; run both under quiescence for cutover evidence. No repair, release,
+durable pending-attempt recovery or runtime operator endpoint is enabled.
+Index/plan verification and owner-real integration remain pending. Source
+regression definitions are unrun.
+
+Staged command composition now includes an explicit retained Global Category
+service command and an opt-in in-process Product Taxonomy adapter constructor.
+Both require durable Events before retaining; Product checks the request's
+public provider identity against the selected retention runtime, preserves
+its membership recheck and presentation CAS, and constructs clear context
+without public Media access. The default Product factory and existing
+transport routes are unchanged; no deployment automatically selects the
+retained constructor. These are source entry points, not activation or a
+cutover admission token. The SQL fence, proposed ADR, missing durable
+pending-attempt recovery, all-writer/tenant cascade coverage, digest
+regeneration and owner-real verification still block production cutover.
+Source regression definitions are unrun.

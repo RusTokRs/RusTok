@@ -2,7 +2,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use rustok_api::PortContext;
-use rustok_channel::index_projection::{
+use rustok_channel_ports::postgres_projection::{
     POSTGRES_ACTIVE_CHANNEL_SELECTORS, POSTGRES_CHANNEL_SELECTORS,
 };
 use rustok_index::{

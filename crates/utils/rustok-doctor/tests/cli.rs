@@ -1941,3 +1941,94 @@ fn markdown_escapes_unusual_source_paths() {
     assert!(markdown.contains("`pipe\\|tick'\\nline.rs:1`"));
     assert!(!markdown.contains(name));
 }
+
+#[test]
+fn shifted_sync_guard_baseline_preserves_cause_but_not_a_different_guard() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let source = "async fn run() {\n    let first = a.lock();\n    let second = b.lock();\n    remote().await;\n}\n";
+    fs::write(root.join("source.rs"), source).unwrap();
+    git(root, &["add", "source.rs"]);
+    git(root, &["-c", "user.name=Doctor", "-c", "user.email=doctor@example.invalid",
+        "commit", "-qm", "baseline"]);
+    let shifted = format!("\n\n{source}");
+    fs::write(root.join("source.rs"), &shifted).unwrap();
+    let output = doctor(root, &["--diff", "HEAD", "--only-new", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["baseline"]["existing_findings"].as_u64().unwrap() >= 2);
+    assert!(report["findings"].as_array().unwrap().iter()
+        .all(|finding| finding["pattern_id"] != "P-SYNC-LOCK-AWAIT"));
+
+    fs::write(root.join("source.rs"), shifted.replace("let second", "let changed")).unwrap();
+    let output = doctor(root, &["--diff", "HEAD", "--only-new", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let guards: Vec<_> = report["findings"].as_array().unwrap().iter()
+        .filter(|finding| finding["pattern_id"] == "P-SYNC-LOCK-AWAIT").collect();
+    assert_eq!(guards.len(), 1);
+    assert!(guards[0]["message"].as_str().unwrap().contains("'changed' from line 5"));
+}
+
+#[test]
+fn migrated_rule_baseline_preserves_shifted_identity_and_added_occurrences() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let source = r#"fn first(db: Db, input: i32) {
+    db.execute_unprepared(&format!("SELECT {}", input));
+    validate(input);
+}
+"#;
+    fs::write(root.join("source.rs"), source).unwrap();
+    git(root, &["add", "source.rs"]);
+    git(root, &["-c", "user.name=Doctor Test", "-c",
+        "user.email=doctor@example.invalid", "commit", "-qm", "baseline"]);
+
+    let rules = ["P-RAW-SQL-INTERP", "P-RUST-IGNORED-VALIDATION-RESULT"];
+    let shifted = format!("\n// Shifted without changing the finding.\n{source}");
+    fs::write(root.join("source.rs"), &shifted).unwrap();
+    let unchanged = doctor(root, &["hygiene", "--diff", "HEAD", "--only-new", "--strict", "--json"]);
+    assert!(unchanged.status.success(), "{unchanged:?}");
+    let unchanged_report: Value = serde_json::from_slice(&unchanged.stdout).unwrap();
+    assert_eq!(unchanged_report["total_findings"], 0);
+    assert!(unchanged_report["baseline"]["existing_findings"].as_u64().unwrap() >= 2);
+
+    // Add one more occurrence of each rule, with exactly the same source
+    // line content. Each baseline occurrence may offset at most one finding.
+    let duplicated = format!("{shifted}\n{}", source.replace("fn first(", "fn second("));
+    fs::write(root.join("source.rs"), duplicated).unwrap();
+    let full = doctor(root, &["hygiene", "--path", "source.rs", "--json"]);
+    assert!(full.status.success(), "{full:?}");
+    let full_report: Value = serde_json::from_slice(&full.stdout).unwrap();
+    let full_findings = full_report["findings"].as_array().unwrap();
+    for rule in rules {
+        assert_eq!(full_findings.iter().filter(|finding| finding["pattern_id"] == rule).count(),
+            2, "{rule}: {full_report}");
+    }
+
+    let args = ["hygiene", "--diff", "HEAD", "--only-new", "--strict", "--json",
+        "--csv", "new.csv", "--markdown-report", "new.md"];
+    let added = doctor(root, &args);
+    assert_eq!(added.status.code(), Some(1), "{added:?}");
+    let report: Value = serde_json::from_slice(&added.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    for (rule, evidence) in [(rules[0], "lexical"), (rules[1], "ast")] {
+        let matches: Vec<_> = findings.iter()
+            .filter(|finding| finding["pattern_id"] == rule).collect();
+        assert_eq!(matches.len(), 1, "{rule}: {report}");
+        assert_eq!(matches[0]["evidence"]["kind"], evidence);
+        assert_eq!(matches[0]["file"], "source.rs");
+    }
+    assert_eq!(report["baseline"]["existing_findings"], unchanged_report["baseline"]["existing_findings"]);
+    let mut csv = csv::Reader::from_path(root.join("new.csv")).unwrap();
+    assert_eq!(csv.records().count(), findings.len());
+    let markdown = fs::read_to_string(root.join("new.md")).unwrap();
+    for rule in rules {
+        assert!(markdown.contains(rule), "{rule} missing from Markdown");
+    }
+    let repeated = doctor(root, &args);
+    assert_eq!(repeated.status.code(), Some(1));
+    assert_eq!(repeated.stdout, added.stdout);
+}

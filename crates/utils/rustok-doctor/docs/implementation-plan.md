@@ -115,16 +115,202 @@ target work and evidence, not functionality that already exists.
   definitions); local fragments retain their original property origins.
   Compound assignments preserve opaque control-flow/effect boundaries.
   Four regression fixtures authored, unrun. Input main: `3f3a256ff62d885260cb85f9523b0aabb23f75b1`.
-- Next implementation task: D04.1 — establish bounded receiver/alias
-  semantics for clear and append through references; improve format
-  classification and compare old/new producers. Unknown clear retains May
-  evidence; no strong reset from method spelling. Compound operand order,
-  arbitrary mutations, static format replacements, optional argument coverage,
-  macro expansion, type resolution, full coverage and parity remain limited
-  or unverified. D03 real-consumer exit evidence and scoped verification remain
-  outstanding; no verified phase closure or cutover.
+- D04.1 alias-append slice: bounded positive syntactic reference edges
+  survive precise-alias weakening and join across modeled branches. Selected
+  appends propagate May evidence across the observed local reference
+  component, with metered work, atomic failure on component limits, and
+  pruning on scope exit/replacement. This is not a complete alias model or
+  permission for strong updates. Five regression fixtures authored, unrun.
+  Input main: `05bf5f9d84a4578268135c7ab35b77f475535c2d`.
+- D04.1 clear/format slice: a rule-owned reset contract admits direct
+  locals explicitly annotated with absolute std/alloc String types for
+  clear(), including qualified clear(&mut local). Other clears preserve May
+  evidence; branch joins retain uncleared alternatives. The preview parses
+  format arguments with Syn and examines decoded templates, escaped braces,
+  captured names and named width/precision. Unsupported templates mark the
+  preview incomplete. Five regression fixtures authored, unrun. Input main:
+  `2db346e27b5f02753d28001b0877b1cab0492d00`.
+- D04.1 static-replacement/parity slice: rule-owned classification
+  distinguishes opaque, positive and independent RHS results. Absolute
+  std/alloc format macros replace destination candidates without importing
+  unrelated local evidence; shadowable macros remain conservative. The
+  fixture comparison uses the actual legacy finding pipeline and reports
+  shared/legacy-only/preview-only lines, preview sink multiplicity and
+  incomplete status, without publishing preview diagnostics. Six fixtures
+  authored, unrun. Input main: `297ff79e79de6179ff5a7f8846553b65f16a7fd4`.
+- D04.1 parity coverage slice: the existing production scan exposes
+  SQL scope eligibility to the fixture comparison through a no-op-by-default
+  observer; path/test/migration filtering is shared without changing public
+  findings. Excluded preview lines, optional roots and split dot/method
+  anchors are reported separately; skipped optional local operands mark
+  projection incomplete. Five regression fixtures authored, unrun. Input
+  main: `3eada3e3b62a92e70edd78daf0cf48170f40968f`.
+- D04.1 conditional reconciliation slice: exact resolved operand identities
+  remain usable on CFG-enabled paths; unresolved selected local operands mark
+  the projection incomplete instead of implying absence. Append/reset and
+  assignment sources use the same resolved identities. Root-local optional
+  call identities distinguish nested cfg calls from unconditional ones.
+  Four new regression fixtures and one revised fixture, unrun. Input main:
+  `be7ca0117ae0027e8aa6fb0b9e83147f025672bf`.
+- D04.2 initial check-then-unwrap slice: a neutral completed-root
+  guard/receiver projection compares exact root-local binding and singleton
+  candidate definition identities at operand nodes, requires structural
+  condition dominance, and distinguishes true/false/merged branch outcomes.
+  Fixture-only P-CHECK-THEN-UNWRAP candidates retain guard/sink source ranges
+  and uncertainty. Changed definitions and shadowing do not pair; unresolved
+  or ambiguous receiver provenance marks incomplete. Five regression
+  fixtures authored, unrun. Input main: `bfaf5a1ab1be4e40bc41465a8d2aad828cfe6fb4`.
+- D04.2 predicate/outcome slice: lower the operand of Not before its opaque
+  operator effect; recognize conventional is_some/is_none/is_ok/is_err and
+  bounded negation syntax in the rule-owned selector. Branch outcome uses
+  exact edge exclusion dominance, not shared-successor dominance. Explicit
+  return nodes retain AST identity; fixture-only inverted-result candidates
+  compare conventional predicate polarity with Ok(())/Err returns on
+  dominated paths and the checked local's candidate definition at exit.
+  Six regression fixtures authored, unrun. Input main: `734bb1385a9855ce31ec0b3b0d562914b2f96575`.
+- D04.2 result lifecycle slice: root-local semicolon expression identities
+  and wildcard binding nodes distinguish direct discard from nested operands,
+  propagation and returned values. Await lowers its operand before an opaque
+  suspension boundary. A fixture-only named-validation projection checks
+  definition identity, dominance and modeled consumers on routes to explicit
+  or direct root-tail unit success. The existing predicate-name classifier is
+  reused; no type/return-contract or enforced-validation proof is asserted.
+  Six fixtures authored, unrun. Input main: `130111b962e8168aac755c8e585aa6c01106e017`.
+- D04.2 target identity slice: if false continuations and propagated Try
+  sites retain exact AST identities. The fixture projection pairs narrow
+  rejecting guards and operation operands using local identities,
+  singleton definition candidates and structural dominance; directly
+  observed reference overlap suppresses mismatch candidates. Different
+  bindings do not prove distinct objects, and operation ordering does not
+  determine precondition versus postcondition semantics. Six fixtures
+  authored, unrun. Input main: `3683103c18b04e9d5bb323fc7ca3a78dec97579c`.
+- D04.2 invalidation slice: root traversal records direct unconditional
+  same-scope shadow predecessors. Fixture-only validation-result replacement
+  pairs a selected declaration with a boolean replacement using incoming
+  definition identity and suppresses candidates with possible intervening
+  reads. Direct rejecting guards pair with explicit literal or different-local
+  target replacements dominating a propagated mutation; possible fresh
+  checks suppress stale candidates. Five fixtures authored, unrun.
+  Input main: `4d70d6c2d86523b9b4a4c05ed0262b50a448b6f6`.
+- D04.2 reconciliation slice: named rejecting decisions recover the
+  selected declaration and original validated operand via definition identity;
+  the old version must precede the explicit replacement and the rejecting
+  continuation must dominate the mutation. Fixture comparison projects all
+  eight rule IDs to legacy-oriented line anchors, preserves multiple
+  witnesses and separate exclusions, and retains parse/coverage failure.
+  Existing scanner eligibility is observed independently for SQL, lexical
+  guard and AST file rules. Five fixtures authored, unrun.
+  Input main: `0aa30197ccd79a023dd05bd46700d06317774ad8`.
+- D04.2 hardening slice: reject same-static-definition guard/operation
+  pairs when a modeled path can reexecute that definition without revisiting
+  the relevant check; keep rechecked loop candidates advisory. Hidden
+  consumer boundaries on routes from a validation declaration to a
+  replacement or success now suppress narrow unconsumed candidates and
+  mark coverage incomplete. Unit tuples are explicit non-opaque evaluation
+  nodes. Five regression fixtures authored, unrun. Input main: `325d5c1b3d9ef0ff9927a6965aac90cf5a933a02`.
+- D04.3 first comparison slice: shared test-only legacy observation for
+  SQL and all eight validation rules; deterministic rule/line keys,
+  partitioned legacy coverage, excluded candidates, witness multiplicity,
+  SQL conditional and split-anchor metadata. Missing legacy keys in an
+  incomplete producer are unassessed rather than confirmed differences.
+  Three focused fixtures and an explicit ignored selected-corpus runner
+  authored, unrun. Input main: `9c425e0ad1ed734e6b61edb7314064c426807ff3`.
+- D04.3 evidence/baseline slice: retain original source/sink byte ranges
+  with projected rule/line keys and exclusions. Possible anchor-only
+  pairings remain review hints, never merge missing/added diagnostics.
+  Lexical sync-lock-across-await baseline identity excludes only its
+  recognized acquisition-line provenance, retains guard name and existing
+  occurrence accounting; public message and other rule causes unchanged.
+  Add Auth lifecycle, Outbox migration and Taxonomy owner sync to fixed
+  corpus (eight files; production positives not yet measured). Three
+  regression fixtures authored, unrun. Input main: `9cef45cb75742e6bb3c038fccf6ee1e8cd18fa35`.
+- D04.3 SQL semantic reconciliation slice: explicit positional/named
+  argument accounting, implicit capture and width/precision references,
+  bounded standard specification grammar, missing/unused/duplicate
+  argument rejection and conservative unsupported-template coverage.
+  Only absolute owned plain static formats opt into evidence reset;
+  borrowed or nonplain static expressions retain possible prior evidence.
+  Four regression fixtures authored, unrun. Input main: `2d41425a66bbf45d943438029a42a7239934079d`.
+- D04.3 validation scope slice: preserve conditional root and selected
+  expression identity in validation candidates and the unified report,
+  separately from uncertainty and excluded paths. Existing SQL call
+  metadata uses the same bounded traversal index. Test-only roots remain
+  excluded; endpoint metadata is not complete conditional provenance.
+  Three fixtures authored, unrun. Input main: `57bb92e308924b340ed0d3284cb1cc00f213cea5`.
+- D04.3 fallback rehearsal slice: guard queries check dominance before
+  return-state lookup and continue after unavailable origins. Replacement
+  candidates retain statement-start anchors separately from RHS evidence.
+  Test-only per-rule producer rehearsal requires explicit approval, exact
+  observed parity, complete coverage and no conditional or multiple
+  witnesses; otherwise legacy owns the entire rule for the file. Four
+  regression fixtures authored, unrun. Input main: `2f3007da4ef6a1f303526f173e4641c7ab83057b`.
+- D04.3 final corpus reconciliation slice: preserve direct if-token anchors
+  for inverted Result guards and outer parenthesized discarded-statement
+  anchors without replacing underlying expression evidence. Two regression
+  fixtures authored, unrun. Extend fixed corpus to twelve files with Outbox
+  consumer, drain, receipt and replay sources (including test-scope and
+  static SQL controls); known production positives are not yet measured.
+  Print a deterministic nine-rule summary alongside per-file witnesses;
+  counts are observations, not approvals. Input main: `f69ffa7f7d4e5d444ed29d581ed62044799354b1`.
+- D04.3 positive coverage and acceptance-gate slice: add one exact shared
+  legacy-positive fixture per migrated rule (nine cases with non-excluded
+  original witnesses and deterministic reports). Distinguish corpus shared
+  positives outside the explicit test-path control from control-only coverage;
+  per-rule review blockers include absent positives, deltas, unassessed keys,
+  conditional/multiple witnesses and incomplete files. Exclusions remain
+  visible for manual review. Three regression tests authored, unrun. No
+  evidence of real production positives or approval yet. Input main:
+  `508298d799541ce6b507725186ae5df85aeaaf18`.
+- D04.3 negative coverage and semantic reconciliation slice: nine rule-level
+  negative controls require no legacy/preview key or witness for the selected
+  rule. A clean control never establishes positive coverage; incomplete
+  analysis still blocks review. Guard-target mismatch now ignores an earlier
+  different-target guard when a compatible rejecting guard checks the actual
+  current target definition and dominates the operation without a repeated
+  definition. Branch-local checks and different kinds do not discharge the
+  candidate. Compatibility is restricted to matching direct admission
+  function names or matching Option/Result predicate and polarity; distinct
+  admission functions and unresolved method receivers cannot discharge it.
+  Four regression tests authored, unrun. Input main:
+  `8a7e6745f396cb37af2f750ffc0354b98e9bf189`.
+- D04.3 evidence integrity slice: preserve projected anchor byte offset,
+  conditional status and guarded-receiver uncertainty on each witness.
+  Assert original UTF-8 ranges and exact key/conditional partitions in the
+  comparison runner. Preserve raw legacy same-line multiplicity and
+  distinguish multiple SQL origins from multiple sinks. Block corpus review
+  and per-rule rehearsal on unresolved guard uncertainty, legacy multiplicity
+  or multiple SQL origins. Three regression tests authored, unrun. Input main:
+  `9367a2eea40b0c5c07cb3f939823a11baa5e30fd`.
+- D04.3 resource budget and fallback slice: charge bounded SQL operand
+  wrapper walks to the shared projection budget and treat a failed shared
+  reference peel as incomplete. Separate completed-call projection for a
+  deterministic small-budget regression; exercise format classification
+  exhaustion and a real oversized traversal root with retained earlier
+  witnesses and legacy fallback. Three regression tests authored, unrun.
+  Input main: `94a4819a1824d803219b643fef3dabc496487d8c`.
+- D04.3 final diagnostic-coordinate slice: retain the outer parenthesized
+  root-tail anchor separately from the inner successful constructor evidence;
+  recognize transparent outer parentheses around an explicit returned
+  constructor. Two regression tests authored, unrun. Add Auth validation and
+  RBAC permission authorizer/policy sources to the fixed corpus (15 files);
+  these are production-path review inputs, not verified positive findings.
+  Input main: `d77f9483ad43f41152cb5bde6f629cb5a8531596`.
+- D04.3 public-contract verification slice: add an end-to-end CLI regression
+  for migrated SQL and ignored-validation rules, covering shifted baseline
+  identity, added identical occurrences, original lexical/AST provenance,
+  JSON/CSV/Markdown and strict exit status. Authored, unrun. Existing CI
+  Doctor job already runs the crate test suite; the explicitly ignored
+  corpus runner still requires a separate invocation. No new workflow or
+  scheduled checks introduced. Input main: `b8aa0b361dca0a32ebcdd738faae5dd6a47d7791`.
+- Next implementation task: D04.3 — execute scoped checks and corpus runner,
+  identify representative verified production positives for missing rules,
+  review remaining diagnostic-anchor and semantic deltas, and record per-rule
+  acceptance decisions. Do not infer approval from a ready-for-review row.
+  D04.1/D04.2 scoped verification, D03 real-consumer exit evidence and
+  actual corpus results remain outstanding. The rehearsal is not a
+  production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.1 SQL append candidates (see above).
+- Latest implementation slice: D04.3 public-contract verification (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -291,6 +477,26 @@ Line/depth maps, format/alias/append/clear evidence; same-line ordering, branch 
 | --- | --- | --- |
 | `P-RAW-SQL-INTERP` | `L::check_rules` | `examples::sql_interpolation_tracks_direct_appends_and_scope_sensitive_clears`; `examples::sql_interpolation_follows_direct_aliases_and_nearest_shadow`; +1 named references; JSON 30, 31, 44 |
 
+D04.1 migration fixture acceptance matrix (authored, not executed):
+
+| Boundary | Required regression evidence / known difference |
+| --- | --- |
+| Direct format | Literal, raw, captures, named width/precision, escaped braces and unsupported templates; no change to rule identity |
+| Local values | Exact binding, replacement, borrow/clone, shadowing, independent absolute format replacement |
+| Control flow | Branch join, zero-iteration loop, detached calls, optional enabled/disabled paths; unreachable candidates may differ from lexical findings |
+| Mutation | Direct append, local fragments, bounded possible alias component, typed clear, conditional clear; arbitrary receiver semantics remain unresolved |
+| Coverage | Test/migration scope eligibility, optional roots and nested calls, ambiguous/unmapped operands, unsupported templates and resource limits |
+| Reporting | Original byte ranges; compare legacy dot-line against preview method range, preserve same-line multiplicity; one public producer |
+
+Verification gate: run `cargo check -p rustok-doctor`, `cargo test -p rustok-doctor`
+(including the SQL flow preview and existing lexical/JSON/CLI regressions),
+scoped Clippy and the repository remediation gate. Review the D04.3 selected
+corpus differences individually, including unsupported syntax and fallback
+coverage. No unchecked absence is a safety proof; no switch or removal of the
+lexical producer before the required evidence. These are acceptance criteria,
+not results. D04.1 remains unchecked; D04.2 fixture development can proceed
+without enabling either new production consumer.
+
 #### D04.2 — Validation and value identity (8)
 
 Adjacent statement/name guards and bounded windows; no reaching definitions or dominance.
@@ -305,6 +511,28 @@ Adjacent statement/name guards and bounded windows; no reaching definitions or d
 | `P-RUST-MUTATION-BEFORE-VALIDATION` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation` |
 | `P-RUST-VALIDATION-RESULT-REPLACED` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation` |
 | `P-RUST-STALE-VALIDATION` | `F::check_stale_validation` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation`; +2 named references |
+
+D04.2 fixture acceptance matrix (authored, not executed):
+
+| Rule | Required comparison and boundary evidence |
+| --- | --- |
+| P-CHECK-THEN-UNWRAP | Direct and negated predicates, true/false/merged outcomes, short circuit, unreachable sites, same-binding shadow/reassignment, repeat-definition paths; no safety proof |
+| P-RUST-INVERTED-RESULT-GUARD | Conventional Result polarity, explicit return, false continuation, changed origins, unknown effects, deliberate recovery |
+| P-RUST-IGNORED-VALIDATION-RESULT | Semicolon, wildcard, await; exclude propagated, returned, nested operands; no inferred return contract |
+| P-RUST-VALIDATION-BEFORE-SUCCESS | Named decision, direct root-tail and explicit unit success, intervening reads, hidden consumers and detached paths |
+| P-RUST-GUARD-TARGET-MISMATCH | Rejecting continuation, different local identity, observed reference overlap, stale checked version |
+| P-RUST-MUTATION-BEFORE-VALIDATION | Propagated operation, same definition, dominance, branch bypass, root separation and repeated definition boundary |
+| P-RUST-VALIDATION-RESULT-REPLACED | Boolean assignment and same-scope shadow, visible/hidden consumers, unrelated scopes and unreachable replacement |
+| P-RUST-STALE-VALIDATION | Direct/named rejecting decisions, explicit replacement, fresh check, self assignment, ambiguous versions |
+
+Compare by rule ID and legacy-oriented anchor, retain original byte ranges
+and witness multiplicity. Scope exclusions, incomplete coverage and
+legacy-only/preview-only differences must remain distinct. A positive
+candidate is advisory; absence is not proof of a safe operation. Run
+`cargo check -p rustok-doctor`, `cargo test -p rustok-doctor`, scoped
+Clippy and the repository remediation gate; review selected D04.3 corpus
+deltas and CLI/JSON contracts. No production producer switch or legacy
+removal before evidence is recorded. D04.2 remains unchecked.
 
 #### D05.1 — Authority, identity and guarded query facts (13)
 
@@ -713,8 +941,9 @@ old false positive or false negative.
 - D04.3/D09: baseline matching currently includes the full diagnostic message;
   the lexical guard-across-await message includes a source line number.
   A line shift may therefore change baseline identity without changing the
-  cause. Add a shifted-guard baseline regression and separate stable cause
-  from display provenance; do not globally discard diagnostic causes.
+  cause. D04.3 source remediation separates this specific recognized
+  acquisition-line provenance from the guard name; shifted/different-name
+  baseline regression authored, unrun. Other message causes remain intact.
 - D05.5/D09: AST pattern visitors currently deduplicate by rule and line.
   Repeated independent same-line findings require an explicit stable
   occurrence policy, not a blanket deduplication removal.
@@ -1003,6 +1232,43 @@ domain-specific logic in the engine. Resource and uncertainty behavior is tested
 - [ ] D04.3 — Compare old and new behavior over fixtures and the selected
   repository corpus. Account for every intentional added/removed finding;
   preserve rule IDs and actionable evidence. Test no loss of known positives.
+  Initial fixed corpus: Outbox Storage transactional source, Taxonomy
+  category delete/presentation, route-key migration and Doctor logic tests
+  (test-path scope control), plus Auth lifecycle and Outbox consumers, drain,
+  idempotency and replay audit, Auth validation and RBAC permission
+  authorizer/policy (15 inputs). See `src/hygiene/parity_preview.rs` for exact
+  paths and size limits. Run explicitly with
+  `cargo test -p rustok-doctor compare_selected_repository_corpus -- --ignored --nocapture`
+  in a checkout and retain revision plus per-file output. This runner reports
+  observations; a passing runner is not a parity approval. Review all
+  shared/legacy-only/preview-only/unassessed keys, exclusions and multiplicity.
+  The nine-rule summary counts file-local keys, conditional and multiple
+  evidence and incomplete files. The explicit Doctor test-path control does
+  not establish non-control positive coverage. Rows with no non-control
+  shared positives or unresolved evidence are blocked; a ready-for-review
+  row is not approval and its exclusions/semantics still require review.
+  The separate `every_migrated_rule_retains_a_known_legacy_positive` unit
+  fixture pins a shared rule/line and original evidence for all nine rules;
+  synthetic positives do not count as production corpus evidence.
+  The paired negative-control test pins the absence of selected-rule keys
+  and witnesses without upgrading incomplete analysis to a safety proof.
+  Retain original anchor offsets, guarded-receiver uncertainty, raw legacy
+  multiplicity and SQL-origin multiplicity separately from sink counts;
+  unresolved evidence blocks review and test-only rehearsal.
+  Expand the selected corpus with representative known production positives
+  before acceptance. No corpus execution or measured parity is recorded yet.
+  Cutover contract (proposed, test-only rehearsal): one producer owns each
+  migrated rule for a file; preserve legacy on parse failure, incomplete
+  group coverage, unreviewed differences or absent explicit approval.
+  Do not merge diagnostics from both producers. Conditional candidates,
+  multiplicity and anchor deltas require review; the first rehearsal blocks
+  conditional/multiple evidence and all nonidentical keys even when an
+  operator supplies approval. A matching rule/line is not proof of semantic
+  equivalence. Before enabling a production selector, record per-rule
+  corpus decisions (including justified additions/removals), scoped
+  verification, baseline/report/exit-code regressions and fallback behavior
+  for unsupported syntax/budgets. Preserve unselected rules and original
+  public findings; never count rehearsal keys as published diagnostics.
 - [ ] D04.4 — Remove superseded SQL maps/duplicated sequence helpers only
   after migration parity and scoped verification, retaining unsupported/parse
   fallback coverage and documenting its limits.

@@ -2982,7 +2982,7 @@ fn ignored_argument_success(signature: &Signature, block: &syn::Block) -> bool {
         && unit_success_tail(block)
 }
 
-fn predicate_method_name(name: &str) -> bool {
+pub(in crate::hygiene) fn predicate_method_name(name: &str) -> bool {
     matches!(name, "validate" | "is_valid" | "authorize" | "is_authorized" | "can_access" | "has_permission")
         || ["validate_", "is_valid_", "authorize_", "is_authorized_", "has_permission_", "can_access_"]
             .iter().any(|prefix| name.starts_with(prefix))

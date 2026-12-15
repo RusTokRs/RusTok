@@ -3221,7 +3221,9 @@ CREATE TABLE tenants (
     default_locale VARCHAR(32) NOT NULL DEFAULT 'en'
 );
 CREATE TABLE oauth_apps (
-    id UUID PRIMARY KEY
+    id UUID PRIMARY KEY,
+    tenant_id UUID NOT NULL,
+    UNIQUE (tenant_id, id)
 );
 "#,
     )

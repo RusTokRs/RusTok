@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use crate::entities::{price_list, price_list_translation};
 use chrono::{DateTime, Utc};
 use rustok_api::TenantLocale;
+use rustok_channel_ports::ChannelWriteReferencePort;
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
 use rustok_core::generate_id;
 use sea_orm::{
@@ -70,11 +71,16 @@ pub struct PriceListOwnerSnapshot {
 /// remain separate Pricing concerns and deliberately do not change the localized-copy revision.
 pub struct PriceListOwnerService {
     db: DatabaseConnection,
+    channel_write_reference: Arc<dyn ChannelWriteReferencePort>,
 }
 
 impl PriceListOwnerService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self {
+            db,
+            channel_write_reference: rustok_channel::ports::in_process_channel_write_reference_port(
+            ),
+        }
     }
 
     #[tracing::instrument(skip_all, fields(tenant_id_non_nil = !tenant_id.is_nil()))]
@@ -89,18 +95,18 @@ impl PriceListOwnerService {
         let status = normalize_short_token("status", &input.status)?;
         validate_window(input.starts_at.as_ref(), input.ends_at.as_ref())?;
         let txn = self.db.begin().await?;
-        let (channel_id, channel_slug) =
-            match super::pricing::scope::resolve_channel_scope_in_tx(
-                &txn,
-                tenant_id,
-                input.channel_id,
-                input.channel_slug.as_deref(),
-            )
-            .await?
-            {
-                Some((id, slug)) => (Some(id), Some(slug)),
-                None => (None, None),
-            };
+        let (channel_id, channel_slug) = match super::pricing::scope::resolve_channel_scope_in_tx(
+            self.channel_write_reference.as_ref(),
+            &txn,
+            tenant_id,
+            input.channel_id,
+            input.channel_slug.as_deref(),
+        )
+        .await?
+        {
+            Some((id, slug)) => (Some(id), Some(slug)),
+            None => (None, None),
+        };
         let now = Utc::now();
         let model = price_list::ActiveModel {
             id: Set(generate_id()),

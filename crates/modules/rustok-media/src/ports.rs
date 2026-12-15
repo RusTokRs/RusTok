@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError, PortErrorKind};
 use rustok_media_ports::{
-    MediaAdminPort, MediaUsageSnapshot, OwnMediaImageChoice,
+    MediaAdminPort, MediaReferenceAccess, MediaUsageSnapshot, OwnMediaImageChoice,
+    require_media_reference_access,
 };
 use rustok_outbox_storage::idempotency;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait};
@@ -230,6 +231,7 @@ impl MediaAssetReadPort for MediaService {
     ) -> Result<MediaAssetReferenceListPage, PortError> {
         require_media_read_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
+        require_media_reference_access(&context, &request.owner_module, MediaReferenceAccess::Read)?;
         validate_asset_reference_list_request(&request)?;
         self.list_asset_references_page(tenant_id, request)
             .await
@@ -243,6 +245,7 @@ impl MediaAssetReadPort for MediaService {
     ) -> Result<MediaAssetReferenceLookupResult, PortError> {
         require_media_read_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
+        require_media_reference_access(&context, &request.owner_module, MediaReferenceAccess::Read)?;
         validate_asset_reference_lookup_request(&request)?;
         self.lookup_asset_references_exact(tenant_id, request)
             .await
@@ -462,6 +465,7 @@ impl MediaAssetWritePort for MediaService {
         }
         require_media_write_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
+        require_media_reference_access(&context, &input.owner_module, MediaReferenceAccess::Retain)?;
         validate_asset_reference_input(&input)?;
         let lease = match admit_write(
             self,
@@ -502,6 +506,7 @@ impl MediaAssetWritePort for MediaService {
         }
         require_media_write_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
+        require_media_reference_access(&context, &input.owner_module, MediaReferenceAccess::Release)?;
         validate_asset_reference_input(&input)?;
         let lease = match admit_write(
             self,

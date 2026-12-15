@@ -570,6 +570,8 @@ async fn sync_category_presentation(
                 color: Set(color),
                 image_media_id: Set(None),
                 cover_media_id: Set(None),
+                image_assignment_id: Set(None),
+                cover_assignment_id: Set(None),
                 revision: Set(1),
                 created_at: Set(now),
                 updated_at: Set(now),

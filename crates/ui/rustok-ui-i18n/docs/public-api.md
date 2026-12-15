@@ -80,13 +80,19 @@ The following APIs are intentionally available for callers that need catalog con
 - `with_kebab_key`
 - `MessageSchema` / `MessageEntrySchema`
 - `extract_locale_schemas` / `extract_locale_entry_schemas`
-- `validate_catalog_schemas`
+- `validate_catalog_schemas` / `validate_catalog_schemas_with_policy`
+- `SchemaVariablePolicy`
 
 Schema extraction applies the bounded locale-input policy and reports canonical locale
 identities. Catalog schema validation uses the same normalized locale identity for the
 configured default, rejects duplicate normalized locale entries and repeated authored base variants
 before canonicalization, and compares variable
-sets across non-default messages.
+sets across non-default messages. `SchemaVariablePolicy::Exact` remains the default.
+`AllowSubset` permits a localized public value or attribute to omit variables,
+matching next-fluent's argument compatibility check. It is available through the
+standalone validator and `UiMessages` / `LazyUiMessages` policy-aware validation
+and preparation. Neither policy allows extra public patterns or invalid graphs.
+Missing patterns still use fallback; repository completeness checks are separate.
 
 The `Accept-Language` APIs own only bounded field syntax, exact q-value ordering, and locale
 canonicalization/projection. Unknown HTTP-token parameter names are ignored, but malformed
@@ -192,16 +198,24 @@ Invalid recognized Unicode date/time preferences return `DateTimeFormatError::In
 from the direct formatter constructor; normal CLDR locale fallback remains engine-owned.
 Fluent DATETIME also accepts literal `calendar`, `hourCycle` and `numberingSystem`
 preferences, for example `DATETIME($instant, dateStyle: "long", calendar: "buddhist")`.
+For portable Rust/Next catalogs, specify these preferences explicitly: Rust catalog
+identity removes Unicode locale extensions, whereas Next bundle locales retain them.
 They override only the corresponding source-catalog preferences, not the input calendar
-or catalog language. The style cache remains finite (14 default combinations plus at most
+or catalog language. Nested DATETIME calls inherit explicit options and the
+underlying date, wall time or instant; a new time zone converts the instant,
+rather than reparsing the inner localized output. The implicit medium date
+default is not an inherited explicit style. DATETIME is not a direct selector.
+The style cache remains finite (14 default combinations plus at most
 64 explicit preference/style combinations per bundle). ICU4X owns data availability.
 
 For an explicit IANA zone (ASCII case-insensitive identifier), use `format_in_time_zone(value, zone)` or
 `format_unix_millis_in_time_zone(millis, zone)`, or `DATETIME($instant, timeZone: "Europe/Paris")`.
 The latter takes a catalog-literal zone; dynamically chosen user zones use the Rust API.
-Zoned strings require time fields, and may include Z, ±HH:MM and 1–9 fractional digits.
-An offset identifies the instant; without one, interpret the value as wall time in the supplied
-zone and reject DST gaps or overlaps with typed `DateTimeFormatError` variants. Fluent reports
+Zoned Fluent DATETIME requires an explicit instant: a Unix millisecond value or a timestamp
+with Z or ±HH:MM. Civil values, including nested civil DATETIME results, are rejected with an
+explicit zone. ISO timestamps accept 1–9 fractional digits. The direct Rust API additionally
+interprets offset-free wall time in the supplied zone and rejects DST gaps or overlaps with
+typed `DateTimeFormatError` variants. Fluent reports
 `DateTimeFormattingFailed` for runtime failures. Conversion uses the bundled IANA rules, never
 an OS zone database or system default. Date/time styles do not display the zone name or fraction.
 
@@ -215,11 +229,16 @@ validation. Use the canonical money owner for validation, minor-unit conversion 
 Both return display strings. Use them directly or use
 `NUMBER($amount, style: "currency", currency: "EUR")` and
 `NUMBER($ratio, style: "percent", maximumFractionDigits: 2)` in FTL.
+The direct forms `CURRENCY($amount, currency: "EUR")` and
+`PERCENT($ratio, maximumFractionDigits: 2)` use the same implementation and options,
+except that an explicit `style` option is rejected.
 Currency requires an exact decimal string and rejects rounding options. Percent accepts
-an exact ratio string or a bounded Fluent numeric ratio; optional fraction precision
+an exact ratio string or a bounded Fluent numeric ratio (absolute value at most
+9,007,199,254,740,991 and at most 19 fractional digits); optional fraction precision
 applies after scaling. The maximum clamps the scaled input's visible fractional
 scale without stripping in-range trailing zeroes; the minimum is a padding floor.
-Signed zero is accepted for precision options that permit zero.
+Signed zero is accepted for precision options that permit zero. Percent retains the
+negative sign when a negative ratio rounds to zero after scaling.
 Both use the source catalog locale and locale-default grouping,
 return strings and must not be direct selectors. Use a separate numeric argument
 for plural selection. For a runtime-selected currency use the explicit Rust formatter.

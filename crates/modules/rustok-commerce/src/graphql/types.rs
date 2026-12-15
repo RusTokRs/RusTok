@@ -2764,15 +2764,15 @@ impl From<dto::StoreContextResponse> for GqlStoreContext {
     }
 }
 
-impl From<rustok_channel::ChannelResponse> for GqlPricingChannelOption {
-    fn from(value: rustok_channel::ChannelResponse) -> Self {
+impl From<rustok_channel_ports::ActiveChannelOption> for GqlPricingChannelOption {
+    fn from(value: rustok_channel_ports::ActiveChannelOption) -> Self {
         Self {
             id: value.id,
             slug: value.slug,
             name: value.name,
-            is_active: value.is_active,
+            is_active: true,
             is_default: value.is_default,
-            status: value.status.as_str().to_string(),
+            status: "active".into(),
         }
     }
 }

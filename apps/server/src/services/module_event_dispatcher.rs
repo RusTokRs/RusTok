@@ -198,6 +198,14 @@ pub fn spawn_module_event_dispatcher(
         None
     };
 
+    #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+    if extensions.contains::<rustok_distribution::TaxonomyCategoryMediaRuntime>()
+        && event_bus.is_some()
+        && !crate::services::event_bus::durable_transactional_writer_available(ctx)
+    {
+        return Err(Error::Message("Category Media release requires a durable owner-transaction Events writer".into()));
+    }
+
     let recovery_selected = extensions.get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some();
     let recovery_configured = ctx.settings().email.durable_auth_recovery_enabled
         && !ctx.settings().runtime.is_registry_only();
@@ -219,6 +227,21 @@ pub fn spawn_module_event_dispatcher(
                     return Err(Error::Message(
                         "Auth recovery email admission cannot change for a live dispatcher".into(),
                     ));
+                }
+                #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+                {
+                    use rustok_distribution::TaxonomyCategoryMediaRuntime;
+                    let previous = ctx.shared_get::<Arc<ModuleRuntimeExtensions>>()
+                        .and_then(|extensions| extensions.get::<TaxonomyCategoryMediaRuntime>().cloned());
+                    let requested = extensions.get::<TaxonomyCategoryMediaRuntime>();
+                    let same = match (previous.as_ref(), requested) {
+                        (None, None) => true,
+                        (Some(previous), Some(requested)) => previous.same_binding(requested),
+                        _ => false,
+                    };
+                    if !same {
+                        return Err(Error::Message("Category Media retention binding cannot change for a live dispatcher".into()));
+                    }
                 }
                 tracing::debug!("Module event dispatcher is already registered");
                 // A previous pass may have found some optional recovery
@@ -562,6 +585,39 @@ pub(super) fn install_configured_recovery_email_binding(
     Ok(())
 }
 
+#[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+fn install_category_media_retention_binding(
+    ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
+    extensions: &mut ModuleRuntimeExtensions,
+) -> Result<()> {
+    use rustok_distribution::TaxonomyCategoryMediaRuntime;
+    use rustok_media::{MediaAssetPorts, MediaAssetReadPort, MediaAssetWritePort, MediaPublicImageProvider};
+
+    let Some(binding) = ctx.shared_get::<TaxonomyCategoryMediaRuntime>() else {
+        return Ok(());
+    };
+    if ctx.settings().runtime.is_registry_only() || !registry.contains("taxonomy") || !registry.contains("media") {
+        return Err(Error::Message("Category Media retention requires selected Taxonomy and Media owners on a non-registry host".into()));
+    }
+    let mismatch = || Error::Message("Category Media retention binding does not match selected Media authority".into());
+    let public = extensions.get::<MediaPublicImageProvider>().cloned().ok_or_else(mismatch)?;
+    let assets = extensions.get::<MediaAssetPorts>().cloned()
+        .or_else(|| ctx.shared_get::<MediaAssetPorts>()).ok_or_else(mismatch)?;
+    // A partial or competing provider must not be silently overwritten by
+    // the selected pair. Check both extension and deployment publications.
+    if ctx.shared_get::<MediaAssetPorts>().is_some_and(|other| !binding.matches_selected(&public, &other))
+        || extensions.get::<Arc<dyn MediaAssetReadPort>>().is_some_and(|port| !Arc::ptr_eq(port, &assets.read()))
+        || extensions.get::<Arc<dyn MediaAssetWritePort>>().is_some_and(|port| !Arc::ptr_eq(port, &assets.write()))
+        || ctx.shared_get::<Arc<dyn MediaAssetReadPort>>().is_some_and(|port| !Arc::ptr_eq(&port, &assets.read()))
+        || ctx.shared_get::<Arc<dyn MediaAssetWritePort>>().is_some_and(|port| !Arc::ptr_eq(&port, &assets.write()))
+    {
+        return Err(mismatch());
+    }
+    binding.register_selected(extensions, &public, &assets)
+        .map_err(|error| Error::Message(error.to_string()))
+}
+
 pub fn build_shared_runtime_extensions_with_host_providers(
     registry: &ModuleRegistry,
     settings: &RustokSettings,
@@ -618,6 +674,8 @@ pub fn build_shared_runtime_extensions_with_host_providers(
         &runtime_ctx,
         &mut extensions,
     );
+    #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+    install_category_media_retention_binding(&runtime_ctx, registry, &mut extensions)?;
     // Install before host capabilities snapshot extensions (including source factories).
     #[cfg(all(feature = "mod-forum", feature = "mod-taxonomy"))]
     super::forum_taxonomy::register(&mut extensions, registry, db.clone());
@@ -1287,6 +1345,44 @@ mod tests {
         let error = super::validate_recovery_email_admission_prerequisites(&ctx)
             .expect_err("source fixtures must not admit a production runtime");
         assert!(error.to_string().contains("requires PostgreSQL"));
+    }
+
+    #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+    #[tokio::test]
+    async fn category_media_binding_registers_exactly_one_listener_and_refuses_mismatched_pair() {
+        use rustok_core::{ModuleEventListenerContext, ModuleRuntimeExtensions};
+        use rustok_distribution::TaxonomyCategoryMediaRuntime;
+        use rustok_media::{MediaAssetPorts, MediaPublicImageProvider, MediaPublicImageService, MediaService};
+        use rustok_storage::{LocalStorageConfig, StorageRuntime};
+        use std::sync::Arc;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let storage = StorageRuntime::local(&LocalStorageConfig {
+            base_dir: directory.path().display().to_string(),
+            base_url: String::new(),
+            fsync: false,
+        }).unwrap();
+        let public = MediaPublicImageProvider::new(Arc::new(MediaPublicImageService::new(db.clone(), storage.clone())));
+        let assets = MediaAssetPorts::new(Arc::new(MediaService::new(db.clone(), storage.clone())));
+        let other = MediaAssetPorts::new(Arc::new(MediaService::new(db.clone(), storage)));
+        let binding = TaxonomyCategoryMediaRuntime::new(public.clone(), assets.clone());
+        let registry = ModuleRegistry::new().register(rustok_taxonomy::TaxonomyModule).register(rustok_media::MediaModule);
+        let mut extensions = ModuleRuntimeExtensions::default();
+        let listener_count = |extensions: &ModuleRuntimeExtensions| {
+            registry.build_event_listeners(&ModuleEventListenerContext { db: db.clone(), extensions })
+                .iter().filter(|handler| handler.name() == "taxonomy_category_media_release").count()
+        };
+        assert_eq!(listener_count(&extensions), 0);
+        assert!(binding.register_selected(&mut extensions, &public, &other).is_err());
+        assert_eq!(listener_count(&extensions), 0);
+        binding.register_selected(&mut extensions, &public, &assets).unwrap();
+        assert_eq!(listener_count(&extensions), 1);
+        assert!(binding.register_selected(&mut extensions, &public, &assets).is_err());
+        assert_eq!(listener_count(&extensions), 1);
+        let published = extensions.get::<TaxonomyCategoryMediaRuntime>().unwrap();
+        assert!(published.same_binding(&binding));
+        assert!(!published.same_binding(&TaxonomyCategoryMediaRuntime::new(public, assets)));
     }
 
     #[tokio::test]

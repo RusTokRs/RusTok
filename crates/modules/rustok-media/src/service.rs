@@ -3,7 +3,7 @@ use object_store::{ObjectStoreExt, PutMode, path::Path};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, DbBackend, EntityTrait, ExprTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    QueryOrder, QuerySelect, Set, Statement, TransactionTrait,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -2467,6 +2467,39 @@ impl MediaService {
         })
     }
 
+    /// Serialize Taxonomy generation admission and retirement even when a
+    /// hold has not yet been created. The exact tuple is immutable; the row
+    /// remains after asset or tenant deletion. Other namespaces retain their
+    /// existing reference lifecycle.
+    async fn lock_taxonomy_reference_generation(
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        media_id: Uuid,
+        reference_id: Uuid,
+    ) -> Result<bool> {
+        let backend = transaction.get_database_backend();
+        let values = vec![reference_id.into(), tenant_id.into(), media_id.into()];
+        let result = transaction.execute_raw(Statement::from_sql_and_values(backend,
+            "INSERT INTO media_taxonomy_reference_generations (reference_id,tenant_id,media_id,retired)
+             VALUES ($1,$2,$3,FALSE)
+             ON CONFLICT(reference_id) DO UPDATE SET reference_id=excluded.reference_id
+             WHERE media_taxonomy_reference_generations.tenant_id=excluded.tenant_id
+               AND media_taxonomy_reference_generations.media_id=excluded.media_id",
+            values,
+        )).await?;
+        if result.rows_affected() != 1 {
+            return Err(MediaError::AssetReferenceConflict(reference_id));
+        }
+        let row = transaction.query_one_raw(Statement::from_sql_and_values(backend,
+            "SELECT retired FROM media_taxonomy_reference_generations
+             WHERE reference_id=$1 AND tenant_id=$2 AND media_id=$3",
+            vec![reference_id.into(), tenant_id.into(), media_id.into()],
+        )).await?.ok_or_else(|| MediaError::Db(sea_orm::DbErr::Custom(
+            "Taxonomy reference generation lock did not produce an exact row".into(),
+        )))?;
+        Ok(row.try_get("", "retired")?)
+    }
+
     pub async fn retain_asset_reference(
         &self,
         tenant_id: Uuid,
@@ -2497,6 +2530,14 @@ impl MediaService {
         let owner_module = normalize_owner_module(Some(&input.owner_module))?;
         if input.reference_id.is_nil() {
             return Err(MediaError::InvalidAssetReferenceId);
+        }
+
+        if owner_module == crate::TAXONOMY_MEDIA_REFERENCE_OWNER
+            && Self::lock_taxonomy_reference_generation(
+                transaction, tenant_id, media_id, input.reference_id,
+            ).await?
+        {
+            return Err(MediaError::AssetReferenceConflict(input.reference_id));
         }
 
         if let Some(existing) = AssetReferenceEntity::find_by_id(input.reference_id)
@@ -2624,6 +2665,13 @@ impl MediaService {
             return Err(MediaError::InvalidAssetReferenceId);
         }
 
+        let taxonomy = owner_module == crate::TAXONOMY_MEDIA_REFERENCE_OWNER;
+        if taxonomy {
+            Self::lock_taxonomy_reference_generation(
+                transaction, tenant_id, media_id, input.reference_id,
+            ).await?;
+        }
+
         // Authorize the mutation itself, not a preceding read. A concurrent
         // release and reuse of the reference UUID must not remove a new
         // holder in a different tenant, asset or module.
@@ -2634,17 +2682,26 @@ impl MediaService {
             .filter(AssetReferenceCol::OwnerModule.eq(owner_module))
             .exec(transaction)
             .await?;
-        if deleted.rows_affected == 1 {
-            return Ok(());
-        }
         // Preserve conflict reporting for an identity held by another owner,
         // and idempotent success when the reference is already absent.
-        if AssetReferenceEntity::find_by_id(input.reference_id)
-            .one(transaction)
-            .await?
-            .is_some()
+        if deleted.rows_affected != 1
+            && AssetReferenceEntity::find_by_id(input.reference_id)
+                .one(transaction)
+                .await?
+                .is_some()
         {
             return Err(MediaError::AssetReferenceConflict(input.reference_id));
+        }
+        if taxonomy {
+            let result = transaction.execute_raw(Statement::from_sql_and_values(
+                transaction.get_database_backend(),
+                "UPDATE media_taxonomy_reference_generations SET retired=TRUE
+                 WHERE reference_id=$1 AND tenant_id=$2 AND media_id=$3",
+                vec![input.reference_id.into(), tenant_id.into(), media_id.into()],
+            )).await?;
+            if result.rows_affected() != 1 {
+                return Err(MediaError::AssetReferenceConflict(input.reference_id));
+            }
         }
         Ok(())
     }

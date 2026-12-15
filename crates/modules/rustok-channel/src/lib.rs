@@ -70,8 +70,7 @@ pub use rustok_channel_ports::{
     ChannelIndexIdentitySnapshot,
 };
 pub use services::{
-    ChannelIdentity, ChannelService, SalesChannelIndexEventWriter,
-    in_process_public_module_read_port,
+    ChannelService, SalesChannelIndexEventWriter, in_process_public_module_read_port,
 };
 pub use status::ChannelStatus;
 pub use target_type::ChannelTargetType;

@@ -1956,3 +1956,153 @@ safe = Safe
         assert!(errors.is_empty());
     }
 }
+
+#[test]
+fn public_schema_is_branch_independent_but_runtime_reads_selected_branch_only() {
+    use rustok_ui_i18n::{extract_locale_entry_schemas, fluent_args, UiMessages};
+
+    const SOURCE: &str = "branch-label = { $choice ->\n    [named] { $name }\n   *[other] Default\n}\napp-label = { branch-label }\n-brand = { $kind ->\n    [short] Short\n   *[other] Brand\n}\nbrand-label = { -brand }\n";
+    let schemas = extract_locale_entry_schemas("en", SOURCE).unwrap();
+    assert_eq!(
+        schemas["app-label"].value.as_ref().unwrap().variables,
+        ["choice".to_string(), "name".to_string()].into_iter().collect()
+    );
+    assert!(schemas["brand-label"].value.as_ref().unwrap().variables.is_empty());
+
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().unwrap();
+    let default_args = fluent_args!(choice = "other");
+    assert_eq!(
+        prepared.try_format(Some("en"), "app-label", Some(&default_args)).unwrap(),
+        "Default"
+    );
+    let named_args = fluent_args!(choice = "named");
+    assert!(prepared.try_format(Some("en"), "app-label", Some(&named_args)).is_err());
+    assert!(prepared.try_format(Some("en"), "app-label", None).is_err());
+    assert_eq!(
+        prepared.try_format(Some("en"), "brand-label", None).unwrap(),
+        "Brand"
+    );
+}
+
+#[test]
+fn active_call_and_reference_depth_is_bounded_and_next_lookup_recovers() {
+    use fluent_bundle::{FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError};
+
+    // A chain with one authored placeable per node stays below the 100
+    // placeable and 4096-step limits, but each step nests argument evaluation
+    // inside a message reference.
+    let mut source = String::new();
+    for index in 0..70 {
+        source.push_str(&format!("depth-{index} = {{ IDENTITY(depth-{}) }}\n", index + 1));
+    }
+    source.push_str("depth-70 = End\nsafe = { IDENTITY(\"Safe\") }\n");
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.set_use_isolating(false);
+    bundle.add_function("IDENTITY", |args, _| match args.first() {
+        Some(FluentValue::String(value)) => FluentValue::from(value.to_string()),
+        _ => FluentValue::Error,
+    }).unwrap();
+    bundle.add_resource(FluentResource::try_new(source).unwrap()).unwrap();
+    let deep = bundle.get_message("depth-0").unwrap();
+    let pattern = deep.value().unwrap();
+    let expected = FluentError::ResolverError(ResolverError::ResolutionDepthExceeded { max_depth: 100 });
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(pattern, None, &mut errors), "");
+    assert_eq!(errors, vec![expected.clone()]);
+
+    errors.clear();
+    let mut streamed = String::new();
+    assert!(bundle.write_pattern(&mut streamed, pattern, None, &mut errors).is_err());
+    assert_eq!(errors, vec![expected]);
+
+    for (key, value) in [("depth-50", "End"), ("safe", "Safe")] {
+        errors.clear();
+        let message = bundle.get_message(key).unwrap();
+        assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), value);
+        assert!(errors.is_empty());
+    }
+}
+
+#[test]
+fn expression_depth_is_bounded_across_references_and_recovers_after_exhaustion() {
+    use fluent_bundle::{
+        FluentBundle, FluentError, FluentResource, FluentValue,
+        resolver::{MAX_EXPRESSION_DEPTH, ResolverError},
+    };
+    let nested = |count: usize, leaf: &str| {
+        format!("{}{}{}", "PASS(".repeat(count), leaf, ")".repeat(count))
+    };
+    // Each authored resource expression is below the parser depth limit.
+    // Their active runtime call frames accumulate across message references.
+    let source = format!(
+        "safe = Safe\ninner = {{ {} }}\nat-limit = {{ {} }}\nover-limit = {{ {} }}\n",
+        nested(49, "\"x\""),
+        nested(49, "inner"),
+        nested(50, "inner"),
+    );
+    let mut bundle: FluentBundle<FluentResource> =
+        FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.set_use_isolating(false);
+    bundle.add_function("PASS", |positional, _| {
+        positional.first().cloned().unwrap_or(FluentValue::Error)
+    }).unwrap();
+    bundle.add_resource(FluentResource::try_new(source).unwrap()).unwrap();
+
+    let at = bundle.get_message("at-limit").unwrap();
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(at.value().unwrap(), None, &mut errors), "x");
+    assert!(errors.is_empty());
+
+    let over = bundle.get_message("over-limit").unwrap();
+    let expected = FluentError::ResolverError(ResolverError::ExpressionDepthLimitExceeded {
+        max_depth: MAX_EXPRESSION_DEPTH,
+    });
+    assert_eq!(bundle.format_pattern(over.value().unwrap(), None, &mut errors), "");
+    assert_eq!(errors, vec![expected.clone()]);
+    errors.clear();
+    let mut streamed = String::new();
+    assert!(bundle.write_pattern(&mut streamed, over.value().unwrap(), None, &mut errors).is_err());
+    assert_eq!(errors, vec![expected]);
+    errors.clear();
+    let safe = bundle.get_message("safe").unwrap();
+    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Safe");
+    assert!(errors.is_empty());
+}
+
+#[test]
+fn nonfinite_callback_results_and_arguments_stop_nested_evaluation() {
+    use fluent_bundle::{
+        FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue,
+        resolver::ResolverError,
+    };
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    const SOURCE: &str = "direct = { BAD() }\nnested = { TOUCH(BAD(), TOUCH()) }\nargument = { TOUCH($n, TOUCH()) }\nselected = { BAD() ->\n   *[other] { TOUCH() }\n}\nsafe = { TOUCH() }\n";
+
+    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+        bundle.add_function("BAD", move |_, _| FluentValue::from(invalid)).unwrap();
+        bundle.add_function("TOUCH", move |_, _| {
+            observed.fetch_add(1, Ordering::Relaxed);
+            FluentValue::from("Safe")
+        }).unwrap();
+        bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+        let mut args = FluentArgs::new();
+        args.set("n", FluentValue::from(invalid));
+        for key in ["direct", "nested", "argument", "selected"] {
+            let message = bundle.get_message(key).unwrap();
+            let mut errors = Vec::new();
+            let _ = bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
+            assert_eq!(errors, vec![FluentError::ResolverError(ResolverError::InvalidNumber)], "{key}");
+            assert_eq!(calls.load(Ordering::Relaxed), 0, "{key}");
+        }
+        let mut errors = Vec::new();
+        let message = bundle.get_message("safe").unwrap();
+        assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), "Safe");
+        assert!(errors.is_empty());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+}

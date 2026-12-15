@@ -211,3 +211,34 @@ async fn create_term(
         )
         .await?)
 }
+
+
+#[tokio::test]
+async fn postgres_category_media_cross_slot_identity_race_admits_one_commit() -> TestResult<()> {
+    let Some(database_url) = postgres_database_url() else {
+        return Ok(());
+    };
+    let left = connect(&database_url).await?;
+    let right = connect(&database_url).await?;
+    ensure_category_presentation_schema(&left).await?;
+    let tenant = Uuid::new_v4();
+    let a = create_term(&left, tenant, TaxonomyTermKind::Category, "Generation A").await?;
+    let b = create_term(&right, tenant, TaxonomyTermKind::Category, "Generation B").await?;
+    let asset = Uuid::new_v4();
+    let assignment = Uuid::new_v4();
+    // Fixture-only SQL, no claim that the asset has a Media hold.
+    let l = left.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+        "INSERT INTO taxonomy_category_presentations (tenant_id, term_id, image_media_id, image_assignment_id, revision) VALUES ($1,$2,$3,$4,1)",
+        vec![tenant.into(), a.into(), asset.into(), assignment.into()]));
+    let r = right.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+        "INSERT INTO taxonomy_category_presentations (tenant_id, term_id, cover_media_id, cover_assignment_id, revision) VALUES ($1,$2,$3,$4,1)",
+        vec![tenant.into(), b.into(), asset.into(), assignment.into()]));
+    let (l, r) = tokio::join!(l, r);
+    assert_eq!(usize::from(l.is_ok()) + usize::from(r.is_ok()), 1,
+        "cross-slot assignment uniqueness must serialize concurrent inserts: left={l:?} right={r:?}");
+    let row = left.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+        "SELECT count(*) AS n FROM taxonomy_category_media_assignment_ids WHERE assignment_id=$1",
+        vec![assignment.into()])).await?.ok_or("missing registry count")?;
+    assert_eq!(row.try_get::<i64>("", "n")?, 1);
+    Ok(())
+}

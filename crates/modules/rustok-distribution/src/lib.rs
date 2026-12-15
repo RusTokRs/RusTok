@@ -53,6 +53,10 @@ pub mod product_index;
 mod product_scope;
 #[cfg(feature = "mod-product")]
 mod product_taxonomy_port;
+#[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+mod taxonomy_category_media_retention;
+#[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+pub use taxonomy_category_media_retention::{TaxonomyCategoryMediaRetentionAdapter, TaxonomyCategoryMediaRuntime};
 
 use rustok_auth::AuthModule;
 use rustok_cache::CacheModule;
@@ -80,6 +84,8 @@ pub use generation::{
 pub use product_taxonomy_port::{
     in_process_product_taxonomy_port, product_category_image_media_validator,
 };
+#[cfg(all(feature = "mod-product", feature = "mod-media"))]
+pub use product_taxonomy_port::in_process_retained_product_taxonomy_port;
 
 fn register_runtime_bridges(_extensions: &mut ModuleRuntimeExtensions) -> rustok_core::Result<()> {
     #[cfg(feature = "ai-translation")]

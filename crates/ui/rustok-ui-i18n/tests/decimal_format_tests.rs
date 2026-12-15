@@ -1102,3 +1102,236 @@ scaled = { NUMBER($n, minimumFractionDigits: 2) ->
         }
     }
 }
+
+#[test]
+fn decimal_number_uses_shared_safe_integer_boundary_before_and_after_rounding() {
+    const SOURCE: &str = r#"
+value = { NUMBER($n, useGrouping: "false") }
+round = { NUMBER($n, maximumSignificantDigits: 3, useGrouping: "false") }
+selector = { NUMBER($n) ->
+    [9007199254740991] exact
+   *[other] other
+}
+nested = { NUMBER(NUMBER($n, maximumSignificantDigits: 3)) }
+raw = { $n }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, n, expected) in [
+        ("value", 9_007_199_254_740_991.0, "9007199254740991"),
+        ("value", -9_007_199_254_740_991.0, "-9007199254740991"),
+        ("selector", 9_007_199_254_740_991.0, "exact"),
+        ("round", 9_000_000_000_000_000.0, "9000000000000000"),
+        ("value", 0.0000000000000000001, "0.0000000000000000001"),
+        ("raw", 9_007_199_254_740_992.0, "9,007,199,254,740,992"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}: {n}");
+        }
+    }
+    for (key, n) in [
+        ("value", 9_007_199_254_740_992.0),
+        ("value", -9_007_199_254_740_992.0),
+        ("selector", 9_007_199_254_740_992.0),
+        ("round", 9_007_199_254_740_991.0),
+        ("round", -9_007_199_254_740_991.0),
+        ("nested", 9_007_199_254_740_991.0),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })), "{key}: {n}");
+        }
+        assert_eq!(eager.format(Some("en-US"), key, Some(&args), "fallback"), "fallback");
+    }
+}
+
+#[test]
+fn decimal_number_rejects_unsafe_integer_literals_at_catalog_admission() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for literal in [
+        "9007199254740992",
+        "-9007199254740992",
+        "9007199254740993",
+        "18446744073709551616",
+        "0.00000000000000000001",
+    ] {
+        let source = format!("value = {{ NUMBER({literal}) }}\n");
+        assert!(matches!(build_fluent_bundle("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+        assert!(matches!(extract_locale_entry_schemas("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+    }
+    let source = "value = { NUMBER(9007199254740991, useGrouping: \"false\") }\n";
+    assert!(build_fluent_bundle("en", source).is_ok());
+    assert!(extract_locale_entry_schemas("en", source).is_ok());
+}
+
+#[test]
+fn number_preserves_signed_zero_and_nested_precision_transitions() {
+    const SOURCE: &str = r#"
+zero = { NUMBER($n) }
+rounded = { NUMBER($n, maximumFractionDigits: 0) }
+fixed = { NUMBER($n, minimumFractionDigits: 2, maximumFractionDigits: 2) }
+nested-zero = { NUMBER(NUMBER($n, maximumFractionDigits: 0), minimumFractionDigits: 2) }
+exact-zero = { NUMBER($n, maximumFractionDigits: 0) ->
+    [0] exact
+   *[other] other
+}
+literal-zero = { NUMBER(-0.00) }
+significant-to-fraction = { NUMBER(NUMBER($n, minimumSignificantDigits: 3), maximumFractionDigits: 2) }
+fraction-to-significant = { NUMBER(NUMBER($n, minimumFractionDigits: 3), maximumSignificantDigits: 2) }
+nested-fraction-category = { NUMBER(NUMBER($n, minimumSignificantDigits: 3), maximumFractionDigits: 2) ->
+    [one] one
+   *[other] other
+}
+nested-significant-category = { NUMBER(NUMBER($n, minimumFractionDigits: 3), maximumSignificantDigits: 2) ->
+    [one] one
+   *[other] other
+}
+nested-padding = { NUMBER(NUMBER($n, minimumIntegerDigits: 4, useGrouping: 0), minimumFractionDigits: 2) }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, n, expected) in [
+        ("zero", -0.0, "-0"),
+        ("zero", 0.0, "0"),
+        ("rounded", -0.4, "-0"),
+        ("rounded", -0.5, "-1"),
+        ("rounded", 0.4, "0"),
+        ("fixed", -0.004, "-0.00"),
+        ("nested-zero", -0.4, "-0.00"),
+        ("exact-zero", -0.4, "exact"),
+        ("literal-zero", 0.0, "-0.00"),
+        ("significant-to-fraction", 1.0, "1.00"),
+        ("fraction-to-significant", 1.0, "1"),
+        ("nested-fraction-category", 1.0, "other"),
+        ("nested-significant-category", 1.0, "one"),
+        ("nested-padding", 1.0, "0001.00"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}: {n}");
+        }
+    }
+}
+
+#[test]
+fn number_defaults_preserve_visible_precision_instead_of_rounding_to_three_digits() {
+    const SOURCE: &str = r#"
+plain = { NUMBER($n) }
+floor = { NUMBER($n, minimumFractionDigits: 2) }
+literal = { NUMBER(1.2300) }
+nested = { NUMBER(NUMBER($n, minimumFractionDigits: 4)) }
+category = { NUMBER(1.0000) ->
+    [one] one
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, n, expected) in [
+        ("plain", 1.23456789, "1.23456789"),
+        ("plain", 1e-19, "0.0000000000000000001"),
+        ("floor", 1.23456789, "1.23456789"),
+        ("literal", 0.0, "1.2300"),
+        ("nested", 1.0, "1.0000"),
+        ("category", 0.0, "other"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}");
+        }
+    }
+}
+
+#[test]
+fn external_numeric_metadata_rejects_currency_display_in_decimal_domain() {
+    use fluent_bundle::types::{FluentNumber, FluentNumberCurrencyDisplayStyle, FluentNumberOptions};
+    let number = FluentNumber::new(
+        0.125,
+        FluentNumberOptions {
+            currency_display: FluentNumberCurrencyDisplayStyle::Code,
+            ..Default::default()
+        },
+    );
+    assert!(try_fluent_args!(n = number.clone()).is_err());
+    let mut args = FluentArgs::new();
+    args.set("n", number);
+    const SOURCE: &str = r#"
+number = { NUMBER($n) }
+percent = { PERCENT($n) }
+"#;
+    let messages = UiMessages::new("en-US", &[("en-US", SOURCE)]);
+    for key in ["number", "percent"] {
+        assert!(messages.try_format(Some("en-US"), key, Some(&args)).is_err());
+        assert_eq!(messages.format(Some("en-US"), key, Some(&args), "fallback"), "fallback");
+    }
+}
+
+#[test]
+fn rounded_cardinal_categories_agree_across_russian_and_arabic_shared_vectors() {
+    const SOURCE: &str = r#"
+rounded = { NUMBER($n, maximumFractionDigits: 0) ->
+    [zero] zero
+    [one] one
+    [two] two
+    [few] few
+    [many] many
+   *[other] other
+}
+scaled = { NUMBER($n, minimumFractionDigits: 2) ->
+    [zero] zero
+    [one] one
+    [two] two
+    [few] few
+    [many] many
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("ru", SOURCE), ("ar", SOURCE)];
+    let eager = UiMessages::new("ru", BUNDLES);
+    let lazy = LazyUiMessages::new("ru", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (locale, key, n, expected) in [
+        ("ru", "rounded", 1.49, "one"),
+        ("ru", "rounded", 1.5, "few"),
+        ("ru", "rounded", 4.5, "many"),
+        ("ru", "rounded", -21.4, "one"),
+        ("ru", "scaled", 1.0, "other"),
+        ("ar", "rounded", 0.49, "zero"),
+        ("ar", "rounded", 1.5, "two"),
+        ("ar", "rounded", 2.5, "few"),
+        ("ar", "rounded", 10.5, "many"),
+        ("ar", "scaled", 1.25, "other"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some(locale), key, Some(&args)),
+            lazy.try_format(Some(locale), key, Some(&args)),
+            prepared.try_format(Some(locale), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{locale} {key} {n}");
+        }
+    }
+}

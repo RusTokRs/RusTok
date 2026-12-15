@@ -64,23 +64,6 @@ SELECT
 FROM sales_channel_index_rows row
 "#;
 
-/// Channel identities and activity in the selected native schema.
-pub const POSTGRES_CHANNEL_SELECTORS: &str = r#"
-SELECT tenant_id, id AS channel_id, slug, is_active
-FROM channels
-WHERE pg_catalog.to_regclass('channels')
-      = pg_catalog.to_regclass(pg_catalog.format('%I.channels', pg_catalog.current_schema()))
-"#;
-
-/// Active channel selectors in the selected native schema for an embedded query.
-pub const POSTGRES_ACTIVE_CHANNEL_SELECTORS: &str = r#"
-SELECT tenant_id, id AS channel_id, slug
-FROM channels
-WHERE is_active
-  AND pg_catalog.to_regclass('channels')
-      = pg_catalog.to_regclass(pg_catalog.format('%I.channels', pg_catalog.current_schema()))
-"#;
-
 pub const SALES_CHANNEL_QUERY_MATERIALIZED_FRESHNESS: &str = r#"
 EXISTS (
     SELECT 1

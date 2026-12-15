@@ -220,16 +220,17 @@ pub(super) fn check(
 // D04.1 migration fixture producer. It deliberately does not enter the
 // public finding pipeline; the lexical rule remains the sole reporter.
 #[cfg(test)]
-mod flow_preview {
-    use super::dynamic_format;
-    use crate::{catalog::rule::RAW_SQL_INTERP, dataflow, source};
-    use std::{cell::Cell, ops::Range};
-    use syn::{Expr, spanned::Spanned};
+pub(super) mod flow_preview {
+    use crate::{catalog::rule::RAW_SQL_INTERP, dataflow};
+    use std::{cell::Cell, collections::{BTreeMap, BTreeSet}, ops::Range};
+    use syn::{Expr, parse::Parser, punctuated::Punctuated, spanned::Spanned};
 
     #[derive(Debug, PartialEq, Eq)]
     struct Candidate {
         rule_id: &'static str,
         sink: Range<usize>,
+        call_anchor: usize,
+        conditional: bool,
         formats: Vec<Range<usize>>,
     }
 
@@ -251,6 +252,9 @@ mod flow_preview {
                 }
                 Expr::Macro(value) if value.attrs.is_empty() => {
                     let path = &value.mac.path;
+                    if path.segments.iter().any(|part| !matches!(&part.arguments, syn::PathArguments::None)) {
+                        return None;
+                    }
                     let mut segments = path.segments.iter();
                     let first = segments.next()?;
                     let valid = if first.ident == "format" {
@@ -269,35 +273,237 @@ mod flow_preview {
         None
     }
 
+    // Parse complete AST arguments rather than splitting token text at commas.
+    // This recognizes literal arguments, named assignments, escaped braces,
+    // implicit captures and named width/precision counts. It is not macro
+    // expansion or a compiler check of format-string validity.
+    fn static_argument(expr: &Expr) -> bool {
+        match expr {
+            Expr::Lit(value) if value.attrs.is_empty() => matches!(&value.lit,
+                syn::Lit::Str(_) | syn::Lit::Bool(_) | syn::Lit::Int(_)
+                | syn::Lit::Float(_) | syn::Lit::Char(_) | syn::Lit::Byte(_)),
+            Expr::Unary(value) if value.attrs.is_empty() && matches!(&value.op, syn::UnOp::Neg(_)) =>
+                matches!(value.expr.as_ref(), Expr::Lit(lit) if lit.attrs.is_empty()
+                    && matches!(&lit.lit, syn::Lit::Int(_) | syn::Lit::Float(_))),
+            _ => false,
+        }
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct FormatAnalysis {
+        dynamic: bool,
+        // Only the plain Display subset is eligible for a static reset.
+        // More complex format specifications may be recognized without
+        // claiming type compatibility or a compiler-valid expansion.
+        plain: bool,
+    }
+
+    struct FormatArguments<'a> {
+        positional: Vec<&'a Expr>,
+        named: BTreeMap<String, &'a Expr>,
+        used_positional: BTreeSet<usize>,
+        used_named: BTreeSet<String>,
+        next: usize,
+        dynamic: bool,
+    }
+
+    impl FormatArguments<'_> {
+        fn reference(&mut self, argument: &str, count: bool) -> Option<()> {
+            let value = if argument.is_empty() || argument.bytes().all(|byte| byte.is_ascii_digit()) {
+                let index = if argument.is_empty() {
+                    let index = self.next;
+                    self.next = self.next.checked_add(1)?;
+                    index
+                } else { argument.parse::<usize>().ok()? };
+                let value = *self.positional.get(index)?;
+                self.used_positional.insert(index);
+                value
+            } else if re!(r"^[\p{XID_Start}_]\p{XID_Continue}*$").is_match(argument) {
+                if let Some(&value) = self.named.get(argument) {
+                    self.used_named.insert(argument.to_owned());
+                    value
+                } else {
+                    // An implicit capture is unresolved runtime input.
+                    self.dynamic = true;
+                    return Some(());
+                }
+            } else { return None; };
+            if count && static_argument(value) {
+                // Width and precision counts are usize, not arbitrary
+                // literals. Unsuffixed integer inference is permitted.
+                if !matches!(value, Expr::Lit(lit) if matches!(&lit.lit,
+                    syn::Lit::Int(number) if matches!(number.suffix(), "" | "usize")
+                        && number.base10_parse::<usize>().is_ok()))
+                {
+                    return None;
+                }
+            }
+            self.dynamic |= !static_argument(value);
+            Some(())
+        }
+
+        fn specification(&mut self, spec: &str) -> Option<()> {
+            // Bounded conventional format grammar, not macro expansion:
+            // fill/alignment, flags, width, precision and standard types.
+            // '*' precision consumes an implicit argument before the value.
+            let captures = re!(r"^(?:(?:[^{}\n])?[<^>])?[+-]?#?0?(?P<width>[0-9]+(?:\$)?|[\p{XID_Start}_]\p{XID_Continue}*\$)?(?:\.(?P<precision>\*|[0-9]+(?:\$)?|[\p{XID_Start}_]\p{XID_Continue}*\$))?(?:\?|x\?|X\?|[boxXpeE])?$")
+                .captures(spec)?;
+            if let Some(width) = captures.name("width") {
+                if let Some(reference) = width.as_str().strip_suffix('$') {
+                    self.reference(reference, true)?;
+                } else {
+                    width.as_str().parse::<usize>().ok()?;
+                }
+            }
+            if let Some(precision) = captures.name("precision") {
+                let precision = precision.as_str();
+                if precision == "*" {
+                    self.reference("", true)?;
+                } else if let Some(reference) = precision.strip_suffix('$') {
+                    self.reference(reference, true)?;
+                } else {
+                    precision.parse::<usize>().ok()?;
+                }
+            }
+            Some(())
+        }
+    }
+
+    fn format_analysis(mac: &syn::Macro) -> Option<FormatAnalysis> {
+        let args = Punctuated::<Expr, syn::Token![,]>::parse_terminated
+            .parse2(mac.tokens.clone()).ok()?;
+        let Expr::Lit(template) = args.first()? else { return None; };
+        if !template.attrs.is_empty() { return None; }
+        let syn::Lit::Str(template) = &template.lit else { return None; };
+        if !template.suffix().is_empty() { return None; }
+        let mut arguments = FormatArguments {
+            positional: Vec::new(), named: BTreeMap::new(),
+            used_positional: BTreeSet::new(), used_named: BTreeSet::new(),
+            next: 0, dynamic: false,
+        };
+        for argument in args.iter().skip(1) {
+            if let Expr::Assign(assignment) = argument {
+                let Expr::Path(path) = assignment.left.as_ref() else { return None; };
+                if path.qself.is_some() || !path.attrs.is_empty() || !assignment.attrs.is_empty() {
+                    return None;
+                }
+                let name = path.path.get_ident()?.to_string();
+                if arguments.named.insert(name, assignment.right.as_ref()).is_some() {
+                    return None;
+                }
+            } else {
+                // Rust requires positional arguments before named ones.
+                if !arguments.named.is_empty() { return None; }
+                arguments.positional.push(argument);
+            }
+        }
+        let template = template.value();
+        let bytes = template.as_bytes();
+        let mut plain = true;
+        let mut cursor = 0;
+        while cursor < bytes.len() {
+            match bytes[cursor] {
+                brace @ (b'{' | b'}') if bytes.get(cursor + 1) == Some(&brace) => cursor += 2,
+                b'{' => {
+                    let end = cursor + 1 + template[cursor + 1..].find('}')?;
+                    let field = &template[cursor + 1..end];
+                    if field.contains('{') { return None; }
+                    let (argument, spec) = field.split_once(':').unwrap_or((field, ""));
+                    let argument = argument.trim();
+                    plain &= spec.is_empty();
+                    arguments.specification(spec)?;
+                    arguments.reference(argument, false)?;
+                    cursor = end + 1;
+                }
+                b'}' => return None,
+                _ => cursor += 1,
+            }
+        }
+        // Missing, duplicate and unused explicit arguments must not be
+        // interpreted as a successful static replacement.
+        if arguments.used_positional.len() != arguments.positional.len()
+            || arguments.used_named.len() != arguments.named.len()
+        {
+            return None;
+        }
+        Some(FormatAnalysis { dynamic: arguments.dynamic, plain })
+    }
+
+    fn owned_format(mut expr: &Expr, mac: &syn::ExprMacro) -> bool {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Macro(value) => return std::ptr::eq(value, mac),
+                // A borrowed format is not an owned replacement.
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    fn absolute_string(path: &syn::Path, method: Option<&str>) -> bool {
+        if path.leading_colon.is_none() || path.segments.len() != 3 + usize::from(method.is_some())
+            || path.segments.iter().any(|part| !matches!(&part.arguments, syn::PathArguments::None))
+        {
+            return false;
+        }
+        let mut parts = path.segments.iter();
+        parts.next().is_some_and(|part| part.ident == "std" || part.ident == "alloc")
+            && parts.next().is_some_and(|part| part.ident == "string")
+            && parts.next().is_some_and(|part| part.ident == "String")
+            && match method {
+                Some(method) => parts.next().is_some_and(|part| part.ident == method),
+                None => true,
+            }
+    }
+
+    fn reset_pattern(pattern: &syn::Pat) -> bool {
+        let syn::Pat::Type(typed) = pattern else { return false; };
+        let syn::Type::Path(ty) = typed.ty.as_ref() else { return false; };
+        typed.attrs.is_empty() && ty.qself.is_none() && absolute_string(&ty.path, None)
+    }
+
     fn preview(original: &str) -> Result<Preview, syn::Error> {
+        preview_bounded(original, 500_000)
+    }
+
+    fn preview_bounded(original: &str, format_work: usize) -> Result<Preview, syn::Error> {
         let file = syn::parse_file(original)?;
         let Some(map) = dataflow::SourceMap::new(original, &file) else {
             return Ok(Preview { incomplete: true, ..Preview::default() });
         };
-        let views = source::lex(original);
         let mut result = Preview::default();
         // Bound classification work across definitions and direct arguments.
-        let remaining = Cell::new(500_000usize);
+        let remaining = Cell::new(format_work);
         let incomplete = Cell::new(false);
-        let classify = |expr: &Expr| -> Option<(usize, usize)> {
-            let value = format_argument(expr)?;
+        let classify = |expr: &Expr| -> dataflow::Classification<(usize, usize)> {
+            use dataflow::Classification::{Candidate, Independent, Unknown};
+            let Some(value) = format_argument(expr) else { return Unknown; };
             let Some(format) = map.range(value.mac.span()) else {
                 incomplete.set(true);
-                return None;
+                return Unknown;
             };
             let Some(left) = remaining.get().checked_sub(format.len()) else {
                 remaining.set(0);
                 incomplete.set(true);
-                return None;
+                return Unknown;
             };
             remaining.set(left);
-            let code = &views.code[format.clone()];
-            let syntax = &views.syntax[format.clone()];
-            let Some(opening) = syntax.find(['(', '[', '{']) else {
-                incomplete.set(true);
-                return None;
-            };
-            dynamic_format(code, syntax, opening).then_some((format.start, format.end))
+            // Only absolute std/alloc paths opt into replacement. A
+            // shadowable macro name is still an opaque RHS. Dynamic qualified
+            // formatting contributes its own direct origin, not unrelated
+            // local properties. This is a syntactic preview contract.
+            let independent = value.mac.path.leading_colon.is_some()
+                && value.mac.path.segments.len() == 2 && owned_format(expr, value);
+            match format_analysis(&value.mac) {
+                Some(analysis) if independent && analysis.dynamic =>
+                    Independent(Some((format.start, format.end))),
+                Some(analysis) if analysis.dynamic => Candidate((format.start, format.end)),
+                Some(analysis) if independent && analysis.plain => Independent(None),
+                Some(_) => Unknown,
+                None => { incomplete.set(true); Unknown }
+            }
         };
         fn select(expr: &Expr) -> Option<&Expr> {
             let Expr::MethodCall(call) = expr else { return None; };
@@ -308,31 +514,340 @@ mod flow_preview {
         }
         // Name/shape candidates only: the engine retains unknown effects,
         // and neither String identity nor overloaded AddAssign is proven.
-        fn select_append(expr: &Expr) -> Option<(&Expr, &Expr)> {
+        fn select_mutation(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
             match expr {
                 Expr::MethodCall(call) if call.attrs.is_empty()
                     && call.method == "push_str" && call.turbofish.is_none()
                     && call.args.len() == 1 =>
-                    Some((call.receiver.as_ref(), call.args.first()?)),
+                    Some((call.receiver.as_ref(), Some(call.args.first()?))),
+                Expr::MethodCall(call) if call.attrs.is_empty()
+                    && call.method == "clear" && call.turbofish.is_none() && call.args.is_empty() =>
+                    Some((call.receiver.as_ref(), None)),
+                Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
+                    let Expr::Path(path) = call.func.as_ref() else { return None; };
+                    let Expr::Reference(reference) = call.args.first()? else { return None; };
+                    (path.qself.is_none() && path.attrs.is_empty() && absolute_string(&path.path, Some("clear"))
+                        && reference.mutability.is_some() && reference.attrs.is_empty())
+                        .then_some((call.args.first()?, None))
+                }
                 Expr::Binary(binary) if binary.attrs.is_empty()
                     && matches!(binary.op, syn::BinOp::AddAssign(_)) =>
-                    Some((binary.left.as_ref(), binary.right.as_ref())),
+                    Some((binary.left.as_ref(), Some(binary.right.as_ref()))),
                 _ => None,
             }
         }
-        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(select_append), select, |expr, properties| {
+        let policy = dataflow::MutationPolicy { select: select_mutation, reset_pattern };
+        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(policy), select, |expr, properties, conditional| {
             let Expr::MethodCall(call) = expr else { return; };
             let Some(sink) = map.range(call.method.span()) else {
                 incomplete.set(true);
                 return;
             };
+            let Some(dot) = map.range(call.dot_token.span) else {
+                incomplete.set(true);
+                return;
+            };
             let formats = properties.into_iter().map(|(start, end)| start..end).collect();
-            result.candidates.push(Candidate { rule_id: RAW_SQL_INTERP.id(), sink, formats });
+            result.candidates.push(Candidate {
+                rule_id: RAW_SQL_INTERP.id(), sink, call_anchor: dot.start, conditional, formats,
+            });
         });
         result.incomplete |= flow_incomplete || incomplete.get();
         result.candidates.sort_by_key(|candidate| candidate.sink.start);
         result.candidates.dedup_by_key(|candidate| candidate.sink.start);
         Ok(result)
+    }
+
+    // The lexical producer reports per line, while the preview reports
+    // per sink span. Compare at their common rule/line granularity and
+    // retain multiplicity separately. Never merge these into public findings.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(in crate::hygiene) struct Parity {
+        pub(in crate::hygiene) legacy_only: Vec<usize>,
+        pub(in crate::hygiene) preview_only: Vec<usize>,
+        pub(in crate::hygiene) shared: Vec<usize>,
+        pub(in crate::hygiene) multiple_preview_sinks: Vec<(usize, usize)>,
+        pub(in crate::hygiene) excluded_preview_lines: Vec<usize>,
+        pub(in crate::hygiene) conditional_lines: Vec<usize>,
+        pub(in crate::hygiene) split_call_lines: Vec<(usize, usize)>,
+        pub(in crate::hygiene) incomplete: bool,
+        pub(in crate::hygiene) witnesses: Vec<super::super::parity_preview::Witness>,
+    }
+
+    fn compare_fixture(original: &str) -> Result<Parity, syn::Error> {
+        compare_fixture_at(std::path::Path::new("src/service.rs"), original)
+    }
+
+    fn compare_fixture_at(path: &std::path::Path, original: &str) -> Result<Parity, syn::Error> {
+        let observed = super::super::parity_preview::Observed::scan(path, original);
+        compare_observed(original, &observed)
+    }
+
+    pub(in crate::hygiene) fn compare_observed(
+        original: &str, observed: &super::super::parity_preview::Observed,
+    ) -> Result<Parity, syn::Error> {
+        Ok(compare_preview(original, observed, preview(original)?))
+    }
+
+    fn compare_preview(
+        original: &str, observed: &super::super::parity_preview::Observed, preview: Preview,
+    ) -> Parity {
+        let eligible = &observed.sql;
+        let legacy: BTreeSet<_> = observed.legacy.iter()
+            .filter(|(rule, _)| *rule == RAW_SQL_INTERP.id())
+            .map(|(_, line)| *line).collect();
+        let starts: Vec<_> = std::iter::once(0)
+            .chain(original.match_indices('\n').map(|(index, _)| index + 1)).collect();
+        let mut counts = BTreeMap::new();
+        let mut excluded = BTreeSet::new();
+        let mut optional = BTreeSet::new();
+        let mut split = BTreeSet::new();
+        let mut witnesses = Vec::new();
+        let line_at = |offset| starts.partition_point(|start| *start <= offset);
+        for candidate in preview.candidates {
+            // The lexical regex starts at the dot. Retain the method span
+            // separately instead of moving source evidence to fit parity.
+            let line = line_at(candidate.call_anchor);
+            let method_line = line_at(candidate.sink.start);
+            let is_excluded = !eligible.contains(&line);
+            for source in &candidate.formats {
+                witnesses.push(super::super::parity_preview::Witness {
+                    key: (candidate.rule_id, line), source: source.clone(),
+                    sink: candidate.sink.clone(), excluded: is_excluded,
+                    anchor: candidate.call_anchor, conditional: candidate.conditional,
+                    guard_uncertain: None,
+                });
+            }
+            if is_excluded {
+                excluded.insert(line);
+                continue;
+            }
+            if candidate.conditional {
+                optional.insert(line);
+            }
+            if line != method_line {
+                split.insert((line, method_line));
+            }
+            *counts.entry(line).or_insert(0usize) += 1;
+        }
+        let preview_lines: BTreeSet<_> = counts.keys().copied().collect();
+        Parity {
+            legacy_only: legacy.difference(&preview_lines).copied().collect(),
+            preview_only: preview_lines.difference(&legacy).copied().collect(),
+            shared: legacy.intersection(&preview_lines).copied().collect(),
+            multiple_preview_sinks: counts.into_iter().filter(|(_, count)| *count > 1).collect(),
+            excluded_preview_lines: excluded.into_iter().collect(),
+            conditional_lines: optional.into_iter().collect(),
+            split_call_lines: split.into_iter().collect(),
+            incomplete: preview.incomplete || observed.parse_failed,
+            witnesses,
+        }
+    }
+
+    #[test]
+    fn parity_observes_actual_path_eligibility() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        for path in ["tests/query.rs", "src/query_tests.rs", "migration/src/m20260101_query.rs"] {
+            let result = compare_fixture_at(std::path::Path::new(path), text).unwrap();
+            assert!(result.shared.is_empty(), "{path}: {result:?}");
+            assert!(result.legacy_only.is_empty(), "{path}: {result:?}");
+            assert!(result.preview_only.is_empty(), "{path}: {result:?}");
+            assert_eq!(result.excluded_preview_lines, [2], "{path}");
+        }
+        // SQL has no build-file or vendored exclusion in the legacy rule.
+        for path in ["build.rs", "examples/query.rs", "src/vendored/query.rs"] {
+            let result = compare_fixture_at(std::path::Path::new(path), text).unwrap();
+            assert_eq!(result.shared, [2], "{path}: {result:?}");
+        }
+    }
+
+    #[test]
+    fn parity_keeps_production_calls_outside_test_scopes() {
+        let text = r#"#[cfg(test)]
+mod tests {
+    fn f(db: Db, value: i32) {
+        db.execute_unprepared(&format!("SELECT {}", value));
+    }
+}
+fn production(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let result = compare_fixture(text).unwrap();
+        assert_eq!(result.shared, [8]);
+        assert!(result.legacy_only.is_empty());
+        assert!(result.preview_only.is_empty());
+    }
+
+    #[test]
+    fn conditional_is_reported_separately_from_unconditional_coverage() {
+        let text = r#"#[cfg(feature = "query")]
+fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let result = compare_fixture(text).unwrap();
+        assert_eq!(result.shared, [3]);
+        assert_eq!(result.conditional_lines, [3]);
+    }
+
+    #[test]
+    fn optional_local_operand_retains_positive_evidence_on_enabled_path() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let sql = format!("SELECT {}", value);
+    #[cfg(feature = "query")]
+    db.execute_unprepared(&sql);
+}"#;
+        let result = compare_fixture(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.shared, [4]);
+        assert_eq!(result.conditional_lines, [4]);
+    }
+
+    #[test]
+    fn optional_shadow_is_not_resolved_as_the_outer_binding() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let sql = format!("SELECT {}", value);
+    #[cfg(feature = "query")]
+    let sql = "SELECT 1";
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(result.incomplete);
+        assert!(result.candidates.is_empty());
+    }
+
+    #[test]
+    fn conditional_appends_and_resets_keep_enabled_and_disabled_paths() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql: ::std::string::String = ::std::format!("SELECT 1");
+    #[cfg(feature = "query")]
+    { sql.push_str(&format!(" {}", value)); }
+    #[cfg(feature = "reset")]
+    { sql.clear(); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert!(!result.candidates[0].conditional);
+    }
+
+    #[test]
+    fn nested_conditional_direct_format_has_conditional_call_metadata() {
+        let text = r#"fn f(db: Db, value: i32) {
+    #[cfg(feature = "query")]
+    { db.execute_unprepared(&format!("SELECT {}", value)); }
+    db.execute_unprepared(&format!("DELETE {}", value));
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+        assert!(result.candidates[0].conditional);
+        assert!(!result.candidates[1].conditional);
+    }
+
+    #[test]
+    fn unresolved_sink_operand_is_incomplete_not_proof_of_absence() {
+        let result = preview("fn f(db: Db) { db.execute_unprepared(&EXTERNAL_SQL); }").unwrap();
+        assert!(result.incomplete);
+        assert!(result.candidates.is_empty());
+    }
+
+    #[test]
+    fn split_call_anchor_and_method_evidence_remain_distinct() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db
+        .
+        execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let result = preview(text).unwrap();
+        let candidate = &result.candidates[0];
+        assert_eq!(&text[candidate.sink.clone()], "execute_unprepared");
+        assert_eq!(&text[candidate.call_anchor..candidate.call_anchor + 1], ".");
+        let comparison = compare_fixture(text).unwrap();
+        assert_eq!(comparison.split_call_lines, [(3, 4)]);
+        assert_eq!(comparison.preview_only, [3]);
+    }
+
+    #[test]
+    fn absolute_static_replacement_drops_only_destination_origins() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = ::std::format!("SELECT {}", value);
+    let other = ::std::format!("DELETE {}", value);
+    sql = ::std::format!("SELECT {}", 1);
+    db.execute_unprepared(&sql);
+    db.execute_unprepared(&other);
+    sql = ::alloc::format!("SELECT {}", value);
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+        assert_eq!(result.candidates[0].formats.len(), 1);
+        assert!(text[result.candidates[0].formats[0].clone()].contains("DELETE"));
+        assert_eq!(result.candidates[1].formats.len(), 1);
+        assert!(text[result.candidates[1].formats[0].clone()].contains("alloc::format"));
+    }
+
+    #[test]
+    fn shadowable_static_format_does_not_claim_independent_replacement() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = ::std::format!("SELECT {}", value);
+    sql = format!("SELECT {}", 1);
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+    }
+
+    #[test]
+    fn conditional_static_replacement_retains_other_path() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    let mut sql = ::std::format!("SELECT {}", value);
+    if flag { sql = ::std::format!("SELECT 1"); }
+    db.execute_unprepared(&sql);
+    if flag { sql = ::std::format!("SELECT 2"); }
+    else { sql = ::std::format!("SELECT 3"); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].sink.start, text.find("execute_unprepared").unwrap());
+    }
+
+    #[test]
+    fn parity_reports_shared_lines_and_multiple_sinks_without_duplicate_findings() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value)); db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let result = compare_fixture(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.shared, [2]);
+        assert!(result.legacy_only.is_empty());
+        assert!(result.preview_only.is_empty());
+        assert_eq!(result.multiple_preview_sinks, [(2, 2)]);
+    }
+
+    #[test]
+    fn parity_distinguishes_unreachable_and_new_format_candidates() {
+        let text = r#"fn f(db: Db, width: usize) {
+    db.execute_unprepared(&format!("{:width$}", 1));
+    return;
+    db.execute_unprepared(&format!("SELECT {width}"));
+}"#;
+        let result = compare_fixture(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.preview_only, [2]);
+        assert_eq!(result.legacy_only, [4]);
+    }
+
+    #[test]
+    fn parity_carries_incomplete_coverage_without_declaring_agreement() {
+        let result = compare_fixture("fn f(db: Db) { db.execute_unprepared(&format!(concat!(\"SELECT \", \"1\"))); }").unwrap();
+        assert!(result.incomplete);
     }
 
     #[test]
@@ -512,6 +1027,197 @@ mod flow_preview {
         assert!(!result.incomplete);
         assert_eq!(result.candidates.len(), 1);
         assert_eq!(result.candidates[0].sink.start, text.rfind("execute_unprepared").unwrap());
+    }
+
+    #[test]
+    fn append_through_mutable_alias_reaches_original_sql_after_scope_exit() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = ::std::string::String::new();
+    {
+        let alias = &mut sql;
+        alias.push_str(&format!("SELECT {}", value));
+    }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].formats.len(), 1);
+    }
+
+    #[test]
+    fn alias_replacement_does_not_send_append_to_old_target() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut first = ::std::string::String::new();
+    let mut second = ::std::string::String::new();
+    let mut alias = &mut first;
+    alias = &mut second;
+    alias.push_str(&format!("SELECT {}", value));
+    db.execute_unprepared(&first);
+    db.execute_unprepared(&second);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].sink.start, text.rfind("execute_unprepared").unwrap());
+    }
+
+    #[test]
+    fn explicit_string_clear_resets_only_the_selected_local() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql: ::std::string::String = format!("SELECT {}", value);
+    let other: ::std::string::String = format!("DELETE {}", value);
+    sql.clear();
+    db.execute_unprepared(&sql);
+    db.execute_unprepared(&other);
+    sql.push_str(&format!("SELECT {}", value));
+    db.execute_unprepared(&sql);
+    ::std::string::String::clear(&mut sql);
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+        assert!(text[result.candidates[0].sink.end..].starts_with("(&other)"));
+        assert!(text[result.candidates[1].sink.end..].starts_with("(&sql)"));
+    }
+
+    #[test]
+    fn conditional_clear_keeps_uncleared_path_and_both_branches_reset() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    let mut sql: ::std::string::String = format!("SELECT {}", value);
+    if flag { sql.clear(); }
+    db.execute_unprepared(&sql);
+    if flag { sql.clear(); } else { sql.clear(); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].sink.start, text.find("execute_unprepared").unwrap());
+    }
+
+    #[test]
+    fn shadowed_type_and_reference_clear_are_not_strong_resets() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql: String = format!("SELECT {}", value);
+    sql.clear();
+    db.execute_unprepared(&sql);
+    let alias = &mut sql;
+    ::std::string::String::clear(&mut alias);
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+    }
+
+    #[test]
+    fn format_captures_and_escaped_braces_use_actual_template() {
+        let text = r##"fn f(db: Db, value: i32, width: usize, precision: usize) {
+    db.execute_unprepared(&format!("{{{value}}}"));
+    db.execute_unprepared(&format!("{:width$}", 1));
+    db.execute_unprepared(&format!("{:.precision$}", 1.0));
+    db.execute_unprepared(&format!("\u{7b}value\u{7d}"));
+    db.execute_unprepared(&format!("{0:width$}", 1, width = 4));
+    db.execute_unprepared(&format!(r#"{{value}}"#));
+    db.execute_unprepared(&format!("{:.2}", -1.5));
+}"##;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 4);
+    }
+
+    #[test]
+    fn format_argument_indices_counts_and_usage_are_checked() {
+        fn check(source: &str) -> Option<FormatAnalysis> {
+            let mac: syn::Macro = syn::parse_str(source).unwrap();
+            format_analysis(&mac)
+        }
+        for source in [
+            r#"format!("{}")"#, r#"format!("{2}", 1)"#,
+            r#"format!("{0}", 1, 2)"#, r#"format!("literal", unused = 1)"#,
+            r#"format!("{id}", id = 1, id = 2)"#, r#"format!("{id} {}", id = 1, 2)"#,
+            r#"format!("{:.*}", 1)"#, r#"format!("{:width$}", 1, width = "x")"#,
+            r#"format!("{:invalid}", 1)"#, r#"format!("{:.missing}", 1)"#,
+        ] {
+            assert_eq!(check(source), None, "{source}");
+        }
+        for source in [
+            r#"format!("{0} {} {id}", 1, id = "literal")"#,
+            r#"format!("{{}} {0:1$}", 1, 3)"#,
+            r#"format!("{:.*}", 2, 1.5)"#,
+            r#"format!("{1:.*}", 2, 1.5)"#,
+        ] {
+            assert_eq!(check(source).map(|analysis| analysis.dynamic), Some(false), "{source}");
+        }
+        for source in [
+            r#"format!("{value}")"#, r#"format!("{0:width$}", 1)"#,
+            r#"format!("{:.*}", precision, 1.5)"#,
+            r#"format!("{0:.1$}", 1.5, precision)"#,
+        ] {
+            assert_eq!(check(source).map(|analysis| analysis.dynamic), Some(true), "{source}");
+        }
+    }
+
+    #[test]
+    fn unsupported_static_replacements_preserve_previous_positive_origin() {
+        for replacement in [
+            r#"::std::format!("{}")"#,
+            r#"::std::format!("{2}", 1)"#,
+            r#"::std::format!("literal", 1)"#,
+            r#"::std::format!("{:unrecognized}", 1)"#,
+        ] {
+            let text = format!(r#"fn f(db: Db, value: i32) {{
+                let mut sql = ::std::format!("SELECT {{}}", value);
+                sql = {replacement};
+                db.execute_unprepared(&sql);
+            }}"#);
+            let result = preview(&text).unwrap();
+            assert!(result.incomplete, "{replacement}");
+            assert_eq!(result.candidates.len(), 1, "{replacement}");
+            assert!(result.candidates[0].formats.iter().any(|range|
+                text[range.clone()].contains("SELECT")));
+        }
+    }
+
+    #[test]
+    fn nonplain_and_borrowed_static_formats_do_not_clear_positive_origin() {
+        for replacement in [r#"::std::format!("{:.2}", 1.5)"#,
+            r#"&::std::format!("{}", 1)"#] {
+            let text = format!(r#"fn f(db: Db, value: i32) {{
+                let mut sql = ::std::format!("SELECT {{}}", value);
+                sql = {replacement};
+                db.execute_unprepared(&sql);
+            }}"#);
+            let result = preview(&text).unwrap();
+            assert_eq!(result.candidates.len(), 1, "{replacement}");
+            assert!(result.candidates[0].formats.iter().any(|range|
+                text[range.clone()].contains("SELECT")));
+        }
+    }
+
+    #[test]
+    fn unsupported_format_template_marks_preview_incomplete() {
+        let result = preview("fn f(db: Db) { db.execute_unprepared(&format!(concat!(\"SELECT \", \"1\"))); }").unwrap();
+        assert!(result.incomplete);
+    }
+
+    #[test]
+    fn format_budget_exhaustion_retains_completed_direct_evidence() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value));
+    db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let budget = r#"format!("SELECT {}", value)"#.len();
+        let observed = super::super::parity_preview::Observed::scan(
+            std::path::Path::new("src/service.rs"), text);
+        let result = compare_preview(text, &observed, preview_bounded(text, budget).unwrap());
+        assert!(result.incomplete, "{result:?}");
+        assert_eq!(result.shared, [2]);
+        assert_eq!(result.legacy_only, [3]);
+        assert_eq!(result.witnesses.len(), 1);
+        assert_eq!(&text[result.witnesses[0].source.clone()], r#"format!("SELECT {}", value)"#);
     }
 
     #[test]

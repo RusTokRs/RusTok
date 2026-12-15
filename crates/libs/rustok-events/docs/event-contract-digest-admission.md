@@ -213,3 +213,11 @@ cargo run --locked -p rustok-events --example event_contract_digests -- --write
 Compilation and generation are unrun. The release equality test is expected
 to fail until the canonical generated output is admitted. No alternative
 hash, test bypass or production cutover is admitted.
+
+## Pending Taxonomy Category Media detachment admission (2026-12-15)
+
+The new sealed `taxonomy.category_media.detached` v1 contract requires canonical
+regeneration of registry, typed payload and typed envelope digests. Root digests
+are unchanged by this family. Run the canonical generator and review its exact
+output before enabling publication. No release artifact was manually edited.
+This source change has not been compiled or tested.

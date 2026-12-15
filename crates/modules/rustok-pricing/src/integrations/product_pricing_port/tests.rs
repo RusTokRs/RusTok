@@ -390,3 +390,151 @@ fn reused_slug_does_not_admit_another_channels_price() {
     );
     assert_eq!(selected.iter().map(|row| row.id).collect::<Vec<_>>(), vec![id_only.id]);
 }
+
+#[tokio::test]
+async fn selected_channel_reference_reader_preserves_projection_and_preview_storage_views() {
+    use rustok_channel_ports::{ChannelIdentity, ChannelReferenceReadError, ChannelSelection};
+    use sea_orm::{ActiveModelTrait, ConnectionTrait, Set, Statement, TransactionTrait};
+
+    struct Reader {
+        tenant: Uuid,
+        channel: Uuid,
+        wrong_slug: bool,
+        expects_transaction: bool,
+    }
+
+    #[async_trait]
+    impl ChannelReferenceReadPort for Reader {
+        async fn read_channel_reference(
+            &self,
+            view: ChannelReferenceConnection<'_>,
+            tenant_id: Uuid,
+            selector: ChannelSelection,
+        ) -> Result<ChannelIdentity, ChannelReferenceReadError> {
+            assert_eq!(tenant_id, self.tenant);
+            assert_eq!(selector, ChannelSelection::Slug("web".into()));
+            let marker = match view {
+                ChannelReferenceConnection::Transaction(txn) if self.expects_transaction => {
+                    txn.query_one_raw(Statement::from_string(
+                        txn.get_database_backend(),
+                        "SELECT marker FROM reference_probe",
+                    ))
+                    .await
+                }
+                ChannelReferenceConnection::Connection(db) if !self.expects_transaction => {
+                    db.query_one_raw(Statement::from_string(
+                        db.get_database_backend(),
+                        "SELECT marker FROM reference_probe",
+                    ))
+                    .await
+                }
+                _ => panic!("Pricing replaced the caller's storage view"),
+            };
+            assert!(marker.unwrap().is_some());
+            Ok(ChannelIdentity {
+                id: self.channel,
+                slug: if self.wrong_slug { "other" } else { "web" }.into(),
+            })
+        }
+    }
+
+    // No local Channel storage: the selected reader is the only authority.
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    crate::ensure_pricing_tables(&db).await.unwrap();
+    db.execute_unprepared(
+        "CREATE TABLE product_variants (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);
+         CREATE TABLE reference_probe (marker INT);",
+    )
+    .await
+    .unwrap();
+    let tenant = Uuid::new_v4();
+    let channel = Uuid::new_v4();
+    let product = Uuid::new_v4();
+    let variant = Uuid::new_v4();
+    let txn = db.begin().await.unwrap();
+    txn.execute_unprepared("INSERT INTO reference_probe VALUES (1)")
+        .await
+        .unwrap();
+    txn.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO product_variants (id, tenant_id) VALUES (?, ?)",
+        [variant.into(), tenant.into()],
+    ))
+    .await
+    .unwrap();
+    for (selected, slug, amount) in [
+        (None, None, Decimal::new(20, 0)),
+        (Some(channel), Some("web".into()), Decimal::new(15, 0)),
+        (Some(Uuid::new_v4()), Some("web".into()), Decimal::ONE),
+    ] {
+        price::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            variant_id: Set(variant),
+            channel_id: Set(selected),
+            channel_slug: Set(slug),
+            amount: Set(amount),
+            currency_code: Set("USD".into()),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await
+        .unwrap();
+    }
+    let adapter = |wrong_slug| {
+        PricingProductPricingPortAdapter::new(
+            db.clone(),
+            rustok_test_utils::mock_transactional_event_bus(),
+        )
+        .with_channel_reference_read(Arc::new(Reader {
+            tenant,
+            channel,
+            wrong_slug,
+            expects_transaction: true,
+        }))
+    };
+    let products = HashMap::from([(variant, product)]);
+    let rows = adapter(false)
+        .load_storefront_list_prices(
+            PricingConnection::Transaction(&txn),
+            &products,
+            &[variant],
+            Some("USD"),
+            Some("WEB"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows[&product].amount, Decimal::new(15, 0));
+
+    let error = adapter(true)
+        .load_storefront_list_prices(
+            PricingConnection::Transaction(&txn),
+            &products,
+            &[variant],
+            Some("USD"),
+            Some("web"),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("inconsistent identity"));
+    txn.commit().await.unwrap();
+
+    let pricing = crate::PricingService::new(db, rustok_test_utils::mock_transactional_event_bus())
+        .with_channel_reference_read(Arc::new(Reader {
+            tenant,
+            channel,
+            wrong_slug: false,
+            expects_transaction: false,
+        }));
+    let preview = pricing
+        .preview_percentage_discount_with_channel(
+            variant,
+            "USD",
+            Decimal::new(10, 0),
+            None,
+            Some("web".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview.current_amount, Decimal::new(15, 0));
+    assert_eq!(preview.adjusted_amount, Decimal::new(1350, 2));
+}

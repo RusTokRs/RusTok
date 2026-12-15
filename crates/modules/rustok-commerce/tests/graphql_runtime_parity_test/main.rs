@@ -66,13 +66,44 @@ async fn outbox_event_bus(db: &DatabaseConnection) -> TransactionalEventBus {
     TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())))
 }
 
+fn catalog_fixture(db: &DatabaseConnection, event_bus: TransactionalEventBus) -> CatalogService {
+    CatalogService::new(db.clone(), event_bus.clone())
+        .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
+            db.clone(),
+            event_bus.clone(),
+        ))
+        .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+            db.clone(),
+            event_bus,
+        ))
+}
+
+async fn ensure_channel_translation_schema(db: &DatabaseConnection) {
+    // The shared fixture builds current Channel entities directly. Apply the
+    // owner migration for its private translation tables with empty legacy parents.
+    db.execute_unprepared(
+        "ALTER TABLE channels ADD COLUMN name TEXT NOT NULL DEFAULT 'Channel';
+         ALTER TABLE channel_resolution_policy_sets ADD COLUMN name TEXT NOT NULL DEFAULT 'Policy';",
+    )
+    .await
+    .unwrap();
+    rustok_channel::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261208_000014_localize_channel_names")
+        .expect("Channel translation migration is registered")
+        .up(&SchemaManager::new(db))
+        .await
+        .unwrap();
+}
+
 async fn setup() -> (DatabaseConnection, CatalogService, CartService) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
+    ensure_channel_translation_schema(&db).await;
     let event_bus = outbox_event_bus(&db).await;
     (
         db.clone(),
-        CatalogService::new(db.clone(), event_bus),
+        catalog_fixture(&db, event_bus),
         CartService::new(db),
     )
 }
@@ -86,10 +117,11 @@ async fn setup_checkout() -> (
 ) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
+    ensure_channel_translation_schema(&db).await;
     let event_bus = outbox_event_bus(&db).await;
     (
         db.clone(),
-        CatalogService::new(db.clone(), event_bus.clone()),
+        catalog_fixture(&db, event_bus.clone()),
         CartService::new(db.clone()),
         CheckoutService::new(
             db.clone(),
@@ -100,7 +132,7 @@ async fn setup_checkout() -> (
                 db.clone(),
                 event_bus.clone(),
             )),
-            std::sync::Arc::new(rustok_product::CatalogService::new(db.clone(), event_bus)),
+            Arc::new(catalog_fixture(&db, event_bus)),
         ),
         FulfillmentService::new(db),
     )

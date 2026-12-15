@@ -98,6 +98,13 @@ pub(crate) fn validate_pattern_formatting(
                 if is_display_number_selector(selector) {
                     return Err(error(FormattingFailure::Number));
                 }
+                // A typed date is a display value, not a string or numeric
+                // selector. Do not silently route a date to the default branch.
+                if matches!(selector, ast::InlineExpression::FunctionReference { id, .. }
+                    if id.name == crate::bundle::DATETIME_FUNCTION)
+                {
+                    return Err(error(FormattingFailure::DateTime));
+                }
                 pending.push(Pending::Inline(selector));
                 let mut identifiers = BTreeSet::new();
                 let mut numbers = BTreeSet::new();
@@ -137,7 +144,10 @@ pub(crate) fn validate_pattern_formatting(
             Pending::Inline(ast::InlineExpression::FunctionReference { id, arguments }) => {
                 if !matches!(
                     id.name,
-                    crate::bundle::NUMBER_FUNCTION | crate::bundle::DATETIME_FUNCTION
+                    crate::bundle::NUMBER_FUNCTION
+                        | crate::bundle::DATETIME_FUNCTION
+                        | crate::bundle::CURRENCY_FUNCTION
+                        | crate::bundle::PERCENT_FUNCTION
                 ) {
                     return Err(BundleBuildError::UnsupportedFunction {
                         locale: locale.to_string(),
@@ -145,11 +155,45 @@ pub(crate) fn validate_pattern_formatting(
                         function: id.name.to_string(),
                     });
                 }
-                if id.name == crate::bundle::NUMBER_FUNCTION && !valid_number_call(arguments) {
+                let valid_numeric_call = match id.name {
+                    crate::bundle::NUMBER_FUNCTION => valid_number_call(arguments, None),
+                    crate::bundle::CURRENCY_FUNCTION => valid_number_call(arguments, Some("currency")),
+                    crate::bundle::PERCENT_FUNCTION => valid_number_call(arguments, Some("percent")),
+                    _ => true,
+                };
+                if !valid_numeric_call {
                     return Err(error(FormattingFailure::Number));
                 }
                 if id.name == crate::bundle::DATETIME_FUNCTION && !valid_datetime_call(arguments) {
                     return Err(error(FormattingFailure::DateTime));
+                }
+                // A direct nested built-in has a known result kind. Reject
+                // impossible compositions at admission instead of trying to
+                // parse localized display text as a domain decimal or date.
+                if let [inner @ ast::InlineExpression::FunctionReference {
+                    id: inner_id, ..
+                }] = arguments.positional.as_slice() {
+                    let outer_is_date = id.name == crate::bundle::DATETIME_FUNCTION;
+                    let outer_is_currency = id.name == crate::bundle::CURRENCY_FUNCTION
+                        || (id.name == crate::bundle::NUMBER_FUNCTION
+                            && arguments.named.iter().any(|arg| {
+                                arg.name.name == "style"
+                                    && matches!(&arg.value, ast::InlineExpression::StringLiteral { value }
+                                        if fluent_syntax::unicode::unescape_unicode_to_string(value).as_ref() == "currency")
+                            }));
+                    let inner_is_date = inner_id.name == crate::bundle::DATETIME_FUNCTION;
+                    let inner_is_number = inner_id.name == crate::bundle::NUMBER_FUNCTION
+                        && !is_display_number_selector(inner);
+                    if is_display_number_selector(inner)
+                        || (inner_is_date && !outer_is_date)
+                        || (inner_is_number && outer_is_currency)
+                    {
+                        return Err(error(if outer_is_date {
+                            FormattingFailure::DateTime
+                        } else {
+                            FormattingFailure::Number
+                        }));
+                    }
                 }
                 pending.extend(arguments.positional.iter().map(Pending::Inline));
                 pending.extend(

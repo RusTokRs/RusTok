@@ -1,6 +1,8 @@
 use crate::catalog::{Rule, rule::*};
 
 mod rust_patterns;
+#[cfg(test)]
+pub(super) use rust_patterns::predicate_method_name;
 mod suppressions;
 
 use std::collections::{BTreeMap, BTreeSet};

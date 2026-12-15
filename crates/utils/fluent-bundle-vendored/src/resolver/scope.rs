@@ -10,6 +10,11 @@ use std::fmt;
 
 const MAX_PLACEABLES: u8 = 100;
 
+/// Maximum active expression frames across referenced patterns and call arguments.
+pub const MAX_EXPRESSION_DEPTH: usize = 100;
+// Bound active recursive transitions independently of cumulative work.
+const MAX_RESOLUTION_DEPTH: usize = 100;
+
 /// Maximum counted resolver steps per formatting operation.
 /// This is a work proxy, not a wall-clock or callback execution limit.
 pub const MAX_RESOLUTION_STEPS: usize = 4096;
@@ -85,6 +90,10 @@ pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     remaining_steps: usize,
     pub(crate) work_limit_hit: bool,
     placeable_limit_hit: bool,
+    expression_depth: usize,
+    expression_depth_limit_hit: bool,
+    depth_limit_hit: bool,
+    resolution_depth: usize,
     /// Makes the resolver bail.
     pub dirty: bool,
 }
@@ -109,6 +118,10 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             remaining_steps: MAX_RESOLUTION_STEPS,
             work_limit_hit: false,
             placeable_limit_hit: false,
+            expression_depth: 0,
+            expression_depth_limit_hit: false,
+            depth_limit_hit: false,
+            resolution_depth: 0,
             dirty: false,
         }
     }
@@ -169,6 +182,54 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
     /// Every resource limit is fatal for both buffered and streaming output.
     pub(crate) fn limit_hit(&self) -> bool {
         self.output_limit_hit || self.work_limit_hit || self.placeable_limit_hit
+            || self.expression_depth_limit_hit || self.depth_limit_hit
+    }
+
+    // A reference enters another pattern; argument evaluation can recurse
+    // through calls without adding a pattern placeable. Bound their combined
+    // active depth and release it on every ordinary return.
+    fn enter_resolution(&mut self) -> bool {
+        if self.dirty {
+            return false;
+        }
+        if self.resolution_depth == MAX_RESOLUTION_DEPTH {
+            self.dirty = true;
+            self.depth_limit_hit = true;
+            self.add_error(ResolverError::ResolutionDepthExceeded {
+                max_depth: MAX_RESOLUTION_DEPTH,
+            });
+            return false;
+        }
+        self.resolution_depth += 1;
+        true
+    }
+
+    fn leave_resolution(&mut self) {
+        self.resolution_depth -= 1;
+    }
+
+    /// Bound active expression frames independently of total work and placeables.
+    /// The closure's normal and error returns both release their frame.
+    pub(super) fn with_expression<T>(
+        &mut self,
+        on_limit: T,
+        resolve: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if self.limit_hit() {
+            return on_limit;
+        }
+        if self.expression_depth >= MAX_EXPRESSION_DEPTH {
+            self.dirty = true;
+            self.expression_depth_limit_hit = true;
+            self.add_error(ResolverError::ExpressionDepthLimitExceeded {
+                max_depth: MAX_EXPRESSION_DEPTH,
+            });
+            return on_limit;
+        }
+        self.expression_depth += 1;
+        let result = resolve(self);
+        self.expression_depth -= 1;
+        result
     }
 
     /// Charge both pattern and nested inline placeables to the same budget.
@@ -243,9 +304,13 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             exp.write_error(w)?;
             w.write_char('}')
         } else {
+            if !self.enter_resolution() {
+                return Ok(());
+            }
             self.traveled.push(pattern);
             let result = pattern.write(w, self);
             self.traveled.pop();
+            self.leave_resolution();
             result
         }
     }
@@ -284,6 +349,17 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             return Ok(());
         }
         value.write_without_formatter(w, self)
+    }
+
+    // Raw bundles accept host-defined Fluent values as well as the checked
+    // UI facade. Never forward non-finite numbers into another callback.
+    fn reject_nonfinite_number(&mut self, value: &FluentValue<'_>) -> bool {
+        if matches!(value, FluentValue::Number(number) if !number.value.is_finite()) {
+            self.add_error(ResolverError::InvalidNumber);
+            true
+        } else {
+            false
+        }
     }
 
     /// Resolve a registered function consistently for interpolation and selectors.
@@ -330,6 +406,9 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             self.add_error(ResolverError::FunctionFailed { id: id.to_string() });
             return Some(FluentValue::Error);
         }
+        if self.reject_nonfinite_number(&result) {
+            return Some(FluentValue::Error);
+        }
         if !self.charge_argument_bytes(argument_payload_bytes(&result)) {
             return Some(FluentValue::Error);
         }
@@ -337,6 +416,25 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
     }
 
     pub fn get_arguments(
+        &mut self,
+        arguments: Option<&'ast ast::CallArguments<&'bundle str>>,
+    ) -> (Vec<FluentValue<'bundle>>, FluentArgs<'bundle>)
+    where
+        R: Borrow<FluentResource>,
+        M: MemoizerKind,
+    {
+        if arguments.is_none() {
+            return (Vec::new(), FluentArgs::new());
+        }
+        if !self.enter_resolution() {
+            return (Vec::new(), FluentArgs::new());
+        }
+        let result = self.get_arguments_inner(arguments);
+        self.leave_resolution();
+        result
+    }
+
+    fn get_arguments_inner(
         &mut self,
         arguments: Option<&'ast ast::CallArguments<&'bundle str>>,
     ) -> (Vec<FluentValue<'bundle>>, FluentArgs<'bundle>)
@@ -353,7 +451,8 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
                     return (resolved_positional, resolved_named);
                 }
                 let value = expr.resolve(self);
-                let failed = matches!(value, FluentValue::Error);
+                let failed = matches!(value, FluentValue::Error)
+                    || self.reject_nonfinite_number(&value);
                 resolved_positional.push(value);
                 if failed || self.dirty || self.error_count != before {
                     return (resolved_positional, resolved_named);
@@ -364,7 +463,8 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
                     break;
                 }
                 let value = arg.value.resolve(self);
-                let failed = matches!(value, FluentValue::Error);
+                let failed = matches!(value, FluentValue::Error)
+                    || self.reject_nonfinite_number(&value);
                 resolved_named.set(arg.name.name, value);
                 if failed || self.dirty || self.error_count != before {
                     break;

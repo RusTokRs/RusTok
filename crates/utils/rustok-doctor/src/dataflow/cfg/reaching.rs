@@ -6,7 +6,7 @@
 mod evidence;
 mod solver;
 
-pub(crate) use solver::visit_completed_calls;
+pub(crate) use solver::{visit_completed_calls, visit_guarded_receivers, visit_result_lifecycle, visit_ordered_targets, visit_replaced_results};
 mod transfer;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -203,8 +203,8 @@ impl<'ast> Analysis<'ast> {
                     }
                     continue;
                 }
-                NodeKind::Call(_) | NodeKind::Opaque | NodeKind::Compound(_) | NodeKind::IteratorNext
-                | NodeKind::Deferred(_) | NodeKind::Try => {
+                NodeKind::Call(_) | NodeKind::Await(_) | NodeKind::Opaque | NodeKind::Compound(_) | NodeKind::IteratorNext
+                | NodeKind::Deferred(_) | NodeKind::Try(_) => {
                     barrier[index] = true;
                     continue;
                 }
@@ -304,6 +304,7 @@ struct RootAnalysis<'ast> {
     origin: Span,
     parent: Option<usize>,
     optional: bool,
+    body: Body<'ast>,
     result: Result<Analysis<'ast>, Error>,
 }
 
@@ -342,6 +343,7 @@ impl<'ast> FileFlow<'ast> {
                 origin: entry.origin,
                 parent: entry.parent,
                 optional: entry.optional,
+                body: entry.body,
                 result: analysis,
             });
             if exhausted {

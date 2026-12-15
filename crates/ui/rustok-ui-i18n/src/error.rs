@@ -86,7 +86,7 @@ pub enum BundleBuildError {
     },
     /// More than one bundle normalized to the same locale key.
     DuplicateLocale { locale: String },
-    /// Message in a non-default locale has a different variable set than the default locale.
+    /// A localized message's variable set violates the configured default-locale policy.
     MessageSchemaMismatch {
         locale: String,
         message: String,
@@ -103,7 +103,7 @@ pub enum BundleBuildError {
         message: String,
         attribute: String,
     },
-    /// A localized message attribute has a different variable set than the default locale.
+    /// A localized attribute's variable set violates the configured default-locale policy.
     MessageAttributeSchemaMismatch {
         locale: String,
         message: String,

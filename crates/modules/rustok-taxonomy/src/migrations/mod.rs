@@ -7,6 +7,13 @@ mod m20260813_000009_remove_term_status;
 mod m20260822_000010_create_taxonomy_category_hierarchy;
 mod m20260822_000011_create_taxonomy_category_presentations;
 mod m20261124_000012_order_taxonomy_translation_changes;
+mod m20261215_000013_add_category_media_assignment_slots;
+mod m20261215_000014_fence_category_media_assignments;
+mod m20261215_000015_reserve_category_media_assignment_ids;
+mod m20261215_000016_journal_category_media_retain_attempts;
+mod m20261215_000017_fence_category_media_tenant_deletion;
+mod m20261215_000018_retire_category_media_retain_attempts;
+mod m20261215_000019_record_category_media_retain_cleanup;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -22,6 +29,13 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260822_000010_create_taxonomy_category_hierarchy::Migration),
         Box::new(m20260822_000011_create_taxonomy_category_presentations::Migration),
         Box::new(m20261124_000012_order_taxonomy_translation_changes::Migration),
+        Box::new(m20261215_000013_add_category_media_assignment_slots::Migration),
+        Box::new(m20261215_000014_fence_category_media_assignments::Migration),
+        Box::new(m20261215_000015_reserve_category_media_assignment_ids::Migration),
+        Box::new(m20261215_000016_journal_category_media_retain_attempts::Migration),
+        Box::new(m20261215_000017_fence_category_media_tenant_deletion::Migration),
+        Box::new(m20261215_000018_retire_category_media_retain_attempts::Migration),
+        Box::new(m20261215_000019_record_category_media_retain_cleanup::Migration),
     ]
 }
 
@@ -51,6 +65,25 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
             "m20261124_000012_order_taxonomy_translation_changes",
             vec!["m20260822_000011_create_taxonomy_category_presentations"],
         ),
+        MigrationDependencyDescriptor::new(
+            "m20261215_000013_add_category_media_assignment_slots",
+            vec!["m20261124_000012_order_taxonomy_translation_changes"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261215_000014_fence_category_media_assignments",
+            vec!["m20261215_000013_add_category_media_assignment_slots"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261215_000015_reserve_category_media_assignment_ids",
+            vec!["m20261215_000014_fence_category_media_assignments"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261215_000016_journal_category_media_retain_attempts",
+            vec!["m20261215_000015_reserve_category_media_assignment_ids"],
+        ),
+        MigrationDependencyDescriptor::new("m20261215_000017_fence_category_media_tenant_deletion", vec!["m20261215_000016_journal_category_media_retain_attempts"]),
+        MigrationDependencyDescriptor::new("m20261215_000018_retire_category_media_retain_attempts", vec!["m20261215_000017_fence_category_media_tenant_deletion"]),
+        MigrationDependencyDescriptor::new("m20261215_000019_record_category_media_retain_cleanup", vec!["m20261215_000018_retire_category_media_retain_attempts"]),
     ]
 }
 

@@ -24,7 +24,7 @@ use icu_experimental::dimension::percent::formatter::PercentFormatter;
 use icu_locale::Locale;
 
 use crate::decimal::{
-    DecimalFormatError, MAX_FLUENT_FRACTION_DIGITS, bounded_integer, is_safe_fluent_number,
+    DecimalFormatError, MAX_FLUENT_FRACTION_DIGITS, bounded_integer, is_shared_number_operand,
     parse_exact_decimal, round_half_expand,
 };
 use crate::formatting::{FormattingFailure, mark_format_failure};
@@ -68,6 +68,7 @@ impl UiPercentFormatter {
     ) -> String {
         // The input boundary is at most 256 bytes, far below the fixed_decimal
         // i16 magnitude limit even after the two-place shift.
+        let original_sign = decimal.sign;
         decimal.multiply_pow10(2);
         decimal.trim_start();
         // A maximum is a precision ceiling, not a request to discard
@@ -84,6 +85,9 @@ impl UiPercentFormatter {
         .max(minimum_fraction.unwrap_or(0));
         let actual_scale = -(*decimal.magnitude_range().start()).min(0);
         decimal.pad_end(-actual_scale.max(scale_floor));
+        // Match NUMBER and Intl signDisplay:auto even when a negative ratio
+        // rounds to zero after scaling; no change to the selected precision.
+        decimal.sign = original_sign;
         self.formatter.format(&decimal).to_string()
     }
 }
@@ -154,16 +158,19 @@ pub(crate) fn dimension_style(named: &FluentArgs<'_>) -> bool {
 
 // The same option parser serves catalog admission and runtime callbacks.
 // Money precision belongs to the domain: do not allow FTL to round currency.
-fn parse_options(named: &FluentArgs<'_>) -> Option<DimensionOptions> {
-    let FluentValue::String(style) = named.get("style")? else {
-        return None;
+fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option<DimensionOptions> {
+    let style = match (implicit_style, named.get("style")) {
+        (Some(style), None) => style,
+        (None, Some(FluentValue::String(style))) => style.as_ref(),
+        // A direct display function cannot override its own style.
+        _ => return None,
     };
     let mut currency = None;
     let mut minimum_fraction = None;
     let mut maximum_fraction = None;
 
     for (key, value) in named.iter() {
-        match (style.as_ref(), key, value) {
+        match (style, key, value) {
             (_, "style", FluentValue::String(_)) => {}
             (_, "useGrouping", FluentValue::String(value)) if value.as_ref() == "true" => {}
             // Dimension formatting has locale-default grouping only. Accept
@@ -188,7 +195,7 @@ fn parse_options(named: &FluentArgs<'_>) -> Option<DimensionOptions> {
         }
     }
 
-    match style.as_ref() {
+    match style {
         "currency" => Some(DimensionOptions::Currency(currency?)),
         "percent"
             if minimum_fraction
@@ -209,7 +216,7 @@ fn parse_input(value: &FluentValue<'_>, options: &DimensionOptions) -> Option<De
         FluentValue::String(value) => parse_exact_decimal(value).ok(),
         FluentValue::Number(number)
             if matches!(options, DimensionOptions::Percent { .. })
-                && is_safe_fluent_number(number) =>
+                && is_shared_number_operand(number) =>
         {
             let mut decimal = parse_exact_decimal(&number.value.to_string()).ok()?;
             // A Fluent numeric literal can carry a visible fractional scale.
@@ -228,8 +235,9 @@ fn parse_input(value: &FluentValue<'_>, options: &DimensionOptions) -> Option<De
 pub(crate) fn valid_dimension_call(
     positional: &ast::InlineExpression<&str>,
     named: &FluentArgs<'_>,
+    implicit_style: Option<&str>,
 ) -> bool {
-    let Some(options) = parse_options(named) else {
+    let Some(options) = parse_options(named, implicit_style) else {
         return false;
     };
     match positional {
@@ -246,20 +254,21 @@ pub(crate) fn valid_dimension_call(
     }
 }
 
-/// Currency/percent NUMBER returns display text, never a plural operand.
+/// Currency/percent display functions return text, never a plural operand.
 /// Fluent permits a function as a selector; reject this unsupported case
 /// explicitly instead of letting all plural variants miss silently.
 pub(crate) fn is_display_number_selector(selector: &ast::InlineExpression<&str>) -> bool {
     let ast::InlineExpression::FunctionReference { id, arguments } = selector else {
         return false;
     };
-    id.name == crate::bundle::NUMBER_FUNCTION
-        && arguments.named.iter().any(|argument| {
-            argument.name.name == "style"
-                && matches!(&argument.value,
-                    ast::InlineExpression::StringLiteral { value }
-                        if matches!(unescape_unicode_to_string(value).as_ref(), "currency" | "percent"))
-        })
+    matches!(id.name, crate::bundle::CURRENCY_FUNCTION | crate::bundle::PERCENT_FUNCTION)
+        || (id.name == crate::bundle::NUMBER_FUNCTION
+            && arguments.named.iter().any(|argument| {
+                argument.name.name == "style"
+                    && matches!(&argument.value,
+                        ast::InlineExpression::StringLiteral { value }
+                            if matches!(unescape_unicode_to_string(value).as_ref(), "currency" | "percent"))
+            }))
 }
 
 /// Two lazily loaded display formatters per source catalog. Neither a
@@ -283,10 +292,11 @@ impl DimensionCache {
         &self,
         positional: &[FluentValue<'a>],
         named: &FluentArgs<'_>,
+        implicit_style: Option<&str>,
     ) -> FluentValue<'a> {
         let result = (|| {
             let [value] = positional else { return None };
-            let options = parse_options(named)?;
+            let options = parse_options(named, implicit_style)?;
             let decimal = parse_input(value, &options)?;
             match options {
                 DimensionOptions::Percent {

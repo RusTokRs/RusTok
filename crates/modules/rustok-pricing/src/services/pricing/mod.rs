@@ -30,6 +30,9 @@ pub use types::*;
 pub struct PricingService {
     pub(crate) db: DatabaseConnection,
     pub(crate) event_bus: TransactionalEventBus,
+    pub(crate) channel_reference_read: Arc<dyn rustok_channel_ports::ChannelReferenceReadPort>,
+    pub(crate) channel_write_reference: Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>,
+    pub(crate) channel_selection: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     pub(crate) product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
 }
 
@@ -49,6 +52,12 @@ impl PricingService {
         product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
     ) -> Self {
         Self {
+            channel_reference_read: rustok_channel::ports::in_process_channel_reference_read_port(),
+            channel_write_reference: rustok_channel::ports::in_process_channel_write_reference_port(
+            ),
+            channel_selection: Some(rustok_channel::ports::in_process_active_selection_port(
+                db.clone(),
+            )),
             db,
             event_bus,
             product_catalog_read_runtime,
@@ -60,6 +69,34 @@ impl PricingService {
         runtime: rustok_product::ProductCatalogReadRuntime,
     ) -> Self {
         self.product_catalog_read_runtime = runtime;
+        self
+    }
+
+    /// Select the co-located reader for existing Channel references.
+    pub fn with_channel_reference_read(
+        mut self,
+        owner: Arc<dyn rustok_channel_ports::ChannelReferenceReadPort>,
+    ) -> Self {
+        self.channel_reference_read = owner;
+        self
+    }
+
+    /// Select a co-located Channel participant for this service's writes.
+    pub fn with_channel_write_reference(
+        mut self,
+        owner: Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>,
+    ) -> Self {
+        self.channel_write_reference = owner;
+        self
+    }
+
+    /// Mounted callers select the Channel owner explicitly. Missing capability
+    /// refuses scoped reads instead of falling back to an embedded database.
+    pub fn with_channel_selection(
+        mut self,
+        channel_selection: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
+    ) -> Self {
+        self.channel_selection = channel_selection;
         self
     }
 
@@ -125,10 +162,6 @@ impl PricingService {
             })?;
 
         Ok(identities)
-    }
-
-    pub(crate) fn channel_read_port(&self) -> Arc<dyn rustok_channel::ChannelReadPort> {
-        rustok_channel::in_process_channel_read_port(self.db.clone())
     }
 
     pub(crate) fn region_read_port(&self) -> Arc<dyn rustok_region::RegionReadPort> {

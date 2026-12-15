@@ -50,6 +50,8 @@ enum NodeKind<'ast> {
     Evaluate(&'ast Expr),
     /// Operands have already been evaluated; call effects are unresolved.
     Call(&'ast Expr),
+    /// Await the evaluated operand; suspension and poll effects are unknown.
+    Await(&'ast Expr),
     /// Direct syntactic local-place write after evaluating the RHS.
     Assign(&'ast syn::ExprAssign),
     Bind(&'ast Local),
@@ -58,8 +60,10 @@ enum NodeKind<'ast> {
     Condition(&'ast Expr),
     Pattern(&'ast Pat),
     PatternBind(&'ast Pat),
-    Return,
-    Try,
+    Return(&'ast Expr),
+    Try(&'ast Expr),
+    /// The condition's false continuation, with its exact if owner.
+    IfFalse(&'ast syn::ExprIf),
     LoopHeader,
     IteratorNext,
     Break,
@@ -180,6 +184,13 @@ impl<'ast> Graph<'ast> {
         omitted: Option<NodeId>,
         work: &mut QueryBudget,
     ) -> Result<Vec<bool>, GraphError> {
+        self.reachable_excluding(start, omitted, None, work)
+    }
+
+    fn reachable_excluding(
+        &self, start: NodeId, omitted: Option<NodeId>, omitted_edge: Option<(NodeId, Edge)>,
+        work: &mut QueryBudget,
+    ) -> Result<Vec<bool>, GraphError> {
         if self.node(start).is_none() || omitted.is_some_and(|id| self.node(id).is_none()) {
             return Err(GraphError::InvalidNode);
         }
@@ -196,7 +207,8 @@ impl<'ast> Graph<'ast> {
             work.charge(1)?;
             for edge in self.successors(id)? {
                 work.charge(1)?;
-                if omitted == Some(edge.target) || reached[edge.target.0] {
+                if omitted_edge == Some((id, *edge))
+                    || omitted == Some(edge.target) || reached[edge.target.0] {
                     continue;
                 }
                 reached[edge.target.0] = true;
@@ -212,6 +224,70 @@ impl<'ast> Graph<'ast> {
             return Err(GraphError::InvalidNode);
         }
         Ok(self.reachable(from, None, work)?[to.0])
+    }
+
+    /// A static definition can execute again between a check and a use
+    /// without revisiting the check. Equal definition IDs then do not
+    /// identify the same dynamic instance. Only modeled paths are queried.
+    fn definition_may_repeat(
+        &self, check: NodeId, definition: NodeId, usage: NodeId,
+        work: &mut QueryBudget,
+    ) -> Result<bool, GraphError> {
+        if self.node(usage).is_none() || self.node(check).is_none()
+            || self.node(definition).is_none() {
+            return Err(GraphError::InvalidNode);
+        }
+        if definition == check || !self.may_reach(check, definition, work)? {
+            return Ok(false);
+        }
+        Ok(self.reachable(definition, Some(check), work)?[usage.0])
+    }
+
+    /// A macro, deferred body or other opaque syntax may hide a local
+    /// read. Walk only predecessors on routes from the selected source.
+    /// No capture or macro-expansion claim is made.
+    fn hidden_consumer_on_route(
+        &self, from: NodeId, to: NodeId, reached: &[bool], work: &mut QueryBudget,
+    ) -> Result<bool, GraphError> {
+        if reached.len() != self.nodes.len() || self.node(from).is_none()
+            || self.node(to).is_none() {
+            return Err(GraphError::InvalidNode);
+        }
+        work.charge(self.nodes.len())?;
+        let mut seen = vec![false; self.nodes.len()];
+        let mut pending = vec![to];
+        seen[to.0] = true;
+        while let Some(id) = pending.pop() {
+            work.charge(1)?;
+            if !reached[id.0] || id == from { continue; }
+            if id != to && matches!(&self.nodes[id.0].kind,
+                NodeKind::Opaque | NodeKind::Deferred(_) | NodeKind::Compound(_))
+            {
+                return Ok(true);
+            }
+            for edge in self.predecessors(id)? {
+                work.charge(1)?;
+                if !seen[edge.target.0] && reached[edge.target.0] {
+                    seen[edge.target.0] = true;
+                    pending.push(edge.target);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// A shared successor can dominate a use without its incoming edge
+    /// dominating that use (notably short-circuit boolean joins).
+    fn edge_dominates(
+        &self, from: NodeId, edge: Edge, usage: NodeId, work: &mut QueryBudget,
+    ) -> Result<bool, GraphError> {
+        let node = self.node(from).ok_or(GraphError::InvalidNode)?;
+        if self.node(usage).is_none() { return Err(GraphError::InvalidNode); }
+        work.charge(node.successors.len())?;
+        if !node.successors.contains(&edge) { return Err(GraphError::InvalidNode); }
+        let reached = self.reachable(self.entry, None, work)?;
+        if !reached[usage.0] || !reached[from.0] { return Ok(false); }
+        Ok(!self.reachable_excluding(self.entry, None, Some((from, edge)), work)?[usage.0])
     }
 
     /// Structural domination only: every modeled entry-to-use path visits
@@ -736,6 +812,11 @@ impl<'ast> Lower<'ast> {
             Expr::Paren(value) => self.expr(&value.expr, from, depth),
             Expr::Group(value) => self.expr(&value.expr, from, depth),
             Expr::Lit(_) | Expr::Path(_) => self.append(from, NodeKind::Evaluate(expr), expr.span()),
+            // The unit tuple has no hidden operands or user-defined
+            // operator effects. In particular Ok(()) must not introduce a
+            // spurious opaque consumer of a preceding local result.
+            Expr::Tuple(value) if value.elems.is_empty() =>
+                self.append(from, NodeKind::Evaluate(expr), expr.span()),
             Expr::Call(value) => {
                 let mut tail = self.expr(&value.func, from, depth)?;
                 for argument in &value.args {
@@ -750,6 +831,17 @@ impl<'ast> Lower<'ast> {
                 }
                 self.call_effect(tail, expr)
             }
+            Expr::Await(value) => {
+                let tail = self.expr(&value.base, from, depth)?;
+                self.opaque_kind(tail, NodeKind::Await(expr), expr.span())
+            }
+            // The operand is evaluated even when Not is overloaded. Keep
+            // its effects and the opaque operator boundary; never infer
+            // arbitrary Not implementations are pure boolean inversions.
+            Expr::Unary(value) if matches!(&value.op, syn::UnOp::Not(_)) => {
+                let tail = self.expr(&value.expr, from, depth)?;
+                self.opaque(tail, expr.span())
+            }
             Expr::Assign(value) if matches!(transparent(&value.left, MAX_DEPTH),
                 Some(Expr::Path(path)) if path.qself.is_none() && path.path.get_ident().is_some() && path.attrs.is_empty()) =>
             {
@@ -761,7 +853,7 @@ impl<'ast> Lower<'ast> {
                 self.append(from, NodeKind::Borrow(value), expr.span()),
             Expr::Closure(_) | Expr::Async(_) => self.append(from, NodeKind::Deferred(expr), expr.span()),
             Expr::If(value) => {
-                let no = self.join(value.span())?;
+                let no = self.add(NodeKind::IfFalse(value), value.span())?;
                 let join = self.join(value.span())?;
                 let then_tail = self.with_scope(ScopeKey::If(std::ptr::from_ref(value)), |this| {
                     let yes = this.join(value.then_branch.span())?;
@@ -795,12 +887,12 @@ impl<'ast> Lower<'ast> {
                 } else {
                     from
                 };
-                let returned = self.append(tail, NodeKind::Return, expr.span())?;
+                let returned = self.append(tail, NodeKind::Return(expr), expr.span())?;
                 self.terminate(returned, EdgeKind::Return, expr.span())
             }
             Expr::Try(value) => {
                 let tail = self.expr(&value.expr, from, depth)?;
-                let tried = self.append(tail, NodeKind::Try, expr.span())?;
+                let tried = self.append(tail, NodeKind::Try(expr), expr.span())?;
                 let success = self.join(expr.span())?;
                 self.graph.connect(tried, success, EdgeKind::TrySuccess)?;
                 let exit = self.graph.exit;
@@ -896,7 +988,7 @@ mod tests {
         let graph = Lower::block(&source, Limits::default()).expect("graph");
         assert!(reachable_from(&graph, graph.entry)[evaluation(&graph, "after").0]);
         for node in &graph.nodes {
-            if matches!(&node.kind, NodeKind::Return) {
+            if matches!(&node.kind, NodeKind::Return(_)) {
                 assert_eq!(node.successors, [Edge { target: graph.exit, kind: EdgeKind::Return }]);
             }
         }
@@ -941,7 +1033,7 @@ mod tests {
         let reached = reachable_from(&graph, failure.target);
         assert!(reached[evaluation(&graph, "failure").0]);
         assert!(!reached[evaluation(&graph, "after").0]);
-        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try)).unwrap();
+        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
         let residual = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TryResidual).unwrap();
         assert_eq!(residual.target, graph.exit);
         let success = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TrySuccess).unwrap();
@@ -1090,6 +1182,25 @@ mod tests {
     }
 
     #[test]
+    fn repeated_definition_between_guard_and_use_is_a_distinct_instance() {
+        let mut graph = Graph::new(Limits::default()).unwrap();
+        let definition = graph.add(NodeKind::Join, None).unwrap();
+        let check = graph.add(NodeKind::Join, None).unwrap();
+        let usage = graph.add(NodeKind::Join, None).unwrap();
+        graph.connect(graph.entry, definition, EdgeKind::Normal).unwrap();
+        graph.connect(definition, check, EdgeKind::Normal).unwrap();
+        graph.connect(check, definition, EdgeKind::Backedge).unwrap();
+        graph.connect(definition, usage, EdgeKind::Normal).unwrap();
+        let mut work = QueryBudget::default();
+        assert_eq!(graph.definition_may_repeat(check, definition, usage, &mut work), Ok(true));
+
+        // Rechecking before the use prevents this particular stale path.
+        let checked_use = graph.add(NodeKind::Join, None).unwrap();
+        graph.connect(check, checked_use, EdgeKind::Normal).unwrap();
+        assert_eq!(graph.definition_may_repeat(check, definition, checked_use, &mut work), Ok(false));
+    }
+
+    #[test]
     fn query_budget_accounts_for_initialization_and_cycles_without_partial_answers() {
         let source = block("{ loop { if flag { break; } body; } after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
@@ -1120,7 +1231,7 @@ mod tests {
         assert!(reached[evaluation(&graph, "rejected").0]);
         assert!(!reached[evaluation(&graph, "last").0]);
         assert!(!reached[evaluation(&graph, "after").0]);
-        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try)).unwrap();
+        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
         assert!(tried.successors.contains(&Edge { target: graph.exit, kind: EdgeKind::TryResidual }));
         let source = block("{ receiver.method(input?, last); after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
@@ -1144,7 +1255,7 @@ mod tests {
         let source = block("{ target = input?; after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
         let assignment = graph.nodes.iter().position(|node| matches!(&node.kind, NodeKind::Assign(_))).unwrap();
-        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try)).unwrap();
+        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
         let residual = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TryResidual).unwrap();
         assert!(!reachable_from(&graph, residual.target)[assignment]);
         let success = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TrySuccess).unwrap();

@@ -402,3 +402,59 @@ fn rejected_identifiers_have_bounded_printable_diagnostics() {
         "fallback"
     );
 }
+
+#[test]
+fn subset_policy_allows_omitted_variables_without_weakening_the_default() {
+    use rustok_ui_i18n::{
+        LazyUiMessages, SchemaVariablePolicy, fluent_args, validate_catalog_schemas_with_policy,
+    };
+
+    const EN: &str = "base = { $name } { $group }\napp = { base }\nfield = Field\n    .label = { $caption } { $detail }\n    .hint = Hint\n";
+    const RU: &str = "base = { $name }\napp = { base }\nfield = Поле\n    .label = { $caption }\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", EN), ("ru", RU)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let policy = SchemaVariablePolicy::AllowSubset;
+    assert!(validate_catalog_schemas(BUNDLES, "en").is_err());
+    assert!(eager.validate().is_err());
+    assert!(lazy.prepare().is_err());
+
+    validate_catalog_schemas_with_policy(BUNDLES, "en", policy).unwrap();
+    eager.validate_with_schema_policy(policy).unwrap();
+    lazy.validate_with_schema_policy(policy).unwrap();
+    for prepared in [
+        eager.prepare_with_schema_policy(policy).unwrap(),
+        lazy.prepare_with_schema_policy(policy).unwrap(),
+    ] {
+        let args = fluent_args!(name = "Ada", group = "Team");
+        let value = prepared.try_format(Some("ru"), "app", Some(&args)).unwrap();
+        assert!(value.contains("Ada"));
+        assert!(!value.contains("Team"));
+        assert_eq!(
+            prepared.try_format_attribute(Some("ru"), "field", "hint", None).unwrap(),
+            "Hint"
+        );
+    }
+}
+
+#[test]
+fn subset_policy_rejects_new_variables_extra_patterns_and_invalid_graphs() {
+    use rustok_ui_i18n::{SchemaVariablePolicy, validate_catalog_schemas_with_policy};
+
+    const EN: &str = "base = { $name }\nfield = Field\n    .label = { $caption }\n";
+    for ru in [
+        "base = { $new }\n",
+        "field = Field\n    .label = { $new }\n",
+        "base = Text\nextra = Extra\n",
+        "field = Field\n    .extra = Extra\n",
+        "base = { missing }\n",
+        "base = { base }\n",
+    ] {
+        assert!(
+            validate_catalog_schemas_with_policy(
+                &[("en", EN), ("ru", ru)], "en", SchemaVariablePolicy::AllowSubset,
+            ).is_err(),
+            "{ru}"
+        );
+    }
+}

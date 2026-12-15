@@ -4,7 +4,7 @@
 //! transfer candidates, not resolved types, ownership or CFG reachability.
 //! Nested execution roots are discovered separately and never inherit local IDs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::{Ident, Span};
 use syn::{Attribute, BinOp, Block, Expr, FnArg, Pat, Signature, Stmt, spanned::Spanned, visit::{self, Visit}};
@@ -65,7 +65,16 @@ pub(super) enum ScopeKey {
 pub(super) struct Root {
     pub(super) bindings: Bindings,
     pub(super) uses: Vec<Occurrence>,
+    // Exact AST identities of visited expressions inside conditional compilation.
+    // Bounded by the same traversal node budget as ordinary occurrences.
+    pub(super) optional_expressions: BTreeSet<*const Expr>,
+    // Whole discarded expression identity after transparent wrappers, with
+    // the original statement expression span for diagnostic projection.
+    pub(super) discarded_expressions: BTreeMap<*const Expr, Span>,
     pub(super) pattern_defs: BTreeMap<*const Pat, Vec<BindingId>>,
+    // Same-scope, unconditional direct declaration shadows only. This
+    // records lexical predecessor identity, not a value transfer.
+    pub(super) shadows: BTreeMap<BindingId, BindingId>,
     pub(super) parameter_count: usize,
     pub(super) scopes: BTreeMap<ScopeKey, ScopeId>,
     transfers: Vec<Transfer>,
@@ -128,7 +137,10 @@ impl Root {
         Self {
             bindings: Bindings::new(limits),
             uses: Vec::new(),
+            optional_expressions: BTreeSet::new(),
+            discarded_expressions: BTreeMap::new(),
             pattern_defs: BTreeMap::new(),
+            shadows: BTreeMap::new(),
             parameter_count: 0,
             scopes: BTreeMap::new(),
             transfers: Vec::new(),
@@ -270,9 +282,22 @@ impl Root {
             return;
         }
         let start = self.bindings.len();
+        let previous = if !optional && !self.optional_binding && !refutable {
+            direct_pattern(pattern, self.nesting).and_then(|name| match self.bindings.resolve(name) {
+                Resolution::Local(binding) => Some(binding),
+                _ => None,
+            })
+        } else { None };
         let result = self.bindings.declare_bounded(pattern, optional || self.optional_binding, refutable, &mut self.remaining);
         if result.is_ok() {
-            let _previous = self.pattern_defs.insert(std::ptr::from_ref(pattern), self.bindings.ids_from(start).collect());
+            let ids: Vec<_> = self.bindings.ids_from(start).collect();
+            if let (Some(previous), [current]) = (previous, ids.as_slice())
+                && self.bindings.binding(previous).zip(self.bindings.binding(*current))
+                    .is_some_and(|(old, new)| old.scope == new.scope)
+            {
+                let _previous = self.shadows.insert(*current, previous);
+            }
+            let _previous = self.pattern_defs.insert(std::ptr::from_ref(pattern), ids);
         }
         self.record(result);
     }
@@ -405,7 +430,14 @@ impl<'ast> Visit<'ast> for Root {
                     local.init.as_ref().is_some_and(|init| init.diverge.is_some()));
                 this.transfer(local.span(), source, direct_pattern(&local.pat, this.nesting));
             }
-            Stmt::Expr(expression, _) => this.visit_expr(expression),
+            Stmt::Expr(expression, semi) => {
+                if semi.is_some()
+                    && let Some(value) = transparent(expression, this.nesting)
+                {
+                    this.discarded_expressions.insert(std::ptr::from_ref(value), expression.span());
+                }
+                this.visit_expr(expression);
+            },
             Stmt::Item(item) => this.visit_item(item),
             Stmt::Macro(item) => {
                 this.opaque(item.span());
@@ -416,7 +448,11 @@ impl<'ast> Visit<'ast> for Root {
     }
 
     fn visit_expr(&mut self, expression: &'ast Expr) {
-        self.with_attrs(expression_attributes(expression), |this| this.nested(|this| match expression {
+        self.with_attrs(expression_attributes(expression), |this| this.nested(|this| {
+            if this.optional {
+                this.optional_expressions.insert(std::ptr::from_ref(expression));
+            }
+            match expression {
             Expr::Path(path) => this.visit_expr_path(path),
             Expr::If(value) => {
                 this.scoped(ScopeKey::If(std::ptr::from_ref(value)), |this| {
@@ -481,20 +517,22 @@ impl<'ast> Visit<'ast> for Root {
                 };
                 this.place(&value.expr, access);
             }
+            Expr::Call(_) | Expr::MethodCall(_) => visit::visit_expr(this, expression),
             Expr::Closure(_) | Expr::Async(_) | Expr::Const(_) => this.opaque(expression.span()),
             Expr::Macro(_) | Expr::Let(_) => this.opaque(expression.span()),
             // Reuse Syn child traversal only for supported expression shapes.
             // Types, item paths and patterns are deliberately not traversed.
             Expr::Array(_) | Expr::Await(_) | Expr::Binary(_) | Expr::Block(_)
-            | Expr::Break(_) | Expr::Call(_) | Expr::Cast(_) | Expr::Continue(_)
+            | Expr::Break(_) | Expr::Cast(_) | Expr::Continue(_)
             | Expr::Field(_) | Expr::Group(_) | Expr::Index(_) | Expr::Lit(_)
-            | Expr::Loop(_) | Expr::MethodCall(_) | Expr::Paren(_) | Expr::Range(_)
+            | Expr::Loop(_) | Expr::Paren(_) | Expr::Range(_)
             | Expr::Repeat(_) | Expr::Return(_) | Expr::Struct(_)
             | Expr::Try(_) | Expr::Tuple(_) | Expr::Unary(_) | Expr::Unsafe(_) =>
                 visit::visit_expr(this, expression),
             // Future Syn variants and unsupported constructs
             // are opaque instead of being traversed under the wrong root.
             _ => this.opaque(expression.span()),
+            }
         }));
     }
 

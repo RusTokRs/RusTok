@@ -516,7 +516,8 @@ impl PricingService {
                 .await?
                 .ok_or(CommerceError::VariantNotFound(variant_id))?;
             let channel = super::scope::resolve_channel_identity(
-                &self.db,
+                self.channel_reference_read.as_ref(),
+                rustok_channel_ports::ChannelReferenceConnection::Connection(&self.db),
                 variant_tenant_id,
                 channel_id,
                 channel_slug,
@@ -632,7 +633,7 @@ pub(crate) async fn resolve_requested_price_list_id(
 
 /// Base price identity is the tenant-resolved Channel, not its wire spelling.
 pub(super) fn base_price_channel_filter(
-    channel: Option<&rustok_channel::ChannelIdentity>,
+    channel: Option<&rustok_channel_ports::ChannelIdentity>,
 ) -> Condition {
     match channel {
         Some(channel) => Condition::any()

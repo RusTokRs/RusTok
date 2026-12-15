@@ -229,7 +229,9 @@ than an actionable list option.
 Focused regression sources are authored, not executed.
 
 Price-list creation and explicit scope changes resolve the supplied Channel
-selector through the existing Channel owner in the Pricing transaction.
+selector through the Channel-owned `ChannelWriteReferencePort` in the caller's
+existing database transaction. This embedded port is separate from public
+active-channel reads and admits valid inactive administrative references.
 ID-only or slug-only authoring persists the resolved UUID and canonical slug
 as a pair; a missing, foreign or contradictory selector is rejected before
 mutating the list, its overrides or the localized-copy journal. An explicit
@@ -243,8 +245,15 @@ batch base prices, inherited override scope and price-list create/scope
 changes. A concurrent key mutation or deletion is a whole-command
 `PRICING_CHANNEL_WRITE_CONFLICT`; unscoped writes and ordinary identity
 reads do not acquire this fence. SQLite retains its transaction snapshot
-and writer semantics. Source regressions cover owner admission, scope
-propagation and the Channel contention fence; execution remains pending.
+and writer semantics. The focused PostgreSQL test exercises the public port
+under a competing delete or exclusive lock. The Pricing regression proves
+that Channel participation and the list scope commit or roll back together.
+
+Discount previews and the Product list-price projection resolve existing
+Channel references through the embedded `ChannelReferenceReadPort`. The
+owner uses the supplied connection or transaction, including uncommitted
+state visible to the caller. These reads do not lock Channel, and do not
+treat an inactive reference as public admission.
 
 Direct embedded Pricing base-price authoring advances the Product-owned Variant
 predecessor using its co-located transaction seam; the exact PriceUpdated envelope

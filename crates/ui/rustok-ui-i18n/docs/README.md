@@ -69,21 +69,25 @@ honored by the explicit exact formatter; catalog declarations remain extension-f
 Explicit NUMBER rounding normalizes its numeric selector before plural selection. A fractional minimum retains the source literal or nested NUMBER scale, bounded by the explicit maximum. The bounded subset
 supports fraction or significant digit precision, not mixed precision priorities. High-level lookup
 reports NUMBER callback failures even when upstream Fluent records no resolver diagnostic.
+Decimal NUMBER rejects operands and rounded results outside the shared safe-integer
+magnitude (2^53 - 1); plain numeric interpolation retains the wider exact Rust range.
 
 Date/time display uses ICU4X `UiDateTimeFormatter` and Fluent `DATETIME`. The explicit formatter
 honors complete Unicode calendar/hour-cycle preferences. Fluent uses the source catalog locale
 and caches a finite set of date/time styles. Explicit IANA time-zone conversion uses bundled
 chrono-tz data, without adding a zone to the formatter cache key. Hosts select the zone;
-ambiguous/nonexistent wall times are rejected instead of being silently disambiguated.
+Fluent DATETIME requires an explicit instant when a zone is supplied. The direct Rust API
+also accepts unambiguous wall times and rejects gaps/overlaps instead of silently disambiguating.
 
 Exact percentage and currency display uses `UiPercentFormatter` and `UiCurrencyFormatter`,
 with the experimental ICU dependency pinned and private. Preserve the domain's supplied scale;
 never send monetary values through Fluent's f64 numeric argument path.
 
-Fluent NUMBER currency and percent styles use the same exact display adapters with a finite
+Fluent NUMBER currency and percent styles and the direct CURRENCY/PERCENT functions
+use the same exact display adapters with a finite
 per-catalog cache. Currency accepts strings only, while percent accepts strings or bounded
 numeric ratios and optional fractional rounding after scaling. The percent maximum
 preserves the input's scaled fractional zeroes up to that maximum, and the minimum
 sets a padding floor. Signed zero is valid where zero precision is allowed.
 They produce display text;
-use a separate numeric selector. Direct dimension-style selectors fail catalog validation.
+use a separate numeric selector. Direct display-function and dimension-style selectors fail catalog validation.

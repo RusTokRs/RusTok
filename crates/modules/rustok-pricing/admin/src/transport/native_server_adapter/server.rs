@@ -28,10 +28,7 @@ pub(crate) async fn pricing_admin_bootstrap_native() -> Result<PricingAdminBoots
         use super::operations::*;
         use leptos::prelude::expect_context;
         use rustok_api::HostRuntimeContext;
-        use rustok_api::Permission;
         use rustok_api::{AuthContext, TenantContext};
-        use rustok_channel::ChannelService;
-        use uuid::Uuid;
 
         let app_ctx = expect_context::<HostRuntimeContext>();
 
@@ -45,20 +42,13 @@ pub(crate) async fn pricing_admin_bootstrap_native() -> Result<PricingAdminBoots
             .await
             .map_err(|_| ServerFnError::new("Pricing request context is unavailable"))?;
 
-        ensure_permission(
-            &auth.permissions,
-            &[Permission::PRODUCTS_LIST, Permission::PRODUCTS_READ],
-            "products:list or products:read required",
-        )?;
-
-        let channel_service = ChannelService::new(app_ctx.db_clone());
-        // The admin filter lists every channel, including deactivated ones: a
-        // deactivated channel can still own price lists that need editing, and a
-        // silent 250-row cap used to hide the rest.
-        let available_channels = channel_service
-            .list_channel_options(tenant.id, true)
-            .await
-            .map_err(ServerFnError::new)?;
+        let available_channels = list_admin_channel_options_native_with_context(
+            &app_ctx,
+            &auth,
+            &tenant,
+            &request_context,
+        )
+        .await?;
         let active_price_lists = list_active_price_lists_native_with_context(
             &app_ctx,
             &auth,
@@ -71,10 +61,7 @@ pub(crate) async fn pricing_admin_bootstrap_native() -> Result<PricingAdminBoots
 
         Ok(PricingAdminBootstrap {
             current_tenant: map_current_tenant(&tenant),
-            available_channels: available_channels
-                .into_iter()
-                .map(map_channel_option)
-                .collect(),
+            available_channels,
             active_price_lists,
         })
     }

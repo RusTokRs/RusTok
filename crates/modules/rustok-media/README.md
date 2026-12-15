@@ -182,3 +182,35 @@ The limit caps samples per finding (and unknown PUT samples), not traversal.
 LIST advancement and unresolved PUT HEAD probes have a 30-second wait deadline;
 a stalled LIST fails the scan and a stalled HEAD is reported as a probe error.
 Optional `--verify-checksums` streams SHA-256 for canonical, size-matched Ready blobs with a 30-second per-object deadline. This read-only mode reports checksum, stream/range, metadata and provider failures separately; it does not repair bytes or prove absence of unlisted objects.
+
+## Reserved Taxonomy reference namespace (source only)
+
+The existing Media reference ports reserve normalized `taxonomy` for trusted
+owner grants: `media.reference.taxonomy.read` (lookup/list),
+`media.reference.taxonomy.retain`, and `media.reference.taxonomy.release`.
+Release also requires a service actor. Authorization precedes persistence and
+receipt replay. gRPC checks authenticated context (client claims are replaced
+by server authority) before invoking even an alternate provider. Embedded
+trusted adapters supply the required grants; raw in-process owner methods
+remain trusted owner internals. Other reference namespaces are unchanged.
+
+Standalone Media denies this namespace by default. A trusted deployment may
+explicitly set `RUSTOK_MEDIA_TAXONOMY_REFERENCE_ACCESS=true` to grant all three
+capabilities to its existing authenticated bearer principal. This is not a new
+per-tenant or per-module credential system; enable only for an already trusted
+Media host. No activation or migration is implied. Regressions are unrun.
+
+Media now serializes Taxonomy retain/release on a permanent exact generation
+row, even before the first hold exists. An authorized release retires that
+generation in the same transaction as exact hold deletion (including when
+already absent). Late fresh retain commands and tuple rebinding are refused;
+historical retain receipts may replay but do not restore a hold. Other owner
+namespaces keep their existing behavior. The migration seeds current Taxonomy
+holds and refuses rollback with any generation history. Generation rows have
+no tenant/asset cascade. Quiesce old Media writers before migration/cutover;
+pre-migration release receipts do not prove retirement and require a fresh
+authorized release operation identity. This is not administrative release
+authority: Taxonomy must still prove local retirement and authorize the exact
+generation before invoking the Media release port. No cleanup caller or
+runtime activation is added. SQLite regression source is authored; PostgreSQL
+concurrency and real remote execution remain unverified.

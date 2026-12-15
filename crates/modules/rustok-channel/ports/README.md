@@ -38,3 +38,70 @@ the same negative result. The check uses the dedicated
 authorized administrators can configure a Channel before public enablement.
 The embedded provider is available in the shared host runtime; no remote
 transport is advertised for this port.
+
+## Public channel options
+
+`ChannelPublicOptionsReadPort` supplies the active tenant-owned directory for
+public selectors. It returns only ID, slug, display name and default status,
+without settings, targets, or inactive rows. One owner snapshot preserves
+the existing display locale and ordering, with no pagination truncation. The
+host-selected provider requires the `channel:public_options:read` service
+claim and a bounded deadline. It does not replace module admission.
+
+## Administrative channel options
+
+`ChannelAdminOptionsReadPort` supplies an authenticated tenant's entire
+directory, including inactive channels, for management selectors. Inactive
+channels can still own records such as price lists. Channel owns ordering and
+display names. The projection excludes settings, targets and credentials.
+
+The caller must validate the signed-in user and tenant and authorize the
+management operation before granting `channel:admin_options:read`. The selected
+provider requires a non-nil user UUID, that dedicated grant and a bounded
+deadline. Pricing admin grants it after product list/read permission checks.
+This is a separate embedded port; the public directory remains active-only.
+
+## Active channel selection
+
+`ActiveChannelSelectionPort` resolves an explicit ID, normalized slug, or
+matching pair to the tenant's canonical active identity. It reads no display
+names, settings, target bindings or credentials. Missing, inactive and foreign
+IDs are indistinguishable; an inconsistent pair is rejected. Callers use the
+trusted `channel:active_selection:read` service grant and bound the deadline.
+No selector means the caller selects its own unscoped behavior without invoking
+the port. This read is not the write-time channel identity lock.
+
+## Embedded write reference
+
+Enable `embedded-write` to use `ChannelWriteReferencePort`. It accepts the
+actual transaction of an authorized caller, a trusted tenant and an explicit
+ID, slug or pair. The Channel owner resolves that reference and retains its
+identity lock through the caller's commit or rollback. Active and inactive
+references are valid for management writes. An unscoped write does not call the
+port. A conflict requires rolling back and retrying the whole transaction;
+attempting to recover locally inside the failed transaction is not supported.
+
+This port is co-located and uses the optional SeaORM transaction type. It
+does not advertise a remote adapter. Read-only consumers do not need the
+`embedded-write` feature.
+
+## Embedded reference reads
+
+Enable `embedded-read` for `ChannelReferenceReadPort`. It resolves a stored
+ID, slug or pair in the caller's existing database connection or transaction,
+without taking the write-reference lock. Inactive channels still have valid
+identities. A foreign, missing or contradictory reference fails instead of
+falling back to an unscoped result. This is not storefront channel admission;
+public access must be checked separately. Clients of the default ports do not
+pull in SeaORM for this embedded boundary.
+
+## Embedded PostgreSQL projections
+
+The `postgres-projection` feature exposes static Channel-owned SQL relations.
+`POSTGRES_ACTIVE_CHANNEL_SELECTORS` projects tenant, ID and slug for active
+channels. `POSTGRES_CHANNEL_SELECTORS` also includes inactive rows and exposes
+their activity flag. Compose them in the caller's native PostgreSQL statement
+to keep a single snapshot and allow row locks on the actual Channel owner.
+Both relations refuse a same-named table outside the selected native schema,
+including a temporary shadow. These relations take no raw caller input and
+are not a substitute for module admission.

@@ -77,6 +77,70 @@ impl TaxonomyCategoryMediaReferenceValidator for ProductCategoryImageMediaValida
 /// Adapter providing ProductTaxonomyPort backed by the native Taxonomy database.
 struct TaxonomyProductTaxonomyPortAdapter {
     service: TaxonomyService,
+    #[cfg(feature = "mod-media")]
+    retained: Option<RetainedCategoryImageWriter>,
+}
+
+#[cfg(feature = "mod-media")]
+struct RetainedCategoryImageWriter {
+    runtime: crate::TaxonomyCategoryMediaRuntime,
+    events: rustok_core::events::TransactionalEventBus,
+}
+
+#[cfg(feature = "mod-media")]
+impl TaxonomyProductTaxonomyPortAdapter {
+    async fn write_retained_category_image(
+        &self,
+        writer: &RetainedCategoryImageWriter,
+        scope: CategoryImageScope,
+        category_id: Uuid,
+        mutation: CategoryImageWrite,
+    ) -> Result<CategoryImageSnapshot, PortError> {
+        let tenant_id = scope.tenant_id;
+        let user_id = scope.security.user_id.filter(|id| !id.is_nil())
+            .ok_or_else(|| PortError::forbidden("product.category_image_access_denied", "Category image access denied"))?;
+        let key = image_owner_key(self.service.database().into(), tenant_id, category_id).await?;
+        // Clear deliberately does not depend on a public-image provider or a
+        // synchronous Media call. A nonempty write must use the selected pair.
+        let (context, validator) = match scope.media {
+            Some((provider, context)) if writer.runtime.matches_public(&provider)
+                && Uuid::parse_str(&context.tenant_id).ok() == Some(tenant_id)
+                && context.actor.kind == rustok_api::PortActorKind::User
+                && Uuid::parse_str(&context.actor.id).ok() == Some(user_id) => {
+                let validator = product_category_image_media_validator(provider, context.clone());
+                (context, Some(validator))
+            }
+            None if mutation.image_media_id.is_none() => (
+                PortContext::new(
+                    tenant_id.to_string(), rustok_api::PortActor::user(user_id.to_string()),
+                    "en", format!("clear_product_category_image:{}", Uuid::new_v4()),
+                ).with_deadline(std::time::Duration::from_secs(2)),
+                None,
+            ),
+            _ => return Err(category_image_unavailable()),
+        };
+        let retention = writer.runtime.retention();
+        let prepared = self.service.prepare_retained_module_category_media_assignments(
+            tenant_id, &scope.security, image_owner_target(category_id, &key),
+            &SetTaxonomyModuleCategoryImageInput {
+                expected_revision: mutation.expected_revision,
+                image_media_id: mutation.image_media_id.map(Into::into),
+            },
+            context,
+            validator.as_ref().map(|value| value as &dyn TaxonomyCategoryMediaReferenceValidator),
+            retention.as_ref(),
+        ).await.map_err(category_image_error)?;
+        let txn = self.service.database().begin().await.map_err(category_image_database_error)?;
+        let locked_key = image_owner_key((&txn).into(), tenant_id, category_id).await?;
+        if locked_key != key {
+            return Err(PortError::conflict("product.conflict", "Category identity changed"));
+        }
+        let saved = rustok_taxonomy::apply_prepared_category_media_assignments_in_tx(
+            &txn, tenant_id, category_id, prepared, &writer.events,
+        ).await.map_err(category_image_error)?;
+        txn.commit().await.map_err(category_image_database_error)?;
+        Ok(category_image_snapshot(saved))
+    }
 }
 
 /// Sync accepts user intent; its authoritative domain refusals retain their class.
@@ -162,6 +226,10 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         category_id: Uuid,
         mutation: CategoryImageWrite,
     ) -> Result<CategoryImageSnapshot, PortError> {
+        #[cfg(feature = "mod-media")]
+        if let Some(writer) = &self.retained {
+            return self.write_retained_category_image(writer, scope, category_id, mutation).await;
+        }
         let tenant_id = scope.tenant_id;
         let key = image_owner_key(self.service.database().into(), tenant_id, category_id).await?;
         let validator = scope.media.map(|(provider, context)| {
@@ -519,5 +587,26 @@ impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort for ProductCategoryFlexC
 pub fn in_process_product_taxonomy_port(db: DatabaseConnection) -> Arc<dyn ProductTaxonomyPort> {
     Arc::new(TaxonomyProductTaxonomyPortAdapter {
         service: TaxonomyService::new(db),
+        #[cfg(feature = "mod-media")]
+        retained: None,
     })
+}
+
+/// Staged composition only. The host must establish complete cutover,
+/// including the same selected listener and permanent SQL constraints,
+/// before routing any live command here. The default factory remains legacy.
+#[cfg(feature = "mod-media")]
+pub fn in_process_retained_product_taxonomy_port(
+    db: DatabaseConnection,
+    runtime: crate::TaxonomyCategoryMediaRuntime,
+    events: rustok_core::events::TransactionalEventBus,
+) -> Result<Arc<dyn ProductTaxonomyPort>, PortError> {
+    use rustok_core::events::ReliabilityLevel;
+    if !matches!(events.reliability_level(), Some(ReliabilityLevel::Outbox | ReliabilityLevel::Streaming)) {
+        return Err(category_image_unavailable());
+    }
+    Ok(Arc::new(TaxonomyProductTaxonomyPortAdapter {
+        service: TaxonomyService::with_event_bus(db, events.clone()),
+        retained: Some(RetainedCategoryImageWriter { runtime, events }),
+    }))
 }

@@ -20,7 +20,8 @@ use crate::bundle::{build_fluent_bundle_from_parsed, check_catalog_limits};
 use crate::error::{BundleBuildError, I18nError};
 use crate::locale::{locale_candidates, parse_language_identifier};
 use crate::messages::{
-    ConcurrentFluentBundle, MessagePart, PreparedUiMessages, ResolvedMessage, UiMessages,
+    ConcurrentFluentBundle, MessagePart, PreparedUiMessages, ResolvedMessage, SchemaVariablePolicy,
+    UiMessages,
     effective_locale, normalize_default_locale, resolve_candidates_with_provider,
     try_resolve_candidates_with_provider,
 };
@@ -247,9 +248,25 @@ impl LazyUiMessages {
         UiMessages::new(self.default_locale, self.bundles).validate()
     }
 
+    /// Validates every embedded locale with an explicit caller-variable policy.
+    pub fn validate_with_schema_policy(
+        &self,
+        policy: SchemaVariablePolicy,
+    ) -> Result<(), BundleBuildError> {
+        UiMessages::new(self.default_locale, self.bundles).validate_with_schema_policy(policy)
+    }
+
     /// Builds an eager fail-closed catalog after validating every embedded locale.
     pub fn prepare(&self) -> Result<PreparedUiMessages, BundleBuildError> {
         UiMessages::new(self.default_locale, self.bundles).prepare()
+    }
+
+    /// Builds an eager fail-closed catalog using an explicit caller-variable policy.
+    pub fn prepare_with_schema_policy(
+        &self,
+        policy: SchemaVariablePolicy,
+    ) -> Result<PreparedUiMessages, BundleBuildError> {
+        UiMessages::new(self.default_locale, self.bundles).prepare_with_schema_policy(policy)
     }
 
     /// Iterates canonical declared locale identities without parsing their FTL resources.

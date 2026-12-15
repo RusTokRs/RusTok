@@ -777,3 +777,289 @@ async fn public_module_port_checks_exact_id_slug_pair_and_current_module_binding
     owner.set_channel_active(tenant, channel.id, false).await.unwrap();
     assert!(!check(tenant, channel.id, "web", "commerce").await.unwrap());
 }
+
+#[tokio::test]
+async fn public_and_admin_options_ports_enforce_distinct_tenant_directories() {
+    use rustok_channel_ports::CHANNEL_PUBLIC_OPTIONS_READ_CLAIM;
+    use sea_orm::{ConnectionTrait, Statement};
+    use std::time::Duration;
+
+    let db = setup_db_for_port_tests().await;
+    let tenant = Uuid::new_v4();
+    let foreign_tenant = Uuid::new_v4();
+    for (id, slug) in [(tenant, "primary"), (foreign_tenant, "foreign")] {
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO tenants (id, name, slug) VALUES (?, ?, ?)",
+            [id.into(), slug.into(), slug.into()],
+        ))
+        .await
+        .unwrap();
+    }
+    let owner = crate::ChannelService::new(db.clone());
+    let create = |tenant_id, slug: String, name: String| {
+        owner.create_channel(crate::CreateChannelInput { tenant_id, slug, name, settings: None })
+    };
+    let primary = create(tenant, "web".into(), "Web catalog".into()).await.unwrap();
+    let inactive = create(tenant, "hidden".into(), "Hidden".into()).await.unwrap();
+    let foreign = create(foreign_tenant, "web".into(), "Foreign catalog".into()).await.unwrap();
+    owner.set_channel_active(tenant, inactive.id, false).await.unwrap();
+    for index in 0..250 {
+        create(tenant, format!("channel-{index}"), format!("Channel {index}"))
+            .await.unwrap();
+    }
+
+    let port = in_process_public_options_read_port(db.clone());
+    let admin = in_process_admin_options_read_port(db);
+    let context = |tenant: Uuid| PortContext::new(
+        tenant.to_string(), PortActor::service("test-storefront"), "fr", "public-options-test",
+    ).with_claim(CHANNEL_PUBLIC_OPTIONS_READ_CLAIM).with_deadline(Duration::from_secs(5));
+    let mut untrusted = context(tenant);
+    untrusted.actor = PortActor::user("browser");
+    assert_eq!(port.list_active_channel_options(untrusted).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    let mut missing_claim = context(tenant);
+    missing_claim.claims.clear();
+    assert_eq!(port.list_active_channel_options(missing_claim).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    let mut missing_deadline = context(tenant);
+    missing_deadline.deadline_ms = None;
+    assert_eq!(port.list_active_channel_options(missing_deadline).await.unwrap_err().kind, PortErrorKind::Timeout);
+    assert_eq!(
+        port.list_active_channel_options(context(Uuid::nil())).await.unwrap_err().kind,
+        PortErrorKind::Validation,
+    );
+    let options = port.list_active_channel_options(context(tenant)).await.unwrap();
+    assert_eq!(options.len(), 251);
+    assert_eq!(options[0].id, primary.id);
+    assert!(options[0].is_default);
+    assert_eq!(options[0].name, "Web catalog");
+    assert!(options.iter().all(|option| option.id != inactive.id && option.id != foreign.id));
+    assert_eq!(port.list_active_channel_options(context(foreign_tenant)).await.unwrap()[0].id, foreign.id);
+
+    let mut admin_context = context(tenant);
+    admin_context.actor = PortActor::user(Uuid::new_v4().to_string());
+    assert_eq!(
+        admin
+            .list_admin_channel_options(admin_context.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden,
+    );
+    admin_context.claims = vec![CHANNEL_ADMIN_OPTIONS_READ_CLAIM.into()];
+    assert_eq!(
+        port.list_active_channel_options(admin_context.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden,
+    );
+    for actor in [
+        PortActor::service("pricing"),
+        PortActor::user(Uuid::nil().to_string()),
+    ] {
+        let mut denied = admin_context.clone();
+        denied.actor = actor;
+        assert_eq!(
+            admin
+                .list_admin_channel_options(denied)
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Forbidden,
+        );
+    }
+    let mut expired = admin_context.clone();
+    expired.deadline_ms = Some(31_000);
+    assert_eq!(
+        admin
+            .list_admin_channel_options(expired)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation,
+    );
+    let all = admin
+        .list_admin_channel_options(admin_context.clone())
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 252);
+    assert_eq!(all[0].id, primary.id);
+    assert_eq!(all[0].name, "Web catalog");
+    assert!(all[0].is_default && all[0].is_active);
+    assert!(
+        all.iter()
+            .any(|option| option.id == inactive.id && !option.is_active)
+    );
+    assert!(all.iter().all(|option| option.id != foreign.id));
+
+    admin_context.tenant_id = foreign_tenant.to_string();
+    let other = admin
+        .list_admin_channel_options(admin_context)
+        .await
+        .unwrap();
+    assert_eq!(other.len(), 1);
+    assert_eq!(other[0].id, foreign.id);
+}
+
+#[tokio::test]
+async fn active_selection_port_reads_only_active_identity_and_rejects_mismatched_pairs() {
+    use sea_orm::{ConnectionTrait, Statement};
+    use std::time::Duration;
+
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    // No translations, targets or bindings: selector admission reads identity only.
+    db.execute_unprepared("CREATE TABLE channels (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, slug TEXT NOT NULL, is_active BOOLEAN NOT NULL)")
+        .await
+        .unwrap();
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    let web = Uuid::new_v4();
+    let inactive = Uuid::new_v4();
+    let foreign_id = Uuid::new_v4();
+    for (id, tenant_id, slug, active) in [
+        (web, tenant, "web", true),
+        (inactive, tenant, "hidden", false),
+        (foreign_id, foreign, "web", true),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO channels (id, tenant_id, slug, is_active) VALUES (?, ?, ?, ?)",
+            [id.into(), tenant_id.into(), slug.into(), active.into()],
+        ))
+        .await
+        .unwrap();
+    }
+    let port = in_process_active_selection_port(db);
+    let context = PortContext::new(
+        tenant.to_string(),
+        PortActor::service("pricing"),
+        "en",
+        "test",
+    )
+    .with_deadline(Duration::from_secs(2))
+    .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM);
+    for selector in [
+        ChannelSelection::Id(web),
+        ChannelSelection::Slug(" WEB ".into()),
+        ChannelSelection::IdAndSlug {
+            id: web,
+            slug: "web".into(),
+        },
+    ] {
+        let selected = port
+            .resolve_active_selection(context.clone(), selector)
+            .await
+            .unwrap();
+        assert_eq!(
+            selected,
+            ActiveChannelSelection {
+                tenant_id: tenant,
+                id: web,
+                slug: "web".into()
+            }
+        );
+    }
+    for id in [inactive, foreign_id, Uuid::new_v4()] {
+        assert_eq!(
+            port.resolve_active_selection(context.clone(), ChannelSelection::Id(id))
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::NotFound,
+        );
+    }
+    assert_eq!(
+        port.resolve_active_selection(
+            context.clone(),
+            ChannelSelection::IdAndSlug {
+                id: web,
+                slug: "different".into()
+            },
+        )
+        .await
+        .unwrap_err()
+        .code,
+        "channel.selector_mismatch",
+    );
+    let mut denied = context;
+    denied.actor = PortActor::user(Uuid::new_v4().to_string());
+    assert_eq!(
+        port.resolve_active_selection(denied, ChannelSelection::Id(web))
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden,
+    );
+}
+
+#[tokio::test]
+async fn embedded_reference_reader_uses_caller_snapshot_and_keeps_inactive_references() {
+    use rustok_channel_ports::{ChannelReferenceConnection, ChannelReferenceReadError};
+    use sea_orm::{ConnectionTrait, Statement, TransactionTrait};
+
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    db.execute_unprepared("CREATE TABLE channels (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, slug TEXT NOT NULL, is_active BOOLEAN NOT NULL)")
+        .await
+        .unwrap();
+    let tenant = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    let txn = db.begin().await.unwrap();
+    txn.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO channels (id, tenant_id, slug, is_active) VALUES (?, ?, 'retired', false)",
+        [id.into(), tenant.into()],
+    ))
+    .await
+    .unwrap();
+    let reader = in_process_channel_reference_read_port();
+    let view = ChannelReferenceConnection::Transaction(&txn);
+    for selector in [
+        ChannelSelection::Id(id),
+        ChannelSelection::Slug(" RETIRED ".into()),
+        ChannelSelection::IdAndSlug {
+            id,
+            slug: "retired".into(),
+        },
+    ] {
+        let row = reader
+            .read_channel_reference(view, tenant, selector)
+            .await
+            .unwrap();
+        assert_eq!(
+            row,
+            ChannelIdentity {
+                id,
+                slug: "retired".into()
+            }
+        );
+    }
+    for (tenant_id, selector) in [
+        (Uuid::new_v4(), ChannelSelection::Id(id)),
+        (
+            tenant,
+            ChannelSelection::IdAndSlug {
+                id,
+                slug: "other".into(),
+            },
+        ),
+        (tenant, ChannelSelection::Slug(" ".into())),
+    ] {
+        assert!(matches!(
+            reader
+                .read_channel_reference(view, tenant_id, selector)
+                .await,
+            Err(ChannelReferenceReadError::InvalidReference(_))
+        ));
+    }
+    txn.rollback().await.unwrap();
+    assert!(matches!(
+        reader
+            .read_channel_reference(
+                ChannelReferenceConnection::Connection(&db),
+                tenant,
+                ChannelSelection::Id(id)
+            )
+            .await,
+        Err(ChannelReferenceReadError::InvalidReference(_))
+    ));
+}

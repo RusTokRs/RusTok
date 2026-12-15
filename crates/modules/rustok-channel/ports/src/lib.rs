@@ -15,14 +15,43 @@ use rustok_api::{PortActorKind, PortContext, PortError};
 use uuid::Uuid;
 
 mod active_identity;
+mod active_selection;
+mod admin_options;
 mod public_module;
+mod public_options;
+#[cfg(feature = "embedded-read")]
+mod reference_read;
+mod write_reference;
 
 pub use active_identity::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
+pub use active_selection::{
+    ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
+    ChannelSelection, normalize_channel_selection_slug,
+};
+
+pub use admin_options::{
+    AdminChannelOption, CHANNEL_ADMIN_OPTIONS_READ_CLAIM, ChannelAdminOptionsReadPort,
+};
 
 pub use public_module::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
     ReadChannelPublicModule,
 };
+
+pub use public_options::{
+    ActiveChannelOption, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort,
+};
+
+#[cfg(feature = "embedded-read")]
+pub use reference_read::{
+    ChannelReferenceConnection, ChannelReferenceReadError, ChannelReferenceReadPort,
+};
+pub use write_reference::ChannelIdentity;
+#[cfg(feature = "embedded-write")]
+pub use write_reference::{ChannelWriteReferenceError, ChannelWriteReferencePort};
+
+#[cfg(feature = "postgres-projection")]
+pub mod postgres_projection;
 
 #[cfg(any(feature = "grpc-client", feature = "grpc-server"))]
 pub mod grpc;

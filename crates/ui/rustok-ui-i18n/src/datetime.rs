@@ -8,6 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -17,6 +18,7 @@ use chrono::{
     Timelike, Utc,
 };
 use chrono_tz::Tz;
+use fluent_bundle::types::FluentType;
 use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_datetime::fieldsets::{T, YMD, YMDE, YMDET, YMDT};
@@ -355,6 +357,21 @@ fn resolve_zoned_millis(millis: i64, zone: Tz) -> Result<NaiveDateTime, DateTime
 }
 
 fn resolve_zoned_datetime(value: &str, zone: Tz) -> Result<NaiveDateTime, DateTimeFormatError> {
+    convert_instant(resolve_zoned_instant(value, zone)?, zone)
+}
+
+fn resolve_local_instant(
+    local: NaiveDateTime,
+    zone: Tz,
+) -> Result<ChronoDateTime<Utc>, DateTimeFormatError> {
+    match zone.from_local_datetime(&local) {
+        LocalResult::Single(instant) => Ok(instant.with_timezone(&Utc)),
+        LocalResult::Ambiguous(_, _) => Err(DateTimeFormatError::AmbiguousLocalTime),
+        LocalResult::None => Err(DateTimeFormatError::NonexistentLocalTime),
+    }
+}
+
+fn resolve_zoned_instant(value: &str, zone: Tz) -> Result<ChronoDateTime<Utc>, DateTimeFormatError> {
     // Maximum length: 19 base + 10 fraction + 6 offset. Validate the exact
     // ASCII grammar ourselves because Chrono accepts more ISO spellings.
     if value.len() == 10 {
@@ -395,12 +412,7 @@ fn resolve_zoned_datetime(value: &str, zone: Tz) -> Result<NaiveDateTime, DateTi
     if suffix.is_empty() {
         // Resolve local wall time explicitly. Never pick one of the two
         // instants in an overlap or advance a nonexistent time over a gap.
-        let instant = match zone.from_local_datetime(&local) {
-            LocalResult::Single(instant) => instant,
-            LocalResult::Ambiguous(_, _) => return Err(DateTimeFormatError::AmbiguousLocalTime),
-            LocalResult::None => return Err(DateTimeFormatError::NonexistentLocalTime),
-        };
-        return convert_instant(instant.with_timezone(&Utc), zone);
+        return resolve_local_instant(local, zone);
     }
     let offset_syntax = suffix.len() == 6
         && suffix.bytes().enumerate().all(|(index, byte)| match index {
@@ -415,7 +427,7 @@ fn resolve_zoned_datetime(value: &str, zone: Tz) -> Result<NaiveDateTime, DateTi
     }
     let instant = ChronoDateTime::parse_from_rfc3339(value)
         .map_err(|_| DateTimeFormatError::InvalidDateTime)?;
-    convert_instant(instant.with_timezone(&Utc), zone)
+    Ok(instant.with_timezone(&Utc))
 }
 
 fn resolve_unzoned_datetime(
@@ -432,6 +444,7 @@ fn resolve_unzoned_datetime(
     Ok((datetime.date(), Some(datetime)))
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
 struct DateTimeOptions {
     date: Option<UiDateStyle>,
     time: Option<UiTimeStyle>,
@@ -456,12 +469,17 @@ fn preference_value(key: &str, value: &str) -> Option<DateTimeFormatterPreferenc
     DateTimeFormatterPreferences::from_locale_strict(&locale).ok()
 }
 
-fn parse_styles(named: &FluentArgs) -> Option<DateTimeOptions> {
-    let mut date = None;
-    let mut time = None;
-    let mut zone = None;
-    let mut preferences = DateTimeFormatterPreferences::default();
-    let mut has_preferences = false;
+fn parse_styles(
+    named: &FluentArgs,
+    inherited: Option<&DateTimeOptions>,
+) -> Option<DateTimeOptions> {
+    let DateTimeOptions {
+        mut date,
+        mut time,
+        mut zone,
+        mut preferences,
+        mut has_preferences,
+    } = inherited.cloned().unwrap_or_default();
     for (key, value) in named.iter() {
         let FluentValue::String(value) = value else {
             return None;
@@ -501,9 +519,8 @@ fn parse_styles(named: &FluentArgs) -> Option<DateTimeOptions> {
             _ => return None,
         }
     }
-    if date.is_none() && time.is_none() {
-        date = Some(UiDateStyle::Medium);
-    }
+    // Keep the implicit default out of the inherited options: an outer
+    // time-only call must not accidentally inherit an authored date style.
     Some(DateTimeOptions {
         date,
         time,
@@ -511,6 +528,93 @@ fn parse_styles(named: &FluentArgs) -> Option<DateTimeOptions> {
         preferences,
         has_preferences,
     })
+}
+
+// Keep the temporal value separate from its localized representation.
+// The payload is bounded: calendar fields, a UTC instant, and fixed options.
+#[derive(Clone, Debug, PartialEq)]
+enum DateTimeInput {
+    Civil(NaiveDate, Option<NaiveDateTime>),
+    Instant(ChronoDateTime<Utc>),
+}
+
+// The strict ISO parser validates the entire string separately. This helper
+// only distinguishes an explicit instant from civil fields.
+fn has_explicit_offset(value: &str) -> bool {
+    value.get(19..).is_some_and(|suffix| {
+        suffix.ends_with('Z') || suffix.contains('+') || suffix.contains('-')
+    })
+}
+
+impl DateTimeInput {
+    fn from_fluent(value: &FluentValue<'_>) -> Option<Self> {
+        match value {
+            FluentValue::Custom(value) => {
+                let inner = value.as_ref().as_any().downcast_ref::<DateTimeValue>()?;
+                Some(inner.input.clone())
+            }
+            FluentValue::String(value) => {
+                let (date, time) = resolve_unzoned_datetime(value).ok()?;
+                if has_explicit_offset(value) {
+                    Some(Self::Instant(time?.and_utc()))
+                } else {
+                    Some(Self::Civil(date, time))
+                }
+            }
+            FluentValue::Number(number) if is_safe_fluent_number(number) => {
+                let millis = unix_millis_from_number(number.value)?;
+                Some(Self::Instant(ChronoDateTime::from_timestamp_millis(millis)?))
+            }
+            _ => None,
+        }
+    }
+
+    // Fluent shares the Next civil/instant contract. Resolving a local wall
+    // time in an IANA zone remains an explicit direct Rust API operation.
+    fn in_zone(self, zone: Option<Tz>) -> Option<Self> {
+        match (self, zone) {
+            (Self::Civil(..), Some(_)) => None,
+            (input, _) => Some(input),
+        }
+    }
+
+    fn format(
+        &self,
+        formatter: &UiDateTimeFormatter,
+        zone: Option<Tz>,
+    ) -> Result<String, DateTimeFormatError> {
+        match self {
+            Self::Civil(date, time) => formatter.format_parts(*date, *time),
+            Self::Instant(instant) => {
+                let local = convert_instant(*instant, zone.unwrap_or(chrono_tz::UTC))?;
+                formatter.format_parts(local.date(), Some(local))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct DateTimeValue {
+    input: DateTimeInput,
+    options: DateTimeOptions,
+    display: String,
+}
+
+impl FluentType for DateTimeValue {
+    fn duplicate(&self) -> Box<dyn FluentType + Send> {
+        Box::new(self.clone())
+    }
+
+    fn as_string(&self, _: &intl_memoizer::IntlLangMemoizer) -> Cow<'static, str> {
+        Cow::Owned(self.display.clone())
+    }
+
+    fn as_string_threadsafe(
+        &self,
+        _: &intl_memoizer::concurrent::IntlLangMemoizer,
+    ) -> Cow<'static, str> {
+        Cow::Owned(self.display.clone())
+    }
 }
 
 fn style_index(date: Option<UiDateStyle>, time: Option<UiTimeStyle>) -> usize {
@@ -588,15 +692,26 @@ impl DateTimeCache {
     ) -> FluentValue<'a> {
         let result = (|| {
             let [value] = positional else { return None };
-            let options = parse_styles(named)?;
+            let inherited = match value {
+                FluentValue::Custom(value) => {
+                    Some(&value.as_ref().as_any().downcast_ref::<DateTimeValue>()?.options)
+                }
+                _ => None,
+            };
+            let options = parse_styles(named, inherited)?;
+            let mut effective = options.clone();
+            if effective.date.is_none() && effective.time.is_none() {
+                effective.date = Some(UiDateStyle::Medium);
+            }
             let DateTimeOptions {
                 date, time, zone, ..
-            } = options;
+            } = effective;
+            let input = DateTimeInput::from_fluent(value)?.in_zone(zone)?;
             // Keep the existing lock-free default path. The preference cache
             // lock is released before any ICU construction or formatting.
             let preferred;
-            let formatter = if options.has_preferences {
-                let (preferences, cell) = self.preference_formatter(&options)?;
+            let formatter = if effective.has_preferences {
+                let (preferences, cell) = self.preference_formatter(&effective)?;
                 preferred = cell;
                 preferred
                     .get_or_init(|| UiDateTimeFormatter::from_preferences(preferences, date, time))
@@ -607,28 +722,11 @@ impl DateTimeCache {
             }
             .as_ref()
             .ok()?;
-            match value {
-                FluentValue::String(value) => match zone {
-                    Some(zone) => formatter.format_in_zone(value, zone).ok(),
-                    None => formatter.format(value).ok(),
-                },
-                FluentValue::Number(number) => {
-                    // Raw Fluent bundles can be used without the high-level
-                    // argument admission check. Apply the same numeric
-                    // contract here before converting to milliseconds.
-                    if !is_safe_fluent_number(number) {
-                        return None;
-                    }
-                    let millis = unix_millis_from_number(number.value)?;
-                    formatter
-                        .format_unix_in_zone(millis, zone.unwrap_or(chrono_tz::UTC))
-                        .ok()
-                }
-                _ => None,
-            }
+            let display = input.format(formatter, zone).ok()?;
+            Some(DateTimeValue { input, options, display })
         })();
         match result {
-            Some(value) => value.into(),
+            Some(value) => FluentValue::Custom(Box::new(value)),
             None => {
                 mark_format_failure(FormattingFailure::DateTime);
                 FluentValue::Error
@@ -657,14 +755,16 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
         };
         named.set(argument.name.name, unescape_unicode_to_string(value));
     }
-    let Some(options) = parse_styles(&named) else {
+    let Some(options) = parse_styles(&named, None) else {
         return false;
     };
     match arguments.positional.first() {
         Some(ast::InlineExpression::StringLiteral { value }) => {
             let value = unescape_unicode_to_string(value);
             match options.zone {
-                Some(zone) => resolve_zoned_datetime(&value, zone).is_ok(),
+                Some(zone) => {
+                    has_explicit_offset(&value) && resolve_zoned_datetime(&value, zone).is_ok()
+                }
                 None => resolve_unzoned_datetime(&value)
                     .is_ok_and(|(_, time)| options.time.is_none() || time.is_some()),
             }

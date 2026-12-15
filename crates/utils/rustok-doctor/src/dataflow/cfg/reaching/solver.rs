@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
     Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget, UseLink,
-    evidence::{Evidence, EvidenceError}, transfer::{Append, AppendSelector, Transfers},
+    evidence::{Evidence, EvidenceError}, transfer::{Mutation, Transfers, rhs},
 };
-use crate::dataflow::{bindings::Resolution, traversal::{Access, transparent}};
+use crate::dataflow::{Classification, GuardOutcome, GuardSink, MutationPolicy, TargetRelation, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
 
 const ROOT_VISITS: usize = 65_536;
@@ -98,18 +98,18 @@ impl Meter<'_> {
 
     fn prepare<P: Clone + Ord>(
         &mut self, analysis: &Analysis<'_>,
-        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
-        select_append: Option<AppendSelector>,
-    ) -> Result<(Transfers, BTreeMap<DefinitionId, P>, BTreeMap<NodeId, Append<P>>), SolveError> {
+        classify: &mut impl FnMut(&syn::Expr) -> Classification<P>,
+        mutation_policy: Option<MutationPolicy>,
+    ) -> Result<(Transfers, BTreeMap<DefinitionId, Classification<P>>, BTreeMap<NodeId, Mutation<P>>), SolveError> {
         let allowance = self.root.work.min(self.file.work);
         let mut work = QueryBudget { remaining: allowance };
         let transfers = Transfers::build(analysis, &mut work).and_then(|transfers| {
             let seeds = Transfers::seed_properties(analysis, &mut work, classify)?;
-            let appends = match select_append {
-                Some(select) => Transfers::seed_appends(analysis, &mut work, classify, select)?,
+            let mutations = match mutation_policy {
+                Some(select) => Transfers::seed_mutations(analysis, &mut work, classify, select)?,
                 None => BTreeMap::new(),
             };
-            Ok((transfers, seeds, appends))
+            Ok((transfers, seeds, mutations))
         });
         self.charge(allowance - work.remaining)?;
         match transfers {
@@ -146,18 +146,18 @@ impl<P: Clone + Ord> Solution<P> {
     fn solve_ordered(
         analysis: &Analysis<'_>, limits: Limits, file: &mut Budget, order: Order,
     ) -> Result<Self, SolveError> {
-        Self::solve_classified(analysis, limits, file, order, &mut |_| None, None)
+        Self::solve_classified(analysis, limits, file, order, &mut |_| Classification::Unknown, None)
     }
 
     fn solve_classified(
         analysis: &Analysis<'_>, limits: Limits, file: &mut Budget, order: Order,
-        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
-        select_append: Option<AppendSelector>,
+        classify: &mut impl FnMut(&syn::Expr) -> Classification<P>,
+        mutation_policy: Option<MutationPolicy>,
     ) -> Result<Self, SolveError> {
         let mut meter = Meter {
             root: Budget { visits: limits.visits, work: limits.work }, file,
         };
-        let (transfers, seeds, appends) = meter.prepare(analysis, classify, select_append)?;
+        let (transfers, seeds, mutations) = meter.prepare(analysis, classify, mutation_policy)?;
         let graph = &analysis.graph;
         let count = graph.nodes.len();
         meter.charge(count * 2 + 1)?;
@@ -179,7 +179,7 @@ impl<P: Clone + Ord> Solution<P> {
             queued[node.0] = false;
             meter.charge(incoming[node.0].entries() + 1)?;
             let mut outgoing = incoming[node.0].clone();
-            transfers.apply_node_seeded(node, &mut outgoing, &seeds, &appends, &mut |units| meter.charge(units))?;
+            transfers.apply_node_seeded(node, &mut outgoing, &seeds, &mutations, &mut |units| meter.charge(units))?;
             for edge in &graph.nodes[node.0].successors {
                 meter.charge(outgoing.entries() + 1)?;
                 let mut candidate = outgoing.clone();
@@ -234,13 +234,13 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
     fn bounded_retained(
         flow: &'flow FileFlow<'ast>, limits: Limits, file: &mut Budget, retained_limit: usize,
     ) -> Self {
-        Self::bounded_classified(flow, limits, file, retained_limit, &mut |_| None, None)
+        Self::bounded_classified(flow, limits, file, retained_limit, &mut |_| Classification::Unknown, None)
     }
 
     fn bounded_classified(
         flow: &'flow FileFlow<'ast>, limits: Limits, file: &mut Budget,
-        retained_limit: usize, classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
-        select_append: Option<AppendSelector>,
+        retained_limit: usize, classify: &mut impl FnMut(&syn::Expr) -> Classification<P>,
+        mutation_policy: Option<MutationPolicy>,
     ) -> Self {
         let mut result = Self {
             flow,
@@ -260,7 +260,7 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
             let allowance = root_limit.min(remaining);
             let solution = match &root.result {
                 Ok(analysis) => Solution::solve_classified(analysis,
-                    Limits { retained: allowance, ..limits }, file, Order::Fifo, classify, select_append)
+                    Limits { retained: allowance, ..limits }, file, Order::Fifo, classify, mutation_policy)
                     .map_err(|error| {
                         if error == SolveError::Retained && allowance < root_limit {
                             SolveError::FileRetained
@@ -314,16 +314,28 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
 /// reachability and property queries. True means incomplete coverage.
 pub(crate) fn visit_completed_calls<P: Clone + Ord>(
     file: &syn::File,
-    mut classify: impl FnMut(&syn::Expr) -> Option<P>,
-    select_append: Option<for<'a> fn(&'a syn::Expr) -> Option<(&'a syn::Expr, &'a syn::Expr)>>,
-    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
-    mut visit: impl FnMut(&syn::Expr, BTreeSet<P>),
+    mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
+    mutation_policy: Option<MutationPolicy>,
+    select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
 ) -> bool {
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<P>::bounded_classified(
-        &flow, Limits::default(), &mut Budget::file(), FILE_RETAINED, &mut classify, select_append,
+        &flow, Limits::default(), &mut Budget::file(), FILE_RETAINED, &mut classify, mutation_policy,
     );
-    let mut work = QueryBudget::default();
+    project_completed_calls(&solved, &mut QueryBudget::default(), classify, select, visit)
+}
+
+// Keep projection separate from solving so a deterministic small query
+// budget can exercise the same path as the default consumer.
+fn project_completed_calls<P: Clone + Ord>(
+    solved: &FileSolutions<'_, '_, P>, work: &mut QueryBudget,
+    mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
+    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
+) -> bool {
+    let flow = solved.flow;
+    let mut incomplete = solved.incomplete;
     for (root, solution) in flow.roots.iter().zip(&solved.roots) {
         let (Ok(analysis), Ok(solution)) = (&root.result, solution) else {
             continue;
@@ -336,36 +348,640 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
             let super::NodeKind::Call(expression) = &node.kind else { continue; };
             if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
             let Some(argument) = select(expression) else { continue; };
+            let conditional = root.optional
+                || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*expression));
             let mut properties = BTreeSet::new();
-            if let Some(property) = classify(argument) {
+            if let Some(property) = classify(argument).candidate() {
                 properties.insert(property);
             }
             // Read a direct argument at its own operand node, not after the
             // call's unresolved effects. The identity map is root-local.
+            // The bounded wrapper walks must also consume the shared
+            // query budget. An exhausted peel is not an ordinary non-path.
+            if work.charge(128).is_err() { return true; }
             let Some(argument) = transparent(argument, 128) else { return true; };
             let (place, access) = match argument {
                 syn::Expr::Reference(reference) if reference.attrs.is_empty()
-                    && reference.mutability.is_none() =>
-                    (transparent(&reference.expr, 128), Access::SharedBorrow),
+                    && reference.mutability.is_none() => {
+                    if work.charge(128).is_err() { return true; }
+                    (transparent(&reference.expr, 128), Access::SharedBorrow)
+                }
                 _ => (Some(argument), Access::Value),
             };
-            if let Some(syn::Expr::Path(path)) = place
-                && let Some(&usage_index) = paths.get(&std::ptr::from_ref(path))
-            {
-                let usage = &analysis.root.uses[usage_index];
-                if !usage.optional && usage.access == access
+            let Some(place) = place else { return true; };
+            if let syn::Expr::Path(path) = place {
+                // Query only the exact modeled operand. On an enabled cfg
+                // edge a resolved local remains usable for May evidence.
+                // An unresolved path (including a conditional shadow or
+                // captured outer name) must not look like a clean scan.
+                if let Some((usage_index, usage)) = paths.get(&std::ptr::from_ref(path))
+                    .map(|&index| (index, &analysis.root.uses[index]))
+                    && usage.access == access
                     && let Resolution::Local(binding) = usage.resolution
                     && let Some(id) = analysis.use_nodes[usage_index]
                     && let Some(state) = solution.at(id)
+                    && state.is_reachable()
                 {
                     if work.charge(state.entries() + 1).is_err() { return true; }
                     properties.extend(state.possible_properties(binding).cloned());
+                } else {
+                    incomplete = true;
                 }
             }
-            if !properties.is_empty() { visit(expression, properties); }
+            if !properties.is_empty() { visit(expression, properties, conditional); }
         }
     }
-    solved.incomplete
+    incomplete
+}
+
+/// Project rule-selected condition/use pairs from completed roots. The
+/// receiver must resolve to the same root-local binding and singleton
+/// candidate definition at both operand nodes. Exit sites instead query
+/// the checked local at the return. Unknown effects deliberately
+/// prevent interpreting this relation as a preserved-value or safety proof.
+/// Return true on incomplete coverage or exhausted shared query budget.
+pub(crate) fn visit_guarded_receivers(
+    file: &syn::File,
+    mut guard: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut sink: impl for<'a> FnMut(&'a syn::Expr) -> Option<GuardSink<'a>>,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, GuardOutcome, bool, bool, Option<proc_macro2::Span>),
+) -> bool {
+    use super::super::EdgeKind;
+    use super::NodeKind;
+
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
+        // Read at the receiver operand, not the later condition or call
+        // effect. Only singleton syntactic origins are accepted here.
+        let receiver = |expr: &syn::Expr, work: &mut QueryBudget|
+            -> Result<Option<(BindingId, DefinitionId, bool)>, super::GraphError> {
+            work.charge(128)?;
+            let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
+            let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
+            let usage = &analysis.root.uses[index];
+            let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
+            if usage.access != Access::Value { return Ok(None); }
+            let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
+            let Some(state) = solution.at(node) else { return Ok(None); };
+            work.charge(state.entries() + 1)?;
+            let Some(origins) = state.origins_for(binding) else { return Ok(None); };
+            let Some(ids) = origins.candidates() else { return Ok(None); };
+            if ids.len() != 1 { return Ok(None); }
+            Ok(ids.first().copied().map(|id|
+                (binding, id, origins.has_unknown() || usage.optional)))
+        };
+
+        // A direct if condition has a distinct statement anchor. Do not
+        // attribute short-circuit operands, while guards or other conditions
+        // to an unrelated if merely because their source ranges overlap.
+        let mut if_anchors = BTreeMap::new();
+        for node in &analysis.graph.nodes {
+            if work.charge(1).is_err() { return true; }
+            if let NodeKind::IfFalse(value) = &node.kind {
+                if work.charge(128).is_err() { return true; }
+                if let Some(condition) = transparent(&value.cond, 128) {
+                    if_anchors.insert(std::ptr::from_ref(condition), value.if_token.span);
+                }
+            }
+        }
+        let mut guards = BTreeMap::<BindingId, Vec<_>>::new();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(1).is_err() { return true; }
+            let NodeKind::Condition(expression) = &node.kind else { continue; };
+            if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
+            let Some(operand) = guard(expression) else { continue; };
+            match receiver(operand, &mut work) {
+                Ok(Some((binding, definition, uncertain))) => {
+                    guards.entry(binding).or_default().push((NodeId(index), *expression, definition, uncertain));
+                }
+                Ok(None) => incomplete = true,
+                Err(_) => return true,
+            }
+        }
+
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(1).is_err() { return true; }
+            let (expression, is_return) = match &node.kind {
+                NodeKind::Call(expression) => (*expression, false),
+                NodeKind::Return(expression) => (*expression, true),
+                _ => continue,
+            };
+            let use_node = NodeId(index);
+            if !solution.at(use_node).is_some_and(State::is_reachable) { continue; }
+            let Some(selected) = sink(expression) else { continue; };
+            let receiver_facts = match selected {
+                GuardSink::Receiver(operand) if !is_return => match receiver(operand, &mut work) {
+                    Ok(Some(value)) => Some(value),
+                    Ok(None) => { incomplete = true; continue; }
+                    Err(_) => return true,
+                },
+                GuardSink::Exit if is_return => None,
+                _ => { incomplete = true; continue; }
+            };
+            // Receiver sites use the indexed local only. Return sites have
+            // no receiver, so inspect the bounded guard set and require
+            // matching origin evidence at the actual return node.
+            let candidates: Box<dyn Iterator<Item = _>> = match receiver_facts {
+                Some((binding, _, _)) => Box::new(guards.get_key_value(&binding).into_iter()
+                    .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry)))),
+                None => Box::new(guards.iter()
+                    .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry)))),
+            };
+            for (binding, &(condition, checked, checked_definition, checked_uncertain)) in candidates {
+                if work.charge(1).is_err() { return true; }
+                // Reject unrelated branches before querying return-state
+                // origins. An exited local must not abort other roots.
+                match analysis.graph.dominates(condition, use_node, &mut work) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(_) => return true,
+                }
+                let uncertain = if let Some((_, definition, uncertain)) = receiver_facts {
+                    if checked_definition != definition { continue; }
+                    uncertain
+                } else {
+                    let Some(state) = solution.at(use_node) else { return true; };
+                    if work.charge(state.entries() + 1).is_err() { return true; }
+                    let Some(origins) = state.origins_for(binding) else {
+                        incomplete = true;
+                        continue;
+                    };
+                    let Some(ids) = origins.candidates() else { incomplete = true; continue; };
+                    if ids.len() != 1 {
+                        incomplete |= ids.contains(&checked_definition);
+                        continue;
+                    }
+                    if ids.first() != Some(&checked_definition) { continue; }
+                    origins.has_unknown()
+                };
+                let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
+                match analysis.graph.definition_may_repeat(condition, definition.node, use_node, &mut work) {
+                    Ok(false) => {}
+                    Ok(true) => { incomplete = true; continue; }
+                    Err(_) => return true,
+                }
+                let Some(branch) = analysis.graph.node(condition) else { return true; };
+                let mut outcome = GuardOutcome::Merged;
+                for edge in &branch.successors {
+                    if work.charge(1).is_err() { return true; }
+                    let selected = match edge.kind {
+                        EdgeKind::True => GuardOutcome::True,
+                        EdgeKind::False => GuardOutcome::False,
+                        _ => continue,
+                    };
+                    match analysis.graph.edge_dominates(condition, *edge, use_node, &mut work) {
+                        Ok(true) => { outcome = selected; break; }
+                        Ok(false) => {}
+                        Err(_) => return true,
+                    }
+                }
+                // Even exact static definition IDs cannot prove a value is
+                // unchanged across a loop, a custom predicate or a call.
+                let conditional = root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(checked)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression));
+                visit(checked, expression, outcome, uncertain || checked_uncertain || conditional, conditional,
+                    if_anchors.get(&std::ptr::from_ref(checked)).copied());
+            }
+        }
+    }
+    incomplete
+}
+
+/// Project discarded result expressions and named definitions reaching a
+/// selected successful exit without any modeled read of that definition.
+/// Selectors own semantic names and success shapes. Absence of a modeled
+/// consumer is advisory, not proof that a call has a non-unit result.
+pub(crate) fn visit_result_lifecycle(
+    file: &syn::File,
+    mut select: impl FnMut(&syn::Expr) -> bool,
+    mut success: impl FnMut(&syn::Expr) -> bool,
+    mut visit: impl FnMut(&syn::Expr, Option<&syn::Expr>, bool, Option<proc_macro2::Span>),
+) -> bool {
+    use super::NodeKind;
+    use crate::dataflow::traversal::{Body, direct_pattern};
+    use syn::spanned::Spanned;
+
+    // The graph evaluates the inner expression; the legacy diagnostic
+    // identifies the outer tail statement. Preserve both independently.
+    fn tail(body: Body<'_>) -> Option<(&syn::Expr, proc_macro2::Span)> {
+        fn anchored(expression: &syn::Expr) -> Option<(&syn::Expr, proc_macro2::Span)> {
+            Some((transparent(expression, 128)?, expression.span()))
+        }
+        let block = match body {
+            Body::Function(_, block) | Body::Block(block) => block,
+            Body::Closure(value) => match value.body.as_ref() {
+                syn::Expr::Block(value) => &value.block,
+                expression => return anchored(expression),
+            },
+            Body::Expression(expression) => return anchored(expression),
+        };
+        match block.stmts.last()? {
+            syn::Stmt::Expr(expression, None) => anchored(expression),
+            _ => None,
+        }
+    }
+
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(128).is_err() { return true; }
+        let root_tail = tail(root.body);
+        let mut exits = Vec::new();
+        let mut definitions = Vec::new();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let id = NodeId(index);
+            if !solution.at(id).is_some_and(State::is_reachable) { continue; }
+            match &node.kind {
+                NodeKind::Call(expression) | NodeKind::Await(expression) => {
+                    if let Some(&anchor) = analysis.root.discarded_expressions.get(&std::ptr::from_ref(*expression))
+                        && select(expression)
+                    {
+                        visit(expression, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*expression)), Some(anchor));
+                    }
+                    if let Some((_, anchor)) = root_tail.filter(|(tail, _)| std::ptr::eq(*tail, *expression))
+                        && success(expression)
+                    {
+                        exits.push((id, *expression, Some(anchor)));
+                    }
+                }
+                NodeKind::Return(expression) if success(expression) => exits.push((id, *expression, None)),
+                NodeKind::Bind(local) => {
+                    let Some(init) = local.init.as_ref().filter(|init| init.diverge.is_none()) else { continue; };
+                    if !select(&init.expr) { continue; }
+                    if matches!(&local.pat, syn::Pat::Wild(value) if value.attrs.is_empty()) {
+                        visit(&init.expr, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(init.expr.as_ref())), None);
+                    } else if direct_pattern(&local.pat, 128).is_some() {
+                        definitions.push((id, init.expr.as_ref()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if exits.is_empty() || definitions.is_empty() { continue; }
+        // Index exact declaration identities, not names or source positions.
+        if work.charge(analysis.definitions.len()).is_err() { return true; }
+        let ids: BTreeMap<_, _> = analysis.definitions.iter().enumerate()
+            .filter(|(_, definition)| definition.kind == super::DefinitionKind::Declaration)
+            .map(|(index, definition)| (definition.node, (DefinitionId(index), definition.binding)))
+            .collect();
+        for (node, expression) in definitions {
+            let Some(&(definition, binding)) = ids.get(&node) else {
+                incomplete = true;
+                continue;
+            };
+            let reachable = match analysis.graph.reachable(node, None, &mut work) {
+                Ok(reached) => reached,
+                Err(_) => return true,
+            };
+            for &(exit, exit_expression, exit_anchor) in &exits {
+                if work.charge(1).is_err() { return true; }
+                if !reachable[exit.0] { continue; }
+                match analysis.graph.dominates(node, exit, &mut work) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(_) => return true,
+                }
+                let Some(state) = solution.at(exit) else { return true; };
+                if work.charge(state.entries() + 1).is_err() { return true; }
+                let Some(origins) = state.origins_for(binding) else { continue; };
+                let Some(candidates) = origins.candidates() else {
+                    incomplete = true;
+                    continue;
+                };
+                if candidates.len() != 1 || !candidates.contains(&definition) { continue; }
+                // Any modeled consumer on a route to this success suppresses
+                // the narrow candidate. We do not infer that a read enforces
+                // validation. Unmapped reads prevent a complete query.
+                let mut consumed = false;
+                for (index, usage) in analysis.root.uses.iter().enumerate() {
+                    if work.charge(1).is_err() { return true; }
+                    if usage.resolution != Resolution::Local(binding) || usage.access == Access::Write {
+                        continue;
+                    }
+                    let Some(use_node) = analysis.use_nodes[index] else {
+                        incomplete = true;
+                        consumed = true;
+                        break;
+                    };
+                    if !reachable[use_node.0] { continue; }
+                    match analysis.graph.may_reach(use_node, exit, &mut work) {
+                        Ok(true) => { consumed = true; break; }
+                        Ok(false) => {}
+                        Err(_) => return true,
+                    }
+                }
+                if !consumed {
+                    match analysis.graph.hidden_consumer_on_route(node, exit, &reachable, &mut work) {
+                        Ok(false) => visit(expression, Some(exit_expression),
+                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression)), exit_anchor),
+                        Ok(true) => incomplete = true,
+                        Err(_) => return true,
+                    }
+                }
+            }
+        }
+    }
+    incomplete
+}
+
+/// Compare direct local operands of rule-selected rejecting ifs and
+/// operations. A false continuation must dominate a later operation;
+/// an earlier propagated operation must dominate the guard operand.
+pub(crate) fn visit_ordered_targets(
+    file: &syn::File,
+    mut select_guard: impl for<'a> FnMut(&'a syn::ExprIf) -> Option<&'a syn::Expr>,
+    mut select_decision: impl for<'a> FnMut(&'a syn::ExprIf) -> Option<&'a syn::Expr>,
+    mut select_validation: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut select_operation: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut compatible_guard: impl FnMut(&syn::ExprIf, &syn::ExprIf) -> bool,
+    mut visit: impl FnMut(&syn::ExprIf, &syn::Expr, TargetRelation, bool),
+) -> bool {
+    use super::NodeKind;
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
+        let operand = |expr: &syn::Expr, work: &mut QueryBudget|
+            -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::GraphError> {
+            work.charge(128)?;
+            let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
+            let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
+            let usage = &analysis.root.uses[index];
+            let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
+            if usage.access != Access::Value { return Ok(None); }
+            let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
+            let Some(state) = solution.at(node) else { return Ok(None); };
+            work.charge(state.entries() + 1)?;
+            let Some(origins) = state.origins_for(binding) else { return Ok(None); };
+            let Some(ids) = origins.candidates() else { return Ok(None); };
+            if ids.len() != 1 { return Ok(None); }
+            Ok(ids.first().copied().map(|id| (binding, id, node)))
+        };
+        let mut guards = Vec::new();
+        let mut operations = Vec::new();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let id = NodeId(index);
+            if !solution.at(id).is_some_and(State::is_reachable) { continue; }
+            match &node.kind {
+                NodeKind::IfFalse(owner) => {
+                    if let Some(target) = select_guard(owner) {
+                        match operand(target, &mut work) {
+                            Ok(Some(identity)) => guards.push((id, *owner, identity, id, false)),
+                            Ok(None) => incomplete = true,
+                            Err(_) => return true,
+                        }
+                    } else if let Some(decision) = select_decision(owner) {
+                        // Resolve the decision at its condition operand,
+                        // then recover the original validation argument.
+                        let (decision_binding, version, decision_node) = match operand(decision, &mut work) {
+                            Ok(Some(identity)) => identity,
+                            Ok(None) => { incomplete = true; continue; }
+                            Err(_) => return true,
+                        };
+                        let Some(definition) = analysis.definitions.get(version.0) else { return true; };
+                        if definition.kind != super::DefinitionKind::Declaration { continue; }
+                        let Some(node) = analysis.graph.node(definition.node) else { return true; };
+                        let Some(value) = rhs(&node.kind, definition.kind) else { continue; };
+                        let Some(target) = select_validation(value) else { continue; };
+                        let identity = match operand(target, &mut work) {
+                            Ok(Some(identity)) => identity,
+                            Ok(None) => { incomplete = true; continue; }
+                            Err(_) => return true,
+                        };
+                        if identity.0 == decision_binding { continue; }
+                        match analysis.graph.dominates(definition.node, decision_node, &mut work) {
+                            Ok(true) => guards.push((id, *owner, identity, definition.node, true)),
+                            Ok(false) => {}
+                            Err(_) => return true,
+                        }
+                    }
+                }
+                NodeKind::Try(expression) | NodeKind::Call(expression) => {
+                    let Some(target) = select_operation(expression) else { continue; };
+                    match operand(target, &mut work) {
+                        Ok(Some(identity)) => operations.push((id, *expression, identity)),
+                        Ok(None) => incomplete = true,
+                        Err(_) => return true,
+                    }
+                }
+                _ => {}
+            }
+        }
+        for &(continuation, guard, (checked, checked_definition, check_node), validated_at, named) in &guards {
+            for &(operation, expression, (target, target_definition, target_node)) in &operations {
+                if work.charge(1).is_err() { return true; }
+                if !named && checked == target && checked_definition == target_definition
+                    && matches!(expression, syn::Expr::Try(_))
+                {
+                    match analysis.graph.dominates(operation, check_node, &mut work) {
+                        Ok(true) => {
+                            let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
+                            match analysis.graph.definition_may_repeat(operation, definition.node, check_node, &mut work) {
+                                Ok(false) => visit(guard, expression, TargetRelation::OperationBeforeSameDefinition,
+                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(guard.cond.as_ref())) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))),
+                                Ok(true) => incomplete = true,
+                                Err(_) => return true,
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(_) => return true,
+                    }
+                } else if matches!(expression, syn::Expr::Try(_))
+                    && checked_definition != target_definition
+                    && (checked == target || analysis.root.shadows.get(&target) == Some(&checked))
+                {
+                    // Only explicit whole-binding replacements with a
+                    // literal or a different resolved direct local qualify.
+                    let Some(definition) = analysis.definitions.get(target_definition.0) else { return true; };
+                    let Some(node) = analysis.graph.node(definition.node) else { return true; };
+                    let Some(value) = rhs(&node.kind, definition.kind) else { continue; };
+                    let replacement = if Literal::from_expr(value).is_some() { true }
+                    else {
+                        match operand(value, &mut work) {
+                            Ok(Some((source, _, _))) => source != checked && source != target,
+                            Ok(None) => false,
+                            Err(_) => return true,
+                        }
+                    };
+                    if !replacement { continue; }
+                    // Never emit from a branch-local replacement.
+                    match (analysis.graph.dominates(validated_at, definition.node, &mut work),
+                        analysis.graph.dominates(definition.node, target_node, &mut work),
+                        analysis.graph.dominates(continuation, operation, &mut work)) {
+                        (Ok(true), Ok(true), Ok(true)) => {}
+                        (Ok(_), Ok(_), Ok(_)) => continue,
+                        _ => return true,
+                    }
+                    let mut rechecked = false;
+                    for &(fresh, _, (binding, version, _), _, _) in &guards {
+                        if work.charge(1).is_err() { return true; }
+                        if binding != target || version != target_definition { continue; }
+                        // A possible fresh check on a route to the operation
+                        // suppresses this narrow stale candidate, even when
+                        // the check is not unconditional.
+                        match analysis.graph.may_reach(fresh, operation, &mut work) {
+                            Ok(true) => { rechecked = true; break; }
+                            Ok(false) => {}
+                            Err(_) => return true,
+                        }
+                    }
+                    if !rechecked {
+                        visit(guard, expression, TargetRelation::GuardBeforeReplacement,
+                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(guard.cond.as_ref())) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(value)));
+                    }
+                } else if !named && checked != target {
+                    match analysis.graph.dominates(continuation, operation, &mut work) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(_) => return true,
+                    }
+                    let Some(state) = solution.at(target_node) else { return true; };
+                    if work.charge(state.entries() + 1).is_err() { return true; }
+                    // The checked definition must still be a singleton
+                    // candidate. Do not pair a stale or out-of-scope check.
+                    let Some(origins) = state.origins_for(checked) else { continue; };
+                    let Some(ids) = origins.candidates() else { incomplete = true; continue; };
+                    if ids.len() != 1 || !ids.contains(&checked_definition) { continue; }
+                    if state.observed_reference_overlap(checked, target) { continue; }
+                    // A separate compatible rejecting check of the actual
+                    // target can make the earlier different-target check
+                    // irrelevant. Require the same current definition and
+                    // dominance of the successful continuation, not merely
+                    // a possible check on one path.
+                    let Some(actual_definition) = analysis.definitions.get(target_definition.0) else { return true; };
+                    let mut matched = false;
+                    for &(fresh, fresh_guard, (binding, version, _), _, fresh_named) in &guards {
+                        if work.charge(1).is_err() { return true; }
+                        if fresh_named || binding != target || version != target_definition
+                            || !compatible_guard(guard, fresh_guard)
+                        { continue; }
+                        match analysis.graph.dominates(fresh, operation, &mut work) {
+                            Ok(true) => {}
+                            Ok(false) => continue,
+                            Err(_) => return true,
+                        }
+                        match analysis.graph.definition_may_repeat(fresh, actual_definition.node, target_node, &mut work) {
+                            Ok(false) => { matched = true; break; }
+                            Ok(true) => incomplete = true,
+                            Err(_) => return true,
+                        }
+                    }
+                    if matched { continue; }
+                    let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
+                    match analysis.graph.definition_may_repeat(continuation, definition.node, target_node, &mut work) {
+                        Ok(false) => visit(guard, expression, TargetRelation::GuardBeforeDifferentBinding,
+                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(guard.cond.as_ref())) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))),
+                        Ok(true) => incomplete = true,
+                        Err(_) => return true,
+                    }
+                }
+            }
+        }
+    }
+    incomplete
+}
+
+/// Compare an explicitly selected result declaration with a selected
+/// whole-binding replacement. A shadow is only linked by traversal's
+/// recorded lexical predecessor, never by comparing names.
+pub(crate) fn visit_replaced_results(
+    file: &syn::File,
+    mut select: impl FnMut(&syn::Expr) -> bool,
+    mut replacement: impl FnMut(&syn::Expr) -> bool,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, proc_macro2::Span, bool),
+) -> bool {
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        let mut sources = BTreeMap::new();
+        let mut replacements = Vec::new();
+        for (index, definition) in analysis.definitions.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let Some(node) = analysis.graph.node(definition.node) else { return true; };
+            if !solution.at(definition.node).is_some_and(State::is_reachable) { continue; }
+            let Some(value) = rhs(&node.kind, definition.kind) else { continue; };
+            if definition.kind == super::DefinitionKind::Declaration && select(value) {
+                sources.insert(DefinitionId(index), value);
+            }
+            if replacement(value) {
+                let previous = match definition.kind {
+                    super::DefinitionKind::Assignment => Some(definition.binding),
+                    super::DefinitionKind::Declaration => analysis.root.shadows.get(&definition.binding).copied(),
+                    _ => None,
+                };
+                if let Some(previous) = previous {
+                    let Some(anchor) = node.origin else { incomplete = true; continue; };
+                    replacements.push((definition.node, previous, value, anchor));
+                }
+            }
+        }
+        for (node, previous, value, anchor) in replacements {
+            let Some(state) = solution.at(node) else { return true; };
+            if work.charge(state.entries() + 1).is_err() { return true; }
+            let Some(origins) = state.origins_for(previous) else { continue; };
+            let Some(ids) = origins.candidates() else { incomplete = true; continue; };
+            if ids.len() != 1 { continue; }
+            let Some(id) = ids.first() else { continue; };
+            let Some(&source) = sources.get(id) else { continue; };
+            let Some(definition) = analysis.definitions.get(id.0) else { return true; };
+            match analysis.graph.dominates(definition.node, node, &mut work) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => return true,
+            }
+            let mut consumed = false;
+            // A potential read between source and replacement is sufficient
+            // to suppress this narrow unconsumed-decision candidate.
+            let reached = match analysis.graph.reachable(definition.node, None, &mut work) {
+                Ok(reached) => reached,
+                Err(_) => return true,
+            };
+            for (index, usage) in analysis.root.uses.iter().enumerate() {
+                if work.charge(1).is_err() { return true; }
+                if usage.resolution != Resolution::Local(previous) || usage.access == Access::Write {
+                    continue;
+                }
+                let Some(use_node) = analysis.use_nodes[index] else {
+                    incomplete = true;
+                    consumed = true;
+                    break;
+                };
+                if !reached[use_node.0] { continue; }
+                match analysis.graph.may_reach(use_node, node, &mut work) {
+                    Ok(true) => { consumed = true; break; }
+                    Ok(false) => {}
+                    Err(_) => return true,
+                }
+            }
+            if !consumed {
+                match analysis.graph.hidden_consumer_on_route(definition.node, node, &reached, &mut work) {
+                    Ok(false) => visit(source, value, anchor, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(value))),
+                    Ok(true) => incomplete = true,
+                    Err(_) => return true,
+                }
+            }
+        }
+    }
+    incomplete
 }
 
 #[cfg(test)]
@@ -532,6 +1148,38 @@ mod tests {
         assert!(solved.evidence(0, 0, &mut QueryBudget::default()).is_ok());
         assert!(matches!(solved.evidence(1, 0, &mut QueryBudget::default()), Err(EvidenceError::RootUnavailable)));
         assert!(matches!(solved.evidence(2, 0, &mut QueryBudget::default()), Err(EvidenceError::RootUnexamined)));
+    }
+
+    // Exercise the real completed-call consumer rather than treating a
+    // successful low-level solve as evidence of projection coverage.
+    #[test]
+    fn completed_call_projection_retains_prefix_on_query_exhaustion() {
+        fn select(expr: &syn::Expr) -> Option<&syn::Expr> {
+            let syn::Expr::Call(call) = expr else { return None; };
+            let syn::Expr::Path(path) = call.func.as_ref() else { return None; };
+            if path.path.is_ident("sink") { call.args.first() } else { None }
+        }
+        fn classify(expr: &syn::Expr) -> Classification<&'static str> {
+            if matches!(expr, syn::Expr::Lit(_)) { Classification::Candidate("literal") }
+            else { Classification::Unknown }
+        }
+        let first = syn::parse_file("fn a() { sink(1); }").unwrap();
+        let first_flow = FileFlow::analyze(&first);
+        let first_solved = FileSolutions::<&str>::solve(&first_flow);
+        let mut budget = QueryBudget::default();
+        let initial = budget.remaining;
+        let mut seen = 0;
+        assert!(!project_completed_calls(&first_solved, &mut budget, classify, select,
+            |_, _, _| seen += 1));
+        assert_eq!(seen, 1);
+        let used = initial - budget.remaining;
+        let file = syn::parse_file("fn a() { sink(1); } fn b() { sink(2); }").unwrap();
+        let flow = FileFlow::analyze(&file);
+        let solved = FileSolutions::<&str>::solve(&flow);
+        let mut seen = 0;
+        assert!(project_completed_calls(&solved, &mut QueryBudget { remaining: used },
+            classify, select, |_, _, _| seen += 1));
+        assert_eq!(seen, 1);
     }
 
     #[test]

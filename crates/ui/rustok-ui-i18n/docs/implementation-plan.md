@@ -798,3 +798,244 @@ value and attribute variable sets across locales against a 64 Mi-unit budget.
 This supplements the independent per-resource expansion budget without adding
 new error variants or changing lazy/lenient admission. Units are a retention
 proxy, not an exact heap measurement. Verification pending.
+
+### Retained schema structure accounting
+
+The aggregate strict-catalog schema budget now charges public message owners,
+value and attribute patterns, and each retained caller variable. Previously a
+large collection of variable-free entries consumed no aggregate schema units.
+The 64 Mi-unit limit, error variant and per-resource variable expansion
+accounting remain unchanged. The structural charge is logical, not a measured
+allocation size; lenient and lazy runtime loading still do not retain a global
+schema map.
+
+### Cross-runtime formatter parity: exact display vectors and outstanding contract gaps
+
+Rust and the separately maintained `RusTokRs/next-fluent` package now have
+matching English (en-US) regression vectors for exact currency strings beyond
+the JavaScript safe-integer range, domain-supplied four-digit currency scale,
+negative amounts, leading zeroes, percent half-expand ties on both signs,
+carry into a whole percent, and explicit two-digit percent padding. The Rust
+vectors cover eager, lazy and prepared resolution. The Next vectors exercise
+the published runtime with explicit fraction options. These are authored
+regressions, not executed verification evidence.
+
+The remaining source-level differences must not be confused with verified parity:
+
+| Surface | Rust | Next | Outstanding alignment |
+| --- | --- | --- | --- |
+| NUMBER | Decimal NUMBER safe-integer magnitude, ICU4X display; fraction 0–19, significant 1–21 | Safe JS integer selector, Intl display; same explicit precision bounds | Check inherited options, signed zero and invalid literal admission; raw interpolation retains separate contracts |
+| DATETIME | Style-based ICU4X output; default medium date; explicit Fluent zone requires instant | Intl component/style options; explicit zone rejects civil input; default native Intl date | Align default date format and remaining option differences; direct Rust local-wall-time API remains separate |
+| Currency | NUMBER style currency, explicit uppercase code and exact string; preserves domain scale, no catalog rounding | CURRENCY, defaults to USD and Intl currency precision; accepts coercible values | Shared FTL spelling, strict input/code admission and explicit money scale contract |
+| Percent | NUMBER style percent; exact ratios, preserves scaled authored precision subject to explicit bounds | PERCENT; Intl default rounding, supports explicit fraction options | Shared FTL spelling, exact input admission and default precision |
+| Invalid options and fallback | Strict catalog/schema admission and typed runtime formatting failure | NUMBER/DATETIME throw during resolution; CURRENCY/PERCENT may return fallback text or warn | Align validation and terminal error/fallback reporting without exposing partial output |
+
+Do not add implicit currency rounding to the Rust money display adapter to
+imitate Intl defaults. The domain owns currency choice and monetary scale.
+Do not claim byte-for-byte locale parity across different CLDR/ICU versions
+without cross-runtime evidence. Next source changes require regeneration of its
+tracked `dist/`; no generated output was edited for this test-only continuation.
+Scoped builds, tests, and parity verification remain pending.
+
+### Direct currency and percent FTL functions
+
+Rust registers `CURRENCY` and `PERCENT` alongside `NUMBER` and `DATETIME`.
+The direct forms and NUMBER dimension styles share the same option parser,
+strict catalog admission, numeric failure classification and per-catalog
+formatter cache. They cannot override their style or serve as direct selectors.
+Currency still requires a domain-scaled exact decimal string and explicit
+uppercase currency; percent retains its exact ratio and bounded precision
+contract. This closes the function-name mismatch without changing the money
+domain or introducing a second implementation. The Next package still has
+different default precision, input coercion and fallback semantics; complete
+cross-runtime parity is not established. Scoped verification remains pending.
+
+### Decimal NUMBER safe-integer boundary
+
+Decimal NUMBER now applies the shared safe-integer magnitude (2^53 - 1)
+to its input and normalized result, including direct numeric literals at
+catalog admission. A value that rounds beyond the shared range fails rather
+than becoming an unsafe selector. Exact strings, raw Fluent interpolation,
+and currency/percent display retain their independent existing bounds.
+The Next implementation already checks this boundary; matching runtime
+vectors cover both signs, exact variant selection, nested rounding and the
+19-digit fractional boundary. Rust admission still rejects unsafe literals
+earlier than Next resolution. Scoped verification is pending.
+
+### Signed zero and nested NUMBER precision
+
+The Rust NUMBER normalizer explicitly preserves the original decimal sign
+when applying rounding, including negative magnitudes that become zero.
+Signed zero remains equal to zero for exact variant matching and does not
+change CLDR plural operands. Shared regression vectors cover literal and
+argument negative zero, half-expand ties, nested fraction/significant
+precision transitions, retained integer padding and grouping, and plural
+selection after normalization. These vectors are authored but unexecuted.
+External FluentNumber option admission and TypeScript source/distribution
+alignment remain separate work; no broad parity claim is made.
+
+### Nested DATETIME values and option inheritance
+
+Rust Fluent DATETIME now carries a bounded typed temporal value and its
+explicit options alongside validated display text. Outer DATETIME calls
+inherit explicit styles, preferences and zone, then override supplied keys.
+Changing the zone converts the original instant, including a wall time
+previously resolved in a zone. The default medium date remains implicit.
+Direct DATETIME selectors are rejected instead of matching localized text.
+The public direct Rust formatting API and its explicit local-wall-time
+support remain intact. Next still rejects civil values with explicit zones
+and has a different default date format; these are not claimed as parity.
+Matching nested-instant, style and calendar vectors are pending execution.
+
+### Shared Fluent DATETIME civil/instant policy
+
+Supersedes the earlier Fluent local-wall-time difference: a catalog
+DATETIME call with an explicit timeZone now requires an instant, including
+nested calls. Offset-free date/time literals with an explicit zone fail
+catalog admission, and runtime civil values fail with DateTimeFormattingFailed.
+The direct Rust UiDateTimeFormatter::format_in_time_zone API retains explicit
+resolution of unambiguous wall times and typed gap/overlap errors. This is an
+intentional Fluent compatibility change; migrate zoned civil input by resolving
+it in the domain first and passing an offset-bearing instant or Unix milliseconds.
+The common regression vectors cover spring gaps, fall overlaps with both
+offsets, civil values without a zone, leap/century boundaries, and year rollover.
+Default date style and other ECMA-402 options remain separate parity work.
+Scoped verification remains pending.
+
+### Formatter defaults: portable subset and remaining policy differences
+
+Decimal NUMBER preserves the admitted visible fraction (up to 19 digits)
+unless an explicit precision ceiling or significant-digit mode changes it.
+Do not substitute Intl's ordinary three-fraction-digit default. Rust PERCENT
+also preserves the original sign after scaling and rounding, including zero.
+The default regression vectors distinguish native defaults from portable
+explicit options rather than pretending all defaults already match.
+
+| Function | Rust default | Next default | Portable usage today |
+| --- | --- | --- | --- |
+| NUMBER | Preserve visible fraction and grouping | Preserve visible fraction and grouping | NUMBER with explicit precision if rounding is needed |
+| DATETIME | Medium date; UTC | Native numeric date; configured zone or UTC | Explicit dateStyle and zone for instants; civil dates without zone |
+| CURRENCY | Exact supplied scale; explicit currency | Currency minor-unit precision; USD if omitted | Explicit uppercase code and domain-scaled string; Next explicit matching precision |
+| PERCENT | Exact scaled ratio; no rounding | Intl integer percent | Explicit matching minimum/maximum fraction digits when rounding is intended |
+
+Keep the money domain's exact scale and separate numeric selectors. Do not
+change the existing Rust defaults to simulate Intl's implicit money rounding.
+Next runtime changes require its repository-prescribed build and dist check,
+which are unavailable in this session. Matching vectors and separate
+default-policy regressions are authored, not executed. Default date style,
+currency admission and percent defaults still need Next implementation work.
+
+### Strict formatter admission and terminal fallback
+
+Rust rejects statically impossible direct compositions of built-in functions
+before resolution: localized currency/percent display is not another
+formatter's domain input, typed DATETIME is not a numeric operand, and
+NUMBER is not an exact currency string. Valid NUMBER-to-NUMBER,
+NUMBER-to-PERCENT, NUMBER-to-DATETIME and DATETIME-to-DATETIME compositions
+remain supported. This is deliberately not a general expression type checker;
+dynamic input still uses runtime validation.
+
+Regression vectors distinguish a missing message (locale fallback allowed)
+from a present message or attribute whose formatter fails (terminal error,
+no partial output or fallback-locale substitution). Next's NUMBER/DATETIME
+strict translation path already follows the terminal-error policy. Next's
+legacy CURRENCY/PERCENT callbacks still coerce inputs and may return display
+fallback text without a resolver error; catalog checking also does not yet
+validate those two built-ins. NUMBER(DATETIME(...)) remains a separate
+cross-runtime difference. Do not claim full strict parity until Next source
+and generated artifacts can be rebuilt together. Tests remain unexecuted.
+
+### Next strict dimension admission and generated-output status
+
+Next source commit `758f2f50c0af551fea093198527165ee3c13fa74` replaces
+CURRENCY/PERCENT's warning and text fallback with terminal resolver errors,
+requires explicit uppercase currency codes, rejects malformed exact decimal
+strings and unknown/contradictory options, and extends its catalog checker to
+both direct display functions. This supersedes the earlier legacy
+coercion/fallback finding at the **source** level. Existing valid Next-specific
+numeric/bigint currency inputs, explicit currency rounding and alternate
+currency display styles remain compatibility extensions. Default precision
+and the narrower Rust currency operand/option contract are still different.
+
+The Next repository already has a CI-generated-dist artifact and a guarded
+Sync generated dist workflow for main. No generated file was edited by hand.
+At the time of this entry, the source commit is on main and its CI run
+[49549271321](https://github.com/RusTokRs/next-fluent/actions/runs/49549271321)
+is pending; artifact synchronization, scoped build checks and all regression
+results are unverified. Do not report the published dist runtime or full
+cross-runtime parity as verified until those gates are observed.
+
+### Exact display defaults aligned in Next source
+
+Next source commit `89695f42e41c91ac26fd1a9ae66e007f27864ee3`
+now preserves supplied currency scale and scaled percent precision by default,
+instead of using Intl minor-unit/integer defaults. An explicit minimum is a
+padding floor; an explicit maximum is a rounding ceiling. Shared Rust/Next
+regressions cover exact strings, trailing zeroes, literal and nested percent
+operands, and the 100-fraction-digit common output boundary. Rust preserves
+wider exact scales (within its input bound); Next rejects output scales above
+100 unless explicit rounding makes them representable. The Next-specific
+currency precision options, alternate display styles and numeric/bigint
+currency inputs remain extensions, not part of the portable FTL subset.
+Next generated output and scoped verification remain pending. No Rust
+runtime change is needed for these default-scale semantics.
+
+### Next default DATETIME presentation and direct composition checks
+
+Next source commit `6e85a4fcf2dfd4fa1925a265d2be6ee0ba8eaefa` aligns
+the implicit Fluent DATETIME default with Rust medium date presentation,
+retains explicit options separately for nested calls, and rejects
+date operands and irrelevant currency/unit display options in decimal
+NUMBER. Its catalog checker now diagnoses direct incompatible built-in
+compositions and direct display selectors, respecting application overrides.
+Standalone Next dateTime() is unchanged. Explicit Intl component options,
+currency numeric inputs and rounding extensions, exact-output scale limits,
+locale data differences, and admission timing remain distinct. This is a
+source-level alignment, not a verified generated distribution or complete
+parity claim. Regression and build verification remain pending.
+
+### Shared percent numeric operand boundary
+
+Fluent PERCENT and NUMBER style percent now use the same safe numeric
+operand boundary as decimal NUMBER, before scaling. Quoted exact decimal
+ratios and direct domain formatting retain their independent wider
+precision contract. This deliberately rejects numeric ratios outside the
+safe ECMAScript integer range; callers needing larger exact values must
+pass decimal strings. Regression cases distinguish input admission from
+large, exact scaled display output. Verification remains pending.
+
+### External numeric metadata and shared plural categories
+
+Next source commit `e37594b021144ccf3e0468f5a9071a4d0477d967` rejects
+unsupported inherited numeric options and prevents display helpers from
+silently ignoring pending rounding on external FluentNumber operands.
+Rust's checked decimal domain now also rejects non-default currency display
+metadata. Next still supports explicit inherited rounding on NUMBER itself;
+Rust requires caller-owned numbers to be normalized first. This difference
+is retained rather than claiming identical external wrapper APIs.
+
+The shared cardinal corpus now includes Russian and Arabic rounded and
+scaled operands in addition to English, Slovenian, Latvian, Welsh, Polish,
+and regional Portuguese. Ten new vectors cover zero, one, two, few, many
+and other categories after numeric normalization. These are pinned expected
+results, not proof of identical ICU4X/Intl CLDR data across all locales.
+Build, generated output and regression verification remain outstanding.
+
+### Explicit calendar and numbering-system parity vectors
+
+Next source commit `875fdfff82a15023b6f6c0bcb5af28b26a044901` validates
+inherited DATETIME option names and presentation types before Intl
+coercion. Both repositories pin explicit Gregorian, Buddhist, Japanese
+and Islamic-civil calendar vectors, four numbering systems (latn, arab,
+arabext, deva), nested preference overrides and repeated formatting.
+
+Rust intentionally separates extension-free Fluent catalog identity from
+complete Unicode formatting locales; Next bundle locales retain Unicode
+extensions. Portable FTL therefore specifies calendar, numberingSystem
+and hourCycle explicitly rather than relying on request locale extensions.
+Calendar year markers and localized time digits are shared expectations;
+calendar punctuation and era strings are compared against each runtime's
+own formatter, not asserted byte-identical across CLDR versions.
+Next's preceding generated-output sync reached main at
+`68fa3d1f2d6071846e3f15467847eca588c98095`; the new source changes and
+regression corpus still require build and test verification.

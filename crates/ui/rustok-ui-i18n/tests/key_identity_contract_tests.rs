@@ -44,3 +44,55 @@ fn aliases_keep_identical_fallback_behavior() {
         "English title"
     );
 }
+
+#[test]
+fn explicit_attributes_and_dotted_value_aliases_have_independent_fallbacks() {
+    use rustok_ui_i18n::{I18nError, LazyUiMessages, fluent_args};
+
+    const EN: &str = "account = Account\n    .title = English attribute\n    .hint = English hint\n    .broken = English safe\naccount-title = English value\n";
+    const RU: &str = "account =\n    .title = Russian attribute\n    .broken = { $name }\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", EN), ("ru", RU)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    // Use lenient facades here: the localized broken attribute deliberately
+    // violates the strict cross-locale variable contract.
+    for value in [
+        eager.t(Some("ru-RU"), "account.title", "fallback"),
+        lazy.t(Some("ru-RU"), "account.title", "fallback"),
+    ] {
+        assert_eq!(value, "English value");
+    }
+    for value in [
+        eager.t(Some("ru-RU"), "account", "fallback"),
+        lazy.t(Some("ru-RU"), "account", "fallback"),
+    ] {
+        assert_eq!(value, "Account");
+    }
+    for value in [
+        eager.format_attribute(Some("ru-RU"), "account", "title", None, "fallback"),
+        lazy.format_attribute(Some("ru-RU"), "account", "title", None, "fallback"),
+    ] {
+        assert_eq!(value, "Russian attribute");
+    }
+    for value in [
+        eager.format_attribute(Some("ru-RU"), "account", "hint", None, "fallback"),
+        lazy.format_attribute(Some("ru-RU"), "account", "hint", None, "fallback"),
+    ] {
+        assert_eq!(value, "English hint");
+    }
+    for result in [
+        eager.try_format_attribute(Some("ru-RU"), "account", "broken", None),
+        lazy.try_format_attribute(Some("ru-RU"), "account", "broken", None),
+    ] {
+        assert!(matches!(result, Err(I18nError::FormattingFailed { locale, .. }) if locale == "ru"));
+    }
+    for value in [
+        eager.format_attribute(Some("ru-RU"), "account", "broken", None, "fallback"),
+        lazy.format_attribute(Some("ru-RU"), "account", "broken", None, "fallback"),
+    ] {
+        assert_eq!(value, "fallback");
+    }
+    let args = fluent_args!(name = "Ada");
+    assert!(eager.try_format_attribute(Some("ru-RU"), "account", "broken", Some(&args)).is_ok());
+    assert!(lazy.try_format_attribute(Some("ru-RU"), "account", "broken", Some(&args)).is_ok());
+}

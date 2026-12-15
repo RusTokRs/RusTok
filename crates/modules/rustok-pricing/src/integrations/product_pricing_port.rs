@@ -3,6 +3,9 @@
 //! Provides transactional price authoring/cleanup and catalog price projections without
 //! exposing private Pricing persistence entities or table structures to Product.
 use rust_decimal::Decimal;
+use rustok_channel_ports::{
+    ChannelReferenceConnection, ChannelReferenceReadPort, ChannelWriteReferencePort,
+};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::events::ValidateEvent;
 use rustok_events::DomainEvent;
@@ -116,12 +119,25 @@ fn canonicalize_initial_price_channel_scope(
 /// Adapter providing ProductPricingPort backed by the native Pricing database.
 pub struct PricingProductPricingPortAdapter {
     _db: DatabaseConnection,
+    channel_reference_read: Arc<dyn ChannelReferenceReadPort>,
+    channel_write_reference: Arc<dyn ChannelWriteReferencePort>,
     event_bus: TransactionalEventBus,
 }
 
 impl PricingProductPricingPortAdapter {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        Self { _db: db, event_bus }
+        Self {
+            _db: db,
+            channel_reference_read: rustok_channel::ports::in_process_channel_reference_read_port(),
+            channel_write_reference: rustok_channel::ports::in_process_channel_write_reference_port(
+            ),
+            event_bus,
+        }
+    }
+
+    pub fn with_channel_reference_read(mut self, owner: Arc<dyn ChannelReferenceReadPort>) -> Self {
+        self.channel_reference_read = owner;
+        self
     }
 
     async fn publish_price_updated_in_tx(
@@ -179,6 +195,7 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
                 entry.insert(variant_product_id);
             }
             let channel_scope = crate::services::pricing::scope::resolve_channel_scope_in_tx(
+                self.channel_write_reference.as_ref(),
                 txn,
                 tenant_id,
                 price.channel_id,
@@ -489,14 +506,13 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
                 price.channel_id.is_some() || price.channel_slug.is_some()
             })
         {
-            match conn {
-                PricingConnection::Connection(c) => {
-                    resolve_storefront_list_channel(c, variant_ids[0], slug).await?
-                }
-                PricingConnection::Transaction(tx) => {
-                    resolve_storefront_list_channel(tx, variant_ids[0], slug).await?
-                }
-            }
+            resolve_storefront_list_channel(
+                self.channel_reference_read.as_ref(),
+                conn,
+                variant_ids[0],
+                slug,
+            )
+            .await?
         } else {
             None
         };
@@ -510,18 +526,33 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
 }
 
 async fn resolve_storefront_list_channel(
-    conn: &impl sea_orm::ConnectionTrait,
+    owner: &dyn ChannelReferenceReadPort,
+    conn: PricingConnection<'_>,
     variant_id: Uuid,
     slug: &str,
-) -> Result<Option<rustok_channel::ChannelIdentity>, ProductError> {
-    let tenant_id = rustok_product::services::catalog_references::variant_tenant_in_conn(
-        conn, variant_id,
+) -> Result<Option<rustok_channel_ports::ChannelIdentity>, ProductError> {
+    use rustok_product::services::catalog_references::variant_tenant_in_conn;
+
+    let (tenant_id, view) = match conn {
+        PricingConnection::Connection(db) => (
+            variant_tenant_in_conn(db, variant_id).await?,
+            ChannelReferenceConnection::Connection(db),
+        ),
+        PricingConnection::Transaction(txn) => (
+            variant_tenant_in_conn(txn, variant_id).await?,
+            ChannelReferenceConnection::Transaction(txn),
+        ),
+    };
+    let tenant_id = tenant_id.ok_or(ProductError::VariantNotFound(variant_id))?;
+    crate::services::pricing::scope::resolve_channel_identity(
+        owner,
+        view,
+        tenant_id,
+        None,
+        Some(slug),
     )
-    .await?
-    .ok_or(ProductError::VariantNotFound(variant_id))?;
-    crate::services::pricing::scope::resolve_channel_identity(conn, tenant_id, None, Some(slug))
-        .await
-        .map_err(map_catalog_scope_error)
+    .await
+    .map_err(map_catalog_scope_error)
 }
 
 pub(crate) fn project_storefront_list_prices(

@@ -1,0 +1,1201 @@
+//! D04.2 fixture consumer. The production lexical rule is not replaced.
+use std::{collections::{BTreeMap, BTreeSet}, ops::Range, path::Path};
+
+use syn::{Expr, spanned::Spanned};
+
+use crate::{
+    catalog::rule::{CHECK_THEN_UNWRAP, RUST_INVERTED_RESULT_GUARD,
+        RUST_IGNORED_VALIDATION_RESULT, RUST_VALIDATION_BEFORE_SUCCESS,
+        RUST_GUARD_TARGET_MISMATCH, RUST_MUTATION_BEFORE_VALIDATION,
+        RUST_VALIDATION_RESULT_REPLACED, RUST_STALE_VALIDATION},
+    dataflow::{self, GuardOutcome, GuardSink, SourceMap, TargetRelation},
+};
+
+#[derive(Debug, PartialEq, Eq)]
+struct Candidate {
+    rule_id: &'static str,
+    guard: Range<usize>,
+    anchor: usize,
+    sink: Range<usize>,
+    outcome: GuardOutcome,
+    uncertain: bool,
+    conditional: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LifecycleCandidate {
+    rule_id: &'static str,
+    source: Range<usize>,
+    success: Option<Range<usize>>,
+    anchor: usize,
+    conditional: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct TargetCandidate {
+    rule_id: &'static str,
+    guard: Range<usize>,
+    operation: Range<usize>,
+    conditional: bool,
+}
+
+#[derive(Default)]
+struct Preview {
+    candidates: Vec<Candidate>,
+    lifecycle: Vec<LifecycleCandidate>,
+    targets: Vec<TargetCandidate>,
+    replacements: Vec<LifecycleCandidate>,
+    incomplete: bool,
+}
+
+// Name-based review only: neither receiver type nor Not is resolved.
+// Polarity describes the conventional Option/Result contract.
+fn predicate(mut expr: &Expr) -> Option<(&syn::ExprMethodCall, bool)> {
+    let mut negated = false;
+    for _ in 0..128 {
+        match expr {
+            Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Unary(value) if value.attrs.is_empty()
+                && matches!(&value.op, syn::UnOp::Not(_)) => {
+                    negated = !negated;
+                    expr = &value.expr;
+                }
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.args.is_empty() => {
+                    let positive = if call.method == "is_some" || call.method == "is_ok" {
+                        true
+                    } else if call.method == "is_none" || call.method == "is_err" {
+                        false
+                    } else { return None; };
+                    return Some((call, positive != negated));
+                }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn guard_receiver(expr: &Expr) -> Option<&Expr> {
+    predicate(expr).map(|(call, _)| call.receiver.as_ref())
+}
+
+fn returned_status(expr: &Expr) -> Option<bool> {
+    let Expr::Return(ret) = expr else { return None; };
+    if !ret.attrs.is_empty() { return None; }
+    result_status(ret.expr.as_deref()?)
+}
+
+fn result_status(mut expr: &Expr) -> Option<bool> {
+    // Match the legacy constructor's transparent outer parentheses, but
+    // keep the original return expression as the caller's evidence.
+    for _ in 0..128 {
+        match expr {
+            Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+            _ => break,
+        }
+    }
+    let Expr::Call(call) = expr else { return None; };
+    if !call.attrs.is_empty() || call.args.len() != 1 { return None; }
+    let Expr::Path(path) = call.func.as_ref() else { return None; };
+    if path.qself.is_some() || !path.attrs.is_empty() { return None; }
+    let constructor = path.path.get_ident()?;
+    if constructor == "Err" { return Some(false); }
+    (constructor == "Ok" && matches!(call.args.first(),
+        Some(Expr::Tuple(tuple)) if tuple.attrs.is_empty() && tuple.elems.is_empty()))
+        .then_some(true)
+}
+
+fn sink_receiver(expr: &Expr) -> Option<GuardSink<'_>> {
+    if returned_status(expr).is_some() { return Some(GuardSink::Exit); }
+    let Expr::MethodCall(call) = expr else { return None; };
+    (call.attrs.is_empty() && call.turbofish.is_none()
+        && ((call.method == "unwrap" && call.args.is_empty())
+            || (call.method == "expect" && call.args.len() == 1)))
+        .then_some(GuardSink::Receiver(call.receiver.as_ref()))
+}
+
+fn validation_result(mut expr: &Expr) -> bool {
+    for _ in 0..128 {
+        match expr {
+            Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Await(value) if value.attrs.is_empty() => expr = &value.base,
+            Expr::MethodCall(call) if call.attrs.is_empty() =>
+                return super::ast::predicate_method_name(&call.method.to_string()),
+            Expr::Call(call) if call.attrs.is_empty() => {
+                let Expr::Path(path) = call.func.as_ref() else { return false; };
+                return path.qself.is_none() && path.attrs.is_empty()
+                    && path.path.segments.last().is_some_and(|part|
+                        super::ast::predicate_method_name(&part.ident.to_string()));
+            }
+            // In particular Try is not transparent: the result is handled.
+            _ => return false,
+        }
+    }
+    false
+}
+
+// Narrow one-argument call shapes, like the legacy adjacent-statement
+// rules. Select the original AST operand, never a reconstructed name.
+fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
+    for _ in 0..128 {
+        match expr {
+            Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Await(value) if value.attrs.is_empty() => expr = &value.base,
+            Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
+                let Expr::Path(path) = call.func.as_ref() else { return None; };
+                if path.qself.is_some() || !path.attrs.is_empty() { return None; }
+                return Some((path.path.get_ident()?, call.args.first()?));
+            }
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.args.len() == 1 => return Some((&call.method, call.args.first()?)),
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn operation_name(name: &syn::Ident, prefixes: &[&str]) -> bool {
+    let name = name.to_string();
+    prefixes.iter().any(|prefix| name == *prefix
+        || name.strip_prefix(*prefix).is_some_and(|suffix| suffix.starts_with('_')))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckKind { Admission, Validation, OptionResult }
+
+fn rejecting_condition(guard: &syn::ExprIf) -> Option<&Expr> {
+    if !guard.attrs.is_empty() || guard.else_branch.is_some() { return None; }
+    let [syn::Stmt::Expr(Expr::Return(ret), _)] = guard.then_branch.stmts.as_slice() else { return None; };
+    if !ret.attrs.is_empty() { return None; }
+    let rejected = ret.expr.as_deref().and_then(result_status) == Some(false)
+        || matches!(ret.expr.as_deref(), Some(Expr::Path(path))
+            if path.attrs.is_empty() && path.qself.is_none() && path.path.is_ident("None"));
+    rejected.then_some(guard.cond.as_ref())
+}
+
+fn rejecting_decision(guard: &syn::ExprIf) -> Option<&Expr> {
+    let Expr::Unary(negated) = rejecting_condition(guard)? else { return None; };
+    if !negated.attrs.is_empty() || !matches!(&negated.op, syn::UnOp::Not(_)) { return None; }
+    let Expr::Path(path) = negated.expr.as_ref() else { return None; };
+    (path.attrs.is_empty() && path.qself.is_none() && path.path.get_ident().is_some())
+        .then_some(negated.expr.as_ref())
+}
+
+fn validation_target(expr: &Expr) -> Option<&Expr> {
+    let (name, target) = target_call(expr)?;
+    super::ast::predicate_method_name(&name.to_string()).then_some(target)
+}
+
+fn rejecting_target(guard: &syn::ExprIf) -> Option<(CheckKind, &Expr)> {
+    rejecting_condition(guard)?;
+    if let Some((call, positive)) = predicate(&guard.cond)
+        && !positive
+    {
+        return Some((CheckKind::OptionResult, call.receiver.as_ref()));
+    }
+    let Expr::Unary(negated) = guard.cond.as_ref() else { return None; };
+    if !negated.attrs.is_empty() || !matches!(&negated.op, syn::UnOp::Not(_)) { return None; }
+    let (name, argument) = target_call(&negated.expr)?;
+    if !super::ast::predicate_method_name(&name.to_string()) { return None; }
+    let kind = if operation_name(name, &["authorize", "is_authorized", "can_access", "has_permission"]) {
+        CheckKind::Admission
+    } else { CheckKind::Validation };
+    Some((kind, argument))
+}
+
+// Only narrow syntactic compatibility is admitted. Distinct admission
+// functions can enforce unrelated permissions even with identical targets;
+// method receiver identity is not available at this selector boundary.
+fn compatible_rejection(first: &syn::ExprIf, second: &syn::ExprIf) -> bool {
+    fn admission_function(guard: &syn::ExprIf) -> Option<&syn::Ident> {
+        let Expr::Unary(negated) = rejecting_condition(guard)? else { return None; };
+        let Expr::Call(call) = negated.expr.as_ref() else { return None; };
+        let Expr::Path(path) = call.func.as_ref() else { return None; };
+        path.path.get_ident()
+    }
+    match (rejecting_target(first), rejecting_target(second)) {
+        (Some((CheckKind::Admission, _)), Some((CheckKind::Admission, _))) =>
+            admission_function(first).zip(admission_function(second))
+                .is_some_and(|(left, right)| left == right),
+        (Some((CheckKind::OptionResult, _)), Some((CheckKind::OptionResult, _))) =>
+            predicate(&first.cond).zip(predicate(&second.cond))
+                .is_some_and(|((left, lp), (right, rp))| left.method == right.method && lp == rp),
+        _ => false,
+    }
+}
+
+fn operation_target(expr: &Expr) -> Option<&Expr> {
+    if let Expr::Try(value) = expr {
+        if !value.attrs.is_empty() { return None; }
+        let (name, target) = target_call(&value.expr)?;
+        return operation_name(name, &["save", "insert", "update", "delete", "remove", "persist"])
+            .then_some(target);
+    }
+    let GuardSink::Receiver(receiver) = sink_receiver(expr)? else { return None; };
+    Some(receiver)
+}
+
+fn preview(original: &str) -> Result<Preview, syn::Error> {
+    let file = syn::parse_file(original)?;
+    let Some(map) = SourceMap::new(original, &file) else {
+        return Ok(Preview { incomplete: true, ..Preview::default() });
+    };
+    let mut result = Preview::default();
+    let incomplete = dataflow::visit_guarded_receivers(&file, guard_receiver, sink_receiver,
+        |guard, sink, outcome, uncertain, conditional, if_anchor| {
+            let (rule_id, sink_span) = match sink {
+                Expr::MethodCall(call) => (CHECK_THEN_UNWRAP.id(), call.method.span()),
+                Expr::Return(_) => {
+                    let Some((check, positive)) = predicate(guard) else { return; };
+                    if check.method != "is_ok" && check.method != "is_err" { return; }
+                    let expected = match outcome {
+                        GuardOutcome::True => positive,
+                        GuardOutcome::False => !positive,
+                        GuardOutcome::Merged => return,
+                    };
+                    if returned_status(sink) != Some(!expected) { return; }
+                    (RUST_INVERTED_RESULT_GUARD.id(), sink.span())
+                }
+                _ => return,
+            };
+            let (Some(guard), Some(sink)) = (map.range(guard.span()), map.range(sink_span)) else {
+                result.incomplete = true;
+                return;
+            };
+            let anchor = if rule_id == RUST_INVERTED_RESULT_GUARD.id() {
+                match if_anchor {
+                    Some(span) => match map.range(span) {
+                        Some(range) => range.start,
+                        None => { result.incomplete = true; return; }
+                    },
+                    None => guard.start,
+                }
+            } else { guard.start };
+            result.candidates.push(Candidate { rule_id, guard, anchor, sink, outcome, uncertain, conditional });
+        });
+    result.incomplete |= incomplete;
+    let lifecycle_incomplete = dataflow::visit_result_lifecycle(&file, validation_result,
+        |expr| returned_status(expr).or_else(|| result_status(expr)) == Some(true),
+        |source, exit, conditional, statement_anchor| {
+            let Some(source) = map.range(source.span()) else {
+                result.incomplete = true;
+                return;
+            };
+            let success = match exit {
+                Some(exit) => match map.range(exit.span()) {
+                    Some(range) => Some(range),
+                    None => { result.incomplete = true; return; }
+                },
+                None => None,
+            };
+            let rule_id = if success.is_some() { RUST_VALIDATION_BEFORE_SUCCESS.id() }
+                else { RUST_IGNORED_VALIDATION_RESULT.id() };
+            let anchor = match statement_anchor {
+                Some(span) => match map.range(span) {
+                    Some(range) => range.start,
+                    None => { result.incomplete = true; return; }
+                },
+                None => success.as_ref().map_or(source.start, |range| range.start),
+            };
+            result.lifecycle.push(LifecycleCandidate { rule_id, source, success, anchor, conditional });
+        });
+    result.incomplete |= lifecycle_incomplete;
+    let targets_incomplete = dataflow::visit_ordered_targets(&file,
+        |guard| rejecting_target(guard).map(|(_, target)| target),
+        rejecting_decision, validation_target, operation_target,
+        compatible_rejection,
+        |guard, operation, relation, conditional| {
+            let kind = if let Some((kind, _)) = rejecting_target(guard) { kind }
+                else if rejecting_decision(guard).is_some() { CheckKind::Validation }
+                else { return; };
+            let mutation = matches!(operation, Expr::Try(_));
+            let rule_id = match relation {
+                TargetRelation::GuardBeforeDifferentBinding
+                    if (mutation && kind == CheckKind::Admission)
+                        || (!mutation && kind == CheckKind::OptionResult) =>
+                    RUST_GUARD_TARGET_MISMATCH.id(),
+                TargetRelation::OperationBeforeSameDefinition
+                    if mutation && kind != CheckKind::OptionResult =>
+                    RUST_MUTATION_BEFORE_VALIDATION.id(),
+                TargetRelation::GuardBeforeReplacement
+                    if mutation && kind != CheckKind::OptionResult =>
+                    RUST_STALE_VALIDATION.id(),
+                _ => return,
+            };
+            let (Some(guard), Some(operation)) = (map.range(guard.span()), map.range(operation.span())) else {
+                result.incomplete = true;
+                return;
+            };
+            result.targets.push(TargetCandidate { rule_id, guard, operation, conditional });
+        });
+    result.incomplete |= targets_incomplete;
+    let replacements_incomplete = dataflow::visit_replaced_results(&file, validation_result,
+        |mut expr| {
+            for _ in 0..128 {
+                match expr {
+                    Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                    Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                    Expr::Lit(value) if value.attrs.is_empty() =>
+                        return matches!(&value.lit, syn::Lit::Bool(_)),
+                    _ => return false,
+                }
+            }
+            false
+        },
+        |source, replacement, anchor, conditional| {
+            let (Some(source), Some(replacement), Some(anchor)) =
+                (map.range(source.span()), map.range(replacement.span()), map.range(anchor)) else {
+                result.incomplete = true;
+                return;
+            };
+            result.replacements.push(LifecycleCandidate {
+                rule_id: RUST_VALIDATION_RESULT_REPLACED.id(), source, success: Some(replacement),
+                anchor: anchor.start, conditional,
+            });
+        });
+    result.incomplete |= replacements_incomplete;
+    result.replacements.sort_by_key(|candidate| (candidate.source.start,
+        candidate.success.as_ref().map(|range| range.start)));
+    result.replacements.dedup();
+    result.targets.sort_by_key(|candidate| (candidate.operation.start, candidate.guard.start));
+    result.targets.dedup();
+    result.lifecycle.sort_by_key(|candidate|
+        (candidate.source.start, candidate.success.as_ref().map(|range| range.start)));
+    result.lifecycle.dedup();
+    result.candidates.sort_by_key(|candidate| (candidate.sink.start, candidate.guard.start));
+    result.candidates.dedup();
+    Ok(result)
+}
+
+pub(super) const RULES: [&str; 8] = [
+    "P-CHECK-THEN-UNWRAP", "P-RUST-INVERTED-RESULT-GUARD",
+    "P-RUST-IGNORED-VALIDATION-RESULT", "P-RUST-VALIDATION-BEFORE-SUCCESS",
+    "P-RUST-GUARD-TARGET-MISMATCH", "P-RUST-MUTATION-BEFORE-VALIDATION",
+    "P-RUST-VALIDATION-RESULT-REPLACED", "P-RUST-STALE-VALIDATION",
+];
+
+use super::parity_preview::{Key, Observed, Witness};
+
+#[derive(Debug, Default)]
+pub(super) struct Parity {
+    pub(super) shared: Vec<Key>,
+    pub(super) legacy_only: Vec<Key>,
+    pub(super) preview_only: Vec<Key>,
+    pub(super) excluded: Vec<Key>,
+    pub(super) multiple_evidence: Vec<(Key, usize)>,
+    pub(super) witnesses: Vec<Witness>,
+    pub(super) conditional: BTreeSet<Key>,
+    pub(super) incomplete: bool,
+}
+
+// Compare rule ID and the legacy-oriented source anchor, not just line.
+// Preserve the raw byte ranges in Preview and count multiple witnesses
+// separately. Anchor differences are visible deltas, never coerced matches.
+fn compare_fixture_at(path: &Path, original: &str) -> Parity {
+    let observed = Observed::scan(path, original);
+    compare_observed(original, &observed)
+}
+
+pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
+    let lexical = &observed.lexical_guard;
+    let ast = &observed.ast;
+    let legacy: BTreeSet<Key> = observed.legacy.iter().copied()
+        .filter(|(rule, _)| RULES.contains(rule)).collect();
+    let Ok(preview) = preview(original) else {
+        return Parity { legacy_only: legacy.into_iter().collect(), incomplete: true,
+            ..Parity::default() };
+    };
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let line_at = |offset| starts.partition_point(|start| *start <= offset);
+    let mut counts = BTreeMap::new();
+    let mut excluded = BTreeSet::new();
+    let mut witnesses = Vec::new();
+    let mut conditional_keys = BTreeSet::new();
+    let mut record = |rule, offset, source: Range<usize>, sink: Range<usize>, conditional, guard_uncertain| {
+        let line = line_at(offset);
+        let key = (rule, line);
+        let eligible = if rule == CHECK_THEN_UNWRAP.id() { lexical } else { ast };
+        let is_excluded = !eligible.contains(&line);
+        witnesses.push(Witness { key, source, sink, excluded: is_excluded,
+            anchor: offset, conditional, guard_uncertain });
+        if !is_excluded {
+            if conditional { conditional_keys.insert(key); }
+            *counts.entry(key).or_insert(0usize) += 1;
+        } else { excluded.insert(key); }
+    };
+    for candidate in preview.candidates {
+        record(candidate.rule_id, candidate.anchor, candidate.guard, candidate.sink,
+            candidate.conditional, Some(candidate.uncertain));
+    }
+    for candidate in preview.lifecycle.into_iter().chain(preview.replacements) {
+        let sink = candidate.success.unwrap_or_else(|| candidate.source.clone());
+        record(candidate.rule_id, candidate.anchor, candidate.source, sink, candidate.conditional, None);
+    }
+    for candidate in preview.targets {
+        let anchor = if candidate.rule_id == RUST_MUTATION_BEFORE_VALIDATION.id() {
+            candidate.guard.start
+        } else { candidate.operation.start };
+        record(candidate.rule_id, anchor, candidate.guard, candidate.operation, candidate.conditional, None);
+    }
+    let projected: BTreeSet<_> = counts.keys().copied().collect();
+    Parity {
+        shared: legacy.intersection(&projected).copied().collect(),
+        legacy_only: legacy.difference(&projected).copied().collect(),
+        preview_only: projected.difference(&legacy).copied().collect(),
+        excluded: excluded.into_iter().collect(),
+        multiple_evidence: counts.into_iter().filter(|(_, count)| *count > 1).collect(),
+        witnesses,
+        conditional: conditional_keys,
+        incomplete: preview.incomplete || observed.parse_failed,
+    }
+}
+
+#[test]
+fn direct_check_then_unwrap_preserves_rule_and_source_ranges() {
+    let text = r#"fn f(value: Option<u8>) {
+    if value.is_some() { value.unwrap(); }
+}"#;
+    let result = preview(text).unwrap();
+    assert!(!result.incomplete);
+    assert_eq!(result.candidates.len(), 1);
+    let candidate = &result.candidates[0];
+    assert_eq!(candidate.rule_id, "P-CHECK-THEN-UNWRAP");
+    assert_eq!(&text[candidate.guard.clone()], "value.is_some()");
+    assert_eq!(&text[candidate.sink.clone()], "unwrap");
+    assert_eq!(candidate.outcome, GuardOutcome::True);
+    assert!(candidate.uncertain);
+    let legacy = crate::scan_source(std::path::Path::new("src/service.rs"), text);
+    assert_eq!(legacy.iter().filter(|finding| finding.pattern_id == CHECK_THEN_UNWRAP.id()).count(), 1);
+}
+
+#[test]
+fn false_branch_and_merged_outcome_are_not_positive_guard_proofs() {
+    let text = r#"fn f(value: Result<u8, E>) {
+    if value.is_ok() {} else { value.expect("error"); }
+    value.unwrap();
+}"#;
+    let result = preview(text).unwrap();
+    assert!(!result.incomplete);
+    assert_eq!(result.candidates.len(), 2);
+    assert_eq!(result.candidates[0].outcome, GuardOutcome::False);
+    assert_eq!(result.candidates[1].outcome, GuardOutcome::Merged);
+}
+
+#[test]
+fn same_spelling_shadow_and_reassignment_do_not_pair_old_check() {
+    let text = r#"fn f(mut value: Option<u8>, other: Option<u8>) {
+    if value.is_some() {
+        { let value = other; value.unwrap(); }
+        value = other;
+        value.unwrap();
+    }
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.candidates.is_empty());
+}
+
+#[test]
+fn non_dominating_check_and_detached_unwrap_do_not_pair() {
+    let text = r#"fn f(value: Option<u8>, flag: bool) {
+    if flag { if value.is_some() {} }
+    value.unwrap();
+    return;
+    if value.is_some() { value.unwrap(); }
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.candidates.is_empty());
+}
+
+#[test]
+fn branch_alternative_definitions_are_incomplete_not_a_safety_proof() {
+    let text = r#"fn f(mut value: Option<u8>, other: Option<u8>, flag: bool) {
+    if value.is_some() {
+        if flag { value = other; }
+        value.unwrap();
+    }
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.incomplete);
+    assert!(result.candidates.is_empty());
+}
+
+#[test]
+fn negated_and_negative_predicates_retain_syntactic_outcomes() {
+    let text = r#"fn f(value: Option<u8>) {
+    if !value.is_some() { value.unwrap(); }
+    if value.is_none() { value.expect("none"); }
+}"#;
+    let result = preview(text).unwrap();
+    assert!(!result.incomplete);
+    assert_eq!(result.candidates.iter().filter(|candidate|
+        candidate.outcome == GuardOutcome::True).count(), 2);
+    assert!(result.candidates.iter().any(|candidate| &text[candidate.guard.clone()] == "!value.is_some()"));
+}
+
+#[test]
+fn short_circuit_shared_successor_is_not_a_proven_guard_outcome() {
+    let text = r#"fn f(value: Option<u8>, flag: bool) {
+    if value.is_some() || flag { value.unwrap(); }
+    if value.is_some() && flag { value.unwrap(); }
+}"#;
+    let result = preview(text).unwrap();
+    let first = result.candidates.iter().find(|candidate|
+        candidate.sink.start == text.find("unwrap").unwrap()).unwrap();
+    assert_eq!(first.outcome, GuardOutcome::Merged);
+    let last = result.candidates.iter().find(|candidate|
+        candidate.sink.start == text.rfind("unwrap").unwrap()
+        && candidate.guard.start == text.rfind("value.is_some()").unwrap()).unwrap();
+    assert_eq!(last.outcome, GuardOutcome::True);
+}
+
+#[test]
+fn rejecting_early_return_leaves_false_branch_at_later_unwrap() {
+    let text = r#"fn f(value: Option<u8>) {
+    if value.is_none() { return; }
+    value.unwrap();
+}"#;
+    let result = preview(text).unwrap();
+    assert!(!result.incomplete);
+    assert_eq!(result.candidates.len(), 1);
+    assert_eq!(result.candidates[0].outcome, GuardOutcome::False);
+}
+
+#[test]
+fn opposite_result_returns_reuse_rule_identity_and_predicate_polarity() {
+    let text = r#"fn f(value: Result<(), E>) -> Result<(), E> {
+    if value.is_err() { return Ok(()); }
+    if !value.is_ok() { return Ok(()); }
+    if value.is_ok() { return Err(error); }
+    return Ok(());
+}"#;
+    let result = preview(text).unwrap();
+    assert!(!result.incomplete);
+    // Earlier guards can dominate subsequent returns; inspect the direct
+    // condition/return pairs independently of other review candidates.
+    for (guard, sink) in [("value.is_err()", "return Ok(())"), ("!value.is_ok()", "return Ok(())"),
+        ("value.is_ok()", "return Err(error)")] {
+        assert!(result.candidates.iter().any(|candidate|
+            candidate.rule_id == RUST_INVERTED_RESULT_GUARD.id()
+            && candidate.outcome == GuardOutcome::True
+            && &text[candidate.guard.clone()] == guard
+            && &text[candidate.sink.clone()] == sink));
+    }
+}
+
+#[test]
+fn conventional_returns_and_merged_result_guard_do_not_report_inversion() {
+    let text = r#"fn f(value: Result<(), E>, flag: bool) -> Result<(), E> {
+    if value.is_err() { return Err(error); }
+    if flag || value.is_ok() { return Ok(()); }
+    return Ok(());
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.candidates.is_empty());
+}
+
+#[test]
+fn result_replacement_invalidates_old_guard_for_return() {
+    let text = r#"fn f(mut value: Result<(), E>, other: Result<(), E>) -> Result<(), E> {
+    if value.is_err() {
+        value = other;
+        return Ok(());
+    }
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.candidates.is_empty());
+}
+
+#[test]
+fn discarded_validation_statements_wildcards_and_await_preserve_rule() {
+    let text = r#"async fn f(input: Input) {
+    validate(&input);
+    let _ = authorize(&input);
+    validate_remote(&input).await;
+    let _ = authorize_remote(&input).await;
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 4);
+    assert!(result.lifecycle.iter().all(|candidate|
+        candidate.rule_id == RUST_IGNORED_VALIDATION_RESULT.id() && candidate.success.is_none()));
+    assert_eq!(&text[result.lifecycle[2].source.clone()], "validate_remote(&input).await");
+}
+
+#[test]
+fn propagated_returned_and_nested_validation_calls_are_not_discarded() {
+    let text = r#"async fn f(input: Input) -> Result<(), E> {
+    validate(&input)?;
+    validate_remote(&input).await?;
+    consume(authorize(&input));
+    let decision = validate(&input);
+    return decision;
+}"#;
+    assert!(preview(text).unwrap().lifecycle.is_empty());
+    let text = "fn f(input: Input) -> Result<(), E> { validate(&input) }";
+    assert!(preview(text).unwrap().lifecycle.is_empty());
+}
+
+#[test]
+fn named_validation_before_explicit_and_tail_success_has_original_ranges() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(&input);
+    let unrelated = 1;
+    return Ok(());
+}
+async fn g(input: Input) -> Result<(), E> {
+    let decision = validate_remote(&input).await;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 2);
+    assert!(result.lifecycle.iter().all(|candidate|
+        candidate.rule_id == RUST_VALIDATION_BEFORE_SUCCESS.id()));
+    assert_eq!(&text[result.lifecycle[0].source.clone()], "validate(&input)");
+    assert_eq!(&text[result.lifecycle[0].success.clone().unwrap()], "return Ok(())");
+    assert_eq!(&text[result.lifecycle[1].success.clone().unwrap()], "Ok(())");
+}
+
+#[test]
+fn named_result_read_or_replacement_suppresses_before_success() {
+    let text = r#"fn f(input: Input, flag: bool) -> Result<(), E> {
+    let decision = validate(&input);
+    if flag { consume(decision); }
+    Ok(())
+}
+fn g(input: Input) -> Result<(), E> {
+    let mut decision = validate(&input);
+    decision = true;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().lifecycle.is_empty());
+}
+
+#[test]
+fn shadow_and_unreachable_calls_are_not_confused_with_original_decision() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(&input);
+    { let decision = true; consume(decision); }
+    return Ok(());
+    validate(&input);
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 1);
+    assert_eq!(result.lifecycle[0].rule_id, RUST_VALIDATION_BEFORE_SUCCESS.id());
+}
+
+#[test]
+fn nested_tail_is_not_a_root_success_and_deferred_calls_are_separate() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(&input);
+    let result = { Ok(()) };
+    consume(decision);
+    result
+}"#;
+    assert!(preview(text).unwrap().lifecycle.is_empty());
+    let text = r#"fn g() {
+    let deferred = || { validate(); };
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 1);
+    assert_eq!(result.lifecycle[0].rule_id, RUST_IGNORED_VALIDATION_RESULT.id());
+}
+
+#[test]
+fn rejecting_admission_and_option_guards_find_different_local_targets() {
+    let text = r#"fn f(actor: Input, target: Input) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    let gap = 1;
+    save(target)?;
+    Ok(())
+}
+fn g(checked: Option<u8>, actual: Option<u8>) -> Result<(), E> {
+    if checked.is_none() { return Err(error); }
+    actual.unwrap();
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.targets.len(), 2);
+    assert!(result.targets.iter().all(|candidate| candidate.rule_id == RUST_GUARD_TARGET_MISMATCH.id()));
+    assert_eq!(&text[result.targets[0].operation.clone()], "save(target)?");
+}
+
+#[test]
+fn same_binding_and_non_rejecting_guard_do_not_report_target_mismatch() {
+    let text = r#"fn f(actor: Input, target: Input, flag: bool) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    save(actor)?;
+    if flag { if !authorize(actor) { return Err(error); } }
+    if !authorize(target) { observe(); }
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.is_empty());
+}
+
+#[test]
+fn mutation_order_uses_definition_identity_and_cfg_dominance() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    save(input)?;
+    let gap = 1;
+    if !validate(input) { return Err(error); }
+    Ok(())
+}
+fn g(mut input: Input, other: Input, flag: bool) -> Result<(), E> {
+    if flag { save(input)?; }
+    if !validate(input) { return Err(error); }
+    save(input)?;
+    input = other;
+    if !validate(input) { return Err(error); }
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.targets.len(), 1);
+    assert_eq!(result.targets[0].rule_id, RUST_MUTATION_BEFORE_VALIDATION.id());
+    assert_eq!(&text[result.targets[0].operation.clone()], "save(input)?");
+}
+
+#[test]
+fn known_reference_overlap_is_not_a_distinct_target_proof() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let alias = &input;
+    if !authorize(input) { return Err(error); }
+    save(alias)?;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.is_empty());
+}
+
+#[test]
+fn replaced_checked_value_and_unreachable_operations_do_not_pair() {
+    let text = r#"fn f(mut actor: Input, target: Input, other: Input) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    actor = other;
+    save(target)?;
+    return Ok(());
+    save(target)?;
+}"#;
+    assert!(preview(text).unwrap().targets.is_empty());
+}
+
+#[test]
+fn separate_execution_roots_do_not_share_target_identities() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    save(input)?;
+    let deferred = |input: Input| {
+        if !validate(input) { return Err(error); }
+        Ok(())
+    };
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.is_empty());
+}
+
+#[test]
+fn validation_result_replacement_tracks_assignment_and_same_scope_shadow() {
+    let text = r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    let gap = 1;
+    decision = true;
+}
+fn g(input: Input) {
+    let decision = authorize(input);
+    let decision = false;
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.replacements.len(), 2);
+    assert!(result.replacements.iter().all(|candidate|
+        candidate.rule_id == RUST_VALIDATION_RESULT_REPLACED.id()));
+    assert_eq!(&text[result.replacements[0].success.clone().unwrap()], "true");
+    assert_eq!(&text[result.replacements[1].success.clone().unwrap()], "false");
+}
+
+#[test]
+fn consumed_decision_inner_shadow_and_detached_replacement_do_not_pair() {
+    let text = r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    consume(decision);
+    decision = true;
+}
+fn g(input: Input) {
+    let decision = validate(input);
+    { let decision = false; }
+    return;
+    let decision = true;
+}"#;
+    assert!(preview(text).unwrap().replacements.is_empty());
+}
+
+#[test]
+fn stale_validation_tracks_whole_value_assignment_and_shadow() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    input = other;
+    save(input)?;
+    Ok(())
+}
+fn g(input: u8) -> Result<(), E> {
+    if !authorize(input) { return Err(error); }
+    let input = 7;
+    save(input)?;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.targets.len(), 2);
+    assert!(result.targets.iter().all(|candidate| candidate.rule_id == RUST_STALE_VALIDATION.id()));
+}
+
+#[test]
+fn fresh_check_and_non_dominating_replacement_suppress_stale_candidate() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    input = other;
+    if !validate(input) { return Err(error); }
+    save(input)?;
+    Ok(())
+}
+fn g(mut input: Input, other: Input, flag: bool) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    if flag { input = other; }
+    save(input)?;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.iter().all(|candidate|
+        candidate.rule_id != RUST_STALE_VALIDATION.id()));
+}
+
+#[test]
+fn same_value_self_assignment_is_not_selected_as_stale() {
+    let text = r#"fn f(mut input: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    input = input;
+    save(input)?;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.iter().all(|candidate|
+        candidate.rule_id != RUST_STALE_VALIDATION.id()));
+}
+
+#[test]
+fn named_validation_decision_retains_original_target_version() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    let decision = validate(input);
+    input = other;
+    if !decision { return Err(error); }
+    save(input)?;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.targets.iter().any(|candidate| candidate.rule_id == RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert!(parity.shared.contains(&(RUST_STALE_VALIDATION.id(), 5)), "{parity:?}");
+}
+
+#[test]
+fn named_decision_recomputed_for_final_target_is_not_stale() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    let mut decision = validate(input);
+    input = other;
+    decision = validate(input);
+    if !decision { return Err(error); }
+    save(input)?;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.iter().all(|candidate|
+        candidate.rule_id != RUST_STALE_VALIDATION.id()));
+}
+
+#[test]
+fn parity_separates_lexical_and_ast_scope_eligibility() {
+    let text = r#"fn f(value: Option<u8>) {
+    if value.is_some() { value.unwrap(); }
+    validate();
+}"#;
+    let normal = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert!(normal.shared.contains(&(CHECK_THEN_UNWRAP.id(), 2)));
+    assert!(normal.shared.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 3)));
+    let vendored = compare_fixture_at(Path::new("src/vendored/service.rs"), text);
+    assert!(vendored.shared.contains(&(CHECK_THEN_UNWRAP.id(), 2)));
+    assert!(vendored.excluded.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 3)));
+    for path in ["build.rs", "tests/service.rs"] {
+        let parity = compare_fixture_at(Path::new(path), text);
+        assert!(parity.shared.is_empty() && parity.preview_only.is_empty());
+        assert_eq!(parity.excluded.len(), 2);
+    }
+}
+
+#[test]
+fn parity_retains_same_line_witness_count_and_parse_failure() {
+    let text = "fn f() { validate(); authorize(); }";
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_eq!(parity.shared, [(RUST_IGNORED_VALIDATION_RESULT.id(), 1)]);
+    assert_eq!(parity.multiple_evidence, [((RUST_IGNORED_VALIDATION_RESULT.id(), 1), 2)]);
+    assert!(compare_fixture_at(Path::new("src/service.rs"), "fn f( {").incomplete);
+}
+
+#[test]
+fn parity_does_not_erase_legacy_only_or_preview_only_candidates() {
+    let text = r#"fn f(value: Option<u8>, other: Option<u8>) {
+    if value.is_some() { let value = other; value.unwrap(); }
+    if other.is_none() { other.unwrap(); }
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert!(parity.legacy_only.contains(&(CHECK_THEN_UNWRAP.id(), 2)));
+    assert!(parity.preview_only.contains(&(CHECK_THEN_UNWRAP.id(), 3)));
+}
+
+#[test]
+fn macro_and_capture_on_success_route_are_incomplete_not_unconsumed_proof() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(input);
+    observe!(decision);
+    Ok(())
+}
+fn g(input: Input) -> Result<(), E> {
+    let decision = validate(input);
+    let deferred = || consume(decision);
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.incomplete);
+    assert!(result.lifecycle.is_empty());
+}
+
+#[test]
+fn hidden_consumers_before_boolean_replacement_are_not_proof_of_discard() {
+    let text = r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    observe!(decision);
+    decision = true;
+}
+fn g(input: Input) {
+    let mut decision = validate(input);
+    let deferred = || consume(decision);
+    decision = false;
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.incomplete);
+    assert!(result.replacements.is_empty());
+}
+
+#[test]
+fn opaque_effect_on_detached_exit_does_not_hide_other_success_route() {
+    let text = r#"fn f(input: Input, flag: bool) -> Result<(), E> {
+    let decision = validate(input);
+    if flag { observe!(decision); return Err(error); }
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 1);
+    assert_eq!(result.lifecycle[0].rule_id, RUST_VALIDATION_BEFORE_SUCCESS.id());
+}
+
+#[test]
+fn loop_rechecking_before_each_unwrap_retains_advisory_candidate() {
+    let text = r#"fn f(input: Input, flag: bool) {
+    while flag {
+        let value = obtain(input);
+        if value.is_some() { value.unwrap(); }
+    }
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.candidates.iter().any(|candidate|
+        candidate.rule_id == CHECK_THEN_UNWRAP.id()
+        && candidate.outcome == GuardOutcome::True && candidate.uncertain));
+}
+
+#[test]
+fn conditional_validation_roots_and_sites_are_distinguished_from_plain_roots() {
+    let text = r#"#[cfg(feature = "optional")]
+fn optional(input: Input) {
+    validate(input);
+}
+fn normal(input: Input) {
+    #[cfg(feature = "optional")]
+    { validate(input); }
+    validate(input);
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 3);
+    assert!(result.lifecycle[0].conditional);
+    assert!(result.lifecycle[1].conditional);
+    assert!(!result.lifecycle[2].conditional);
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert!(parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 3)));
+    assert!(parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 7)));
+    assert!(!parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 8)));
+}
+
+#[test]
+fn test_only_root_is_not_a_conditional_production_candidate() {
+    let text = r#"#[cfg(all(test, feature = "extra"))]
+fn test_only(input: Input) {
+    validate(input);
+}
+#[cfg(any(test, feature = "extra"))]
+fn possible_production(input: Input) {
+    validate(input);
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 1);
+    assert!(result.lifecycle[0].conditional);
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert!(parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 7)));
+    assert!(!parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 3)));
+}
+
+#[test]
+fn multiline_replacement_preserves_statement_anchor_and_rhs_evidence() {
+    let text = r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    decision =
+        true;
+}
+fn g(input: Input) {
+    let decision = validate(input);
+    let decision =
+        false;
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    for line in [3, 8] {
+        assert!(parity.shared.contains(&(RUST_VALIDATION_RESULT_REPLACED.id(), line)), "{parity:?}");
+    }
+    assert!(parity.witnesses.iter().any(|witness|
+        witness.key == (RUST_VALIDATION_RESULT_REPLACED.id(), 3)
+        && &text[witness.sink.clone()] == "true"));
+}
+
+#[test]
+fn unrelated_guard_scope_does_not_abort_later_return_candidates() {
+    let text = r#"fn f(flag: bool) -> Result<(), E> {
+    if flag {
+        let value = obtain();
+        if value.is_ok() { observe(); }
+    }
+    return Ok(());
+}
+fn g(value: Result<(), E>) -> Result<(), E> {
+    if value.is_err() { return Ok(()); }
+    Err(error)
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.candidates.iter().any(|candidate|
+        candidate.rule_id == RUST_INVERTED_RESULT_GUARD.id()
+        && &text[candidate.guard.clone()] == "value.is_err()"));
+}
+
+#[test]
+fn multiline_inverted_guard_retains_if_anchor_and_condition_evidence() {
+    let text = r#"fn f(value: Result<(), E>) -> Result<(), E> {
+    if
+        value.is_err()
+    { return Ok(()); }
+    Err(error)
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    let key = (RUST_INVERTED_RESULT_GUARD.id(), 2);
+    assert!(parity.shared.contains(&key), "{parity:?}");
+    assert!(parity.witnesses.iter().any(|witness| witness.key == key
+        && &text[witness.source.clone()] == "value.is_err()"));
+}
+
+#[test]
+fn parenthesized_discard_retains_outer_anchor_and_inner_call_evidence() {
+    let text = r#"fn f(input: Input) {
+    (
+        validate(input)
+    );
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    let key = (RUST_IGNORED_VALIDATION_RESULT.id(), 2);
+    assert!(parity.shared.contains(&key), "{parity:?}");
+    assert!(parity.witnesses.iter().any(|witness| witness.key == key
+        && &text[witness.source.clone()] == "validate(input)"));
+}
+
+#[test]
+fn independently_checked_target_is_not_paired_with_unrelated_admission_guard() {
+    let text = r#"fn f(actor: Input, target: Input) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    if !authorize(target) { return Err(error); }
+    save(target)?;
+    Ok(())
+}
+fn g(checked: Option<u8>, actual: Option<u8>) -> Result<(), E> {
+    if checked.is_none() { return Err(error); }
+    if actual.is_none() { return Err(error); }
+    actual.unwrap();
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.targets.iter().all(|candidate|
+        candidate.rule_id != RUST_GUARD_TARGET_MISMATCH.id()));
+}
+
+#[test]
+fn unrelated_or_branch_local_check_cannot_discharge_target_mismatch() {
+    let text = r#"fn f(actor: Input, target: Input) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    if !validate(target) { return Err(error); }
+    save(target)?;
+    Ok(())
+}
+fn g(actor: Input, target: Input, flag: bool) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    if flag { if !authorize(target) { return Err(error); } }
+    save(target)?;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.targets.iter().filter(|candidate|
+        candidate.rule_id == RUST_GUARD_TARGET_MISMATCH.id()).count(), 2);
+}
+
+#[test]
+fn different_admission_functions_do_not_discharge_target_mismatch() {
+    let text = r#"fn f(actor: Input, target: Input) -> Result<(), E> {
+    if !authorize_delete(actor) { return Err(error); }
+    if !authorize_read(target) { return Err(error); }
+    delete(target)?;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.targets.iter().any(|candidate|
+        candidate.rule_id == RUST_GUARD_TARGET_MISMATCH.id()
+        && text[candidate.guard.clone()].contains("authorize_delete")));
+}
+
+#[test]
+fn parenthesized_success_tail_retains_statement_anchor_and_inner_evidence() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(input);
+    (
+        Ok(())
+    )
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    let key = (RUST_VALIDATION_BEFORE_SUCCESS.id(), 3);
+    assert!(parity.shared.contains(&key), "{parity:?}");
+    assert!(parity.witnesses.iter().any(|witness| witness.key == key
+        && &text[witness.anchor..witness.anchor + 1] == "("
+        && &text[witness.source.clone()] == "validate(input)"
+        && &text[witness.sink.clone()] == "Ok(())"));
+}
+
+#[test]
+fn explicit_parenthesized_success_retains_return_evidence() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(input);
+    return (
+        Ok(())
+    );
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    let key = (RUST_VALIDATION_BEFORE_SUCCESS.id(), 3);
+    assert!(parity.shared.contains(&key), "{parity:?}");
+    assert!(parity.witnesses.iter().any(|witness| witness.key == key
+        && text[witness.sink.clone()].starts_with("return (")));
+}
