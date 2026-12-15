@@ -382,6 +382,8 @@ async fn storage_boundary_rejects_tag_and_non_positive_revision() {
         color: Set(None),
         image_media_id: Set(None),
         cover_media_id: Set(None),
+        image_assignment_id: Set(None),
+        cover_assignment_id: Set(None),
         revision: Set(1),
         created_at: Set(now),
         updated_at: Set(now),
@@ -405,6 +407,8 @@ async fn storage_boundary_rejects_tag_and_non_positive_revision() {
         color: Set(None),
         image_media_id: Set(None),
         cover_media_id: Set(None),
+        image_assignment_id: Set(None),
+        cover_assignment_id: Set(None),
         revision: Set(0),
         created_at: Set(now),
         updated_at: Set(now),
@@ -573,6 +577,25 @@ async fn staged_media_assignment_columns_reject_unpaired_and_duplicate_slot_ids(
         "UPDATE taxonomy_category_presentations SET cover_media_id = $3, image_assignment_id = $4, cover_assignment_id = $5, revision = 2 WHERE tenant_id = $1 AND term_id = $2",
         vec![tenant_id.into(), category_id.into(), asset.into(), assignment.into(), other_assignment.into()],
     )).await.expect("distinct paired identities");
+
+    // The owner refuses protected detachment as a domain conflict before the SQL fence.
+    let cleared = service.set_category_presentation(
+        tenant_id, admin(), category_id,
+        SetTaxonomyCategoryPresentationInput {
+            icon_key: None, color: None,
+            image_media_id: None, cover_media_id: None,
+            expected_revision: Some(2),
+        }, None,
+    ).await.expect_err("legacy clear must refuse protected slots");
+    assert!(matches!(cleared, TaxonomyError::Conflict(_)));
+    let deleted = service.delete_term(tenant_id, category_id, admin())
+        .await.expect_err("generic delete must refuse protected slots");
+    assert!(matches!(deleted, TaxonomyError::Conflict(_)));
+    let current = service.get_category_presentation(tenant_id, admin(), category_id)
+        .await.expect("protected presentation survives both refused commands");
+    assert_eq!(current.revision, 2);
+    assert_eq!(current.image_media_id, Some(asset.into()));
+    assert_eq!(current.cover_media_id, Some(asset.into()));
 
     for sql in [
         "UPDATE taxonomy_category_presentations SET image_media_id = $3, revision = 3 WHERE tenant_id = $1 AND term_id = $2",

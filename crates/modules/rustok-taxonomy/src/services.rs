@@ -463,6 +463,12 @@ impl TaxonomyService {
                 "Module-owned Taxonomy terms must be deleted by their owning module",
             ));
         }
+        if term.kind == TaxonomyTermKind::Category {
+            crate::category_presentation::ensure_category_media_delete_allowed_in_tx(
+                &txn, tenant_id, term_id,
+            )
+            .await?;
+        }
         let translations = taxonomy_term_translation::Entity::find()
             .filter(taxonomy_term_translation::Column::TermId.eq(term_id))
             .filter(taxonomy_term_translation::Column::TenantId.eq(tenant_id))

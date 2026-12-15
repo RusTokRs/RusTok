@@ -99,6 +99,12 @@ See [CRATE_API.md](CRATE_API.md#transactional-module-route-and-strict-hierarchy-
 
 ### Known Limitations / Pending Implementation
 
+Category Media assignment identities are represented in owner persistence; legacy
+presentation and Category deletion commands reject protected detachment under the
+Category lock. The database fence remains installed. The proposed retention ADR
+is not active: no assignment writer, Events detachment publication/subscriber or
+legacy backfill is enabled. See [Category Media retention boundary](docs/README.md#category-media-retention-boundary).
+
 The new strict-reader regression and server real-owner adapter tests are authored,
 not compiled or executed in the current environment (Cargo absent). Full migration,
 PostgreSQL contention and mounted Forum/SEO/Search/native paths remain acceptance

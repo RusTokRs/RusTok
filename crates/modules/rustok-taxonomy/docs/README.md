@@ -180,7 +180,7 @@ omits them.
 ## Category Media retention boundary
 
 The [Category Media retention ADR](../../../../DECISIONS/2026-12-15-taxonomy-category-media-retention.md)
-is proposed, not implemented. Current presentation admission validates public
+is proposed and not active. Current presentation admission validates public
 Media references and rejects nil UUIDs in either slot before consulting the
 validator. It does not establish a durable Media hold. Slot assignment identity,
 confirmed retention, detachment delivery and legacy cutover remain open.
@@ -190,3 +190,10 @@ image/cover references remain unprotected with NULL assignment IDs. No active
 writer or backfill may populate the slots before the complete retention cutover.
 The migration rejects unpaired, nil and same-row duplicated assignment IDs and
 refuses rollback when identities exist. These checks are not hold confirmation.
+
+Owner persistence now reads the nullable assignment IDs. Legacy thumbnail/full
+presentation updates and both generic and cleanup-backed Category deletes refuse
+protected detachment as a domain conflict under the canonical Category lock.
+Metadata-only updates retain both IDs. This is a temporary transactional guard,
+not detachment delivery; the SQL fence remains installed. No Events publisher or
+subscriber is activated, and the focused source regression is not executed.

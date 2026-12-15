@@ -152,3 +152,9 @@ existing writers. Host authority pairing and authorization, local slot commit,
 committed-detachment delivery and backfill remain required before activation.
 
 The staged host publication checks an explicit deployment binding against the selected public image and asset read/write instances. No deployment seeds it by default. A temporary storage fence prevents reassignment or deletion of populated slot identities (including cascading category deletion) until the coordinated detachment writer and subscriber are installed. Protected-slot clear/delete are intentionally blocked during preparation; no production slot is populated by these stages. Replace the temporary fence only as part of complete cutover. Existing unprotected rows remain writable.
+
+Owner persistence now includes the staged nullable assignment identities. Legacy
+presentation CAS and Category deletion check protected detachment while holding
+the Category lock, returning a domain conflict before destructive work. This is
+an additional source guard, not an Events writer or release consumer. The SQL
+fence and proposed status remain unchanged; no verification has run.

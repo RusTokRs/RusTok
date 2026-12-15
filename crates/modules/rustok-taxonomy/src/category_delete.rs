@@ -160,6 +160,10 @@ where
             "Module-owned Categories must be deleted by their owning module",
         ).into());
     }
+    crate::category_presentation::ensure_category_media_delete_allowed_in_tx(
+        txn, tenant_id, category_id,
+    )
+    .await?;
     if let Some(expected) = expected_leaf_revision {
         if term.revision != expected {
             return Err(TaxonomyError::conflict("Category owner revision changed before deletion").into());

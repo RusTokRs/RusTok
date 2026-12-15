@@ -613,3 +613,14 @@ production-validation evidence. Until then the browser packet remains
 - [`docs/architecture/taxonomy-flex-category-platform-plan.md`](../../../../docs/architecture/taxonomy-flex-category-platform-plan.md)
 - [`docs/route-registry-recovery.md`](./route-registry-recovery.md)
 - [`../README.md`](../README.md)
+
+## Category Media retention continuation (2026-12-15)
+
+The owner entity reads the staged assignment columns. Legacy mutation and
+Category deletion paths check protected detachment inside the canonical Category
+transaction, before destructive cleanup/evidence; protected removal is refused
+while the SQL fence stays active. Existing unprotected writes still work.
+The regression is authored but not compiled or run. Next: wire a typed committed
+detachment event and named replay-safe Media consumer together, then enable the
+confirmed-retain writer, coordinated fence replacement and backfill. The ADR
+remains Proposed; there is no active retention guarantee.

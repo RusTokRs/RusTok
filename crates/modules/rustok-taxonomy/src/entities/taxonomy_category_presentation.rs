@@ -13,6 +13,8 @@ pub struct Model {
     pub color: Option<String>,
     pub image_media_id: Option<Uuid>,
     pub cover_media_id: Option<Uuid>,
+    pub image_assignment_id: Option<Uuid>,
+    pub cover_assignment_id: Option<Uuid>,
     pub revision: i64,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,

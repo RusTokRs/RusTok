@@ -256,6 +256,8 @@ async fn persist_category_presentation(
                 color: Set(color.clone()),
                 image_media_id: Set(image_media_id.map(TaxonomyCategoryMediaId::into_uuid)),
                 cover_media_id: Set(cover_media_id.map(TaxonomyCategoryMediaId::into_uuid)),
+                image_assignment_id: Set(None),
+                cover_assignment_id: Set(None),
                 revision: Set(1),
                 created_at: Set(now),
                 updated_at: Set(now),
@@ -284,6 +286,7 @@ async fn persist_category_presentation(
 
             let image_uuid = image_media_id.map(TaxonomyCategoryMediaId::into_uuid);
             let cover_uuid = cover_media_id.map(TaxonomyCategoryMediaId::into_uuid);
+            ensure_legacy_media_change_allowed(&existing, image_uuid, cover_uuid)?;
             if existing.icon_key == icon_key
                 && existing.color == color
                 && existing.image_media_id == image_uuid
@@ -342,6 +345,36 @@ async fn persist_category_presentation(
             })
         }
     }
+}
+
+// Under the canonical Category lock, legacy writers must not detach an
+// assignment before the selected Events publisher and subscriber are wired.
+// The storage trigger remains the final defense.
+fn ensure_legacy_media_change_allowed(
+    existing: &taxonomy_category_presentation::Model,
+    image_media_id: Option<Uuid>,
+    cover_media_id: Option<Uuid>,
+) -> TaxonomyResult<()> {
+    if (existing.image_assignment_id.is_some() && existing.image_media_id != image_media_id)
+        || (existing.cover_assignment_id.is_some() && existing.cover_media_id != cover_media_id)
+    {
+        return Err(TaxonomyError::conflict(
+            "Category Media assignment requires coordinated detachment",
+        ));
+    }
+    Ok(())
+}
+
+/// The caller must already hold the canonical Category row lock.
+pub(crate) async fn ensure_category_media_delete_allowed_in_tx(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    term_id: Uuid,
+) -> TaxonomyResult<()> {
+    if let Some(existing) = category_presentation_row(txn, tenant_id, term_id).await? {
+        ensure_legacy_media_change_allowed(&existing, None, None)?;
+    }
+    Ok(())
 }
 
 async fn validate_media_references(
