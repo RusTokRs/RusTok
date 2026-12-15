@@ -1667,7 +1667,7 @@ safe = { OUTER("ok") }
     bundle
         .add_function("OUTER", move |_, _| {
             observed.fetch_add(1, Ordering::Relaxed);
-            FluentValue::from("Called")
+            FluentValue::from(1)
         })
         .unwrap();
     let observed = Arc::clone(&calls);
@@ -1716,10 +1716,10 @@ safe = { OUTER("ok") }
     args.set("n", number(limit / 2));
     let mut errors = Vec::new();
     let message = bundle.get_message("metadata").unwrap();
-    assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), "Called");
+    assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), "1");
     assert!(errors.is_empty());
     let safe = bundle.get_message("safe").unwrap();
-    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Called");
+    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "1");
     assert!(errors.is_empty());
     assert_eq!(calls.load(Ordering::Relaxed), 2);
 }
