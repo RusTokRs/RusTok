@@ -5139,6 +5139,36 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Local logical correctness. **Review:** Adjacent literal assignments to the same simple name; no state graph or external observation is inferred.
 - **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
 
+### P-RUST-CALCULATION-OVERWRITTEN — Calculated value overwritten before use
+
+- **Category:** Local data flow and operation ordering. **Review:** Adjacent simple arithmetic initializer or assignment and literal replacement of the same name, including typed local bindings. Operator effects and drop behavior remain unresolved.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-VALIDATION-BEFORE-SUCCESS — Named validation result before success
+
+- **Category:** Local data flow and operation ordering. **Review:** A validation/admission-named call (including await) bound immediately before a unit Ok return. Explicit error propagation is excluded; unit-returning validation and deliberate policies remain valid.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-MUTATION-BEFORE-SUCCESS — Mutation result ignored before success
+
+- **Category:** Local data flow and operation ordering. **Review:** A direct one-name-argument save/insert/update/delete/remove/persist-shaped call discarded or bound immediately before a unit Ok return. No fallibility or durable effect is inferred.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-GUARD-TARGET-MISMATCH — Guard checks a different target
+
+- **Category:** Local data flow and operation ordering. **Review:** An early rejecting authorization-like guard followed by a fallible mutation with a different simple argument, or an early is_none/is_err rejection followed by unwrap/expect on another named receiver. Actor/target relationships and independent invariants require owner evidence.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-MUTATION-BEFORE-VALIDATION — Mutation precedes rejecting validation
+
+- **Category:** Local data flow and operation ordering. **Review:** A direct fallible mutation followed immediately by a rejecting negated validation-like guard on the same simple argument. A postcondition inside a transaction may be intentional.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-REPEATED-MUTATION — Adjacent identical mutation calls
+
+- **Category:** Local data flow and operation ordering. **Review:** Adjacent direct fallible mutation-like calls with identical simple receiver or unqualified function, method, and argument. Idempotency, receiver changes, and deliberately repeated effects are not established.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
 ### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
 
 - **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
@@ -5397,6 +5427,12 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-DISCARDED-CALCULATION: Discarded ordinary arithmetic over names/literals; overloaded operators and deliberate checks require review.
 - P-RUST-CONFIG-SHADOWED-BY-LITERAL: Adjacent same-name local bindings from a direct config/settings field followed by a literal; configuration precedence remains owner review.
 - P-RUST-IMMEDIATE-STATE-OVERWRITE: Adjacent literal assignments to the same simple name; no state graph or external observation is inferred.
+- P-RUST-CALCULATION-OVERWRITTEN: Adjacent simple arithmetic initializer or assignment and literal replacement of the same name, including typed local bindings. Operator effects and drop behavior remain unresolved.
+- P-RUST-VALIDATION-BEFORE-SUCCESS: A validation/admission-named call (including await) bound immediately before a unit Ok return. Explicit error propagation is excluded; unit-returning validation and deliberate policies remain valid.
+- P-RUST-MUTATION-BEFORE-SUCCESS: A direct one-name-argument save/insert/update/delete/remove/persist-shaped call discarded or bound immediately before a unit Ok return. No fallibility or durable effect is inferred.
+- P-RUST-GUARD-TARGET-MISMATCH: An early rejecting authorization-like guard followed by a fallible mutation with a different simple argument, or an early is_none/is_err rejection followed by unwrap/expect on another named receiver. Actor/target relationships and independent invariants require owner evidence.
+- P-RUST-MUTATION-BEFORE-VALIDATION: A direct fallible mutation followed immediately by a rejecting negated validation-like guard on the same simple argument. A postcondition inside a transaction may be intentional.
+- P-RUST-REPEATED-MUTATION: Adjacent direct fallible mutation-like calls with identical simple receiver or unqualified function, method, and argument. Idempotency, receiver changes, and deliberately repeated effects are not established.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
 - P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.

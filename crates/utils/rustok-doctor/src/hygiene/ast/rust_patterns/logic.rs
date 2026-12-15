@@ -113,7 +113,11 @@ fn local_binding(statement: &Stmt) -> Option<(&Ident, &Expr)> {
     if !local.attrs.is_empty() {
         return None;
     }
-    let Pat::Ident(binding) = &local.pat else {
+    let pattern = match &local.pat {
+        Pat::Type(typed) => typed.pat.as_ref(),
+        pattern => pattern,
+    };
+    let Pat::Ident(binding) = pattern else {
         return None;
     };
     let init = local.init.as_ref()?;
@@ -132,14 +136,169 @@ fn config_field(expr: &Expr) -> bool {
 }
 
 fn literal_assignment(statement: &Stmt) -> Option<(&Ident, &Expr)> {
+    let (binding, value) = assignment(statement)?;
+    literal(value).then_some((binding, value))
+}
+
+fn arithmetic(expr: &Expr) -> bool {
+    matches!(strip_parens(expr), Expr::Binary(binary)
+        if binary.attrs.is_empty()
+            && matches!(&binary.op, BinOp::Add(_) | BinOp::Sub(_) | BinOp::Mul(_) | BinOp::Div(_) | BinOp::Rem(_))
+            && simple_operand(&binary.left) && simple_operand(&binary.right))
+}
+
+#[derive(PartialEq, Eq)]
+struct SimpleCall<'a> {
+    receiver: Option<&'a Ident>,
+    method: &'a Ident,
+    argument: &'a Ident,
+    awaited: bool,
+}
+
+// Track only one simple argument and a simple receiver or unqualified function.
+// In particular, do not compare arbitrary expressions that can execute code.
+fn simple_call(expr: &Expr) -> Option<SimpleCall<'_>> {
+    match strip_parens(expr) {
+        Expr::Await(awaited) if awaited.attrs.is_empty() => {
+            let mut call = simple_call(&awaited.base)?;
+            if call.awaited {
+                return None;
+            }
+            call.awaited = true;
+            Some(call)
+        }
+        Expr::MethodCall(call)
+            if call.attrs.is_empty() && call.turbofish.is_none() && call.args.len() == 1 =>
+        {
+            Some(SimpleCall {
+                receiver: Some(name(&call.receiver)?),
+                method: &call.method,
+                argument: name(call.args.first()?)?,
+                awaited: false,
+            })
+        }
+        Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
+            Some(SimpleCall {
+                receiver: None,
+                method: name(&call.func)?,
+                argument: name(call.args.first()?)?,
+                awaited: false,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn mutation_name(method: &Ident) -> bool {
+    let method = method.to_string();
+    ["save", "insert", "update", "delete", "remove", "persist"]
+        .iter()
+        .any(|prefix| method == *prefix || method.strip_prefix(*prefix).is_some_and(|suffix| suffix.starts_with('_')))
+}
+
+fn admission_name(method: &Ident) -> bool {
+    let method = method.to_string();
+    ["authorize", "is_authorized", "can_access", "has_permission"]
+        .iter()
+        .any(|prefix| method == *prefix || method.strip_prefix(*prefix).is_some_and(|suffix| suffix.starts_with('_')))
+}
+
+fn fallible_mutation(statement: &Stmt) -> Option<SimpleCall<'_>> {
+    let Stmt::Expr(expr, Some(_)) = statement else {
+        return None;
+    };
+    let Expr::Try(tried) = strip_parens(expr) else {
+        return None;
+    };
+    if !tried.attrs.is_empty() {
+        return None;
+    }
+    let call = simple_call(&tried.expr)?;
+    mutation_name(call.method).then_some(call)
+}
+
+fn rejection_guard(statement: &Stmt) -> Option<&Expr> {
+    let Stmt::Expr(expr, _) = statement else {
+        return None;
+    };
+    let Expr::If(guard) = strip_parens(expr) else {
+        return None;
+    };
+    if !guard.attrs.is_empty() || guard.else_branch.is_some() {
+        return None;
+    }
+    let rejected = direct_return(&guard.then_branch)?;
+    (result_constructor(rejected, "Err") || name(rejected).is_some_and(|ident| ident == "None"))
+        .then_some(guard.cond.as_ref())
+}
+
+fn negative_validation(statement: &Stmt) -> Option<SimpleCall<'_>> {
+    let Expr::Unary(negated) = strip_parens(rejection_guard(statement)?) else {
+        return None;
+    };
+    if !negated.attrs.is_empty() || !matches!(&negated.op, UnOp::Not(_)) {
+        return None;
+    }
+    let call = simple_call(&negated.expr)?;
+    predicate_method_name(&call.method.to_string()).then_some(call)
+}
+
+fn checked_receiver(statement: &Stmt) -> Option<&Ident> {
+    let Expr::MethodCall(check) = strip_parens(rejection_guard(statement)?) else {
+        return None;
+    };
+    if !check.attrs.is_empty() || !check.args.is_empty() || check.turbofish.is_some()
+        || !matches!(check.method.to_string().as_str(), "is_none" | "is_err")
+    {
+        return None;
+    }
+    name(&check.receiver)
+}
+
+fn unwrapped_receiver(statement: &Stmt) -> Option<&Ident> {
+    let expr = match statement {
+        Stmt::Expr(expr, _) => expr,
+        Stmt::Local(local) if local.attrs.is_empty() => {
+            let init = local.init.as_ref()?;
+            if init.diverge.is_some() {
+                return None;
+            }
+            &init.expr
+        }
+        _ => return None,
+    };
+    let Expr::MethodCall(call) = strip_parens(expr) else {
+        return None;
+    };
+    if !call.attrs.is_empty() || call.turbofish.is_some()
+        || !(call.method == "unwrap" && call.args.is_empty()
+            || call.method == "expect" && call.args.len() == 1
+                && matches!(call.args.first().map(strip_parens), Some(Expr::Lit(lit)) if lit.attrs.is_empty() && matches!(&lit.lit, Lit::Str(_))))
+    {
+        return None;
+    }
+    name(&call.receiver)
+}
+
+fn successful_exit(statement: &Stmt) -> bool {
+    match statement {
+        Stmt::Expr(Expr::Return(ret), _) if ret.attrs.is_empty() =>
+            ret.expr.as_deref().is_some_and(|expr| result_constructor(expr, "Ok")),
+        Stmt::Expr(expr, None) => result_constructor(expr, "Ok"),
+        _ => false,
+    }
+}
+
+fn assignment(statement: &Stmt) -> Option<(&Ident, &Expr)> {
     let Stmt::Expr(Expr::Assign(assign), Some(_)) = statement else {
         return None;
     };
-    if !assign.attrs.is_empty() || !literal(&assign.right) {
+    if !assign.attrs.is_empty() {
         return None;
     }
     Some((name(&assign.left)?, &assign.right))
 }
+
 
 impl RustPatternVisitor<'_> {
     pub(super) fn check_logic_binary(&mut self, item: &ExprBinary) {
@@ -245,11 +404,7 @@ impl RustPatternVisitor<'_> {
                 "Verify the actual return contract. Propagate errors or enforce the boolean decision; retain intentional unit-returning or side-effect-only validation.",
             );
         }
-        if let Expr::Binary(binary) = strip_parens(expr)
-            && binary.attrs.is_empty()
-            && matches!(&binary.op, BinOp::Add(_) | BinOp::Sub(_) | BinOp::Mul(_) | BinOp::Div(_) | BinOp::Rem(_))
-            && simple_operand(&binary.left) && simple_operand(&binary.right)
-        {
+        if arithmetic(expr) {
             self.add(
                 line, RUST_DISCARDED_CALCULATION, "Arithmetic Result Discarded", super::Severity::Medium,
                 "An ordinary arithmetic expression over simple names or literals discards its result without storing or returning it.",
@@ -258,8 +413,90 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+
+    fn check_flow_pair(&mut self, first: &Stmt, second: &Stmt) {
+        let line = second.span().start().line;
+        let overwritten = local_binding(first).zip(local_binding(second))
+            .or_else(|| assignment(first).zip(assignment(second)))
+            .or_else(|| local_binding(first).zip(assignment(second)));
+        if let Some(((original, value), (replacement, new_value))) = overwritten
+            && original == replacement && arithmetic(value) && literal(new_value)
+        {
+            self.add(
+                line, RUST_CALCULATION_OVERWRITTEN, "Calculated Value Immediately Overwritten", super::Severity::Medium,
+                "A simple arithmetic result is stored and immediately replaced by a literal in the same name. The first value has no visible intervening consumer.",
+                "Check whether the computed value was intended to survive. Preserve intentional shadowing, overflow checks, operator effects and drop semantics.",
+            );
+        }
+
+        if successful_exit(second) {
+            if let Some((_, value)) = local_binding(first)
+                && call_name(value).is_some_and(|method| predicate_method_name(&method.to_string()))
+            {
+                self.add(
+                    line, RUST_VALIDATION_BEFORE_SUCCESS, "Named Validation Result Before Unconditional Success", super::Severity::High,
+                    "A validation-like result is bound to a name immediately before returning Ok(()), without inspecting or propagating it.",
+                    "Review the actual validation contract. Enforce the returned decision or propagate its error; retain intentional unit-returning validation and explicitly justified success policies.",
+                );
+            }
+            if let Some(value) = discarded(first).or_else(|| local_binding(first).map(|(_, value)| value))
+                && let Some(call) = simple_call(value)
+                && mutation_name(call.method)
+            {
+                self.add(
+                    line, RUST_MUTATION_BEFORE_SUCCESS, "Mutation Result Ignored Before Success", super::Severity::High,
+                    "A mutation-shaped call result is discarded or bound immediately before returning Ok(()), with no visible error propagation.",
+                    "Verify whether the operation is fallible. Propagate required failures or implement an explicit best-effort policy and reconciliation.",
+                );
+            }
+        }
+
+        if let Some(guard) = negative_validation(first)
+            && let Some(operation) = fallible_mutation(second)
+            && admission_name(guard.method) && guard.argument != operation.argument
+        {
+            self.add(
+                line, RUST_GUARD_TARGET_MISMATCH, "Admission Check and Mutation Use Different Names", super::Severity::High,
+                "A rejecting authorization-like guard checks one simple argument, but the immediately following mutation uses a different one.",
+                "Verify that the admission decision covers the actual mutation target and tenant/scope. An actor, parent or capability may deliberately differ from the target; names alone cannot prove a bypass.",
+            );
+        }
+
+        if let (Some(checked), Some(consumed)) = (checked_receiver(first), unwrapped_receiver(second))
+            && checked != consumed
+        {
+            self.add(
+                line, RUST_GUARD_TARGET_MISMATCH, "Guard and Unwrap Use Different Names", super::Severity::Medium,
+                "An early rejection guard checks one named Option/Result-like receiver, but the next unwrap or expect consumes a different receiver.",
+                "Verify which value the guard is meant to protect. Use the matching checked value or establish an independent invariant for the consumed receiver.",
+            );
+        }
+
+        if let Some(operation) = fallible_mutation(first)
+            && let Some(guard) = negative_validation(second)
+            && operation.argument == guard.argument
+        {
+            self.add(
+                line, RUST_MUTATION_BEFORE_VALIDATION, "Mutation Precedes Rejecting Validation", super::Severity::High,
+                "A mutation-shaped call propagates its own error before a rejecting validation/admission guard checks the same simple argument.",
+                "Verify whether this check is a precondition or postcondition. Enforce preconditions before side effects; for postconditions preserve transactional rollback or explicit recovery.",
+            );
+        }
+
+        if let (Some(first_call), Some(second_call)) = (fallible_mutation(first), fallible_mutation(second))
+            && first_call == second_call
+        {
+            self.add(
+                line, RUST_REPEATED_MUTATION, "Adjacent Identical Mutation Calls", super::Severity::High,
+                "Two adjacent fallible mutation-shaped calls use the same syntactic function or receiver, method and simple argument.",
+                "Check whether the second effect is accidental. Preserve deliberate idempotent retries, repeated writes and operation-specific semantics.",
+            );
+        }
+    }
+
     pub(super) fn check_logic_block(&mut self, block: &Block) {
         for pair in block.stmts.windows(2) {
+            self.check_flow_pair(&pair[0], &pair[1]);
             if let (Some((first, value)), Some((second, replacement))) =
                 (local_binding(&pair[0]), local_binding(&pair[1]))
                 && first == second && config_field(value) && literal(replacement)

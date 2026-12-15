@@ -98,6 +98,8 @@ Native contract review additionally recognizes constant boolean validation/admis
 
 Native logical review also recognizes direct self-comparisons, repeated and complementary simple predicates, repeated adjacent else-if conditions, same-name branch tails, discarded validation-like call results and arithmetic, opposite result guard outcomes, immediately shadowed configuration reads, and adjacent literal assignments to the same name. These remain heuristic: custom operators, intentional recovery, unit-returning validators, configuration precedence, and general state-transition ordering require owner evidence.
 
+Native local data-flow review additionally recognizes immediately overwritten arithmetic results, named validation results followed by unit success, discarded or named mutation results followed by unit success, guard/target mismatches, mutation before a rejecting validation on the same argument, and adjacent identical fallible mutation calls. It examines neighboring statements only and does not infer binding aliases, receiver types, transaction ownership, compensating effects, or general control-flow reachability. Multi-step atomicity and compensation remain owner-review topics.
+
 The AST pass currently emits heuristic findings for cancellation-unsafe method
 calls in select! branch futures (excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync

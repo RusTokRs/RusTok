@@ -93,3 +93,145 @@ mod tests {
     assert!(scan_source(Path::new("tests/logic.rs"), "fn sample(a: bool) { let _ = a && a; }")
         .iter().all(|f| !ids.contains(&f.pattern_id)));
 }
+
+
+#[test]
+fn reports_local_data_flow_and_ordering_candidates() {
+    let source = r#"
+fn arithmetic(x: i32, y: i32) {
+    let mut total: i32 = x + y;
+    total = 0;
+    let count = x * y;
+    let count = 10;
+    amount = x - y;
+    amount = 0;
+}
+fn validation(input: Input) -> Result<(), Error> {
+    let valid = validate(input);
+    Ok(())
+}
+async fn ignored(input: Input) -> Result<(), Error> {
+    let _ = repo.save(input).await;
+    Ok(())
+}
+fn mismatch(a: Id, b: Id) -> Result<(), Error> {
+    if !auth.can_access(a) { return Err(Error); }
+    repo.update(b)?;
+    if first.is_none() { return Err(Error); }
+    let value = second.unwrap();
+    Ok(())
+}
+fn ordered(input: Input) -> Result<(), Error> {
+    repo.save(input)?;
+    if !validate(input) { return Err(Error); }
+    repo.insert(input)?;
+    repo.insert(input)?;
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-CALCULATION-OVERWRITTEN", &[4, 6, 8][..]),
+        ("P-RUST-VALIDATION-BEFORE-SUCCESS", &[12][..]),
+        ("P-RUST-MUTATION-BEFORE-SUCCESS", &[16][..]),
+        ("P-RUST-GUARD-TARGET-MISMATCH", &[20, 22][..]),
+        ("P-RUST-MUTATION-BEFORE-VALIDATION", &[27][..]),
+        ("P-RUST-REPEATED-MUTATION", &[29][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn local_flow_rules_preserve_consumers_and_explicit_propagation() {
+    let source = r#"
+fn arithmetic(x: i32, y: i32) {
+    let mut total: i32 = x + y;
+    consume(total);
+    total = 0;
+    let count = x * y;
+    let count = count + 1;
+    amount = x - y;
+    amount = amount + 1;
+}
+fn validation(input: Input) -> Result<(), Error> {
+    let valid = validate(input);
+    if !valid { return Err(Error); }
+    Ok(())
+}
+async fn checked(input: Input) -> Result<(), Error> {
+    let _ = repo.save(input).await?;
+    Ok(())
+}
+fn ordered(a: Id, b: Id) -> Result<(), Error> {
+    if !auth.can_access(a) { return Err(Error); }
+    repo.update(a)?;
+    if first.is_none() { return Err(Error); }
+    let value = first.unwrap();
+    if !validate(b) { return Err(Error); }
+    repo.insert(b)?;
+    repo.insert(a)?;
+    other.insert(a)?;
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    fn sample(input: Input) -> Result<(), Error> {
+        let valid = validate(input);
+        Ok(())
+    }
+}
+"#;
+    let ids = [
+        "P-RUST-CALCULATION-OVERWRITTEN",
+        "P-RUST-VALIDATION-BEFORE-SUCCESS",
+        "P-RUST-MUTATION-BEFORE-SUCCESS",
+        "P-RUST-GUARD-TARGET-MISMATCH",
+        "P-RUST-MUTATION-BEFORE-VALIDATION",
+        "P-RUST-REPEATED-MUTATION",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    assert!(findings.iter().all(|f| !ids.contains(&f.pattern_id)));
+    let test_source = "fn sample(x: i32) { let n = x + 1; let n = 0; }";
+    assert!(scan_source(Path::new("tests/flow.rs"), test_source)
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}
+
+#[test]
+fn typed_config_shadowing_is_detected() {
+    let source = "fn sample() {\n let limit: u32 = config.limit;\n let limit: u32 = 5;\n}";
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    assert!(findings.iter().any(|f| f.pattern_id == "P-RUST-CONFIG-SHADOWED-BY-LITERAL" && f.line == 3));
+}
+
+
+#[test]
+fn local_flow_distinguishes_await_and_propagation_shapes() {
+    let source = r#"
+async fn distinct(input: Input) -> Result<(), Error> {
+    repo.save(input).await?;
+    repo.save(input)?;
+    let saved = repo.insert(input).await?;
+    Ok(())
+}
+fn named(input: Input) -> Result<(), Error> {
+    let outcome = repo.save(input);
+    return Ok(());
+}
+fn explicit(input: Input) -> Result<(), Error> {
+    let valid = validate(input);
+    return Ok(());
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    assert!(findings.iter().all(|f| f.pattern_id != "P-RUST-REPEATED-MUTATION"));
+    for (id, expected) in [
+        ("P-RUST-MUTATION-BEFORE-SUCCESS", 10),
+        ("P-RUST-VALIDATION-BEFORE-SUCCESS", 14),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, [expected], "{id}");
+    }
+}
