@@ -2069,3 +2069,40 @@ fn expression_depth_is_bounded_across_references_and_recovers_after_exhaustion()
     assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Safe");
     assert!(errors.is_empty());
 }
+
+#[test]
+fn nonfinite_callback_results_and_arguments_stop_nested_evaluation() {
+    use fluent_bundle::{
+        FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue,
+        resolver::ResolverError,
+    };
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    const SOURCE: &str = "direct = { BAD() }\nnested = { TOUCH(BAD(), TOUCH()) }\nargument = { TOUCH($n, TOUCH()) }\nselected = { BAD() ->\n   *[other] { TOUCH() }\n}\nsafe = { TOUCH() }\n";
+
+    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+        bundle.add_function("BAD", move |_, _| FluentValue::from(invalid)).unwrap();
+        bundle.add_function("TOUCH", move |_, _| {
+            observed.fetch_add(1, Ordering::Relaxed);
+            FluentValue::from("Safe")
+        }).unwrap();
+        bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+        let mut args = FluentArgs::new();
+        args.set("n", FluentValue::from(invalid));
+        for key in ["direct", "nested", "argument", "selected"] {
+            let message = bundle.get_message(key).unwrap();
+            let mut errors = Vec::new();
+            let _ = bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
+            assert_eq!(errors, vec![FluentError::ResolverError(ResolverError::InvalidNumber)], "{key}");
+            assert_eq!(calls.load(Ordering::Relaxed), 0, "{key}");
+        }
+        let mut errors = Vec::new();
+        let message = bundle.get_message("safe").unwrap();
+        assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), "Safe");
+        assert!(errors.is_empty());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+}

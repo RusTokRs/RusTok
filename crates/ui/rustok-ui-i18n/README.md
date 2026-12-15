@@ -435,3 +435,9 @@ evaluation across message references and call arguments, separately from the
 parser's per-source nesting limit, counted steps and expanded placeables.
 Exhaustion produces `ExpressionDepthLimitExceeded`, aborts buffered and
 streaming resolution, and does not carry state into subsequent formatting calls.
+
+Raw Rust function calls reject non-finite numeric arguments and results with
+`ResolverError::InvalidNumber` before evaluating later arguments, invoking
+an enclosing callback or selecting a default variant. This also applies to
+raw bundle use outside the checked UI facade. Finite custom numeric values
+retain the existing formatting and selector-specific admission rules.

@@ -351,6 +351,17 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         value.write_without_formatter(w, self)
     }
 
+    // Raw bundles accept host-defined Fluent values as well as the checked
+    // UI facade. Never forward non-finite numbers into another callback.
+    fn reject_nonfinite_number(&mut self, value: &FluentValue<'_>) -> bool {
+        if matches!(value, FluentValue::Number(number) if !number.value.is_finite()) {
+            self.add_error(ResolverError::InvalidNumber);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Resolve a registered function consistently for interpolation and selectors.
     /// None denotes an unknown function; Error denotes a failed known call.
     pub(super) fn resolve_function(
@@ -395,6 +406,9 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             self.add_error(ResolverError::FunctionFailed { id: id.to_string() });
             return Some(FluentValue::Error);
         }
+        if self.reject_nonfinite_number(&result) {
+            return Some(FluentValue::Error);
+        }
         if !self.charge_argument_bytes(argument_payload_bytes(&result)) {
             return Some(FluentValue::Error);
         }
@@ -437,7 +451,8 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
                     return (resolved_positional, resolved_named);
                 }
                 let value = expr.resolve(self);
-                let failed = matches!(value, FluentValue::Error);
+                let failed = matches!(value, FluentValue::Error)
+                    || self.reject_nonfinite_number(&value);
                 resolved_positional.push(value);
                 if failed || self.dirty || self.error_count != before {
                     return (resolved_positional, resolved_named);
@@ -448,7 +463,8 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
                     break;
                 }
                 let value = arg.value.resolve(self);
-                let failed = matches!(value, FluentValue::Error);
+                let failed = matches!(value, FluentValue::Error)
+                    || self.reject_nonfinite_number(&value);
                 resolved_named.set(arg.name.name, value);
                 if failed || self.dirty || self.error_count != before {
                     break;
