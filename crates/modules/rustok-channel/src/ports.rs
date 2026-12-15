@@ -15,6 +15,7 @@ use rustok_channel_ports::{
 };
 use rustok_channel_ports::{
     CHANNEL_SECTION_ROUTES_READ_CLAIM, ChannelSectionAliases, ChannelSectionRoutesReadPort,
+    CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopRoutes, ChannelShopRoutesReadPort,
     DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
@@ -214,6 +215,49 @@ impl ChannelSectionRoutesReadPort for crate::ChannelService {
                 forum_segment: (forum != DEFAULT_FORUM_SEGMENT).then_some(forum),
             }
         }).collect())
+    }
+}
+
+pub fn in_process_shop_routes_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelShopRoutesReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelShopRoutesReadPort for crate::ChannelService {
+    async fn read_shop_routes(
+        &self,
+        context: PortContext,
+        selected: Option<&rustok_api::ChannelContext>,
+        locales: &[String],
+    ) -> Result<ChannelShopRoutes, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::Service
+            || context.actor.id.trim().is_empty()
+            || !context.claims.iter().any(|claim| claim == CHANNEL_SHOP_ROUTES_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.shop_routes_forbidden",
+                "Channel Shop routes require the dedicated service grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        if selected.is_some_and(|channel| channel.id.is_nil())
+            || budget > std::time::Duration::from_secs(30)
+        {
+            return Err(PortError::validation(
+                "channel.shop_routes_request_invalid",
+                "Channel Shop routes require a valid selection and a deadline within 30 seconds",
+            ));
+        }
+        bounded_channel_read(
+            budget,
+            self.read_shop_route_projection(tenant_id, selected, locales),
+            map_channel_error,
+        )
+        .await
     }
 }
 

@@ -122,7 +122,7 @@ pub async fn read_admitted_shop_routes(
     if request.channel_id.is_some() && selected.is_none() {
         return Ok(None);
     }
-    read_shop_routes(host.db(), tenant.id, locales, selected.as_ref())
+    read_shop_routes(Some(&host), tenant.id, locales, selected.as_ref())
         .await
         .map(Some)
         .map_err(|_| ())

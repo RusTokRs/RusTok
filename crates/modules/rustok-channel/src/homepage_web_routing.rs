@@ -1,10 +1,12 @@
 //! Web routing overrides attached to Channel homepage profiles, not to mobile targets.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use rustok_api::{ChannelContext, TenantLocale};
-use rustok_channel_ports::{DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT};
+use rustok_channel_ports::{
+    ChannelShopLocaleRoute, ChannelShopRoutes, DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
+};
 use rustok_core::tenant_validation::TenantIdentifierValidator;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -164,7 +166,7 @@ impl ChannelHomepages {
 impl ChannelService {
     /// Only a verified Web target can override its channel's routing defaults.
     /// Reads the current owner row rather than a cached settings snapshot.
-    pub async fn storefront_homepage_web_routing(
+    pub(crate) async fn storefront_homepage_web_routing(
         &self, tenant_id: Uuid, selected: &ChannelContext,
     ) -> ChannelResult<HomepageWebRouting> {
         if selected.tenant_id != tenant_id || !selected.is_active {
@@ -192,6 +194,42 @@ impl ChannelService {
             None
         };
         Ok(profile.effective_web_routing(target))
+    }
+
+    pub(crate) async fn read_shop_route_projection(
+        &self,
+        tenant_id: Uuid,
+        selected: Option<&ChannelContext>,
+        locales: &[String],
+    ) -> ChannelResult<ChannelShopRoutes> {
+        let routing = match selected {
+            Some(channel) => self.storefront_homepage_web_routing(tenant_id, channel).await?,
+            None => {
+                let any = channel::Entity::find()
+                    .filter(channel::Column::TenantId.eq(tenant_id))
+                    .select_only()
+                    .column(channel::Column::Id)
+                    .into_tuple::<Uuid>()
+                    .one(&self.db)
+                    .await?;
+                if any.is_none() {
+                    return Ok(ChannelShopRoutes::TenantWithoutChannels);
+                }
+                HomepageWebRouting::default()
+            }
+        };
+        let mut seen = HashSet::new();
+        Ok(ChannelShopRoutes::Resolved(
+            locales.iter()
+                .filter_map(|locale| TenantLocale::new(locale).ok())
+                .map(TenantLocale::into_inner)
+                .filter(|locale| seen.insert(locale.clone()))
+                .map(|locale| ChannelShopLocaleRoute {
+                    segment: routing.shop_segment(&locale, locales),
+                    locale,
+                })
+                .collect(),
+        ))
     }
 
     pub async fn set_homepage_web_routing(

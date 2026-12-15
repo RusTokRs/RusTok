@@ -63,6 +63,11 @@ segments for the admitted locales, in request order. It verifies the live
 Channel and Web target and excludes default, reserved, and locale segments.
 It does not grant module access or expose homepage assignments.
 
+`ChannelShopRoutesReadPort` returns effective Shop routes for the selected
+Channel, or default Shop routes for an unscoped request on a configured tenant.
+Only an unscoped request with no Channel records can read legacy tenant routes.
+Inactive Channel records also prevent that fallback.
+
 ## Public channel options
 
 `ChannelPublicOptionsReadPort` supplies the active tenant-owned directory for

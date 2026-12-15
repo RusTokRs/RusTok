@@ -1090,7 +1090,10 @@ async fn embedded_reference_reader_uses_caller_snapshot_and_keeps_inactive_refer
 async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
     use crate::homepage_web_routing::HomepageWebEdit;
     use rustok_api::{ChannelContext, ChannelResolutionSource};
-    use rustok_channel_ports::{CHANNEL_LOCALE_PREFIX_READ_CLAIM, CHANNEL_SECTION_ROUTES_READ_CLAIM};
+    use rustok_channel_ports::{
+        CHANNEL_LOCALE_PREFIX_READ_CLAIM, CHANNEL_SECTION_ROUTES_READ_CLAIM,
+        CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopLocaleRoute, ChannelShopRoutes,
+    };
     use sea_orm::{ConnectionTrait, Statement};
 
     let db = setup_db_for_port_tests().await;
@@ -1102,6 +1105,16 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
     ))
     .await
     .unwrap();
+    let shop = super::in_process_shop_routes_read_port(db.clone());
+    let shop_context = || PortContext::new(
+        tenant.to_string(), PortActor::service("test-shop"), "en", "shop-routes",
+    ).with_claim(CHANNEL_SHOP_ROUTES_READ_CLAIM)
+     .with_deadline(std::time::Duration::from_secs(2));
+    let shop_locales = ["en".into(), "EN".into(), "ru".into()];
+    assert_eq!(
+        shop.read_shop_routes(shop_context(), None, &shop_locales).await.unwrap(),
+        ChannelShopRoutes::TenantWithoutChannels,
+    );
     let owner = crate::ChannelService::new(db.clone());
     let channel = owner
         .create_channel(crate::CreateChannelInput {
@@ -1147,7 +1160,7 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
         target_id,
         expected_revision,
         locale: "en".into(),
-        segment: None,
+        segment: target_id.is_some().then(|| "store".into()),
         hide_locale_prefix,
         blog_segment: target_id.is_none().then(|| "stories".into()),
         forum_segment: target_id.is_some().then(|| "community".into()),
@@ -1162,6 +1175,12 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
         .await
         .unwrap();
     assert_eq!(read.hide_locale_prefix(context(tenant), &selected).await.unwrap(), Some(false));
+    let resolved = shop.read_shop_routes(shop_context(), Some(&selected), &shop_locales)
+        .await.unwrap();
+    assert_eq!(resolved, ChannelShopRoutes::Resolved(vec![
+        ChannelShopLocaleRoute { locale: "en".into(), segment: "store".into() },
+        ChannelShopLocaleRoute { locale: "ru".into(), segment: "shop".into() },
+    ]));
     let locales = ["ru".into(), "en".into()];
     let aliases = section_routes
         .read_section_aliases(context(tenant).with_claim(CHANNEL_SECTION_ROUTES_READ_CLAIM), &selected, &locales)
@@ -1186,6 +1205,16 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
     denied.claims.clear();
     assert_eq!(read.hide_locale_prefix(denied, &selected).await.unwrap_err().kind, PortErrorKind::Forbidden);
     owner.set_channel_active(tenant, channel.id, false).await.unwrap();
+    assert_eq!(
+        shop.read_shop_routes(shop_context(), None, &shop_locales[..1]).await.unwrap(),
+        ChannelShopRoutes::Resolved(vec![
+            ChannelShopLocaleRoute { locale: "en".into(), segment: "shop".into() },
+        ]),
+    );
+    assert_eq!(
+        shop.read_shop_routes(shop_context(), Some(&selected), &shop_locales).await.unwrap_err().kind,
+        PortErrorKind::NotFound,
+    );
     assert_eq!(
         read.hide_locale_prefix(context(tenant), &selected).await.unwrap_err().kind,
         PortErrorKind::NotFound

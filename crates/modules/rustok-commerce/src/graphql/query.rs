@@ -136,7 +136,6 @@ impl CommerceQuery {
         rustok_api::graphql::require_modules_enabled(ctx, &[MODULE_SLUG, PRODUCT_MODULE_SLUG]).await?;
         let tenant = ctx.data::<TenantContext>()?;
         let request = ctx.data::<RequestContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
         let host = ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
             .map(|inputs| inputs.host());
         if !tenant.is_active
@@ -156,7 +155,7 @@ impl CommerceQuery {
         if request.channel_id.is_some() && selected.is_none() {
             return Err(<FieldError as GraphQLError>::permission_denied("Shop channel is unavailable"));
         }
-        read_shop_routes(db, tenant.id, &locales, selected).await.map_err(|_| {
+        read_shop_routes(host, tenant.id, &locales, selected).await.map_err(|_| {
             <FieldError as GraphQLError>::internal_error("Shop addresses are unavailable")
         })
     }
