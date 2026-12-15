@@ -648,46 +648,60 @@ fn resolve_node_variables(
     memo: &mut BTreeMap<SchemaNodeId, BTreeSet<String>>,
     remaining: &mut usize,
 ) -> Result<(), BundleBuildError> {
-    // Acyclic reference chains can be arbitrarily deep. Use explicit enter/exit
-    // frames so validation does not consume one native stack frame per node.
-    let mut work = vec![(root, false)];
-    let mut visiting = BTreeSet::new();
+    if memo.contains_key(root) {
+        return Ok(());
+    }
+    let Some(root_contract) = nodes.get(root) else {
+        return Err(BundleBuildError::UnresolvedReference {
+            locale: locale.to_string(),
+            message: root.display_name(),
+            reference: root.display_name(),
+        });
+    };
 
-    while let Some((node, exiting)) = work.pop() {
-        if memo.contains_key(node) {
-            continue;
-        }
-        let Some(contract) = nodes.get(node) else {
-            return Err(BundleBuildError::UnresolvedReference {
-                locale: locale.to_string(),
-                message: node.display_name(),
-                reference: node.display_name(),
-            });
-        };
+    // Keep one cursor per active path node, not one pending frame per edge.
+    // A dense DAG can have many references to siblings already waiting on the
+    // worklist. Advance each edge once and descend only into unfinished nodes.
+    let mut work = vec![(root, root_contract, root_contract.references.iter())];
+    let mut visiting = BTreeSet::from([root]);
 
-        if exiting {
-            // Term edges participate in graph validation, but no caller ever
-            // inherits a term's variable set. Mark the node complete without
-            // materializing an unobservable schema or charging its unions to
-            // the public schema budget.
-            if matches!(
-                node,
-                SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)
-            ) {
-                visiting.remove(node);
-                memo.insert(node.clone(), BTreeSet::new());
+    while let Some((node, contract, edges)) = work.last_mut() {
+        let node = *node;
+        let contract = *contract;
+        if let Some(target) = edges.next() {
+            if memo.contains_key(target) {
                 continue;
             }
-            let mut variables = BTreeSet::new();
+            if visiting.contains(target) {
+                return Err(BundleBuildError::CyclicReference {
+                    locale: locale.to_string(),
+                    reference: target.display_name(),
+                });
+            }
+            let Some(dependency) = nodes.get(target) else {
+                return Err(BundleBuildError::UnresolvedReference {
+                    locale: locale.to_string(),
+                    message: node.display_name(),
+                    reference: target.display_name(),
+                });
+            };
+            visiting.insert(target);
+            work.push((target, dependency, dependency.references.iter()));
+            continue;
+        }
+
+        // All outgoing edges have been validated and their targets completed.
+        // Private term schemas never propagate to external callers.
+        let mut variables = BTreeSet::new();
+        if !matches!(
+            node,
+            SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)
+        ) {
             for variable in &contract.direct_variables {
                 charge_schema_variable(locale, remaining, variable)?;
                 variables.insert(variable.clone());
             }
-            // Each exact dependency is already unique in the graph.
             for target in &contract.references {
-                // Fluent terms resolve variables against their own call arguments,
-                // not the caller's external arguments. Still traverse term edges
-                // to validate missing references and cycles.
                 if matches!(
                     target,
                     SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)
@@ -708,35 +722,14 @@ fn resolve_node_variables(
                     }
                 }
             }
-            // Charge the exported public schema in addition to union work,
-            // even when Rust can move the set instead of allocating a copy.
-            // This is the same logical accounting as next-fluent typegen/check.
+            // Charge the logical exported schema even when moving the set.
             for variable in &variables {
                 charge_schema_variable(locale, remaining, variable)?;
             }
-            visiting.remove(node);
-            memo.insert(node.clone(), variables);
-            continue;
         }
-
-        if !visiting.insert(node) {
-            return Err(BundleBuildError::CyclicReference {
-                locale: locale.to_string(),
-                reference: node.display_name(),
-            });
-        }
-
-        work.push((node, true));
-        for target in contract.references.iter().rev() {
-            if !nodes.contains_key(target) {
-                return Err(BundleBuildError::UnresolvedReference {
-                    locale: locale.to_string(),
-                    message: node.display_name(),
-                    reference: target.display_name(),
-                });
-            }
-            work.push((target, false));
-        }
+        visiting.remove(node);
+        memo.insert(node.clone(), variables);
+        work.pop();
     }
 
     Ok(())
