@@ -94,6 +94,14 @@ pub trait ProductCatalogSchemaWritePort: Send + Sync {
         input: CreateCatalogCategoryInput,
     ) -> Result<CatalogCategoryRecord, PortError>;
 
+    async fn update_category_seo(
+        &self,
+        _context: PortContext,
+        _input: crate::services::UpdateCatalogCategorySeoInput,
+    ) -> Result<crate::services::CatalogCategorySeoSnapshot, PortError> {
+        Err(PortError::unavailable("product.category_seo_unavailable", "product category SEO is unavailable"))
+    }
+
     async fn update_category_copy(
         &self,
         _context: PortContext,
@@ -296,6 +304,28 @@ impl ProductCatalogSchemaWritePort for ProductCatalogSchemaService {
         let result =
             with_product_operation_receipt(lease, self.create_category(tenant_id, actor_id, input))
                 .await;
+        finish_receipted_schema_write(self, &context, operation, lease, result).await
+    }
+
+    async fn update_category_seo(
+        &self,
+        context: PortContext,
+        input: crate::services::UpdateCatalogCategorySeoInput,
+    ) -> Result<crate::services::CatalogCategorySeoSnapshot, PortError> {
+        let operation = "update_category_seo";
+        let (tenant_id, actor_id) = schema_write_scope(&context, operation)?;
+        let request = serde_json::json!({ "actor": &context.actor, "input": &input });
+        let lease =
+            match admit_schema_operation(self, &context, tenant_id, operation, &request).await? {
+                idempotency::Admission::Run(lease) => lease,
+                idempotency::Admission::Replay(value) => {
+                    return decode_schema_receipt(&context, operation, value);
+                }
+                idempotency::Admission::ReplayError(error) => return Err(error),
+            };
+        let result = with_product_operation_receipt(
+            lease, self.update_category_seo(tenant_id, actor_id, input),
+        ).await;
         finish_receipted_schema_write(self, &context, operation, lease, result).await
     }
 

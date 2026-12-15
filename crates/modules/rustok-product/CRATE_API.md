@@ -298,3 +298,9 @@ retention, visibility and delivery path; no additional Media reference is held.
 - `updateCatalogCategoryCopy(idempotencyKey, input)` requires products:manage and delegates to the receipt-backed owner write port. Input contains categoryId, locale, expectedOwnerRevision, name, slug and optional description (null/omitted clears).
 - Both return categoryId, canonical locale, ownerRevision as positive decimal text and optional exact-locale copy. Absent copy is null, not fallback. The operation does not change hierarchy, presentation, Product SEO or assignments.
 - Native transport, remote capability, client controls and runtime verification remain pending.
+
+### Category SEO authoring
+
+- `ProductCatalogSchemaReadPort::read_category_seo` reads the exact locale and opaque aggregate revision, even when no SEO copy exists.
+- `ProductCatalogSchemaWritePort::update_category_seo` replaces both fields of one locale using the observed resource revision, with receipt-backed authorization and PostgreSQL owner serialization. Blank/null clears a field; clearing both removes the locale row. The installed SEO revision trigger and existing category event/Translation journal are reused.
+- No fallback, Taxonomy copy changes or SEO-module override writes. Mounted GraphQL/Native, effective SEO projection and PostgreSQL runtime verification remain pending.

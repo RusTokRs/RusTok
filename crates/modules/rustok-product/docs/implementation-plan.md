@@ -20,7 +20,7 @@ No compilation, tests, database or browser runs in this pass. Source presence is
 | Category tree and ordering | Taxonomy hierarchy → Product directory | Snapshot, ordering and cycle checks inspected; mutation review pending |
 | Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move and exact-locale copy read/write exposed through GraphQL; Native transport, hierarchy revision and destructive semantics pending; no UI controls |
 | Category image set/replace/remove | Product admission → Taxonomy presentation → Media | Admission source inspected; owner retention, revision and delivery review pending |
-| Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Translation owner source partially inspected; direct admin operations, route metadata and sitemap review pending |
+| Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Embedded exact-locale SEO read/replace/clear and receipt port added; GraphQL/Native, route metadata, overrides and sitemap review pending |
 | Product create/update/delete, publish/unpublish/archive | CatalogService, command port, receipts, events | Entry points identified; full mutation chain pending |
 | Variant create/update/delete, axes, sparse combinations | Product SKU/axis owner, Pricing, Inventory | Entry points identified; full mutation and combination review pending |
 | Product images, attributes, categories, tags, brands, related items, bundles | Product and selected owner ports | Pending |
@@ -87,7 +87,15 @@ Do not change UI code; record any client-only defect separately for maintainer r
   revisions travel as decimal strings, absence is explicit, and the existing authorization,
   tenant admission, scoped receipt and public error contracts remain in force. Source tests
   cover revision bounds, root fields and foreign-tenant/actor denial; unrun. Native exposure,
-  direct Product SEO authoring and category deletion remain open.
+  direct Product SEO authoring now has embedded read/write ports (see below); category deletion remains open.
+- Added direct Product SEO authoring on the existing PostgreSQL localized owner table:
+  exact locale read, first-copy creation, replacement, single-field/full clear, opaque
+  aggregate revision compare under the Product row lock, existing database revision
+  trigger, exact readback, no-op receipt and transactional category event/Translation
+  journal. Removing the last locale uses the established journal tombstone path.
+  Separate Taxonomy copy and SEO-module overrides are untouched. Unit source scenarios
+  cover normalization, field bounds and exact-locale absence. PostgreSQL integration,
+  GraphQL/Native exposure, effective SEO precedence, route/sitemap fanout remain pending.
 - Next backend slice: establish Product-authorized category mutation admission,
   exact current owner revision, descendant/schema impact under the existing tenant
   fence, dependent membership/deletion refusal, SEO and Media cleanup, and selected

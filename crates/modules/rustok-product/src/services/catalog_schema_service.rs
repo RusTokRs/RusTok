@@ -540,6 +540,32 @@ pub struct ProductAttributeGroupRecord {
     pub code: String,
 }
 
+/// Product-owned localized SEO, separate from Taxonomy copy and SEO-module overrides.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogCategorySeoCopy {
+    pub meta_title: Option<String>,
+    pub meta_description: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogCategorySeoSnapshot {
+    pub category_id: Uuid,
+    pub locale: String,
+    /// Opaque monotonic aggregate revision, including when no locale copy exists.
+    pub resource_revision: String,
+    pub copy: Option<CatalogCategorySeoCopy>,
+}
+
+/// Replace both fields for one exact locale. Null or blank clears each field.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UpdateCatalogCategorySeoInput {
+    pub category_id: Uuid,
+    pub locale: String,
+    pub expected_resource_revision: String,
+    pub meta_title: Option<String>,
+    pub meta_description: Option<String>,
+}
+
 /// Replace canonical copy for one exact locale. None description clears it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UpdateCatalogCategoryCopyInput {

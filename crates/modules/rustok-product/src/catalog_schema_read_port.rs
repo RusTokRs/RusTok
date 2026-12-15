@@ -92,6 +92,15 @@ pub trait ProductCatalogSchemaReadPort: Send + Sync {
         context: PortContext,
     ) -> Result<Vec<CatalogCategoryListRecord>, PortError>;
 
+    /// Exact Product SEO locale and revision, with no fallback.
+    async fn read_category_seo(
+        &self,
+        _context: PortContext,
+        _category_id: Uuid,
+    ) -> Result<crate::services::CatalogCategorySeoSnapshot, PortError> {
+        Err(PortError::unavailable("product.category_seo_unavailable", "product category SEO is unavailable"))
+    }
+
     /// Optional exact localized category copy and owner revision for editing.
     async fn read_category_copy(
         &self,
@@ -237,6 +246,21 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
         ProductCatalogSchemaService::list_categories(self, tenant_id, context.locale.as_str())
             .await
             .map_err(|error| schema_error_to_port_error(&context, owner_operation, error))
+    }
+
+    async fn read_category_seo(
+        &self,
+        context: PortContext,
+        category_id: Uuid,
+    ) -> Result<crate::services::CatalogCategorySeoSnapshot, PortError> {
+        let operation = "read_category_seo";
+        require_schema_read_context(&context, operation)?;
+        if !context.claims.iter().any(|claim| claim == "products:read" || claim == "products:manage") {
+            return Err(PortError::forbidden("product.schema_read_forbidden", "products:read permission is required"));
+        }
+        let tenant_id = parse_tenant_id(&context, operation)?;
+        ProductCatalogSchemaService::category_seo(self, tenant_id, category_id, &context.locale)
+            .await.map_err(|error| schema_error_to_port_error(&context, operation, error))
     }
 
     async fn read_category_copy(

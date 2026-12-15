@@ -473,3 +473,13 @@ Owner revisions are positive decimal strings (not GraphQL Int or JavaScript Numb
 `copy: null` denotes an absent exact locale. Name and slug are required, while a null or
 omitted description clears that locale's description. Native transport, UI controls and
 runtime verification remain open.
+
+### Embedded Product category SEO authoring
+
+The exact-locale `read_category_seo` and receipt-backed `update_category_seo` owner ports
+read and replace Product-owned meta title/description. Null or blank clears the respective
+field; two empty fields delete the locale row, not the category. Absence retains the opaque
+aggregate revision. PostgreSQL's installed SEO revision trigger, Product owner row lock and
+existing transactional category event/Translation journal handle mutations including last-copy
+removal; unchanged copy does not emit an event. Taxonomy copy and SEO-module overrides are
+independent. GraphQL/Native exposure, effective SEO projection and runtime evidence are open.
