@@ -25,9 +25,12 @@ target work and evidence, not functionality that already exists.
   (BOM/shebang/Unicode/CRLF), with four new fixtures (not executed).
 - D01.5 focused review: corrected cfg-local scope identity and bounded
   test-only predicate descent; three regression fixtures added, not executed.
-- Next implementation task: D02.1 — bounded CFG nodes/edges and source origin.
-  D01 verification remains blocked; no production cutover or verified phase
-  closure. D02 implementation can proceed independently of execution evidence.
+- D02.1 initial implementation slice: bounded graph representation, entry/exit,
+  normal/cfg/unknown-exit edges and straight-line AST lowering; four fixtures
+  added, not executed. No external graph dependency.
+- Next task: D02.2 explicit branching, short-circuiting, match, let-else and
+  early exits; then D02.3 loops. Opaque nodes are not reachability proofs.
+  D01 verification remains blocked; no production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -746,6 +749,18 @@ implementation without removing existing diagnostics or claiming parity.
 Exit: supported control flow represented without unsound unconditional
 reachability claims; unknown constructs degrade conservatively.
 
+D02.1 initial slice: src/dataflow/cfg.rs uses standard-library adjacency
+vectors, dense root-local IDs, entry/exit and borrowed AST origins. Node,
+edge and nesting budgets fail without returning a partial graph. Basic
+blocks, simple path/literal evaluations, locals and cfg enabled/bypass
+edges are lowered. Deferred bodies are not executed; unsupported control
+flow, including early exit and loop syntax, remains opaque with an unknown
+exit and a possible normal continuation. Consumers must not treat such
+nodes as must-fact evidence. D02.2/D02.3 replace these conservative boundaries
+with explicit control flow; D02.4 adds queries. Integrating per-file CFG
+budgets, binding/effect correspondence and production status is still open.
+The graph is test-compiled only and no verification has been claimed.
+
 ### D03 — Shared data-flow facts and transfer engine
 
 - [ ] D03.1 — Implement def-use/use-def links and reaching definitions over
@@ -985,8 +1000,9 @@ be grounded in actual command output.
 | D01.3 | Implementation slice integrated; verification pending | Input main a02072b47e593671d1dbe9cd2338407675c8bc2a. File-root discovery, root-local bindings, unknown capture provenance, bounded aggregate traversal and pattern accounting; four fixtures. Type/pattern const expressions and macro expansions remain outside discovery; shared cfg handling D01.4. |
 | D01.4 | Implementation slice integrated; verification pending | Input main 4b630fe0a63de2b5da5db05799f02437d038ca60. Shared syntax policy, conditional subtree provenance and checked original UTF-8 range mapping; four fixtures. Span mapping is on-demand, not yet consumed by production reports. |
 | D01.5 | Source review slice integrated; verification pending | Input main abc889534410c06047543f2687b18a2c48f6541b. Corrected optional scope-local binding resolution; shared cfg predicate recursion is bounded and malformed multi-predicate cfg is not treated as test-only. Three regression fixtures. Environment rechecked: no cargo/rustc/rustfmt or checkout; tests/gates not run. |
-| D02.1 | Next implementation task | Introduce bounded CFG representation and lowering; preserve unresolved D01 acceptance evidence. |
-| D02–D09 redesign | Not started | Follow ordered tasks above and update this checkpoint as slices land; D01 execution evidence remains pending. |
+| D02.1 | Initial implementation slice; verification pending | Input main f8422522157968c58d2d266387049cc73a259bf7. Dense root-local graph IDs, bounded adjacency, source spans/borrowed AST, straight-line lowering and explicit cfg bypass; unsupported flow has unknown exit. Four fixtures; no runtime checks. |
+| D02.2 | Next implementation task | Lower branching, short-circuit, guards, let-else and returns/question mark explicitly. |
+| D03–D09 redesign | Not started | Follow ordered tasks above; D01/D02 execution evidence remains pending. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.
 The GitHub connector permits source and diff review but the project toolchain
