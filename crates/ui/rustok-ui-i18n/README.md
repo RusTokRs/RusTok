@@ -211,7 +211,8 @@ These are tracked in [`docs/implementation-plan.md`](./docs/implementation-plan.
 and are **not** implemented by the current runtime:
 
 - **Fluent numeric/date formatting has a bounded subset.** Numeric interpolation and
-  `NUMBER` use ICU4X decimal formatting in the source catalog locale, with grouping,
+  `NUMBER` use ICU4X decimal formatting in the source catalog locale, with grouping
+  (`useGrouping: "true"`/`"false"` or numeric `1`/`0`),
   `minimumIntegerDigits` (1–21), minimum/maximum fraction digits (0–19),
   minimum/maximum significant digits (1–21), and cardinal/ordinal selection.
   Explicit rounding uses half-expand and updates the selector value and visible

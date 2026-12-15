@@ -666,3 +666,13 @@ public message callers, so the graph completion memo no longer expands these
 unused schemas. The public schema expansion budget and all public variable
 unions remain unchanged. Regression sources cover thousands of shared term
 references and unreachable missing/cyclic dependencies. Verification pending.
+
+### Decimal NUMBER grouping parity
+
+Decimal NUMBER accepts numeric boolean flags (0/1, including signed zero)
+for useGrouping alongside the existing string booleans, matching next-fluent.
+Admission and runtime share the bounded option validator; nested NUMBER calls
+retain or override grouping without changing the numeric selector. Currency and
+percent dimension option policies remain unchanged. Regression sources cover
+English/German, eager/lazy/prepared lookup and invalid grouping flags.
+Scoped verification remains pending.

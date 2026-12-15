@@ -807,3 +807,58 @@ valid = { $n ->
         )), "{key}");
     }
 }
+
+#[test]
+fn decimal_grouping_accepts_numeric_boolean_flags_without_changing_selection() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    const SOURCE: &str = r#"
+off = { NUMBER($n, useGrouping: 0) }
+on = { NUMBER($n, useGrouping: 1) }
+signed-off = { NUMBER($n, useGrouping: -0) }
+text-off = { NUMBER($n, useGrouping: "false") }
+text-on = { NUMBER($n, useGrouping: "true") }
+nested = { NUMBER(NUMBER($n, useGrouping: 0), useGrouping: 1) }
+inherited = { NUMBER(NUMBER($n, useGrouping: 0)) }
+selected = { NUMBER($n, useGrouping: 0) ->
+    [1234] exact
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE), ("de", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(n = 1234);
+    for (locale, grouped) in [("en", "1,234"), ("de", "1.234")] {
+        for (key, expected) in [
+            ("off", "1234"),
+            ("on", grouped),
+            ("signed-off", "1234"),
+            ("text-off", "1234"),
+            ("text-on", grouped),
+            ("nested", grouped),
+            ("inherited", "1234"),
+            ("selected", "exact"),
+        ] {
+            for result in [
+                eager.try_format(Some(locale), key, Some(&args)),
+                lazy.try_format(Some(locale), key, Some(&args)),
+                prepared.try_format(Some(locale), key, Some(&args)),
+            ] {
+                assert_eq!(result.unwrap(), expected, "{locale} {key}");
+            }
+        }
+    }
+    for option in ["2", "-1", "0.5", "\"0\"", "\"1\""] {
+        let source = format!("value = {{ NUMBER($n, useGrouping: {option}) }}\n");
+        assert!(matches!(
+            build_fluent_bundle("en", &source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en", &source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+    }
+}

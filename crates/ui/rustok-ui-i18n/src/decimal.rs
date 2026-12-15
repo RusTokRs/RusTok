@@ -195,6 +195,12 @@ pub(crate) fn checked_number<'a>(
         mark_format_failure(FormattingFailure::Number);
         return FluentValue::Error;
     };
+    // Fluent's upstream merge only recognizes string grouping flags. Accept
+    // the numeric boolean spellings used by next-fluent as well, after the
+    // shared admission/runtime option validator has checked their range.
+    if let Some(FluentValue::Number(grouping)) = named.get("useGrouping") {
+        number.options.use_grouping = grouping.value == 1.0;
+    }
     // A minimum is a padding floor, not a request to erase scale already
     // present on a literal or nested NUMBER. Only a maximum (or significant
     // precision) may lower inherited fractional precision.
@@ -317,6 +323,7 @@ fn valid_number_options(named: &FluentArgs) -> bool {
             ("style", FluentValue::String(value)) if value.as_ref() == "decimal" => {}
             ("useGrouping", FluentValue::String(value))
                 if matches!(value.as_ref(), "true" | "false") => {}
+            ("useGrouping", value) if bounded_integer(value, 0, 1).is_some() => {}
             ("minimumIntegerDigits", value)
                 if bounded_integer(value, 1, MAX_FLUENT_INTEGER_DIGITS).is_some() => {}
             ("minimumFractionDigits", value) => {
