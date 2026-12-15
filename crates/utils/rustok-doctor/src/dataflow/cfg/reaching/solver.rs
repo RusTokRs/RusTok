@@ -510,6 +510,135 @@ pub(crate) fn visit_guarded_receivers(
     incomplete
 }
 
+/// Project discarded result expressions and named definitions reaching a
+/// selected successful exit without any modeled read of that definition.
+/// Selectors own semantic names and success shapes. Absence of a modeled
+/// consumer is advisory, not proof that a call has a non-unit result.
+pub(crate) fn visit_result_lifecycle(
+    file: &syn::File,
+    mut select: impl FnMut(&syn::Expr) -> bool,
+    mut success: impl FnMut(&syn::Expr) -> bool,
+    mut visit: impl FnMut(&syn::Expr, Option<&syn::Expr>),
+) -> bool {
+    use super::NodeKind;
+    use crate::dataflow::traversal::{Body, direct_pattern};
+
+    fn tail(body: Body<'_>) -> Option<&syn::Expr> {
+        let block = match body {
+            Body::Function(_, block) | Body::Block(block) => block,
+            Body::Closure(value) => match value.body.as_ref() {
+                syn::Expr::Block(value) => &value.block,
+                expression => return transparent(expression, 128),
+            },
+            Body::Expression(expression) => return transparent(expression, 128),
+        };
+        match block.stmts.last()? {
+            syn::Stmt::Expr(expression, None) => transparent(expression, 128),
+            _ => None,
+        }
+    }
+
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        let root_tail = tail(root.body);
+        let mut exits = Vec::new();
+        let mut definitions = Vec::new();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let id = NodeId(index);
+            if !solution.at(id).is_some_and(State::is_reachable) { continue; }
+            match &node.kind {
+                NodeKind::Call(expression) | NodeKind::Await(expression) => {
+                    if analysis.root.discarded_expressions.contains(&std::ptr::from_ref(*expression))
+                        && select(expression)
+                    {
+                        visit(expression, None);
+                    }
+                    if root_tail.is_some_and(|tail| std::ptr::eq(tail, *expression))
+                        && success(expression)
+                    {
+                        exits.push((id, *expression));
+                    }
+                }
+                NodeKind::Return(expression) if success(expression) => exits.push((id, *expression)),
+                NodeKind::Bind(local) => {
+                    let Some(init) = local.init.as_ref().filter(|init| init.diverge.is_none()) else { continue; };
+                    if !select(&init.expr) { continue; }
+                    if matches!(&local.pat, syn::Pat::Wild(value) if value.attrs.is_empty()) {
+                        visit(&init.expr, None);
+                    } else if direct_pattern(&local.pat, 128).is_some() {
+                        definitions.push((id, init.expr.as_ref()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if exits.is_empty() || definitions.is_empty() { continue; }
+        // Index exact declaration identities, not names or source positions.
+        if work.charge(analysis.definitions.len()).is_err() { return true; }
+        let ids: BTreeMap<_, _> = analysis.definitions.iter().enumerate()
+            .filter(|(_, definition)| definition.kind == super::DefinitionKind::Declaration)
+            .map(|(index, definition)| (definition.node, (DefinitionId(index), definition.binding)))
+            .collect();
+        for (node, expression) in definitions {
+            let Some(&(definition, binding)) = ids.get(&node) else {
+                incomplete = true;
+                continue;
+            };
+            let reachable = match analysis.graph.reachable(node, None, &mut work) {
+                Ok(reached) => reached,
+                Err(_) => return true,
+            };
+            for &(exit, exit_expression) in &exits {
+                if work.charge(1).is_err() { return true; }
+                if !reachable[exit.0] { continue; }
+                match analysis.graph.dominates(node, exit, &mut work) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(_) => return true,
+                }
+                let Some(state) = solution.at(exit) else { return true; };
+                if work.charge(state.entries() + 1).is_err() { return true; }
+                let Some(origins) = state.origins_for(binding) else { continue; };
+                let Some(candidates) = origins.candidates() else {
+                    incomplete = true;
+                    continue;
+                };
+                if candidates.len() != 1 || !candidates.contains(&definition) { continue; }
+                // Any modeled consumer on a route to this success suppresses
+                // the narrow candidate. We do not infer that a read enforces
+                // validation. Unmapped reads prevent a complete query.
+                let mut consumed = false;
+                for (index, usage) in analysis.root.uses.iter().enumerate() {
+                    if work.charge(1).is_err() { return true; }
+                    if usage.resolution != Resolution::Local(binding) || usage.access == Access::Write {
+                        continue;
+                    }
+                    let Some(use_node) = analysis.use_nodes[index] else {
+                        incomplete = true;
+                        consumed = true;
+                        break;
+                    };
+                    if !reachable[use_node.0] { continue; }
+                    match analysis.graph.may_reach(use_node, exit, &mut work) {
+                        Ok(true) => { consumed = true; break; }
+                        Ok(false) => {}
+                        Err(_) => return true,
+                    }
+                }
+                if !consumed {
+                    visit(expression, Some(exit_expression));
+                }
+            }
+        }
+    }
+    incomplete
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -68,6 +68,8 @@ pub(super) struct Root {
     // Exact AST identities of calls inside conditional compilation.
     // Bounded by the same traversal node budget as ordinary occurrences.
     pub(super) optional_calls: BTreeSet<*const Expr>,
+    // Whole expression statements with a semicolon, not their operands.
+    pub(super) discarded_expressions: BTreeSet<*const Expr>,
     pub(super) pattern_defs: BTreeMap<*const Pat, Vec<BindingId>>,
     pub(super) parameter_count: usize,
     pub(super) scopes: BTreeMap<ScopeKey, ScopeId>,
@@ -132,6 +134,7 @@ impl Root {
             bindings: Bindings::new(limits),
             uses: Vec::new(),
             optional_calls: BTreeSet::new(),
+            discarded_expressions: BTreeSet::new(),
             pattern_defs: BTreeMap::new(),
             parameter_count: 0,
             scopes: BTreeMap::new(),
@@ -409,7 +412,14 @@ impl<'ast> Visit<'ast> for Root {
                     local.init.as_ref().is_some_and(|init| init.diverge.is_some()));
                 this.transfer(local.span(), source, direct_pattern(&local.pat, this.nesting));
             }
-            Stmt::Expr(expression, _) => this.visit_expr(expression),
+            Stmt::Expr(expression, semi) => {
+                if semi.is_some()
+                    && let Some(value) = transparent(expression, this.nesting)
+                {
+                    this.discarded_expressions.insert(std::ptr::from_ref(value));
+                }
+                this.visit_expr(expression);
+            },
             Stmt::Item(item) => this.visit_item(item),
             Stmt::Macro(item) => {
                 this.opaque(item.span());

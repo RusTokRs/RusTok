@@ -168,16 +168,24 @@ target work and evidence, not functionality that already exists.
   compare conventional predicate polarity with Ok(())/Err returns on
   dominated paths and the checked local's candidate definition at exit.
   Six regression fixtures authored, unrun. Input main: `734bb1385a9855ce31ec0b3b0d562914b2f96575`.
-- Next implementation task: D04.2 — refine guard/return and loop invalidation
-  evidence, migrate ignored-validation and named-validation-before-success
-  candidates. Compound negation, custom Not/predicates, resolved types,
-  repeated loop definitions and opaque effects remain limitations; the
-  preview is advisory and may differ from the legacy sole-return shape.
-  D04.1 coverage/verification, D03 real-consumer exit evidence, D04.3 corpus
-  parity and scoped verification remain outstanding; no verified closure
-  or cutover.
+- D04.2 result lifecycle slice: root-local semicolon expression identities
+  and wildcard binding nodes distinguish direct discard from nested operands,
+  propagation and returned values. Await lowers its operand before an opaque
+  suspension boundary. A fixture-only named-validation projection checks
+  definition identity, dominance and modeled consumers on routes to explicit
+  or direct root-tail unit success. The existing predicate-name classifier is
+  reused; no type/return-contract or enforced-validation proof is asserted.
+  Six fixtures authored, unrun. Input main: `130111b962e8168aac755c8e585aa6c01106e017`.
+- Next implementation task: D04.2 — guard/target mismatch and mutation before
+  validation candidates; refine guard/return and loop invalidation evidence,
+  then validation replacement/staleness. Nested success expressions,
+  ambiguous or opaque uses/captures, custom predicates and suspension effects
+  remain limitations. The preview is advisory and may differ from legacy
+  adjacent-statement shapes. D04.1 coverage/verification, D03 real-consumer
+  exit evidence, D04.3 corpus parity and scoped verification remain
+  outstanding; no verified closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.2 predicate outcomes and inverted-result fixture projection (see above).
+- Latest implementation slice: D04.2 validation result lifecycle fixture projection (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

@@ -4,7 +4,8 @@ use std::ops::Range;
 use syn::{Expr, spanned::Spanned};
 
 use crate::{
-    catalog::rule::{CHECK_THEN_UNWRAP, RUST_INVERTED_RESULT_GUARD},
+    catalog::rule::{CHECK_THEN_UNWRAP, RUST_INVERTED_RESULT_GUARD,
+        RUST_IGNORED_VALIDATION_RESULT, RUST_VALIDATION_BEFORE_SUCCESS},
     dataflow::{self, GuardOutcome, GuardSink, SourceMap},
 };
 
@@ -17,9 +18,17 @@ struct Candidate {
     uncertain: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct LifecycleCandidate {
+    rule_id: &'static str,
+    source: Range<usize>,
+    success: Option<Range<usize>>,
+}
+
 #[derive(Default)]
 struct Preview {
     candidates: Vec<Candidate>,
+    lifecycle: Vec<LifecycleCandidate>,
     incomplete: bool,
 }
 
@@ -58,7 +67,11 @@ fn guard_receiver(expr: &Expr) -> Option<&Expr> {
 fn returned_status(expr: &Expr) -> Option<bool> {
     let Expr::Return(ret) = expr else { return None; };
     if !ret.attrs.is_empty() { return None; }
-    let Expr::Call(call) = ret.expr.as_deref()? else { return None; };
+    result_status(ret.expr.as_deref()?)
+}
+
+fn result_status(expr: &Expr) -> Option<bool> {
+    let Expr::Call(call) = expr else { return None; };
     if !call.attrs.is_empty() || call.args.len() != 1 { return None; }
     let Expr::Path(path) = call.func.as_ref() else { return None; };
     if path.qself.is_some() || !path.attrs.is_empty() { return None; }
@@ -76,6 +89,27 @@ fn sink_receiver(expr: &Expr) -> Option<GuardSink<'_>> {
         && ((call.method == "unwrap" && call.args.is_empty())
             || (call.method == "expect" && call.args.len() == 1)))
         .then_some(GuardSink::Receiver(call.receiver.as_ref()))
+}
+
+fn validation_result(mut expr: &Expr) -> bool {
+    for _ in 0..128 {
+        match expr {
+            Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Await(value) if value.attrs.is_empty() => expr = &value.base,
+            Expr::MethodCall(call) if call.attrs.is_empty() =>
+                return super::ast::predicate_method_name(&call.method.to_string()),
+            Expr::Call(call) if call.attrs.is_empty() => {
+                let Expr::Path(path) = call.func.as_ref() else { return false; };
+                return path.qself.is_none() && path.attrs.is_empty()
+                    && path.path.segments.last().is_some_and(|part|
+                        super::ast::predicate_method_name(&part.ident.to_string()));
+            }
+            // In particular Try is not transparent: the result is handled.
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn preview(original: &str) -> Result<Preview, syn::Error> {
@@ -108,6 +142,28 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             result.candidates.push(Candidate { rule_id, guard, sink, outcome, uncertain });
         });
     result.incomplete |= incomplete;
+    let lifecycle_incomplete = dataflow::visit_result_lifecycle(&file, validation_result,
+        |expr| returned_status(expr).or_else(|| result_status(expr)) == Some(true),
+        |source, exit| {
+            let Some(source) = map.range(source.span()) else {
+                result.incomplete = true;
+                return;
+            };
+            let success = match exit {
+                Some(exit) => match map.range(exit.span()) {
+                    Some(range) => Some(range),
+                    None => { result.incomplete = true; return; }
+                },
+                None => None,
+            };
+            let rule_id = if success.is_some() { RUST_VALIDATION_BEFORE_SUCCESS.id() }
+                else { RUST_IGNORED_VALIDATION_RESULT.id() };
+            result.lifecycle.push(LifecycleCandidate { rule_id, source, success });
+        });
+    result.incomplete |= lifecycle_incomplete;
+    result.lifecycle.sort_by_key(|candidate|
+        (candidate.source.start, candidate.success.as_ref().map(|range| range.start)));
+    result.lifecycle.dedup();
     result.candidates.sort_by_key(|candidate| (candidate.sink.start, candidate.guard.start));
     result.candidates.dedup();
     Ok(result)
@@ -267,4 +323,98 @@ fn result_replacement_invalidates_old_guard_for_return() {
 }"#;
     let result = preview(text).unwrap();
     assert!(result.candidates.is_empty());
+}
+
+#[test]
+fn discarded_validation_statements_wildcards_and_await_preserve_rule() {
+    let text = r#"async fn f(input: Input) {
+    validate(&input);
+    let _ = authorize(&input);
+    validate_remote(&input).await;
+    let _ = authorize_remote(&input).await;
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 4);
+    assert!(result.lifecycle.iter().all(|candidate|
+        candidate.rule_id == RUST_IGNORED_VALIDATION_RESULT.id() && candidate.success.is_none()));
+    assert_eq!(&text[result.lifecycle[2].source.clone()], "validate_remote(&input).await");
+}
+
+#[test]
+fn propagated_returned_and_nested_validation_calls_are_not_discarded() {
+    let text = r#"async fn f(input: Input) -> Result<(), E> {
+    validate(&input)?;
+    validate_remote(&input).await?;
+    consume(authorize(&input));
+    let decision = validate(&input);
+    return decision;
+}"#;
+    assert!(preview(text).unwrap().lifecycle.is_empty());
+    let text = "fn f(input: Input) -> Result<(), E> { validate(&input) }";
+    assert!(preview(text).unwrap().lifecycle.is_empty());
+}
+
+#[test]
+fn named_validation_before_explicit_and_tail_success_has_original_ranges() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(&input);
+    let unrelated = 1;
+    return Ok(());
+}
+async fn g(input: Input) -> Result<(), E> {
+    let decision = validate_remote(&input).await;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 2);
+    assert!(result.lifecycle.iter().all(|candidate|
+        candidate.rule_id == RUST_VALIDATION_BEFORE_SUCCESS.id()));
+    assert_eq!(&text[result.lifecycle[0].source.clone()], "validate(&input)");
+    assert_eq!(&text[result.lifecycle[0].success.clone().unwrap()], "return Ok(())");
+    assert_eq!(&text[result.lifecycle[1].success.clone().unwrap()], "Ok(())");
+}
+
+#[test]
+fn named_result_read_or_replacement_suppresses_before_success() {
+    let text = r#"fn f(input: Input, flag: bool) -> Result<(), E> {
+    let decision = validate(&input);
+    if flag { consume(decision); }
+    Ok(())
+}
+fn g(input: Input) -> Result<(), E> {
+    let mut decision = validate(&input);
+    decision = true;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().lifecycle.is_empty());
+}
+
+#[test]
+fn shadow_and_unreachable_calls_are_not_confused_with_original_decision() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(&input);
+    { let decision = true; consume(decision); }
+    return Ok(());
+    validate(&input);
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 1);
+    assert_eq!(result.lifecycle[0].rule_id, RUST_VALIDATION_BEFORE_SUCCESS.id());
+}
+
+#[test]
+fn nested_tail_is_not_a_root_success_and_deferred_calls_are_separate() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(&input);
+    let result = { Ok(()) };
+    consume(decision);
+    result
+}"#;
+    assert!(preview(text).unwrap().lifecycle.is_empty());
+    let text = r#"fn g() {
+    let deferred = || { validate(); };
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 1);
+    assert_eq!(result.lifecycle[0].rule_id, RUST_IGNORED_VALIDATION_RESULT.id());
 }

@@ -50,6 +50,8 @@ enum NodeKind<'ast> {
     Evaluate(&'ast Expr),
     /// Operands have already been evaluated; call effects are unresolved.
     Call(&'ast Expr),
+    /// Await the evaluated operand; suspension and poll effects are unknown.
+    Await(&'ast Expr),
     /// Direct syntactic local-place write after evaluating the RHS.
     Assign(&'ast syn::ExprAssign),
     Bind(&'ast Local),
@@ -771,6 +773,10 @@ impl<'ast> Lower<'ast> {
                     tail = self.expr(argument, tail, depth)?;
                 }
                 self.call_effect(tail, expr)
+            }
+            Expr::Await(value) => {
+                let tail = self.expr(&value.base, from, depth)?;
+                self.opaque_kind(tail, NodeKind::Await(expr), expr.span())
             }
             // The operand is evaluated even when Not is overloaded. Keep
             // its effects and the opaque operator boundary; never infer
