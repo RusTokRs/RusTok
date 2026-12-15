@@ -3,14 +3,19 @@
 ## Public surface
 
 - Modules: `domain`, `dto`, `entities`, `error`, `graphql`, `migrations`, `model`, `module`, `ports`, `services`.
-- Types: `NewsletterModule`, `SubscriberService`, `CampaignService`, `SubscriberPortImpl`, `NewsletterError`, `NewsletterResult<T>`.
+- Types: `NewsletterModule`, `SubscriberService`, `CampaignService`, `NewsletterError`, `NewsletterResult<T>`.
 - Core DTOs & Models: `SubscriberStatus`, `CampaignStatus`, `SubscribeInput`, `CreateCampaignInput`, `ScheduleCampaignInput`, `NewsletterContentItem`, `ContentFetchRequest`.
 
 ## Platform Capability Bindings
 - **Core Module Registration**: Exposes `NewsletterModule` implementing `RusToKModule` (slug `"newsletter"`, kind `ModuleKind::Optional`, dependencies `["email"]`) and `MigrationSource`. The owner declares the canonical Newsletter grant keys so the host can associate them with effective module availability.
 - **Subscriber & List Management**:
-  - `SubscriberService`: Double opt-in confirmation tokens, subscription lists, status transitions (`Pending`, `Active`, `Unsubscribed`, `Suppressed`).
-  - `NewsletterSubscriberPort`: Neutral port for subscribing, unsubscribing, and status inspection.
+  - `SubscriberService`: Owner-local subscription lists and status transitions (`Pending`, `Active`, `Unsubscribed`, `Suppressed`).
+  - No native subscriber port is published. The GraphQL subscriber operations
+    require an active tenant resolved by the host for public mutations, or an
+    authenticated tenant-bound actor with the relevant grant for admin operations.
+    The tenant argument is a consistency check, not a tenant selector. The
+    current public confirmation and unsubscribe handlers use subscriber IDs,
+    not a verified mailbox control token.
 - **Campaign Lifecycle & Delivery**:
   - `CampaignService`: Campaign creation, content assembly, scheduling, dispatch, cancellation, and metrics.
   - `NewsletterCampaignPort`: Embedded campaign scheduling and management.
@@ -92,7 +97,6 @@
 ### Errors / Failure Codes
 - `NewsletterError::SubscriberNotFound` — subscriber ID or token does not exist.
 - `NewsletterError::DuplicateSubscriber` — email is already subscribed in this tenant.
-- `NewsletterError::InvalidConfirmationToken` — confirmation or unsubscribe token is expired/invalid.
 - `NewsletterError::InvalidSubscriberState` — illegal subscriber state machine transition.
 - `NewsletterError::CampaignNotFound` — campaign ID does not exist.
 - `NewsletterError::InvalidCampaignState` — illegal campaign state machine transition.

@@ -57,6 +57,4 @@ pub use graphql::{NewsletterGraphqlRuntimeData, NewsletterGraphqlRuntimeError};
 #[cfg(feature = "server")]
 pub use module::NewsletterModule;
 #[cfg(feature = "server")]
-pub use ports::{NewsletterSubscriberPort, SubscriberPortImpl};
-#[cfg(feature = "server")]
 pub use services::{CampaignService, SubscriberService};

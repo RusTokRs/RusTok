@@ -264,3 +264,165 @@ async fn editor_campaign_mutations_enforce_the_owner_source_list_rules() {
         crate::CampaignStatus::Scheduled
     );
 }
+
+#[tokio::test]
+async fn subscriber_graphql_uses_only_the_host_resolved_tenant() {
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    verify_subscriber_graphql_tenant_boundary(db).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh disposable PostgreSQL database"]
+async fn subscriber_graphql_tenant_boundary_on_postgres() {
+    let url = std::env::var("NEWSLETTER_TEST_DATABASE_URL")
+        .expect("set NEWSLETTER_TEST_DATABASE_URL to a fresh disposable database");
+    let db = sea_orm::Database::connect(url).await.unwrap();
+    verify_subscriber_graphql_tenant_boundary(db).await;
+}
+
+async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnection) {
+    use crate::{
+        dto::SubscribeInput,
+        graphql::{NewsletterGraphqlRuntimeData, NewsletterMutation, NewsletterQuery},
+        model::SubscriberStatus,
+        services::SubscriberService,
+    };
+    use async_graphql::{EmptySubscription, Request, Schema, Variables};
+    use rustok_api::{AuthContext, Permission, TenantContext};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+    use serde_json::json;
+    use std::sync::Arc;
+    use uuid::Uuid;
+
+    crate::migrations::CreateNewsletterTables
+        .up(&SchemaManager::new(&db))
+        .await
+        .unwrap();
+    let service = SubscriberService::new(db.clone());
+    let current = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    let tenant = |id, is_active| TenantContext {
+        id,
+        name: "Fixture".into(),
+        slug: "fixture".into(),
+        domain: None,
+        settings: json!({}),
+        default_locale: "en".into(),
+        is_active,
+    };
+    let owner_email = "local@example.test";
+    let foreign_email = "unrelated@example.test";
+    let own = service
+        .subscribe(
+            current,
+            SubscribeInput {
+                email: owner_email.into(),
+                name: None,
+                locale: None,
+            },
+        )
+        .await
+        .unwrap();
+    let other = service
+        .subscribe(
+            foreign,
+            SubscribeInput {
+                email: foreign_email.into(),
+                name: None,
+                locale: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let schema = Schema::build(NewsletterQuery, NewsletterMutation, EmptySubscription)
+        .data(Arc::new(NewsletterGraphqlRuntimeData::new(db)))
+        .finish();
+
+    for operation in ["newsletterConfirmSubscription", "newsletterUnsubscribe"] {
+        let mutation = format!(
+            "mutation Act($id: UUID!, $tenant: UUID) {{ {operation}(id: $id, tenantId: $tenant) }}"
+        );
+        let request = |requested| {
+            Request::new(&mutation).variables(Variables::from_json(
+                json!({"id": other.id, "tenant": requested}),
+            ))
+        };
+        for request in [
+            request(Some(foreign)),
+            request(Some(foreign)).data(tenant(current, true)),
+            request(Some(foreign)).data(tenant(foreign, false)),
+            request(None).data(tenant(current, true)),
+        ] {
+            let result = schema.execute(request).await;
+            assert_eq!(result.errors.len(), 1, "{operation}: {result:?}");
+        }
+    }
+    assert_eq!(
+        service.get(foreign, other.id).await.unwrap().status,
+        SubscriberStatus::Pending
+    );
+
+    let auth = AuthContext {
+        user_id: Uuid::new_v4(),
+        session_id: Uuid::new_v4(),
+        tenant_id: current,
+        permissions: vec![Permission::NEWSLETTER_READ, Permission::NEWSLETTER_LIST],
+        client_id: None,
+        scopes: vec![],
+        grant_type: "session".into(),
+    };
+    let read = |id, requested| {
+        Request::new(
+            r#"query Read($id: UUID!, $tenant: UUID) {
+        newsletterSubscriber(id: $id, tenantId: $tenant) { email }
+    }"#,
+        )
+        .variables(Variables::from_json(json!({"id": id, "tenant": requested})))
+        .data(tenant(current, true))
+        .data(auth.clone())
+    };
+    let response = schema.execute(read(own.id, None)).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap()["newsletterSubscriber"]["email"],
+        owner_email
+    );
+    for request in [read(other.id, None), read(other.id, Some(foreign))] {
+        let response = schema.execute(request).await;
+        assert_eq!(response.errors.len(), 1);
+        assert!(!response.errors[0].message.contains(foreign_email));
+    }
+
+    let listing = schema
+        .execute(
+            Request::new("{ newsletterSubscribers { total items { email } } }")
+                .data(tenant(current, true))
+                .data(auth),
+        )
+        .await;
+    assert!(listing.errors.is_empty(), "{:?}", listing.errors);
+    let data = listing.data.into_json().unwrap();
+    assert_eq!(data["newsletterSubscribers"]["total"], 1);
+    assert_eq!(
+        data["newsletterSubscribers"]["items"][0]["email"],
+        owner_email
+    );
+
+    let confirmed = schema
+        .execute(
+            Request::new(
+                r#"mutation Confirm($id: UUID!) {
+        newsletterConfirmSubscription(id: $id)
+    }"#,
+            )
+            .variables(Variables::from_json(json!({"id": own.id})))
+            .data(tenant(current, true)),
+        )
+        .await;
+    assert!(confirmed.errors.is_empty(), "{:?}", confirmed.errors);
+    assert_eq!(
+        service.get(current, own.id).await.unwrap().status,
+        SubscriberStatus::Active
+    );
+}

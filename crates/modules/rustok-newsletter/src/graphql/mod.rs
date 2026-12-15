@@ -7,7 +7,6 @@ mod types;
 pub use mutation::NewsletterMutation;
 pub use query::NewsletterQuery;
 
-use async_graphql::Error;
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 
@@ -71,10 +70,9 @@ pub(super) fn require_newsletter_admin(
     Ok(tenant.id)
 }
 
-/// Resolve the tenant for the intentionally public subscribe/confirm/
-/// unsubscribe flows. When the host resolved a tenant for the request, a
-/// conflicting client-supplied tenant id is rejected; hosts without tenant
-/// resolution keep the explicit argument.
+/// Resolve public subscriber operations only within the active tenant
+/// selected by the host. A client tenant argument may confirm that selection
+/// but cannot substitute for it.
 pub(super) fn public_tenant_id(
     ctx: &async_graphql::Context<'_>,
     requested: Option<uuid::Uuid>,
@@ -82,18 +80,21 @@ pub(super) fn public_tenant_id(
     use async_graphql::FieldError;
     use rustok_api::graphql::GraphQLError;
 
-    let tenant_id = requested.ok_or_else(|| Error::new("tenant_id is required"))?;
-    if tenant_id.is_nil() {
-        return Err(Error::new("tenant_id must not be nil"));
-    }
-    if let Some(tenant) = ctx.data_opt::<rustok_api::TenantContext>()
-        && (tenant.id.is_nil() || tenant_id != tenant.id)
-    {
+    let tenant = ctx
+        .data_opt::<rustok_api::TenantContext>()
+        .filter(|tenant| tenant.is_active && !tenant.id.is_nil())
+        .ok_or_else(|| {
+            <FieldError as GraphQLError>::permission_denied(
+                "An active tenant must be resolved for newsletter operations",
+            )
+        })?;
+
+    if requested.is_some_and(|id| id != tenant.id) {
         return Err(<FieldError as GraphQLError>::permission_denied(
             "Newsletter operations must use the current tenant",
         ));
     }
-    Ok(tenant_id)
+    Ok(tenant.id)
 }
 
 /// Error type for newsletter GraphQL runtime initialization.

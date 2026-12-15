@@ -16,7 +16,7 @@ The newsletter module provides cross-domain email campaign management for the Ru
 
 Newsletter is NOT a sub-feature of any source module:
 
-- **Subscriber management** — opt-in/opt-out, double opt-in confirmation, suppression
+- **Subscriber management** — subscription state, confirmation and suppression; mailbox-token verification is not yet wired
 - **Campaign lifecycle** — draft → scheduled → sending → sent / cancelled
 - **Content aggregation** — source modules implement `NewsletterContentProvider` trait
 - **Delivery** — uses `EmailDeliveryPort` from `rustok-email` as transport
@@ -46,7 +46,7 @@ The server does not need to know the source's implementation.
 
 - `idx_newsletter_subscribers_tenant_email` — unique email per tenant
 - `idx_newsletter_subscribers_tenant_status` — filtered queries by status
-- `idx_newsletter_subscribers_confirm_token` — double opt-in lookups
+- `idx_newsletter_subscribers_confirm_token` — reserved for token lookups
 - `idx_newsletter_campaigns_tenant_status` — filtered campaign listings
 - `idx_newsletter_campaigns_scheduled` — scheduler worker queries
 - `idx_newsletter_subscriptions_unique` — unique subscriber+segment pair
@@ -82,8 +82,9 @@ Campaign and content-provider types are published by `rustok-newsletter-ports`.
 - `fetch_content(request)` — fetch recent content items
 - `has_content(tenant_id)` — check if content available
 
-**`NewsletterSubscriberPort`** — typed port for subscriber management:
-- `subscribe()`, `confirm()`, `unsubscribe()`, `status()`
+Subscriber operations are owner-local services with a GraphQL adapter, not a
+published native port. Public mutations derive the tenant from the host's active
+tenant context; the optional tenant argument can only confirm that identity.
 
 **`NewsletterCampaignPort`** — typed port for campaign operations:
 - `create_campaign()`, `schedule_campaign()`, `cancel_campaign()`, `fetch_campaign_content()`
@@ -160,7 +161,7 @@ src/
 
 - **Domain errors:** `NewsletterError` with typed variants
 - **Request context:** `PortContext` from `rustok-api`
-- **Cross-module ports:** `NewsletterContentProvider`, `NewsletterSubscriberPort`, `NewsletterCampaignPort`
+- **Cross-module ports:** `NewsletterContentProvider`, `NewsletterCampaignPort`
 - **Persistence:** SeaORM entities, private to module
 - **Lifecycle commands:** Execute domain transition table (subscriber/campaign state machines)
 - **Public transports:** GraphQL with owner-safe error mapping
