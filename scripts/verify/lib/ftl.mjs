@@ -193,8 +193,22 @@ const MAX_SCHEMA_EXPANSION_UNITS = 16 * 1024 * 1024;
 export function analyzeReferenceGraph(entries) {
   const graph = new Map();
   const problems = [];
+  // Rust Fluent uses one namespace for messages, terms and its registered
+  // NUMBER / DATETIME functions. Keep the workspace authoring gate strict,
+  // rather than accepting a catalog that the Rust runtime would discard.
+  const identities = new Map([["NUMBER", "function NUMBER"], ["DATETIME", "function DATETIME"]]);
   for (const entry of entries) {
     const owner = (entry.kind === "term" ? "-" : "") + entry.id;
+    if (identities.has(entry.id)) {
+      problems.push("'" + owner + "' conflicts with existing identifier '" + identities.get(entry.id) + "'");
+      continue;
+    }
+    identities.set(entry.id, owner);
+    if (entry.duplicateAttributes?.size) {
+      for (const attribute of entry.duplicateAttributes) {
+        problems.push("duplicate attribute '" + owner + "." + attribute + "'");
+      }
+    }
     for (const { part, pattern } of entryPatterns(entry)) {
       const key = owner + (part === "value" ? "" : part);
       const { messages, terms, variables } = scanPattern(pattern);
@@ -204,6 +218,9 @@ export function analyzeReferenceGraph(entries) {
       });
     }
   }
+  // An invalid identity graph must not export schemas or diagnose edges
+  // against an arbitrary winner of a duplicate declaration.
+  if (problems.length > 0) return { problems, schemas: null };
   for (const [key, { targets }] of graph) {
     for (const target of targets) {
       if (!graph.has(target)) problems.push("'" + key + "' references missing pattern '" + target + "'");

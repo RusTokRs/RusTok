@@ -85,3 +85,26 @@ test("schema expansion has the same acyclic boundary as Rust and next-fluent", (
   assert.match(rejected.problems[0], /schema expansion exceeds/);
   assert.equal(rejected.schemas, null);
 });
+
+test("workspace graph rejects shared identifier collisions before schema export", () => {
+  for (const source of [
+    "brand = Brand\n-brand = Term\n",
+    "-brand = Term\nbrand = Brand\n",
+    "NUMBER = Reserved\n",
+    "-DATETIME = Reserved\n",
+    "app-label = Old\n    .label = Old\napp-label = New\n",
+    "-brand = Old\n-brand = New\n",
+  ]) {
+    const result = analyzeReferenceGraph(parseFtl(source).entries);
+    assert.equal(result.schemas, null, source);
+    assert.match(result.problems[0], /conflicts with existing identifier/, source);
+  }
+});
+
+test("duplicate attributes cannot leak a merged caller schema", () => {
+  const result = analyzeReferenceGraph(parseFtl(
+    "app-label = Label\n    .hint = { $old }\n    .hint = { $new }\n",
+  ).entries);
+  assert.equal(result.schemas, null);
+  assert.deepEqual(result.problems, ["duplicate attribute 'app-label.hint'"]);
+});

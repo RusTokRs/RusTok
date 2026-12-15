@@ -16,7 +16,7 @@
  *   - transitive external variable parity for every public value and attribute;
  *   - direct local parameter parity for terms (repository authoring policy);
  *   - English count pluralization checks;
- *   - duplicate entries and duplicate attributes inside one file;
+ *   - duplicate entries/attributes and shared message, term and function identifier conflicts;
  *   - unresolved exact message/term patterns and potential reference cycles.
  */
 
