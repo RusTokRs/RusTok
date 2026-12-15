@@ -46,6 +46,24 @@ until the complete owner document contract, scope ownership and query cutover
 are implemented together. Root attributes, memberships, price/stock,
 channel overrides and retired Index table removal remain open.
 
+Owner document input continuation (2026-12-15): Product now exposes
+`CatalogService::project_search_document_facts_in` with exact-locale title,
+handle, description, vendor, metadata keywords, publication/timestamps,
+canonical Product channel allowlist, actual axis facts and bounded direct
+category IDs in the caller's repeatable-read transaction. Missing exact
+translation returns no document; fallback locale is only used for option
+labels. Both owner reads reuse the same actual-axis implementation. Direct
+memberships combine the canonical primary category and explicit navigation/
+collection assignments, deduplicate, require same tenant and live active
+structural/collection categories, and ignore primary mirrors and virtual
+assignments. Ancestor expansion, virtual-rule evaluation, category/channel
+policy parity and related-owner invalidation are not established by this read.
+A SQLite regression definition covers duplicate, inactive, deleted, virtual,
+foreign and stale primary-mirror assignments; unrun. Cargo/rustc unavailable.
+Root attribute terms/sort keys, selected Pricing/Inventory facts, per-SKU
+channel overlays, document paging, driver ownership transfer and retired
+Index SQL removal remain open. No serving route or document writer changed.
+
 - [ ] Record the source of each supported category membership, including
       Taxonomy changes. Product resolves schema and channel overrides,
       explicit false flags, localized values and typed numeric sort keys.

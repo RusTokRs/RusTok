@@ -30,6 +30,70 @@ pub struct ProductSearchVariantAxisFacts {
     pub axis_values: Vec<VariantAxisValueResponse>,
 }
 
+/// Exact-locale public Product document inputs, from one caller-owned snapshot.
+/// Direct category memberships are not hierarchy expansion or virtual-rule
+/// evaluation. Prices, inventory and root attribute predicates remain separate
+/// owner facts and are not inferred from these inputs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProductSearchDocumentFacts {
+    pub axes: ProductSearchAxisFacts,
+    pub direct_category_ids: Vec<Uuid>,
+    pub allowed_channel_slugs: Vec<String>,
+    pub title: String,
+    pub handle: String,
+    pub description: Option<String>,
+    pub vendor: Option<String>,
+    pub meta_title: Option<String>,
+    pub meta_description: Option<String>,
+    pub published_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(FromQueryResult)]
+struct SearchDirectCategoryRow {
+    id: Uuid,
+}
+
+/// Product owns the primary category and explicit additional navigation/collection
+/// assignments. The primary mirror and virtual materializations are not independent
+/// membership authorities. This operation deliberately does not infer ancestors.
+pub(crate) async fn load_search_direct_category_ids<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+    product_id: Uuid,
+) -> CommerceResult<Vec<Uuid>> {
+    let limit = rustok_taxonomy_ports::MAX_PRODUCT_CATEGORY_PARENT_IDS;
+    let rows = SearchDirectCategoryRow::find_by_statement(Statement::from_sql_and_values(
+        connection.get_database_backend(),
+        format!(
+            "SELECT c.id
+             FROM (
+                 SELECT p.primary_category_id AS category_id
+                 FROM products p WHERE p.tenant_id = $1 AND p.id = $2
+                 UNION
+                 SELECT pc.category_id FROM product_categories pc
+                 WHERE pc.tenant_id = $1 AND pc.product_id = $2
+                   AND pc.assignment_kind IN ('navigation', 'collection')
+             ) membership
+             JOIN catalog_categories c ON c.id = membership.category_id AND c.tenant_id = $1
+             WHERE c.deleted_at IS NULL AND c.is_active = TRUE
+               AND c.kind IN ('structural', 'collection')
+             ORDER BY c.id LIMIT {}",
+            limit + 1,
+        ),
+        [tenant_id.into(), product_id.into()],
+    ))
+    .all(connection)
+    .await?;
+    if rows.len() > limit || rows.iter().any(|row| row.id.is_nil()) {
+        return Err(CommerceError::Validation(
+            "Search direct category membership exceeds its bound or contains an invalid identity".into(),
+        ));
+    }
+    Ok(rows.into_iter().map(|row| row.id).collect())
+}
+
 /// Check complete canonical membership before reducing to the filterable
 /// subset. Missing/ambiguous/detached assignments must not be hidden by an
 /// effective visibility override. Reject duplicate actual combinations before
@@ -132,6 +196,69 @@ mod axis_facts_tests {
         assert!(validate_search_variant_cardinality(0, 1).is_ok());
         assert!(validate_search_variant_cardinality(2, 1).is_ok());
         assert!(validate_search_variant_cardinality(2, 3).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod document_facts_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn direct_memberships_use_owner_primary_and_live_explicit_assignments() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE products (id TEXT, tenant_id TEXT, primary_category_id TEXT);
+             CREATE TABLE product_categories (tenant_id TEXT, product_id TEXT, category_id TEXT, assignment_kind TEXT);
+             CREATE TABLE catalog_categories (id TEXT, tenant_id TEXT, kind TEXT, is_active BOOLEAN, deleted_at TEXT);",
+        ).await.unwrap();
+        let id = Uuid::from_u128;
+        let tenant = id(1);
+        let foreign = id(2);
+        let product = id(10);
+        let statement = |sql: &str, values: Vec<sea_orm::Value>| {
+            Statement::from_sql_and_values(DbBackend::Sqlite, sql, values)
+        };
+        db.execute_raw(statement(
+            "INSERT INTO products VALUES ($1, $2, $3)",
+            vec![product.into(), tenant.into(), id(11).into()],
+        )).await.unwrap();
+        for (category, owner, kind, active, deleted) in [
+            (11, tenant, "structural", true, None),
+            (12, tenant, "collection", true, None),
+            (13, tenant, "virtual", true, None),
+            (14, tenant, "structural", false, None),
+            (15, tenant, "structural", true, Some("deleted")),
+            (16, foreign, "structural", true, None),
+            (17, tenant, "structural", true, None),
+            (18, tenant, "structural", true, None),
+        ] {
+            db.execute_raw(statement(
+                "INSERT INTO catalog_categories VALUES ($1, $2, $3, $4, $5)",
+                vec![id(category).into(), owner.into(), kind.into(), active.into(),
+                     deleted.map(str::to_owned).into()],
+            )).await.unwrap();
+        }
+        for (owner, target, category, kind) in [
+            (tenant, product, 11, "navigation"),
+            (tenant, product, 12, "collection"),
+            (tenant, product, 13, "navigation"),
+            (tenant, product, 14, "navigation"),
+            (tenant, product, 15, "navigation"),
+            (tenant, product, 16, "navigation"),
+            (tenant, product, 17, "primary"),
+            (foreign, product, 18, "navigation"),
+            (tenant, id(99), 18, "navigation"),
+        ] {
+            db.execute_raw(statement(
+                "INSERT INTO product_categories VALUES ($1, $2, $3, $4)",
+                vec![owner.into(), target.into(), id(category).into(), kind.into()],
+            )).await.unwrap();
+        }
+        assert_eq!(
+            load_search_direct_category_ids(&db, tenant, product).await.unwrap(),
+            vec![id(11), id(12)],
+        );
+        assert!(load_search_direct_category_ids(&db, foreign, product).await.unwrap().is_empty());
     }
 }
 

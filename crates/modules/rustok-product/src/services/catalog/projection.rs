@@ -303,6 +303,82 @@ struct SearchAxisVariantRow {
 }
 
 impl super::CatalogService {
+    /// Read exact-locale document inputs in the same repeatable-read transaction
+    /// as the SKU facts. Missing exact translation is an absent document, never a
+    /// fallback-locale document with a fabricated locale. The host must admit the
+    /// requested public locale and channel; this is not serving authorization.
+    pub async fn project_search_document_facts_in(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        product_id: Uuid,
+        locale: &str,
+        fallback_locale: &str,
+        public_channel_slug: Option<&str>,
+    ) -> CommerceResult<Option<crate::ProductSearchDocumentFacts>> {
+        use crate::index_channel_visibility::{
+            ProductChannelVisibility, canonical_channel_slug, decode_product_visibility,
+        };
+        use crate::search_consistency::load_search_direct_category_ids;
+
+        if tenant_id.is_nil() || product_id.is_nil() {
+            return Err(CommerceError::Validation("Invalid Search Product identity".into()));
+        }
+        if txn.get_database_backend() != DbBackend::Postgres {
+            return Err(CoreError::External("Search document facts require PostgreSQL".into()).into());
+        }
+        let locale = rustok_api::normalize_locale_tag(locale)
+            .ok_or_else(|| CommerceError::Validation("Invalid Search document locale".into()))?;
+        let fallback_locale = rustok_api::normalize_locale_tag(fallback_locale)
+            .ok_or_else(|| CommerceError::Validation("Invalid Search fallback locale".into()))?;
+        let channel = public_channel_slug.map(canonical_channel_slug).transpose()
+            .map_err(|_| CommerceError::Validation("Invalid Search public channel".into()))?;
+        let product = entities::product::Entity::find()
+            .filter(entities::product::Column::TenantId.eq(tenant_id))
+            .filter(entities::product::Column::Id.eq(product_id))
+            .filter(entities::product::Column::Status.eq(entities::product::ProductStatus::Active))
+            .filter(entities::product::Column::PublishedAt.is_not_null())
+            .one(txn).await?;
+        let Some(product) = product.filter(|product| {
+            is_metadata_visible_for_public_channel(&product.metadata, channel.as_deref())
+        }) else {
+            return Ok(None);
+        };
+        let Some(translation) = entities::product_translation::Entity::find()
+            .filter(entities::product_translation::Column::TenantId.eq(tenant_id))
+            .filter(entities::product_translation::Column::ProductId.eq(product_id))
+            .filter(entities::product_translation::Column::Locale.eq(locale.as_str()))
+            .one(txn).await? else {
+                return Ok(None);
+            };
+        let allowed_channel_slugs = match decode_product_visibility(&product.metadata)
+            .map_err(|_| CoreError::Internal("Invalid Search Product visibility".into()))? {
+            ProductChannelVisibility::Unrestricted => Vec::new(),
+            ProductChannelVisibility::Restricted(slugs) => slugs,
+        };
+        let published_at = product.published_at.as_ref()
+            .ok_or_else(|| CoreError::Internal("Search Product has no publication timestamp".into()))?
+            .with_timezone(&Utc);
+        let axes = self.project_search_variant_axes_for_product_in(
+            txn, &product, &locale, &fallback_locale, channel.as_deref(),
+        ).await?;
+        let direct_category_ids = load_search_direct_category_ids(txn, tenant_id, product_id).await?;
+        Ok(Some(crate::ProductSearchDocumentFacts {
+            axes,
+            direct_category_ids,
+            allowed_channel_slugs,
+            title: translation.title,
+            handle: translation.handle,
+            description: translation.description,
+            vendor: product.vendor,
+            meta_title: translation.meta_title,
+            meta_description: translation.meta_description,
+            published_at,
+            created_at: product.created_at.with_timezone(&Utc),
+            updated_at: product.updated_at.with_timezone(&Utc),
+        }))
+    }
+
     /// Read bounded Product-owned Search facts in the supplied repeatable-read
     /// snapshot. The caller must authorize the explicit public channel and locale.
     /// These facts do not authorize a different audience or certify later
@@ -316,10 +392,6 @@ impl super::CatalogService {
         fallback_locale: &str,
         public_channel_slug: Option<&str>,
     ) -> CommerceResult<Option<crate::ProductSearchAxisFacts>> {
-        use crate::search_consistency::{
-            ProductSearchAxisFacts, ProductSearchVariantAxisFacts, filter_complete_search_axis_tuple,
-            validate_search_variant_cardinality,
-        };
         if tenant_id.is_nil() || product_id.is_nil() {
             return Err(CommerceError::Validation("Invalid Search Product identity".into()));
         }
@@ -337,6 +409,25 @@ impl super::CatalogService {
         }) else {
             return Ok(None);
         };
+        self.project_search_variant_axes_for_product_in(
+            txn, &product, locale, fallback_locale, public_channel_slug,
+        ).await.map(Some)
+    }
+
+    async fn project_search_variant_axes_for_product_in(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        product: &entities::product::Model,
+        locale: &str,
+        fallback_locale: &str,
+        public_channel_slug: Option<&str>,
+    ) -> CommerceResult<crate::ProductSearchAxisFacts> {
+        use crate::search_consistency::{
+            ProductSearchAxisFacts, ProductSearchVariantAxisFacts, filter_complete_search_axis_tuple,
+            validate_search_variant_cardinality,
+        };
+        let tenant_id = product.tenant_id;
+        let product_id = product.id;
         let configured = SearchAxisDefinitionRow::find_by_statement(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
@@ -408,12 +499,12 @@ impl super::CatalogService {
         if !values.is_empty() {
             return Err(CoreError::Internal("Foreign SKU assignments in Search projection".into()).into());
         }
-        Ok(Some(ProductSearchAxisFacts {
+        Ok(ProductSearchAxisFacts {
             tenant_id, product_id, primary_category_id: product.primary_category_id,
             locale: locale.to_owned(),
             channel_slug: public_channel_slug.map(str::to_owned),
             variants: projected,
-        }))
+        })
     }
 }
 
