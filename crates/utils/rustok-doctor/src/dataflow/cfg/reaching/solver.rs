@@ -1653,7 +1653,12 @@ pub(crate) fn visit_unclassified_retries(
                 incomplete = true;
                 continue;
             };
-            let Some(source_call) = transparent(&init.expr, 128) else { incomplete = true; continue; };
+            let Some(mut source_call) = transparent(&init.expr, 128) else { incomplete = true; continue; };
+            if let syn::Expr::Await(awaited) = source_call {
+                if !awaited.attrs.is_empty() { incomplete = true; continue; }
+                let Some(inner) = transparent(&awaited.base, 128) else { incomplete = true; continue; };
+                source_call = inner;
+            }
             let Some(call_node) = analysis.graph.nodes.iter().enumerate().find_map(|(call_index, node)| {
                 matches!(&node.kind, NodeKind::Call(call) if std::ptr::eq(*call, source_call))
                     .then_some(NodeId(call_index))
@@ -1690,7 +1695,7 @@ pub(crate) fn visit_unclassified_retries(
             let [syn::Stmt::Expr(retry_expr, Some(_))] = owner.then_branch.stmts.as_slice() else { continue; };
             let Some((retry_target_expr, retry_receiver_expr)) = select_retry(retry_expr) else { continue; };
             let Some(retry_node) = analysis.graph.nodes.iter().enumerate().find_map(|(retry_index, node)| {
-                matches!(&node.kind, NodeKind::Try(expression) if std::ptr::eq(*expression, *retry_expr))
+                matches!(&node.kind, NodeKind::Try(expression) if std::ptr::eq(*expression, retry_expr))
                     .then_some(NodeId(retry_index))
             }) else { incomplete = true; continue; };
             let retry_target = match operand(retry_target_expr, &mut work) {
@@ -1749,7 +1754,7 @@ pub(crate) fn visit_unclassified_retries(
                     root.optional
                     || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source_expr))
                     || analysis.root.optional_expressions.contains(&std::ptr::from_ref(checked_expr))
-                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*retry_expr)));
+                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(retry_expr)));
             }
         }
     }
