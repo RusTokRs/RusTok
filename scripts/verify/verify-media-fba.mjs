@@ -48,6 +48,11 @@ sameSet(writePort.write_operations, writePort.operations, 'write operations');
 if ((writePort.read_operations ?? []).length !== 0 || writePort.idempotency_required !== true || writePort.deadline_required !== true) fail('media write port policy drift');
 sameSet(writePort.upload_body_transport, ['media_owned_streaming_rest', 'presigned_object_store'], 'upload body transport');
 
+const ownImagesPort = registry.ports?.find((candidate) => candidate.name === 'MediaOwnReadyImageReadPort');
+if (!hasMediaContractId(ownImagesPort, 'media.own_ready_images')) fail('own ready image port contract identity drift');
+sameSet(ownImagesPort.operations, ['list_own_ready_images', 'get_own_ready_image'], 'own ready image operations');
+if (ownImagesPort.deadline_required !== true || ownImagesPort.idempotency_required !== false) fail('own ready image read policy drift');
+
 const manifest = read('crates/modules/rustok-media/rustok-module.toml');
 hasAll(manifest, ['[fba.provider]', 'registry = "contracts/media-fba-registry.json"', `contract_id = "${mediaReadContractId}"`], 'manifest');
 if (/^[ \t]*contract_version\s*=/m.test(manifest)) fail('manifest must use only the current contract identity');
@@ -69,7 +74,7 @@ const contractDto = fs.existsSync('crates/modules/rustok-media/ports/src/dto.rs'
   : '';
 const combinedDto = `${dto}\n${contractDto}`;
 hasAll(combinedPorts, ['pub trait MediaAssetReadPort', 'pub trait MediaAssetWritePort', 'MediaImageDescriptor', 'MediaUploadRequest', 'MEDIA_OWNER_STREAMING_UPLOAD_PATH', 'PortContext', 'PortError'], 'ports.rs');
-hasAll(ports, ['impl MediaAssetReadPort for MediaService', 'impl MediaAssetWritePort for MediaService'], 'ports.rs');
+hasAll(ports, ['impl MediaAssetReadPort for MediaService', 'impl MediaAssetWritePort for MediaService', 'impl MediaOwnReadyImageReadPort for MediaService'], 'ports.rs');
 const implStart = ports.indexOf('impl MediaAssetReadPort for MediaService');
 if (implStart === -1) fail('ports.rs missing MediaService impl');
 const implPorts = ports.slice(implStart);

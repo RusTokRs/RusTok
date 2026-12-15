@@ -220,6 +220,17 @@ for (const marker of [
 }
 rejectMarker(schema, "attach_profile_media_public_image_provider(", `${schemaPath}: do not reselect Media during schema construction`);
 
+const profileMutationPath = "crates/modules/rustok-profiles/src/graphql/mutation.rs";
+for (const [source, sourcePath] of [
+  [readRepo(profileMutationPath), profileMutationPath],
+  [profileNative, profileNativePath],
+]) {
+  requireMarker(source, "MediaOwnReadyImageProvider", `${sourcePath}: consume the host-owned image picker`);
+  requireMarker(source, "get_own_ready_image(", `${sourcePath}: validate the selected image through Media`);
+  rejectMarker(source, "MediaService::new(", `${sourcePath}: Profiles must not construct Media`);
+  rejectMarker(source, "StorageRuntime", `${sourcePath}: Profiles must not select storage`);
+}
+
 for (const [source, sourcePath] of [
   [profileGraphql, profileGraphqlPath],
   [profileNative, profileNativePath],

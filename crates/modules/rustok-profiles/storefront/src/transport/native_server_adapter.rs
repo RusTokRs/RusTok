@@ -149,11 +149,12 @@ async fn profiles_avatar_choices_native(
     {
         let (runtime, auth, tenant) =
             avatar_owner(&expected_user_id, &expected_tenant_slug, true).await?;
-        let storage = runtime
-            .shared_get::<rustok_storage::StorageRuntime>()
+        let provider = runtime
+            .shared_get::<rustok_media_ports::MediaOwnReadyImageProvider>()
             .ok_or_else(|| ServerFnError::new("image selection is unavailable"))?;
-        let choices = rustok_media::MediaService::new(runtime.db_clone(), storage)
-            .list_own_ready_images(tenant.id, auth.user_id)
+        let choices = provider
+            .0
+            .list_own_ready_images(own_ready_profile_image_context(&tenant, &auth))
             .await
             .map_err(|_| ServerFnError::new("image selection is unavailable"))?;
         Ok(choices
@@ -197,13 +198,17 @@ async fn profiles_avatar_set_native(
         let avatar = if let Some(id) = avatar_id {
             let id =
                 uuid::Uuid::parse_str(&id).map_err(|_| ServerFnError::new("invalid avatar ID"))?;
-            let storage = runtime
-                .shared_get::<rustok_storage::StorageRuntime>()
+            let provider = runtime
+                .shared_get::<rustok_media_ports::MediaOwnReadyImageProvider>()
                 .ok_or_else(|| ServerFnError::new("image selection is unavailable"))?;
-            let asset = rustok_media::MediaService::new(runtime.db_clone(), storage)
-                .get_own_ready_image(tenant.id, auth.user_id, id)
+            let asset = provider
+                .0
+                .get_own_ready_image(own_ready_profile_image_context(&tenant, &auth), id)
                 .await
                 .map_err(|_| ServerFnError::new("avatar is not an eligible image"))?;
+            if asset.id != id {
+                return Err(ServerFnError::new("avatar is not an eligible image"));
+            }
             validate_profile_media_asset(tenant.id, auth.user_id, ProfileMediaSlot::Avatar, &asset)
                 .map_err(|_| ServerFnError::new("avatar is not an eligible image"))?;
             Patch::Set(id)
@@ -685,6 +690,22 @@ mod owner_scope_tests {
         assert!(!profile_owner_scope_matches("", "store-a", USER_A, "store-a"));
         assert!(!profile_owner_scope_matches(USER_A, "", USER_A, "store-a"));
     }
+}
+
+#[cfg(feature = "ssr")]
+fn own_ready_profile_image_context(
+    tenant: &rustok_api::TenantContext,
+    auth: &rustok_api::AuthContext,
+) -> rustok_api::PortContext {
+    use rustok_api::{PortActor, PortContext};
+
+    PortContext::new(
+        tenant.id.to_string(),
+        PortActor::user(auth.user_id.to_string()),
+        tenant.default_locale.as_str(),
+        format!("profile-avatar-{}", uuid::Uuid::new_v4()),
+    )
+    .with_deadline(std::time::Duration::from_secs(2))
 }
 
 #[cfg(feature = "ssr")]

@@ -42,6 +42,7 @@
 - `rustok-blog` and `rustok-forum` use request-scoped audience-aware profile summary batches for author presentation;
 - notification recipient policy consumes the privacy owner port without reading profile translations, tags, or foreign tables;
 - `rustok-social-graph` owns follow persistence, actor binding, tenant scope, batch caps, directional reads, and follow mutations;
+- The host supplies `MediaOwnReadyImageProvider` for authenticated image selection and validation. Profiles and its storefront depend only on `rustok-media-ports`, not the Media or storage implementation.
 - `rustok-media` owns media lookup, public-addressability classification, capability URL construction, active-blob validation, and public byte delivery;
 - GraphQL receives `MediaPublicImageProvider` from schema data or `ModuleRuntimeExtensions`; native storefront receives it from `HostRuntimeContext`. The host alone selects the embedded or remote provider. Without a provider, the profile stays visible without its images;
 - Public profile image presentation never imports `GrpcMediaProvider`, tonic, Media endpoint configuration, object storage, or public route strings;

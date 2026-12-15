@@ -25,10 +25,8 @@ server = [
   "dep:chrono",
   "dep:rustok-api",
   "dep:rustok-events",
-  "dep:rustok-media",
   "dep:rustok-media-ports",
   "dep:rustok-social-graph",
-  "dep:rustok-storage",
   "dep:rustok-taxonomy",
   "dep:tracing",
 ]
@@ -43,10 +41,8 @@ chrono = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
-rustok-media = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true }
 rustok-social-graph = { path = "../rustok-social-graph", optional = true }
-rustok-storage = { workspace = true, optional = true }
 rustok-taxonomy = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }

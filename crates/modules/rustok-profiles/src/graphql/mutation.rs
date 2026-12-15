@@ -1,13 +1,12 @@
-use std::future::Future;
+use std::{future::Future, sync::Arc, time::Duration};
 
 use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::{
-    AuthContext, Patch, TenantContext,
+    AuthContext, Patch, PortActor, PortContext, PortError, PortErrorKind, TenantContext,
     graphql::{GraphQLError, require_module_enabled},
 };
-use rustok_core::events::TransactionalEventBus;
-use rustok_media::{MediaError, MediaService};
-use rustok_storage::StorageRuntime;
+use rustok_core::{ModuleRuntimeExtensions, events::TransactionalEventBus};
+use rustok_media_ports::MediaOwnReadyImageProvider;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -245,9 +244,20 @@ async fn validate_profile_media_references(
     }
 
     require_module_enabled(ctx, "media").await?;
-    let db = ctx.data::<DatabaseConnection>()?;
-    let storage = ctx.data::<StorageRuntime>()?;
-    let media = MediaService::new(db.clone(), storage.clone());
+    let provider = ctx
+        .data_opt::<Arc<ModuleRuntimeExtensions>>()
+        .and_then(|extensions| extensions.get::<MediaOwnReadyImageProvider>())
+        .ok_or_else(|| {
+            <FieldError as GraphQLError>::internal_error("Profile media could not be verified")
+        })?;
+    let tenant = ctx.data::<TenantContext>()?;
+    let context = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::user(auth.user_id.to_string()),
+        tenant.default_locale.as_str(),
+        format!("profile-media-validation-{}", Uuid::new_v4()),
+    )
+    .with_deadline(Duration::from_secs(2));
 
     for (slot, media_id) in [
         (ProfileMediaSlot::Avatar, avatar_media_id),
@@ -256,10 +266,16 @@ async fn validate_profile_media_references(
         let Some(media_id) = media_id else {
             continue;
         };
-        let asset = media
-            .get_own_ready_image(tenant_id, auth.user_id, media_id)
+        let asset = provider
+            .0
+            .get_own_ready_image(context.clone(), media_id)
             .await
             .map_err(|error| map_profile_media_read_error(slot, error))?;
+        if asset.id != media_id {
+            return Err(<FieldError as GraphQLError>::internal_error(
+                "Profile media could not be verified",
+            ));
+        }
         validate_profile_media_asset(tenant_id, auth.user_id, slot, &asset)
             .map_err(map_profile_error)?;
     }
@@ -267,9 +283,9 @@ async fn validate_profile_media_references(
     Ok(())
 }
 
-fn map_profile_media_read_error(slot: ProfileMediaSlot, error: MediaError) -> async_graphql::Error {
-    match error {
-        MediaError::NotFound(_) => <FieldError as GraphQLError>::bad_user_input(&format!(
+fn map_profile_media_read_error(slot: ProfileMediaSlot, error: PortError) -> async_graphql::Error {
+    match error.kind {
+        PortErrorKind::NotFound | PortErrorKind::Validation => <FieldError as GraphQLError>::bad_user_input(&format!(
             "profile {} media asset is not an eligible image",
             slot.as_str()
         )),

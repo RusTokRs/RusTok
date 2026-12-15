@@ -60,7 +60,7 @@ pub fn profile_image_presentation(
 
 /// Validate a media-owner result before a profile persists an avatar/banner reference.
 ///
-/// Existence and tenant-scoped lookup are performed through `MediaAssetReadPort`.
+/// Existence, uploader scope, and readiness are checked by the Media owner port.
 /// This final owner-side guard keeps profiles from accepting an adapter result for
 /// another tenant, another uploader, or a non-image asset.
 pub fn validate_profile_media_asset(

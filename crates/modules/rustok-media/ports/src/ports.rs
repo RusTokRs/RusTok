@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::dto::{
     DEFAULT_MAX_SIZE, MediaAssetReference, MediaAssetReferenceAdmission, MediaAssetReferenceInput,
     MediaImageDescriptor, MediaItem, MediaPublicImageAsset, MediaReconciliationReport,
-    MediaTranslationItem, MediaUsageSnapshot, UpsertTranslationInput,
+    MediaTranslationItem, MediaUsageSnapshot, OwnMediaImageChoice, UpsertTranslationInput,
 };
 
 /// An atomically selected read/write capability from ONE owner instance. This
@@ -280,6 +280,28 @@ impl MediaPublicImageProvider {
         Arc::clone(&self.port)
     }
 }
+
+/// Tenant- and actor-bound image selection for authenticated self-service.
+/// The host supplies a verified human user in `PortContext`; callers cannot
+/// pass a separate tenant or uploader. Non-ready or foreign assets are absent.
+#[async_trait]
+pub trait MediaOwnReadyImageReadPort: Send + Sync {
+    /// At most 50 eligible images, newest first with a stable ID tie-break.
+    async fn list_own_ready_images(
+        &self,
+        context: PortContext,
+    ) -> Result<Vec<OwnMediaImageChoice>, PortError>;
+
+    async fn get_own_ready_image(
+        &self,
+        context: PortContext,
+        media_id: Uuid,
+    ) -> Result<MediaItem, PortError>;
+}
+
+/// Host-selected owner for authenticated image selection, separate from public presentation.
+#[derive(Clone)]
+pub struct MediaOwnReadyImageProvider(pub Arc<dyn MediaOwnReadyImageReadPort>);
 
 pub fn require_media_read_policy(context: &PortContext) -> Result<(), PortError> {
     context.require_policy(PortCallPolicy::read())

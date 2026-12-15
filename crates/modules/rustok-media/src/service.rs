@@ -2254,7 +2254,7 @@ impl MediaService {
         &self,
         tenant_id: Uuid,
         actor_id: Uuid,
-    ) -> Result<Vec<crate::OwnMediaImageChoice>> {
+    ) -> Result<Vec<rustok_media_ports::OwnMediaImageChoice>> {
         let rows = own_ready_image_query(tenant_id, actor_id)?
             .order_by_desc(AssetCol::CreatedAt)
             .order_by_desc(AssetCol::Id)
@@ -2263,7 +2263,7 @@ impl MediaService {
             .await?;
         Ok(rows
             .into_iter()
-            .map(|asset| crate::OwnMediaImageChoice {
+            .map(|asset| rustok_media_ports::OwnMediaImageChoice {
                 id: asset.id,
                 original_name: asset.original_name,
             })

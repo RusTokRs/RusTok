@@ -6,6 +6,7 @@ use rustok_media::{
     MediaAdminPort, MediaPublicImageReadPort, MediaPublicImageService, MediaService, UploadInput,
     migrations,
 };
+use rustok_media_ports::MediaOwnReadyImageReadPort;
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
 use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
 use sea_orm_migration::SchemaManager;
@@ -492,29 +493,44 @@ async fn public_image_pages_filter_before_counting_and_offset() {
     image_ids.sort_unstable_by(|a, b| b.cmp(a));
 
     let owned_image = owned_image.expect("own ready image");
-    let choices = service
-        .list_own_ready_images(tenant_id, owner)
-        .await
-        .unwrap();
+    let port: &dyn MediaOwnReadyImageReadPort = &service;
+    let context = |tenant: Uuid, actor: PortActor| {
+        PortContext::new(tenant.to_string(), actor, "en", "self-service-image")
+            .with_deadline(Duration::from_secs(2))
+    };
+    let own = context(tenant_id, PortActor::user(owner.to_string()));
+    let choices = port.list_own_ready_images(own.clone()).await.unwrap();
     assert_eq!(choices.len(), 1);
     assert_eq!(choices[0].id, owned_image);
     assert_eq!(choices[0].original_name, "Герб_100%!.png");
-    assert!(matches!(
-        service
-            .get_own_ready_image(
-                tenant_id,
-                owner,
-                foreign_uploader_image.expect("other user's ready image")
-            )
-            .await,
-        Err(rustok_media::MediaError::NotFound(_))
-    ));
-    assert!(matches!(
-        service
-            .get_own_ready_image(tenant_id, owner, document.id)
-            .await,
-        Err(rustok_media::MediaError::NotFound(_))
-    ));
+    assert_eq!(
+        port.get_own_ready_image(own.clone(), owned_image).await.unwrap().id,
+        owned_image,
+    );
+    for id in [foreign_uploader_image.expect("other user's ready image"), document.id] {
+        assert_eq!(
+            port.get_own_ready_image(own.clone(), id).await.unwrap_err().kind,
+            PortErrorKind::NotFound,
+        );
+    }
+    let foreign = context(Uuid::new_v4(), PortActor::user(owner.to_string()));
+    assert!(port.list_own_ready_images(foreign.clone()).await.unwrap().is_empty());
+    assert_eq!(
+        port.get_own_ready_image(foreign, owned_image).await.unwrap_err().kind,
+        PortErrorKind::NotFound,
+    );
+    for actor in [PortActor::service("profiles"), PortActor::user(Uuid::nil().to_string())] {
+        assert_eq!(
+            port.list_own_ready_images(context(tenant_id, actor)).await.unwrap_err().kind,
+            PortErrorKind::Forbidden,
+        );
+    }
+    let mut unbounded = own;
+    unbounded.deadline_ms = None;
+    assert_eq!(
+        port.get_own_ready_image(unbounded, owned_image).await.unwrap_err().kind,
+        PortErrorKind::Timeout,
+    );
 
     let (all_assets, all_total) = service.list(tenant_id, 10, 0).await.unwrap();
     assert_eq!(all_total, 4);

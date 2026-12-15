@@ -51,7 +51,7 @@ pub use dto::{
     ALLOWED_MIME_PREFIXES, ApplyExactMediaTranslationInput, CreateRenditionInput, DEFAULT_MAX_SIZE,
     MediaAssetReference, MediaAssetReferenceAdmission, MediaAssetReferenceAdmissionState,
     MediaAssetReferenceInput, MediaImageDeliveryProfile, MediaImageDescriptor, MediaItem,
-    MediaRenditionItem, MediaTranslationItem, NormalizedTranslationInput, OwnMediaImageChoice,
+    MediaRenditionItem, MediaTranslationItem, NormalizedTranslationInput,
     PrepareUploadSessionInput, PreparedUploadSession, UploadInput, UpsertTranslationInput,
 };
 #[cfg(feature = "server")]
@@ -75,7 +75,8 @@ pub use module::MediaModule;
 pub use ports::{
     MEDIA_OWNER_STREAMING_UPLOAD_PATH, MediaAssetPorts, MediaAssetReadPort,
     MediaAssetReferenceListPage, MediaAssetReferenceListRequest, MediaAssetReferenceLookupRequest,
-    MediaAssetReferenceLookupResult, MediaAssetWritePort, MediaReconciliationRequest,
+    MediaAssetReferenceLookupResult, MediaAssetWritePort, MediaOwnReadyImageProvider,
+    MediaOwnReadyImageReadPort, MediaReconciliationRequest,
     MediaUploadRequest, MediaUploadTarget, MediaUploadTransport,
 };
 #[cfg(feature = "server")]
