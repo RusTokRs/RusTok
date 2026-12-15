@@ -248,7 +248,26 @@ impl TryFrom<&FluentNumber> for PluralOperands {
             return Err("Fluent number is outside the supported plural operand range");
         }
 
-        let rendered = input.value.abs().to_string();
+        // The raw adapter has no rounding engine. rustok-ui-i18n normalizes
+        // these options before invoking Fluent; a low-level caller must do
+        // the same rather than silently select using an unrounded value.
+        if input.options.style != FluentNumberStyle::Decimal
+            || input.options.currency.is_some()
+            || input.options.maximum_fraction_digits.is_some()
+            || input.options.minimum_significant_digits.is_some()
+            || input.options.maximum_significant_digits.is_some()
+        {
+            return Err("Fluent number must be normalized before plural selection");
+        }
+
+        let magnitude = input.value.abs();
+        let rendered = magnitude.to_string();
+        // Above 2^53, the shortest round-trip spelling may denote a
+        // different integer than the f64 actually stores. Never construct
+        // operands for that different integer.
+        if magnitude >= 9_007_199_254_740_992.0 && rendered != format!("{magnitude:.0}") {
+            return Err("Fluent number integer operand changes during decimal conversion");
+        }
         let (integer, visible_fraction) = rendered.split_once('.').unwrap_or((&rendered, ""));
         if visible_fraction.len() > MAX_PLURAL_FRACTION_DIGITS {
             return Err("Fluent number has too many visible fraction digits");
@@ -307,7 +326,7 @@ from_num!(f32 f64);
 
 #[cfg(test)]
 mod tests {
-    use super::{FluentNumber, FluentNumberOptions};
+    use super::{FluentNumber, FluentNumberOptions, FluentNumberStyle};
     use crate::types::FluentValue;
     use crate::{FluentBundle, FluentResource};
     use icu_plurals::{PluralOperands, RawPluralOperands};
@@ -362,6 +381,52 @@ mod tests {
         assert_eq!(operands.v, 19);
         assert_eq!(operands.f, 1);
         assert_eq!(operands.t, 1);
+    }
+
+    #[test]
+    fn plural_operands_reject_unnormalized_options_and_lossy_integer_spelling() {
+        for options in [
+            FluentNumberOptions {
+                maximum_fraction_digits: Some(0),
+                ..Default::default()
+            },
+            FluentNumberOptions {
+                minimum_significant_digits: Some(2),
+                ..Default::default()
+            },
+            FluentNumberOptions {
+                maximum_significant_digits: Some(2),
+                ..Default::default()
+            },
+            FluentNumberOptions {
+                style: FluentNumberStyle::Percent,
+                ..Default::default()
+            },
+        ] {
+            let number = FluentNumber::new(1.4, options);
+            assert!(PluralOperands::try_from(&number).is_err());
+        }
+
+        let lossy = FluentNumber::new(1_000_000_000_000_000_128.0, Default::default());
+        assert!(PluralOperands::try_from(&lossy).is_err());
+        let exact = FluentNumber::new(9_007_199_254_740_992.0, Default::default());
+        let operands = RawPluralOperands::from(PluralOperands::try_from(&exact).unwrap());
+        assert_eq!(operands.i, 9_007_199_254_740_992);
+
+        let scaled = FluentNumber::new(
+            -1.2,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(3),
+                ..Default::default()
+            },
+        );
+        let operands = RawPluralOperands::from(PluralOperands::try_from(&scaled).unwrap());
+        assert_eq!(operands.i, 1);
+        assert_eq!(operands.v, 3);
+        assert_eq!(operands.w, 1);
+        assert_eq!(operands.f, 200);
+        assert_eq!(operands.t, 2);
+        assert_eq!(operands.c, 0);
     }
 
     #[test]

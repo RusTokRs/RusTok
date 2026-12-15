@@ -596,3 +596,11 @@ options use ICU4X's typed preferences in admission and runtime. Overrides preser
 source-catalog language. The default style cache is unchanged; an additional bounded
 64-entry per-bundle preference cache releases its lock before ICU construction and
 formatting. Exact supported data and runtime verification remain pending.
+
+Plural rules follow-up: the vendored ICU4X raw operand adapter rejects
+unnormalized rounding/dimension options and integer spellings that differ from
+the stored binary64 integer. The UI NUMBER path continues to own rounding and
+visible scale normalization. Regression sources cover signed operands, the
+19-digit boundary, cardinal/ordinal categories across en/ru/ar/ja, and source
+catalog fallback. Exact large decimal selection and compact/exponent operands
+are outside the supported Fluent numeric contract. Verification is pending.

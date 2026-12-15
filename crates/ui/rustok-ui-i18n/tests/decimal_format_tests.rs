@@ -663,3 +663,89 @@ fn vendored_fluent_plural_resolution_reports_invalid_operands_without_panicking(
         );
     }
 }
+
+#[test]
+fn plural_rules_preserve_visible_scale_and_source_locale() {
+    const SOURCE: &str = r#"
+cardinal = { $n ->
+    [zero] zero
+    [one] one
+    [two] two
+    [few] few
+    [many] many
+   *[other] other
+}
+scaled = { NUMBER($n, minimumFractionDigits: 2) ->
+    [one] one
+    [few] few
+    [many] many
+   *[other] other
+}
+ordinal = { NUMBER($n, type: "ordinal") ->
+    [one] one
+    [two] two
+    [few] few
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[
+        ("en", SOURCE),
+        ("ru", SOURCE),
+        ("ar", SOURCE),
+        ("ja", SOURCE),
+    ];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (locale, key, n, expected) in [
+        ("en", "ordinal", 22.0, "two"),
+        ("en", "ordinal", -23.0, "few"),
+        ("en", "ordinal", 11.0, "other"),
+        ("en", "scaled", 1.0, "other"),
+        ("ru", "cardinal", 21.0, "one"),
+        ("ru", "cardinal", -22.0, "few"),
+        ("ru", "cardinal", 11.0, "many"),
+        ("ru", "scaled", 1.0, "other"),
+        ("ar", "cardinal", 0.0, "zero"),
+        ("ar", "cardinal", 2.0, "two"),
+        ("ar", "cardinal", 7.0, "few"),
+        ("ar", "cardinal", 15.0, "many"),
+        ("ja", "cardinal", 1.0, "other"),
+        ("de", "ordinal", 22.0, "two"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some(locale), key, Some(&args)),
+            lazy.try_format(Some(locale), key, Some(&args)),
+            prepared.try_format(Some(locale), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{locale} {key} {n}");
+        }
+    }
+}
+
+#[test]
+fn raw_plural_resolution_reports_unnormalized_rounding_options() {
+    use fluent_bundle::resolver::ResolverError;
+    use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
+    use fluent_bundle::{FluentArgs, FluentBundle, FluentError, FluentResource};
+
+    let resource = FluentResource::try_new(
+        "value = { $n ->\n    [one] one\n   *[other] other\n}\n".to_string(),
+    )
+    .unwrap();
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_resource(resource).unwrap();
+    let pattern = bundle.get_message("value").unwrap().value().unwrap();
+    let mut args = FluentArgs::new();
+    args.set("n", FluentNumber::new(1.4, FluentNumberOptions {
+        maximum_fraction_digits: Some(0),
+        ..Default::default()
+    }));
+    let mut errors = Vec::new();
+    let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        FluentError::ResolverError(ResolverError::InvalidNumber)
+    )));
+}

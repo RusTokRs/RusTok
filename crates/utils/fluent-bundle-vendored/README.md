@@ -18,7 +18,10 @@ The local functional corrections are:
 - `src/types/number.rs`: plural operand conversion is fallible, validates the
   finite numeric range and visible fraction scale, and uses checked arithmetic
   when restoring minimum fraction digits. Invalid operands become typed resolver
-  errors instead of panics or silently selecting a default variant.
+  errors instead of panics or silently selecting a default variant. The raw
+  plural adapter also rejects unnormalized rounding/dimension options and
+  large integers whose shortest decimal spelling differs from their stored
+  value; the UI NUMBER callback owns normalization before selection.
 - `src/types/number.rs`: plain number stringification bounds minimum-fraction
   padding to the resolver's 1 MiB output limit, avoids allocation amplification,
   and treats zero minimum fraction digits as no additional decimal point.
