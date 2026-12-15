@@ -1032,6 +1032,86 @@ fn ordered_mutations_preview(path: &Path, original: &str) -> (Vec<super::parity_
     (witnesses, flow_incomplete || incomplete.get())
 }
 
+// D05.2: transaction finalization followed by another operation on the
+// same root-local transaction binding. This is a lifecycle review candidate,
+// not a resolved transaction type or proof of an invalid API reuse.
+#[cfg(test)]
+fn transaction_after_finalization_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::RUST_TRANSACTION_AFTER_FINALIZATION;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Kind { Finalize, Mutate }
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if !path.attrs.is_empty() || path.qself.is_some() { return None; }
+        path.path.get_ident()
+    }
+    fn transaction(expr: &Expr) -> bool {
+        name(expr).is_some_and(|name| matches!(name.to_string().as_str(), "tx" | "txn" | "transaction"))
+    }
+    fn operation(expr: &Expr) -> Option<(&syn::Ident, &Expr, Kind)> {
+        let Expr::Try(tried) = peel(expr)? else { return None; };
+        if !tried.attrs.is_empty() { return None; }
+        let mut call = peel(&tried.expr)?;
+        if let Expr::Await(awaited) = call {
+            if !awaited.attrs.is_empty() { return None; }
+            call = peel(&awaited.base)?;
+        }
+        let Expr::MethodCall(call) = call else { return None; };
+        if !call.attrs.is_empty() || call.turbofish.is_some() { return None; }
+        let kind = if call.args.is_empty()
+            && matches!(call.method.to_string().as_str(), "commit" | "rollback") {
+            Kind::Finalize
+        } else if call.args.len() == 1
+            && matches!(call.method.to_string().as_str(), "save" | "insert" | "update" | "delete" | "remove" | "persist")
+            && name(call.args.first()?).is_some() {
+            Kind::Mutate
+        } else { return None; };
+        Some((&call.method, &call.receiver, kind))
+    }
+    fn select(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+        let (_, receiver, _) = operation(expr)?;
+        transaction(receiver).then_some((receiver, None))
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_ordered_mutations(&file, select,
+        |first, second, same_receiver, conditional| {
+            let (Some((_, left, left_kind)), Some((_, right, right_kind))) =
+                (operation(first), operation(second)) else { return; };
+            if !same_receiver || !transaction(left) || !transaction(right)
+                || name(left) != name(right) || left_kind != Kind::Finalize
+                || !matches!(right_kind, Kind::Finalize | Kind::Mutate) {
+                return;
+            }
+            let (Some(source), Some(sink)) = (map.range(first.span()), map.range(second.span()))
+            else { return; };
+            let line = starts.partition_point(|start| *start <= sink.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (RUST_TRANSACTION_AFTER_FINALIZATION.id(), line),
+                source, anchor: sink.start, sink,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete)
+}
+
 // Narrow one-argument call shapes, like the legacy adjacent-statement
 // rules. Select the original AST operand, never a reconstructed name.
 fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
@@ -2860,4 +2940,72 @@ fn f(repo: Repo, target: Id) -> Result<(), E> {
     assert_eq!(excluded.len(), 2);
     assert!(excluded.iter().all(|w| w.excluded));
     assert!(ordered_mutations_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn transaction_after_finalization_preview_tracks_nonadjacent_same_transaction_use() {
+    use crate::catalog::rule::RUST_TRANSACTION_AFTER_FINALIZATION;
+    let source = r#"fn after_commit(tx: Tx, target: Id) -> Result<(), E> {
+    tx.commit()?;
+    let marker = 1;
+    tx.save(target)?;
+    Ok(())
+}
+fn twice(tx: Tx) -> Result<(), E> {
+    tx.rollback()?;
+    tx.commit()?;
+    Ok(())
+}
+fn different(tx: Tx, other: Tx, target: Id) -> Result<(), E> {
+    tx.commit()?;
+    other.save(target)?;
+    Ok(())
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = transaction_after_finalization_preview(path, source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect::<BTreeSet<_>>(),
+        BTreeSet::from([4, 9]), "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|f| f.pattern_id == RUST_TRANSACTION_AFTER_FINALIZATION.id()).map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([9]));
+}
+
+#[test]
+fn transaction_after_finalization_preview_rejects_shadowing_and_intervening_effects() {
+    let source = r#"fn shadow(tx: Tx, other: Tx, target: Id) -> Result<(), E> {
+    tx.commit()?;
+    let tx = other;
+    tx.save(target)?;
+    Ok(())
+}
+fn intervening(tx: Tx, target: Id) -> Result<(), E> {
+    tx.commit()?;
+    audit()?;
+    tx.save(target)?;
+    Ok(())
+}
+fn branch(tx: Tx, target: Id, flag: bool) -> Result<(), E> {
+    if flag { tx.commit()?; }
+    tx.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = transaction_after_finalization_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn transaction_after_finalization_preview_preserves_optional_and_test_scope() {
+    let source = r#"#[cfg(feature = "sqlx")]
+fn f(tx: Tx, target: Id) -> Result<(), E> {
+    tx.commit()?;
+    tx.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = transaction_after_finalization_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1);
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = transaction_after_finalization_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(transaction_after_finalization_preview(Path::new("src/service.rs"), "fn broken(").1);
 }

@@ -1500,8 +1500,8 @@ pub(crate) fn visit_ordered_mutations(
             let Resolution::Local(binding) = occurrence.resolution else { return Ok(None); };
             if occurrence.access != Access::Value { return Ok(None); }
             let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
-            let UseLink::Reached { definitions, .. } = &analysis.uses[index] else { return Ok(None); };
-            if definitions.len() != 1 { return Ok(None); }
+            let UseLink::Reached { definitions, unknown } = &analysis.uses[index] else { return Ok(None); };
+            if *unknown || definitions.len() != 1 { return Ok(None); }
             Ok(Some((binding, definitions[0], node)))
         };
 

@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 ordered mutation pair preview (see D05; D04 verification remains pending).
+- Latest implementation slice: D05.2 transaction-after-finalization preview (see D05; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1476,6 +1476,15 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   not value preservation, actual I/O or proof of absent atomicity. Three
   regression fixtures authored, unrun; no activation. Input main:
   `0d39913753638859decbd1af0374b1291f2f1f23`.
+  Third implementation slice: test-only transaction-after-finalization
+  preview reuses ordered mutation projection with the transaction binding
+  as the selected target. It finds non-adjacent `?`-propagated commit/rollback
+  followed by another finalization or a mutation on the same singleton local
+  definition. Shadowing, intervening fallible effects, unrelated receivers,
+  branch-only finalization and cfg/test scope have authored regressions.
+  Transaction-named identifiers remain heuristics, not resolved SQLx/DB
+  transaction types. Three fixtures authored, unrun; no activation. Input
+  main: `aba955611190e570b53adcd72d210f21002575a6`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
