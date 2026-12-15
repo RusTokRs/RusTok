@@ -47,6 +47,7 @@ fn expression_attributes(expr: &Expr) -> &[syn::Attribute] {
         Expr::Closure(expr) => &expr.attrs,
         Expr::Field(expr) => &expr.attrs,
         Expr::ForLoop(expr) => &expr.attrs,
+        Expr::Group(expr) => &expr.attrs,
         Expr::If(expr) => &expr.attrs,
         Expr::Index(expr) => &expr.attrs,
         Expr::Lit(expr) => &expr.attrs,
@@ -90,6 +91,7 @@ fn conditional_expression(mut expr: &Expr) -> bool {
         // Do not enter call arguments, branches or deferred bodies.
         expr = match expr {
             Expr::Paren(value) => &value.expr,
+            Expr::Group(value) => &value.expr,
             Expr::Await(value) => &value.base,
             Expr::Try(value) => &value.expr,
             Expr::Return(value) => match value.expr.as_deref() {
@@ -849,16 +851,31 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Consider min or max on the original iterator when equivalent. Preserve equal-key selection, comparison side effects, eager ordering and drop timing.",
             );
         }
+        // Bound repeated suffix walks. An incomplete scan cannot establish
+        // that every visible use is read-only, so omit that candidate instead
+        // of reporting from a prefix. This is a deliberate coverage trade-off.
+        const MAX_READ_USE_STATEMENTS: usize = 64;
         for (index, statement) in block.stmts.iter().enumerate() {
             let syn::Stmt::Local(local) = statement else { continue };
-            if is_test_item(&local.attrs) {
+            if conditional_statement(statement) || is_test_item(&local.attrs) {
+                continue;
+            }
+            let remaining = &block.stmts[index + 1..];
+            if remaining.len() > MAX_READ_USE_STATEMENTS {
                 continue;
             }
             let Some(binding) = plain_binding(&local.pat) else { continue };
             let Some(init) = &local.init else { continue };
+            if init.diverge.is_some() {
+                continue;
+            }
             let Some(owner) = reference_counted_new(&init.expr) else { continue };
             let mut uses = ReadUses::new(binding);
-            for next in &block.stmts[index + 1..] {
+            for next in remaining {
+                if conditional_statement(next) {
+                    uses.other = true;
+                    break;
+                }
                 uses.visit_stmt(next);
                 if uses.other {
                     break;
@@ -3169,7 +3186,7 @@ fn reference_counted_new(expr: &Expr) -> Option<&'static str> {
 
 fn plain_binding(pattern: &syn::Pat) -> Option<&syn::Ident> {
     let syn::Pat::Ident(binding) = pattern else { return None };
-    (binding.by_ref.is_none() && binding.mutability.is_none() && binding.subpat.is_none())
+    (binding.attrs.is_empty() && binding.by_ref.is_none() && binding.mutability.is_none() && binding.subpat.is_none())
         .then_some(&binding.ident)
 }
 
@@ -3187,6 +3204,30 @@ impl<'a> ReadUses<'a> {
 }
 
 impl<'ast> Visit<'ast> for ReadUses<'_> {
+    fn visit_expr(&mut self, expr: &'ast Expr) {
+        if self.other || conditional_expression(expr) {
+            self.other = true;
+            return;
+        }
+        visit::visit_expr(self, expr);
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if conditional_attributes(&local.attrs) {
+            self.other = true;
+            return;
+        }
+        visit::visit_local(self, local);
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        if conditional_attributes(&arm.attrs) {
+            self.other = true;
+            return;
+        }
+        visit::visit_arm(self, arm);
+    }
+
     fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
         if let Expr::Path(path) = strip_parens(&call.receiver)
             && path.qself.is_none()

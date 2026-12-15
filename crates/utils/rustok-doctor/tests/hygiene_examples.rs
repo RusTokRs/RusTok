@@ -2865,3 +2865,49 @@ fn validate_fixture(_: Data) -> bool { true }
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+
+#[test]
+fn reference_counting_review_stops_on_shadowing_conditional_and_incomplete_uses() {
+    let source = r#"
+fn clean() {
+    let owner = std::sync::Arc::new(value);
+    owner.as_ref();
+}
+fn shadowed() {
+    let owner = std::sync::Arc::new(value);
+    owner.as_ref();
+    let owner = other;
+    owner.as_ref();
+}
+fn conditional() {
+    let owner = std::sync::Arc::new(value);
+    owner.as_ref();
+    #[cfg(feature = "share")]
+    owner.clone();
+}
+fn nested() {
+    let owner = std::sync::Arc::new(value);
+    owner.as_ref();
+    if condition {
+        #[cfg(feature = "share")]
+        owner.clone();
+    }
+}
+"#;
+    let rule = "P-RUST-REFERENCE-COUNTING-OVERUSE";
+    let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), source);
+    let actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        .map(|finding| finding.line).collect();
+    assert_eq!(actual, [3]);
+
+    // Never report a candidate when its complete suffix exceeds the budget,
+    // even if all inspected prefix statements look harmless.
+    let mut long = String::from("fn long() {\nlet owner = std::sync::Arc::new(value);\nowner.as_ref();\n");
+    for _ in 0..64 {
+        long.push_str("let unrelated = 0;\n");
+    }
+    long.push_str("owner.clone();\n}\n");
+    let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), &long);
+    assert!(findings.iter().all(|finding| finding.pattern_id != rule));
+}

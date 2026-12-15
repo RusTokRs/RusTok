@@ -1125,3 +1125,63 @@ fn convert(error: Error) -> Result<(), ApiError> {
         .map(|f| f.line).collect();
     assert_eq!(lines, [5]);
 }
+
+
+#[test]
+fn nested_conditional_returns_do_not_establish_unconditional_guards() {
+    let source = r#"
+fn update(input: Input) -> Result<(), Error> {
+    if !validate(input) {
+        #[cfg(feature = "strict")]
+        return Err(Error);
+    }
+    input = other;
+    repo.update(input)?;
+    Ok(())
+}
+fn first(items: Vec<Input>) -> Result<(), Error> {
+    for item in items {
+        repo.save(item)?;
+        #[cfg(feature = "first_only")]
+        return Ok(());
+    }
+    Ok(())
+}
+fn ordinary(items: Vec<Input>) -> Result<(), Error> {
+    for item in items {
+        repo.save(item)?;
+        return Ok(());
+    }
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-STALE-VALIDATION", &[][..]),
+        ("P-RUST-LOOP-FIRST-SUCCESS", &[22][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}
+
+#[test]
+fn specific_cache_order_candidate_does_not_duplicate_generic_partial_mutation() {
+    let source = r#"
+async fn update(key: Key) -> Result<(), Error> {
+    cache.remove(key).await?;
+    repo.update(key).await?;
+    first_repo.save(key).await?;
+    second_repo.save(key).await?;
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-CACHE-INVALIDATION-BEFORE-MUTATION", &[4][..]),
+        ("P-RUST-PARTIAL-MUTATION-SEQUENCE", &[5, 6][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}

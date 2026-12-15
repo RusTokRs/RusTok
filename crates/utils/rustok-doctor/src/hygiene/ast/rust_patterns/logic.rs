@@ -12,6 +12,9 @@ enum Predicate<'a> {
 // Only direct names and ordinary equality comparisons; no calls, field reads,
 // indexing, dereferencing, pattern bindings, or inferred arithmetic relations.
 fn predicate(expr: &Expr) -> Option<(Predicate<'_>, bool)> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     match strip_parens(expr) {
         Expr::Path(path) if path.attrs.is_empty() => {
             Some((Predicate::Name(local_path_name(expr)?), true))
@@ -33,6 +36,9 @@ fn predicate(expr: &Expr) -> Option<(Predicate<'_>, bool)> {
 }
 
 fn name(expr: &Expr) -> Option<&Ident> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     match strip_parens(expr) {
         Expr::Path(path) if path.attrs.is_empty() => local_path_name(expr),
         _ => None,
@@ -72,10 +78,10 @@ fn call_name(expr: &Expr) -> Option<&Ident> {
 }
 
 fn direct_return(block: &Block) -> Option<&Expr> {
-    let [Stmt::Expr(Expr::Return(ret), _)] = block.stmts.as_slice() else {
+    let [statement @ Stmt::Expr(Expr::Return(ret), _)] = block.stmts.as_slice() else {
         return None;
     };
-    if !ret.attrs.is_empty() {
+    if super::conditional_statement(statement) || !ret.attrs.is_empty() {
         return None;
     }
     ret.expr.as_deref()
@@ -90,7 +96,7 @@ fn result_constructor(expr: &Expr, constructor: &str) -> bool {
 }
 
 fn literal(expr: &Expr) -> bool {
-    matches!(strip_parens(expr), Expr::Lit(value) if value.attrs.is_empty() && matches!(&value.lit, Lit::Bool(_) | Lit::Int(_) | Lit::Float(_) | Lit::Str(_) | Lit::Char(_) | Lit::Byte(_)))
+    !super::conditional_expression(expr) && matches!(strip_parens(expr), Expr::Lit(value) if value.attrs.is_empty() && matches!(&value.lit, Lit::Bool(_) | Lit::Int(_) | Lit::Float(_) | Lit::Str(_) | Lit::Char(_) | Lit::Byte(_)))
 }
 
 fn simple_operand(expr: &Expr) -> bool {
@@ -105,7 +111,8 @@ fn local_binding(statement: &Stmt) -> Option<(&Ident, &Expr)> {
         return None;
     }
     let pattern = match &local.pat {
-        Pat::Type(typed) => typed.pat.as_ref(),
+        Pat::Type(typed) if typed.attrs.is_empty() => typed.pat.as_ref(),
+        Pat::Type(_) => return None,
         pattern => pattern,
     };
     let Pat::Ident(binding) = pattern else {
@@ -437,11 +444,17 @@ fn plain_pattern(pat: &Pat) -> Option<&Ident> {
 }
 
 fn direct_tail(expr: &Expr) -> Option<&Expr> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     match strip_parens(expr) {
         Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
-            let [Stmt::Expr(value, None)] = block.block.stmts.as_slice() else {
+            let [statement @ Stmt::Expr(value, None)] = block.block.stmts.as_slice() else {
                 return None;
             };
+            if super::conditional_statement(statement) {
+                return None;
+            }
             Some(strip_parens(value))
         }
         expression => Some(expression),
@@ -1522,6 +1535,8 @@ impl RustPatternVisitor<'_> {
             && let (Some(previous_receiver), Some(next_receiver)) = (previous.receiver, next.receiver)
             && previous_receiver != next_receiver && previous.argument == next.argument
             && !transaction_name(previous_receiver) && !transaction_name(next_receiver)
+            // Prefer the more specific cache-order diagnostic when applicable.
+            && cache_invalidation(first).is_none()
         {
             self.add(
                 line, RUST_PARTIAL_MUTATION_SEQUENCE, "Separate Mutation Receivers With Shared Target", super::Severity::Medium,
@@ -1844,6 +1859,9 @@ impl RustPatternVisitor<'_> {
         let [first, second] = item.body.stmts.as_slice() else {
             return;
         };
+        if super::conditional_statement(first) || super::conditional_statement(second) {
+            return;
+        }
         if let Some(binding) = plain_pattern(&item.pat)
             && fallible_mutation(first).is_some_and(|call| call.argument == binding)
             && matches!(second, Stmt::Expr(Expr::Return(_), _))

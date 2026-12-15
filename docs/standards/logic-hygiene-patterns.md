@@ -5462,6 +5462,8 @@ runtime behavior. These patterns are not blanket bans.
 
 Local statement-sequence rules conservatively stop at outer `cfg`/`cfg_attr` boundaries, including multi-statement lookahead and literal gaps. Test-only expression blocks and match arms are excluded from the native Rust-pattern visitor; mixed test/production cfg remains eligible. Direct delegation treats an explicit parameter used as the method receiver as consumed rather than omitted. Guarded patterns are not treated as unconditional error mappings.
 
+Nested conditional returns do not establish unconditional guards or first-item exits. When a cache removal followed by a mutation matches both the specific cache invalidation ordering and the generic partial-mutation rule, report only the specific cache ordering candidate for that pair.
+
 ### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
 
 - **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
@@ -5626,7 +5628,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-PIN-UNSAFE-PROJECTION: detects unchecked Pin construction and projection operations; it does not prove the pointee's address-stability contract.
 - P-RUST-UNSAFE-BLOCK-INVARIANT: reports unsafe blocks without a nearby SAFETY: comment in a small source window. A nearby comment is not proof of soundness, and a documented invariant outside the window may produce a candidate.
 
-- P-RUST-REFERENCE-COUNTING-OVERUSE: detects Rc::new/Arc::new immediately viewed via a narrow read-only method, or assigned to an immutable untyped local whose subsequent visible block uses are exclusively narrow read methods. Moves, clone calls, unknown uses, macros, closures, nested items and shadowing invalidate local candidates. It does not prove that a representation or shared lifetime is unnecessary.
+- P-RUST-REFERENCE-COUNTING-OVERUSE: detects Rc::new/Arc::new immediately viewed via a narrow read-only method, or assigned to an immutable untyped local whose subsequent visible block uses are exclusively narrow read methods. Moves, clone calls, unknown uses, macros, closures, nested items and shadowing invalidate local candidates. The local suffix must contain at most 64 statements; conditional boundaries and incomplete scans invalidate the candidate. It does not prove that a representation or shared lifetime is unnecessary.
 - P-RUST-UNNECESSARY-NESTED-INDIRECTION: detects direct Box/Rc/Arc type nesting with conventional standard-library spellings. Aliases, custom pointer types, recursive representation and actual memory access costs are not resolved.
 - P-RUST-OVERALIGNMENT: reports explicit literal power-of-two repr(align(N)) of at least 64 bytes on structs, unions and enums. This threshold selects large alignment requests for review; it is not a cache-line size assumption or proof of unjustified padding.
 - P-RUST-LARGE-STACK-ALLOCATION: reports local explicitly typed primitive arrays or repeated primitive literals with a known fixed-width element size and literal length totaling at least 64 KiB. Constants, inferred unsuffixed numeric element types, target-dependent widths, nested arrays and macro expansion are not evaluated. This measures source-level element storage, not actual stack placement.
