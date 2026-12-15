@@ -1027,7 +1027,7 @@ fn nested_builtin_failures_keep_specific_facade_diagnostics() {
     const SOURCE: &str = r#"
 number = { NUMBER(NUMBER($input)) }
 date = { DATETIME($input) }
-nested-date = { NUMBER(DATETIME($input)) }
+nested-date = { DATETIME(DATETIME($input)) }
 choice = { NUMBER(NUMBER($input)) ->
    *[other] Default
 }
@@ -1039,6 +1039,10 @@ valid = { NUMBER(2) }
     let prepared = eager.prepare().unwrap();
     let bundle = build_fluent_bundle("en", SOURCE).unwrap();
     let args = fluent_args!(input = "invalid");
+    assert!(matches!(
+        build_fluent_bundle("en", "invalid = { NUMBER(DATETIME($input)) }\\n"),
+        Err(BundleBuildError::InvalidNumber { .. })
+    ));
     for (key, function) in [
         ("number", "NUMBER"),
         ("choice", "NUMBER"),
@@ -1435,12 +1439,12 @@ missing-selector = { $missing ->
 unknown = { MISSING(TOUCH()) }
 arguments = { OUTER(FAIL(), TOUCH()) }
 missing-term = { -absent(TOUCH()) }
--term = { TOUCH() }
-term = { -term(FAIL()) }
--default = { $optional ->
+-term-helper = { TOUCH() }
+term = { -term-helper(FAIL()) }
+-default-helper = { $optional ->
    *[other] default
 }
-default = { -default }
+default = { -default-helper }
 good = { TOUCH() }
 "#;
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1670,11 +1674,11 @@ select = { $value ->
    *[other] { TOUCH() }
 }
 interpolate = { $value }
--optional = { $value ->
+-optional-helper = { $value ->
     [yes] Yes
    *[other] { TOUCH() }
 }
-optional = { -optional }
+optional = { -optional-helper }
 "#;
     let calls = Arc::new(AtomicUsize::new(0));
     let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
@@ -1923,10 +1927,10 @@ callback-select = { ABSENT() ->
    *[other] { TOUCH() }
 }
 callback-nested = { TOUCH(ABSENT()) }
--optional = { $n ->
+-optional-helper = { $n ->
    *[other] Optional
 }
-optional = { -optional }
+optional = { -optional-helper }
 safe = Safe
 "#;
     let calls = Arc::new(AtomicUsize::new(0));
@@ -2022,9 +2026,9 @@ fn active_call_and_reference_depth_is_bounded_and_next_lookup_recovers() {
         FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError,
     };
 
-    // A chain with one authored placeable per node stays below the 100
-    // placeable and 4096-step limits, but each step nests argument evaluation
-    // inside a message reference.
+    // Each link nests a function argument inside a message reference. This
+    // reaches the expression-frame budget before the independent reference
+    // depth budget, so assert the first typed limit that is actually reached.
     let mut source = String::new();
     for index in 0..70 {
         source.push_str(&format!(
@@ -2047,7 +2051,7 @@ fn active_call_and_reference_depth_is_bounded_and_next_lookup_recovers() {
     let deep = bundle.get_message("depth-0").unwrap();
     let pattern = deep.value().unwrap();
     let expected =
-        FluentError::ResolverError(ResolverError::ResolutionDepthExceeded { max_depth: 100 });
+        FluentError::ResolverError(ResolverError::ExpressionDepthLimitExceeded { max_depth: 100 });
     let mut errors = Vec::new();
     assert_eq!(bundle.format_pattern(pattern, None, &mut errors), "");
     assert_eq!(errors, vec![expected.clone()]);
