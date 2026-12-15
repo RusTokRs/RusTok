@@ -27,6 +27,10 @@
     original draft ID or transition acknowledgement while the platform receipt
     is retained. A different subject or input under the same key conflicts.
     The campaign mutation and its success receipt commit together.
+    All operations require a positive `deadline_ms` remaining budget,
+    capped at 30 seconds. The budget includes policy, storage and provider
+    work. A write timeout during commit does not prove rollback: retry the
+    exact command with the same key and a fresh budget.
 - **Content Aggregation**:
   - `ContentProviderRegistry` / `NewsletterContentProvider`: Dynamic digest content aggregator for Blog, Forum, and Products.
 

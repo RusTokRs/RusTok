@@ -24,7 +24,7 @@
   "runtime_evidence": {
     "status": "embedded_host_tested",
     "host_registration": "module_runtime_extension",
-    "port_context_policy": "tenant_user_permissions_and_module_policy"
+    "port_context_policy": "tenant_user_permissions_module_policy_and_deadline"
   },
   "evidence": {
     "local_plan": "crates/modules/rustok-newsletter/docs/implementation-plan.md",

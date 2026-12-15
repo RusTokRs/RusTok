@@ -51,8 +51,12 @@ their campaign changes through the platform's owner-operation storage.
 Authorization and module policy are checked before every replay. An exact
 retry does not reapply a past transition, even if the campaign has since
 changed. A receipt completion failure rolls back the campaign change.
-This applies to the embedded port, not the GraphQL surface, and does not
-enforce a deadline. No fallback provider exists.
+The embedded port requires a positive remaining deadline, capped at 30
+seconds, from entry to completion. It checks the budget again before
+committing. A timeout during commit leaves the caller without a confirmed
+outcome; retry with the same key. An interrupted receipt may remain in
+processing until the platform can reclaim the lease. These guarantees
+do not apply to the GraphQL surface. No fallback provider exists.
 
 ## Release and Data Rollback Readiness
 

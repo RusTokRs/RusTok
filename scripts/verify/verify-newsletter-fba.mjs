@@ -28,7 +28,7 @@ export function verifyNewsletterFba({ root = new URL('../../', import.meta.url) 
   if (registry.status !== 'in_progress' || !provider.includes('status = "in_progress"') ||
       registry.runtime_evidence?.status !== 'embedded_host_tested' ||
       registry.runtime_evidence?.host_registration !== 'module_runtime_extension' ||
-      registry.runtime_evidence?.port_context_policy !== 'tenant_user_permissions_and_module_policy' ||
+      registry.runtime_evidence?.port_context_policy !== 'tenant_user_permissions_module_policy_and_deadline' ||
       !Array.isArray(registry.consumers) || registry.consumers.length ||
       /^[ \t]*(runtime_profile|fallback_profiles|degraded_modes)\s*=/m.test(provider)) {
     throw new Error('Newsletter campaign registry must not claim production readiness');

@@ -1,6 +1,6 @@
 //! Cross-boundary port definitions and implementations for the newsletter module.
 
-use std::sync::Arc;
+use std::{future::Future, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use rustok_api::{
@@ -10,6 +10,7 @@ use rustok_api::{
 use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope};
 use sea_orm::{ActiveModelTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use serde::{Serialize, de::DeserializeOwned};
+use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 use crate::dto::{CreateCampaignInput, ScheduleCampaignInput, SubscribeInput};
@@ -62,6 +63,7 @@ pub trait NewsletterSubscriberPort: Send + Sync {
 /// The host must construct the context from an authenticated, tenant-bound
 /// user and current effective grants. The adapter checks those grants for
 /// each operation. Caller-supplied claims and service actors are not supported.
+/// Each operation requires a positive `deadline_ms` (remaining milliseconds).
 /// Writes require an idempotency key; an exact retry replays the recorded outcome
 /// without reapplying the operation.
 #[async_trait]
@@ -240,6 +242,52 @@ pub(crate) fn embedded_campaign_port(
     }))
 }
 
+const CAMPAIGN_BUDGET_LIMIT: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy)]
+struct CampaignDeadline(Instant);
+
+impl CampaignDeadline {
+    fn from_context(context: &PortContext) -> Result<Self, PortError> {
+        context.require_deadline_semantics()?;
+        let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
+        Ok(Self(Instant::now() + budget.min(CAMPAIGN_BUDGET_LIMIT)))
+    }
+
+    fn check(self) -> Result<(), PortError> {
+        if Instant::now() >= self.0 {
+            Err(campaign_timeout())
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn run<T>(
+        self,
+        operation: impl Future<Output = Result<T, PortError>>,
+    ) -> Result<T, PortError> {
+        self.check()?;
+        let outcome = timeout_at(self.0, operation)
+            .await
+            .map_err(|_| campaign_timeout())?;
+        self.check()?;
+        outcome
+    }
+}
+
+fn campaign_timeout() -> PortError {
+    PortError::timeout(
+        "newsletter.campaign_deadline_exceeded",
+        "Campaign deadline exceeded; retry a write with the same key",
+    )
+}
+
+struct CampaignWrite<'a> {
+    caller: (Uuid, Uuid),
+    key: &'a str,
+    deadline: CampaignDeadline,
+}
+
 struct CampaignPortImpl {
     db: DatabaseConnection,
     policy: SharedModuleEffectivePolicyReader,
@@ -274,16 +322,21 @@ impl CampaignPortImpl {
 
     async fn write_once<T: Serialize + DeserializeOwned + Send>(
         &self,
-        caller: (Uuid, Uuid),
-        caller_key: &str,
+        command: CampaignWrite<'_>,
         operation: &'static str,
         request: &(impl Serialize + Sync),
         apply: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, PortError> + Send,
     ) -> Result<T, PortError> {
-        let (tenant_id, actor_id) = caller;
+        let (tenant_id, actor_id) = command.caller;
+        command.deadline.check()?;
         const OWNER: &str = "newsletter";
         let key = idempotency::scoped_caller_idempotency_key(
-            OWNER, tenant_id, actor_id, operation, None, caller_key,
+            OWNER,
+            tenant_id,
+            actor_id,
+            operation,
+            None,
+            command.key,
         );
         let lease = match idempotency::admit(
             &self.db,
@@ -328,8 +381,11 @@ impl CampaignPortImpl {
         };
         let result = async {
             idempotency::lock_current(&tx, lease).await?;
+            command.deadline.check()?;
             let result = apply(&tx).await?;
+            command.deadline.check()?;
             idempotency::complete(&tx, lease, &result).await?;
+            command.deadline.check()?;
             Ok::<_, PortError>(result)
         }
         .await;
@@ -371,42 +427,56 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         subject: String,
         content_sources: Vec<ContentSourceSlug>,
     ) -> Result<Uuid, PortError> {
-        let caller = self.admit(&context, Permission::NEWSLETTER_CREATE).await?;
-        let key = campaign_write_key(&context)?;
-        let input = CreateCampaignInput {
-            title,
-            subject,
-            preheader: None,
-            content_sources: content_sources
-                .into_iter()
-                .map(|s| s.as_str().to_string())
-                .collect(),
-            segment_id: None,
-        };
-        let draft = CampaignService::prepare_draft(caller.0, input.clone())
-            .map_err(map_newsletter_error)?;
-        let created: Uuid = self
-            .write_once(caller, key, "create_campaign", &input, async move |tx| {
-                draft
-                    .insert(tx)
-                    .await
-                    .map(|created| created.id)
-                    .map_err(|_| {
-                        tracing::warn!("Newsletter draft insert failed");
-                        PortError::unavailable(
-                            "newsletter.create_outcome_unknown",
-                            "Campaign creation not confirmed; retry with the same key",
-                        )
-                    })
+        let deadline = CampaignDeadline::from_context(&context)?;
+        deadline
+            .run(async {
+                let caller = self.admit(&context, Permission::NEWSLETTER_CREATE).await?;
+                let key = campaign_write_key(&context)?;
+                let input = CreateCampaignInput {
+                    title,
+                    subject,
+                    preheader: None,
+                    content_sources: content_sources
+                        .into_iter()
+                        .map(|s| s.as_str().to_string())
+                        .collect(),
+                    segment_id: None,
+                };
+                let draft = CampaignService::prepare_draft(caller.0, input.clone())
+                    .map_err(map_newsletter_error)?;
+                let created: Uuid = self
+                    .write_once(
+                        CampaignWrite {
+                            caller,
+                            key,
+                            deadline,
+                        },
+                        "create_campaign",
+                        &input,
+                        async move |tx| {
+                            draft
+                                .insert(tx)
+                                .await
+                                .map(|created| created.id)
+                                .map_err(|_| {
+                                    tracing::warn!("Newsletter draft insert failed");
+                                    PortError::unavailable(
+                                        "newsletter.create_outcome_unknown",
+                                        "Campaign creation not confirmed; retry with the same key",
+                                    )
+                                })
+                        },
+                    )
+                    .await?;
+                if created.is_nil() {
+                    return Err(PortError::invariant_violation(
+                        "newsletter.invalid_create_receipt",
+                        "Campaign creation receipt has a nil ID",
+                    ));
+                }
+                Ok(created)
             })
-            .await?;
-        if created.is_nil() {
-            return Err(PortError::invariant_violation(
-                "newsletter.invalid_create_receipt",
-                "Campaign creation receipt has a nil ID",
-            ));
-        }
-        Ok(created)
+            .await
     }
 
     async fn schedule_campaign(
@@ -415,35 +485,43 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         campaign_id: Uuid,
         scheduled_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), PortError> {
-        let caller = self.admit(&context, Permission::NEWSLETTER_UPDATE).await?;
-        if campaign_id.is_nil() {
-            return Err(PortError::validation(
-                "newsletter.invalid_id",
-                "Campaign ID must not be nil",
-            ));
-        }
-        let key = campaign_write_key(&context)?;
-        let request = (campaign_id, scheduled_at);
-        let service = CampaignService::new(self.db.clone());
-        self.write_once(
-            caller,
-            key,
-            "schedule_campaign",
-            &request,
-            async move |tx| {
-                service
-                    .schedule_in(
-                        tx,
-                        caller.0,
-                        campaign_id,
-                        ScheduleCampaignInput { scheduled_at },
-                    )
-                    .await
-                    .map(|_| ())
-                    .map_err(map_campaign_command_error)
-            },
-        )
-        .await
+        let deadline = CampaignDeadline::from_context(&context)?;
+        deadline
+            .run(async {
+                let caller = self.admit(&context, Permission::NEWSLETTER_UPDATE).await?;
+                if campaign_id.is_nil() {
+                    return Err(PortError::validation(
+                        "newsletter.invalid_id",
+                        "Campaign ID must not be nil",
+                    ));
+                }
+                let key = campaign_write_key(&context)?;
+                let request = (campaign_id, scheduled_at);
+                let service = CampaignService::new(self.db.clone());
+                self.write_once(
+                    CampaignWrite {
+                        caller,
+                        key,
+                        deadline,
+                    },
+                    "schedule_campaign",
+                    &request,
+                    async move |tx| {
+                        service
+                            .schedule_in(
+                                tx,
+                                caller.0,
+                                campaign_id,
+                                ScheduleCampaignInput { scheduled_at },
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(map_campaign_command_error)
+                    },
+                )
+                .await
+            })
+            .await
     }
 
     async fn cancel_campaign(
@@ -451,29 +529,37 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         context: PortContext,
         campaign_id: Uuid,
     ) -> Result<(), PortError> {
-        let caller = self.admit(&context, Permission::NEWSLETTER_UPDATE).await?;
-        if campaign_id.is_nil() {
-            return Err(PortError::validation(
-                "newsletter.invalid_id",
-                "Campaign ID must not be nil",
-            ));
-        }
-        let key = campaign_write_key(&context)?;
-        let service = CampaignService::new(self.db.clone());
-        self.write_once(
-            caller,
-            key,
-            "cancel_campaign",
-            &campaign_id,
-            async move |tx| {
-                service
-                    .cancel_in(tx, caller.0, campaign_id)
-                    .await
-                    .map(|_| ())
-                    .map_err(map_campaign_command_error)
-            },
-        )
-        .await
+        let deadline = CampaignDeadline::from_context(&context)?;
+        deadline
+            .run(async {
+                let caller = self.admit(&context, Permission::NEWSLETTER_UPDATE).await?;
+                if campaign_id.is_nil() {
+                    return Err(PortError::validation(
+                        "newsletter.invalid_id",
+                        "Campaign ID must not be nil",
+                    ));
+                }
+                let key = campaign_write_key(&context)?;
+                let service = CampaignService::new(self.db.clone());
+                self.write_once(
+                    CampaignWrite {
+                        caller,
+                        key,
+                        deadline,
+                    },
+                    "cancel_campaign",
+                    &campaign_id,
+                    async move |tx| {
+                        service
+                            .cancel_in(tx, caller.0, campaign_id)
+                            .await
+                            .map(|_| ())
+                            .map_err(map_campaign_command_error)
+                    },
+                )
+                .await
+            })
+            .await
     }
 
     async fn fetch_campaign_content(
@@ -481,48 +567,53 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         context: PortContext,
         campaign_id: Uuid,
     ) -> Result<Vec<NewsletterContentItem>, PortError> {
-        let (tenant_id, _) = self.admit(&context, Permission::NEWSLETTER_READ).await?;
-        if campaign_id.is_nil() {
-            return Err(PortError::validation(
-                "newsletter.invalid_id",
-                "Campaign ID must not be nil",
-            ));
-        }
-        let Some(registry) = &self.content_registry else {
-            return Err(PortError::unavailable(
-                "newsletter.content_registry_unavailable",
-                "Newsletter content providers are not configured",
-            ));
-        };
+        let deadline = CampaignDeadline::from_context(&context)?;
+        deadline
+            .run(async {
+                let (tenant_id, _) = self.admit(&context, Permission::NEWSLETTER_READ).await?;
+                if campaign_id.is_nil() {
+                    return Err(PortError::validation(
+                        "newsletter.invalid_id",
+                        "Campaign ID must not be nil",
+                    ));
+                }
+                let Some(registry) = &self.content_registry else {
+                    return Err(PortError::unavailable(
+                        "newsletter.content_registry_unavailable",
+                        "Newsletter content providers are not configured",
+                    ));
+                };
 
-        let service = CampaignService::new(self.db.clone());
-        let campaign = service
-            .get(tenant_id, campaign_id)
-            .await
-            .map_err(map_newsletter_error)?;
+                let service = CampaignService::new(self.db.clone());
+                let campaign = service
+                    .get(tenant_id, campaign_id)
+                    .await
+                    .map_err(map_newsletter_error)?;
 
-        let slugs: Vec<ContentSourceSlug> = campaign
-            .content_sources
-            .iter()
-            .map(|s| {
-                ContentSourceSlug::new(s).map_err(|err| PortError {
-                    kind: rustok_api::PortErrorKind::Validation,
-                    code: "newsletter.invalid_content_source_slug".to_string(),
-                    message: format!("invalid content source slug `{s}`: {err}"),
-                    retryable: false,
-                })
+                let slugs: Vec<ContentSourceSlug> = campaign
+                    .content_sources
+                    .iter()
+                    .map(|s| {
+                        ContentSourceSlug::new(s).map_err(|err| PortError {
+                            kind: rustok_api::PortErrorKind::Validation,
+                            code: "newsletter.invalid_content_source_slug".to_string(),
+                            message: format!("invalid content source slug `{s}`: {err}"),
+                            retryable: false,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+
+                registry
+                    .fetch_for_sources(tenant_id, &slugs, None, None, 10)
+                    .await
+                    .map_err(|err| PortError {
+                        kind: rustok_api::PortErrorKind::Unavailable,
+                        code: "newsletter.content_fetch_failed".to_string(),
+                        message: err.to_string(),
+                        retryable: true,
+                    })
             })
-            .collect::<Result<Vec<_>, _>>()?;
-
-        registry
-            .fetch_for_sources(tenant_id, &slugs, None, None, 10)
             .await
-            .map_err(|err| PortError {
-                kind: rustok_api::PortErrorKind::Unavailable,
-                code: "newsletter.content_fetch_failed".to_string(),
-                message: err.to_string(),
-                retryable: true,
-            })
     }
 }
 
@@ -707,6 +798,7 @@ mod campaign_port_tests {
             "newsletter-test",
         )
         .with_idempotency_key(Uuid::new_v4().to_string())
+        .with_deadline(CAMPAIGN_BUDGET_LIMIT)
     }
 
     #[test]
@@ -1295,5 +1387,97 @@ mod campaign_port_tests {
             apply().await.unwrap();
             assert_eq!(service.get(tenant, id).await.unwrap().status, after);
         }
+    }
+
+    struct PendingPolicy;
+
+    #[async_trait]
+    impl ModuleEffectivePolicyReader for PendingPolicy {
+        async fn resolve(
+            &self,
+            _tenant_id: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn every_campaign_call_requires_and_honors_its_budget() {
+        let runtime = host(DatabaseConnection::default())
+            .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(PendingPolicy)));
+        let port = campaign_port_from_host(&runtime).unwrap();
+        let ctx = context(Uuid::new_v4().to_string())
+            .with_claim(Permission::NEWSLETTER_MANAGE.to_string());
+        for value in [None, Some(0)] {
+            let mut missing = ctx.clone();
+            missing.deadline_ms = value;
+            assert_eq!(
+                operation_codes(port.as_ref(), missing).await,
+                ["port.deadline_required"; 4],
+            );
+        }
+        let budget = Duration::from_millis(5);
+        assert_eq!(
+            operation_codes(port.as_ref(), ctx.clone().with_deadline(budget)).await,
+            ["newsletter.campaign_deadline_exceeded"; 4],
+        );
+        let oversized = ctx.with_deadline(Duration::from_millis(u64::MAX));
+        let before = Instant::now();
+        let deadline = CampaignDeadline::from_context(&oversized).unwrap().0;
+        assert!(deadline >= before + CAMPAIGN_BUDGET_LIMIT);
+        assert!(deadline <= Instant::now() + CAMPAIGN_BUDGET_LIMIT);
+    }
+
+    #[tokio::test]
+    async fn deadline_cancels_an_uncommitted_campaign_write() {
+        use sea_orm::{EntityTrait, PaginatorTrait};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        init_schema(&db).await;
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let port = CampaignPortImpl {
+            db: db.clone(),
+            policy: SharedModuleEffectivePolicyReader(Arc::new(PendingPolicy)),
+            content_registry: None,
+        };
+        let input = CreateCampaignInput {
+            title: "Draft".into(),
+            subject: "Subject".into(),
+            preheader: None,
+            content_sources: vec![],
+            segment_id: None,
+        };
+        let draft = CampaignService::prepare_draft(tenant, input.clone()).unwrap();
+        let reached_insert = &AtomicBool::new(false);
+        let deadline = CampaignDeadline(Instant::now() + Duration::from_secs(1));
+        let result = deadline
+            .run(port.write_once(
+                CampaignWrite {
+                    caller: (tenant, actor),
+                    key: "interrupted-draft",
+                    deadline,
+                },
+                "create_campaign",
+                &input,
+                async move |tx| {
+                    draft.insert(tx).await.unwrap();
+                    reached_insert.store(true, Ordering::SeqCst);
+                    std::future::pending::<Result<Uuid, PortError>>().await
+                },
+            ))
+            .await;
+        assert!(reached_insert.load(Ordering::SeqCst));
+        let error = result.unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::Timeout);
+        assert!(error.retryable);
+        assert_eq!(
+            crate::entities::campaign::Entity::find()
+                .count(&db)
+                .await
+                .unwrap(),
+            0
+        );
     }
 }
