@@ -5460,6 +5460,8 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Direct delegation and error boundary review. **Review:** Unguarded explicit error variant maps to Err(tonic::Status::<contrasting status>(...)) for narrow NotFound/AlreadyExists or InvalidArgument/Unavailable pairs. Domain/transport policy remains owner review.
 - **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
 
+Local statement-sequence rules conservatively stop at outer `cfg`/`cfg_attr` boundaries, including multi-statement lookahead and literal gaps. Test-only expression blocks and match arms are excluded from the native Rust-pattern visitor; mixed test/production cfg remains eligible. Direct delegation treats an explicit parameter used as the method receiver as consumed rather than omitted. Guarded patterns are not treated as unconditional error mappings.
+
 ### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
 
 - **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.

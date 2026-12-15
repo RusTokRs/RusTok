@@ -112,7 +112,9 @@ fn local_binding(statement: &Stmt) -> Option<(&Ident, &Expr)> {
         return None;
     };
     let init = local.init.as_ref()?;
-    if binding.by_ref.is_some() || binding.subpat.is_some() || init.diverge.is_some() {
+    if !binding.attrs.is_empty() || binding.by_ref.is_some() || binding.subpat.is_some() || init.diverge.is_some()
+        || super::conditional_expression(&init.expr)
+    {
         return None;
     }
     Some((&binding.ident, &init.expr))
@@ -1067,10 +1069,13 @@ fn forwarding_inputs(signature: &syn::Signature) -> Option<Vec<&Ident>> {
 fn forwarding_arguments<'a>(
     signature: &syn::Signature,
     block: &'a Block,
-) -> Option<&'a syn::punctuated::Punctuated<Expr, syn::Token![,]>> {
-    let [Stmt::Expr(expr, ending)] = block.stmts.as_slice() else {
+) -> Option<(&'a syn::punctuated::Punctuated<Expr, syn::Token![,]>, Option<&'a Ident>)> {
+    let [statement @ Stmt::Expr(expr, ending)] = block.stmts.as_slice() else {
         return None;
     };
+    if super::conditional_statement(statement) {
+        return None;
+    }
     let expr = match strip_parens(expr) {
         Expr::Return(ret) if ret.attrs.is_empty() => ret.expr.as_deref()?,
         expr if ending.is_none() => expr,
@@ -1086,7 +1091,7 @@ fn forwarding_arguments<'a>(
             && (name(&call.receiver).is_some_and(|receiver|
                 matches!(receiver.to_string().as_str(), "inner" | "backend" | "service" | "port" | "repo" | "client" | "adapter" | "delegate"))
                 || field_name(&call.receiver).is_some_and(|(base, _)| base == "self")) =>
-            Some(&call.args),
+            Some((&call.args, name(&call.receiver))),
         Expr::Call(call) if call.attrs.is_empty() => {
             let Expr::Path(path) = strip_parens(&call.func) else {
                 return None;
@@ -1097,7 +1102,7 @@ fn forwarding_arguments<'a>(
             {
                 return None;
             }
-            Some(&call.args)
+            Some((&call.args, None))
         }
         _ => None,
     }
@@ -1575,13 +1580,13 @@ impl RustPatternVisitor<'_> {
             && check.argument == changed && decision != changed
             && check.receiver != Some(changed) && check.argument != decision
             && check.receiver != Some(decision)
-            && rest.first().and_then(negative_name_guard) == Some(decision)
+            && rest.first().filter(|stmt| !super::conditional_statement(stmt)).and_then(negative_name_guard) == Some(decision)
         {
             rest.get(1)
         } else {
             return;
         };
-        let Some(target) = target else {
+        let Some(target) = target.filter(|stmt| !super::conditional_statement(stmt)) else {
             return;
         };
         if fallible_mutation(target).is_some_and(|call| call.argument == changed) {
@@ -1602,6 +1607,9 @@ impl RustPatternVisitor<'_> {
             return;
         }
         for (offset, next) in rest.iter().take(4).enumerate() {
+            if super::conditional_statement(next) {
+                break;
+            }
             if offset > 0 {
                 if successful_exit(next) {
                     self.check_flow_pair(first, next);
@@ -1627,9 +1635,12 @@ impl RustPatternVisitor<'_> {
 
 
     pub(super) fn check_logic_forwarding(&mut self, signature: &syn::Signature, block: &Block) {
-        let (Some(inputs), Some(args)) = (forwarding_inputs(signature), forwarding_arguments(signature, block)) else {
+        let (Some(mut inputs), Some((args, receiver))) = (forwarding_inputs(signature), forwarding_arguments(signature, block)) else {
             return;
         };
+        // A parameter used as the receiver has been consumed by the delegation
+        // even though it is absent from the explicit argument list.
+        inputs.retain(|binding| Some(*binding) != receiver);
         if inputs.is_empty() || args.len() > inputs.len()
             || args.iter().any(|arg| !literal(arg) && !named(arg, &["None"])
                 && !name(arg).is_some_and(|binding| inputs.contains(&binding)))
@@ -1699,7 +1710,8 @@ impl RustPatternVisitor<'_> {
             return;
         }
         for arm in &item.arms {
-            if !arm.attrs.is_empty() || arm.guard.is_some() {
+            // Guarded patterns are not plain Path/TupleStruct patterns in Syn 3.
+            if !arm.attrs.is_empty() {
                 continue;
             }
             let pattern = variant_pattern(&arm.pat, "Err").unwrap_or(&arm.pat);
@@ -2168,12 +2180,16 @@ impl RustPatternVisitor<'_> {
 
     pub(super) fn check_logic_block(&mut self, block: &Block) {
         for (index, pair) in block.stmts.windows(2).enumerate() {
+            if pair.iter().any(super::conditional_statement) {
+                continue;
+            }
+            let third = block.stmts.get(index + 2).filter(|stmt| !super::conditional_statement(stmt));
             self.check_flow_pair(&pair[0], &pair[1]);
             self.check_effect_pair(&pair[0], &pair[1]);
             self.check_data_sequence(&pair[0], &pair[1]);
-            self.check_async_state_sequence(&pair[0], &pair[1], block.stmts.get(index + 2));
+            self.check_async_state_sequence(&pair[0], &pair[1], third);
             self.check_domain_sequence(&pair[0], &pair[1]);
-            self.check_invariant_sequence(&pair[0], &pair[1], block.stmts.get(index + 2));
+            self.check_invariant_sequence(&pair[0], &pair[1], third);
             self.check_stale_validation(&pair[0], &pair[1], &block.stmts[index + 2..]);
             self.check_literal_gap(&pair[0], &block.stmts[index + 1..]);
             if let (Some((first, value)), Some((second, replacement))) =

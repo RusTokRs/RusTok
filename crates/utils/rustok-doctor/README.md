@@ -79,6 +79,8 @@ Native data-integrity review additionally recognizes patch defaults overwriting 
 
 Native component-contract review additionally recognizes omitted authority/query/ordinary parameters, configuration literals, reordered or duplicated inputs in a narrow single-statement same-named direct delegation, explicit access-error to NotFound mapping, and contrasting qualified tonic status mappings. The pass does not resolve callee signatures, types, receiver-bound authority or transport concealment policy; deliberate adapters and fail-closed disclosure policies remain valid.
 
+Local sequence checks treat outer cfg/cfg_attr statements as conservative barriers, including lookahead and literal gaps; they do not combine facts across conditional compilation. Test-only expression blocks and match arms are excluded from the Rust-pattern traversal, while cfg(any(test, feature = ...)) remains eligible for production analysis. Direct delegation counts an explicit receiver parameter as used, and Syn 3 guarded patterns remain outside the unconditional error-mapping rules.
+
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
 

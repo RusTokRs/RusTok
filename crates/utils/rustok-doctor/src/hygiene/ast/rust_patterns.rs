@@ -31,6 +31,85 @@ struct RustPatternVisitor<'a> {
     async_context: bool,
 }
 
+
+// Inspect outer attributes on the expression shapes used by the local
+// sequence rules. Do not walk a subtree here: nested cfg inside a closure or
+// block is not a cfg on the enclosing statement.
+fn expression_attributes(expr: &Expr) -> &[syn::Attribute] {
+    match expr {
+        Expr::Assign(expr) => &expr.attrs,
+        Expr::Async(expr) => &expr.attrs,
+        Expr::Await(expr) => &expr.attrs,
+        Expr::Binary(expr) => &expr.attrs,
+        Expr::Block(expr) => &expr.attrs,
+        Expr::Call(expr) => &expr.attrs,
+        Expr::Cast(expr) => &expr.attrs,
+        Expr::Closure(expr) => &expr.attrs,
+        Expr::Field(expr) => &expr.attrs,
+        Expr::ForLoop(expr) => &expr.attrs,
+        Expr::If(expr) => &expr.attrs,
+        Expr::Index(expr) => &expr.attrs,
+        Expr::Lit(expr) => &expr.attrs,
+        Expr::Loop(expr) => &expr.attrs,
+        Expr::Macro(expr) => &expr.attrs,
+        Expr::Match(expr) => &expr.attrs,
+        Expr::MethodCall(expr) => &expr.attrs,
+        Expr::Paren(expr) => &expr.attrs,
+        Expr::Path(expr) => &expr.attrs,
+        Expr::Reference(expr) => &expr.attrs,
+        Expr::Return(expr) => &expr.attrs,
+        Expr::Struct(expr) => &expr.attrs,
+        Expr::Try(expr) => &expr.attrs,
+        Expr::Tuple(expr) => &expr.attrs,
+        Expr::Unary(expr) => &expr.attrs,
+        Expr::Unsafe(expr) => &expr.attrs,
+        Expr::While(expr) => &expr.attrs,
+        _ => &[],
+    }
+}
+
+fn statement_attributes(statement: &syn::Stmt) -> &[syn::Attribute] {
+    match statement {
+        syn::Stmt::Local(local) => &local.attrs,
+        syn::Stmt::Expr(expr, _) => expression_attributes(expr),
+        syn::Stmt::Macro(item) => &item.attrs,
+        syn::Stmt::Item(_) => &[],
+    }
+}
+
+fn conditional_attributes(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
+}
+
+fn conditional_expression(mut expr: &Expr) -> bool {
+    loop {
+        if conditional_attributes(expression_attributes(expr)) {
+            return true;
+        }
+        // Transparent wrappers can carry an outer attribute themselves.
+        // Do not enter call arguments, branches or deferred bodies.
+        expr = match expr {
+            Expr::Paren(value) => &value.expr,
+            Expr::Await(value) => &value.base,
+            Expr::Try(value) => &value.expr,
+            Expr::Return(value) => match value.expr.as_deref() {
+                Some(value) => value,
+                None => return false,
+            },
+            _ => return false,
+        };
+    }
+}
+
+fn conditional_statement(statement: &syn::Stmt) -> bool {
+    conditional_attributes(statement_attributes(statement))
+        || match statement {
+            syn::Stmt::Local(local) => local.init.as_ref().is_some_and(|init| conditional_expression(&init.expr)),
+            syn::Stmt::Expr(expr, _) => conditional_expression(expr),
+            _ => false,
+        }
+}
+
 impl RustPatternVisitor<'_> {
     fn add(
         &mut self,
@@ -708,6 +787,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.check_logic_block(block);
         for pair in block.stmts.windows(2) {
+            if pair.iter().any(conditional_statement) {
+                continue;
+            }
             if self.async_context
                 && let (Some((first_binding, first_url, _)), Some((second_binding, second_url, line))) =
                     (literal_get_binding(&pair[0]), literal_get_binding(&pair[1]))
@@ -790,6 +872,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_stmt(&mut self, statement: &'ast syn::Stmt) {
+        if is_test_item(statement_attributes(statement)) {
+            return;
+        }
         self.check_logic_statement(statement);
         let discarded = match statement {
             syn::Stmt::Expr(expression, Some(_)) => Some(expression),
@@ -902,6 +987,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_closure(&mut self, item: &'ast syn::ExprClosure) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         let loop_depth = self.loop_depth;
         let async_context = self.async_context;
         self.loop_depth = 0;
@@ -912,6 +1000,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_async(&mut self, item: &'ast syn::ExprAsync) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         let loop_depth = self.loop_depth;
         let async_context = self.async_context;
         self.loop_depth = 0;
@@ -1795,6 +1886,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_assign(&mut self, item: &'ast syn::ExprAssign) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         if self.loop_depth > 0 && format_rebuilds_prefix(&item.left, &item.right) {
             self.add(
                 item.span().start().line,
@@ -1809,6 +1903,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_cast(&mut self, item: &'ast syn::ExprCast) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         self.check_logic_cast(item);
         if item.attrs.is_empty() && float_cast_target(&item.ty)
             && let Expr::Binary(division) = strip_parens(&item.expr)
@@ -1828,6 +1925,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_binary(&mut self, item: &'ast syn::ExprBinary) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         self.check_logic_binary(item);
         if item.attrs.is_empty()
             && matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_))
@@ -1875,6 +1975,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         self.check_logic_struct(item);
         visit::visit_expr_struct(self, item);
+    }
+
+    fn visit_expr_block(&mut self, item: &'ast syn::ExprBlock) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_expr_block(self, item);
+        }
+    }
+
+    fn visit_arm(&mut self, item: &'ast syn::Arm) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_arm(self, item);
+        }
     }
 
     fn visit_expr_match(&mut self, item: &'ast syn::ExprMatch) {

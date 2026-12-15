@@ -1008,3 +1008,120 @@ mod tests {
     assert!(scan_source(Path::new("tests/contracts.rs"), "fn load(tenant_id: Id, id: Id) -> Result<Value, Error> { backend::load(id) }")
         .iter().all(|f| !ids.contains(&f.pattern_id)));
 }
+
+
+#[test]
+fn forwarding_does_not_report_a_parameter_used_as_the_receiver() {
+    let source = r#"
+fn load(backend: Backend, id: Id) -> Result<Value, Error> {
+    backend.load(id)
+}
+async fn update(repo: Repo, tenant_id: Id, input: Input) -> Result<(), Error> {
+    repo.update(tenant_id, input).await
+}
+fn missing(backend: Backend, tenant_id: Id, id: Id) -> Result<Value, Error> {
+    backend.missing(id)
+}
+fn transfer(backend: Backend, source: Id, target: Id) -> Result<(), Error> {
+    backend.transfer(target, source)
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-FORWARDING-INPUT-OMITTED", &[][..]),
+        ("P-RUST-FORWARDING-AUTHORITY-OMITTED", &[8][..]),
+        ("P-RUST-FORWARDING-ARGUMENT-ORDER", &[11][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}
+
+#[test]
+fn conditional_statements_are_local_sequence_barriers() {
+    let source = r#"
+fn sample(input: Input) -> Result<(), Error> {
+    #[cfg(test)]
+    repo.save(input)?;
+    repo.save(input)?;
+    #[cfg(feature = "alternate")]
+    repo.save(input)?;
+    if !validate(input) { return Err(Error); }
+    #[cfg(feature = "replace")]
+    input = other;
+    repo.update(input)?;
+    let valid = validate(input);
+    #[cfg(feature = "marker")]
+    let marker = 1;
+    Ok(())
+}
+fn snapshot(input: Input) -> Result<State, Error> {
+    let previous = state.clone();
+    state.update(input)?;
+    #[cfg(feature = "legacy")]
+    return Ok(previous);
+    Ok(state)
+}
+fn ordinary(input: Input) -> Result<(), Error> {
+    repo.save(input)?;
+    repo.save(input)?;
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-REPEATED-MUTATION", &[26][..]),
+        ("P-RUST-STALE-VALIDATION", &[][..]),
+        ("P-RUST-VALIDATION-BEFORE-SUCCESS", &[][..]),
+        ("P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED", &[][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}
+
+#[test]
+fn test_only_expressions_are_not_visited_but_optional_production_is() {
+    let source = r#"
+fn sample(a: bool, b: bool) {
+    #[cfg(test)]
+    { let _ = a && a; }
+    #[cfg(all(test, feature = "extra"))]
+    { let _ = b || !b; }
+    #[cfg(any(test, feature = "extra"))]
+    { let _ = a && a; }
+    let _ = match a {
+        #[cfg(test)]
+        true => { let _ = b || !b; 1 }
+        _ => 0,
+    };
+    let _ = b || !b;
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-REPEATED-CONDITION", &[8][..]),
+        ("P-RUST-CONTRADICTORY-CONDITION", &[14][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}
+
+#[test]
+fn guarded_error_patterns_do_not_claim_unconditional_translation() {
+    let source = r#"
+fn convert(error: Error) -> Result<(), ApiError> {
+    match error {
+        Error::Forbidden if conceal => Err(ApiError::NotFound),
+        Error::Unauthorized => Err(ApiError::NotFound),
+        _ => Err(ApiError::Internal),
+    }
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let lines: Vec<_> = findings.iter()
+        .filter(|f| f.pattern_id == "P-RUST-AUTH-ERROR-AS-NOT-FOUND")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [5]);
+}
