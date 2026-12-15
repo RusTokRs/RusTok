@@ -6683,3 +6683,16 @@ Source regressions authored, unrun.
 - Detection: `rg -n 'ensure_category_seo_backend|write_category_seo_translation_in_tx' crates/modules/rustok-product`.
 - Evidence: Product category creation source correction and two unrun regression definitions
   in `crates/modules/rustok-product/src/services/catalog_schema_service/categories.rs`.
+
+### P-PRODUCT-TAXONOMY-UNAVAILABLE — Do not finalize dependency failures as invalid requests
+
+- Category: typed error and receipt integrity; dimensions: branch completeness and recovery.
+- Failure: the absent Taxonomy adapter returned Product Validation for nonempty tag writes
+  and category synchronization. The Product receipt boundary could finalize this temporary
+  dependency failure as a terminal rejection, unlike the same adapter's reads.
+- Correction: classify missing required providers as Core External (retryable Unavailable);
+  retain successful empty operations only when there is no dependency work. Use the existing
+  Product error mapper and receipt terminal policy, not a new error hierarchy.
+- Detection: `rg -n 'require an active Taxonomy capability|requires an active Taxonomy capability' crates/modules/rustok-product/src/ports/taxonomy.rs`.
+- Evidence: source regression `missing_taxonomy_writes_are_retryable_dependency_failures`
+  in that file; not executed.
