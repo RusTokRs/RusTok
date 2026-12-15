@@ -401,7 +401,7 @@ async fn load_axis_facets_in_snapshot(
         let labels = if ids.is_empty() { HashMap::new() } else {
             load_facet_option_labels(db, &ids, locale, fallback).await?
         };
-        let attribute_labels = load_facet_attribute_labels(db, std::slice::from_ref(&definition), locale, fallback).await?;
+        let attribute_labels = load_facet_attribute_labels(db, &[definition.id], locale, fallback).await?;
         facets.push(rustok_product_ports::StorefrontVariantAxisFacet {
             attribute_id,
             label: attribute_labels.get(&attribute_id).cloned().unwrap_or_else(|| definition.code.clone()),
@@ -484,7 +484,8 @@ async fn load_catalog_facets_in_snapshot(
     configure_catalog_read_sql(db, deadline).await?;
     let definitions = load_facet_definitions(db, tenant_id, codes).await?;
     configure_catalog_read_sql(db, deadline).await?;
-    let labels = load_facet_attribute_labels(db, &definitions, locale, fallback_locale).await?;
+    let attribute_ids = definitions.iter().map(|definition| definition.id).collect::<Vec<_>>();
+    let labels = load_facet_attribute_labels(db, &attribute_ids, locale, fallback_locale).await?;
 
     // A drill-down facet omits its own attribute. Price eligibility must
     // therefore cover their shared non-attribute population, never just the
@@ -708,25 +709,25 @@ async fn load_facet_definitions(
 
 /// Loads the facet label of every requested attribute, preferring `facet_label` over `label`,
 /// then the requested locale over the fallback locale, then the attribute code.
-async fn load_facet_attribute_labels(
+pub(super) async fn load_facet_attribute_labels(
     db: &impl ConnectionTrait,
-    definitions: &[FacetDefinitionRow],
+    attribute_ids: &[Uuid],
     locale: &str,
     fallback_locale: &str,
 ) -> CommerceResult<HashMap<Uuid, String>> {
     let locale = locale.trim();
     let fallback_locale = fallback_locale.trim();
     let candidates = locale_candidates(locale, fallback_locale);
-    if definitions.is_empty() || candidates.is_empty() {
+    if attribute_ids.is_empty() || candidates.is_empty() {
         return Ok(HashMap::new());
     }
 
     let backend = db.get_database_backend();
     let mut values = Vec::<sea_orm::Value>::new();
-    let id_placeholders = definitions
+    let id_placeholders = attribute_ids
         .iter()
-        .map(|definition| {
-            values.push(definition.id.into());
+        .map(|attribute_id| {
+            values.push((*attribute_id).into());
             sql_placeholder(backend, values.len())
         })
         .collect::<Vec<_>>()

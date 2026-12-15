@@ -156,6 +156,23 @@ Record the result of each step here, including tests actually run, remaining ris
 and the next action. Preserve the separate category review and downstream checkout
 work.
 
+#### Step 1 — Search root attribute inputs (2026-12-15)
+
+Owner root attribute continuation (2026-12-15): the document input now
+includes typed root EAV values, effective filter/search/numeric-sort flags,
+stable option IDs/codes, localized option labels and the existing facet-label
+resolver. Shared owner row/option/locale readers are reused; active option
+admission now requires same tenant and attribute in the shared option reader.
+Disabled or out-of-form bindings cannot enter a categorized Product's Search
+facts. Explicit false overrides win; no JSON or floating-point numeric
+conversion. Localized Search text does not fall back to base display text.
+Read bounds refuse over 1,000 attributes or 10,000 option assignments.
+Two focused unit definitions cover flag overrides and raw scalar preservation;
+uncompiled/unrun. Existing root list/facet query semantics and localized blank
+edge cases still need parity reconciliation, as do full effective-form costs,
+Pricing/Inventory, channel overlays and owner event invalidation. No query
+switch, storage change, or runtime coverage claimed.
+
 #### Step 1 — Search document input (2026-12-15)
 
 Owner document input continuation (2026-12-15): Product now exposes

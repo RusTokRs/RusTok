@@ -38,6 +38,7 @@ pub struct ProductSearchVariantAxisFacts {
 pub struct ProductSearchDocumentFacts {
     pub axes: ProductSearchAxisFacts,
     pub direct_category_ids: Vec<Uuid>,
+    pub root_attributes: Vec<ProductSearchRootAttributeFacts>,
     pub allowed_channel_slugs: Vec<String>,
     pub title: String,
     pub handle: String,
@@ -48,6 +49,31 @@ pub struct ProductSearchDocumentFacts {
     pub published_at: chrono::DateTime<chrono::Utc>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Searchable/filterable/sortable root EAV facts. Option identity and the typed
+/// scalar are retained separately from localized display labels.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProductSearchRootAttributeFacts {
+    pub attribute_id: Uuid,
+    pub code: String,
+    pub facet_label: String,
+    pub is_filterable: bool,
+    pub is_searchable: bool,
+    pub is_sortable: bool,
+    pub values: Vec<ProductSearchAttributeValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum ProductSearchAttributeValue {
+    Text(String),
+    Integer(i64),
+    Decimal(rust_decimal::Decimal),
+    Boolean(bool),
+    Date(chrono::NaiveDate),
+    Datetime(chrono::DateTime<chrono::Utc>),
+    Option { option_id: Uuid, code: String, label: String },
 }
 
 #[derive(FromQueryResult)]

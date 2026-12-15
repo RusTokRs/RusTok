@@ -363,9 +363,18 @@ impl super::CatalogService {
             txn, &product, &locale, &fallback_locale, channel.as_deref(),
         ).await?;
         let direct_category_ids = load_search_direct_category_ids(txn, tenant_id, product_id).await?;
+        if self.category_parents_port.is_some() || (product.primary_category_id.is_some() && self.taxonomy_port.is_none()) {
+            return Err(CoreError::External("Search root attributes require transaction-bound Taxonomy".into()).into());
+        }
+        let taxonomy = self.taxonomy();
+        let root_attributes = super::storefront_attributes::load_search_root_attributes_in(
+            txn, taxonomy.as_ref(), tenant_id, product_id, product.primary_category_id.is_some(),
+            &locale, &fallback_locale,
+        ).await?;
         Ok(Some(crate::ProductSearchDocumentFacts {
             axes,
             direct_category_ids,
+            root_attributes,
             allowed_channel_slugs,
             title: translation.title,
             handle: translation.handle,
