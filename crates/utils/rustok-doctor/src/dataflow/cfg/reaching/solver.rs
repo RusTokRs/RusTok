@@ -1631,6 +1631,20 @@ pub(crate) fn visit_success_before_mutations(
         if work.charge(analysis.root.uses.len() + analysis.graph.nodes.len()).is_err() { return true; }
         let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
             .map(|(index, usage)| (usage.path, index)).collect();
+        let mut call_nodes = BTreeMap::new();
+        let mut await_nodes = BTreeMap::new();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(1).is_err() { return true; }
+            match &node.kind {
+                NodeKind::Call(expression) => {
+                    let _previous = call_nodes.insert(std::ptr::from_ref(*expression), NodeId(index));
+                }
+                NodeKind::Await(expression) => {
+                    let _previous = await_nodes.insert(std::ptr::from_ref(*expression), NodeId(index));
+                }
+                _ => {}
+            }
+        }
 
         let mut sources = Vec::new();
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
@@ -1676,18 +1690,12 @@ pub(crate) fn visit_success_before_mutations(
             if !solution.at(sink_node).is_some_and(State::is_reachable) { continue; }
             let NodeKind::Try(expression) = &node.kind else { continue; };
             let Some((call, awaited, receiver)) = select_mutation(expression) else { continue; };
-            let Some(call_node) = analysis.graph.nodes.iter().enumerate().find_map(|(call_index, node)| {
-                matches!(&node.kind, NodeKind::Call(value) if std::ptr::eq(*value, call))
-                    .then_some(NodeId(call_index))
-            }) else {
+            let Some(call_node) = call_nodes.get(&std::ptr::from_ref(call)).copied() else {
                 incomplete = true;
                 continue;
             };
             let awaited_node = if let Some(awaited) = awaited {
-                let Some(node) = analysis.graph.nodes.iter().enumerate().find_map(|(await_index, node)| {
-                    matches!(&node.kind, NodeKind::Await(value) if std::ptr::eq(*value, awaited))
-                        .then_some(NodeId(await_index))
-                }) else {
+                let Some(node) = await_nodes.get(&std::ptr::from_ref(awaited)).copied() else {
                     incomplete = true;
                     continue;
                 };
