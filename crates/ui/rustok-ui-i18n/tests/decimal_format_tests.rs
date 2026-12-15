@@ -1022,7 +1022,7 @@ fn declining_custom_formatter_cannot_bypass_raw_numeric_padding_limit() {
     }
     for (key, expected) in [
         ("text", "custom"),
-        ("mixed", "before \\u{2068}custom\\u{2069} after"),
+        ("mixed", "before \u{2068}custom\u{2069} after"),
         ("plain", "Plain text"),
         ("literal", "1.5"),
     ] {
