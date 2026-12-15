@@ -119,7 +119,7 @@ fn assemble_search_variant_commerce(
         base_prices.sort_by(|left, right| left.currency_code.cmp(&right.currency_code));
         ProductSearchVariantCommerceFacts {
             variant_id: *variant_id,
-            base_prices,
+            channel_base_prices: base_prices,
             channel_available_quantity: quantities.remove(variant_id),
         }
     }).collect())
@@ -426,7 +426,9 @@ impl super::CatalogService {
             .ok_or_else(|| CoreError::External("Search base Pricing provider is unavailable".into()))?;
         let inventory = self.inventory_port.as_ref()
             .ok_or_else(|| CoreError::External("Search channel Inventory provider is unavailable".into()))?;
-        let prices = pricing.load_catalog_base_prices_for_variants(txn.into(), &variant_ids).await?;
+        let prices = pricing.load_storefront_variant_base_prices_in_tx(
+            txn, tenant_id, product_id, &variant_ids, channel.as_deref(),
+        ).await?;
         let quantities = inventory.load_available_inventory_by_variant_for_public_channel(
             txn.into(), tenant_id, channel.as_deref(), &variant_ids,
         ).await?;
@@ -1580,12 +1582,12 @@ mod tests {
             HashMap::from([(first, -2), (second, 0)]),
         ).unwrap();
         assert_eq!(result[0].variant_id, first);
-        assert_eq!(result[0].base_prices[0].currency_code, "EUR");
-        assert_eq!(result[0].base_prices[1].amount, rust_decimal::Decimal::new(123, 2));
+        assert_eq!(result[0].channel_base_prices[0].currency_code, "EUR");
+        assert_eq!(result[0].channel_base_prices[1].amount, rust_decimal::Decimal::new(123, 2));
         assert_eq!(result[0].channel_available_quantity, Some(-2));
-        assert_eq!(result[1].base_prices.len(), 1);
+        assert_eq!(result[1].channel_base_prices.len(), 1);
         assert_eq!(result[1].channel_available_quantity, Some(0));
-        assert!(result[2].base_prices.is_empty());
+        assert!(result[2].channel_base_prices.is_empty());
         assert_eq!(result[2].channel_available_quantity, None);
     }
 

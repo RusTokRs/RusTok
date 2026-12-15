@@ -32,8 +32,8 @@ pub struct ProductSearchVariantAxisFacts {
 
 /// Exact-locale public Product document inputs, from one caller-owned snapshot.
 /// Direct category memberships are not hierarchy expansion or virtual-rule
-/// evaluation. Base prices and channel inventory are attached by exact SKU;
-/// they are not a selected effective quote or a sellability decision.
+/// evaluation. Channel-selected base prices and channel inventory are attached
+/// by exact SKU; they are not an effective quote or a sellability decision.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProductSearchDocumentFacts {
     pub axes: ProductSearchAxisFacts,
@@ -54,11 +54,12 @@ pub struct ProductSearchDocumentFacts {
 
 /// Transaction-bound related-owner inputs for one actual SKU. Missing channel
 /// stock is unproven, not zero or a fallback to Product's stored quantity.
-/// Base prices are unscoped; never use them as effective channel/list prices.
+/// Base prices follow the document channel, but exclude price-list, regional
+/// and quantity-tier pricing; never treat them as a personalized quote.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProductSearchVariantCommerceFacts {
     pub variant_id: Uuid,
-    pub base_prices: Vec<ProductSearchBasePriceFacts>,
+    pub channel_base_prices: Vec<ProductSearchBasePriceFacts>,
     pub channel_available_quantity: Option<i32>,
 }
 

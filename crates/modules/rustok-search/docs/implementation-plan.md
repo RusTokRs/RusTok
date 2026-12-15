@@ -94,6 +94,20 @@ invalid provider responses. Cargo/rustc unavailable; tests and runtime unverifie
 No new schema, dependency, adapter or active Search writer; existing query paths
 and retired Index references remain unchanged.
 
+Owner channel base price continuation (2026-12-15): Product Search
+now reads selected channel base prices through the existing ProductPricingPort
+in the caller transaction. The Pricing owner independently proves all requested
+SKU/parent/tenant identities and resolves the supplied Channel identity before
+reading its tenant-less rows. The existing storefront candidate and precedence
+functions select exact-channel over neutral rows separately for every SKU and
+currency; no product-wide minimum, unrelated channel, price list, region or
+quantity tier. Bounded reads refuse overflow and ambiguous selected currency
+rows. The document calls the result channel_base_prices instead of unscoped
+base_prices. Missing capability is an explicit error. Two Pricing test definitions
+cover per-SKU/currency selection and ambiguity; uncompiled/unrun. Full quote
+resolution, SKU channel admission, event invalidation, driver cutover and Index
+query retirement remain open. No schema, dependencies or legacy adapter added.
+
 - [ ] Record the source of each supported category membership, including
       Taxonomy changes. Product resolves schema and channel overrides,
       explicit false flags, localized values and typed numeric sort keys.

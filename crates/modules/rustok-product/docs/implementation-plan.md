@@ -156,6 +156,22 @@ Record the result of each step here, including tests actually run, remaining ris
 and the next action. Preserve the separate category review and downstream checkout
 work.
 
+#### Step 1 — Search channel base prices (2026-12-15)
+
+Owner channel base price continuation (2026-12-15): Product Search
+now reads selected channel base prices through the existing ProductPricingPort
+in the caller transaction. The Pricing owner independently proves all requested
+SKU/parent/tenant identities and resolves the supplied Channel identity before
+reading its tenant-less rows. The existing storefront candidate and precedence
+functions select exact-channel over neutral rows separately for every SKU and
+currency; no product-wide minimum, unrelated channel, price list, region or
+quantity tier. Bounded reads refuse overflow and ambiguous selected currency
+rows. The document calls the result channel_base_prices instead of unscoped
+base_prices. Missing capability is an explicit error. Two Pricing test definitions
+cover per-SKU/currency selection and ambiguity; uncompiled/unrun. Full quote
+resolution, SKU channel admission, event invalidation, driver cutover and Index
+query retirement remain open. No schema, dependencies or legacy adapter added.
+
 #### Step 1 — Search commerce inputs (2026-12-15)
 
 Owner commerce input continuation (2026-12-15): the document read now
