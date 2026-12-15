@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.1 auth-error mapping provenance preview (see D05.1; D04 verification remains pending).
+- Latest implementation slice: D05.1 identity fallback provenance preview (see D05.1; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1418,6 +1418,14 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   No type resolution or concealment-policy verdict; ambiguous and opaque
   origins remain unassessed. Three fixtures authored, unrun; no production
   activation. Input main: `119cc658fce19a058a9f808ef556946941884edb`.
+  Fifth implementation slice: test-only identity fallback provenance traces
+  narrow tenant/identity receiver roles through singleton reaching local
+  aliases, including nil/default fallback syntax and UI exemptions. Unknown
+  effects, merges and replacements do not establish alias identity. The
+  destination-binding lexical variant and independent post-hoc tenant
+  isolation review remain on legacy; no claim of missing owner-query scope.
+  Three regression fixtures authored, unrun; no production activation.
+  Input main: `df8479d008868ea708500be5670f6bd838cad57c`.
 - [ ] D05.2 — Transaction lifetime/finalization, outbox, event and cache
   ordering, retries, state transitions and mutation/result propagation:
   distinguish deferred execution and changed identities; do not claim actual

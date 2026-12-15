@@ -1301,6 +1301,61 @@ pub(crate) fn visit_matched_call_origins<'ast>(
     incomplete || seen.len() != pairs.len()
 }
 
+// D05.1: project a rule-owned syntactic identity role through exact
+// local alias definitions. No property is transferred across arbitrary
+// calls, merged definitions, or opaque effects. A named role is a review
+// candidate, not a resolved type, principal or authorization contract.
+#[cfg(test)]
+pub(crate) fn visit_named_call_origins<P: Copy>(
+    file: &syn::File,
+    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut classify: impl FnMut(&syn::Expr) -> Option<P>,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, P, bool),
+) -> bool {
+    use super::NodeKind;
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let NodeKind::Call(call) = &node.kind else { continue; };
+            if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
+            let Some(mut current) = select(call) else { continue; };
+            let mut visited = BTreeSet::new();
+            let mut finished = false;
+            for _ in 0..128 {
+                if work.charge(128).is_err() { return true; }
+                let Some(expr) = transparent(current, 128) else { break; };
+                if let Some(role) = classify(expr) {
+                    visit(call, expr, role, root.optional
+                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*call))
+                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expr)));
+                    finished = true;
+                    break;
+                }
+                let syn::Expr::Path(path) = expr else { finished = true; break; };
+                let Some(&usage) = paths.get(&std::ptr::from_ref(path)) else { break; };
+                let UseLink::Reached { definitions, unknown } = &analysis.uses[usage] else { break; };
+                if *unknown || definitions.len() != 1 { break; }
+                let id = definitions[0];
+                if !visited.insert(id) { break; }
+                let Some(definition) = analysis.definitions.get(id.0) else { return true; };
+                let Some(node) = analysis.graph.node(definition.node) else { return true; };
+                let Some(value) = rhs(&node.kind, definition.kind) else { finished = true; break; };
+                current = value;
+            }
+            if !finished { incomplete = true; }
+        }
+    }
+    incomplete
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -524,6 +524,129 @@ fn auth_error_mapping_preview(path: &Path, original: &str) -> (Vec<super::parity
     (witnesses, flow_incomplete || incomplete.get())
 }
 
+// D05.1 identity fallback candidates. This does not replace the separate
+// post-hoc in-memory tenant isolation review under the same public ID.
+#[cfg(test)]
+fn identity_fallback_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::{NIL_IDENTITY_FALLBACK, TENANT_FALLBACK_LEAK};
+    use std::cell::Cell;
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    #[derive(Clone, Copy)]
+    enum Role { Tenant, Identity }
+    fn role(expr: &Expr) -> Option<Role> {
+        let ident = match expr {
+            Expr::Path(path) if path.attrs.is_empty() && path.qself.is_none() => path.path.get_ident()?,
+            Expr::Field(field) if field.attrs.is_empty() => {
+                let syn::Member::Named(name) = &field.member else { return None; };
+                name
+            }
+            _ => return None,
+        };
+        let name = ident.to_string();
+        match name.strip_suffix("_id").unwrap_or(&name) {
+            "tenant" => Some(Role::Tenant),
+            "seller" | "actor" | "user" | "channel" | "account" | "order" | "organization" | "owner" =>
+                Some(Role::Identity),
+            _ => None,
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Fallback { Uuid, Default }
+    fn factory(expr: &Expr, allow_path: bool) -> Option<Fallback> {
+        let path = match peel(expr)? {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.is_empty() => {
+                let Expr::Path(path) = peel(&call.func)? else { return None; };
+                path
+            }
+            Expr::Path(path) if allow_path => path,
+            _ => return None,
+        };
+        if !path.attrs.is_empty() || path.qself.is_some() || path.path.segments.iter()
+            .any(|part| !matches!(&part.arguments, syn::PathArguments::None)) { return None; }
+        let parts: Vec<_> = path.path.segments.iter().map(|p| p.ident.to_string()).collect();
+        let names: Vec<_> = parts.iter().map(String::as_str).collect();
+        match names.as_slice() {
+            ["Uuid", "nil" | "default"] | ["uuid", "Uuid", "nil" | "default"] => Some(Fallback::Uuid),
+            ["Default", "default"] | ["std" | "core", "default", "Default", "default"] => Some(Fallback::Default),
+            _ => None,
+        }
+    }
+    fn fallback(call: &syn::ExprMethodCall) -> Option<Fallback> {
+        if !call.attrs.is_empty() || call.turbofish.is_some() { return None; }
+        match (call.method.to_string().as_str(), call.args.len()) {
+            ("unwrap_or_default", 0) => Some(Fallback::Default),
+            ("unwrap_or", 1) => factory(call.args.first()?, false),
+            ("unwrap_or_else", 1) => {
+                let arg = peel(call.args.first()?)?;
+                if let Expr::Closure(value) = arg {
+                    if !value.attrs.is_empty() || value.asyncness.is_some() || !value.inputs.is_empty() {
+                        return None;
+                    }
+                    factory(&value.body, false)
+                } else { factory(arg, true) }
+            }
+            _ => None,
+        }
+    }
+    fn select(expr: &Expr) -> Option<&Expr> {
+        let Expr::MethodCall(call) = expr else { return None; };
+        fallback(call)?;
+        let mut receiver = peel(&call.receiver)?;
+        for _ in 0..128 {
+            match receiver {
+                Expr::MethodCall(inner) if inner.attrs.is_empty() && inner.turbofish.is_none()
+                    && inner.args.is_empty() && matches!(inner.method.to_string().as_str(),
+                        "as_ref" | "as_deref" | "copied" | "cloned") =>
+                    receiver = peel(&inner.receiver)?,
+                _ => return Some(receiver),
+            }
+        }
+        None
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let file_path = crate::source::report_path(path);
+    let ui = file_path.contains("/admin/") || file_path.contains("/storefront/");
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_named_call_origins(&file, select, role,
+        |expr, origin, role, conditional| {
+            let Expr::MethodCall(call) = expr else { incomplete.set(true); return; };
+            let Some(kind) = fallback(call) else { incomplete.set(true); return; };
+            let rule = match role {
+                Role::Tenant => TENANT_FALLBACK_LEAK,
+                Role::Identity if kind == Fallback::Uuid ||
+                    (call.method == "unwrap_or_default" && !ui) => NIL_IDENTITY_FALLBACK,
+                Role::Identity => return,
+            };
+            let (Some(source), Some(sink), Some(anchor)) =
+                (map.range(origin.span()), map.range(call.method.span()), map.range(expr.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= anchor.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (rule.id(), line), source, sink, anchor: anchor.start,
+                excluded: !observed.ast.contains(&line) || !observed.lexical_guard.contains(&line),
+                conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.start));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
 // Narrow one-argument call shapes, like the legacy adjacent-statement
 // rules. Select the original AST operand, never a reconstructed name.
 fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
@@ -1983,4 +2106,76 @@ fn f(value: Result<(), Error>) -> Result<(), Error> {
     assert_eq!(excluded.len(), 1);
     assert!(excluded[0].excluded);
     assert!(auth_error_mapping_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn identity_fallback_preview_tracks_tenant_and_identity_aliases() {
+    use crate::catalog::rule::{NIL_IDENTITY_FALLBACK, TENANT_FALLBACK_LEAK};
+    let source = r#"fn f(tenant_id: Option<Id>, actor_id: Option<Id>) {
+    let tenant = tenant_id.unwrap_or_default();
+    let actor = actor_id.unwrap_or(Uuid::nil());
+    let scope = tenant_id;
+    let resolved = scope.unwrap_or_else(Uuid::nil);
+    let user = actor_id;
+    let resolved = user.unwrap_or_default();
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = identity_fallback_preview(path, source);
+    let keys: BTreeSet<_> = witnesses.iter().filter(|w| !w.excluded).map(|w| w.key).collect();
+    // The first two calls introduce opaque effects before the aliases.
+    // Direct named receivers remain candidates; uncertain alias links
+    // must not be forced into a definite origin.
+    assert!(keys.contains(&(TENANT_FALLBACK_LEAK.id(), 2)));
+    assert!(keys.contains(&(NIL_IDENTITY_FALLBACK.id(), 3)));
+    let aliases = r#"fn f(tenant_id: Option<Id>) {
+    let scope = tenant_id;
+    scope.unwrap_or_else(Uuid::nil);
+}
+fn g(actor_id: Option<Id>) {
+    let identity = actor_id;
+    identity.unwrap_or_default();
+}"#;
+    let (witnesses, _) = identity_fallback_preview(path, aliases);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key).collect::<BTreeSet<_>>(),
+        BTreeSet::from([(TENANT_FALLBACK_LEAK.id(), 3), (NIL_IDENTITY_FALLBACK.id(), 7)]), "{witnesses:?}");
+    assert!(witnesses.iter().all(|w| matches!(&aliases[w.source.clone()], "tenant_id" | "actor_id")));
+}
+
+#[test]
+fn identity_fallback_preview_respects_replacement_shadow_and_nondefault_policy() {
+    let source = r#"fn f(tenant_id: Option<Id>, other: Option<Id>) {
+    let mut scope = tenant_id;
+    scope = other;
+    scope.unwrap_or_default();
+}
+fn g(actor_id: Option<Id>, other: Option<Id>) {
+    let identity = actor_id;
+    let identity = other;
+    identity.unwrap_or(Uuid::nil());
+}
+fn h(tenant_id: Option<Id>, other: Id) {
+    tenant_id.unwrap_or(other);
+}
+fn i(actor_id: Option<Id>) {
+    actor_id.unwrap_or_else(|| arbitrary_default());
+}"#;
+    let (witnesses, _) = identity_fallback_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn identity_fallback_preview_preserves_ui_and_test_scope() {
+    use crate::catalog::rule::{NIL_IDENTITY_FALLBACK, TENANT_FALLBACK_LEAK};
+    let source = r#"fn f(actor_id: Option<Id>, tenant_id: Option<Id>) {
+    actor_id.unwrap_or_default();
+    actor_id.unwrap_or(Uuid::nil());
+    tenant_id.unwrap_or_default();
+}"#;
+    let (witnesses, _) = identity_fallback_preview(Path::new("src/admin/service.rs"), source);
+    assert_eq!(witnesses.iter().map(|w| w.key).collect::<BTreeSet<_>>(),
+        BTreeSet::from([(NIL_IDENTITY_FALLBACK.id(), 3), (TENANT_FALLBACK_LEAK.id(), 4)]));
+    let (excluded, _) = identity_fallback_preview(Path::new("tests/service.rs"), source);
+    assert!(!excluded.is_empty());
+    assert!(excluded.iter().all(|w| w.excluded));
+    assert!(identity_fallback_preview(Path::new("src/service.rs"), "fn broken(").1);
 }
