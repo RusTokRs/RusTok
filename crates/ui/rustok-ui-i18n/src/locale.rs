@@ -209,7 +209,8 @@ pub fn locale_text_direction(locale: &str) -> Option<TextDirection> {
 /// hyphen at a time can manufacture an arbitrary partial-variant parent. The
 /// fallback therefore removes all variants together before region and script.
 /// Valid locale extensions are ignored for catalog selection only after the full
-/// locale has been parsed and validated.
+/// locale has been parsed and validated. An undetermined language (`und`)
+/// contributes only its exact catalog identity, without structural parents.
 pub fn locale_candidates(locale: Option<&str>, default_locale: &str) -> Vec<String> {
     let mut candidates = Vec::new();
 
@@ -246,9 +247,16 @@ fn push_locale_candidate_internal(candidates: &mut Vec<String>, locale: Option<&
 }
 
 fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIdentifier) {
+    push_langid_candidate(candidates, &langid);
+    // Without a determined language there is no language-specific catalog
+    // inheritance. Match the exact catalog identity only; the caller's
+    // configured default and platform fallback remain separate.
+    if langid.language.as_str() == "und" {
+        return;
+    }
+
     // Keep literal unknown-marker keys first, then treat Zzzz/ZZ as absent
     // for fallback inference just as the Dart locale owner does.
-    push_langid_candidate(candidates, &langid);
     let mut removed_unknown_marker = false;
     if langid
         .script

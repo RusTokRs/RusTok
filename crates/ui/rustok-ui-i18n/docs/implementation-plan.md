@@ -424,6 +424,10 @@ Rust also probes each same-language regional parent's equivalent script spelling
 before moving to broader parents, matching next-fluent. Regression sources cover
 English, Spanish, Portuguese and Chinese parent ordering, conflicting scripts,
 and eager, lazy and prepared catalog lookup. Scoped runtime checks remain unrun.
+Undetermined-language structural lookup is exact-only in both runtimes; the
+Rust caller's configured default and platform fallback still apply independently.
+Mirrored header regressions cover malformed duplicate variants alongside ranked
+aliases, wildcards and zero-quality exclusions. Runtime verification remains open.
 Exact cross-runtime parity still depends on ICU/CLDR versions, alias data, and
 the separate Next adapter's policy. Runtime and generated distribution
 verification remain open.

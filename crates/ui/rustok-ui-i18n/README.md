@@ -64,6 +64,10 @@ only when the request uses the region's likely script. Cross-language ICU data
 inheritance is excluded from product message lookup; host defaults remain separate.
 Unknown `Zzzz` script and `ZZ` region markers retain exact catalog priority but are
 treated as absent for later fallback inference (`pa-Zzzz-PK -> pa-PK -> pa-Arab-PK`).
+An undetermined language (`und`) contributes only its exact extension-free catalog
+identity: `und-CA` never inherits `und` or a region's likely language. Configured
+default and platform fallback are independent, matching the Next adapter's
+structural lookup boundary.
 
 The engine is not limited to English and Russian. The no-argument module macro remains a compatibility
 shortcut for the current two-file modules; new multilingual modules can declare any checked-in set with

@@ -361,7 +361,7 @@ mod tests {
     fn malformed_field_bytes_do_not_become_valid_preferences() {
         assert_eq!(
             accept_language_locales(
-                "fr\r\n, de;ignored=\0, \u{a0}es, ja;q=1\x7f, \ten;q=0.8\t, ru;q=0.7"
+                "fr\r\n, de;ignored=\0, \u{a0}es, ja;q=1\x7f, \"it\", \ten;q=0.8\t, ru;q=0.7"
             ),
             vec!["en", "ru"]
         );
@@ -375,6 +375,31 @@ mod tests {
         assert_eq!(
             preferred_locale_from_accept_language(Some(header)).as_deref(),
             Some("en"),
+        );
+    }
+
+    #[test]
+    fn malformed_locale_does_not_mask_ranked_wildcards_or_exclusions() {
+        let header = "sl-rozaj-ROZAJ, iw;q=0.2, he;q=0.8, *;q=0.7, de;q=0, en;q=0.5";
+        let preferences = try_parse_accept_language(header).expect("bounded header must parse");
+        let ranked = preferences
+            .iter()
+            .map(|item| (item.locale(), item.quality_thousandths()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ranked,
+            vec![
+                (Some("he"), 800),
+                (None, 700),
+                (Some("en"), 500),
+                (Some("he"), 200),
+                (Some("de"), 0),
+            ]
+        );
+        assert_eq!(accept_language_locales(header), vec!["he", "en"]);
+        assert_eq!(
+            preferred_locale_from_accept_language(Some(header)).as_deref(),
+            Some("he")
         );
     }
 
