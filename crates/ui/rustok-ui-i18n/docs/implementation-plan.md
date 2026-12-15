@@ -808,3 +808,31 @@ The 64 Mi-unit limit, error variant and per-resource variable expansion
 accounting remain unchanged. The structural charge is logical, not a measured
 allocation size; lenient and lazy runtime loading still do not retain a global
 schema map.
+
+### Cross-runtime formatter parity: exact display vectors and outstanding contract gaps
+
+Rust and the separately maintained `RusTokRs/next-fluent` package now have
+matching English (en-US) regression vectors for exact currency strings beyond
+the JavaScript safe-integer range, domain-supplied four-digit currency scale,
+negative amounts, leading zeroes, percent half-expand ties on both signs,
+carry into a whole percent, and explicit two-digit percent padding. The Rust
+vectors cover eager, lazy and prepared resolution. The Next vectors exercise
+the published runtime with explicit fraction options. These are authored
+regressions, not executed verification evidence.
+
+The remaining source-level differences must not be confused with verified parity:
+
+| Surface | Rust | Next | Outstanding alignment |
+| --- | --- | --- | --- |
+| NUMBER | Bounded f64/u64 selector, ICU4X display; fraction 0–19, significant 1–21 | Safe JS integer selector, Intl display; same explicit precision bounds | Decide common numeric admission at and above 2^53; check inherited options and invalid literals |
+| DATETIME | Style-based ICU4X output; default medium date; explicit zone can resolve unambiguous wall times | Intl component/style options; explicit zone rejects civil input; default native Intl date | Align the common default and define civil/instant policy without silently changing the host's time zone |
+| Currency | NUMBER style currency, explicit uppercase code and exact string; preserves domain scale, no catalog rounding | CURRENCY, defaults to USD and Intl currency precision; accepts coercible values | Shared FTL spelling, strict input/code admission and explicit money scale contract |
+| Percent | NUMBER style percent; exact ratios, preserves scaled authored precision subject to explicit bounds | PERCENT; Intl default rounding, supports explicit fraction options | Shared FTL spelling, exact input admission and default precision |
+| Invalid options and fallback | Strict catalog/schema admission and typed runtime formatting failure | NUMBER/DATETIME throw during resolution; CURRENCY/PERCENT may return fallback text or warn | Align validation and terminal error/fallback reporting without exposing partial output |
+
+Do not add implicit currency rounding to the Rust money display adapter to
+imitate Intl defaults. The domain owns currency choice and monetary scale.
+Do not claim byte-for-byte locale parity across different CLDR/ICU versions
+without cross-runtime evidence. Next source changes require regeneration of its
+tracked `dist/`; no generated output was edited for this test-only continuation.
+Scoped builds, tests, and parity verification remain pending.
