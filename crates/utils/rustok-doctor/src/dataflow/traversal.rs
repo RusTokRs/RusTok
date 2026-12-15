@@ -301,10 +301,9 @@ impl Root {
         let result = self.bindings.declare_bounded(pattern, optional || self.optional_binding, refutable, &mut self.remaining);
         if result.is_ok() {
             let ids: Vec<_> = self.bindings.ids_from(start).collect();
-            if let (Some(previous), [current]) = (previous, ids.as_slice())
-                && self.bindings.binding(previous).zip(self.bindings.binding(*current))
-                    .is_some_and(|(old, new)| old.scope == new.scope)
-            {
+            if let (Some(previous), [current]) = (previous, ids.as_slice()) {
+                // Lexical shadows can cross block boundaries. CFG reachability
+                // still decides whether the new binding reaches a later sink.
                 let _previous = self.shadows.insert(*current, previous);
             }
             let _previous = self.pattern_defs.insert(std::ptr::from_ref(pattern), ids);

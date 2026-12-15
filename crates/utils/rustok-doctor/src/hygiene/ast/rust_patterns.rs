@@ -15,17 +15,25 @@ use syn::{
 };
 
 pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) -> Vec<AstFinding> {
+    scan_observed(file, lines).0
+}
+
+pub(super) fn scan_observed(
+    file: &syn::File,
+    lines: &[crate::source::SourceLine<'_>],
+) -> (Vec<AstFinding>, Vec<(usize, &'static str)>) {
     let mut visitor = RustPatternVisitor {
         source_lines: lines,
         ..RustPatternVisitor::default()
     };
     visitor.visit_file(file);
-    visitor.findings
+    (visitor.findings, visitor.observations)
 }
 
 #[derive(Default)]
 struct RustPatternVisitor<'a> {
     findings: Vec<AstFinding>,
+    observations: Vec<(usize, &'static str)>,
     reported: BTreeSet<(usize, &'static str)>,
     source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
@@ -81,9 +89,9 @@ impl RustPatternVisitor<'_> {
         message: impl Into<String>,
         suggested_fix: impl Into<String>,
     ) {
-        if line == 0 || !self.reported.insert((line, pattern_id.id())) {
-            return;
-        }
+        if line == 0 { return; }
+        self.observations.push((line, pattern_id.id()));
+        if !self.reported.insert((line, pattern_id.id())) { return; }
         self.findings.push(AstFinding {
             line,
             pattern_id,

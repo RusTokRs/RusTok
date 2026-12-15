@@ -1029,7 +1029,7 @@ mod tests {
     fn let_else_and_question_mark_preserve_success_and_failure_paths() {
         let source = block("{ let Some(value) = input else { return failure; }; let result = value?; after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
-        let pattern = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Pattern(_))).unwrap();
+        let pattern = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Pattern)).unwrap();
         let failure = pattern.successors.iter().find(|edge| edge.kind == EdgeKind::NoMatch).unwrap();
         let reached = reachable_from(&graph, failure.target);
         assert!(reached[evaluation(&graph, "failure").0]);
@@ -1049,7 +1049,7 @@ mod tests {
         for edge in &cfg.successors {
             assert_eq!(reachable_from(&graph, edge.target)[evaluation(&graph, "after").0], edge.kind == EdgeKind::CfgDisabled);
         }
-        let pattern = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Pattern(_))).unwrap();
+        let pattern = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Pattern)).unwrap();
         let rejected = pattern.successors.iter().find(|edge| edge.kind == EdgeKind::NoMatch).unwrap();
         assert!(!reachable_from(&graph, rejected.target)[evaluation(&graph, "guard").0]);
         assert!(graph.nodes.iter().any(|node| matches!(&node.kind, NodeKind::PatternBind(_))));

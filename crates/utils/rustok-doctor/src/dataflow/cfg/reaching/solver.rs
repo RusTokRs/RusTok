@@ -791,6 +791,28 @@ pub(crate) fn visit_ordered_targets(
                 {
                     match analysis.graph.dominates(operation, check_node, &mut work) {
                         Ok(true) => {
+                            // A later duplicate guard must not make a write
+                            // appear unchecked when an earlier compatible
+                            // guard already dominates it for the same version.
+                            let mut previously_validated = false;
+                            for &(prior, prior_guard, (binding, version, _), _, named) in &guards {
+                                if prior == continuation || named || binding != checked
+                                    || version != checked_definition
+                                    || !compatible_guard(prior_guard, guard)
+                                { continue; }
+                                let Some(definition) = analysis.definitions.get(version.0) else { return true; };
+                                match analysis.graph.dominates(prior, operation, &mut work) {
+                                    Ok(true) => {}
+                                    Ok(false) => continue,
+                                    Err(_) => return true,
+                                }
+                                match analysis.graph.definition_may_repeat(prior, definition.node, operation, &mut work) {
+                                    Ok(false) => { previously_validated = true; break; }
+                                    Ok(true) => incomplete = true,
+                                    Err(_) => return true,
+                                }
+                            }
+                            if previously_validated { continue; }
                             let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
                             match analysis.graph.definition_may_repeat(operation, definition.node, check_node, &mut work) {
                                 Ok(false) => visit(guard, expression, TargetRelation::OperationBeforeSameDefinition,

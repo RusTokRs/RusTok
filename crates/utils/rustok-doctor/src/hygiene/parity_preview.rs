@@ -62,11 +62,16 @@ impl Observed {
             lexical_guard: BTreeSet::new(), ast: BTreeSet::new(),
             parse_failed: false,
         };
+        let mut ast_occurrences = BTreeMap::<Key, usize>::new();
         let (findings, parse_error) = super::scan_crate_source_observed(
             path, original, &BTreeSet::new(), |line, sql, guard, ast| {
                 if sql { result.sql.insert(line); }
                 if guard { result.lexical_guard.insert(line); }
                 if ast { result.ast.insert(line); }
+            }, |line, rule| {
+                if validation_preview::RULES.contains(&rule) {
+                    *ast_occurrences.entry((rule, line)).or_insert(0) += 1;
+                }
             });
         for finding in findings.into_iter().filter(|finding|
             finding.pattern_id == RAW_SQL_INTERP.id()
@@ -75,6 +80,10 @@ impl Observed {
             let key = (finding.pattern_id, finding.line);
             result.legacy.insert(key);
             *result.legacy_multiple.entry(key).or_insert(0) += 1;
+        }
+        for (key, count) in ast_occurrences {
+            let observed = result.legacy_multiple.entry(key).or_insert(0);
+            *observed = (*observed).max(count);
         }
         result.legacy_multiple.retain(|_, count| *count > 1);
         result.parse_failed = parse_error.is_some();
