@@ -1220,12 +1220,12 @@ pub(crate) fn visit_unread_delegation_inputs(
     incomplete
 }
 
-// D05.1: trace a selected call operand through exact local definitions in
+// D05.1: trace a selected returned value or call operand through local definitions in
 // its selected match arm. The caller supplies AST identities, not spans or
 // names. A single reaching definition is required at each alias step; an
 // opaque effect, merged origin or exhausted walk is not a mapping proof.
 #[cfg(test)]
-pub(crate) fn visit_matched_call_origins<'ast>(
+pub(crate) fn visit_matched_value_origins<'ast>(
     file: &'ast syn::File,
     pairs: &[(&'ast syn::Pat, &'ast syn::Expr, &'ast syn::Expr)],
     mut classify: impl FnMut(&syn::Expr) -> bool,
@@ -1243,18 +1243,18 @@ pub(crate) fn visit_matched_call_origins<'ast>(
         let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
             .map(|(index, usage)| (usage.path, index)).collect();
         let mut patterns = BTreeMap::new();
-        let mut calls = BTreeMap::new();
+        let mut values = BTreeMap::new();
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
             match &node.kind {
                 NodeKind::PatternBind(pattern) => { patterns.insert(std::ptr::from_ref(*pattern), NodeId(index)); }
-                NodeKind::Call(expr) => { calls.insert(std::ptr::from_ref(*expr), NodeId(index)); }
+                NodeKind::Call(expr) | NodeKind::Evaluate(expr) => { values.insert(std::ptr::from_ref(*expr), NodeId(index)); }
                 _ => {}
             }
         }
         for (pair_index, &(pattern, call, argument)) in pairs.iter().enumerate() {
             if work.charge(1).is_err() { return true; }
             let Some(&arm) = patterns.get(&std::ptr::from_ref(pattern)) else { continue; };
-            let Some(&sink) = calls.get(&std::ptr::from_ref(call)) else { incomplete = true; continue; };
+            let Some(&sink) = values.get(&std::ptr::from_ref(call)) else { incomplete = true; continue; };
             seen.insert(pair_index);
             if !solution.at(sink).is_some_and(State::is_reachable) { continue; }
             match analysis.graph.dominates(arm, sink, &mut work) {

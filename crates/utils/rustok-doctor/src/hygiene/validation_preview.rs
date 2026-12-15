@@ -396,14 +396,58 @@ fn forwarding_preview(path: &Path, original: &str) -> (Vec<super::parity_preview
     (witnesses, flow_incomplete || incomplete.get())
 }
 
+// Select arm-local source/sink AST identities with the same bounds for both
+// policy mapping rules. Actual reachability is decided by the shared CFG.
+#[cfg(test)]
+fn collect_mapping_arms<'ast>(
+    file: &'ast syn::File,
+    select: impl for<'a> FnMut(&'a syn::Arm) -> Option<(&'a Expr, &'a Expr)>,
+) -> (Vec<(&'ast syn::Pat, &'ast Expr, &'ast Expr)>, bool) {
+    use syn::visit::{self, Visit};
+    struct Arms<'ast, F> {
+        select: F,
+        pairs: Vec<(&'ast syn::Pat, &'ast Expr, &'ast Expr)>,
+        remaining: usize,
+        depth: usize,
+        incomplete: bool,
+    }
+    impl<'ast, F> Visit<'ast> for Arms<'ast, F>
+    where F: for<'a> FnMut(&'a syn::Arm) -> Option<(&'a Expr, &'a Expr)> {
+        fn visit_expr(&mut self, expr: &'ast Expr) {
+            if self.remaining == 0 || self.depth >= 128 {
+                self.incomplete = true;
+                return;
+            }
+            self.remaining -= 1;
+            self.depth += 1;
+            visit::visit_expr(self, expr);
+            self.depth -= 1;
+        }
+        fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+            if self.remaining == 0 {
+                self.incomplete = true;
+                return;
+            }
+            self.remaining -= 1;
+            if arm.attrs.is_empty() && arm.guard.is_none()
+                && let Some((sink, argument)) = (self.select)(arm)
+            {
+                self.pairs.push((&arm.pat, sink, argument));
+            }
+            visit::visit_arm(self, arm);
+        }
+    }
+    let mut arms = Arms { select, pairs: Vec::new(), remaining: 65_536, depth: 0, incomplete: false };
+    arms.visit_file(file);
+    (arms.pairs, arms.incomplete)
+}
+
 // D05.1 explicit denial-variant mapping. Restrict the sink to the arm's
 // own tail/return, and let the existing local flow resolve its argument.
 #[cfg(test)]
 fn auth_error_mapping_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
     use crate::catalog::rule::RUST_AUTH_ERROR_AS_NOT_FOUND;
     use std::cell::Cell;
-    use syn::visit::{self, Visit};
-
     fn peel(mut expr: &Expr) -> Option<&Expr> {
         for _ in 0..128 {
             match expr {
@@ -467,47 +511,17 @@ fn auth_error_mapping_preview(path: &Path, original: &str) -> (Vec<super::parity
             || !path.path.is_ident("Err") || call.args.len() != 1 { return None; }
         Some((expr, call.args.first()?))
     }
-    struct Arms<'ast> {
-        pairs: Vec<(&'ast syn::Pat, &'ast Expr, &'ast Expr)>,
-        remaining: usize,
-        depth: usize,
-        incomplete: bool,
-    }
-    impl<'ast> Visit<'ast> for Arms<'ast> {
-        fn visit_expr(&mut self, expr: &'ast Expr) {
-            if self.remaining == 0 || self.depth >= 128 {
-                self.incomplete = true;
-                return;
-            }
-            self.remaining -= 1;
-            self.depth += 1;
-            visit::visit_expr(self, expr);
-            self.depth -= 1;
-        }
-        fn visit_arm(&mut self, arm: &'ast syn::Arm) {
-            if self.remaining == 0 {
-                self.incomplete = true;
-                return;
-            }
-            self.remaining -= 1;
-            // Guarded/attributed patterns remain outside the narrow rule.
-            if arm.attrs.is_empty() && arm.guard.is_none() && denied(&arm.pat)
-                && let Some((call, arg)) = tail(&arm.body) {
-                self.pairs.push((&arm.pat, call, arg));
-            }
-            visit::visit_arm(self, arm);
-        }
-    }
     let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
     let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
     let observed = super::parity_preview::Observed::scan(path, original);
-    let mut arms = Arms { pairs: Vec::new(), remaining: 65_536, depth: 0, incomplete: false };
-    arms.visit_file(&file);
+    let (pairs, collection_incomplete) = collect_mapping_arms(&file, |arm| {
+        if denied(&arm.pat) { tail(&arm.body) } else { None }
+    });
     let starts: Vec<_> = std::iter::once(0)
         .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
-    let incomplete = Cell::new(observed.parse_failed || arms.incomplete);
+    let incomplete = Cell::new(observed.parse_failed || collection_incomplete);
     let mut witnesses = Vec::new();
-    let flow_incomplete = dataflow::visit_matched_call_origins(&file, &arms.pairs, not_found,
+    let flow_incomplete = dataflow::visit_matched_value_origins(&file, &pairs, not_found,
         |pattern, call, origin, conditional| {
             let (Some(source), Some(sink), Some(_origin)) =
                 (map.range(pattern.span()), map.range(call.span()), map.range(origin.span()))
@@ -516,6 +530,88 @@ fn auth_error_mapping_preview(path: &Path, original: &str) -> (Vec<super::parity
             witnesses.push(super::parity_preview::Witness {
                 key: (RUST_AUTH_ERROR_AS_NOT_FOUND.id(), line), anchor: source.start,
                 source, sink, excluded: !observed.ast.contains(&line),
+                conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.end, w.sink.start, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
+// D05.1 PermissionScope::None with a literal success or an arm-local
+// alias of success. No type or owner authorization policy is inferred.
+#[cfg(test)]
+fn fail_closed_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::FAIL_CLOSED;
+    use std::cell::Cell;
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn select(arm: &syn::Arm) -> Option<(&Expr, &Expr)> {
+        let syn::Pat::Path(pattern) = &arm.pat else { return None; };
+        if !pattern.attrs.is_empty() || pattern.qself.is_some()
+            || pattern.path.segments.len() != 2
+            || pattern.path.segments[0].ident != "PermissionScope"
+            || pattern.path.segments[1].ident != "None"
+            || pattern.path.segments.iter().any(|part| !matches!(&part.arguments, syn::PathArguments::None))
+        { return None; }
+        let mut value = peel(&arm.body)?;
+        if let Expr::Block(block) = value {
+            if !block.attrs.is_empty() || block.label.is_some() { return None; }
+            let (last, _) = block.block.stmts.split_last()?;
+            let syn::Stmt::Expr(expr, ending) = last else { return None; };
+            value = peel(expr)?;
+            if ending.is_some() && !matches!(value, Expr::Return(_)) { return None; }
+        }
+        if let Expr::Return(ret) = value {
+            if !ret.attrs.is_empty() { return None; }
+            value = peel(ret.expr.as_deref()?)?;
+        }
+        match value {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
+                let Expr::Path(path) = peel(&call.func)? else { return None; };
+                if !path.attrs.is_empty() || path.qself.is_some() || !path.path.is_ident("Ok") { return None; }
+                Some((value, call.args.first()?))
+            }
+            Expr::Path(path) if path.attrs.is_empty() && path.qself.is_none()
+                && path.path.get_ident().is_some() => Some((value, value)),
+            Expr::Lit(lit) if lit.attrs.is_empty() && matches!(&lit.lit, syn::Lit::Bool(_)) =>
+                Some((value, value)),
+            _ => None,
+        }
+    }
+    // Only bare true is a success by the legacy shape contract. Unit is
+    // accepted only as an Ok operand, not as a bare arm result.
+    fn success(expr: &Expr) -> bool {
+        matches!(expr, Expr::Lit(lit) if lit.attrs.is_empty()
+            && matches!(&lit.lit, syn::Lit::Bool(value) if value.value))
+            || matches!(expr, Expr::Tuple(tuple) if tuple.attrs.is_empty() && tuple.elems.is_empty())
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let (pairs, collection_incomplete) = collect_mapping_arms(&file, select);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed || collection_incomplete);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_matched_value_origins(&file, &pairs, success,
+        |pattern, value, origin, conditional| {
+            if matches!(origin, Expr::Tuple(_)) && !matches!(value, Expr::Call(_)) { return; }
+            let (Some(source), Some(sink)) = (map.range(pattern.span()), map.range(value.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= source.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (FAIL_CLOSED.id(), line), anchor: source.start, source, sink,
+                excluded: !observed.ast.contains(&line) || !observed.lexical_guard.contains(&line),
                 conditional, guard_uncertain: None,
             });
         });
@@ -2178,4 +2274,87 @@ fn identity_fallback_preview_preserves_ui_and_test_scope() {
     assert!(!excluded.is_empty());
     assert!(excluded.iter().all(|w| w.excluded));
     assert!(identity_fallback_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn fail_closed_preview_tracks_direct_and_aliased_success_in_none_arm() {
+    use crate::catalog::rule::FAIL_CLOSED;
+    let source = r#"fn f(scope: PermissionScope) -> bool {
+    match scope {
+        PermissionScope::None => true,
+        _ => false,
+    }
+}
+fn g(scope: PermissionScope) -> Result<bool, E> {
+    match scope {
+        PermissionScope::None => {
+            let decision = true;
+            let alias = decision;
+            Ok(alias)
+        }
+        _ => Ok(false),
+    }
+}
+fn h(scope: PermissionScope) -> Result<(), E> {
+    match scope {
+        PermissionScope::None => Ok(()),
+        _ => Err(error),
+    }
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = fail_closed_preview(path, source);
+    let lines: BTreeSet<_> = witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect();
+    assert_eq!(lines, BTreeSet::from([3, 9, 19]), "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter().filter(|f| f.pattern_id == FAIL_CLOSED.id())
+        .map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([3, 19]));
+    assert_eq!(&source[witnesses[1].sink.clone()], "Ok(alias)");
+}
+
+#[test]
+fn fail_closed_preview_rejects_false_merged_and_other_arm_results() {
+    let source = r#"fn f(scope: PermissionScope, flag: bool) -> Result<bool, E> {
+    match scope {
+        PermissionScope::None => {
+            let mut decision = true;
+            decision = false;
+            Ok(decision)
+        }
+        PermissionScope::All => Ok(true),
+        _ => Ok(false),
+    }
+}
+fn g(scope: PermissionScope, flag: bool) -> bool {
+    match scope {
+        PermissionScope::None => {
+            let mut decision = true;
+            if flag { decision = false; }
+            decision
+        }
+        _ => false,
+    }
+}
+fn h(scope: PermissionScope) {
+    match scope { PermissionScope::None => (), _ => () }
+}"#;
+    let (witnesses, _) = fail_closed_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn fail_closed_preview_preserves_optional_test_and_parse_boundaries() {
+    let source = r#"#[cfg(feature = "policy")]
+fn f(scope: PermissionScope) -> bool {
+    match scope {
+        PermissionScope::None => true,
+        _ => false,
+    }
+}"#;
+    let (witnesses, _) = fail_closed_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1);
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = fail_closed_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(fail_closed_preview(Path::new("src/service.rs"), "fn broken(").1);
 }

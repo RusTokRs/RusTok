@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.1 identity fallback provenance preview (see D05.1; D04 verification remains pending).
+- Latest implementation slice: D05.1 fail-closed arm-value provenance and bounded-owner-facts review (see D05.1; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1426,6 +1426,18 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   isolation review remain on legacy; no claim of missing owner-query scope.
   Three regression fixtures authored, unrun; no production activation.
   Input main: `df8479d008868ea708500be5670f6bd838cad57c`.
+  Sixth implementation slice: fail-closed preview reuses the bounded
+  match-arm collector and generalizes matched operand provenance to
+  reachable evaluated values as well as calls. PermissionScope::None
+  literal true/Ok success and arm-local aliases are candidates; false,
+  unrelated arms, ambiguous definitions, optional and test paths have
+  authored regressions. No owner-policy or actual authorization proof.
+  BOUNDED-OWNER-FACTS remains lexical for its present raw tracing-field
+  shape: CFG currently treats macro contents as opaque, so moving that
+  check would not improve coverage. Revisit raw-value alias provenance
+  only with bounded macro argument contracts; not counted as a migrated
+  rule. Three fixtures authored, unrun; no production activation.
+  Input main: `64de5e3a9592041a246a1eb160d2de78988010ba`.
 - [ ] D05.2 — Transaction lifetime/finalization, outbox, event and cache
   ordering, retries, state transitions and mutation/result propagation:
   distinguish deferred execution and changed identities; do not claim actual
