@@ -598,9 +598,10 @@ fn insert_schema_node(
 }
 
 /// Per-resource budget for materializing transitive public message variable schemas.
-/// Each attempted variable insertion costs 64 units plus its UTF-8 byte length.
-/// This bounds both retained names and repeated union work; units are not
-/// measured heap bytes. The budget is independent of reference-chain depth.
+/// Each attempted variable insertion and each retained public schema variable
+/// costs 64 units plus its UTF-8 byte length. This matches next-fluent's
+/// logical expansion accounting for acyclic graphs, independent of allocation
+/// strategy. Units are not measured heap bytes. The budget is independent of reference-chain depth.
 pub const MAX_SCHEMA_EXPANSION_UNITS: usize = 16 * 1024 * 1024;
 
 /// Aggregate retained variable-schema budget for a strict multi-locale catalog.
@@ -714,6 +715,12 @@ fn resolve_node_variables(
                         variables.insert(variable.clone());
                     }
                 }
+            }
+            // Charge the exported public schema in addition to union work,
+            // even when Rust can move the set instead of allocating a copy.
+            // This is the same logical accounting as next-fluent typegen/check.
+            for variable in &variables {
+                charge_schema_variable(locale, remaining, variable)?;
             }
             visiting.remove(node);
             memo.insert(node.clone(), variables);

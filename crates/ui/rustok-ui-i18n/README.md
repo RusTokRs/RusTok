@@ -325,8 +325,10 @@ are unaffected; the separate runtime resolver limit remains 100 placeables.
 
 Expanded variable schemas are bounded per FTL resource by
 `MAX_SCHEMA_EXPANSION_UNITS` (16,777,216). Each attempted insertion during
-transitive public message schema materialization charges 64 units plus the variable name's
-UTF-8 length, before allocating a copy. Repeated references to one target in
+transitive public message schema materialization and each variable in the retained
+public schema charges 64 units plus the variable name's UTF-8 length. This is
+logical accounting, matching next-fluent checker/typegen for acyclic graphs even
+when Rust moves a set rather than cloning it. Repeated references to one target in
 a pattern merge its variables once. Private term values and attributes still
 participate in missing-reference and cycle validation, but their local variable
 sets are not materialized or charged as public caller schemas. Exceeding the budget produces

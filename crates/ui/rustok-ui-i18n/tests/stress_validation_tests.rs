@@ -352,6 +352,22 @@ fn expanding_variable_graph_is_bounded_across_admission_paths() {
     );
     assert!(build_fluent_bundle("en", &small).is_ok());
 
+    // Each var-NNNN costs 72 units. A chain of n public patterns charges
+    // 72 * n * (n + 1), including union work and retained public schemas.
+    // Match the next-fluent checker/typegen boundary exactly.
+    let at_limit = chain(482);
+    assert!(extract_locale_entry_schemas("en", &at_limit).is_ok());
+    assert!(build_fluent_bundle("en", &at_limit).is_ok());
+    let over_limit = chain(483);
+    assert!(matches!(
+        extract_locale_entry_schemas("en", &over_limit),
+        Err(BundleBuildError::SchemaExpansionLimit { .. })
+    ));
+    assert!(matches!(
+        build_fluent_bundle("en", &over_limit),
+        Err(BundleBuildError::SchemaExpansionLimit { .. })
+    ));
+
     let large = chain(1_000);
     let entries = [("en", large.as_str())];
     let is_limit = |error: &BundleBuildError| {
