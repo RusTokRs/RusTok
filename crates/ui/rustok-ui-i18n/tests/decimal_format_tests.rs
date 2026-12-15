@@ -738,10 +738,16 @@ fn raw_plural_resolution_reports_unnormalized_rounding_options() {
     bundle.add_resource(resource).unwrap();
     let pattern = bundle.get_message("value").unwrap().value().unwrap();
     let mut args = FluentArgs::new();
-    args.set("n", FluentNumber::new(1.4, FluentNumberOptions {
-        maximum_fraction_digits: Some(0),
-        ..Default::default()
-    }));
+    args.set(
+        "n",
+        FluentNumber::new(
+            1.4,
+            FluentNumberOptions {
+                maximum_fraction_digits: Some(0),
+                ..Default::default()
+            },
+        ),
+    );
     let mut errors = Vec::new();
     let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
     assert!(errors.iter().any(|error| matches!(
@@ -783,28 +789,43 @@ valid = { $n ->
         let pattern = bundle.get_message(key).unwrap().value().unwrap();
         let mut errors = Vec::new();
         let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
-        assert!(errors.iter().any(|error| matches!(
-            error,
-            FluentError::ResolverError(ResolverError::InvalidNumber)
-        )), "{key}");
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                FluentError::ResolverError(ResolverError::InvalidNumber)
+            )),
+            "{key}"
+        );
     }
     let pattern = bundle.get_message("valid").unwrap().value().unwrap();
     let mut errors = Vec::new();
-    assert_eq!(bundle.format_pattern(pattern, Some(&args), &mut errors), "exact");
+    assert_eq!(
+        bundle.format_pattern(pattern, Some(&args), &mut errors),
+        "exact"
+    );
     assert!(errors.is_empty());
 
-    args.set("n", FluentNumber::new(1.0, FluentNumberOptions {
-        maximum_fraction_digits: Some(0),
-        ..Default::default()
-    }));
+    args.set(
+        "n",
+        FluentNumber::new(
+            1.0,
+            FluentNumberOptions {
+                maximum_fraction_digits: Some(0),
+                ..Default::default()
+            },
+        ),
+    );
     for key in ["exact", "default-only"] {
         let pattern = bundle.get_message(key).unwrap().value().unwrap();
         let mut errors = Vec::new();
         let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
-        assert!(errors.iter().any(|error| matches!(
-            error,
-            FluentError::ResolverError(ResolverError::InvalidNumber)
-        )), "{key}");
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                FluentError::ResolverError(ResolverError::InvalidNumber)
+            )),
+            "{key}"
+        );
     }
 }
 
@@ -884,9 +905,7 @@ fn raw_numeric_padding_limit_is_fatal_for_arguments_and_function_results() {
     };
     let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
     bundle
-        .add_function("PAD", move |_, _| {
-            FluentValue::Number(number(usize::MAX))
-        })
+        .add_function("PAD", move |_, _| FluentValue::Number(number(usize::MAX)))
         .unwrap();
     bundle
         .add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap())
@@ -899,12 +918,16 @@ fn raw_numeric_padding_limit_is_fatal_for_arguments_and_function_results() {
     // "1." plus exactly limit - 2 fractional digits fills the buffer.
     args.set("n", FluentValue::Number(number(limit - 2)));
     let mut errors = Vec::new();
-    assert_eq!(bundle.format_pattern(pattern, Some(&args), &mut errors).len(), limit);
+    assert_eq!(
+        bundle
+            .format_pattern(pattern, Some(&args), &mut errors)
+            .len(),
+        limit
+    );
     assert!(errors.is_empty());
 
-    let expected = FluentError::ResolverError(ResolverError::OutputLimitExceeded {
-        max_bytes: limit,
-    });
+    let expected =
+        FluentError::ResolverError(ResolverError::OutputLimitExceeded { max_bytes: limit });
     for precision in [limit - 1, usize::MAX] {
         args.set("n", FluentValue::Number(number(precision)));
         errors.clear();
@@ -912,17 +935,27 @@ fn raw_numeric_padding_limit_is_fatal_for_arguments_and_function_results() {
         assert_eq!(errors, vec![expected.clone()]);
         errors.clear();
         let mut streamed = String::new();
-        assert!(bundle.write_pattern(&mut streamed, pattern, Some(&args), &mut errors).is_err());
+        assert!(
+            bundle
+                .write_pattern(&mut streamed, pattern, Some(&args), &mut errors)
+                .is_err()
+        );
         assert_eq!(errors, vec![expected.clone()]);
     }
     errors.clear();
     let callback = bundle.get_message("callback").unwrap();
-    assert_eq!(bundle.format_pattern(callback.value().unwrap(), None, &mut errors), "");
+    assert_eq!(
+        bundle.format_pattern(callback.value().unwrap(), None, &mut errors),
+        ""
+    );
     assert_eq!(errors, vec![expected]);
 
     errors.clear();
     let safe = bundle.get_message("safe").unwrap();
-    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Safe");
+    assert_eq!(
+        bundle.format_pattern(safe.value().unwrap(), None, &mut errors),
+        "Safe"
+    );
     assert!(errors.is_empty());
 }
 
@@ -936,14 +969,27 @@ fn declining_custom_formatter_cannot_bypass_raw_numeric_padding_limit() {
     use rustok_ui_i18n::MAX_FORMATTED_BYTES;
 
     let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
-    let number = || FluentNumber::new(1.5, FluentNumberOptions {
-        minimum_fraction_digits: Some(usize::MAX),
-        ..Default::default()
-    });
-    bundle.add_function("PAD", move |_, _| number().into()).unwrap();
-    bundle.add_resource(FluentResource::try_new(
-        "value = { $n }\ncallback = { PAD() }\ntext = { $text }\nliteral = { 1.5 }\n".to_owned()
-    ).unwrap()).unwrap();
+    let number = || {
+        FluentNumber::new(
+            1.5,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(usize::MAX),
+                ..Default::default()
+            },
+        )
+    };
+    bundle
+        .add_function("PAD", move |_, _| number().into())
+        .unwrap();
+    bundle
+        .add_resource(
+            FluentResource::try_new(
+                "value = { $n }\ncallback = { PAD() }\ntext = { $text }\nliteral = { 1.5 }\n"
+                    .to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
     let mut args = FluentArgs::new();
     args.set("n", number());
     args.set("text", "original");
@@ -965,13 +1011,20 @@ fn declining_custom_formatter_cannot_bypass_raw_numeric_padding_limit() {
         assert_eq!(errors, vec![expected.clone()]);
         errors.clear();
         let mut output = String::new();
-        assert!(bundle.write_pattern(&mut output, pattern, Some(&args), &mut errors).is_err());
+        assert!(
+            bundle
+                .write_pattern(&mut output, pattern, Some(&args), &mut errors)
+                .is_err()
+        );
         assert_eq!(errors, vec![expected.clone()]);
     }
     for (key, expected) in [("text", "custom"), ("literal", "1.5")] {
         let message = bundle.get_message(key).unwrap();
         let mut errors = Vec::new();
-        assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), expected);
+        assert_eq!(
+            bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors),
+            expected
+        );
         assert!(errors.is_empty());
     }
     // A formatter that handles the number is not using raw fraction padding.
@@ -981,7 +1034,10 @@ fn declining_custom_formatter_cannot_bypass_raw_numeric_padding_limit() {
     for key in ["value", "callback", "literal"] {
         let message = bundle.get_message(key).unwrap();
         let mut errors = Vec::new();
-        assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), "handled");
+        assert_eq!(
+            bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors),
+            "handled"
+        );
         assert!(errors.is_empty());
     }
 }
@@ -1007,8 +1063,13 @@ scaled = { NUMBER($n, minimumFractionDigits: 2) ->
 }
 "#;
     const BUNDLES: &[(&str, &str)] = &[
-        ("en", SOURCE), ("sl", SOURCE), ("lv", SOURCE), ("cy", SOURCE),
-        ("pl", SOURCE), ("pt-PT", SOURCE), ("pt-BR", SOURCE),
+        ("en", SOURCE),
+        ("sl", SOURCE),
+        ("lv", SOURCE),
+        ("cy", SOURCE),
+        ("pl", SOURCE),
+        ("pt-PT", SOURCE),
+        ("pt-BR", SOURCE),
     ];
     let eager = UiMessages::new("en", BUNDLES);
     let lazy = LazyUiMessages::new("en", BUNDLES);

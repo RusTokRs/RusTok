@@ -408,14 +408,20 @@ rounded = { NUMBER($ratio, style: "percent", maximumFractionDigits: 2, useGroupi
     for style in ["\"percent\"", "\"currency\", currency: \"USD\""] {
         for flag in ["0", "-0", "2", "0.5", "\"false\"", "\"1\""] {
             let source = format!("value = {{ NUMBER($n, style: {style}, useGrouping: {flag}) }}\n");
-            assert!(matches!(
-                build_fluent_bundle("en", &source),
-                Err(BundleBuildError::InvalidNumber { .. })
-            ), "{source}");
-            assert!(matches!(
-                extract_locale_entry_schemas("en", &source),
-                Err(BundleBuildError::InvalidNumber { .. })
-            ), "{source}");
+            assert!(
+                matches!(
+                    build_fluent_bundle("en", &source),
+                    Err(BundleBuildError::InvalidNumber { .. })
+                ),
+                "{source}"
+            );
+            assert!(
+                matches!(
+                    extract_locale_entry_schemas("en", &source),
+                    Err(BundleBuildError::InvalidNumber { .. })
+                ),
+                "{source}"
+            );
         }
     }
 }

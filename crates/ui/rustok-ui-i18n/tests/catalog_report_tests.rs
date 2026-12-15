@@ -90,8 +90,7 @@ fn clean_lenient_report_can_be_consumed_without_diagnostics() {
 #[test]
 fn catalog_bom_and_line_endings_are_consistent_across_admission_and_runtime() {
     use rustok_ui_i18n::{
-        LazyUiMessages, UiMessages, build_fluent_bundle, extract_locale_entry_schemas,
-        fluent_args,
+        LazyUiMessages, UiMessages, build_fluent_bundle, extract_locale_entry_schemas, fluent_args,
     };
 
     const LF: &str = "first = First\nvalue = First line\n    Second line\nfield = Field\n    .label = Hello { $name }\n";
@@ -114,15 +113,30 @@ fn catalog_bom_and_line_endings_are_consistent_across_admission_and_runtime() {
             assert_eq!(lazy.t(Some(locale), key, "fallback"), expected);
             assert_eq!(prepared.t(Some(locale), key, "fallback"), expected);
         }
-        let actual = eager.try_format_attribute(Some(locale), "field", "label", Some(&args)).unwrap();
+        let actual = eager
+            .try_format_attribute(Some(locale), "field", "label", Some(&args))
+            .unwrap();
         assert_eq!(actual, "Hello \u{2068}Ada\u{2069}");
-        assert_eq!(lazy.try_format_attribute(Some(locale), "field", "label", Some(&args)).unwrap(), actual);
-        assert_eq!(prepared.try_format_attribute(Some(locale), "field", "label", Some(&args)).unwrap(), actual);
+        assert_eq!(
+            lazy.try_format_attribute(Some(locale), "field", "label", Some(&args))
+                .unwrap(),
+            actual
+        );
+        assert_eq!(
+            prepared
+                .try_format_attribute(Some(locale), "field", "label", Some(&args))
+                .unwrap(),
+            actual
+        );
     }
 
     for empty in ["", "\u{feff}", "\u{feff}# Comment\r\n"] {
         assert!(build_fluent_bundle("en", empty).is_ok());
-        assert!(extract_locale_entry_schemas("en", empty).unwrap().is_empty());
+        assert!(
+            extract_locale_entry_schemas("en", empty)
+                .unwrap()
+                .is_empty()
+        );
     }
     for invalid in [
         "\u{feff}first = {\r\n",

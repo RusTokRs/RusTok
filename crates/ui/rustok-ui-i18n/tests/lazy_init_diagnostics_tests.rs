@@ -126,19 +126,25 @@ fn ui_messages_remains_send_and_sync_with_cached_diagnostics() {
 #[test]
 fn tracing_subscribers_can_reenter_cached_diagnostic_access() {
     use rustok_ui_i18n::LazyUiMessages;
-    use std::sync::{Arc, mpsc};
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
     use tracing::span::{Attributes, Id, Record};
     use tracing::{Event, Metadata, Subscriber};
 
     struct OnEvent<F>(F);
     impl<F: Fn() + Send + Sync + 'static> Subscriber for OnEvent<F> {
-        fn enabled(&self, _: &Metadata<'_>) -> bool { true }
-        fn new_span(&self, _: &Attributes<'_>) -> Id { Id::from_u64(1) }
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
         fn record(&self, _: &Id, _: &Record<'_>) {}
         fn record_follows_from(&self, _: &Id, _: &Id) {}
-        fn event(&self, _: &Event<'_>) { (self.0)(); }
+        fn event(&self, _: &Event<'_>) {
+            (self.0)();
+        }
         fn enter(&self, _: &Id) {}
         fn exit(&self, _: &Id) {}
     }
@@ -200,6 +206,8 @@ fn tracing_subscribers_can_reenter_cached_diagnostic_access() {
         assert_eq!(observed.load(Ordering::Relaxed), 1);
         done.send(()).unwrap();
     });
-    result.recv_timeout(Duration::from_secs(10)).expect("diagnostic logging must not block reentrant reads");
+    result
+        .recv_timeout(Duration::from_secs(10))
+        .expect("diagnostic logging must not block reentrant reads");
     worker.join().unwrap();
 }

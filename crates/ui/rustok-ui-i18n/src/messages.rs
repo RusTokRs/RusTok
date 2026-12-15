@@ -648,7 +648,10 @@ fn resolve_node_variables(
             // inherits a term's variable set. Mark the node complete without
             // materializing an unobservable schema or charging its unions to
             // the public schema budget.
-            if matches!(node, SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)) {
+            if matches!(
+                node,
+                SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)
+            ) {
                 visiting.remove(node);
                 memo.insert(node.clone(), BTreeSet::new());
                 continue;

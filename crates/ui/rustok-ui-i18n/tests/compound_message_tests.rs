@@ -1367,7 +1367,10 @@ number = { NUMBER(1,
 #[test]
 fn resolver_does_not_execute_callbacks_through_failed_selectors_or_arguments() {
     use fluent_bundle::{FluentBundle, FluentResource, FluentValue};
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     const SOURCE: &str = r#"
 selector = { FAIL() ->
@@ -1390,18 +1393,33 @@ good = { TOUCH() }
 "#;
     let calls = Arc::new(AtomicUsize::new(0));
     let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
-    bundle.add_function("TOUCH", {
-        let calls = Arc::clone(&calls);
-        move |_, _| {
-            calls.fetch_add(1, Ordering::Relaxed);
-            "called".into()
-        }
-    }).unwrap();
-    bundle.add_function("FAIL", |_, _| FluentValue::Error).unwrap();
-    bundle.add_function("OUTER", |_, _| panic!("failed argument reached OUTER")).unwrap();
-    bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+    bundle
+        .add_function("TOUCH", {
+            let calls = Arc::clone(&calls);
+            move |_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                "called".into()
+            }
+        })
+        .unwrap();
+    bundle
+        .add_function("FAIL", |_, _| FluentValue::Error)
+        .unwrap();
+    bundle
+        .add_function("OUTER", |_, _| panic!("failed argument reached OUTER"))
+        .unwrap();
+    bundle
+        .add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap())
+        .unwrap();
 
-    for key in ["selector", "missing-selector", "unknown", "arguments", "missing-term", "term"] {
+    for key in [
+        "selector",
+        "missing-selector",
+        "unknown",
+        "arguments",
+        "missing-term",
+        "term",
+    ] {
         let message = bundle.get_message(key).unwrap();
         let mut errors = Vec::new();
         let _ = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
@@ -1411,7 +1429,10 @@ good = { TOUCH() }
     for (key, expected) in [("default", "default"), ("good", "called")] {
         let message = bundle.get_message(key).unwrap();
         let mut errors = Vec::new();
-        assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), expected);
+        assert_eq!(
+            bundle.format_pattern(message.value().unwrap(), None, &mut errors),
+            expected
+        );
         assert!(errors.is_empty(), "{key}");
     }
     assert_eq!(calls.load(Ordering::Relaxed), 1);
@@ -1420,7 +1441,10 @@ good = { TOUCH() }
 #[test]
 fn missing_term_attribute_does_not_evaluate_arguments_or_corrupt_parent_frame() {
     use fluent_bundle::{FluentBundle, FluentResource};
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     const SOURCE: &str = r#"
 -inner = Inner
@@ -1438,14 +1462,18 @@ good = { -valid(name: "Local") } { $name }
 "#;
     let calls = Arc::new(AtomicUsize::new(0));
     let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
-    bundle.add_function("TOUCH", {
-        let calls = Arc::clone(&calls);
-        move |_, _| {
-            calls.fetch_add(1, Ordering::Relaxed);
-            "called".into()
-        }
-    }).unwrap();
-    bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+    bundle
+        .add_function("TOUCH", {
+            let calls = Arc::clone(&calls);
+            move |_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                "called".into()
+            }
+        })
+        .unwrap();
+    bundle
+        .add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap())
+        .unwrap();
     let args = fluent_args!(name = "External");
     let mut errors = Vec::new();
     let message = bundle.get_message("bad").unwrap();
@@ -1454,7 +1482,10 @@ good = { -valid(name: "Local") } { $name }
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     let output = strip_bidi_isolates(&output);
     assert!(output.ends_with("Local"), "{output}");
-    assert!(!output.contains("External") && !output.contains("Wrong"), "{output}");
+    assert!(
+        !output.contains("External") && !output.contains("Wrong"),
+        "{output}"
+    );
 
     errors.clear();
     let message = bundle.get_message("good").unwrap();
@@ -1467,7 +1498,10 @@ good = { -valid(name: "Local") } { $name }
 #[test]
 fn placeable_limit_discards_buffered_output_and_fails_streaming() {
     use fluent_bundle::{FluentBundle, FluentError, FluentResource, resolver::ResolverError};
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     let source = format!(
         "at-limit = {}\nover-limit = {}{{ TOUCH() }}\nsafe = {{ TOUCH() }}\n",
@@ -1477,33 +1511,50 @@ fn placeable_limit_discards_buffered_output_and_fails_streaming() {
     let calls = Arc::new(AtomicUsize::new(0));
     let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
     bundle.set_use_isolating(false);
-    bundle.add_function("TOUCH", {
-        let calls = Arc::clone(&calls);
-        move |_, _| {
-            calls.fetch_add(1, Ordering::Relaxed);
-            "safe".into()
-        }
-    }).unwrap();
-    bundle.add_resource(FluentResource::try_new(source).unwrap()).unwrap();
+    bundle
+        .add_function("TOUCH", {
+            let calls = Arc::clone(&calls);
+            move |_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                "safe".into()
+            }
+        })
+        .unwrap();
+    bundle
+        .add_resource(FluentResource::try_new(source).unwrap())
+        .unwrap();
 
     let at = bundle.get_message("at-limit").unwrap();
     let over = bundle.get_message("over-limit").unwrap();
     let mut errors = Vec::new();
-    assert_eq!(bundle.format_pattern(at.value().unwrap(), None, &mut errors), "x".repeat(100));
+    assert_eq!(
+        bundle.format_pattern(at.value().unwrap(), None, &mut errors),
+        "x".repeat(100)
+    );
     assert!(errors.is_empty());
 
     let expected = FluentError::ResolverError(ResolverError::TooManyPlaceables);
-    assert_eq!(bundle.format_pattern(over.value().unwrap(), None, &mut errors), "");
+    assert_eq!(
+        bundle.format_pattern(over.value().unwrap(), None, &mut errors),
+        ""
+    );
     assert_eq!(errors, vec![expected.clone()]);
     errors.clear();
     let mut streamed = String::new();
-    assert!(bundle.write_pattern(&mut streamed, over.value().unwrap(), None, &mut errors).is_err());
+    assert!(
+        bundle
+            .write_pattern(&mut streamed, over.value().unwrap(), None, &mut errors)
+            .is_err()
+    );
     assert_eq!(errors, vec![expected]);
     assert_eq!(calls.load(Ordering::Relaxed), 0);
 
     errors.clear();
     let safe = bundle.get_message("safe").unwrap();
-    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "safe");
+    assert_eq!(
+        bundle.format_pattern(safe.value().unwrap(), None, &mut errors),
+        "safe"
+    );
     assert!(errors.is_empty());
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
@@ -1511,7 +1562,7 @@ fn placeable_limit_discards_buffered_output_and_fails_streaming() {
 #[test]
 fn raw_runtime_parser_validates_comment_syntax_without_losing_following_entries() {
     use fluent_bundle::FluentResource;
-    use fluent_syntax::parser::{parse, parse_runtime, ErrorKind};
+    use fluent_syntax::parser::{ErrorKind, parse, parse_runtime};
     use rustok_ui_i18n::build_fluent_bundle;
 
     for bad in ["#invalid", "##invalid", "#### invalid", "#\tinvalid"] {
@@ -1519,7 +1570,11 @@ fn raw_runtime_parser_validates_comment_syntax_without_losing_following_entries(
         let (_, full_errors) = parse(source.as_str()).expect_err("invalid comment");
         let (_, runtime_errors) = parse_runtime(source.as_str()).expect_err("invalid comment");
         assert_eq!(runtime_errors.len(), 1, "{bad}");
-        assert_eq!(runtime_errors[0].kind, ErrorKind::ExpectedToken(' '), "{bad}");
+        assert_eq!(
+            runtime_errors[0].kind,
+            ErrorKind::ExpectedToken(' '),
+            "{bad}"
+        );
         assert_eq!(runtime_errors[0].kind, full_errors[0].kind, "{bad}");
         let Err((resource, errors)) = FluentResource::try_new(source.clone()) else {
             panic!("raw resource accepted an invalid comment");
@@ -1528,11 +1583,21 @@ fn raw_runtime_parser_validates_comment_syntax_without_losing_following_entries(
         let mut bundle = fluent_bundle::FluentBundle::new(vec!["en".parse().unwrap()]);
         bundle.add_resource(resource).unwrap();
         assert!(bundle.has_message("value"), "{bad}");
-        assert!(matches!(build_fluent_bundle("en", &source), Err(BundleBuildError::FluentParse { .. })));
-        assert!(matches!(extract_locale_entry_schemas("en", &source), Err(BundleBuildError::FluentParse { .. })));
+        assert!(matches!(
+            build_fluent_bundle("en", &source),
+            Err(BundleBuildError::FluentParse { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en", &source),
+            Err(BundleBuildError::FluentParse { .. })
+        ));
     }
 
-    for source in ["#\n##\n###\nvalue = Value\n", "value = Value\r\n# valid", "value = Value\n###"] {
+    for source in [
+        "#\n##\n###\nvalue = Value\n",
+        "value = Value\r\n# valid",
+        "value = Value\n###",
+    ] {
         assert!(parse(source).is_ok(), "{source}");
         assert!(parse_runtime(source).is_ok(), "{source}");
         assert!(build_fluent_bundle("en", source).is_ok(), "{source}");
@@ -1631,12 +1696,19 @@ fn repeated_failed_selectors_bound_retained_diagnostic_payloads() {
     assert_eq!(errors[2], limit);
     errors.clear();
     let mut streamed = String::new();
-    assert!(bundle.write_pattern(&mut streamed, pattern, None, &mut errors).is_err());
+    assert!(
+        bundle
+            .write_pattern(&mut streamed, pattern, None, &mut errors)
+            .is_err()
+    );
     assert_eq!(errors.len(), 3);
     assert_eq!(errors[2], limit);
     errors.clear();
     let safe = bundle.get_message("safe").unwrap();
-    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Safe");
+    assert_eq!(
+        bundle.format_pattern(safe.value().unwrap(), None, &mut errors),
+        "Safe"
+    );
     assert!(errors.is_empty());
 }
 
@@ -1697,18 +1769,25 @@ safe = { OUTER("ok") }
     let mut args = FluentArgs::new();
     args.set("n", number(limit / 2 + 1));
     args.set("text", "x".repeat(limit / 2 + 1));
-    let expected = FluentError::ResolverError(ResolverError::OutputLimitExceeded {
-        max_bytes: limit,
-    });
+    let expected =
+        FluentError::ResolverError(ResolverError::OutputLimitExceeded { max_bytes: limit });
     for key in ["metadata", "callback", "temporary"] {
         let message = bundle.get_message(key).unwrap();
         let pattern = message.value().unwrap();
         let mut errors = Vec::new();
-        assert_eq!(bundle.format_pattern(pattern, Some(&args), &mut errors), "", "{key}");
+        assert_eq!(
+            bundle.format_pattern(pattern, Some(&args), &mut errors),
+            "",
+            "{key}"
+        );
         assert_eq!(errors, vec![expected.clone()], "{key}");
         let mut streamed = String::new();
         errors.clear();
-        assert!(bundle.write_pattern(&mut streamed, pattern, Some(&args), &mut errors).is_err());
+        assert!(
+            bundle
+                .write_pattern(&mut streamed, pattern, Some(&args), &mut errors)
+                .is_err()
+        );
         assert_eq!(errors, vec![expected.clone()], "{key}");
     }
     assert_eq!(calls.load(Ordering::Relaxed), 0);
@@ -1716,10 +1795,16 @@ safe = { OUTER("ok") }
     args.set("n", number(limit / 2));
     let mut errors = Vec::new();
     let message = bundle.get_message("metadata").unwrap();
-    assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), "1");
+    assert_eq!(
+        bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors),
+        "1"
+    );
     assert!(errors.is_empty());
     let safe = bundle.get_message("safe").unwrap();
-    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "1");
+    assert_eq!(
+        bundle.format_pattern(safe.value().unwrap(), None, &mut errors),
+        "1"
+    );
     assert!(errors.is_empty());
     assert_eq!(calls.load(Ordering::Relaxed), 2);
 }
@@ -1737,28 +1822,43 @@ fn dangling_default_markers_fail_catalog_admission_before_resolution() {
         "field = Field\n    .label = { $n ->\n        [one] One\n       *}\n",
         "-term = { $n ->\n    [one] One\n   *}\nvalue = { -term }\n",
     ] {
-        assert!(matches!(
-            build_fluent_bundle("en", source),
-            Err(BundleBuildError::FluentParse { .. })
-        ), "{source}");
-        assert!(matches!(
-            extract_locale_entry_schemas("en", source),
-            Err(BundleBuildError::FluentParse { .. })
-        ), "{source}");
-        assert!(matches!(
-            try_build_fluent_catalog(&[("en", source)]),
-            Err(BundleBuildError::FluentParse { .. })
-        ), "{source}");
+        assert!(
+            matches!(
+                build_fluent_bundle("en", source),
+                Err(BundleBuildError::FluentParse { .. })
+            ),
+            "{source}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en", source),
+                Err(BundleBuildError::FluentParse { .. })
+            ),
+            "{source}"
+        );
+        assert!(
+            matches!(
+                try_build_fluent_catalog(&[("en", source)]),
+                Err(BundleBuildError::FluentParse { .. })
+            ),
+            "{source}"
+        );
         let report = build_fluent_catalog_report(&[("en", source)]);
         assert!(report.catalog().is_empty());
-        assert!(matches!(report.diagnostics(), [BundleBuildError::FluentParse { .. }]));
+        assert!(matches!(
+            report.diagnostics(),
+            [BundleBuildError::FluentParse { .. }]
+        ));
     }
 }
 
 #[test]
 fn raw_none_values_are_not_successful_interpolations_or_callback_results() {
     use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     const SOURCE: &str = r#"
 direct = { $n }
@@ -1780,15 +1880,28 @@ safe = Safe
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&calls);
     let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
-    bundle.add_function("TOUCH", move |_, _| {
-        observed.fetch_add(1, Ordering::Relaxed);
-        "Called".into()
-    }).unwrap();
-    bundle.add_function("ABSENT", |_, _| FluentValue::None).unwrap();
-    bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+    bundle
+        .add_function("TOUCH", move |_, _| {
+            observed.fetch_add(1, Ordering::Relaxed);
+            "Called".into()
+        })
+        .unwrap();
+    bundle
+        .add_function("ABSENT", |_, _| FluentValue::None)
+        .unwrap();
+    bundle
+        .add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap())
+        .unwrap();
     let mut args = FluentArgs::new();
     args.set("n", FluentValue::None);
-    for key in ["direct", "selected", "nested", "callback", "callback-select", "callback-nested"] {
+    for key in [
+        "direct",
+        "selected",
+        "nested",
+        "callback",
+        "callback-select",
+        "callback-nested",
+    ] {
         let message = bundle.get_message(key).unwrap();
         let mut errors = Vec::new();
         let _ = bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
@@ -1798,7 +1911,10 @@ safe = Safe
     for (key, expected) in [("optional", "Optional"), ("safe", "Safe")] {
         let message = bundle.get_message(key).unwrap();
         let mut errors = Vec::new();
-        assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), expected);
+        assert_eq!(
+            bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors),
+            expected
+        );
         assert!(errors.is_empty());
     }
 }

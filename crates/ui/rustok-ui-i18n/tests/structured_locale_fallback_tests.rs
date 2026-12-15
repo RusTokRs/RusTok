@@ -29,7 +29,14 @@ fn multi_variant_fallback_drops_variant_set_instead_of_sorted_suffixes() {
 fn regional_script_equivalents_are_symmetric_without_crossing_scripts() {
     assert_eq!(
         rustok_ui_i18n::locale_fallback_chain("en-Latn-GB"),
-        vec!["en-Latn-GB", "en-GB", "en-001", "en-Latn-001", "en-Latn", "en"]
+        vec![
+            "en-Latn-GB",
+            "en-GB",
+            "en-001",
+            "en-Latn-001",
+            "en-Latn",
+            "en"
+        ]
     );
     assert_eq!(
         rustok_ui_i18n::locale_fallback_chain("ru-RU"),

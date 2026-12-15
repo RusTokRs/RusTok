@@ -685,7 +685,14 @@ fn private_term_graphs_do_not_materialize_unused_caller_schemas() {
     let schemas = extract_locale_entry_schemas("en", &source).unwrap();
     assert_eq!(schemas.len(), 2);
     assert_eq!(schemas["base"].value.as_ref().unwrap().variables.len(), 64);
-    assert!(schemas["public"].value.as_ref().unwrap().variables.is_empty());
+    assert!(
+        schemas["public"]
+            .value
+            .as_ref()
+            .unwrap()
+            .variables
+            .is_empty()
+    );
     assert!(build_fluent_bundle("en", &source).is_ok());
 
     // Private nodes still participate in validation, even if unreachable from

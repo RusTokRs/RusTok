@@ -319,24 +319,57 @@ safe = Sûr
             lazy.try_format(Some("fr"), key, Some(&absent)),
             prepared.try_format(Some("fr"), key, Some(&absent)),
         ] {
-            assert!(matches!(
-                result,
-                Err(I18nError::FormattingFailed { locale, .. }) if locale == "fr"
-            ), "{key}");
+            assert!(
+                matches!(
+                    result,
+                    Err(I18nError::FormattingFailed { locale, .. }) if locale == "fr"
+                ),
+                "{key}"
+            );
         }
-        assert_eq!(eager.format(Some("fr"), key, Some(&absent), "fallback"), "fallback");
-        assert_eq!(lazy.format(Some("fr"), key, Some(&absent), "fallback"), "fallback");
-        assert_eq!(prepared.format(Some("fr"), key, Some(&absent), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("fr"), key, Some(&absent), "fallback"),
+            "fallback"
+        );
+        assert_eq!(
+            lazy.format(Some("fr"), key, Some(&absent), "fallback"),
+            "fallback"
+        );
+        assert_eq!(
+            prepared.format(Some("fr"), key, Some(&absent), "fallback"),
+            "fallback"
+        );
     }
     for result in [
         eager.try_format_attribute(Some("fr"), "account.title", "label", Some(&absent)),
         lazy.try_format_attribute(Some("fr"), "account.title", "label", Some(&absent)),
         prepared.try_format_attribute(Some("fr"), "account.title", "label", Some(&absent)),
     ] {
-        assert!(matches!(result, Err(I18nError::FormattingFailed { locale, .. }) if locale == "fr"));
+        assert!(
+            matches!(result, Err(I18nError::FormattingFailed { locale, .. }) if locale == "fr")
+        );
     }
-    assert_eq!(prepared.try_format(Some("fr"), "safe", Some(&absent)).unwrap(), "Sûr");
-    assert_eq!(prepared.try_format(Some("fr"), "account.choice", Some(&empty)).unwrap(), "Défaut");
-    assert_eq!(prepared.try_format(Some("fr"), "account.choice", Some(&present)).unwrap(), "Oui");
-    assert!(prepared.try_format(Some("fr"), "account.title", Some(&empty)).is_ok());
+    assert_eq!(
+        prepared
+            .try_format(Some("fr"), "safe", Some(&absent))
+            .unwrap(),
+        "Sûr"
+    );
+    assert_eq!(
+        prepared
+            .try_format(Some("fr"), "account.choice", Some(&empty))
+            .unwrap(),
+        "Défaut"
+    );
+    assert_eq!(
+        prepared
+            .try_format(Some("fr"), "account.choice", Some(&present))
+            .unwrap(),
+        "Oui"
+    );
+    assert!(
+        prepared
+            .try_format(Some("fr"), "account.title", Some(&empty))
+            .is_ok()
+    );
 }
