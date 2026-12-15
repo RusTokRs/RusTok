@@ -112,12 +112,12 @@ enum Formatter {
     DateComponents(Box<DateTimeFormatter<DateFieldSet>>),
     CalendarPeriod(Box<DateTimeFormatter<CalendarPeriodFieldSet>>),
     Time(Box<NoCalendarFormatter<T>>),
-    ShortOffset(Box<NoCalendarFormatter<Combo<T, LocalizedOffsetShort>>>),
-    LongOffset(Box<NoCalendarFormatter<Combo<T, LocalizedOffsetLong>>>),
-    SpecificShort(Box<NoCalendarFormatter<Combo<T, SpecificShort>>>),
-    SpecificLong(Box<NoCalendarFormatter<Combo<T, SpecificLong>>>),
-    GenericShort(Box<NoCalendarFormatter<Combo<T, GenericShort>>>),
-    GenericLong(Box<NoCalendarFormatter<Combo<T, GenericLong>>>),
+    ShortOffset(Box<DateTimeFormatter<Combo<T, LocalizedOffsetShort>>>),
+    LongOffset(Box<DateTimeFormatter<Combo<T, LocalizedOffsetLong>>>),
+    SpecificShort(Box<DateTimeFormatter<Combo<T, SpecificShort>>>),
+    SpecificLong(Box<DateTimeFormatter<Combo<T, SpecificLong>>>),
+    GenericShort(Box<DateTimeFormatter<Combo<T, GenericShort>>>),
+    GenericLong(Box<DateTimeFormatter<Combo<T, GenericLong>>>),
     DateTime(Box<DateTimeFormatter<YMDT>>),
     FullDateTime(Box<DateTimeFormatter<YMDET>>),
 }
@@ -227,27 +227,27 @@ impl UiDateTimeFormatter {
             None => NoCalendarFormatter::try_new(prefs, fields)
                 .map(|formatter| Formatter::Time(Box::new(formatter))),
             Some(ZoneNameStyle::ShortOffset) => {
-                NoCalendarFormatter::try_new(prefs, fields.with_zone(LocalizedOffsetShort))
+                DateTimeFormatter::try_new(prefs, fields.with_zone(LocalizedOffsetShort))
                     .map(|formatter| Formatter::ShortOffset(Box::new(formatter)))
             }
             Some(ZoneNameStyle::LongOffset) => {
-                NoCalendarFormatter::try_new(prefs, fields.with_zone(LocalizedOffsetLong))
+                DateTimeFormatter::try_new(prefs, fields.with_zone(LocalizedOffsetLong))
                     .map(|formatter| Formatter::LongOffset(Box::new(formatter)))
             }
             Some(ZoneNameStyle::SpecificShort) => {
-                NoCalendarFormatter::try_new(prefs, fields.with_zone(SpecificShort))
+                DateTimeFormatter::try_new(prefs, fields.with_zone(SpecificShort))
                     .map(|formatter| Formatter::SpecificShort(Box::new(formatter)))
             }
             Some(ZoneNameStyle::SpecificLong) => {
-                NoCalendarFormatter::try_new(prefs, fields.with_zone(SpecificLong))
+                DateTimeFormatter::try_new(prefs, fields.with_zone(SpecificLong))
                     .map(|formatter| Formatter::SpecificLong(Box::new(formatter)))
             }
             Some(ZoneNameStyle::GenericShort) => {
-                NoCalendarFormatter::try_new(prefs, fields.with_zone(GenericShort))
+                DateTimeFormatter::try_new(prefs, fields.with_zone(GenericShort))
                     .map(|formatter| Formatter::GenericShort(Box::new(formatter)))
             }
             Some(ZoneNameStyle::GenericLong) => {
-                NoCalendarFormatter::try_new(prefs, fields.with_zone(GenericLong))
+                DateTimeFormatter::try_new(prefs, fields.with_zone(GenericLong))
                     .map(|formatter| Formatter::GenericLong(Box::new(formatter)))
             }
         }
