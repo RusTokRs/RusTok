@@ -19,7 +19,10 @@ use crate::decimal::{checked_number, format_fluent_value};
 use crate::dimension::DimensionCache;
 use crate::error::BundleBuildError;
 use crate::locale::parse_language_identifier;
-use crate::messages::{CatalogSchemas, LocaleSchema, extract_entry_schemas};
+use crate::messages::{
+    CatalogSchemas, LocaleSchema, MAX_CATALOG_SCHEMA_UNITS, charge_retained_catalog_schema,
+    extract_entry_schemas,
+};
 
 /// Maximum UTF-8 source bytes in one FTL resource.
 pub const MAX_FTL_RESOURCE_BYTES: usize = 4 * 1024 * 1024;
@@ -201,6 +204,7 @@ pub(crate) fn try_build_fluent_catalog_with_schemas(
     check_catalog_limits(bundles)?;
     let mut catalog = FluentCatalog::new();
     let mut schemas = CatalogSchemas::new();
+    let mut remaining = MAX_CATALOG_SCHEMA_UNITS;
 
     for (locale, ftl_source) in bundles {
         let langid = parse_language_identifier(locale)?;
@@ -210,6 +214,7 @@ pub(crate) fn try_build_fluent_catalog_with_schemas(
         }
 
         let (bundle, schema) = build_fluent_bundle_with_schema(langid, &normalized, ftl_source)?;
+        charge_retained_catalog_schema(&normalized, &mut remaining, &schema)?;
         schemas.insert(normalized.clone(), schema);
         catalog.insert(normalized, bundle);
     }

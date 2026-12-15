@@ -144,7 +144,7 @@ pub enum BundleBuildError {
     InvalidNumber { locale: String, message: String },
     /// A pattern contains an invalid DATETIME literal or unsupported options.
     InvalidDateTime { locale: String, message: String },
-    /// A resource exceeds the bounded work budget for expanded variable schemas.
+    /// A resource or strict catalog exceeds the bounded variable-schema budget.
     /// The diagnostic does not retain the variable name or source payload.
     SchemaExpansionLimit { locale: String, max_units: usize },
     /// A message/term reference graph contains a cycle.
