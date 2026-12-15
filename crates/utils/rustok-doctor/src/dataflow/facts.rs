@@ -320,6 +320,17 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
         })
     }
 
+    /// Positive local reference evidence only. A missing edge is not
+    /// proof of disjoint objects. Include a shared directly observed target.
+    pub(super) fn observed_reference_overlap(&self, left: BindingId, right: BindingId) -> bool {
+        let Some(entries) = &self.facts else { return false; };
+        let a = entries.get(&left).map(|facts| &facts.possible_aliases);
+        let b = entries.get(&right).map(|facts| &facts.possible_aliases);
+        a.is_some_and(|targets| targets.contains(&right))
+            || b.is_some_and(|targets| targets.contains(&left))
+            || a.zip(b).is_some_and(|(a, b)| !a.is_disjoint(b))
+    }
+
     pub(super) fn entries(&self) -> usize {
         self.entries
     }

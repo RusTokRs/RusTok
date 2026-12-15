@@ -61,7 +61,9 @@ enum NodeKind<'ast> {
     Pattern(&'ast Pat),
     PatternBind(&'ast Pat),
     Return(&'ast Expr),
-    Try,
+    Try(&'ast Expr),
+    /// The condition's false continuation, with its exact if owner.
+    IfFalse(&'ast syn::ExprIf),
     LoopHeader,
     IteratorNext,
     Break,
@@ -796,7 +798,7 @@ impl<'ast> Lower<'ast> {
                 self.append(from, NodeKind::Borrow(value), expr.span()),
             Expr::Closure(_) | Expr::Async(_) => self.append(from, NodeKind::Deferred(expr), expr.span()),
             Expr::If(value) => {
-                let no = self.join(value.span())?;
+                let no = self.add(NodeKind::IfFalse(value), value.span())?;
                 let join = self.join(value.span())?;
                 let then_tail = self.with_scope(ScopeKey::If(std::ptr::from_ref(value)), |this| {
                     let yes = this.join(value.then_branch.span())?;
@@ -835,7 +837,7 @@ impl<'ast> Lower<'ast> {
             }
             Expr::Try(value) => {
                 let tail = self.expr(&value.expr, from, depth)?;
-                let tried = self.append(tail, NodeKind::Try, expr.span())?;
+                let tried = self.append(tail, NodeKind::Try(expr), expr.span())?;
                 let success = self.join(expr.span())?;
                 self.graph.connect(tried, success, EdgeKind::TrySuccess)?;
                 let exit = self.graph.exit;
@@ -976,7 +978,7 @@ mod tests {
         let reached = reachable_from(&graph, failure.target);
         assert!(reached[evaluation(&graph, "failure").0]);
         assert!(!reached[evaluation(&graph, "after").0]);
-        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try)).unwrap();
+        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
         let residual = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TryResidual).unwrap();
         assert_eq!(residual.target, graph.exit);
         let success = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TrySuccess).unwrap();
@@ -1155,7 +1157,7 @@ mod tests {
         assert!(reached[evaluation(&graph, "rejected").0]);
         assert!(!reached[evaluation(&graph, "last").0]);
         assert!(!reached[evaluation(&graph, "after").0]);
-        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try)).unwrap();
+        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
         assert!(tried.successors.contains(&Edge { target: graph.exit, kind: EdgeKind::TryResidual }));
         let source = block("{ receiver.method(input?, last); after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
@@ -1179,7 +1181,7 @@ mod tests {
         let source = block("{ target = input?; after; }");
         let graph = Lower::block(&source, Limits::default()).expect("graph");
         let assignment = graph.nodes.iter().position(|node| matches!(&node.kind, NodeKind::Assign(_))).unwrap();
-        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try)).unwrap();
+        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
         let residual = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TryResidual).unwrap();
         assert!(!reachable_from(&graph, residual.target)[assignment]);
         let success = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TrySuccess).unwrap();

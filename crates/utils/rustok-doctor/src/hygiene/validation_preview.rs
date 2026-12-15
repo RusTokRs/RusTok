@@ -5,8 +5,9 @@ use syn::{Expr, spanned::Spanned};
 
 use crate::{
     catalog::rule::{CHECK_THEN_UNWRAP, RUST_INVERTED_RESULT_GUARD,
-        RUST_IGNORED_VALIDATION_RESULT, RUST_VALIDATION_BEFORE_SUCCESS},
-    dataflow::{self, GuardOutcome, GuardSink, SourceMap},
+        RUST_IGNORED_VALIDATION_RESULT, RUST_VALIDATION_BEFORE_SUCCESS,
+        RUST_GUARD_TARGET_MISMATCH, RUST_MUTATION_BEFORE_VALIDATION},
+    dataflow::{self, GuardOutcome, GuardSink, SourceMap, TargetRelation},
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25,10 +26,18 @@ struct LifecycleCandidate {
     success: Option<Range<usize>>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct TargetCandidate {
+    rule_id: &'static str,
+    guard: Range<usize>,
+    operation: Range<usize>,
+}
+
 #[derive(Default)]
 struct Preview {
     candidates: Vec<Candidate>,
     lifecycle: Vec<LifecycleCandidate>,
+    targets: Vec<TargetCandidate>,
     incomplete: bool,
 }
 
@@ -112,6 +121,70 @@ fn validation_result(mut expr: &Expr) -> bool {
     false
 }
 
+// Narrow one-argument call shapes, like the legacy adjacent-statement
+// rules. Select the original AST operand, never a reconstructed name.
+fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
+    for _ in 0..128 {
+        match expr {
+            Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Await(value) if value.attrs.is_empty() => expr = &value.base,
+            Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
+                let Expr::Path(path) = call.func.as_ref() else { return None; };
+                if path.qself.is_some() || !path.attrs.is_empty() { return None; }
+                return Some((path.path.get_ident()?, call.args.first()?));
+            }
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.args.len() == 1 => return Some((&call.method, call.args.first()?)),
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn operation_name(name: &syn::Ident, prefixes: &[&str]) -> bool {
+    let name = name.to_string();
+    prefixes.iter().any(|prefix| name == *prefix
+        || name.strip_prefix(*prefix).is_some_and(|suffix| suffix.starts_with('_')))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckKind { Admission, Validation, OptionResult }
+
+fn rejecting_target(guard: &syn::ExprIf) -> Option<(CheckKind, &Expr)> {
+    if !guard.attrs.is_empty() || guard.else_branch.is_some() { return None; }
+    let [syn::Stmt::Expr(Expr::Return(ret), _)] = guard.then_branch.stmts.as_slice() else { return None; };
+    if !ret.attrs.is_empty() { return None; }
+    let rejected = ret.expr.as_deref().and_then(result_status) == Some(false)
+        || matches!(ret.expr.as_deref(), Some(Expr::Path(path))
+            if path.attrs.is_empty() && path.qself.is_none() && path.path.is_ident("None"));
+    if !rejected { return None; }
+    if let Some((call, positive)) = predicate(&guard.cond)
+        && !positive
+    {
+        return Some((CheckKind::OptionResult, call.receiver.as_ref()));
+    }
+    let Expr::Unary(negated) = guard.cond.as_ref() else { return None; };
+    if !negated.attrs.is_empty() || !matches!(&negated.op, syn::UnOp::Not(_)) { return None; }
+    let (name, argument) = target_call(&negated.expr)?;
+    if !super::ast::predicate_method_name(&name.to_string()) { return None; }
+    let kind = if operation_name(name, &["authorize", "is_authorized", "can_access", "has_permission"]) {
+        CheckKind::Admission
+    } else { CheckKind::Validation };
+    Some((kind, argument))
+}
+
+fn operation_target(expr: &Expr) -> Option<&Expr> {
+    if let Expr::Try(value) = expr {
+        if !value.attrs.is_empty() { return None; }
+        let (name, target) = target_call(&value.expr)?;
+        return operation_name(name, &["save", "insert", "update", "delete", "remove", "persist"])
+            .then_some(target);
+    }
+    let GuardSink::Receiver(receiver) = sink_receiver(expr)? else { return None; };
+    Some(receiver)
+}
+
 fn preview(original: &str) -> Result<Preview, syn::Error> {
     let file = syn::parse_file(original)?;
     let Some(map) = SourceMap::new(original, &file) else {
@@ -161,6 +234,30 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             result.lifecycle.push(LifecycleCandidate { rule_id, source, success });
         });
     result.incomplete |= lifecycle_incomplete;
+    let targets_incomplete = dataflow::visit_ordered_targets(&file,
+        |guard| rejecting_target(guard).map(|(_, target)| target), operation_target,
+        |guard, operation, relation| {
+            let Some((kind, _)) = rejecting_target(guard) else { return; };
+            let mutation = matches!(operation, Expr::Try(_));
+            let rule_id = match relation {
+                TargetRelation::GuardBeforeDifferentBinding
+                    if (mutation && kind == CheckKind::Admission)
+                        || (!mutation && kind == CheckKind::OptionResult) =>
+                    RUST_GUARD_TARGET_MISMATCH.id(),
+                TargetRelation::OperationBeforeSameDefinition
+                    if mutation && kind != CheckKind::OptionResult =>
+                    RUST_MUTATION_BEFORE_VALIDATION.id(),
+                _ => return,
+            };
+            let (Some(guard), Some(operation)) = (map.range(guard.span()), map.range(operation.span())) else {
+                result.incomplete = true;
+                return;
+            };
+            result.targets.push(TargetCandidate { rule_id, guard, operation });
+        });
+    result.incomplete |= targets_incomplete;
+    result.targets.sort_by_key(|candidate| (candidate.operation.start, candidate.guard.start));
+    result.targets.dedup();
     result.lifecycle.sort_by_key(|candidate|
         (candidate.source.start, candidate.success.as_ref().map(|range| range.start)));
     result.lifecycle.dedup();
@@ -417,4 +514,93 @@ fn nested_tail_is_not_a_root_success_and_deferred_calls_are_separate() {
     let result = preview(text).unwrap();
     assert_eq!(result.lifecycle.len(), 1);
     assert_eq!(result.lifecycle[0].rule_id, RUST_IGNORED_VALIDATION_RESULT.id());
+}
+
+#[test]
+fn rejecting_admission_and_option_guards_find_different_local_targets() {
+    let text = r#"fn f(actor: Input, target: Input) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    let gap = 1;
+    save(target)?;
+    Ok(())
+}
+fn g(checked: Option<u8>, actual: Option<u8>) -> Result<(), E> {
+    if checked.is_none() { return Err(error); }
+    actual.unwrap();
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.targets.len(), 2);
+    assert!(result.targets.iter().all(|candidate| candidate.rule_id == RUST_GUARD_TARGET_MISMATCH.id()));
+    assert_eq!(&text[result.targets[0].operation.clone()], "save(target)?");
+}
+
+#[test]
+fn same_binding_and_non_rejecting_guard_do_not_report_target_mismatch() {
+    let text = r#"fn f(actor: Input, target: Input, flag: bool) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    save(actor)?;
+    if flag { if !authorize(actor) { return Err(error); } }
+    if !authorize(target) { observe(); }
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.is_empty());
+}
+
+#[test]
+fn mutation_order_uses_definition_identity_and_cfg_dominance() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    save(input)?;
+    let gap = 1;
+    if !validate(input) { return Err(error); }
+    Ok(())
+}
+fn g(mut input: Input, other: Input, flag: bool) -> Result<(), E> {
+    if flag { save(input)?; }
+    if !validate(input) { return Err(error); }
+    save(input)?;
+    input = other;
+    if !validate(input) { return Err(error); }
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.targets.len(), 1);
+    assert_eq!(result.targets[0].rule_id, RUST_MUTATION_BEFORE_VALIDATION.id());
+    assert_eq!(&text[result.targets[0].operation.clone()], "save(input)?");
+}
+
+#[test]
+fn known_reference_overlap_is_not_a_distinct_target_proof() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let alias = &input;
+    if !authorize(input) { return Err(error); }
+    save(alias)?;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.is_empty());
+}
+
+#[test]
+fn replaced_checked_value_and_unreachable_operations_do_not_pair() {
+    let text = r#"fn f(mut actor: Input, target: Input, other: Input) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    actor = other;
+    save(target)?;
+    return Ok(());
+    save(target)?;
+}"#;
+    assert!(preview(text).unwrap().targets.is_empty());
+}
+
+#[test]
+fn separate_execution_roots_do_not_share_target_identities() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    save(input)?;
+    let deferred = |input: Input| {
+        if !validate(input) { return Err(error); }
+        Ok(())
+    };
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.is_empty());
 }

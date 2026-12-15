@@ -6,7 +6,7 @@
 mod evidence;
 mod solver;
 
-pub(crate) use solver::{visit_completed_calls, visit_guarded_receivers, visit_result_lifecycle};
+pub(crate) use solver::{visit_completed_calls, visit_guarded_receivers, visit_result_lifecycle, visit_ordered_targets};
 mod transfer;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -204,7 +204,7 @@ impl<'ast> Analysis<'ast> {
                     continue;
                 }
                 NodeKind::Call(_) | NodeKind::Await(_) | NodeKind::Opaque | NodeKind::Compound(_) | NodeKind::IteratorNext
-                | NodeKind::Deferred(_) | NodeKind::Try => {
+                | NodeKind::Deferred(_) | NodeKind::Try(_) => {
                     barrier[index] = true;
                     continue;
                 }

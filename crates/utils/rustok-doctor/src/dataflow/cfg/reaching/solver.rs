@@ -7,7 +7,7 @@ use super::{
     Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget, UseLink,
     evidence::{Evidence, EvidenceError}, transfer::{Mutation, Transfers},
 };
-use crate::dataflow::{Classification, GuardOutcome, GuardSink, MutationPolicy, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};
+use crate::dataflow::{Classification, GuardOutcome, GuardSink, MutationPolicy, TargetRelation, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
 
 const ROOT_VISITS: usize = 65_536;
@@ -632,6 +632,100 @@ pub(crate) fn visit_result_lifecycle(
                 }
                 if !consumed {
                     visit(expression, Some(exit_expression));
+                }
+            }
+        }
+    }
+    incomplete
+}
+
+/// Compare direct local operands of rule-selected rejecting ifs and
+/// operations. A false continuation must dominate a later operation;
+/// an earlier propagated operation must dominate the guard operand.
+pub(crate) fn visit_ordered_targets(
+    file: &syn::File,
+    mut select_guard: impl for<'a> FnMut(&'a syn::ExprIf) -> Option<&'a syn::Expr>,
+    mut select_operation: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut visit: impl FnMut(&syn::ExprIf, &syn::Expr, TargetRelation),
+) -> bool {
+    use super::NodeKind;
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
+        let operand = |expr: &syn::Expr, work: &mut QueryBudget|
+            -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::GraphError> {
+            work.charge(128)?;
+            let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
+            let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
+            let usage = &analysis.root.uses[index];
+            let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
+            if usage.access != Access::Value { return Ok(None); }
+            let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
+            let Some(state) = solution.at(node) else { return Ok(None); };
+            work.charge(state.entries() + 1)?;
+            let Some(origins) = state.origins_for(binding) else { return Ok(None); };
+            let Some(ids) = origins.candidates() else { return Ok(None); };
+            if ids.len() != 1 { return Ok(None); }
+            Ok(ids.first().copied().map(|id| (binding, id, node)))
+        };
+        let mut guards = Vec::new();
+        let mut operations = Vec::new();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let id = NodeId(index);
+            if !solution.at(id).is_some_and(State::is_reachable) { continue; }
+            match &node.kind {
+                NodeKind::IfFalse(owner) => {
+                    let Some(target) = select_guard(owner) else { continue; };
+                    match operand(target, &mut work) {
+                        Ok(Some(identity)) => guards.push((id, *owner, identity)),
+                        Ok(None) => incomplete = true,
+                        Err(_) => return true,
+                    }
+                }
+                NodeKind::Try(expression) | NodeKind::Call(expression) => {
+                    let Some(target) = select_operation(expression) else { continue; };
+                    match operand(target, &mut work) {
+                        Ok(Some(identity)) => operations.push((id, *expression, identity)),
+                        Ok(None) => incomplete = true,
+                        Err(_) => return true,
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (continuation, guard, (checked, checked_definition, check_node)) in guards {
+            for &(operation, expression, (target, target_definition, target_node)) in &operations {
+                if work.charge(1).is_err() { return true; }
+                if checked == target && checked_definition == target_definition
+                    && matches!(expression, syn::Expr::Try(_))
+                {
+                    match analysis.graph.dominates(operation, check_node, &mut work) {
+                        Ok(true) => visit(guard, expression, TargetRelation::OperationBeforeSameDefinition),
+                        Ok(false) => {}
+                        Err(_) => return true,
+                    }
+                } else if checked != target {
+                    match analysis.graph.dominates(continuation, operation, &mut work) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(_) => return true,
+                    }
+                    let Some(state) = solution.at(target_node) else { return true; };
+                    if work.charge(state.entries() + 1).is_err() { return true; }
+                    // The checked definition must still be a singleton
+                    // candidate. Do not pair a stale or out-of-scope check.
+                    let Some(origins) = state.origins_for(checked) else { continue; };
+                    let Some(ids) = origins.candidates() else { incomplete = true; continue; };
+                    if ids.len() != 1 || !ids.contains(&checked_definition) { continue; }
+                    if state.observed_reference_overlap(checked, target) { continue; }
+                    visit(guard, expression, TargetRelation::GuardBeforeDifferentBinding);
                 }
             }
         }

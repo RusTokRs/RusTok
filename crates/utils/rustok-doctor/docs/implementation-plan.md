@@ -176,16 +176,23 @@ target work and evidence, not functionality that already exists.
   or direct root-tail unit success. The existing predicate-name classifier is
   reused; no type/return-contract or enforced-validation proof is asserted.
   Six fixtures authored, unrun. Input main: `130111b962e8168aac755c8e585aa6c01106e017`.
-- Next implementation task: D04.2 — guard/target mismatch and mutation before
-  validation candidates; refine guard/return and loop invalidation evidence,
-  then validation replacement/staleness. Nested success expressions,
-  ambiguous or opaque uses/captures, custom predicates and suspension effects
-  remain limitations. The preview is advisory and may differ from legacy
-  adjacent-statement shapes. D04.1 coverage/verification, D03 real-consumer
-  exit evidence, D04.3 corpus parity and scoped verification remain
-  outstanding; no verified closure or cutover.
+- D04.2 target identity slice: if false continuations and propagated Try
+  sites retain exact AST identities. The fixture projection pairs narrow
+  rejecting guards and operation operands using local identities,
+  singleton definition candidates and structural dominance; directly
+  observed reference overlap suppresses mismatch candidates. Different
+  bindings do not prove distinct objects, and operation ordering does not
+  determine precondition versus postcondition semantics. Six fixtures
+  authored, unrun. Input main: `3683103c18b04e9d5bb323fc7ca3a78dec97579c`.
+- Next implementation task: D04.2 — validation result replacement and stale
+  validation; refine guard/return and loop invalidation evidence. Nested
+  success expressions, ambiguous or opaque uses/captures, custom predicates,
+  alias completeness and suspension effects remain limitations. The preview
+  is advisory and may differ from legacy adjacent-statement shapes. D04.1
+  coverage/verification, D03 real-consumer exit evidence, D04.3 corpus parity
+  and scoped verification remain outstanding; no verified closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.2 validation result lifecycle fixture projection (see above).
+- Latest implementation slice: D04.2 validation target identity fixture projection (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
