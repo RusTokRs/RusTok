@@ -69,6 +69,9 @@ enum NodeKind<'ast> {
     /// The operation may have effects or internal control flow not modeled
     /// by this graph. No must-fact may be justified by passing this node.
     Opaque,
+    /// Retain AST identity for selected compound-assignment candidates,
+    /// while preserving the opaque control-flow and effect boundary.
+    Compound(&'ast Expr),
 }
 
 struct Node<'ast> {
@@ -365,7 +368,11 @@ impl<'ast> Lower<'ast> {
     }
 
     fn opaque(&mut self, from: NodeId, origin: Span) -> Result<NodeId, GraphError> {
-        let node = self.append(from, NodeKind::Opaque, origin)?;
+        self.opaque_kind(from, NodeKind::Opaque, origin)
+    }
+
+    fn opaque_kind(&mut self, from: NodeId, kind: NodeKind<'ast>, origin: Span) -> Result<NodeId, GraphError> {
+        let node = self.append(from, kind, origin)?;
         let exit = self.graph.exit;
         self.graph.connect(node, exit, EdgeKind::UnknownExit)?;
         // Opaque syntax may contain a hidden transfer to an enclosing
@@ -779,6 +786,8 @@ impl<'ast> Lower<'ast> {
                 self.graph.connect(no, join, EdgeKind::Normal)?;
                 Ok(join)
             }
+            Expr::Binary(value) if matches!(&value.op, BinOp::AddAssign(_)) =>
+                self.opaque_kind(from, NodeKind::Compound(expr), expr.span()),
             Expr::Match(value) => self.match_arms(value, from, depth),
             Expr::Return(value) => {
                 let tail = if let Some(operand) = &value.expr {

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use super::{Aliases, BindingFacts, BindingId, Constant, DefinitionId, Evidence, FactError, Origins, State};
+use super::{Aliases, BindingFacts, BindingId, Constant, DefinitionId, Evidence, FactError, Origins, PropertyOrigin, State, MAX_FACT_ENTRIES};
 
 const MAX_LITERAL_BYTES: usize = 4_096;
 
@@ -108,7 +108,7 @@ impl<P: Clone + Ord> BindingFacts<Literal, P> {
     fn retain_possible(&mut self, source: &Self) -> Result<(), FactError> {
         for ((origin, property), evidence) in &source.properties {
             if *evidence != Evidence::None {
-                self.set_evidence(*origin, property.clone(), Evidence::May)?;
+                self.set_property_bounded(*origin, property.clone(), Evidence::May, MAX_FACT_ENTRIES)?;
             }
         }
         Ok(())
@@ -190,6 +190,27 @@ impl<P: Clone + Ord> State<Literal, P> {
         next.replace(binding, facts)?;
         *self = next;
         Ok(())
+    }
+
+    /// Add positive evidence for a syntactically selected append. The
+    /// receiver's prior candidates survive, and source candidates keep their
+    /// original identities. This is not a proof of the receiver's type or
+    /// of actual mutation through references. The ordinary opaque effect
+    /// still follows this operation.
+    pub(in crate::dataflow) fn append_candidate(
+        &mut self, binding: BindingId, source: Option<BindingId>,
+        site: usize, property: Option<P>,
+    ) -> Result<(), FactError> {
+        let Some(mut target) = self.get(binding) else { return Ok(()); };
+        if let Some(source) = source.and_then(|id| self.get(id)) {
+            target.retain_possible(&source)?;
+        }
+        if let Some(property) = property {
+            target.set_property_bounded(PropertyOrigin::Mutation(site), property,
+                Evidence::May, MAX_FACT_ENTRIES)?;
+        }
+        target.weaken();
+        self.replace(binding, target)
     }
 
     /// Apply a mutation/escape without claiming absence of a hazard.

@@ -203,7 +203,7 @@ impl<'ast> Analysis<'ast> {
                     }
                     continue;
                 }
-                NodeKind::Call(_) | NodeKind::Opaque | NodeKind::IteratorNext
+                NodeKind::Call(_) | NodeKind::Opaque | NodeKind::Compound(_) | NodeKind::IteratorNext
                 | NodeKind::Deferred(_) | NodeKind::Try => {
                     barrier[index] = true;
                     continue;

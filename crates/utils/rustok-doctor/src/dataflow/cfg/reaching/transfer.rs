@@ -12,6 +12,14 @@ use crate::dataflow::{
 
 const DEPTH: usize = 128;
 
+pub(super) type AppendSelector = for<'a> fn(&'a syn::Expr) -> Option<(&'a syn::Expr, &'a syn::Expr)>;
+
+pub(super) struct Append<P> {
+    target: BindingId,
+    source: Option<BindingId>,
+    property: Option<P>,
+}
+
 enum Operation {
     Assign(BindingId, DefinitionId, Value),
     Mutate(BindingId),
@@ -104,6 +112,44 @@ impl Transfers {
         Ok(seeds)
     }
 
+    /// Lower selected append shapes once. Compound assignments retain their
+    /// opaque ordering; restrict the source to direct value/borrow or a
+    /// rule-classified expression, never invent a nested evaluation result.
+    pub(super) fn seed_appends<P: Clone + Ord>(
+        analysis: &Analysis<'_>, work: &mut QueryBudget,
+        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+        select: AppendSelector,
+    ) -> Result<BTreeMap<NodeId, Append<P>>, Error> {
+        let mut paths = BTreeMap::new();
+        for usage in &analysis.root.uses {
+            work.charge(1)?;
+            if !usage.optional && let Resolution::Local(binding) = usage.resolution {
+                let _previous = paths.insert(usage.path, (binding, usage.access));
+            }
+        }
+        let mut appends = BTreeMap::new();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            work.charge(1)?;
+            let (expression, access) = match &node.kind {
+                NodeKind::Call(expr) => (*expr, Access::Value),
+                NodeKind::Compound(expr) => (*expr, Access::ReadWrite),
+                _ => continue,
+            };
+            let Some((target, source)) = select(expression) else { continue; };
+            let Some(target) = local(target, &paths, access) else { continue; };
+            let property = classify(source);
+            let source = match value(source, &paths) {
+                Value::Local(binding) | Value::CloneCandidate(binding)
+                | Value::Borrow { target: binding, mutable: false } => Some(binding),
+                _ => None,
+            };
+            if property.is_some() || source.is_some() {
+                let _previous = appends.insert(NodeId(index), Append { target, source, property });
+            }
+        }
+        Ok(appends)
+    }
+
     pub(super) fn apply_node<P: Clone + Ord>(
         &self, node: NodeId, state: &mut State<Literal, P>,
     ) -> Result<(), FactError> {
@@ -114,16 +160,21 @@ impl Transfers {
         &self, node: NodeId, state: &mut State<Literal, P>,
         charge: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<(), E> {
-        self.apply_node_seeded(node, state, &BTreeMap::new(), charge)
+        self.apply_node_seeded(node, state, &BTreeMap::new(), &BTreeMap::new(), charge)
     }
 
     pub(super) fn apply_node_seeded<P: Clone + Ord, E: From<FactError>>(
         &self, node: NodeId, state: &mut State<Literal, P>,
         seeds: &BTreeMap<DefinitionId, P>,
+        appends: &BTreeMap<NodeId, Append<P>>,
         charge: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<(), E> {
         charge(state.entries() + 1)?;
         let mut next = state.clone();
+        if let Some(append) = appends.get(&node) {
+            charge(8 * (next.entries() + 4))?;
+            next.append_candidate(append.target, append.source, node.0, append.property.clone())?;
+        }
         for operation in &self.nodes[node.0] {
             // Account for nested snapshots, alias scans and property copies
             // before the operation. Units are abstract fact work, not time.

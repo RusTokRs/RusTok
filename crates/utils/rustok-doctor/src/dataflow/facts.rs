@@ -161,15 +161,22 @@ impl Aliases {
     }
 }
 
-/// A property is tied to an exact definition, not merely a spelling or a
-/// binding that may have been overwritten. Equivalent proofs across distinct
-/// definitions need an explicit future rule contract.
+/// A mutation candidate has its own root-local CFG identity. It is not a
+/// reaching definition and may never establish a Must property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum PropertyOrigin {
+    Definition(DefinitionId),
+    Mutation(usize),
+}
+
+/// A property is tied to an exact definition or possible mutation site,
+/// not merely a spelling or a binding that may have been overwritten.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct BindingFacts<T, P> {
     origins: Origins,
     constant: Constant<T>,
     aliases: Aliases,
-    properties: BTreeMap<(DefinitionId, P), Evidence>,
+    properties: BTreeMap<(PropertyOrigin, P), Evidence>,
 }
 
 impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
@@ -190,7 +197,7 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
     }
 
     pub(super) fn evidence(&self, definition: DefinitionId, property: P) -> Evidence {
-        self.properties.get(&(definition, property)).copied().unwrap_or(Evidence::None)
+        self.properties.get(&(PropertyOrigin::Definition(definition), property)).copied().unwrap_or(Evidence::None)
     }
 
     /// Called only with rule-owned positive evidence. A must property may
@@ -204,10 +211,18 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
     fn set_evidence_bounded(
         &mut self, definition: DefinitionId, property: P, evidence: Evidence, limit: usize,
     ) -> Result<(), FactError> {
-        if evidence == Evidence::Must && self.origins.known() != Some(definition) {
+        self.set_property_bounded(PropertyOrigin::Definition(definition), property, evidence, limit)
+    }
+
+    fn set_property_bounded(
+        &mut self, origin: PropertyOrigin, property: P, evidence: Evidence, limit: usize,
+    ) -> Result<(), FactError> {
+        if evidence == Evidence::Must
+            && !matches!(origin, PropertyOrigin::Definition(id) if self.origins.known() == Some(id))
+        {
             return Err(FactError::UnprovenIdentity);
         }
-        let key = (definition, property);
+        let key = (origin, property);
         if evidence == Evidence::None {
             let _removed = self.properties.remove(&key);
         } else {
@@ -235,11 +250,11 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
         result.aliases = self.aliases.join(&other.aliases);
         for (key, left) in &self.properties {
             let right = other.properties.get(key).copied().unwrap_or(Evidence::None);
-            result.set_evidence_bounded(key.0, key.1.clone(), left.join(right), limit)?;
+            result.set_property_bounded(key.0, key.1.clone(), left.join(right), limit)?;
         }
         for (key, right) in &other.properties {
             if !self.properties.contains_key(key) {
-                result.set_evidence_bounded(key.0, key.1.clone(), Evidence::None.join(*right), limit)?;
+                result.set_property_bounded(key.0, key.1.clone(), Evidence::None.join(*right), limit)?;
             }
         }
         Ok(result)

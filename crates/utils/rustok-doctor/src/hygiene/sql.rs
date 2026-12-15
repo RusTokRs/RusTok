@@ -306,7 +306,21 @@ mod flow_preview {
             }
             call.args.first()
         }
-        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, select, |expr, properties| {
+        // Name/shape candidates only: the engine retains unknown effects,
+        // and neither String identity nor overloaded AddAssign is proven.
+        fn select_append(expr: &Expr) -> Option<(&Expr, &Expr)> {
+            match expr {
+                Expr::MethodCall(call) if call.attrs.is_empty()
+                    && call.method == "push_str" && call.turbofish.is_none()
+                    && call.args.len() == 1 =>
+                    Some((call.receiver.as_ref(), call.args.first()?)),
+                Expr::Binary(binary) if binary.attrs.is_empty()
+                    && matches!(binary.op, syn::BinOp::AddAssign(_)) =>
+                    Some((binary.left.as_ref(), binary.right.as_ref())),
+                _ => None,
+            }
+        }
+        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(select_append), select, |expr, properties| {
             let Expr::MethodCall(call) = expr else { return; };
             let Some(sink) = map.range(call.method.span()) else {
                 incomplete.set(true);
@@ -440,6 +454,64 @@ mod flow_preview {
         let result = preview(text).unwrap();
         assert!(!result.incomplete);
         assert_eq!(result.candidates.len(), 1);
+    }
+
+    #[test]
+    fn append_candidates_keep_direct_and_local_fragment_origins() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = "SELECT";
+    sql.push_str(&format!(" {}", value));
+    let fragment = format!(" WHERE id = {}", value);
+    sql += &fragment;
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].formats.len(), 2);
+    }
+
+    #[test]
+    fn append_to_inner_shadow_does_not_add_evidence_to_outer_receiver() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let sql = "SELECT 1";
+    { let mut sql = "SELECT"; sql.push_str(&format!(" {}", value));
+      db.execute_unprepared(&sql); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+    }
+
+    #[test]
+    fn conditional_and_loop_appends_keep_possible_origins() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    let mut sql = "SELECT";
+    if flag { sql.push_str(&format!(" {}", value)); }
+    while flag { sql += &format!(" {}", value); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].formats.len(), 2);
+    }
+
+    #[test]
+    fn static_append_and_unknown_clear_do_not_invent_or_erase_evidence() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = "SELECT";
+    sql.push_str(" 1");
+    db.execute_unprepared(&sql);
+    sql += &format!(" {}", value);
+    sql.clear();
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].sink.start, text.rfind("execute_unprepared").unwrap());
     }
 
     #[test]
