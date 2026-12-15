@@ -205,8 +205,13 @@ or catalog language. Nested DATETIME calls inherit explicit options and the
 underlying date, wall time or instant; a new time zone converts the instant,
 rather than reparsing the inner localized output. The implicit medium date
 default is not an inherited explicit style. DATETIME is not a direct selector.
+For time-only component formatting, use `DATETIME($instant, hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hourCycle: "h23")`.
+The hour may also be `numeric`; minutes are required, seconds are optional,
+and fractional digits require seconds and an integer from 1 to 3. Component
+options inherit across nested calls, cannot mix with date/time styles, and
+reject date-only input. ICU4X supplies localized patterns and truncates subseconds.
 The style cache remains finite (14 default combinations plus at most
-64 explicit preference/style combinations per bundle). ICU4X owns data availability.
+64 explicit preference/style/component combinations per bundle). ICU4X owns data availability.
 
 For an explicit IANA zone (ASCII case-insensitive identifier), use `format_in_time_zone(value, zone)` or
 `format_unix_millis_in_time_zone(millis, zone)`, or `DATETIME($instant, timeZone: "Europe/Paris")`.

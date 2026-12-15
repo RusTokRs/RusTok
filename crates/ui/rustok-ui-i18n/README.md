@@ -301,8 +301,12 @@ and are **not** implemented by the current runtime:
   including through nested calls. ISO strings accept 1–9 fractional digits.
   The direct Rust API additionally resolves unambiguous local wall times
   in a chosen zone and rejects gaps or overlaps. The host chooses the zone.
-  Localized zone-name display, fractional-second display, individual ECMA-402
-  fields and time styles long/full remain unsupported. The explicit formatter
+  Fluent DATETIME also supports explicit time-only components: `hour` (numeric or
+  2-digit), `minute: "2-digit"`, optional `second: "2-digit"`, and optional
+  integer `fractionalSecondDigits` from 1 to 3 when seconds are selected. These
+  options inherit across nested calls and cannot be mixed with style shortcuts.
+  Localized zone-name display, other individual ECMA-402 fields, mixed date/time
+  components and time styles long/full remain unsupported. The explicit formatter
   honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
   Malformed or unrecognized values rejected by ICU4X's strict preference parser
   return a typed error instead of being silently discarded. Unknown unrelated locale keys

@@ -1054,3 +1054,16 @@ and bounded percent options; Next-specific numeric currency operands,
 currency rounding and alternate currency display options remain extensions.
 This is source-level functional alignment. Generated Next output is owned
 by its build/sync workflow; scoped runtime verification is pending.
+
+### Explicit time components and fractional-second display
+
+Rust Fluent DATETIME now admits a bounded time-only component subset: numeric or
+2-digit hour, 2-digit minute, optional 2-digit second, and 1–3 fractional-second
+digits with seconds. ICU4X formats the components using localized patterns;
+explicit options survive nested calls and zone conversion. Style shortcuts and
+component options are mutually exclusive. Component combinations share the
+existing bounded preference cache. The direct Rust style API is unchanged.
+The matching Next component syntax is already supported in source. Shared
+regression vectors are authored; local Rust compilation, tests and Next runtime
+verification remain pending. Date components, localized zone names and the
+remaining number/unit/relative/list formatting extensions are not delivered here.

@@ -1113,3 +1113,65 @@ nested = { DATETIME(DATETIME($date, dateStyle: "long", calendar: "buddhist", num
         }
     }
 }
+
+
+#[test]
+fn explicit_time_components_and_fractional_seconds_share_portable_vectors() {
+    const SOURCE: &str = r#"
+minutes = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23") }
+seconds = { DATETIME($date, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23") }
+one = { DATETIME($date, hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 1, hourCycle: "h23") }
+two = { DATETIME($date, hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 2, hourCycle: "h23") }
+three = { DATETIME($date, hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hourCycle: "h23") }
+nested = { DATETIME(DATETIME($date, hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 1, hourCycle: "h23", timeZone: "Asia/Tokyo"), fractionalSecondDigits: 3, timeZone: "UTC") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-GB", SOURCE)];
+    let eager = UiMessages::new("en-GB", BUNDLES);
+    let lazy = LazyUiMessages::new("en-GB", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(date = "2025-01-15T09:04:05.987654321Z");
+    for (key, expected) in [
+        ("minutes", "09:04"),
+        ("seconds", "09:04:05"),
+        ("one", "09:04:05.9"),
+        ("two", "09:04:05.98"),
+        ("three", "09:04:05.987"),
+        ("nested", "09:04:05.987"),
+    ] {
+        for result in [
+            eager.try_format(Some("en-GB"), key, Some(&args)),
+            lazy.try_format(Some("en-GB"), key, Some(&args)),
+            prepared.try_format(Some("en-GB"), key, Some(&args)),
+        ] {
+            assert_eq!(strip_isolates(&result.unwrap()), expected, "{key}");
+        }
+    }
+    let civil = fluent_args!(date = "2025-01-15");
+    assert!(matches!(
+        eager.try_format(Some("en-GB"), "three", Some(&civil)),
+        Err(I18nError::DateTimeFormattingFailed { .. })
+    ));
+}
+
+#[test]
+fn invalid_time_component_options_fail_catalog_admission() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for options in [
+        r#"hour: "2-digit", minute: "2-digit", fractionalSecondDigits: 2"#,
+        r#"hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 0"#,
+        r#"hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 4"#,
+        r#"hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: "2""#,
+        r#"hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 1.5"#,
+        r#"hour: "2-digit", minute: "2-digit", timeStyle: "short""#,
+    ] {
+        let source = format!("value = {{ DATETIME($date, {options}) }}\n");
+        assert!(matches!(
+            build_fluent_bundle("en-GB", &source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ), "{options}");
+        assert!(matches!(
+            extract_locale_entry_schemas("en-GB", &source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ), "{options}");
+    }
+}

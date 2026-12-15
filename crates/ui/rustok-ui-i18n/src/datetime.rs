@@ -23,10 +23,11 @@ use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_datetime::fieldsets::{T, YMD, YMDE, YMDET, YMDT};
 use icu_datetime::input::{Date, DateTime, Time};
+use icu_datetime::options::{Alignment, SubsecondDigits};
 use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences, NoCalendarFormatter};
 use icu_locale::Locale;
 
-use crate::decimal::{is_safe_fluent_number, valid_number_literal};
+use crate::decimal::{bounded_integer, is_safe_fluent_number, valid_number_literal};
 use crate::formatting::{FormattingFailure, mark_format_failure};
 use crate::normalize_unicode_locale;
 
@@ -181,6 +182,16 @@ impl UiDateTimeFormatter {
         }
         .map_err(|_| DateTimeFormatError::FormatterUnavailable)?;
         Ok(Self { formatter })
+    }
+
+    fn from_components(
+        prefs: DateTimeFormatterPreferences,
+        components: TimeComponents,
+    ) -> Result<Self, DateTimeFormatError> {
+        let fields = components.field_set().ok_or(DateTimeFormatError::MissingStyle)?;
+        let formatter = NoCalendarFormatter::try_new(prefs, fields)
+            .map_err(|_| DateTimeFormatError::FormatterUnavailable)?;
+        Ok(Self { formatter: Formatter::Time(Box::new(formatter)) })
     }
 
     /// Format an ISO date, an offset-free wall time, or an explicit instant.
@@ -447,10 +458,43 @@ fn resolve_unzoned_datetime(
     Ok((datetime.date(), Some(datetime)))
 }
 
+// Explicit time components are distinct from style shortcuts. Keep authored
+// fields separately so nested DATETIME calls inherit the original options.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct TimeComponents {
+    hour: Option<bool>, // true requests two-digit column alignment
+    minute: bool,
+    second: bool,
+    fraction: Option<usize>,
+}
+
+impl TimeComponents {
+    fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    fn field_set(self) -> Option<T> {
+        let padded = self.hour?;
+        if !self.minute || (self.fraction.is_some() && !self.second) {
+            return None;
+        }
+        let fields = match (self.second, self.fraction) {
+            (false, None) => T::hm(),
+            (true, None) => T::hms(),
+            (true, Some(1)) => T::hmss(SubsecondDigits::S1),
+            (true, Some(2)) => T::hmss(SubsecondDigits::S2),
+            (true, Some(3)) => T::hmss(SubsecondDigits::S3),
+            _ => return None,
+        };
+        Some(if padded { fields.with_alignment(Alignment::Column) } else { fields })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct DateTimeOptions {
     date: Option<UiDateStyle>,
     time: Option<UiTimeStyle>,
+    components: TimeComponents,
     zone: Option<Tz>,
     preferences: DateTimeFormatterPreferences,
     has_preferences: bool,
@@ -479,11 +523,16 @@ fn parse_styles(
     let DateTimeOptions {
         mut date,
         mut time,
+        mut components,
         mut zone,
         mut preferences,
         mut has_preferences,
     } = inherited.cloned().unwrap_or_default();
     for (key, value) in named.iter() {
+        if key == "fractionalSecondDigits" {
+            components.fraction = Some(bounded_integer(value, 1, 3)?);
+            continue;
+        }
         let FluentValue::String(value) = value else {
             return None;
         };
@@ -504,6 +553,13 @@ fn parse_styles(
                     _ => return None,
                 })
             }
+            "hour" => components.hour = Some(match value.as_ref() {
+                "numeric" => false,
+                "2-digit" => true,
+                _ => return None,
+            }),
+            "minute" if value.as_ref() == "2-digit" => components.minute = true,
+            "second" if value.as_ref() == "2-digit" => components.second = true,
             "timeZone" => zone = Some(parse_time_zone(value).ok()?),
             "calendar" => {
                 preferences.calendar_algorithm =
@@ -522,11 +578,15 @@ fn parse_styles(
             _ => return None,
         }
     }
+    if !components.is_empty() && (date.is_some() || time.is_some()) {
+        return None;
+    }
     // Keep the implicit default out of the inherited options: an outer
     // time-only call must not accidentally inherit an authored date style.
     Some(DateTimeOptions {
         date,
         time,
+        components,
         zone,
         preferences,
         has_preferences,
@@ -640,7 +700,7 @@ fn style_index(date: Option<UiDateStyle>, time: Option<UiTimeStyle>) -> usize {
 
 const MAX_PREFERENCE_FORMATTERS: usize = 64;
 type FormatterCell = OnceLock<Result<UiDateTimeFormatter, DateTimeFormatError>>;
-type PreferenceKey = (DateTimeFormatterPreferences, usize);
+type PreferenceKey = (DateTimeFormatterPreferences, usize, TimeComponents);
 
 /// Lazily constructed style cache per bundle. Explicit catalog preferences
 /// share a bounded secondary cache; excess combinations are not retained.
@@ -678,7 +738,7 @@ impl DateTimeCache {
         if options.preferences.numbering_system.is_some() {
             preferences.numbering_system = options.preferences.numbering_system;
         }
-        let key = (preferences, style_index(options.date, options.time));
+        let key = (preferences, style_index(options.date, options.time), options.components);
         let mut cache = self.preference_formatters.lock().ok()?;
         if let Some(cell) = cache.get(&key) {
             return Some((preferences, Arc::clone(cell)));
@@ -709,7 +769,7 @@ impl DateTimeCache {
             };
             let options = parse_styles(named, inherited)?;
             let mut effective = options.clone();
-            if effective.date.is_none() && effective.time.is_none() {
+            if effective.date.is_none() && effective.time.is_none() && effective.components.is_empty() {
                 effective.date = Some(UiDateStyle::Medium);
             }
             let DateTimeOptions {
@@ -719,11 +779,17 @@ impl DateTimeCache {
             // Keep the existing lock-free default path. The preference cache
             // lock is released before any ICU construction or formatting.
             let preferred;
-            let formatter = if effective.has_preferences {
+            let formatter = if effective.has_preferences || !effective.components.is_empty() {
                 let (preferences, cell) = self.preference_formatter(&effective)?;
                 preferred = cell;
                 preferred
-                    .get_or_init(|| UiDateTimeFormatter::from_preferences(preferences, date, time))
+                    .get_or_init(|| {
+                        if effective.components.is_empty() {
+                            UiDateTimeFormatter::from_preferences(preferences, date, time)
+                        } else {
+                            UiDateTimeFormatter::from_components(preferences, effective.components)
+                        }
+                    })
             } else {
                 self.formatters
                     .get(style_index(date, time))?
@@ -763,14 +829,29 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
     }
     let mut named = FluentArgs::new();
     for argument in &arguments.named {
-        let ast::InlineExpression::StringLiteral { value } = &argument.value else {
-            return false;
-        };
-        named.set(argument.name.name, unescape_unicode_to_string(value));
+        match &argument.value {
+            ast::InlineExpression::StringLiteral { value } => {
+                named.set(argument.name.name, unescape_unicode_to_string(value));
+            }
+            ast::InlineExpression::NumberLiteral { value }
+                if argument.name.name == "fractionalSecondDigits" && valid_number_literal(value) =>
+            {
+                named.set(argument.name.name, FluentValue::try_number(value));
+            }
+            _ => return false,
+        }
     }
     let Some(options) = parse_styles(&named, None) else {
         return false;
     };
+    // An outer DATETIME may supply only an override. Its complete inherited
+    // component set is validated when the typed inner value is resolved.
+    if !options.components.is_empty()
+        && options.components.field_set().is_none()
+        && !matches!(arguments.positional.first(), Some(ast::InlineExpression::FunctionReference { id, .. }) if id.name == "DATETIME")
+    {
+        return false;
+    }
     match arguments.positional.first() {
         Some(ast::InlineExpression::StringLiteral { value }) => {
             let value = unescape_unicode_to_string(value);
@@ -779,7 +860,7 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
                     has_explicit_offset(&value) && resolve_zoned_datetime(&value, zone).is_ok()
                 }
                 None => resolve_unzoned_datetime(&value)
-                    .is_ok_and(|(_, time)| options.time.is_none() || time.is_some()),
+                    .is_ok_and(|(_, time)| (options.time.is_none() && options.components.is_empty()) || time.is_some()),
             }
         }
         Some(ast::InlineExpression::NumberLiteral { value }) => {
