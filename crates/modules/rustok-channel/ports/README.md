@@ -46,6 +46,11 @@ authorized administrators can configure a Channel before public enablement.
 The embedded provider is available in the shared host runtime; no remote
 transport is advertised for this port.
 
+`ChannelStorefrontModuleAdmissionPort` filters the effective tenant module
+list in one Channel snapshot. Bindings can only remove candidates, never add
+them. An unscoped request keeps the existing tenant-wide policy. The batch
+port uses the same service claim and bounded deadline as the single read.
+
 ## Public channel options
 
 `ChannelPublicOptionsReadPort` supplies the active tenant-owned directory for

@@ -77,6 +77,7 @@ ssr = [
   "rustok-seo-storefront/ssr",
   "dep:rustok-tenant",
   "dep:rustok-channel",
+  "dep:rustok-channel-ports",
   "dep:rustok-web",
   "dep:sea-orm",
   "dep:tokio",
@@ -149,6 +150,7 @@ rustok-calendar-storefront = { path = "../../crates/modules/rustok-calendar/stor
 rustok-calls-storefront = { path = "../../crates/modules/rustok-calls/storefront", default-features = false, optional = true }
 rustok-tenant = { workspace = true, optional = true }
 rustok-channel = { workspace = true, optional = true }
+rustok-channel-ports = { workspace = true, optional = true }
 rustok-modules = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }

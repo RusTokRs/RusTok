@@ -1,10 +1,10 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use rustok_api::{ChannelContext, PortActorKind, PortContext, PortError, RequestContext};
+use rustok_api::{ChannelContext, PortActorKind, PortContext, PortError};
 use rustok_channel_ports::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ReadChannelPublicModule,
+    ChannelStorefrontModuleAdmissionPort, ReadChannelPublicModule, StorefrontModuleRequestChannel,
 };
 use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 
@@ -19,22 +19,33 @@ impl ChannelService {
     /// Intersect the tenant's effective storefront policy with the active
     /// channel's public module bindings. A channel can disable, never install
     /// or re-enable, a module outside that policy.
-    pub async fn admit_storefront_modules(
+    async fn admit_storefront_modules_in_snapshot(
         &self,
         tenant_id: uuid::Uuid,
-        request: &RequestContext,
+        request: StorefrontModuleRequestChannel<'_>,
         selected: Option<&ChannelContext>,
         mut enabled: Vec<String>,
     ) -> ChannelResult<Vec<String>> {
         if tenant_id.is_nil() || request.tenant_id != tenant_id {
-            return Err(ChannelError::Validation("storefront module tenant mismatch".into()));
+            return Err(ChannelError::Validation(
+                "storefront module tenant mismatch".into(),
+            ));
         }
-        let (id, slug) = match (request.channel_id, request.channel_slug.as_deref(), selected) {
+        let (id, slug) = match (request.id, request.slug, selected) {
             (None, None, None) => return Ok(enabled),
             (Some(id), Some(slug), Some(context))
-                if context.id == id && context.slug == slug
-                    && context.tenant_id == tenant_id && context.is_active => (id, slug),
-            _ => return Err(ChannelError::Validation("storefront module channel mismatch".into())),
+                if context.id == id
+                    && context.slug == slug
+                    && context.tenant_id == tenant_id
+                    && context.is_active =>
+            {
+                (id, slug)
+            }
+            _ => {
+                return Err(ChannelError::Validation(
+                    "storefront module channel mismatch".into(),
+                ));
+            }
         };
 
         let txn = self.begin_resolution_snapshot().await?;
@@ -64,6 +75,62 @@ pub fn in_process_public_module_read_port(
     Arc::new(ChannelService::new(db))
 }
 
+pub fn in_process_storefront_module_admission_port(
+    db: DatabaseConnection,
+) -> Arc<dyn ChannelStorefrontModuleAdmissionPort> {
+    Arc::new(ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelStorefrontModuleAdmissionPort for ChannelService {
+    async fn admit_storefront_modules(
+        &self,
+        context: PortContext,
+        request: StorefrontModuleRequestChannel<'_>,
+        selected: Option<&ChannelContext>,
+        enabled: Vec<String>,
+    ) -> Result<Vec<String>, PortError> {
+        let (tenant_id, deadline) = public_module_read_scope(&context)?;
+        tokio::time::timeout(
+            deadline,
+            self.admit_storefront_modules_in_snapshot(tenant_id, request, selected, enabled),
+        )
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "channel.public_module_timeout",
+                "Channel availability read timed out",
+            )
+        })?
+        .map_err(map_channel_error)
+    }
+}
+
+fn public_module_read_scope(context: &PortContext) -> Result<(uuid::Uuid, Duration), PortError> {
+    context.require_read_semantics()?;
+    if context.actor.kind != PortActorKind::Service
+        || context.actor.id.trim().is_empty()
+        || !context
+            .claims
+            .iter()
+            .any(|claim| claim == CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+    {
+        return Err(PortError::forbidden(
+            "channel.public_module_forbidden",
+            "Channel availability access is denied",
+        ));
+    }
+    let tenant_id = parse_tenant_id(context)?;
+    let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default());
+    if deadline > MAX_PUBLIC_MODULE_READ_DEADLINE {
+        return Err(PortError::validation(
+            "channel.public_module_request_invalid",
+            "Channel availability request exceeds its bounds",
+        ));
+    }
+    Ok((tenant_id, deadline))
+}
+
 #[async_trait]
 impl ChannelPublicModuleReadPort for ChannelService {
     async fn is_public_module_available(
@@ -71,33 +138,13 @@ impl ChannelPublicModuleReadPort for ChannelService {
         context: PortContext,
         request: ReadChannelPublicModule,
     ) -> Result<bool, PortError> {
-        context.require_read_semantics()?;
-        if context.actor.kind != PortActorKind::Service
-            || context.actor.id.trim().is_empty()
-            || !context
-                .claims
-                .iter()
-                .any(|claim| claim == CHANNEL_PUBLIC_MODULE_READ_CLAIM)
-        {
-            return Err(PortError::forbidden(
-                "channel.public_module_forbidden",
-                "Channel availability access is denied",
-            ));
-        }
-        let tenant_id = parse_tenant_id(&context)?;
-        let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default());
+        let (tenant_id, deadline) = public_module_read_scope(&context)?;
         let module_slug = normalize_module_slug(&request.module_slug).map_err(|_| {
             PortError::validation(
                 "channel.public_module_request_invalid",
                 "Channel availability request exceeds its bounds",
             )
         })?;
-        if deadline > MAX_PUBLIC_MODULE_READ_DEADLINE {
-            return Err(PortError::validation(
-                "channel.public_module_request_invalid",
-                "Channel availability request exceeds its bounds",
-            ));
-        }
         let (selector, required_identity) = match request.channel {
             ChannelPublicModuleSelector::Id(id)
             | ChannelPublicModuleSelector::IdAndSlug { id, .. }

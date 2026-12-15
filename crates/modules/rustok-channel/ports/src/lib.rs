@@ -37,7 +37,7 @@ pub use admin_options::{
 
 pub use public_module::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ReadChannelPublicModule,
+    ChannelStorefrontModuleAdmissionPort, ReadChannelPublicModule, StorefrontModuleRequestChannel,
 };
 
 pub use public_options::{

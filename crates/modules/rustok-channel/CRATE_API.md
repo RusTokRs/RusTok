@@ -49,6 +49,10 @@
     [ports](ports/README.md).
   - `ChannelIndexIdentityTransactionReadPort` uses the same query with the
     embedded resolver's existing PostgreSQL transaction.
+  - `ChannelStorefrontModuleAdmissionPort` intersects an effective tenant module
+    list with live Channel bindings in one snapshot. Both storefront transports
+    consume the provider selected by the host; no provider falls back to an
+    implicit database service.
 - **Cache Invalidation & Generation**:
   - `read_resolution_invalidation_generation` and `CHANNEL_RESOLUTION_INVALIDATION_SCOPE`.
 
