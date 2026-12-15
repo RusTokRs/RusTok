@@ -3076,16 +3076,30 @@ where
         .filter(entities::product_variant_axis::Column::TenantId.eq(tenant_id))
         .filter(entities::product_variant_axis::Column::ProductId.eq(product_id))
         .order_by_asc(entities::product_variant_axis::Column::Position)
+        .limit((MAX_VARIANT_AXES + 1) as u64)
         .all(conn)
         .await?;
+    if axes.len() > MAX_VARIANT_AXES {
+        return Err(CommerceError::Validation(format!(
+            "at most {MAX_VARIANT_AXES} variant axes are supported"
+        )));
+    }
 
     let mut configured = Vec::with_capacity(axes.len());
     for axis in axes {
-        let allowed_option_ids = entities::product_variant_axis_value::Entity::find()
+        let values = entities::product_variant_axis_value::Entity::find()
             .filter(entities::product_variant_axis_value::Column::TenantId.eq(tenant_id))
             .filter(entities::product_variant_axis_value::Column::AxisId.eq(axis.id))
+            .limit((MAX_VARIANT_AXIS_VALUES + 1) as u64)
             .all(conn)
-            .await?
+            .await?;
+        if values.len() > MAX_VARIANT_AXIS_VALUES {
+            return Err(CommerceError::Validation(format!(
+                "variant axis `{}` must contain 1..={MAX_VARIANT_AXIS_VALUES} allowed options",
+                axis.attribute_id
+            )));
+        }
+        let allowed_option_ids = values
             .into_iter()
             .map(|value| value.option_id)
             .collect::<HashSet<_>>();

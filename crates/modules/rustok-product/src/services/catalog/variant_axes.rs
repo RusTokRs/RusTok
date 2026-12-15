@@ -135,6 +135,20 @@ fn validate_input(input: &SetVariantAxesInput) -> CommerceResult<()> {
         .map_err(|error| CommerceError::Validation(error.to_string()))
 }
 
+fn validate_snapshot_allowed_value_counts(
+    values: &[entities::product_variant_axis_value::Model],
+) -> CommerceResult<()> {
+    let mut counts = HashMap::<Uuid, usize>::new();
+    for value in values {
+        let count = counts.entry(value.axis_id).or_default();
+        *count += 1;
+        if *count > MAX_VARIANT_AXIS_VALUES {
+            return Err(refusal(LIMIT_EXCEEDED));
+        }
+    }
+    Ok(())
+}
+
 /// Caller already holds schema → Product locks. Limit+1 is a refusal, not a partial snapshot.
 async fn load_snapshot(
     txn: &DatabaseTransaction,
@@ -193,6 +207,7 @@ async fn load_snapshot(
         if values.len() > MAX_VARIANT_AXES * MAX_VARIANT_AXIS_VALUES {
             return Err(refusal(LIMIT_EXCEEDED));
         }
+        validate_snapshot_allowed_value_counts(&values)?;
         values
     };
     let attribute_ids = axes
@@ -1249,6 +1264,33 @@ mod tests {
             serde_json::to_value(old).unwrap(),
             serde_json::json!({ "axes": [] })
         );
+    }
+
+    #[test]
+    fn stored_allowed_values_are_bounded_per_axis_not_only_in_total() {
+        let snapshot = snapshot();
+        let template = &snapshot.allowed[0];
+        let mut allowed = (0..MAX_VARIANT_AXIS_VALUES)
+            .map(|index| {
+                let mut value = template.clone();
+                value.id = id(1_000 + index as u128);
+                value.option_id = id(2_000 + index as u128);
+                value.position = index as i32;
+                value
+            })
+            .collect::<Vec<_>>();
+        allowed.push(snapshot.allowed[2].clone());
+        assert!(validate_snapshot_allowed_value_counts(&allowed).is_ok());
+        let mut overflow = template.clone();
+        overflow.id = id(3_000);
+        overflow.option_id = id(4_000);
+        overflow.position = MAX_VARIANT_AXIS_VALUES as i32;
+        allowed.push(overflow);
+        assert!(allowed.len() < MAX_VARIANT_AXES * MAX_VARIANT_AXIS_VALUES);
+        assert!(matches!(
+            validate_snapshot_allowed_value_counts(&allowed),
+            Err(CommerceError::Validation(message)) if message == LIMIT_EXCEEDED
+        ));
     }
 
     #[test]

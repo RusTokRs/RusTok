@@ -61,7 +61,11 @@ uncompleted request without a token is refused, not upgraded/rebased.
 ## Bounds and actionable conflicts
 
 - At most 256 existing SKUs, 32 axes and 256 allowed values per axis. Over-limit snapshots or
-  proposals refuse; no first-N plan or Cartesian generation is used.
+  proposals refuse; no first-N plan or Cartesian generation is used. Stored allowed values
+  are checked per axis, not only in aggregate. Standalone SKU and category-transition
+  configuration reads also use limit-plus-one admission for axes and their allowed
+  values, refusing oversized stored configurations without truncation. The focused
+  per-axis bound regression is authored, not executed.
 - At most 16 conflicts, each with up to eight Variant UUID examples and explicit more flags.
   Missing, duplicate and unexpected assignments, disallowed options, duplicate combinations and
   multiple no-axis defaults require explicit correction/reassignment.
