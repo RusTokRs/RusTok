@@ -151,3 +151,29 @@ test("bound t method selects the value schema", () => {
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /declares Fluent variables \[name\]/);
 });
+
+test("public selector and branch-only names remain in the declared caller contract", () => {
+  const catalog = "branch-label = { $choice ->\n    [named] { $name }\n   *[other] Default\n}\n"
+    + "app-label = { branch-label }\n";
+  const complete = run(catalog,
+    'fn render() { module_t!(locale, "app-label", "Label", choice = "other", name = user); }');
+  assert.equal(complete.status, 0, complete.output);
+
+  const partial = run(catalog,
+    'fn render() { module_t!(locale, "app-label", "Label", choice = "other"); }');
+  assert.equal(partial.status, 1, partial.output);
+  assert.match(partial.output, /missing declared arguments \[name\]/);
+
+  const absentSelector = run(catalog,
+    'fn render() { module_t!(locale, "app-label", "Label", name = user); }');
+  assert.equal(absentSelector.status, 1, absentSelector.output);
+  assert.match(absentSelector.output, /missing declared arguments \[choice\]/);
+});
+
+test("omitted private term selectors do not become public caller requirements", () => {
+  const result = run(
+    "-brand = { $kind ->\n    [short] Short\n   *[other] Brand\n}\napp-label = { -brand }\n",
+    'fn render() { t(locale, "app-label", "Label"); }',
+  );
+  assert.equal(result.status, 0, result.output);
+});

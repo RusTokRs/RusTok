@@ -1956,3 +1956,31 @@ safe = Safe
         assert!(errors.is_empty());
     }
 }
+
+#[test]
+fn public_schema_is_branch_independent_but_runtime_reads_selected_branch_only() {
+    use rustok_ui_i18n::{extract_locale_entry_schemas, fluent_args, UiMessages};
+
+    const SOURCE: &str = "branch-label = { $choice ->\n    [named] { $name }\n   *[other] Default\n}\napp-label = { branch-label }\n-brand = { $kind ->\n    [short] Short\n   *[other] Brand\n}\nbrand-label = { -brand }\n";
+    let schemas = extract_locale_entry_schemas("en", SOURCE).unwrap();
+    assert_eq!(
+        schemas["app-label"].value.as_ref().unwrap().variables,
+        ["choice".to_string(), "name".to_string()].into_iter().collect()
+    );
+    assert!(schemas["brand-label"].value.as_ref().unwrap().variables.is_empty());
+
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().unwrap();
+    let default_args = fluent_args!(choice = "other");
+    assert_eq!(
+        prepared.try_format(Some("en"), "app-label", Some(&default_args)).unwrap(),
+        "Default"
+    );
+    let named_args = fluent_args!(choice = "named");
+    assert!(prepared.try_format(Some("en"), "app-label", Some(&named_args)).is_err());
+    assert!(prepared.try_format(Some("en"), "app-label", None).is_err());
+    assert_eq!(
+        prepared.try_format(Some("en"), "brand-label", None).unwrap(),
+        "Brand"
+    );
+}

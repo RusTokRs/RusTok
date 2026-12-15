@@ -478,8 +478,11 @@ for (const pkg of packages) {
       const variables = schemas?.get(patternKey);
       // Keep the existing no-argument legacy ratchet separate. For named
       // macro arguments compare the statically known names to the same
-      // declared schema used by type generation. Dynamic name expressions
-      // prevent a sound missing-name conclusion.
+      // declared schema used by next-fluent type generation. This is a
+      // branch-independent authoring contract, not a prediction that every
+      // variable will be read on every runtime path. Term-local variables
+      // are excluded by graph analysis. Dynamic name expressions prevent
+      // a sound missing-name conclusion.
       if (variables && occurrence.suppliesArguments && occurrence.argumentNames) {
         const { known, complete } = occurrence.argumentNames;
         const seen = new Set();

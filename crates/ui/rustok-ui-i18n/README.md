@@ -189,6 +189,12 @@ Missing term-local interpolation values produce resolver errors
 through the workspace-patched Fluent dependency; strict lookup fails and lenient lookup
 uses the literal fallback. Omitted term-local selectors may still select their default
 branch, and external arguments never supply term-local values.
+Public caller schemas are branch-independent: they include external selectors
+and variables in every variant, including through message references. A missing
+external selector is a runtime error, while a variable in an unselected branch
+need not be read at runtime. The workspace key inventory checks the full declared
+contract for statically known argument sets, matching next-fluent typegen rather
+than attempting to predict which variant a call will select.
 High-level lookup rejects explicit `FluentValue::Error` arguments before selection. Cross-locale
 validation rejects duplicate normalized locale identities and normalizes the configured
 default locale before comparing values and attributes with default-locale contracts.
