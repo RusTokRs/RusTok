@@ -160,7 +160,7 @@ async fn admitted_order_reads() -> Result<(
     {
         return Err(unavailable());
     }
-    rustok_commerce::admit_storefront_buyer_request(runtime.db(), tenant.id, &request)
+    rustok_commerce::admit_storefront_buyer_request(runtime.db(), Some(&runtime), tenant.id, &request)
         .await.map_err(order_read_error)?;
     let reads = runtime.shared_get::<CommerceOrderReadRuntime>()
         .ok_or_else(unavailable)?.order_read_port();

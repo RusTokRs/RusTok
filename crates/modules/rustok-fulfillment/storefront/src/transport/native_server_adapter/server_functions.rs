@@ -219,6 +219,7 @@ async fn persist_delivery_context(
 
     storefront_checkout_runtime::select_storefront_shipping_option(
         &runtime,
+        &runtime_ctx,
         &tenant,
         request_context.as_ref(),
         auth,

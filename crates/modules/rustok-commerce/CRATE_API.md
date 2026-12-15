@@ -76,6 +76,10 @@
   existing + new SKU demand in the canonical quote channel, correlates UUID/quantity and caps
   waiting at two seconds. Global Product stock fields and local backorder logic are not admission.
   This is an observation, not a stock hold; selected remote Inventory wiring is still separate.
+- Buyer admission uses the host-selected active Channel and public module ports.
+  A scoped request must match both the active Channel ID and its exact slug;
+  missing providers never imply an unscoped request. Cart additionally
+  requires Cart availability; buyer-only reads require Commerce.
 - Saved Channel selectors are completed by the Channel owner without page/default substitution.
   Commerce caps its wait at two seconds. New identity reservations select visible active
   tenant-owned locations; exact receipt replay/release retain the original allocation.

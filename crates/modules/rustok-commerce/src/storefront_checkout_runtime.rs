@@ -324,6 +324,7 @@ pub async fn create_storefront_payment_collection(
 
 pub async fn select_storefront_shipping_option(
     runtime: &StorefrontCheckoutRuntime,
+    host: &rustok_api::HostRuntimeContext,
     tenant: &TenantContext,
     request_context: Option<&RequestContext>,
     auth: OptionalAuthContext,
@@ -348,7 +349,7 @@ pub async fn select_storefront_shipping_option(
             "Shipping request context is unavailable",
         ));
     }
-    crate::admit_storefront_buyer_request(runtime.db(), tenant.id, request)
+    crate::admit_storefront_buyer_request(runtime.db(), Some(host), tenant.id, request)
         .await
         .map_err(port_runtime_error)?;
     let mut context = storefront_cart_storefront_port_context(

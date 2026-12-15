@@ -211,7 +211,9 @@ pub(crate) async fn require_storefront_cart_enabled(ctx: &Context<'_>) -> Result
     let db = ctx.data::<DatabaseConnection>()?;
     let tenant = ctx.data::<TenantContext>()?;
     let request = ctx.data::<RequestContext>()?;
-    crate::admit_storefront_cart_request(db, tenant.id, request)
+    let host = ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+        .map(|inputs| inputs.host());
+    crate::admit_storefront_cart_request(db, host, tenant.id, request)
         .await
         .map_err(|error| match error.kind {
             rustok_api::PortErrorKind::Forbidden => {
