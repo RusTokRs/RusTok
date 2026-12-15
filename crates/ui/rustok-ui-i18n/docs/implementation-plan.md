@@ -577,3 +577,9 @@ DATETIME strings: offset-bearing values are displayed in UTC, offset-free
 wall times retain their fields, and fractional seconds share the same bounded
 grammar. Catalog admission and runtime use the same resolver. The Rust tests
 are pending execution.
+
+The Fluent DATETIME runtime follow-up applies the existing safe-number admission
+contract in the callback itself, including direct raw bundle formatting. Regression
+sources cover malformed raw FluentNumber options, fallback source-catalog locale,
+and terminal date/time errors in eager, lazy and prepared catalogs. No new host
+context or cache owner is introduced. Scoped verification remains pending.

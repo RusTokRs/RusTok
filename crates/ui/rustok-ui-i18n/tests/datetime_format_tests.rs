@@ -536,3 +536,72 @@ runtime = { DATETIME($instant, dateStyle: "long", timeStyle: "medium") }
         assert_eq!(strip_isolates(&result.unwrap()), expected);
     }
 }
+
+#[test]
+fn raw_datetime_callback_rejects_invalid_numeric_options() {
+    use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
+    use fluent_bundle::{FluentArgs, FluentValue};
+    use rustok_ui_i18n::build_fluent_bundle;
+
+    let bundle = build_fluent_bundle(
+        "en",
+        "value = { DATETIME($instant, dateStyle: \"long\") }\n",
+    )
+    .unwrap();
+    let message = bundle.get_message("value").unwrap();
+    let pattern = message.value().unwrap();
+    let mut args = FluentArgs::new();
+    let options = FluentNumberOptions {
+        minimum_fraction_digits: Some(usize::MAX),
+        ..FluentNumberOptions::default()
+    };
+    args.set("instant", FluentValue::Number(FluentNumber::new(0.0, options)));
+    let mut errors = Vec::new();
+    bundle.format_pattern(pattern, Some(&args), &mut errors);
+    assert!(!errors.is_empty());
+
+    args.set("instant", 0);
+    errors.clear();
+    let formatted = bundle.format_pattern(pattern, Some(&args), &mut errors);
+    assert!(errors.is_empty());
+    assert_eq!(strip_isolates(&formatted), "January 1, 1970");
+}
+
+#[test]
+fn datetime_fallback_uses_source_catalog_locale_and_does_not_mask_errors() {
+    const EN: &str = r#"
+fallback-only = { DATETIME($instant, dateStyle: "long", timeZone: "Asia/Tokyo") }
+shared = English fallback
+"#;
+    const DE: &str = r#"
+shared = { DATETIME($instant, dateStyle: "long", timeZone: "Asia/Tokyo") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", EN), ("de", DE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(instant = "2024-12-31T23:00:00Z");
+    let expected = UiDateTimeFormatter::new("en", Some(UiDateStyle::Long), None)
+        .unwrap()
+        .format_in_time_zone("2024-12-31T23:00:00Z", "Asia/Tokyo")
+        .unwrap();
+    for result in [
+        eager.try_format(Some("de"), "fallback-only", Some(&args)),
+        lazy.try_format(Some("de"), "fallback-only", Some(&args)),
+        prepared.try_format(Some("de"), "fallback-only", Some(&args)),
+    ] {
+        assert_eq!(strip_isolates(&result.unwrap()), expected);
+    }
+    let invalid = fluent_args!(instant = "2025-02-30T00:00:00Z");
+    for result in [
+        eager.try_format(Some("de"), "shared", Some(&invalid)),
+        lazy.try_format(Some("de"), "shared", Some(&invalid)),
+        prepared.try_format(Some("de"), "shared", Some(&invalid)),
+    ] {
+        assert!(matches!(
+            result,
+            Err(I18nError::DateTimeFormattingFailed { locale, key })
+                if locale == "de" && key == "shared"
+        ));
+    }
+}

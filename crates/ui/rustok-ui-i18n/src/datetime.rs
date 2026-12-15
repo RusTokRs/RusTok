@@ -23,7 +23,7 @@ use icu_datetime::input::{Date, DateTime, Time};
 use icu_datetime::{DateTimeFormatter, NoCalendarFormatter};
 use icu_locale::Locale;
 
-use crate::decimal::valid_number_literal;
+use crate::decimal::{is_safe_fluent_number, valid_number_literal};
 use crate::formatting::{FormattingFailure, mark_format_failure};
 use crate::normalize_unicode_locale;
 
@@ -506,6 +506,12 @@ impl DateTimeCache {
                     None => formatter.format(value).ok(),
                 },
                 FluentValue::Number(number) => {
+                    // Raw Fluent bundles can be used without the high-level
+                    // argument admission check. Apply the same numeric
+                    // contract here before converting to milliseconds.
+                    if !is_safe_fluent_number(number) {
+                        return None;
+                    }
                     let millis = unix_millis_from_number(number.value)?;
                     formatter
                         .format_unix_in_zone(millis, zone.unwrap_or(chrono_tz::UTC))
