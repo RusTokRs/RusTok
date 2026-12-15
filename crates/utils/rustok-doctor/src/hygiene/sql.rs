@@ -465,13 +465,17 @@ pub(super) mod flow_preview {
     }
 
     fn preview(original: &str) -> Result<Preview, syn::Error> {
+        preview_bounded(original, 500_000)
+    }
+
+    fn preview_bounded(original: &str, format_work: usize) -> Result<Preview, syn::Error> {
         let file = syn::parse_file(original)?;
         let Some(map) = dataflow::SourceMap::new(original, &file) else {
             return Ok(Preview { incomplete: true, ..Preview::default() });
         };
         let mut result = Preview::default();
         // Bound classification work across definitions and direct arguments.
-        let remaining = Cell::new(500_000usize);
+        let remaining = Cell::new(format_work);
         let incomplete = Cell::new(false);
         let classify = |expr: &Expr| -> dataflow::Classification<(usize, usize)> {
             use dataflow::Classification::{Candidate, Independent, Unknown};
@@ -582,11 +586,16 @@ pub(super) mod flow_preview {
     pub(in crate::hygiene) fn compare_observed(
         original: &str, observed: &super::super::parity_preview::Observed,
     ) -> Result<Parity, syn::Error> {
+        compare_preview(original, observed, preview(original)?)
+    }
+
+    fn compare_preview(
+        original: &str, observed: &super::super::parity_preview::Observed, preview: Preview,
+    ) -> Result<Parity, syn::Error> {
         let eligible = &observed.sql;
         let legacy: BTreeSet<_> = observed.legacy.iter()
             .filter(|(rule, _)| *rule == RAW_SQL_INTERP.id())
             .map(|(_, line)| *line).collect();
-        let preview = preview(original)?;
         let starts: Vec<_> = std::iter::once(0)
             .chain(original.match_indices('\n').map(|(index, _)| index + 1)).collect();
         let mut counts = BTreeMap::new();
@@ -1192,6 +1201,23 @@ fn f(db: Db, value: i32) {
     fn unsupported_format_template_marks_preview_incomplete() {
         let result = preview("fn f(db: Db) { db.execute_unprepared(&format!(concat!(\"SELECT \", \"1\"))); }").unwrap();
         assert!(result.incomplete);
+    }
+
+    #[test]
+    fn format_budget_exhaustion_retains_completed_direct_evidence() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value));
+    db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let budget = r#"format!("SELECT {}", value)"#.len();
+        let observed = super::super::parity_preview::Observed::scan(
+            std::path::Path::new("src/service.rs"), text);
+        let result = compare_preview(text, &observed, preview_bounded(text, budget).unwrap()).unwrap();
+        assert!(result.incomplete, "{result:?}");
+        assert_eq!(result.shared, [2]);
+        assert_eq!(result.legacy_only, [3]);
+        assert_eq!(result.witnesses.len(), 1);
+        assert_eq!(&text[result.witnesses[0].source.clone()], r#"format!("SELECT {}", value)"#);
     }
 
     #[test]

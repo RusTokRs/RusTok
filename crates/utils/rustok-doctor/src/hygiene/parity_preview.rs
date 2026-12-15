@@ -735,3 +735,24 @@ fn legacy_multiplicity_and_guard_uncertainty_independently_block_rehearsal() {
     synthetic.uncertain_guards.insert((rule, 1));
     assert_eq!(synthetic.rehearsal(&approved).0[rule], Producer::Legacy);
 }
+
+#[test]
+fn oversized_root_does_not_remove_completed_root_evidence_or_legacy_fallback() {
+    // A single oversized root exceeds the existing per-root traversal
+    // ceiling. Separate earlier and later roots exercise file-level fallback
+    // without lowering production limits or introducing a test-only policy.
+    let mut source = String::from("fn first(db: Db, value: i32) {\n    db.execute_unprepared(&format!(\"SELECT {}\", value));\n}\nfn oversized(db: Db, value: i32) {\n");
+    for _ in 0..8_193 { source.push_str("    0;\n"); }
+    source.push_str("    db.execute_unprepared(&format!(\"SELECT {}\", value));\n}\n");
+    let path = Path::new("src/service.rs");
+    let report = compare(path, &source);
+    let rule = RAW_SQL_INTERP.id();
+    assert!(report.sql_incomplete, "{report:?}");
+    assert!(report.shared.contains(&(rule, 2)));
+    assert!(report.unassessed_legacy.contains(&(rule, 8_198)));
+    assert!(report.legacy_only.iter().all(|(id, _)| *id != rule));
+    let approved = std::iter::once(rule).chain(validation_preview::RULES).collect();
+    let (owners, keys) = report.rehearsal(&approved);
+    assert_eq!(owners[rule], Producer::Legacy);
+    assert_eq!(keys, Observed::scan(path, &source).legacy);
+}

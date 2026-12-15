@@ -316,14 +316,25 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
     file: &syn::File,
     mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
     mutation_policy: Option<MutationPolicy>,
-    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
-    mut visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
+    select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
 ) -> bool {
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<P>::bounded_classified(
         &flow, Limits::default(), &mut Budget::file(), FILE_RETAINED, &mut classify, mutation_policy,
     );
-    let mut work = QueryBudget::default();
+    project_completed_calls(&solved, &mut QueryBudget::default(), classify, select, visit)
+}
+
+// Keep projection separate from solving so a deterministic small query
+// budget can exercise the same path as the default consumer.
+fn project_completed_calls<P: Clone + Ord>(
+    solved: &FileSolutions<'_, '_, P>, work: &mut QueryBudget,
+    mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
+    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
+) -> bool {
+    let flow = solved.flow;
     let mut incomplete = solved.incomplete;
     for (root, solution) in flow.roots.iter().zip(&solved.roots) {
         let (Ok(analysis), Ok(solution)) = (&root.result, solution) else {
@@ -345,14 +356,20 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
             }
             // Read a direct argument at its own operand node, not after the
             // call's unresolved effects. The identity map is root-local.
+            // The bounded wrapper walks must also consume the shared
+            // query budget. An exhausted peel is not an ordinary non-path.
+            if work.charge(128).is_err() { return true; }
             let Some(argument) = transparent(argument, 128) else { return true; };
             let (place, access) = match argument {
                 syn::Expr::Reference(reference) if reference.attrs.is_empty()
-                    && reference.mutability.is_none() =>
-                    (transparent(&reference.expr, 128), Access::SharedBorrow),
+                    && reference.mutability.is_none() => {
+                    if work.charge(128).is_err() { return true; }
+                    (transparent(&reference.expr, 128), Access::SharedBorrow)
+                }
                 _ => (Some(argument), Access::Value),
             };
-            if let Some(syn::Expr::Path(path)) = place {
+            let Some(place) = place else { return true; };
+            if let syn::Expr::Path(path) = place {
                 // Query only the exact modeled operand. On an enabled cfg
                 // edge a resolved local remains usable for May evidence.
                 // An unresolved path (including a conditional shadow or
@@ -1124,6 +1141,38 @@ mod tests {
         assert!(solved.evidence(0, 0, &mut QueryBudget::default()).is_ok());
         assert!(matches!(solved.evidence(1, 0, &mut QueryBudget::default()), Err(EvidenceError::RootUnavailable)));
         assert!(matches!(solved.evidence(2, 0, &mut QueryBudget::default()), Err(EvidenceError::RootUnexamined)));
+    }
+
+    // Exercise the real completed-call consumer rather than treating a
+    // successful low-level solve as evidence of projection coverage.
+    #[test]
+    fn completed_call_projection_retains_prefix_on_query_exhaustion() {
+        fn select(expr: &syn::Expr) -> Option<&syn::Expr> {
+            let syn::Expr::Call(call) = expr else { return None; };
+            let syn::Expr::Path(path) = call.func.as_ref() else { return None; };
+            path.path.is_ident("sink").then(|| call.args.first()).flatten()
+        }
+        fn classify(expr: &syn::Expr) -> Classification<&'static str> {
+            if matches!(expr, syn::Expr::Lit(_)) { Classification::Candidate("literal") }
+            else { Classification::Unknown }
+        }
+        let first = syn::parse_file("fn a() { sink(1); }").unwrap();
+        let first_flow = FileFlow::analyze(&first);
+        let first_solved = FileSolutions::<&str>::solve(&first_flow);
+        let mut budget = QueryBudget::default();
+        let initial = budget.remaining;
+        let mut seen = 0;
+        assert!(!project_completed_calls(&first_solved, &mut budget, classify, select,
+            |_, _, _| seen += 1));
+        assert_eq!(seen, 1);
+        let used = initial - budget.remaining;
+        let file = syn::parse_file("fn a() { sink(1); } fn b() { sink(2); }").unwrap();
+        let flow = FileFlow::analyze(&file);
+        let solved = FileSolutions::<&str>::solve(&flow);
+        let mut seen = 0;
+        assert!(project_completed_calls(&solved, &mut QueryBudget { remaining: used },
+            classify, select, |_, _, _| seen += 1));
+        assert_eq!(seen, 1);
     }
 
     #[test]

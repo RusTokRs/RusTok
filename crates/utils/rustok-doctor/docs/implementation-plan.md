@@ -281,6 +281,13 @@ target work and evidence, not functionality that already exists.
   and per-rule rehearsal on unresolved guard uncertainty, legacy multiplicity
   or multiple SQL origins. Three regression tests authored, unrun. Input main:
   `9367a2eea40b0c5c07cb3f939823a11baa5e30fd`.
+- D04.3 resource budget and fallback slice: charge bounded SQL operand
+  wrapper walks to the shared projection budget and treat a failed shared
+  reference peel as incomplete. Separate completed-call projection for a
+  deterministic small-budget regression; exercise format classification
+  exhaustion and a real oversized traversal root with retained earlier
+  witnesses and legacy fallback. Three regression tests authored, unrun.
+  Input main: `94a4819a1824d803219b643fef3dabc496487d8c`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -289,7 +296,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 evidence integrity (see above).
+- Latest implementation slice: D04.3 resource budget and fallback boundaries (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
