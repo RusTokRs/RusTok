@@ -14,9 +14,12 @@ target work and evidence, not functionality that already exists.
   traversal implemented with unit fixtures (not executed). Local paths,
   parameters, receiver, let/let-else, for/match/if-let/while-let and conditional
   or opaque shadows are modeled conservatively.
-- Next task: D01.2 read/write/place classification and direct local transfers;
-  D01.3 nested execution-root discovery/captures and D01.4 shared cfg/span
-  integration remain open. D01.1 verification is pending; no production cutover.
+- D01.2 implementation slice: syntactic value/read-or-move, direct write,
+  compound read/write, borrow and projected-place occurrences plus direct
+  local transfer candidates are recorded; focused tests added, not executed.
+- Next task: D01.3 nested execution-root discovery/captures; D01.4 shared
+  cfg/span integration remains open. D01.1–D01.2 verification is pending;
+  no production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -679,8 +682,13 @@ initializers; unsupported/refutable ambiguous names resolve conservatively.
 Nested items, closure/async bodies and unsupported expressions are recorded
 as opaque boundaries, not visited with the outer root's bindings. Statement
 macros invalidate visible identities in the current scope. Root discovery,
-read/write classification, aggregate budgets, shared test-only cfg handling,
-span conversion and actual verification remain open. D01.1 is not checked
+aggregate budgets, shared test-only cfg handling, span conversion and actual
+verification remain open. D01.2 records ordered syntactic accesses and local
+value/borrow/clone-shaped transfers with both binding IDs; it does not infer
+Copy versus move, clone semantics, projected writes, alias lifetime or the
+type-dependent compound-assignment evaluation order. The latter and indirect
+places are opaque effects. Future CFG/solver work owns mutation invalidation
+and fact propagation, not this traversal. D01.1 is not checked
 off until its acceptance tests can be verified.
 
 ### D02 — Control-flow graph and reachability
@@ -938,7 +946,8 @@ be grounded in actual command output.
 | D00.3 | Pending execution | Capture actual parity and benchmark evidence when toolchain is available. |
 | D00.4 | Contract recorded | Supported semantics, initial resource ceilings, uncertainty, evidence and migration regressions specified; no code shipped. |
 | D01.1 | Implementation slice integrated; verification pending | Input main 8eff8026728a59bab92554dcf41681b54f9ba152. Single-root Syn traversal and conservative refutable/conditional pattern resolution added to binding table; fixtures cover evaluation order and scope isolation. No production cutover; Rust checks remain blocked. |
-| D01.2 | Next dependency-ready task | Classify reads/writes, direct places and aliases; retain opaque boundaries. |
+| D01.2 | Implementation slice integrated; verification pending | Direct local access and transfer candidates recorded; three focused fixtures. Copy/move and alias semantics unresolved; opaque effects preserved. |
+| D01.3 | Next dependency-ready task | Discover independent roots and model captures conservatively; enforce aggregate budgets. |
 | D02–D09 redesign | Not started | Follow ordered tasks above and update this checkpoint as slices land. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.
