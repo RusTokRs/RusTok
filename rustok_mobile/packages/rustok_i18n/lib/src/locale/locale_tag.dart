@@ -8,6 +8,14 @@ part 'locale_aliases_data.dart';
 /// Maximum raw locale tag length in UTF-8 bytes, before trimming/normalization.
 const int maxLocaleTagLength = 64;
 
+/// Legacy Android/Java identifiers that are not unambiguous CLDR aliases.
+/// Apply only to the primary language; preserve explicit script/region input.
+const Map<String, String> _legacyAliases = <String, String>{
+  'iw': 'he',
+  'in': 'id',
+  'ji': 'yi',
+};
+
 /// BCP-47 variant subtag: 5-8 alphanumerics, or a digit followed by 3 alphanumerics.
 final RegExp _variantPattern = RegExp(r'^[a-z0-9]{5,8}$');
 final RegExp _digitVariantPattern = RegExp(r'^[0-9][a-z0-9]{3}$');
@@ -112,6 +120,7 @@ class LocaleTag {
     }
 
     var lang = segments.first.toLowerCase();
+    lang = _legacyAliases[lang] ?? lang;
 
     // Valid BCP-47 primary language subtag is 2-8 letters (typically 2-3)
     if (!RegExp(r'^[a-z]{2,8}$').hasMatch(lang)) return null;

@@ -6,6 +6,7 @@ class StorefrontProductSummary {
     required this.priceLabel,
     this.variantId,
     this.badge,
+    this.handle,
   });
 
   final String id;
@@ -14,8 +15,19 @@ class StorefrontProductSummary {
   final String priceLabel;
   final String? variantId;
   final String? badge;
+  final String? handle;
 
   bool get canAddToCart => variantId != null && variantId!.trim().isNotEmpty;
+}
+
+class StorefrontCatalogPage {
+  const StorefrontCatalogPage({required this.items, required this.page, required this.perPage,
+    required this.total, required this.hasNext});
+  final List<StorefrontProductSummary> items;
+  final int page;
+  final int perPage;
+  final int total;
+  final bool hasNext;
 }
 
 class StorefrontCartLine {
@@ -48,4 +60,23 @@ class StorefrontCartSummary {
   final bool canStartCheckout;
 
   bool get isEmpty => lines.isEmpty;
+}
+
+class StorefrontProductVariant {
+  const StorefrontProductVariant({required this.id, required this.title, this.sku,
+    required this.inStock, required this.priceLabel});
+  final String id;
+  final String title;
+  final String? sku;
+  final bool inStock;
+  final String priceLabel;
+}
+
+class StorefrontProductDetail {
+  const StorefrontProductDetail({required this.id, required this.title, this.description,
+    required this.variants});
+  final String id;
+  final String title;
+  final String? description;
+  final List<StorefrontProductVariant> variants;
 }

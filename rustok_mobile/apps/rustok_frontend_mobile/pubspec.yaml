@@ -2,6 +2,8 @@ name: rustok_frontend_mobile
 publish_to: none
 version: 0.1.0+1
 
+resolution: workspace
+
 environment:
   sdk: ^3.9.0
 
@@ -17,6 +19,14 @@ dependencies:
     path: ../../packages/app_module_contracts
   rustok_catalog_mobile:
     path: ../../packages/rustok_catalog_mobile
+  rustok_blog_mobile:
+    path: ../../packages/rustok_blog_mobile
+  rustok_search_mobile:
+    path: ../../packages/rustok_search_mobile
+  rustok_order_mobile:
+    path: ../../packages/rustok_order_mobile
+  rustok_auth_mobile:
+    path: ../../packages/rustok_auth_mobile
 
 dev_dependencies:
   flutter_test:

@@ -84,6 +84,9 @@ class _FakeCatalogRepository extends StorefrontCatalogRepository {
   const _FakeCatalogRepository();
 
   @override
+  Future<StorefrontProductDetail?> product({String? id, String? handle}) async => null;
+
+  @override
   Future<List<StorefrontProductSummary>> featuredProducts() async {
     return const [
       StorefrontProductSummary(
@@ -151,6 +154,9 @@ class _FakeCatalogRepository extends StorefrontCatalogRepository {
 
 class _EmptyCatalogRepository extends StorefrontCatalogRepository {
   const _EmptyCatalogRepository();
+
+  @override
+  Future<StorefrontProductDetail?> product({String? id, String? handle}) async => null;
 
   @override
   Future<List<StorefrontProductSummary>> featuredProducts() async {

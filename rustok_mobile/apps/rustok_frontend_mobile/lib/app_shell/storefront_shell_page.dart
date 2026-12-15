@@ -35,7 +35,7 @@ class StorefrontShellPage extends StatelessWidget {
           NavigationDestination(
             icon: Icon(Icons.person_outline),
             selectedIcon: Icon(Icons.person),
-            label: 'Profile',
+            label: 'Account',
           ),
         ],
       ),
@@ -44,13 +44,14 @@ class StorefrontShellPage extends StatelessWidget {
 
   int _selectedIndex(BuildContext context) {
     final path = GoRouterState.of(context).uri.path;
-    if (path.startsWith(catalogPath)) {
+    if (path.startsWith(productsPath) || path.startsWith(catalogPath)) {
       return 1;
     }
     if (path.startsWith(cartPath)) {
       return 2;
     }
-    if (path.startsWith(profilePath)) {
+    if (path == accountPath || path.startsWith('$accountPath/') || path == profilePath ||
+        path.startsWith('$profilePath/') || path == ordersPath || path.startsWith('$ordersPath/')) {
       return 3;
     }
     return 0;
@@ -58,9 +59,9 @@ class StorefrontShellPage extends StatelessWidget {
 
   String _destinationPath(int index) {
     return switch (index) {
-      1 => catalogPath,
+      1 => productsPath,
       2 => cartPath,
-      3 => profilePath,
+      3 => accountPath,
       _ => homePath,
     };
   }

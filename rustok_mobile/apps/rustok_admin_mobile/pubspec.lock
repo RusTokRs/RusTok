@@ -188,7 +188,7 @@ packages:
     source: hosted
     version: "1.0.1"
   graphql:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: graphql
       sha256: a7cb0b5e8719546bf8d4edf5f57c3690ddf0fcce379c0d9d2287fdab73481090
@@ -323,10 +323,17 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.4.3"
-  rustok_modules_mobile:
+  rustok_auth_mobile:
     dependency: "direct main"
     description:
-      path: "../../packages/rustok_modules_mobile"
+      path: "../../packages/rustok_auth_mobile"
+      relative: true
+    source: path
+    version: "0.1.0"
+  rustok_order_mobile:
+    dependency: "direct main"
+    description:
+      path: "../../packages/rustok_order_mobile"
       relative: true
     source: path
     version: "0.1.0"

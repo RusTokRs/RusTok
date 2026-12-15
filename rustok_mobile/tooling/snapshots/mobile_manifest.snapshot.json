@@ -153,13 +153,37 @@
     "child_pages": []
   },
   {
+    "module_slug": "digital_key",
+    "surface_kind": "admin_mobile",
+    "route_segment": "digital_keys",
+    "nav_icon": "module",
+    "permissions": [],
+    "locale_namespace": "digital_key",
+    "child_pages": []
+  },
+  {
+    "module_slug": "email",
+    "surface_kind": "admin_mobile",
+    "route_segment": "email",
+    "nav_icon": "module",
+    "permissions": [],
+    "locale_namespace": "email",
+    "child_pages": []
+  },
+  {
     "module_slug": "events",
     "surface_kind": "admin_mobile",
     "route_segment": "events",
     "nav_icon": "module",
     "permissions": [],
     "locale_namespace": "events",
-    "child_pages": []
+    "child_pages": [
+      {
+        "subpath": "connector",
+        "title": "Iggy Connector",
+        "nav_label": "Iggy Connector"
+      }
+    ]
   },
   {
     "module_slug": "finance",
@@ -196,6 +220,11 @@
         "subpath": "merge",
         "title": "Merge Forum Topics",
         "nav_label": "Merge Topics"
+      },
+      {
+        "subpath": "move",
+        "title": "Move Forum Topic",
+        "nav_label": "Move Topic"
       },
       {
         "subpath": "rename_slug",
@@ -247,15 +276,6 @@
         "nav_label": "Memberships"
       }
     ]
-  },
-  {
-    "module_slug": "iggy_connector",
-    "surface_kind": "admin_mobile",
-    "route_segment": "iggy_connector",
-    "nav_icon": "module",
-    "permissions": [],
-    "locale_namespace": "iggy_connector",
-    "child_pages": []
   },
   {
     "module_slug": "index",
@@ -459,11 +479,6 @@
         "subpath": "dictionaries",
         "title": "Search Dictionaries",
         "nav_label": "Dictionaries"
-      },
-      {
-        "subpath": "engines",
-        "title": "Search Engines",
-        "nav_label": "Engines"
       },
       {
         "subpath": "playground",

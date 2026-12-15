@@ -1,6 +1,8 @@
 import 'package:app_graphql/app_graphql.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:graphql/client.dart';
+import 'package:rustok_auth_mobile/rustok_auth_mobile.dart';
+import 'package:rustok_order_mobile/rustok_order_mobile.dart';
 
 const _defaultServerBaseUrl = String.fromEnvironment(
   'RUSTOK_SERVER_BASE_URL',
@@ -18,7 +20,7 @@ const _defaultLocale = String.fromEnvironment(
 Uri _serverBaseUri() => Uri.parse(_defaultServerBaseUrl);
 
 final authSessionStoreProvider = Provider<AuthSessionStore>((ref) {
-  return InMemoryAuthSessionStore();
+  return createSecureAuthSessionStore('rustok.mobile.admin.session:${Uri.encodeComponent(_defaultTenantSlug)}');
 });
 
 final refreshClientProvider = Provider<GraphQLClient>((ref) {
@@ -45,7 +47,12 @@ final authSessionManagerProvider = Provider<AuthSessionManager>((ref) {
 
 final authSessionProvider = FutureProvider<AuthSession?>((ref) async {
   final manager = ref.watch(authSessionManagerProvider);
-  return manager.readValidSession();
+  final session = await manager.readValidSession();
+  if (ref.mounted) {
+    final timer = scheduleAuthSessionExpiry(session, () { if (ref.mounted) ref.invalidateSelf(); });
+    if (timer != null) ref.onDispose(timer.cancel);
+  }
+  return session;
 });
 
 final graphQlConfigProvider = Provider<GraphQlClientConfig>((ref) {
@@ -59,6 +66,21 @@ final graphQlConfigProvider = Provider<GraphQlClientConfig>((ref) {
     ),
   );
 });
+
+final adminAuthRepositoryProvider = Provider<AuthRepository>((ref) =>
+  GraphQlAuthRepository(ref.watch(graphQlClientProvider), publicClient: ref.watch(refreshClientProvider)));
+
+final adminOrderRepositoryProvider = Provider<OrderRepository>((ref) => GraphQlOrderRepository(
+  client: ref.watch(graphQlClientProvider),
+  resolveTenantId: () async {
+    final probe = await ref.read(authBootstrapProbeProvider.future);
+    final id = probe.tenantId;
+    if (!probe.isAuthenticated || id == null || id.trim().isEmpty) {
+      throw StateError('An authenticated operator tenant is required.');
+    }
+    return id;
+  },
+));
 
 final graphQlClientProvider = Provider<GraphQLClient>((ref) {
   final config = ref.watch(graphQlConfigProvider);
@@ -88,16 +110,33 @@ final authBootstrapProbeProvider = FutureProvider<BootstrapProbeResult>((
   }
 
   final client = ref.watch(graphQlClientProvider);
-  final result = await client.query(
-    QueryOptions(
-      document: gql(_bootstrapProbeDocument),
-      fetchPolicy: FetchPolicy.networkOnly,
-    ),
-  );
+  final manager = ref.read(authSessionManagerProvider);
+  final store = ref.read(authSessionStoreProvider);
+  var effective = session;
+  var recoveredSession = false;
+  var result = await _probe(client);
+  if (isGraphQlHttpUnauthorized(result.exception)) {
+    final recovered = await manager.recoverRejectedSession(session);
+    if (recovered == null) {
+      if (ref.mounted) ref.invalidate(authSessionProvider);
+      return const BootstrapProbeResult.unauthenticated();
+    }
+    effective = recovered;
+    recoveredSession = true;
+    result = await _probe(client, accessToken: recovered.accessToken);
+  }
   if (result.hasException) {
-    throw result.exception!;
+    final failure = authFailure(result.exception);
+    if (failure?.kind == AuthFailureKind.unauthenticated || isGraphQlHttpUnauthorized(result.exception)) {
+      final cleared = await store.clearIfCurrentSession(effective);
+      if (ref.mounted && (cleared || (await store.read()) != null)) ref.invalidate(authSessionProvider);
+      return const BootstrapProbeResult.unauthenticated();
+    }
+    if (recoveredSession && ref.mounted) ref.invalidate(authSessionProvider);
+    throw failure ?? result.exception!;
   }
 
+  if (recoveredSession && ref.mounted) ref.invalidate(authSessionProvider);
   final payload = result.data ?? const <String, dynamic>{};
   final userEmail = _readStringField(
     payload,
@@ -109,15 +148,17 @@ final authBootstrapProbeProvider = FutureProvider<BootstrapProbeResult>((
     objectField: 'currentTenant',
     scalarField: 'slug',
   );
-  if (userEmail == null || tenantSlug == null) {
-    throw const FormatException(
-      'Bootstrap probe payload is missing required me/currentTenant fields.',
-    );
+  final tenantId = _readStringField(payload, objectField: 'currentTenant', scalarField: 'id');
+  final userId = _readStringField(payload, objectField: 'me', scalarField: 'id');
+  if (userId == null || userId.trim().isEmpty || userEmail == null || userEmail.trim().isEmpty ||
+      tenantSlug == null || tenantSlug.trim().isEmpty || tenantId == null || tenantId.trim().isEmpty) {
+    throw const FormatException('Bootstrap probe payload is missing required me/currentTenant fields.');
   }
 
   return BootstrapProbeResult.authenticated(
     userEmail: userEmail,
     tenantSlug: tenantSlug,
+    tenantId: tenantId,
     grantedPermissions: _readStringListField(
       payload,
       objectField: 'me',
@@ -126,20 +167,23 @@ final authBootstrapProbeProvider = FutureProvider<BootstrapProbeResult>((
   );
 });
 
+Future<QueryResult<Object?>> _probe(GraphQLClient client, {String? accessToken}) => client.query<Object?>(
+  QueryOptions<Object?>(document: gql(_bootstrapProbeDocument), fetchPolicy: FetchPolicy.networkOnly,
+    context: accessToken == null ? const Context() : graphQlBearerContext(accessToken)),
+);
+
 List<String> _readStringListField(
   Map<String, dynamic> payload, {
   required String objectField,
   required String listField,
 }) {
   final nested = payload[objectField];
-  if (nested is! Map<String, dynamic>) {
-    return const <String>[];
-  }
+  if (nested is! Map<String, dynamic>) throw const FormatException('Bootstrap payload is invalid');
   final values = nested[listField];
-  if (values is! List) {
-    return const <String>[];
+  if (values is! List || !values.every((value) => value is String)) {
+    throw const FormatException('Bootstrap permissions are invalid');
   }
-  return List.unmodifiable(values.whereType<String>());
+  return List.unmodifiable(values.cast<String>());
 }
 
 String? _readStringField(
@@ -160,6 +204,7 @@ class BootstrapProbeResult {
     required this.isAuthenticated,
     this.userEmail,
     this.tenantSlug,
+    this.tenantId,
     this.grantedPermissions = const <String>[],
   });
 
@@ -169,17 +214,20 @@ class BootstrapProbeResult {
   const BootstrapProbeResult.authenticated({
     String? userEmail,
     String? tenantSlug,
+    String? tenantId,
     List<String> grantedPermissions = const <String>[],
   }) : this._(
          isAuthenticated: true,
          userEmail: userEmail,
          tenantSlug: tenantSlug,
+         tenantId: tenantId,
          grantedPermissions: grantedPermissions,
        );
 
   final bool isAuthenticated;
   final String? userEmail;
   final String? tenantSlug;
+  final String? tenantId;
   final List<String> grantedPermissions;
 
   bool hasPermission(String permission) {

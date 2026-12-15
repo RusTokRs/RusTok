@@ -824,6 +824,9 @@ void main() {
       expect(LocaleTag.parse('iw_IL').toCatalogTag(), 'he-IL');
       expect(LocaleTag.parse('in_ID').toCatalogTag(), 'id-ID');
       expect(LocaleTag.parse('ji').toCatalogTag(), 'yi');
+      expect(LocaleTag.parse('IW-Latn-IL').toLanguageTag(), 'he-Latn-IL');
+      expect(LocaleTag.parse('in-u-ca-gregory').toLanguageTag(),
+          'id-u-ca-gregory');
     });
 
     test('CLDR aliases preserve explicit components and canonical bounds', () {

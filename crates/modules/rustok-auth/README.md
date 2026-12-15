@@ -56,6 +56,10 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
   addresses and inactive accounts are ineligible.
 - Fail auth configuration fast for malformed or mismatched JWT keys and keep
   OAuth code exchange and refresh rotation on one transactional execution path.
+- Issue a fresh, non-nil `direct_nonce` for every direct access JWT, including
+  refresh and proof-bound recovery, so same-second signing cannot repeat a
+  bearer. Direct tokens still omit OAuth `jti`; OAuth access keeps its durable
+  registration ID and does not carry the direct nonce.
 
 ## Interactions
 

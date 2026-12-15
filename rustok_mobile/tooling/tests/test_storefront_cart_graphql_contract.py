@@ -78,6 +78,7 @@ def test_storefront_mobile_graphql_contract_script_outputs_contract_evidence() -
 
     assert [contract["operation"] for contract in contracts] == [
         "StorefrontMobileCatalog",
+        "StorefrontMobileCatalogPage",
         "StorefrontMobileCart",
         "StorefrontMobileCreateCart",
         "StorefrontMobileAddCartLine",
@@ -85,13 +86,17 @@ def test_storefront_mobile_graphql_contract_script_outputs_contract_evidence() -
         "StorefrontMobileRemoveCartLine",
     ]
     assert contracts[0]["server_evidence"] == [
-        "crates/modules/rustok-search/storefront/src/api.rs"
+        "crates/modules/rustok-search/storefront/src/transport/graphql_adapter.rs"
     ]
     assert (
         "crates/modules/rustok-commerce/tests/graphql_runtime_parity_test/cart.rs"
         in contracts[-1]["server_evidence"]
     )
-    assert [item["status"] for item in live_execution] == ["skipped"] * 6
+    assert [item["status"] for item in live_execution] == ["skipped"] * 7
+    assert contracts[1]["server_evidence"] == [
+        "crates/modules/rustok-commerce/src/graphql/product_catalog.rs",
+        "crates/modules/rustok-commerce/src/graphql/types.rs",
+    ]
 
 
 def test_storefront_mobile_graphql_contract_script_accepts_live_execution_evidence(
@@ -105,6 +110,11 @@ def test_storefront_mobile_graphql_contract_script_accepts_live_execution_eviden
                 "status": "passed",
                 "source": "test-server",
                 "message": "catalog query executed",
+            },
+            {
+                "operation": "StorefrontMobileCatalogPage",
+                "root_field": "storefrontProductCatalog",
+                "status": "passed",
             },
             {
                 "operation": "StorefrontMobileCart",
@@ -141,7 +151,7 @@ def test_storefront_mobile_graphql_contract_script_accepts_live_execution_eviden
 
     assert [
         item["status"] for item in payload["storefront_live_execution"]
-    ] == ["passed"] * 6
+    ] == ["passed"] * 7
     assert payload["storefront_live_execution"][0]["source"] == "test-server"
 
 
@@ -186,5 +196,5 @@ def test_storefront_mobile_graphql_contract_script_has_short_ok_output() -> None
     result = run_contract_check()
     assert (
         result.stdout.strip()
-        == "OK: verified 6 storefront mobile GraphQL contracts; live execution skipped"
+        == "OK: verified 7 storefront mobile GraphQL contracts; live execution skipped"
     )

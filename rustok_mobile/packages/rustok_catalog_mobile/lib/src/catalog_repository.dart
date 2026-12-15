@@ -6,6 +6,22 @@ abstract class StorefrontCatalogRepository {
   const StorefrontCatalogRepository();
   Future<List<StorefrontProductSummary>> featuredProducts();
 
+  /// Hosts using the canonical Product catalog override this method. Legacy
+  /// repositories can expose their featured list; pagination is local there.
+  Future<StorefrontCatalogPage> catalog({int page = 1, int perPage = 12}) async {
+    if (page < 1 || perPage < 1 || perPage > 48) throw const FormatException('Catalog page is invalid');
+    final items = await featuredProducts();
+    final lastPage = items.isEmpty ? 1 : ((items.length - 1) ~/ perPage) + 1;
+    if (page > lastPage) return StorefrontCatalogPage(items: const [], page: page, perPage: perPage,
+      total: items.length, hasNext: false);
+    final start = (page - 1) * perPage;
+    final end = start + perPage > items.length ? items.length : start + perPage;
+    return StorefrontCatalogPage(items: items.sublist(start, end), page: page, perPage: perPage,
+      total: items.length, hasNext: end < items.length);
+  }
+
+  Future<StorefrontProductDetail?> product({String? id, String? handle});
+
   Future<List<StorefrontCartLine>> cartLines();
 
   Future<StorefrontCartSummary> cartSummary() async {
