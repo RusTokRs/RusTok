@@ -346,7 +346,16 @@ pub fn ProductView() -> impl IntoView {
             </Suspense>
             <div data-product-catalog-controls=""
                 class="mt-6 grid min-w-0 items-start gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] xl:gap-6">
-                <aside aria-label=filters_label class="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4">
+                <input type="checkbox" id="product-catalog-mobile-filters"
+                    aria-controls="product-catalog-filter-panel" data-product-catalog-mobile-filters=""
+                    class="peer sr-only lg:hidden" />
+                <label for="product-catalog-mobile-filters"
+                    class="flex w-fit cursor-pointer items-center gap-2 rounded-lg border border-input bg-background px-3 py-2 text-sm font-medium peer-checked:[&>svg]:rotate-180 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring lg:hidden">
+                    {filters_label.clone()}
+                    <Icon name=IconName::ChevronDown size=16 class="shrink-0" />
+                </label>
+                <aside id="product-catalog-filter-panel" aria-label=filters_label
+                    class="hidden min-w-0 space-y-4 rounded-lg border border-border bg-card p-4 peer-checked:block lg:block">
                     <form method="get" data-product-catalog-form=ajax_catalog.then_some("true")
                         class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-1">
                         <div class="min-w-0 space-y-2">

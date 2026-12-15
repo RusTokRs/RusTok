@@ -4,6 +4,7 @@ const catalogSelector = '[data-product-catalog-navigation="true"]';
 const formSelector = "form[data-product-catalog-form]";
 const linkSelector = "a[data-product-catalog-link]";
 const controlsSelector = "[data-product-catalog-controls]";
+const mobileFiltersSelector = "input[type=checkbox][data-product-catalog-mobile-filters]";
 const allowedKeys = new Set([
     "search", "category_id", "tag_id", "brand_id", "brand_search", "view", "min_price", "max_price", "attribute_filters", "sort_by", "sort_direction", "page", "currency",
 ]);
@@ -100,12 +101,28 @@ async function visit(url, root, fromHistory = false) {
 
         const replacement = existingLayout ? nextControls : incoming;
         const replaced = existingLayout ? controls : root;
-        const restoreFocus = replaced.contains(document.activeElement);
+        const active = document.activeElement;
+        const restoreFocus = replaced.contains(active);
+        const previousToggle = controls.querySelector(mobileFiltersSelector);
+        const nextToggle = nextControls.querySelector(mobileFiltersSelector);
+        const panelId = previousToggle?.getAttribute("aria-controls");
+        const previousPanel = panelId ? document.getElementById(panelId) : null;
+        const wasInFilters = previousPanel?.contains(active);
+        const nextField = wasInFilters && active?.id
+            ? nextControls.querySelector("#" + CSS.escape(active.id))
+            : null;
+        if (previousToggle && nextToggle) nextToggle.checked = previousToggle.checked;
         if (!fromHistory && url.href !== location.href) history.pushState(null, "", url.href);
         replaced.replaceWith(replacement);
         renderedUrl = url;
         document.title = page.title || document.title;
-        if (restoreFocus) nextControls.querySelector("#product-results").focus({ preventScroll: true });
+        if (nextField?.getClientRects().length) {
+            nextField.focus({ preventScroll: true });
+        } else if ((active === previousToggle || wasInFilters) && nextToggle?.getClientRects().length) {
+            nextToggle.focus({ preventScroll: true });
+        } else if (restoreFocus) {
+            nextControls.querySelector("#product-results").focus({ preventScroll: true });
+        }
     } catch {
         if ((controller.signal.aborted && !timedOut) || pending !== controller || !root.isConnected) return;
         const retry = error?.querySelector(linkSelector);

@@ -26,7 +26,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   other modules are not intercepted. The toolbar switches Grid/List using
   `view=list` as presentation state. It retains the current page and scope
   and does not send the layout to the Product or Pricing owner. Embedded
-  previews remain grids. An unchanged Page Builder category
+  previews remain grids. On narrow screens the existing filter controls are
+  under a native disclosure, closed initially, with a permanent desktop
+  sidebar. Catalog refresh keeps an open panel open and restores focus to
+  an equivalent filter control when available. An unchanged Page Builder category
   layout stays mounted; switching to a different published layout uses a
   normal document navigation to deliver its CSP and assets.
 - Request up to eight distinct, valid facet codes in catalog order. The advanced

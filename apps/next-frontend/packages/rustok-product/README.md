@@ -8,6 +8,8 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   The full catalog toolbar switches layout through `view=list`, preserving the current page and
   discovery filters. Layout is presentation only and links back from Product detail retain it.
   Embedded grids and recommendation cards do not inherit the catalog layout.
+  The filter sidebar is collapsed initially on narrow screens and permanent
+  on desktop. Both presentations share one set of controls and URL state.
 - The standalone catalog can switch between the default Grid and `view=list` without
   resetting the current results page or its controls. Catalog navigation and product
   return links retain the view; embedded previews keep their existing grid.

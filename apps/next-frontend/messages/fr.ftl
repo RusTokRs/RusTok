@@ -114,6 +114,7 @@ Catalog-searchSubmit = Rechercher dans le catalogue
 Catalog-appliedSearchLabel = Recherche :
 Catalog-clearSearch = Effacer la recherche
 Catalog-appliedFilters = Filtres actifs
+Catalog-filterDisclosure = Afficher les filtres
 Catalog-activeTagFilter = Filtre par étiquette
 Catalog-activeBrandFilter = Filtre par marque
 Catalog-removeBrandFilter = Retirer le filtre par marque

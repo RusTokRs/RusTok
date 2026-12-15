@@ -116,6 +116,7 @@ Catalog-searchSubmit = Search catalog
 Catalog-appliedSearchLabel = Search:
 Catalog-clearSearch = Clear search
 Catalog-appliedFilters = Active filters
+Catalog-filterDisclosure = Show filters
 Catalog-activeTagFilter = Tag filter
 Catalog-activeBrandFilter = Brand filter
 Catalog-removeBrandFilter = Remove brand filter

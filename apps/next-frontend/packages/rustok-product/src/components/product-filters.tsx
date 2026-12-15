@@ -14,11 +14,12 @@ import type { ReactNode } from "react";
 import { useId, useTransition } from "react";
 import { useTranslations } from "@rustok/next-fluent/client";
 import { Input, Label, NativeSelect } from "@rustok/ui-controls";
-import { Button } from "@/shared/ui/base/button";
+import { Button, buttonVariants } from "@/shared/ui/base/button";
 import Link from "@/shared/locale/shopper-navigation";
 import { useStorefrontRouter as useRouter } from "@/shared/locale/shopper-navigation";
 import {
   ListFilter,
+  SlidersHorizontal,
   RotateCcw,
   Search,
 } from "lucide-react";
@@ -81,6 +82,8 @@ export function ProductFilters({
   const [isPending, startTransition] = useTransition();
   const t = useTranslations("Catalog");
   const attributesId = useId();
+  const visibilityId = useId();
+  const panelId = `${visibilityId}-panel`;
   const appliedAttributes = serializeAttributeFilters(currentAttributeFilters);
 
   // The panel is a pure view over the owner's counts and the current route state: every bucket is
@@ -141,9 +144,9 @@ export function ProductFilters({
     currentSortBy !== "published_at" ||
     currentSortDirection !== "desc";
 
-  return (
-    <aside aria-label={facetPanel.title} aria-busy={isPending}
-      className="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4 aria-busy:opacity-70">
+  const filters = (
+    <aside id={panelId} aria-label={facetPanel.title} aria-busy={isPending}
+      className="hidden min-w-0 space-y-4 rounded-lg border border-border bg-card p-4 aria-busy:opacity-70 peer-checked/catalog-filters:block lg:block">
       <div className="flex min-w-0 flex-col gap-3">
         <form
           className="relative min-w-0"
@@ -335,5 +338,30 @@ export function ProductFilters({
       {priceControl}
       {brandDirectory}
     </aside>
+  );
+
+  return (
+    <div className="min-w-0">
+      {/* Native checked state keeps the one sidebar usable before hydration and stable across AJAX refinements. */}
+      <input
+        id={visibilityId}
+        type="checkbox"
+        aria-controls={panelId}
+        autoComplete="off"
+        className="peer/catalog-filters sr-only lg:hidden"
+      />
+      <Label
+        htmlFor={visibilityId}
+        className={buttonVariants({
+          variant: "outline",
+          size: "lg",
+          className: "inline-flex h-11 max-w-full cursor-pointer whitespace-normal text-start peer-checked/catalog-filters:mb-3 peer-checked/catalog-filters:border-primary peer-focus-visible/catalog-filters:ring-2 peer-focus-visible/catalog-filters:ring-ring lg:hidden",
+        })}
+      >
+        <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0" />
+        {t("filterDisclosure")}
+      </Label>
+      {filters}
+    </div>
   );
 }

@@ -262,6 +262,8 @@ export type AppMessageKey =
   | 'Catalog.empty'
   | 'Catalog-emptyPage'
   | 'Catalog.emptyPage'
+  | 'Catalog-filterDisclosure'
+  | 'Catalog.filterDisclosure'
   | 'Catalog-filtersUnavailable'
   | 'Catalog.filtersUnavailable'
   | 'Catalog-firstPage'
@@ -1448,6 +1450,8 @@ export interface AppMessageArgs {
   'Catalog.empty'?: Record<string, never>;
   'Catalog-emptyPage'?: Record<string, never>;
   'Catalog.emptyPage'?: Record<string, never>;
+  'Catalog-filterDisclosure'?: Record<string, never>;
+  'Catalog.filterDisclosure'?: Record<string, never>;
   'Catalog-filtersUnavailable'?: Record<string, never>;
   'Catalog.filtersUnavailable'?: Record<string, never>;
   'Catalog-firstPage'?: Record<string, never>;
@@ -2635,6 +2639,8 @@ export interface AppMessages {
   'Catalog.empty': Record<string, never>;
   'Catalog-emptyPage': Record<string, never>;
   'Catalog.emptyPage': Record<string, never>;
+  'Catalog-filterDisclosure': Record<string, never>;
+  'Catalog.filterDisclosure': Record<string, never>;
   'Catalog-filtersUnavailable': Record<string, never>;
   'Catalog.filtersUnavailable': Record<string, never>;
   'Catalog-firstPage': Record<string, never>;

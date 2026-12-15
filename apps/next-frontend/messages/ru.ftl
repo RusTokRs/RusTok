@@ -118,6 +118,7 @@ Catalog-searchSubmit = Искать в каталоге
 Catalog-appliedSearchLabel = Поиск:
 Catalog-clearSearch = Убрать поисковый запрос
 Catalog-appliedFilters = Активные фильтры
+Catalog-filterDisclosure = Показать фильтры
 Catalog-activeTagFilter = Фильтр по тегу
 Catalog-activeBrandFilter = Фильтр по бренду
 Catalog-removeBrandFilter = Снять фильтр по бренду
