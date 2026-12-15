@@ -2279,6 +2279,8 @@ fn g(mut input: Input, other: Input, flag: bool) -> Result<(), E> {
 }"#;
     assert!(preview(text).unwrap().targets.iter().all(|candidate|
         candidate.rule_id != RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
 }
 
 #[test]
@@ -2291,6 +2293,8 @@ fn same_value_self_assignment_is_not_selected_as_stale() {
 }"#;
     assert!(preview(text).unwrap().targets.iter().all(|candidate|
         candidate.rule_id != RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
 }
 
 #[test]
@@ -2352,6 +2356,8 @@ fn named_decision_recomputed_for_final_target_is_not_stale() {
 }"#;
     assert!(preview(text).unwrap().targets.iter().all(|candidate|
         candidate.rule_id != RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
 }
 
 #[test]
@@ -2365,6 +2371,8 @@ fn stale_validation_rejects_singleton_origin_with_unknown_intervening_effect() {
 }"#;
     assert!(preview(text).unwrap().targets.iter().all(|candidate|
         candidate.rule_id != RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
 }
 
 #[test]
@@ -2378,6 +2386,8 @@ fn validation_result_replacement_does_not_cross_unknown_effect() {
 }"#;
     assert!(preview(text).unwrap().replacements.iter().all(|candidate|
         candidate.rule_id != RUST_VALIDATION_RESULT_REPLACED.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_VALIDATION_RESULT_REPLACED.id());
 }
 
 #[test]
