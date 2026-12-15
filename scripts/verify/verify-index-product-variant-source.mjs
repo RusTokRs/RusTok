@@ -38,12 +38,17 @@ const sourcePath = 'crates/modules/rustok-distribution/src/product_variant_index
 requireMarkers('crates/modules/rustok-product/src/index_projection.rs', [
   'FROM product_variants v',
   'FROM product_variant_index_tombstones tombstone',
+  'PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM',
+  'AS axis_count',
+  'AS axis_values',
 ]);
 requireMarkers('crates/modules/rustok-product/src/variant_replay_port.rs', [
   'impl ProductVariantReplayPort for PostgresProductVariantReplay',
   'row.variant_id > $2',
   'ORDER BY row.variant_id ASC',
   'row.variant_id = ANY($2::uuid[])',
+  'axis_count != axis_values.len()',
+  'variant_axis_index_terms(&axis_values)',
 ]);
 const source = requireMarkers(sourcePath, [
   'use rustok_index_ports::{',
@@ -57,6 +62,8 @@ const source = requireMarkers(sourcePath, [
   'scalar_field("id", IndexValueType::Uuid, false, true, true)?',
   'scalar_field("product_id", IndexValueType::Uuid, false, true, true)?',
   'scalar_field("sku", IndexValueType::String, true, true, true)?',
+  'field_name("axis_terms")?',
+  'variant_axis_index_terms(&live.axis_values)',
   '[product_variant_schema_ref()?]',
   'ProductVariantIndexSource { port }',
   'impl IndexSource for ProductVariantIndexSource',

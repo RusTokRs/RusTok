@@ -14,7 +14,7 @@ use uuid::Uuid;
 /// predicate. Dictionary aliases `a` and `pao` support owner-local presentation.
 /// Locale, filterability, category policy, visibility, price and stock admission
 /// are intentionally not baked into the canonical assignment relation.
-/// This fragment is shared by the owner reads; it does not change Index v2.
+/// This fragment is shared by owner reads and the current Index replay source.
 pub const PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM: &str = r#"
 FROM product_variant_attribute_values pvav
 JOIN product_variants pv
@@ -115,9 +115,39 @@ SELECT
     row.inventory_quantity,
     row.weight_unit,
     row.combination_identity,
-    row.position
+    row.position,
+    CASE WHEN row.is_deleted THEN 0 ELSE (
+        SELECT COUNT(*) FROM (
+            SELECT 1 FROM product_variant_axes configured
+            WHERE configured.tenant_id = row.tenant_id
+              AND configured.product_id = row.product_id
+            LIMIT __axis_read_limit__
+        ) configured_axes
+    ) END AS axis_count,
+    CASE WHEN row.is_deleted THEN '[]'::jsonb ELSE COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+            'attribute_id', assignment.attribute_id,
+            'option_id', assignment.option_id
+        ) ORDER BY assignment.attribute_id, assignment.option_id)
+        FROM (
+            SELECT pvav.attribute_id, pvao.option_id
+            __axis_assignments_from__
+            WHERE pv.tenant_id = row.tenant_id AND pv.product_id = row.product_id
+              AND pv.id = row.variant_id
+            ORDER BY pvav.attribute_id, pvao.option_id
+            LIMIT __axis_read_limit__
+        ) assignment
+    ), '[]'::jsonb) END AS axis_values
 FROM product_variant_index_rows row
 "#;
+
+/// Assemble the owner SQL with only trusted static fragments and the owner bound.
+/// One SQL statement gives revision, membership and actual tuples from one snapshot.
+pub(crate) fn product_variant_row_select() -> String {
+    PRODUCT_VARIANT_ROW_SELECT
+        .replace("__axis_assignments_from__", PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM)
+        .replace("__axis_read_limit__", &(rustok_product_ports::MAX_VARIANT_AXES + 1).to_string())
+}
 
 /// PostgreSQL CTE fragment used by the replacement Product source to materialize every active,
 /// Product-scoped, filterable EAV value into the Product-owned canonical term grammar.

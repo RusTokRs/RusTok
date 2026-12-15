@@ -255,6 +255,23 @@ work.
   combination string; it is deliberately unchanged. Search's clean-schema
   migration away from retired Index tables remains open. Scoped Product,
   Distribution and Search Cargo commands failed to start (exit 127).
+- Current Index contract continuation (2026-12-15): initial-development
+  decision supersedes the earlier schema-promotion proposal in ADR §11b
+  (`92a9bbb7a0d63dc948f6c190c21de2a9d6d2ea42`). Extend only the current
+  ProductVariant replay contract: required typed, ordered actual axis pairs
+  in the same SQL snapshot as Variant revision, bounded to the owner axis
+  limit, refusing incomplete and ambiguous tuples. Distribution projects
+  atomic attribute/option terms into a filterable many-valued `axis_terms`
+  field on the existing Variant schema. Existing numeric routing keys,
+  Product links, event identity, transport methods and deletion semantics
+  stay unchanged. No compatibility adapters or additional schemas.
+  Existing incompatible development Index materializations require a clean
+  rebuild including registrations and delivery dedupe; do not bypass schema
+  fingerprints or erase owner data. Source tests and verifier markers updated.
+  Cargo check and focused Distribution test failed to start (exit 127);
+  PostgreSQL, runtime replay/rebuild and ranked query admission are unverified.
+  Dictionary/schema invalidation and effective channel/price/stock admission
+  must still be proved before enabling a scoped Index query.
 - Next: verify effective category admission from the existing schema resolver,
   verify selected channel/Variant visibility and the owner list with real
   PostgreSQL fixtures, then connect scope-specific facet operations before totals,
