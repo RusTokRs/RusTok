@@ -1608,7 +1608,6 @@ pub(crate) fn visit_ordered_mutations(
     incomplete
 }
 
-
 // D05.2: a direct success-shaped field write followed by a fallible
 // mutation on a distinct, non-overlapping local receiver. Direct field
 // writes are represented as place effects; this query does not infer that

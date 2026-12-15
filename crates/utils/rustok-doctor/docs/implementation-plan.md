@@ -700,8 +700,8 @@ Adjacent effects, local transaction evidence and call names; external effects, r
   local definition with a known disjoint local alias set, and no
   intervening call, await, fallible operation, opaque effect or field write
   exists. Unknown aliases suppress candidates. Direct free-function and awaited
-  method forms are covered. Four
-  regression fixtures plus a CFG residual-edge fixture authored, unrun;
+  method forms are covered. Four regression fixtures plus a CFG residual-edge
+  fixture authored, unrun;
   preview is not activated. Input main: `3a6ba8a87822e0a55137b36d0e29340bc2d9433e`.
 #### D05.3 — Lost values and branch invariants (26)
 

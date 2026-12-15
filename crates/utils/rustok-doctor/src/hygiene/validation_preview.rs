@@ -1032,7 +1032,6 @@ fn ordered_mutations_preview(path: &Path, original: &str) -> (Vec<super::parity_
     (witnesses, flow_incomplete || incomplete.get())
 }
 
-
 // D05.2: a success-shaped named field write before a distinct fallible
 // mutation. The CFG query requires stable local identities, no observed
 // receiver alias and no intervening effects; names remain advisory only.
