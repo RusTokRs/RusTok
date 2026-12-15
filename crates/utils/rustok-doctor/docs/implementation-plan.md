@@ -317,12 +317,13 @@ target work and evidence, not functionality that already exists.
   earlier successful guard already dominates the operation; retain per-call
   AST occurrence multiplicity separately from deduplicated public findings;
   remove unused CFG pattern payload and root-origin metadata that failed CI
-  under `-Dwarnings`. Changes are in commits `8e3fbd03` and `4d82615a`.
-  These address the reported cases but remain unverified: the Doctor CI job
-  was repeatedly cancelled by later parallel pushes to `main`, and no local
-  Rust toolchain is available in this environment. The conventional-return
-  and independent-exclusion regressions require a completed test run before
-  acceptance. Input main: `e2e9e91fd44d8f8a696f4459b0eb5c314ec52109`.
+  under `-Dwarnings`; and require a direct top-level `if` predicate anchor so
+  short-circuit operands (for example the right side of `||`) are not treated
+  as independent result guards. Changes are in commits `8e3fbd03`, `4d82615a`
+  and `0dfc4c2a`. The reported cases remain unverified: Doctor CI jobs were
+  repeatedly cancelled by later parallel pushes to `main`, and no local Rust
+  toolchain is available in this environment. The six regression tests need
+  a completed run before acceptance. Input main: `f91c5c1f45c1b7c649f48f2982d69100daf7e66f`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
