@@ -92,6 +92,18 @@ pub trait ProductCatalogSchemaReadPort: Send + Sync {
         context: PortContext,
     ) -> Result<Vec<CatalogCategoryListRecord>, PortError>;
 
+    /// Advisory owner-local category deletion dependency snapshot.
+    async fn read_category_delete_preflight(
+        &self,
+        _context: PortContext,
+        _category_id: Uuid,
+    ) -> Result<crate::services::CatalogCategoryDeletePreflight, PortError> {
+        Err(PortError::unavailable(
+            "product.category_delete_preflight_unavailable",
+            "product category deletion preflight is unavailable",
+        ))
+    }
+
     /// Exact Product SEO locale and revision, with no fallback.
     async fn read_category_seo(
         &self,
@@ -246,6 +258,23 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
         ProductCatalogSchemaService::list_categories(self, tenant_id, context.locale.as_str())
             .await
             .map_err(|error| schema_error_to_port_error(&context, owner_operation, error))
+    }
+
+    async fn read_category_delete_preflight(
+        &self,
+        context: PortContext,
+        category_id: Uuid,
+    ) -> Result<crate::services::CatalogCategoryDeletePreflight, PortError> {
+        let operation = "read_category_delete_preflight";
+        require_schema_read_context(&context, operation)?;
+        if !context.claims.iter().any(|claim| claim == "products:manage") {
+            return Err(PortError::forbidden(
+                "product.schema_read_forbidden", "products:manage permission is required",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context, operation)?;
+        ProductCatalogSchemaService::category_delete_preflight(self, tenant_id, category_id)
+            .await.map_err(|error| schema_error_to_port_error(&context, operation, error))
     }
 
     async fn read_category_seo(

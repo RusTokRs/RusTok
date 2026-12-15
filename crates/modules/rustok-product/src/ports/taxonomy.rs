@@ -56,6 +56,14 @@ pub struct ProductTaxonomyCategoryCopySnapshot {
     pub copy: Option<ProductTaxonomyCategoryCopy>,
 }
 
+/// Exact Taxonomy-owned dependency facts for a deletion preflight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProductTaxonomyCategoryDeleteFacts {
+    pub has_children: bool,
+    pub has_image: bool,
+    pub has_cover: bool,
+}
+
 /// Category metadata projected from the taxonomy provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductTaxonomyCategorySnapshot {
@@ -184,6 +192,18 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
     ) -> Result<ProductTaxonomyCategoryCopySnapshot, CommerceError> {
         Err(rustok_core::error::Error::External(
             "Product category copy requires an active Taxonomy write capability".to_owned(),
+        ).into())
+    }
+
+    /// Read direct canonical deletion dependencies in the caller's snapshot.
+    async fn category_delete_facts_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+    ) -> Result<ProductTaxonomyCategoryDeleteFacts, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category deletion preflight requires an active Taxonomy capability".to_owned(),
         ).into())
     }
 

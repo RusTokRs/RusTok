@@ -18,7 +18,7 @@ No compilation, tests, database or browser runs in this pass. Source presence is
 | Category create, localized name/description, slug and parent | Product schema service → transactional Taxonomy sync | Entry path inspected; further validation and integration review pending |
 | Category SEO at creation | Product category SEO storage | Blank copy omitted; unsupported nonblank writes refused before any owner write; two regression definitions unrun (`5fff2ad4c0796d53b3603aee91a20b105d7b71ec`) |
 | Category tree and ordering | Taxonomy hierarchy → Product directory | Snapshot, ordering and cycle checks inspected; mutation review pending |
-| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move and exact-locale copy read/write exposed through GraphQL; Native transport, hierarchy revision and destructive semantics pending; no UI controls |
+| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move and exact-locale copy read/write exposed through GraphQL; owner-local delete preflight added, deletion/Native transport and hierarchy revision pending; no UI controls |
 | Category image set/replace/remove | Product admission → Taxonomy presentation → Media | Admission source inspected; owner retention, revision and delivery review pending |
 | Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Exact-locale SEO read/replace/clear exposed through GraphQL and receipt-backed owner ports; Native, route metadata, overrides and sitemap review pending |
 | Product create/update/delete, publish/unpublish/archive | CatalogService, command port, receipts, events | Entry points identified; full mutation chain pending |
@@ -99,6 +99,15 @@ Do not change UI code; record any client-only defect separately for maintainer r
   with opaque revision text, explicit absence and full-locale replacement semantics.
   Foreign-tenant/actor and root-field source regressions extended, unrun. PostgreSQL
   integration, Native exposure, effective SEO precedence and route/sitemap fanout remain pending.
+- Added PostgreSQL read-only deletion preflight in the Product schema service and
+  selected schema read port (products:manage). It verifies live same-ID owner membership,
+  direct Taxonomy children (even outside the Product live subset), image/cover references,
+  primary Product and navigation/virtual assignments, external clone/group dependencies,
+  local schema/attribute/SEO data, and live virtual subtree rules. Rule rows are paged and
+  parsed; invalid stored rules fail closed. This is advisory only, not deletion admission:
+  the final command must repeat dependency checks under owner locks and compose Flex,
+  Media, route/history and other capability cleanup before committing. No delete mutation,
+  mounted preflight transport, or runtime verification is claimed.
 - Next backend slice: establish Product-authorized category mutation admission,
   exact current owner revision, descendant/schema impact under the existing tenant
   fence, dependent membership/deletion refusal, SEO and Media cleanup, and selected

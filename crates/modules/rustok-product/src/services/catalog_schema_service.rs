@@ -540,6 +540,34 @@ pub struct ProductAttributeGroupRecord {
     pub code: String,
 }
 
+/// Known owner-local dependencies observed in a single delete preflight snapshot.
+/// An empty list is not permission to delete: host capability and route cleanup
+/// still require a transaction-bound owner command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogCategoryDeleteDependency {
+    ChildCategory,
+    PrimaryProduct,
+    ProductAssignment,
+    VirtualProductAssignment,
+    VirtualSubtreeRule,
+    ClonedSchemaSource,
+    InheritedAttributeGroup,
+    ExternalAttributeGroupBinding,
+    LocalSchemaAssignment,
+    LocalAttributeGroup,
+    LocalAttributeBinding,
+    LocalSeo,
+    Image,
+    Cover,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogCategoryDeletePreflight {
+    pub category_id: Uuid,
+    pub dependencies: Vec<CatalogCategoryDeleteDependency>,
+}
+
 /// Product-owned localized SEO, separate from Taxonomy copy and SEO-module overrides.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogCategorySeoCopy {

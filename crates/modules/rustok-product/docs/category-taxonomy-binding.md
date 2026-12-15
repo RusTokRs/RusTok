@@ -486,3 +486,13 @@ independent. Commerce GraphQL exposes `catalogCategorySeo` and `updateCatalogCat
 The opaque resource revision travels unchanged as text; `copy: null` means no exact-locale
 SEO record. The mutation replaces both fields (omitted/null/blank clears each field), not
 a partial patch. Native exposure, effective SEO projection and runtime evidence are open.
+
+### Category deletion preflight (advisory)
+
+The selected Product schema read port `read_category_delete_preflight` requires products:manage.
+A PostgreSQL repeatable-read read-only snapshot reports known Product dependencies and canonical
+Taxonomy children/image/cover references. It reports retained product assignments, cloned schema
+sources, inherited/external groups, local schema/group/binding/SEO rows and live virtual subtree
+rules. An empty list is not delete authorization: the final owner command must repeat checks under
+locks and perform host capability cleanup, including Flex, Media and route history. No destructive
+operation or mounted transport is supplied by this slice.

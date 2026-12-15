@@ -120,6 +120,61 @@ impl ProductCatalogSchemaService {
         Ok(result)
     }
 
+    /// Advisory snapshot of known Product and Taxonomy delete dependencies.
+    /// This is read-only; callers must never treat an empty result as delete
+    /// authorization or reuse the snapshot as the final transactional guard.
+    pub async fn category_delete_preflight(
+        &self,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> CommerceResult<super::CatalogCategoryDeletePreflight> {
+        if tenant_id.is_nil() || category_id.is_nil() {
+            return Err(CommerceError::Validation("invalid category identity".into()));
+        }
+        if self.db.get_database_backend() != DatabaseBackend::Postgres {
+            return Err(rustok_core::error::Error::External(
+                "Product category deletion dependency checks require PostgreSQL".into(),
+            ).into());
+        }
+        let txn = self.db.begin().await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").await?;
+        load_live_category_owner_in(self, &txn, tenant_id, category_id).await?;
+        let dependencies = self.category_delete_dependencies_in(&txn, tenant_id, category_id).await?;
+        txn.commit().await?;
+        Ok(super::CatalogCategoryDeletePreflight { category_id, dependencies })
+    }
+
+    /// Reusable owner-local checks. A future delete command must call this
+    /// again under the exclusive schema fence and its owner locks.
+    async fn category_delete_dependencies_in(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> CommerceResult<Vec<super::CatalogCategoryDeleteDependency>> {
+        use super::CatalogCategoryDeleteDependency as D;
+        let facts = self.taxonomy().category_delete_facts_in_tx(txn, tenant_id, category_id).await?;
+        let mut dependencies = Vec::new();
+        for (present, dependency) in [(facts.has_children, D::ChildCategory),
+            (facts.has_image, D::Image), (facts.has_cover, D::Cover)] {
+            if present { dependencies.push(dependency); }
+        }
+        // Never rely on ON DELETE SET NULL / CASCADE to detach another
+        // aggregate silently. Historical Product rows also count as references.
+        for (dependency, sql) in CATEGORY_DELETE_REFERENCE_QUERIES {
+            if txn.query_one_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres, *sql,
+                vec![tenant_id.into(), category_id.into()],
+            )).await?.is_some() {
+                dependencies.push(*dependency);
+            }
+        }
+        if category_used_in_virtual_rule_in(txn, tenant_id, category_id).await? {
+            dependencies.push(D::VirtualSubtreeRule);
+        }
+        Ok(dependencies)
+    }
+
     /// Read exact localized copy, including absence and the canonical owner revision.
     pub async fn category_copy(
         &self,
@@ -553,6 +608,63 @@ struct ProductCategoryTaxonomyReadRow {
 struct CategoryNavigationPath {
     path: String,
     level: i32,
+}
+
+// Fixed owner-local queries; caller-controlled identifiers never enter SQL.
+// LIMIT 1 keeps the evidence bounded independently of dependent row counts.
+const CATEGORY_DELETE_REFERENCE_QUERIES: &[(super::CatalogCategoryDeleteDependency, &str)] = &[
+    (super::CatalogCategoryDeleteDependency::PrimaryProduct,
+     "SELECT 1 FROM products WHERE tenant_id = $1 AND primary_category_id = $2 LIMIT 1"),
+    (super::CatalogCategoryDeleteDependency::ProductAssignment,
+     "SELECT 1 FROM product_categories WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
+    (super::CatalogCategoryDeleteDependency::VirtualProductAssignment,
+     "SELECT 1 FROM virtual_category_product_assignments WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
+    (super::CatalogCategoryDeleteDependency::ClonedSchemaSource,
+     "SELECT 1 FROM category_attribute_schema_assignments WHERE tenant_id = $1 AND cloned_from_category_id = $2 AND category_id <> $2 LIMIT 1"),
+    (super::CatalogCategoryDeleteDependency::InheritedAttributeGroup,
+     "SELECT 1 FROM category_attribute_groups g JOIN category_attribute_groups source ON source.tenant_id = g.tenant_id AND source.id = g.inherited_from_group_id WHERE g.tenant_id = $1 AND source.category_id = $2 AND g.category_id <> $2 LIMIT 1"),
+    (super::CatalogCategoryDeleteDependency::ExternalAttributeGroupBinding,
+     "SELECT 1 FROM category_attributes a JOIN category_attribute_groups g ON g.tenant_id = a.tenant_id AND g.id = a.group_id WHERE a.tenant_id = $1 AND g.category_id = $2 AND a.category_id <> $2 LIMIT 1"),
+    (super::CatalogCategoryDeleteDependency::LocalSchemaAssignment,
+     "SELECT 1 FROM category_attribute_schema_assignments WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
+    (super::CatalogCategoryDeleteDependency::LocalAttributeGroup,
+     "SELECT 1 FROM category_attribute_groups WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
+    (super::CatalogCategoryDeleteDependency::LocalAttributeBinding,
+     "SELECT 1 FROM category_attributes WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
+    (super::CatalogCategoryDeleteDependency::LocalSeo,
+     "SELECT 1 FROM catalog_category_seo_translations WHERE tenant_id = $1 AND category_id = $2 LIMIT 1"),
+];
+
+async fn category_used_in_virtual_rule_in(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    category_id: Uuid,
+) -> CommerceResult<bool> {
+    #[derive(FromQueryResult)]
+    struct RuleRow {
+        id: Uuid,
+        rule_config: Value,
+    }
+    // Parse the canonical rule shape, not a textual UUID comparison: accepted
+    // UUID spellings need not match the canonical hyphenated lowercase string.
+    let mut after: Option<Uuid> = None;
+    loop {
+        let rows = RuleRow::find_by_statement(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT id, rule_config FROM catalog_categories WHERE tenant_id = $1 AND id <> $2 AND deleted_at IS NULL AND kind = 'virtual' AND ($3::uuid IS NULL OR id > $3) ORDER BY id LIMIT 128",
+            vec![tenant_id.into(), category_id.into(), after.into()],
+        )).all(txn).await?;
+        if rows.is_empty() { return Ok(false); }
+        for row in &rows {
+            let rule = parse_virtual_category_rule_v1(&row.rule_config).map_err(|_| {
+                super::taxonomy_projection_error("persisted virtual category rule is invalid during deletion preflight")
+            })?;
+            if rule.primary_category_subtree_id == Some(category_id) {
+                return Ok(true);
+            }
+        }
+        after = rows.last().map(|row| row.id);
+    }
 }
 
 fn validate_category_copy_snapshot(

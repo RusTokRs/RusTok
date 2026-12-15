@@ -310,6 +310,33 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         self.read_category_copy_in_tx(txn, tenant_id, category_id, &locale).await
     }
 
+    async fn category_delete_facts_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> Result<rustok_product::ports::taxonomy::ProductTaxonomyCategoryDeleteFacts, CommerceError> {
+        let rows = TaxonomyOwnerCategoryReader::load_scoped_categories_in_strict(
+            txn, tenant_id, TaxonomyScopeType::Module, Some("product"),
+            Some(&[category_id]), rustok_api::PLATFORM_FALLBACK_LOCALE,
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
+        ).await.map_err(map_taxonomy_read_error)?;
+        let [category] = rows.as_slice() else {
+            return Err(taxonomy_projection_error("category deletion owner is absent"));
+        };
+        if category.id != category_id || category.canonical_key != format!("product-category-{category_id}") {
+            return Err(taxonomy_projection_error("category deletion owner identity is invalid"));
+        }
+        let has_children = TaxonomyOwnerCategoryReader::module_category_has_children_in(
+            txn, tenant_id, category_id, "product",
+        ).await.map_err(map_taxonomy_read_error)?;
+        Ok(rustok_product::ports::taxonomy::ProductTaxonomyCategoryDeleteFacts {
+            has_children,
+            has_image: category.image_media_id.is_some(),
+            has_cover: category.cover_media_id.is_some(),
+        })
+    }
+
     async fn move_category_in_tx(
         &self,
         txn: &DatabaseTransaction,

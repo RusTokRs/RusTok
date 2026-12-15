@@ -305,3 +305,10 @@ retention, visibility and delivery path; no additional Media reference is held.
 - `ProductCatalogSchemaWritePort::update_category_seo` replaces both fields of one locale using the observed resource revision, with receipt-backed authorization and PostgreSQL owner serialization. Blank/null clears a field; clearing both removes the locale row. The installed SEO revision trigger and existing category event/Translation journal are reused.
 - Commerce GraphQL `catalogCategorySeo(tenantId, categoryId, locale)` requires products:read; `updateCatalogCategorySeo(idempotencyKey, input)` requires products:manage. Both return categoryId, locale, opaque resourceRevision and optional exact-locale copy. The mutation input contains categoryId, locale, expectedResourceRevision, metaTitle and metaDescription (omitted/null/blank clears each field). No fallback, Taxonomy copy changes or SEO-module override writes.
 - Native transport, effective SEO projection and PostgreSQL runtime verification remain pending.
+
+### Category deletion dependency preflight
+
+`ProductCatalogSchemaReadPort::read_category_delete_preflight` is an advisory PostgreSQL-only
+read requiring products:manage. It returns typed known Product and Taxonomy dependency kinds,
+not a deletion permit; the final command must recheck under owner locks and coordinate external
+capability cleanup. GraphQL/Native exposure and actual deletion remain pending.
