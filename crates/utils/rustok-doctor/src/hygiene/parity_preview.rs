@@ -49,6 +49,7 @@ fn alternate_anchors(original: &str, witnesses: &[Witness],
 pub(super) struct Observed {
     pub(super) legacy: BTreeSet<Key>,
     legacy_multiple: BTreeMap<Key, usize>,
+    legacy_anchors: BTreeMap<Key, Vec<Option<usize>>>,
     pub(super) sql: BTreeSet<usize>,
     pub(super) lexical_guard: BTreeSet<usize>,
     pub(super) ast: BTreeSet<usize>,
@@ -58,7 +59,8 @@ pub(super) struct Observed {
 impl Observed {
     pub(super) fn scan(path: &Path, original: &str) -> Self {
         let mut result = Self {
-            legacy: BTreeSet::new(), legacy_multiple: BTreeMap::new(), sql: BTreeSet::new(),
+            legacy: BTreeSet::new(), legacy_multiple: BTreeMap::new(),
+            legacy_anchors: BTreeMap::new(), sql: BTreeSet::new(),
             lexical_guard: BTreeSet::new(), ast: BTreeSet::new(),
             parse_failed: false,
         };
@@ -68,9 +70,10 @@ impl Observed {
                 if sql { result.sql.insert(line); }
                 if guard { result.lexical_guard.insert(line); }
                 if ast { result.ast.insert(line); }
-            }, |line, rule| {
+            }, |line, rule, anchor| {
                 if validation_preview::RULES.contains(&rule) {
                     *ast_occurrences.entry((rule, line)).or_insert(0) += 1;
+                    result.legacy_anchors.entry((rule, line)).or_default().push(anchor);
                 }
             });
         for finding in findings.into_iter().filter(|finding|
@@ -106,6 +109,8 @@ struct Report {
     uncertain_guards: BTreeSet<Key>,
     witnesses: Vec<Witness>,
     possible_anchor_deltas: BTreeSet<(Key, Key)>,
+    // Shared line keys can still refer to distinct primary occurrences.
+    ast_anchor_deltas: BTreeMap<Key, (Vec<Option<usize>>, Vec<usize>)>,
     conditional_sql: Vec<usize>,
     conditional_validation: BTreeSet<Key>,
     split_sql_anchors: Vec<(usize, usize)>,
@@ -155,6 +160,22 @@ impl Report {
             .chain(self.conditional_sql.iter().map(|line| (RAW_SQL_INTERP.id(), *line))).collect());
     }
 
+    fn reconcile_ast_anchors(&mut self, observed: &Observed) {
+        for &key in &self.shared {
+            // The other two rules are lexical and do not expose AST anchors.
+            if key.0 == RAW_SQL_INTERP.id() || key.0 == "P-CHECK-THEN-UNWRAP" { continue; }
+            let mut legacy = observed.legacy_anchors.get(&key).cloned().unwrap_or_default();
+            let mut preview: Vec<_> = self.witnesses.iter()
+                .filter(|witness| witness.key == key && !witness.excluded)
+                .map(|witness| witness.anchor).collect();
+            legacy.sort_unstable();
+            preview.sort_unstable();
+            if legacy.is_empty() || !legacy.iter().copied().eq(preview.iter().copied().map(Some)) {
+                self.ast_anchor_deltas.insert(key, (legacy, preview));
+            }
+        }
+    }
+
     fn record_missing(&mut self, keys: impl IntoIterator<Item = Key>, incomplete: bool) {
         if incomplete {
             self.unassessed_legacy.extend(keys);
@@ -184,7 +205,8 @@ impl Report {
                 self.validation_incomplete
             };
             let has_delta = self.legacy_only.iter().chain(&self.unassessed_legacy)
-                .chain(&self.preview_only).any(|(id, _)| *id == rule);
+                .chain(&self.preview_only).any(|(id, _)| *id == rule)
+                || self.ast_anchor_deltas.keys().any(|(id, _)| *id == rule);
             let conditional = if rule == RAW_SQL_INTERP.id() {
                 !self.conditional_sql.is_empty()
             } else {
@@ -251,6 +273,7 @@ fn compare(path: &Path, original: &str) -> Report {
     report.multiple_evidence.sort_unstable();
     ordered_witnesses(&mut report.witnesses);
     report.reconcile_witnesses(original);
+    report.reconcile_ast_anchors(&observed);
     // Hints never move keys between categories, including incomplete groups.
     let missing = report.legacy_only.union(&report.unassessed_legacy).copied().collect();
     report.possible_anchor_deltas = alternate_anchors(original, &report.witnesses,
@@ -348,6 +371,7 @@ struct CorpusRow {
     legacy_multiple: usize,
     multiple_sql_origins: usize,
     uncertain_guards: usize,
+    ast_anchor_deltas: usize,
     incomplete_files: usize,
 }
 
@@ -370,6 +394,7 @@ impl CorpusRow {
         self.legacy_multiple += report.legacy_multiple.keys().filter(|(id, _)| *id == rule).count();
         self.multiple_sql_origins += count(&report.multiple_sql_origins);
         self.uncertain_guards += count(&report.uncertain_guards);
+        self.ast_anchor_deltas += report.ast_anchor_deltas.keys().filter(|(id, _)| *id == rule).count();
         self.incomplete_files += usize::from(report.parse_failed
             || if sql { report.sql_incomplete } else { report.validation_incomplete });
     }
@@ -385,6 +410,7 @@ impl CorpusRow {
         if self.legacy_multiple != 0 { blockers.push("multiple legacy findings"); }
         if self.multiple_sql_origins != 0 { blockers.push("multiple SQL origins"); }
         if self.uncertain_guards != 0 { blockers.push("uncertain guard evidence"); }
+        if self.ast_anchor_deltas != 0 { blockers.push("different or unavailable AST anchors"); }
         if self.incomplete_files != 0 { blockers.push("incomplete files"); }
         blockers
     }
@@ -773,4 +799,27 @@ fn oversized_root_does_not_remove_completed_root_evidence_or_legacy_fallback() {
     let (owners, keys) = report.rehearsal(&approved);
     assert_eq!(owners[rule], Producer::Legacy);
     assert_eq!(keys, Observed::scan(path, &source).legacy);
+}
+
+#[test]
+fn shared_ast_line_requires_matching_primary_byte_anchors() {
+    let rule = "P-RUST-IGNORED-VALIDATION-RESULT";
+    let key = (rule, 2);
+    let source = "fn f() {\n    let café = 1; validate();\n}";
+    let path = Path::new("src/service.rs");
+    let observed = Observed::scan(path, source);
+    let anchor = source.find("validate").unwrap();
+    assert_eq!(observed.legacy_anchors.get(&key), Some(&vec![Some(anchor)]));
+    let mut report = compare(path, source);
+    assert!(report.shared.contains(&key), "{report:?}");
+    assert!(!report.ast_anchor_deltas.contains_key(&key), "{report:?}");
+    // A different expression on the same line is not exact parity.
+    let witness = report.witnesses.iter_mut().find(|w| w.key == key).unwrap();
+    witness.anchor = source.find("café").unwrap();
+    report.reconcile_ast_anchors(&observed);
+    assert_eq!(report.ast_anchor_deltas[&key], (vec![Some(anchor)], vec![source.find("café").unwrap()]));
+    assert_eq!(report.rehearsal(&BTreeSet::from([rule])).0[rule], Producer::Legacy);
+    let mut row = CorpusRow::default();
+    row.observe(rule, &report, false);
+    assert!(row.blockers().contains(&"different or unavailable AST anchors"));
 }

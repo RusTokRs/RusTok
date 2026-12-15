@@ -36,7 +36,7 @@ pub(super) fn scan_observed(
     lines: &[crate::source::SourceLine<'_>],
     test_file: bool,
     scan_production: bool,
-) -> (Vec<AstFinding>, Vec<(usize, &'static str)>) {
+) -> (Vec<AstFinding>, Vec<(usize, &'static str, Option<proc_macro2::Span>)>) {
     let mut findings = suppressions::scan(file, test_file);
     let mut observations = Vec::new();
     if scan_production {

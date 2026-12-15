@@ -512,7 +512,7 @@ pub(crate) fn scan_crate_source_with_status(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
 ) -> (Vec<Finding>, Option<String>) {
-    scan_crate_source_observed(path, content, dev_only_crates, |_, _, _, _| {}, |_, _| {})
+    scan_crate_source_observed(path, content, dev_only_crates, |_, _, _, _| {}, |_, _, _| {})
 }
 
 // Migration fixtures observe the scanner's existing SQL, lexical guard
@@ -522,7 +522,7 @@ fn scan_crate_source_observed(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
     mut observe_line: impl FnMut(usize, bool, bool, bool),
-    mut observe_ast: impl FnMut(usize, &'static str),
+    mut observe_ast: impl FnMut(usize, &'static str, Option<usize>),
 ) -> (Vec<Finding>, Option<String>) {
     let file = source::report_path(path);
     let name = path
@@ -1000,8 +1000,14 @@ fn scan_crate_source_observed(
             scan.test_file,
             !scan.test_file && !scan.build_file,
         );
-        for (line, rule) in ast_occurrences {
-            observe_ast(line, rule);
+        #[cfg(test)]
+        let map = crate::dataflow::SourceMap::new(content, &parsed);
+        for (line, rule, _span) in ast_occurrences {
+            #[cfg(test)]
+            let anchor = _span.and_then(|span| map.as_ref()?.range(span).map(|range| range.start));
+            #[cfg(not(test))]
+            let anchor = None;
+            observe_ast(line, rule, anchor);
         }
         for finding in ast_findings {
             if finding.line == 0 || finding.line > scan.lines.len() {

@@ -17,7 +17,7 @@ use syn::{
 pub(super) fn scan_observed(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
-) -> (Vec<AstFinding>, Vec<(usize, &'static str)>) {
+) -> (Vec<AstFinding>, Vec<(usize, &'static str, Option<proc_macro2::Span>)>) {
     let mut visitor = RustPatternVisitor {
         source_lines: lines,
         ..RustPatternVisitor::default()
@@ -29,7 +29,7 @@ pub(super) fn scan_observed(
 #[derive(Default)]
 struct RustPatternVisitor<'a> {
     findings: Vec<AstFinding>,
-    observations: Vec<(usize, &'static str)>,
+    observations: Vec<(usize, &'static str, Option<proc_macro2::Span>)>,
     reported: BTreeSet<(usize, &'static str)>,
     source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
@@ -76,6 +76,25 @@ pub(super) fn conditional_statement(statement: &syn::Stmt) -> bool {
 }
 
 impl RustPatternVisitor<'_> {
+    // Preserve the precise primary anchor for migration comparison without
+    // changing the public line-based finding or its deduplication policy.
+    fn add_at(
+        &mut self,
+        span: proc_macro2::Span,
+        pattern_id: crate::catalog::Rule,
+        rule_name: &'static str,
+        severity: Severity,
+        message: impl Into<String>,
+        suggested_fix: impl Into<String>,
+    ) {
+        let line = span.start().line;
+        if line == 0 { return; }
+        self.add(line, pattern_id, rule_name, severity, message, suggested_fix);
+        if let Some(observation) = self.observations.last_mut() {
+            observation.2 = Some(span);
+        }
+    }
+
     fn add(
         &mut self,
         line: usize,
@@ -86,7 +105,7 @@ impl RustPatternVisitor<'_> {
         suggested_fix: impl Into<String>,
     ) {
         if line == 0 { return; }
-        self.observations.push((line, pattern_id.id()));
+        self.observations.push((line, pattern_id.id(), None));
         if !self.reported.insert((line, pattern_id.id())) { return; }
         self.findings.push(AstFinding {
             line,
