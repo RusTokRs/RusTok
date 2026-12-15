@@ -643,7 +643,9 @@ legacy statement windows; benign intervening statements, nested-scope
 shadows, detached replacements and receiver/target identity exclusions
 remain negative controls. Positive parity fixtures cover assignment,
 same-scope shadow, direct replacement and named decisions. Fixtures
-authored, unrun. The automatic Doctor job was blocked before compilation or
+authored, unrun. Negative parity assertions cover fresh revalidation,
+self-assignment, named-decision recomputation, unknown effects and detached
+replacement. The automatic Doctor job was blocked before compilation or
 tests because `cargo test --locked -p rustok-doctor` detected a pre-existing
 `Cargo.lock` drift; the same `--locked` blocker was present on the
 pre-change main head. No producer switch. D04.2 remains unchecked.
