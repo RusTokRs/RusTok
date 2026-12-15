@@ -572,7 +572,8 @@
         {
           "path": "crates/modules/rustok-auth/admin/src/transport/native_server_adapter.rs",
           "required_markers": [
-            "let (context, runtime) = oauth_mutation_context().await?;",
+            "let (context, runtime) = oauth_mutation_context(&scope).await?;",
+            "expected_scope.matches_native(tenant.id, auth.session_id)",
             ".list_oauth_apps(&context, None, limit)",
             "bind_admin_credential(&extensions, &auth, Some(request_context.locale)).await?"
           ],
