@@ -1,7 +1,7 @@
 //! D04.2 dataflow consumer; activation is gated by hygiene policy.
 use std::{collections::{BTreeMap, BTreeSet}, ops::Range, path::Path};
 
-use syn::{Expr, spanned::Spanned};
+use syn::{Expr, spanned::Spanned, visit::Visit};
 
 use crate::{
     catalog::rule::{CHECK_THEN_UNWRAP, RUST_INVERTED_RESULT_GUARD,
@@ -1397,6 +1397,58 @@ fn operation_target(expr: &Expr) -> Option<&Expr> {
     let GuardSink::Receiver(receiver) = sink_receiver(expr)? else { return None; };
     Some(receiver)
 }
+#[derive(Default)]
+struct LegacyPairKeys {
+    replacements: BTreeSet<(usize, usize, usize, usize)>,
+    stale: Vec<(Range<usize>, Range<usize>)>,
+}
+
+fn range_contains(outer: &Range<usize>, inner: &Range<usize>) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end && inner.start < inner.end
+}
+
+// The CFG preview must preserve the exact legacy statement-shape contract
+// until each rule is independently approved for producer cutover.
+fn legacy_pair_keys(file: &syn::File, map: &SourceMap) -> LegacyPairKeys {
+    struct Collector<'a> {
+        map: &'a SourceMap,
+        pairs: LegacyPairKeys,
+    }
+
+    impl<'ast> Visit<'ast> for Collector<'_> {
+        fn visit_block(&mut self, block: &'ast syn::Block) {
+            for pair in block.stmts.windows(2) {
+                if let Some((source, replacement)) =
+                    super::ast::validation_result_replacement(&pair[0], &pair[1])
+                    && let (Some(source), Some(replacement)) =
+                        (self.map.range(source.span()), self.map.range(replacement.span()))
+                {
+                    self.pairs.replacements.insert((
+                        source.start, source.end, replacement.start, replacement.end,
+                    ));
+                }
+            }
+
+            for index in 0..block.stmts.len().saturating_sub(1) {
+                if let Some((guard, target)) = super::ast::stale_validation_pair(
+                    &block.stmts[index],
+                    &block.stmts[index + 1],
+                    &block.stmts[index + 2..],
+                ) && let (Some(guard), Some(target)) =
+                    (self.map.range(guard.span()), self.map.range(target.span()))
+                {
+                    self.pairs.stale.push((guard, target));
+                }
+            }
+            syn::visit::visit_block(self, block);
+        }
+    }
+
+    let mut collector = Collector { map, pairs: LegacyPairKeys::default() };
+    collector.visit_file(file);
+    collector.pairs
+}
+
 
 fn preview(original: &str) -> Result<Preview, syn::Error> {
     let file = syn::parse_file(original)?;
@@ -1404,6 +1456,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
         return Ok(Preview { incomplete: true, ..Preview::default() });
     };
     let mut result = Preview::default();
+    let legacy_pairs = legacy_pair_keys(&file, &map);
     let incomplete = dataflow::visit_guarded_receivers(&file, guard_receiver, sink_receiver,
         |guard, sink, outcome, uncertain, conditional, if_anchor| {
             let (rule_id, sink_span) = match sink {
@@ -1489,6 +1542,12 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 result.incomplete = true;
                 return;
             };
+            if rule_id == RUST_STALE_VALIDATION.id()
+                && !legacy_pairs.stale.iter().any(|(legacy_guard, legacy_operation)|
+                    range_contains(legacy_guard, &guard) && range_contains(legacy_operation, &operation))
+            {
+                return;
+            }
             result.targets.push(TargetCandidate { rule_id, guard, operation, conditional });
         });
     result.incomplete |= targets_incomplete;
@@ -1511,6 +1570,11 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 result.incomplete = true;
                 return;
             };
+            if !legacy_pairs.replacements.contains(&(
+                source.start, source.end, replacement.start, replacement.end,
+            )) {
+                return;
+            }
             result.replacements.push(LifecycleCandidate {
                 rule_id: RUST_VALIDATION_RESULT_REPLACED.id(), source, success: Some(replacement),
                 anchor: anchor.start, conditional,
