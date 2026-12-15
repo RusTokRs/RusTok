@@ -515,6 +515,39 @@ mod flow_preview {
     }
 
     #[test]
+    fn append_through_mutable_alias_reaches_original_sql_after_scope_exit() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = ::std::string::String::new();
+    {
+        let alias = &mut sql;
+        alias.push_str(&format!("SELECT {}", value));
+    }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].formats.len(), 1);
+    }
+
+    #[test]
+    fn alias_replacement_does_not_send_append_to_old_target() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut first = ::std::string::String::new();
+    let mut second = ::std::string::String::new();
+    let mut alias = &mut first;
+    alias = &mut second;
+    alias.push_str(&format!("SELECT {}", value));
+    db.execute_unprepared(&first);
+    db.execute_unprepared(&second);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].sink.start, text.rfind("execute_unprepared").unwrap());
+    }
+
+    #[test]
     fn parse_failure_is_not_an_empty_completed_scan() {
         assert!(preview("fn f( {").is_err());
     }

@@ -176,12 +176,16 @@ pub(super) struct BindingFacts<T, P> {
     origins: Origins,
     constant: Constant<T>,
     aliases: Aliases,
+    // Positive syntactic reference candidates survive weakening of precise
+    // alias facts. They are never used to justify a strong update.
+    possible_aliases: BTreeSet<BindingId>,
     properties: BTreeMap<(PropertyOrigin, P), Evidence>,
 }
 
 impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
     pub(super) fn new(origins: Origins, constant: Constant<T>) -> Self {
-        Self { origins, constant, aliases: Aliases::Unknown, properties: BTreeMap::new() }
+        Self { origins, constant, aliases: Aliases::Unknown,
+            possible_aliases: BTreeSet::new(), properties: BTreeMap::new() }
     }
 
     pub(super) fn unknown() -> Self {
@@ -237,17 +241,27 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
     fn entries(&self) -> usize {
         // Count the binding slot, origin candidates, and property entries.
         // All individual collections have bounded sizes before addition.
-        1 + self.origins.candidates().map_or(0, BTreeSet::len) + self.aliases.entries() + self.properties.len()
+        1 + self.origins.candidates().map_or(0, BTreeSet::len) + self.aliases.entries()
+            + self.possible_aliases.len() + self.properties.len()
     }
 
     fn is_default(&self) -> bool {
         self.origins == Origins::unknown() && self.constant == Constant::Unknown
-            && self.aliases == Aliases::Unknown && self.properties.is_empty()
+            && self.aliases == Aliases::Unknown && self.possible_aliases.is_empty()
+            && self.properties.is_empty()
     }
 
     fn join_bounded(&self, other: &Self, limit: usize) -> Result<Self, FactError> {
         let mut result = Self::new(self.origins.join(&other.origins), self.constant.join(&other.constant));
         result.aliases = self.aliases.join(&other.aliases);
+        // Do not truncate positive reference alternatives or silently treat
+        // overflow as an empty set. A failed root exposes no partial result.
+        for &target in self.possible_aliases.union(&other.possible_aliases) {
+            if result.possible_aliases.len() >= MAX_ORIGINS || result.entries() >= limit {
+                return Err(FactError::Entries);
+            }
+            result.possible_aliases.insert(target);
+        }
         for (key, left) in &self.properties {
             let right = other.properties.get(key).copied().unwrap_or(Evidence::None);
             result.set_property_bounded(key.0, key.1.clone(), left.join(right), limit)?;

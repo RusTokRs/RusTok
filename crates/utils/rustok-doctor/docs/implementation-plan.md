@@ -115,16 +115,23 @@ target work and evidence, not functionality that already exists.
   definitions); local fragments retain their original property origins.
   Compound assignments preserve opaque control-flow/effect boundaries.
   Four regression fixtures authored, unrun. Input main: `3f3a256ff62d885260cb85f9523b0aabb23f75b1`.
-- Next implementation task: D04.1 — establish bounded receiver/alias
-  semantics for clear and append through references; improve format
-  classification and compare old/new producers. Unknown clear retains May
-  evidence; no strong reset from method spelling. Compound operand order,
-  arbitrary mutations, static format replacements, optional argument coverage,
+- D04.1 alias-append slice: bounded positive syntactic reference edges
+  survive precise-alias weakening and join across modeled branches. Selected
+  appends propagate May evidence across the observed local reference
+  component, with metered work, atomic failure on component limits, and
+  pruning on scope exit/replacement. This is not a complete alias model or
+  permission for strong updates. Five regression fixtures authored, unrun.
+  Input main: `05bf5f9d84a4578268135c7ab35b77f475535c2d`.
+- Next implementation task: D04.1 — narrow clear/reset contracts and
+  improve format classification, then compare old/new producers. Unknown
+  clear retains May evidence; no strong reset from method spelling or
+  possible aliases. Compound operand order, arbitrary mutations, opaque
+  reference creation, static format replacements, optional argument coverage,
   macro expansion, type resolution, full coverage and parity remain limited
   or unverified. D03 real-consumer exit evidence and scoped verification remain
   outstanding; no verified phase closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.1 SQL append candidates (see above).
+- Latest implementation slice: D04.1 SQL alias append candidates (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

@@ -172,8 +172,7 @@ impl Transfers {
         charge(state.entries() + 1)?;
         let mut next = state.clone();
         if let Some(append) = appends.get(&node) {
-            charge(8 * (next.entries() + 4))?;
-            next.append_candidate(append.target, append.source, node.0, append.property.clone())?;
+            next.append_candidate(append.target, append.source, node.0, append.property.clone(), charge)?;
         }
         for operation in &self.nodes[node.0] {
             // Account for nested snapshots, alias scans and property copies

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use super::{Aliases, BindingFacts, BindingId, Constant, DefinitionId, Evidence, FactError, Origins, PropertyOrigin, State, MAX_FACT_ENTRIES};
+use super::{Aliases, BindingFacts, BindingId, Constant, DefinitionId, Evidence, FactError, Origins, PropertyOrigin, State, MAX_FACT_ENTRIES, MAX_ORIGINS};
 
 const MAX_LITERAL_BYTES: usize = 4_096;
 
@@ -99,6 +99,7 @@ impl<P: Clone + Ord> BindingFacts<Literal, P> {
         if !clone_candidate {
             result.aliases = self.aliases.clone();
         }
+        result.possible_aliases = self.possible_aliases.clone();
         // Possible positive evidence survives a transfer conservatively. It
         // is still keyed to its original proof; no new proof is synthesized.
         result.retain_possible(self)?;
@@ -160,6 +161,7 @@ impl<P: Clone + Ord> State<Literal, P> {
                 }
                 let mut facts = BindingFacts::new(Origins::definition(definition), Constant::Unknown);
                 facts.aliases = Aliases::local(target);
+                facts.possible_aliases.insert(target);
                 if let Some(source) = self.facts.as_ref().and_then(|entries| entries.get(&target)) {
                     facts.retain_possible(source)?;
                 }
@@ -181,6 +183,7 @@ impl<P: Clone + Ord> State<Literal, P> {
         if matches!(&facts.aliases, Aliases::Local(targets) if targets.contains(&binding)) {
             facts.aliases = Aliases::Unknown;
         }
+        facts.possible_aliases.remove(&binding);
         // A missing sparse entry is unknown, not proof that the place has
         // no observers. Apply the same kill on both sides of a join.
         next.invalidate(&[binding], false)?;
@@ -192,25 +195,62 @@ impl<P: Clone + Ord> State<Literal, P> {
         Ok(())
     }
 
-    /// Add positive evidence for a syntactically selected append. The
-    /// receiver's prior candidates survive, and source candidates keep their
-    /// original identities. This is not a proof of the receiver's type or
-    /// of actual mutation through references. The ordinary opaque effect
-    /// still follows this operation.
-    pub(in crate::dataflow) fn append_candidate(
+    /// Add positive evidence to a receiver and its possible local reference
+    /// component. The source is snapshotted before any destination changes.
+    /// Unknown references are not evidence for arbitrary additional targets;
+    /// ordinary opaque invalidation still follows this candidate operation.
+    pub(in crate::dataflow) fn append_candidate<E: From<FactError>>(
         &mut self, binding: BindingId, source: Option<BindingId>,
         site: usize, property: Option<P>,
-    ) -> Result<(), FactError> {
-        let Some(mut target) = self.get(binding) else { return Ok(()); };
-        if let Some(source) = source.and_then(|id| self.get(id)) {
-            target.retain_possible(&source)?;
+        charge: &mut impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let Some(entries) = &self.facts else { return Ok(()); };
+        charge(8 * (self.entries() + 4))?;
+        let source = source.and_then(|id| entries.get(&id)).cloned();
+        if property.is_none() && source.as_ref().is_none_or(|facts| facts.properties.is_empty()) {
+            return Ok(());
         }
-        if let Some(property) = property {
-            target.set_property_bounded(PropertyOrigin::Mutation(site), property,
-                Evidence::May, MAX_FACT_ENTRIES)?;
+        let mut links: BTreeMap<BindingId, Vec<BindingId>> = BTreeMap::new();
+        for (&from, facts) in entries {
+            for &to in &facts.possible_aliases {
+                if entries.contains_key(&to) {
+                    links.entry(from).or_default().push(to);
+                    links.entry(to).or_default().push(from);
+                }
+            }
         }
-        target.weaken();
-        self.replace(binding, target)
+        let mut affected = BTreeSet::from([binding]);
+        let mut pending = VecDeque::from([binding]);
+        while let Some(current) = pending.pop_front() {
+            if let Some(neighbors) = links.get(&current) {
+                for &target in neighbors {
+                    charge(1)?;
+                    if !affected.contains(&target) {
+                        if affected.len() >= MAX_ORIGINS {
+                            return Err(FactError::Entries.into());
+                        }
+                        affected.insert(target);
+                        pending.push_back(target);
+                    }
+                }
+            }
+        }
+        let mut next = self.clone();
+        for target in affected {
+            charge(8 * (next.entries() + 4))?;
+            let Some(mut facts) = next.get(target) else { continue; };
+            if let Some(source) = &source {
+                facts.retain_possible(source)?;
+            }
+            if let Some(property) = &property {
+                facts.set_property_bounded(PropertyOrigin::Mutation(site), property.clone(),
+                    Evidence::May, MAX_FACT_ENTRIES)?;
+            }
+            facts.weaken();
+            next.replace(target, facts)?;
+        }
+        *self = next;
+        Ok(())
     }
 
     /// Apply a mutation/escape without claiming absence of a hazard.
@@ -235,6 +275,17 @@ impl<P: Clone + Ord> State<Literal, P> {
                 // place, so invalidate possible observers even in that case.
                 next.invalidate(&[binding], false)?;
                 next.replace(binding, BindingFacts::unknown())?;
+                // Binding IDs are lexical. Do not carry a reference edge to
+                // a departed place into a later iteration of the same scope.
+                let observers: Vec<_> = next.facts.as_ref().into_iter().flat_map(|facts|
+                    facts.iter().filter_map(|(&id, value)|
+                        value.possible_aliases.contains(&binding).then_some(id))).collect();
+                for observer in observers {
+                    if let Some(mut value) = next.get(observer) {
+                        value.possible_aliases.remove(&binding);
+                        next.replace(observer, value)?;
+                    }
+                }
             }
         }
         *self = next;
@@ -333,6 +384,57 @@ mod tests {
 
     fn put(flow: &mut Flow, binding: BindingId, id: usize, value: &str) {
         flow.assign(binding, DefinitionId(id), Value::Literal(text(value))).unwrap();
+    }
+
+    #[test]
+    fn append_through_weakened_reference_chain_keeps_may_evidence() {
+        let [x, y, z] = locals();
+        let mut flow = Flow::entry();
+        put(&mut flow, x, 0, "sql");
+        flow.assign(y, DefinitionId(1), Value::Borrow { target: x, mutable: true }).unwrap();
+        flow.assign(z, DefinitionId(2), Value::Borrow { target: y, mutable: true }).unwrap();
+        flow.effect(Effect::Unknown).unwrap();
+        assert_eq!(flow.get(z).unwrap().aliases(), &Aliases::Unknown);
+        flow.append_candidate(z, None, 4, Some("hazard"), &mut |_| Ok::<(), FactError>(())).unwrap();
+        for binding in [x, y, z] {
+            assert_eq!(flow.possible_properties(binding).copied().collect::<Vec<_>>(), ["hazard"]);
+            assert_eq!(flow.get(binding).unwrap().origins().known(), None);
+        }
+    }
+
+    #[test]
+    fn scope_exit_and_replacement_remove_old_reference_edges() {
+        let [x, y, z] = locals();
+        let mut flow = Flow::entry();
+        put(&mut flow, x, 0, "x");
+        put(&mut flow, z, 1, "z");
+        flow.assign(y, DefinitionId(2), Value::Borrow { target: x, mutable: true }).unwrap();
+        flow.effect(Effect::ScopeExit(x)).unwrap();
+        assert!(flow.get(y).unwrap().possible_aliases.is_empty());
+        put(&mut flow, x, 3, "new x");
+        flow.assign(y, DefinitionId(4), Value::Borrow { target: z, mutable: true }).unwrap();
+        flow.append_candidate(y, None, 5, Some("hazard"), &mut |_| Ok::<(), FactError>(())).unwrap();
+        assert_eq!(flow.possible_properties(x).count(), 0);
+        assert_eq!(flow.possible_properties(z).count(), 1);
+        put(&mut flow, y, 6, "owned");
+        assert!(flow.get(y).unwrap().possible_aliases.is_empty());
+    }
+
+    #[test]
+    fn joining_reference_alternatives_keeps_both_candidates_without_must() {
+        let [x, y, z] = locals();
+        let mut left = Flow::entry();
+        put(&mut left, x, 0, "x");
+        put(&mut left, z, 1, "z");
+        let mut right = left.clone();
+        left.assign(y, DefinitionId(2), Value::Borrow { target: x, mutable: true }).unwrap();
+        right.assign(y, DefinitionId(3), Value::Borrow { target: z, mutable: true }).unwrap();
+        right.effect(Effect::Unknown).unwrap();
+        let mut joined = left.join(&right).unwrap();
+        assert_eq!(joined.get(y).unwrap().aliases(), &Aliases::Unknown);
+        joined.append_candidate(y, None, 4, Some("hazard"), &mut |_| Ok::<(), FactError>(())).unwrap();
+        assert_eq!(joined.possible_properties(x).count(), 1);
+        assert_eq!(joined.possible_properties(z).count(), 1);
     }
 
     #[test]
