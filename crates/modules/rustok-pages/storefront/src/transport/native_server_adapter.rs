@@ -127,7 +127,7 @@ pub async fn read_admitted_section_routes(
         }
     }
     let routes = read_section_routes(
-        host.db(), tenant.id, locales, if pages_enabled { selected.as_ref() } else { None },
+        Some(&host), tenant.id, locales, if pages_enabled { selected.as_ref() } else { None },
         blog_enabled, forum_enabled,
     ).await.map_err(|_| ())?;
     Ok(Some(AdmittedStorefrontSectionRoutes { routes, blog_enabled, forum_enabled }))

@@ -1087,10 +1087,10 @@ async fn embedded_reference_reader_uses_caller_snapshot_and_keeps_inactive_refer
 }
 
 #[tokio::test]
-async fn locale_prefix_port_reads_verified_web_override_not_cached_settings() {
+async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
     use crate::homepage_web_routing::HomepageWebEdit;
     use rustok_api::{ChannelContext, ChannelResolutionSource};
-    use rustok_channel_ports::CHANNEL_LOCALE_PREFIX_READ_CLAIM;
+    use rustok_channel_ports::{CHANNEL_LOCALE_PREFIX_READ_CLAIM, CHANNEL_SECTION_ROUTES_READ_CLAIM};
     use sea_orm::{ConnectionTrait, Statement};
 
     let db = setup_db_for_port_tests().await;
@@ -1122,7 +1122,8 @@ async fn locale_prefix_port_reads_verified_web_override_not_cached_settings() {
         .await
         .unwrap();
 
-    let read = super::in_process_locale_prefix_read_port(db);
+    let read = super::in_process_locale_prefix_read_port(db.clone());
+    let section_routes = super::in_process_section_routes_read_port(db);
     let context = |tenant: Uuid| {
         PortContext::new(tenant.to_string(), PortActor::service("test-storefront"), "en", "locale-urls")
             .with_claim(CHANNEL_LOCALE_PREFIX_READ_CLAIM)
@@ -1142,14 +1143,14 @@ async fn locale_prefix_port_reads_verified_web_override_not_cached_settings() {
         resolution_trace: Vec::new(),
     };
     assert_eq!(read.hide_locale_prefix(context(tenant), &selected).await.unwrap(), None);
-    let edit = |target_id, expected_revision, hide_locale_prefix| HomepageWebEdit {
+    let edit = |target_id: Option<Uuid>, expected_revision, hide_locale_prefix| HomepageWebEdit {
         target_id,
         expected_revision,
         locale: "en".into(),
         segment: None,
         hide_locale_prefix,
-        blog_segment: None,
-        forum_segment: None,
+        blog_segment: target_id.is_none().then(|| "stories".into()),
+        forum_segment: target_id.is_some().then(|| "community".into()),
         site_locales: vec!["en".into()],
     };
     let updated = owner
@@ -1161,7 +1162,21 @@ async fn locale_prefix_port_reads_verified_web_override_not_cached_settings() {
         .await
         .unwrap();
     assert_eq!(read.hide_locale_prefix(context(tenant), &selected).await.unwrap(), Some(false));
+    let locales = ["ru".into(), "en".into()];
+    let aliases = section_routes
+        .read_section_aliases(context(tenant).with_claim(CHANNEL_SECTION_ROUTES_READ_CLAIM), &selected, &locales)
+        .await.unwrap();
+    assert_eq!(aliases[0].locale, "ru");
+    assert_eq!(aliases[0].blog_segment, None);
+    assert_eq!(aliases[1].blog_segment.as_deref(), Some("stories"));
+    assert_eq!(aliases[1].forum_segment.as_deref(), Some("community"));
     selected.target_value = Some("not-attached.example.test".into());
+    let aliases = section_routes
+        .read_section_aliases(context(tenant).with_claim(CHANNEL_SECTION_ROUTES_READ_CLAIM), &selected, &locales)
+        .await.unwrap();
+    assert_eq!(aliases[1].blog_segment.as_deref(), Some("stories"));
+    assert_eq!(aliases[1].forum_segment, None);
+
     assert_eq!(read.hide_locale_prefix(context(tenant), &selected).await.unwrap(), Some(true));
     assert_eq!(
         read.hide_locale_prefix(context(Uuid::new_v4()), &selected).await.unwrap_err().kind,

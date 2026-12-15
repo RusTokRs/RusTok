@@ -13,6 +13,10 @@ use rustok_channel_ports::{
     ChannelIdentity, ChannelReferenceConnection, ChannelReferenceReadError,
     ChannelReferenceReadPort, ChannelWriteReferenceError, ChannelWriteReferencePort,
 };
+use rustok_channel_ports::{
+    CHANNEL_SECTION_ROUTES_READ_CLAIM, ChannelSectionAliases, ChannelSectionRoutesReadPort,
+    DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
+};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -157,6 +161,59 @@ impl ChannelLocalePrefixReadPort for crate::ChannelService {
         )
         .await?;
         Ok(routing.hide_locale_prefix)
+    }
+}
+
+pub fn in_process_section_routes_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelSectionRoutesReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelSectionRoutesReadPort for crate::ChannelService {
+    async fn read_section_aliases(
+        &self,
+        context: PortContext,
+        selected: &rustok_api::ChannelContext,
+        locales: &[String],
+    ) -> Result<Vec<ChannelSectionAliases>, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::Service
+            || context.actor.id.trim().is_empty()
+            || !context.claims.iter().any(|claim| claim == CHANNEL_SECTION_ROUTES_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.section_routes_forbidden",
+                "Channel section routes require the dedicated service grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        if selected.id.is_nil()
+            || !matches!(selected.target_type.as_deref(), None | Some("web_domain"))
+            || budget > std::time::Duration::from_secs(30)
+        {
+            return Err(PortError::validation(
+                "channel.section_routes_request_invalid",
+                "Channel section routes require Web scope and a deadline within 30 seconds",
+            ));
+        }
+        let routing = bounded_channel_read(
+            budget,
+            self.storefront_homepage_web_routing(tenant_id, selected),
+            map_channel_error,
+        )
+        .await?;
+        Ok(locales.iter().map(|locale| {
+            let blog = routing.blog_segment(locale, locales);
+            let forum = routing.forum_segment(locale, locales);
+            ChannelSectionAliases {
+                locale: locale.clone(),
+                blog_segment: (blog != DEFAULT_BLOG_SEGMENT).then_some(blog),
+                forum_segment: (forum != DEFAULT_FORUM_SEGMENT).then_some(forum),
+            }
+        }).collect())
     }
 }
 

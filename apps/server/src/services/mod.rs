@@ -200,6 +200,9 @@ pub mod module_event_dispatcher {
                 rustok_channel::ports::in_process_locale_prefix_read_port(db.clone())
             });
             extensions.get_or_insert_with(|| {
+                rustok_channel::ports::in_process_section_routes_read_port(db.clone())
+            });
+            extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_active_identity_read_port(db.clone())
             });
             extensions.get_or_insert_with(|| {

@@ -24,6 +24,7 @@ mod public_module;
 mod public_options;
 #[cfg(feature = "embedded-read")]
 mod reference_read;
+mod section_routes;
 mod write_reference;
 
 pub use active_identity::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
@@ -52,6 +53,10 @@ pub use index_identity_transaction::ChannelIndexIdentityTransactionReadPort;
 #[cfg(feature = "embedded-read")]
 pub use reference_read::{
     ChannelReferenceConnection, ChannelReferenceReadError, ChannelReferenceReadPort,
+};
+pub use section_routes::{
+    CHANNEL_SECTION_ROUTES_READ_CLAIM, ChannelSectionAliases, ChannelSectionRoutesReadPort,
+    DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
 };
 pub use write_reference::ChannelIdentity;
 #[cfg(feature = "embedded-write")]

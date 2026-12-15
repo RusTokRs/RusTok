@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::{ChannelContext, TenantLocale};
+use rustok_channel_ports::{DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT};
 use rustok_core::tenant_validation::TenantIdentifierValidator;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
 use serde::{Deserialize, Serialize};
@@ -12,8 +13,6 @@ use crate::entities::{channel, channel_target};
 use crate::homepage_assignments::ChannelHomepages;
 
 pub const DEFAULT_SHOP_SEGMENT: &str = "shop";
-pub const DEFAULT_BLOG_SEGMENT: &str = "blog";
-pub const DEFAULT_FORUM_SEGMENT: &str = "forum";
 pub const LEGACY_SHOP_URLS_SETTING: &str = "storefront_shop_urls";
 pub const MAX_ROUTE_LOCALES: usize = 128;
 const MAX_TARGET_ROUTING_OVERRIDES: usize = 128;
