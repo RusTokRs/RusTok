@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 transaction-after-finalization preview (see D05; D04 verification remains pending).
+- Latest implementation slice: D05.2 retry-on-unclassified-error preview (see D05; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1485,6 +1485,13 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   Transaction-named identifiers remain heuristics, not resolved SQLx/DB
   transaction types. Three fixtures authored, unrun; no activation. Input
   main: `aba955611190e570b53adcd72d210f21002575a6`.
+  Fourth implementation slice: test-only retry-on-unclassified-error preview
+  links a mutation result declaration to a direct `is_err()` guard and a
+  same-operation retry in that guard's then branch. The result binding,
+  mutation target and receiver must retain singleton root-local identities;
+  extra reads, changed operands, unknown origins and non-dominating paths
+  suppress candidates. Three fixtures authored, unrun; no activation. Input
+  main: `5579005a1bf7926404e4dae552b095704936364f`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.

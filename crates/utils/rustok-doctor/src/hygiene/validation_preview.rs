@@ -1112,6 +1112,98 @@ fn transaction_after_finalization_preview(path: &Path, original: &str) -> (Vec<s
     (witnesses, flow_incomplete)
 }
 
+// D05.2: retry on every error without visible classification. The first
+// result and retry operands must retain exact local identities.
+#[cfg(test)]
+fn retry_unclassified_mutation_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::RUST_RETRY_UNCLASSIFIED_MUTATION;
+
+    struct Mutation<'a> {
+        method: &'a syn::Ident,
+        target: &'a Expr,
+        receiver: Option<&'a Expr>,
+        awaited: bool,
+    }
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if !path.attrs.is_empty() || path.qself.is_some() { return None; }
+        path.path.get_ident()
+    }
+    fn mutation(expr: &Expr, retry: bool) -> Option<Mutation<'_>> {
+        let mut value = peel(expr)?;
+        if retry {
+            let Expr::Try(tried) = value else { return None; };
+            if !tried.attrs.is_empty() { return None; }
+            value = peel(&tried.expr)?;
+        }
+        let awaited = if let Expr::Await(awaited) = value {
+            if !awaited.attrs.is_empty() { return None; }
+            value = peel(&awaited.base)?;
+            true
+        } else { false };
+        let (method, target, receiver) = match value {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 =>
+                (name(&call.func)?, call.args.first()?, None),
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.args.len() == 1 && name(&call.receiver).is_some() =>
+                (&call.method, call.args.first()?, Some(call.receiver.as_ref())),
+            _ => return None,
+        };
+        name(target)?;
+        operation_name(method, &["save", "insert", "update", "delete", "remove", "persist"])
+            .then_some(Mutation { method, target, receiver, awaited })
+    }
+    fn select_initial(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+        let call = mutation(expr, false)?;
+        Some((call.target, call.receiver))
+    }
+    fn select_retry(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+        let call = mutation(expr, true)?;
+        Some((call.target, call.receiver))
+    }
+    fn select_guard(guard: &syn::ExprIf) -> Option<&Expr> {
+        if !guard.attrs.is_empty() || guard.else_branch.is_some() { return None; }
+        let Expr::MethodCall(check) = peel(&guard.cond)? else { return None; };
+        if !check.attrs.is_empty() || check.turbofish.is_some() || !check.args.is_empty()
+            || check.method != "is_err" { return None; }
+        Some(&check.receiver)
+    }
+
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_unclassified_retries(&file, select_initial, select_guard, select_retry,
+        |source, retry, target_same, receiver_same, conditional| {
+            let (Some(first), Some(second)) = (mutation(source, false), mutation(retry, true)) else { return; };
+            if first.method != second.method || first.awaited != second.awaited
+                || !target_same || !receiver_same { return; }
+            let (Some(source), Some(sink)) = (map.range(source.span()), map.range(retry.span()))
+            else { return; };
+            let line = starts.partition_point(|start| *start <= sink.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (RUST_RETRY_UNCLASSIFIED_MUTATION.id(), line),
+                source, anchor: sink.start, sink,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete)
+}
+
 // Narrow one-argument call shapes, like the legacy adjacent-statement
 // rules. Select the original AST operand, never a reconstructed name.
 fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
@@ -3008,4 +3100,67 @@ fn f(tx: Tx, target: Id) -> Result<(), E> {
     assert_eq!(excluded.len(), 1);
     assert!(excluded[0].excluded);
     assert!(transaction_after_finalization_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn retry_unclassified_mutation_preview_tracks_nonadjacent_same_target_retry() {
+    use crate::catalog::rule::RUST_RETRY_UNCLASSIFIED_MUTATION;
+    let source = r#"fn f(repo: Repo, target: Id) -> Result<(), E> {
+    let result = repo.save(target);
+    let marker = 1;
+    if result.is_err() { repo.save(target)?; }
+    Ok(())
+}
+fn free(target: Id) -> Result<(), E> {
+    let result = save(target);
+    if result.is_err() { save(target)?; }
+    Ok(())
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = retry_unclassified_mutation_preview(path, source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect::<BTreeSet<_>>(),
+        BTreeSet::from([4, 9]), "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|f| f.pattern_id == RUST_RETRY_UNCLASSIFIED_MUTATION.id()).map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([8]));
+}
+
+#[test]
+fn retry_unclassified_mutation_preview_rejects_changed_inputs_and_inspected_errors() {
+    let source = r#"fn changed(repo: Repo, mut target: Id, other: Id) -> Result<(), E> {
+    let result = repo.save(target);
+    target = other;
+    if result.is_err() { repo.save(target)?; }
+    Ok(())
+}
+fn inspected(repo: Repo, target: Id) -> Result<(), E> {
+    let result = repo.save(target);
+    log_error(&result);
+    if result.is_err() { repo.save(target)?; }
+    Ok(())
+}
+fn different(repo: Repo, other: Repo, target: Id) -> Result<(), E> {
+    let result = repo.save(target);
+    if result.is_err() { other.save(target)?; }
+    Ok(())
+}"#;
+    let (witnesses, _) = retry_unclassified_mutation_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn retry_unclassified_mutation_preview_preserves_optional_and_test_scope() {
+    let source = r#"#[cfg(feature = "storage")]
+fn f(repo: Repo, target: Id) -> Result<(), E> {
+    let result = repo.save(target);
+    if result.is_err() { repo.save(target)?; }
+    Ok(())
+}"#;
+    let (witnesses, _) = retry_unclassified_mutation_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1);
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = retry_unclassified_mutation_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(retry_unclassified_mutation_preview(Path::new("src/service.rs"), "fn broken(").1);
 }

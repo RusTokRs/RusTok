@@ -1599,6 +1599,163 @@ pub(crate) fn visit_ordered_mutations(
     incomplete
 }
 
+// D05.2: link a mutation result declaration to a direct is_err guard and
+// a same-operation retry in that guard's then branch. The exact result
+// binding and both operation operands must retain singleton local origins.
+#[cfg(test)]
+pub(crate) fn visit_unclassified_retries(
+    file: &syn::File,
+    mut select_initial: impl for<'a> FnMut(&'a syn::Expr) -> Option<(&'a syn::Expr, Option<&'a syn::Expr>)>,
+    mut select_guard: impl for<'a> FnMut(&'a syn::ExprIf) -> Option<&'a syn::Expr>,
+    mut select_retry: impl for<'a> FnMut(&'a syn::Expr) -> Option<(&'a syn::Expr, Option<&'a syn::Expr>)>,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, bool, bool, bool),
+) -> bool {
+    use super::{NodeKind, DefinitionKind};
+    use crate::dataflow::traversal::direct_pattern;
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(analysis.root.uses.len() + analysis.definitions.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
+        let operand = |expr: &syn::Expr, work: &mut QueryBudget|
+            -> Result<Option<(BindingId, DefinitionId, NodeId, usize)>, super::GraphError> {
+            work.charge(128)?;
+            let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
+            let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
+            let usage = &analysis.root.uses[index];
+            let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
+            if usage.access == Access::Write { return Ok(None); }
+            let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
+            let UseLink::Reached { definitions, unknown } = &analysis.uses[index] else { return Ok(None); };
+            if *unknown || definitions.len() != 1 { return Ok(None); }
+            Ok(Some((binding, definitions[0], node, index)))
+        };
+        let mut sources = Vec::new();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let id = NodeId(index);
+            if !solution.at(id).is_some_and(State::is_reachable) { continue; }
+            let NodeKind::Bind(local) = &node.kind else { continue; };
+            let Some(init) = local.init.as_ref().filter(|init| init.diverge.is_none()) else { continue; };
+            let Some((target, receiver)) = select_initial(&init.expr) else { continue; };
+            if direct_pattern(&local.pat, 128).is_none() { continue; }
+            let Some([binding]) = analysis.root.pattern_defs.get(&std::ptr::from_ref(&local.pat)).map(Vec::as_slice) else {
+                incomplete = true;
+                continue;
+            };
+            let Some((definition_index, definition)) = analysis.definitions.iter().enumerate()
+                .find(|(_, definition)| definition.node == id && definition.binding == *binding
+                    && definition.kind == DefinitionKind::Declaration) else {
+                incomplete = true;
+                continue;
+            };
+            let Some(source_call) = transparent(&init.expr, 128) else { incomplete = true; continue; };
+            let Some(call_node) = analysis.graph.nodes.iter().enumerate().find_map(|(call_index, node)| {
+                matches!(&node.kind, NodeKind::Call(call) if std::ptr::eq(*call, source_call))
+                    .then_some(NodeId(call_index))
+            }) else { incomplete = true; continue; };
+            let target = match operand(target, &mut work) {
+                Ok(Some(value)) => value,
+                Ok(None) => { incomplete = true; continue; }
+                Err(_) => return true,
+            };
+            let receiver = match receiver {
+                Some(receiver) => match operand(receiver, &mut work) {
+                    Ok(Some(value)) => Some(value),
+                    Ok(None) => { incomplete = true; continue; }
+                    Err(_) => return true,
+                },
+                None => None,
+            };
+            sources.push((call_node, id, DefinitionId(definition_index), *binding,
+                init.expr.as_ref(), target, receiver));
+        }
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let NodeKind::IfFalse(owner) = &node.kind else { continue; };
+            if !solution.at(NodeId(index)).is_some_and(State::is_reachable)
+                || !owner.attrs.is_empty() || owner.else_branch.is_some() || owner.then_branch.stmts.len() != 1 {
+                continue;
+            }
+            let Some(checked_expr) = select_guard(owner) else { continue; };
+            let checked = match operand(checked_expr, &mut work) {
+                Ok(Some(value)) => value,
+                Ok(None) => { incomplete = true; continue; }
+                Err(_) => return true,
+            };
+            let [syn::Stmt::Expr(retry_expr, Some(_))] = owner.then_branch.stmts.as_slice() else { continue; };
+            let Some((retry_target_expr, retry_receiver_expr)) = select_retry(retry_expr) else { continue; };
+            let Some(retry_node) = analysis.graph.nodes.iter().enumerate().find_map(|(retry_index, node)| {
+                matches!(&node.kind, NodeKind::Try(expression) if std::ptr::eq(*expression, *retry_expr))
+                    .then_some(NodeId(retry_index))
+            }) else { incomplete = true; continue; };
+            let retry_target = match operand(retry_target_expr, &mut work) {
+                Ok(Some(value)) => value,
+                Ok(None) => { incomplete = true; continue; }
+                Err(_) => return true,
+            };
+            let retry_receiver = match retry_receiver_expr {
+                Some(receiver) => match operand(receiver, &mut work) {
+                    Ok(Some(value)) => Some(value),
+                    Ok(None) => { incomplete = true; continue; }
+                    Err(_) => return true,
+                },
+                None => None,
+            };
+            for &(source_call, definition_node, definition, result_binding, source_expr,
+                source_target, source_receiver) in &sources {
+                if work.charge(1).is_err() { return true; }
+                if checked.0 != result_binding || checked.1 != definition { continue; }
+                let target_same = source_target.0 == retry_target.0
+                    && source_target.1 == retry_target.1;
+                let receiver_same = match (source_receiver, retry_receiver) {
+                    (None, None) => true,
+                    (Some(left), Some(right)) => left.0 == right.0 && left.1 == right.1,
+                    _ => false,
+                };
+                if !target_same || !receiver_same { continue; }
+                match (analysis.graph.dominates(source_call, definition_node, &mut work),
+                    analysis.graph.dominates(definition_node, checked.2, &mut work),
+                    analysis.graph.dominates(checked.2, retry_node, &mut work)) {
+                    (Ok(true), Ok(true), Ok(true)) => {}
+                    (Ok(_), Ok(_), Ok(_)) => continue,
+                    _ => return true,
+                }
+                // The error result must be used only by this is_err check.
+                let mut other_read = false;
+                for (use_index, usage) in analysis.root.uses.iter().enumerate() {
+                    if work.charge(1).is_err() { return true; }
+                    if usage.resolution == Resolution::Local(result_binding)
+                        && usage.access != Access::Write && use_index != checked.3 {
+                        other_read = true;
+                        break;
+                    }
+                }
+                if other_read { continue; }
+                let reached = match analysis.graph.reachable(source_call, None, &mut work) {
+                    Ok(reached) => reached,
+                    Err(_) => return true,
+                };
+                match analysis.graph.hidden_consumer_on_route(source_call, checked.2, &reached, &mut work) {
+                    Ok(false) => {}
+                    Ok(true) => { incomplete = true; continue; }
+                    Err(_) => return true,
+                }
+                visit(source_expr, retry_expr, target_same, receiver_same,
+                    root.optional
+                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source_expr))
+                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(checked_expr))
+                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*retry_expr)));
+            }
+        }
+    }
+    incomplete
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
