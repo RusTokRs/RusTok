@@ -664,3 +664,40 @@ choice = { "\{" ->
         }
     }
 }
+
+#[test]
+fn private_term_graphs_do_not_materialize_unused_caller_schemas() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    use std::fmt::Write as _;
+
+    // Every term refers to the same public pattern. The old implementation
+    // copied its 64-variable set into thousands of private term schemas,
+    // exhausting the public schema budget without exporting a single name.
+    let names = (0..64)
+        .map(|index| format!("{{ $var-{index} }}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut source = format!("base = {names}\n");
+    for index in 0..4_000 {
+        writeln!(source, "-term-{index} = {{ base }}").unwrap();
+    }
+    source.push_str("public = { -term-0 }\n");
+    let schemas = extract_locale_entry_schemas("en", &source).unwrap();
+    assert_eq!(schemas.len(), 2);
+    assert_eq!(schemas["base"].value.as_ref().unwrap().variables.len(), 64);
+    assert!(schemas["public"].value.as_ref().unwrap().variables.is_empty());
+    assert!(build_fluent_bundle("en", &source).is_ok());
+
+    // Private nodes still participate in validation, even if unreachable from
+    // public messages. An empty memo entry denotes validation, not omission.
+    let missing = format!("{source}-unused = {{ absent }}\n");
+    assert!(matches!(
+        extract_locale_entry_schemas("en", &missing),
+        Err(BundleBuildError::UnresolvedReference { .. })
+    ));
+    let cycle = format!("{source}-unused = {{ -unused }}\n");
+    assert!(matches!(
+        extract_locale_entry_schemas("en", &cycle),
+        Err(BundleBuildError::CyclicReference { .. })
+    ));
+}

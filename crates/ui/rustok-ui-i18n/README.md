@@ -321,9 +321,11 @@ are unaffected; the separate runtime resolver limit remains 100 placeables.
 
 Expanded variable schemas are bounded per FTL resource by
 `MAX_SCHEMA_EXPANSION_UNITS` (16,777,216). Each attempted insertion during
-transitive schema materialization charges 64 units plus the variable name's
+transitive public message schema materialization charges 64 units plus the variable name's
 UTF-8 length, before allocating a copy. Repeated references to one target in
-a pattern merge its variables once. Exceeding the budget produces
+a pattern merge its variables once. Private term values and attributes still
+participate in missing-reference and cycle validation, but their local variable
+sets are not materialized or charged as public caller schemas. Exceeding the budget produces
 `BundleBuildError::SchemaExpansionLimit`; it is not a measured memory cap or
 a limit on reference depth, catalog count, or raw FTL source size.
 

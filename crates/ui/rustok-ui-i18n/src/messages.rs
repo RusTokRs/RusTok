@@ -596,7 +596,7 @@ fn insert_schema_node(
     Ok(())
 }
 
-/// Per-resource budget for materializing transitive variable schemas.
+/// Per-resource budget for materializing transitive public message variable schemas.
 /// Each attempted variable insertion costs 64 units plus its UTF-8 byte length.
 /// This bounds both retained names and repeated union work; units are not
 /// measured heap bytes. The budget is independent of reference-chain depth.
@@ -643,6 +643,15 @@ fn resolve_node_variables(
         };
 
         if exiting {
+            // Term edges participate in graph validation, but no caller ever
+            // inherits a term's variable set. Mark the node complete without
+            // materializing an unobservable schema or charging its unions to
+            // the public schema budget.
+            if matches!(node, SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)) {
+                visiting.remove(node);
+                memo.insert(node.clone(), BTreeSet::new());
+                continue;
+            }
             let mut variables = BTreeSet::new();
             for variable in &contract.direct_variables {
                 charge_schema_variable(locale, remaining, variable)?;

@@ -657,3 +657,12 @@ variables during interpolation and selector evaluation. They cannot enter a
 selector's default branch. Omitted term-local selector parameters still use
 that branch without inheriting external arguments. Low-level regression
 sources cover both paths; scoped Rust verification remains pending.
+
+### Private term graph validation without schema materialization
+
+Term values and attributes remain in the complete reference graph, including
+unreachable nodes and cycles. Their local variable sets are not inherited by
+public message callers, so the graph completion memo no longer expands these
+unused schemas. The public schema expansion budget and all public variable
+unions remain unchanged. Regression sources cover thousands of shared term
+references and unreachable missing/cyclic dependencies. Verification pending.
