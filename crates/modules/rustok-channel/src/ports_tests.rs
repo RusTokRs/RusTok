@@ -1220,3 +1220,91 @@ async fn web_routing_ports_read_verified_web_override_not_cached_settings() {
         PortErrorKind::NotFound
     );
 }
+
+#[tokio::test]
+async fn homepage_projection_keeps_target_locale_and_tenant_scopes() {
+    use crate::homepage_assignments::{ChannelHomepages, HomepageEdit, in_process_homepage_read_port};
+    use rustok_channel_ports::{
+        CHANNEL_HOMEPAGE_READ_CLAIM, ChannelHomepageAssignment as Assignment,
+        ChannelHomepageSelection, ChannelHomepageSlot as Slot,
+    };
+    use sea_orm::{ConnectionTrait, Statement};
+
+    let db = setup_db_for_port_tests().await;
+    let tenant = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO tenants (id, name, slug) VALUES (?, 'Tenant', 'homepage-tenant')",
+        [tenant.into()],
+    )).await.unwrap();
+
+    let port = in_process_homepage_read_port(db.clone());
+    let context = |tenant: Uuid, locale: &str| PortContext::new(
+        tenant.to_string(), PortActor::service("pages"), locale, "homepage-test",
+    ).with_claim(CHANNEL_HOMEPAGE_READ_CLAIM)
+     .with_deadline(std::time::Duration::from_secs(2));
+    assert_eq!(port.read_homepage(context(tenant, "en"), None, Slot::Site).await.unwrap(),
+        Assignment::TenantWithoutChannels);
+    let owner = crate::ChannelService::new(db.clone());
+    let shared = Uuid::new_v4();
+    let per_target = Uuid::new_v4();
+    let legacy = Uuid::new_v4();
+    let mut profile = ChannelHomepages::default();
+    profile.legacy.insert("site".into(), legacy);
+    let channel = owner.create_channel(crate::CreateChannelInput {
+        tenant_id: tenant,
+        slug: "web".into(),
+        name: "Web".into(),
+        settings: None,
+    }).await.unwrap();
+    // Model an assignment imported by the pre-channel settings migration.
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE channels SET settings = ? WHERE id = ?",
+        [profile.into_settings(serde_json::json!({})).unwrap().to_string().into(), channel.id.into()],
+    )).await.unwrap();
+    let target = owner.add_target(channel.id, crate::CreateChannelTargetInput {
+        target_type: "web_domain".into(),
+        value: "store.example.test".into(),
+        is_primary: true,
+        settings: None,
+    }).await.unwrap();
+    let edit = |target_id, expected_revision, page_id| HomepageEdit {
+        target_id, expected_revision, page_id, locale: "en".into(), section: "site".into(),
+    };
+    let profile = owner.set_homepage_assignment(tenant, channel.id, edit(None, 0, Some(shared)))
+        .await.unwrap();
+    owner.set_homepage_assignment(tenant, channel.id, edit(Some(target.id), profile.revision, Some(per_target)))
+        .await.unwrap();
+    let mut selection = ChannelHomepageSelection {
+        id: channel.id, slug: "web".into(), web_domain: Some("store.example.test".into()),
+    };
+    let exact = |page_id| Assignment::Assigned { page_id, allow_locale_fallback: false };
+    assert_eq!(port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site).await.unwrap(),
+        exact(per_target));
+    assert_eq!(port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Category).await.unwrap(),
+        Assignment::Unassigned);
+    assert_eq!(port.read_homepage(context(tenant, "fr"), Some(&selection), Slot::Site).await.unwrap(),
+        Assignment::Assigned { page_id: legacy, allow_locale_fallback: true });
+    assert_eq!(port.read_homepage(context(Uuid::new_v4(), "en"), Some(&selection), Slot::Site).await.unwrap(),
+        Assignment::Unassigned);
+    let mut denied = context(tenant, "en");
+    denied.claims.clear();
+    assert_eq!(port.read_homepage(denied, Some(&selection), Slot::Site).await.unwrap_err().kind,
+        rustok_api::PortErrorKind::Forbidden);
+    selection.web_domain = Some("other.example.test".into());
+    assert_eq!(port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site).await.unwrap(),
+        exact(shared));
+    selection.slug = "different".into();
+    assert_eq!(port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site).await.unwrap(),
+        Assignment::Unassigned);
+
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(), "UPDATE channels SET is_active = 0, is_default = 0 WHERE id = ?", [channel.id.into()],
+    )).await.unwrap();
+    selection.slug = "web".into();
+    assert_eq!(port.read_homepage(context(tenant, "en"), Some(&selection), Slot::Site).await.unwrap(),
+        Assignment::Unassigned);
+    assert_eq!(port.read_homepage(context(tenant, "en"), None, Slot::Site).await.unwrap(),
+        Assignment::Unassigned);
+}

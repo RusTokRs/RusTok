@@ -206,6 +206,9 @@ pub mod module_event_dispatcher {
                 rustok_channel::ports::in_process_shop_routes_read_port(db.clone())
             });
             extensions.get_or_insert_with(|| {
+                rustok_channel::homepage_assignments::in_process_homepage_read_port(db.clone())
+            });
+            extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_active_identity_read_port(db.clone())
             });
             extensions.get_or_insert_with(|| {

@@ -415,3 +415,12 @@ the Channel runtime. The PostgreSQL fixture requires a disposable
 - [M7 SalesChannel Index source contract](../rustok-index/docs/m7-sales-channel-source.md)
 - [M7 Product-SalesChannel Freshness Witness](../rustok-product/docs/index-sales-channel-relation-freshness.md)
 - [Platform docs index](../../../docs/index.md)
+
+
+### Public storefront homepage assignment
+
+`ChannelHomepageReadPort` in `rustok-channel-ports` returns the page ID and
+whether publication may fall back to the tenant language. The owner resolves the
+exact active tenant/channel ID and slug, locale, slot and optional Web override.
+A tenant with inactive Channel records still has channels and does not qualify
+for pre-channel settings. Pages owns publication and visibility checks.

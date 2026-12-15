@@ -8,7 +8,11 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-use rustok_channel::{ChannelService, ChannelTargetType, homepage_assignments::ChannelHomepages};
+use rustok_api::{HostRuntimeContext, PortActor, PortContext};
+use rustok_channel_ports::{
+    CHANNEL_HOMEPAGE_READ_CLAIM, ChannelHomepageAssignment, ChannelHomepageReadPort,
+    ChannelHomepageSelection, ChannelHomepageSlot,
+};
 use rustok_tenant::TenantService;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
 use serde_json::Value;
@@ -34,11 +38,11 @@ pub enum StorefrontSection {
 }
 
 impl StorefrontSection {
-    const fn homepage_key(self) -> &'static str {
+    const fn homepage_slot(self) -> ChannelHomepageSlot {
         match self {
-            Self::Shop => "shop",
-            Self::Blog => "blog",
-            Self::Forum => "forum",
+            Self::Shop => ChannelHomepageSlot::Shop,
+            Self::Blog => ChannelHomepageSlot::Blog,
+            Self::Forum => ChannelHomepageSlot::Forum,
         }
     }
 
@@ -60,6 +64,14 @@ pub struct PublishedHomePage {
 }
 
 impl PageService {
+    /// Select the host's Channel assignment reader. No private Channel database fallback.
+    pub fn with_homepage_channel_host(mut self, host: Option<&HostRuntimeContext>) -> Self {
+        self.homepage_channel = host.and_then(|host| {
+            host.shared_get::<std::sync::Arc<dyn ChannelHomepageReadPort>>()
+        });
+        self
+    }
+
     /// Read the configured home using an already-admitted tenant, locale and channel.
     /// Unassigned, retired or channel-hidden pages resolve to no custom home.
     pub async fn storefront_home(
@@ -67,10 +79,9 @@ impl PageService {
         tenant_id: Uuid,
         locale: &str,
         default_locale: &str,
-        channel_slug: Option<&str>,
-        web_target: Option<&str>,
+        channel: Option<&ChannelHomepageSelection>,
     ) -> PagesResult<Option<PublishedHomePage>> {
-        self.storefront_home_with_cache(tenant_id, locale, default_locale, channel_slug, web_target, None)
+        self.storefront_home_with_cache(tenant_id, locale, default_locale, channel, None)
             .await
     }
 
@@ -79,13 +90,12 @@ impl PageService {
         tenant_id: Uuid,
         locale: &str,
         default_locale: &str,
-        channel_slug: Option<&str>,
-        web_target: Option<&str>,
+        channel: Option<&ChannelHomepageSelection>,
         cache: Option<PagesCacheReadRuntime>,
     ) -> PagesResult<Option<PublishedHomePage>> {
         let locale = normalize_locale(locale)?;
-        let Some((page_id, legacy)) = self
-            .storefront_assigned_page_id(tenant_id, &locale, channel_slug, web_target, "site", "pages", STOREFRONT_HOME_PAGE_ID)
+        let Some((page_id, allow_locale_fallback)) = self
+            .storefront_assigned_page_id(tenant_id, &locale, channel, ChannelHomepageSlot::Site, "pages", STOREFRONT_HOME_PAGE_ID)
             .await?
         else {
             return Ok(None);
@@ -100,10 +110,10 @@ impl PageService {
                 page_id,
                 &locale,
                 Some(&default_locale),
-                channel_slug,
+                channel.map(|selected| selected.slug.as_str()),
             )
             .await?;
-        let Some(landing) = landing.filter(|entry| legacy || entry.locale == locale) else {
+        let Some(landing) = landing.filter(|entry| allow_locale_fallback || entry.locale == locale) else {
             txn.commit().await?;
             return Ok(None);
         };
@@ -138,15 +148,13 @@ impl PageService {
         tenant_id: Uuid,
         locale: &str,
         default_locale: &str,
-        channel_slug: Option<&str>,
-        web_target: Option<&str>,
+        channel: Option<&ChannelHomepageSelection>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         self.storefront_category_layout_with_cache(
             tenant_id,
             locale,
             default_locale,
-            channel_slug,
-            web_target,
+            channel,
             None,
         )
         .await
@@ -157,19 +165,18 @@ impl PageService {
         tenant_id: Uuid,
         locale: &str,
         default_locale: &str,
-        channel_slug: Option<&str>,
-        web_target: Option<&str>,
+        channel: Option<&ChannelHomepageSelection>,
         cache: Option<PagesCacheReadRuntime>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         let locale = normalize_locale(locale)?;
-        let Some((page_id, legacy)) = self
-            .storefront_assigned_page_id(tenant_id, &locale, channel_slug, web_target, "category", "pages", STOREFRONT_CATEGORY_LAYOUT_PAGE_ID)
+        let Some((page_id, allow_locale_fallback)) = self
+            .storefront_assigned_page_id(tenant_id, &locale, channel, ChannelHomepageSlot::Category, "pages", STOREFRONT_CATEGORY_LAYOUT_PAGE_ID)
             .await?
         else {
             return Ok(None);
         };
         self.storefront_assigned_landing(
-            tenant_id, page_id, &locale, default_locale, channel_slug, legacy, cache,
+            tenant_id, page_id, &locale, default_locale, channel.map(|selected| selected.slug.as_str()), allow_locale_fallback, cache,
         )
         .await
     }
@@ -181,11 +188,10 @@ impl PageService {
         section: StorefrontSection,
         locale: &str,
         default_locale: &str,
-        channel_slug: Option<&str>,
-        web_target: Option<&str>,
+        channel: Option<&ChannelHomepageSelection>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         self.storefront_section_home_with_cache(
-            tenant_id, section, locale, default_locale, channel_slug, web_target, None,
+            tenant_id, section, locale, default_locale, channel, None,
         )
         .await
     }
@@ -196,19 +202,18 @@ impl PageService {
         section: StorefrontSection,
         locale: &str,
         default_locale: &str,
-        channel_slug: Option<&str>,
-        web_target: Option<&str>,
+        channel: Option<&ChannelHomepageSelection>,
         cache: Option<PagesCacheReadRuntime>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         let locale = normalize_locale(locale)?;
-        let Some((page_id, legacy)) = self
-            .storefront_assigned_page_id(tenant_id, &locale, channel_slug, web_target, section.homepage_key(), section.module_slug(), STOREFRONT_HOME_PAGE_ID)
+        let Some((page_id, allow_locale_fallback)) = self
+            .storefront_assigned_page_id(tenant_id, &locale, channel, section.homepage_slot(), section.module_slug(), STOREFRONT_HOME_PAGE_ID)
             .await?
         else {
             return Ok(None);
         };
         self.storefront_assigned_landing(
-            tenant_id, page_id, &locale, default_locale, channel_slug, legacy, cache,
+            tenant_id, page_id, &locale, default_locale, channel.map(|selected| selected.slug.as_str()), allow_locale_fallback, cache,
         )
         .await
     }
@@ -220,7 +225,7 @@ impl PageService {
         locale: &str,
         default_locale: &str,
         channel_slug: Option<&str>,
-        legacy: bool,
+        allow_locale_fallback: bool,
         cache: Option<PagesCacheReadRuntime>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         let locale = normalize_locale(locale)?;
@@ -231,51 +236,36 @@ impl PageService {
                 tenant_id, page_id, &locale, Some(&default_locale), channel_slug,
             )
             .await
-            .map(|landing| landing.filter(|entry| legacy || entry.locale == locale))
+            .map(|landing| landing.filter(|entry| allow_locale_fallback || entry.locale == locale))
     }
 
     async fn storefront_assigned_page_id(
         &self,
         tenant_id: Uuid,
         locale: &str,
-        channel_slug: Option<&str>,
-        web_target: Option<&str>,
-        section: &str,
+        channel: Option<&ChannelHomepageSelection>,
+        slot: ChannelHomepageSlot,
         legacy_module_slug: &str,
         legacy_setting: &str,
     ) -> PagesResult<Option<(Uuid, bool)>> {
-        if let Some(channel_slug) = channel_slug {
-            let service = ChannelService::new(self.db.clone());
-            let unavailable = |_| PagesError::validation("Channel homepage assignments are unavailable");
-            let Some(channel) = service.get_channel_by_slug(tenant_id, channel_slug).await.map_err(unavailable)?
-                .filter(|row| row.is_active)
-            else {
-                return Ok(None);
-            };
-            let profile = ChannelHomepages::from_channel_settings(&channel.settings).map_err(unavailable)?;
-            let target = if let Some(web_target) = web_target
-                .and_then(|value| ChannelTargetType::WebDomain.normalize_value(value)) {
-                service.homepage_targets(tenant_id, &[channel.id]).await.map_err(unavailable)?
-                    .into_iter()
-                    .find(|target| target.target_type == "web_domain" && target.value == web_target)
-                    .map(|target| target.id)
-            } else {
-                None
-            };
-            let legacy = profile.explicit(target, locale, section).is_none()
-                && !profile.shared.get(locale).is_some_and(|entries| entries.contains_key(section));
-            return Ok(profile.effective(target, locale, section).map(|id| (id, legacy)));
+        let unavailable = || PagesError::validation("Channel homepage assignments are unavailable");
+        let owner = self.homepage_channel.as_ref().ok_or_else(unavailable)?;
+        let context = PortContext::new(
+            tenant_id.to_string(),
+            PortActor::service("pages"),
+            locale,
+            Uuid::new_v4().to_string(),
+        )
+        .with_claim(CHANNEL_HOMEPAGE_READ_CLAIM)
+        .with_deadline(std::time::Duration::from_secs(2));
+        match owner.read_homepage(context, channel, slot).await.map_err(|_| unavailable())? {
+            ChannelHomepageAssignment::Assigned { page_id, allow_locale_fallback } => {
+                return Ok(Some((page_id, allow_locale_fallback)));
+            }
+            ChannelHomepageAssignment::TenantWithoutChannels if channel.is_none() => {}
+            _ => return Ok(None),
         }
-        // Keep the pre-channel path only for installations with no Channel
-        // records. An unresolved channel in a multi-channel tenant cannot fall
-        // back to another site's older assignment.
-        let (_, channel_count) = ChannelService::new(self.db.clone())
-            .list_channels(tenant_id, 1, 1)
-            .await
-            .map_err(|_| PagesError::validation("Channel homepage assignments are unavailable"))?;
-        if channel_count != 0 {
-            return Ok(None);
-        }
+        // The owner explicitly confirmed the unscoped tenant has no Channel rows.
         let Some(module) = TenantService::new(self.db.clone())
             .find_tenant_module(tenant_id, legacy_module_slug)
             .await?
@@ -314,6 +304,51 @@ fn nonblank(value: String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct HomepageOwner(Uuid, Uuid);
+
+    #[async_trait::async_trait]
+    impl ChannelHomepageReadPort for HomepageOwner {
+        async fn read_homepage(
+            &self,
+            context: PortContext,
+            selection: Option<&ChannelHomepageSelection>,
+            slot: ChannelHomepageSlot,
+        ) -> Result<ChannelHomepageAssignment, rustok_api::PortError> {
+            assert_eq!(context.tenant_id, self.0.to_string());
+            assert_eq!(context.locale, "fr");
+            assert!(context.claims.iter().any(|claim| claim == CHANNEL_HOMEPAGE_READ_CLAIM));
+            assert_eq!(slot, ChannelHomepageSlot::Site);
+            Ok(if selection.is_some_and(|channel| channel.slug == "web") {
+                ChannelHomepageAssignment::Assigned { page_id: self.1, allow_locale_fallback: false }
+            } else {
+                ChannelHomepageAssignment::TenantWithoutChannels
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn homepage_pages_uses_the_selected_owner_without_channel_tables() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let page = Uuid::new_v4();
+        let owner: std::sync::Arc<dyn ChannelHomepageReadPort> =
+            std::sync::Arc::new(HomepageOwner(tenant, page));
+        let host = HostRuntimeContext::new(db.clone()).with_shared_value(owner);
+        let pages = PageService::new(db, rustok_test_utils::mock_transactional_event_bus())
+            .with_homepage_channel_host(Some(&host));
+        let mut selection = ChannelHomepageSelection {
+            id: Uuid::new_v4(), slug: "web".into(), web_domain: None,
+        };
+        assert_eq!(pages.storefront_assigned_page_id(
+            tenant, "fr", Some(&selection), ChannelHomepageSlot::Site, "pages", STOREFRONT_HOME_PAGE_ID,
+        ).await.unwrap(), Some((page, false)));
+        selection.slug = "stale".into();
+        // A misbehaving provider cannot force the legacy settings lookup on scoped requests.
+        assert_eq!(pages.storefront_assigned_page_id(
+            tenant, "fr", Some(&selection), ChannelHomepageSlot::Site, "pages", STOREFRONT_HOME_PAGE_ID,
+        ).await.unwrap(), None);
+    }
 
     #[test]
     fn storefront_assignments_are_independent_exact_page_ids() {

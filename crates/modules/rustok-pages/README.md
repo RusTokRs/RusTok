@@ -95,6 +95,10 @@ enabled in the selected channel. These assignments do not change Product,
 navigation, checkout or existing URLs. Channel owns the stored configuration and
 the revision used for updates; Pages owns the published artifact and rechecks its
 tenant, channel visibility, language and integrity on every public read.
+The site root, category decoration and section roots ask the host-selected
+`ChannelHomepageReadPort` for the assignment. Pages does not read the Channel
+settings profile. An unavailable provider or an invalid selection never enables
+the single-site settings fallback.
 
 The separate Web URLs panel uses the same revision. It configures the localized
 Shop, Blog and Forum index paths and whether to display a language prefix. These

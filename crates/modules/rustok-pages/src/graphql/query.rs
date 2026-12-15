@@ -54,12 +54,12 @@ impl PagesQuery {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         PageService::new(db.clone(), event_bus.clone())
+            .with_homepage_channel_host(ctx.data_opt::<GraphqlRuntimeInputs>().map(|inputs| inputs.host()))
             .storefront_home_with_cache(
                 scope.tenant_id,
                 &locale,
                 &scope.default_locale,
-                scope.channel_slug.as_deref(),
-                scope.web_target.as_deref(),
+                scope.channel.as_ref(),
                 assigned_landing_cache(ctx),
             )
             .await
@@ -87,13 +87,13 @@ impl PagesQuery {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         PageService::new(db.clone(), event_bus.clone())
+            .with_homepage_channel_host(ctx.data_opt::<GraphqlRuntimeInputs>().map(|inputs| inputs.host()))
             .storefront_section_home_with_cache(
                 scope.tenant_id,
                 section,
                 &locale,
                 &scope.default_locale,
-                scope.channel_slug.as_deref(),
-                scope.web_target.as_deref(),
+                scope.channel.as_ref(),
                 assigned_landing_cache(ctx),
             )
             .await
@@ -112,12 +112,12 @@ impl PagesQuery {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         PageService::new(db.clone(), event_bus.clone())
+            .with_homepage_channel_host(ctx.data_opt::<GraphqlRuntimeInputs>().map(|inputs| inputs.host()))
             .storefront_category_layout_with_cache(
                 scope.tenant_id,
                 &locale,
                 &scope.default_locale,
-                scope.channel_slug.as_deref(),
-                scope.web_target.as_deref(),
+                scope.channel.as_ref(),
                 assigned_landing_cache(ctx),
             )
             .await
@@ -539,8 +539,7 @@ pub(super) async fn published_landing(
 struct StorefrontAssignmentScope {
     tenant_id: Uuid,
     default_locale: String,
-    channel_slug: Option<String>,
-    web_target: Option<String>,
+    channel: Option<crate::ChannelHomepageSelection>,
 }
 
 async fn storefront_assignment_scope(
@@ -581,11 +580,12 @@ async fn storefront_assignment_scope(
             && Some(channel.slug.as_str()) == channel_slug.as_deref()
             && channel.target_type.as_deref() == Some("web_domain"))
         .and_then(|channel| channel.target_value.clone());
+    let channel = request.and_then(|request| request.channel_id).zip(channel_slug)
+        .map(|(id, slug)| crate::ChannelHomepageSelection { id, slug, web_domain: web_target });
     Ok(StorefrontAssignmentScope {
         tenant_id,
         default_locale: tenant.default_locale.clone(),
-        channel_slug,
-        web_target,
+        channel,
     })
 }
 

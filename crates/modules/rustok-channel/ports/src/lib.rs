@@ -25,6 +25,7 @@ mod public_options;
 #[cfg(feature = "embedded-read")]
 mod reference_read;
 mod section_routes;
+mod homepage_read;
 mod shop_routes;
 mod write_reference;
 
@@ -58,6 +59,10 @@ pub use reference_read::{
 pub use section_routes::{
     CHANNEL_SECTION_ROUTES_READ_CLAIM, ChannelSectionAliases, ChannelSectionRoutesReadPort,
     DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
+};
+pub use homepage_read::{
+    CHANNEL_HOMEPAGE_READ_CLAIM, ChannelHomepageAssignment, ChannelHomepageReadPort,
+    ChannelHomepageSelection, ChannelHomepageSlot,
 };
 pub use shop_routes::{
     CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopLocaleRoute, ChannelShopRoutes,
