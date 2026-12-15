@@ -184,3 +184,9 @@ is proposed, not implemented. Current presentation admission validates public
 Media references and rejects nil UUIDs in either slot before consulting the
 validator. It does not establish a durable Media hold. Slot assignment identity,
 confirmed retention, detachment delivery and legacy cutover remain open.
+
+The additive assignment-slot migration is a schema expansion only. Existing
+image/cover references remain unprotected with NULL assignment IDs. No active
+writer or backfill may populate the slots before the complete retention cutover.
+The migration rejects unpaired, nil and same-row duplicated assignment IDs and
+refuses rollback when identities exist. These checks are not hold confirmation.

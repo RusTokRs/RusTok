@@ -2,7 +2,7 @@
 
 - Date: 2026-12-15
 - Decision status: Proposed
-- Implementation status: Not started
+- Implementation status: In progress
 - Owners: rustok-taxonomy and rustok-media maintainers; Product and other Category consumers
 - Extends: [Product image Media reference retention](./2026-10-17-product-image-media-reference-retention.md), [Owner-local operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md), [Contract-first Fluid Architecture](./2026-12-13-contract-first-fluid-architecture.md)
 - Supersedes: None
@@ -134,3 +134,13 @@ coverage.
 This proposal introduces a cross-owner lifecycle contract, not active retention.
 Until accepted and implemented with the complete cutover, existing Category
 image commands remain public-image validation plus local CAS only.
+
+### Source preparation (2026-12-15)
+
+The additive Taxonomy migration introduces nullable assignment slots with
+nonempty-asset, non-nil and same-row distinctness constraints. It intentionally
+leaves all current rows and writers unprotected; no IDs are populated by the
+migration or exposed by the existing editor. The storage checks do not prove
+Media ownership, cross-row uniqueness, ABA fencing or retention. Rollback refuses
+to drop populated slots. Do not populate them outside the coordinated writer and
+retention cutover. The proposal remains unaccepted; enforcement is not enabled.

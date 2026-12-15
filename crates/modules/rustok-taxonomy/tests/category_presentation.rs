@@ -11,7 +11,7 @@ use rustok_taxonomy::{
     sync_module_category_copy_in_tx,
 };
 use rustok_test_utils::db::setup_test_db;
-use sea_orm::{ActiveModelTrait, DatabaseConnection, Set, TransactionTrait};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseConnection, Set, Statement, TransactionTrait};
 use sea_orm_migration::prelude::SchemaManager;
 use uuid::Uuid;
 
@@ -515,4 +515,62 @@ async fn module_category_image_cas_keeps_the_unavailable_cover_and_other_present
     assert_eq!(cleared.cover_media_id, initial.cover_media_id);
     assert_eq!(cleared.icon_key, initial.icon_key);
     assert_eq!(cleared.color, initial.color);
+}
+
+#[tokio::test]
+async fn staged_media_assignment_columns_reject_unpaired_and_duplicate_slot_ids() {
+    let (db, service) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let category_id = create_term(&service, tenant_id, TaxonomyTermKind::Category, "Assignments").await;
+    let asset = Uuid::new_v4();
+    let assignment = Uuid::new_v4();
+    let other_assignment = Uuid::new_v4();
+    let backend = db.get_database_backend();
+
+    // Use the existing owner writer: it must still work and leave both
+    // assignment identities absent until the retention contract is wired.
+    let validator = FakeMediaValidator::new(tenant_id, [asset]);
+    service.set_category_presentation(
+        tenant_id,
+        admin(),
+        category_id,
+        SetTaxonomyCategoryPresentationInput {
+            icon_key: None, color: None,
+            image_media_id: Some(asset.into()), cover_media_id: None,
+            expected_revision: Some(0),
+        },
+        Some(&validator),
+    ).await.expect("legacy image write");
+    let probe = db.query_one_raw(Statement::from_sql_and_values(
+        backend,
+        "SELECT CASE WHEN image_assignment_id IS NULL AND cover_assignment_id IS NULL THEN 1 ELSE 0 END AS unprotected
+         FROM taxonomy_category_presentations WHERE tenant_id = $1 AND term_id = $2",
+        vec![tenant_id.into(), category_id.into()],
+    )).await.unwrap().unwrap();
+    assert_eq!(probe.try_get::<i32>("", "unprotected").unwrap(), 1);
+
+    for (sql, values) in [
+        (
+            "UPDATE taxonomy_category_presentations SET cover_assignment_id = $3, revision = 2 WHERE tenant_id = $1 AND term_id = $2",
+            vec![tenant_id.into(), category_id.into(), assignment.into()],
+        ),
+        (
+            "UPDATE taxonomy_category_presentations SET image_assignment_id = $3, revision = 2 WHERE tenant_id = $1 AND term_id = $2",
+            vec![tenant_id.into(), category_id.into(), Uuid::nil().into()],
+        ),
+        (
+            "UPDATE taxonomy_category_presentations SET cover_media_id = $3, image_assignment_id = $4, cover_assignment_id = $4, revision = 2 WHERE tenant_id = $1 AND term_id = $2",
+            vec![tenant_id.into(), category_id.into(), asset.into(), assignment.into()],
+        ),
+    ] {
+        assert!(db.execute_raw(Statement::from_sql_and_values(backend, sql, values)).await.is_err());
+    }
+
+    // Storage accepts separate candidate identities for slots sharing one asset.
+    // This fixture is deliberately not a Media hold or production writer.
+    db.execute_raw(Statement::from_sql_and_values(
+        backend,
+        "UPDATE taxonomy_category_presentations SET cover_media_id = $3, image_assignment_id = $4, cover_assignment_id = $5, revision = 2 WHERE tenant_id = $1 AND term_id = $2",
+        vec![tenant_id.into(), category_id.into(), asset.into(), assignment.into(), other_assignment.into()],
+    )).await.expect("distinct paired identities");
 }
