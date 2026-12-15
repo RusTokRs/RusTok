@@ -230,7 +230,7 @@ mod flow_preview {
         rule_id: &'static str,
         sink: Range<usize>,
         call_anchor: usize,
-        optional_root: bool,
+        conditional: bool,
         formats: Vec<Range<usize>>,
     }
 
@@ -427,7 +427,7 @@ mod flow_preview {
             }
         }
         let policy = dataflow::MutationPolicy { select: select_mutation, reset_pattern };
-        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(policy), select, |expr, properties, optional_root| {
+        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(policy), select, |expr, properties, conditional| {
             let Expr::MethodCall(call) = expr else { return; };
             let Some(sink) = map.range(call.method.span()) else {
                 incomplete.set(true);
@@ -439,7 +439,7 @@ mod flow_preview {
             };
             let formats = properties.into_iter().map(|(start, end)| start..end).collect();
             result.candidates.push(Candidate {
-                rule_id: RAW_SQL_INTERP.id(), sink, call_anchor: dot.start, optional_root, formats,
+                rule_id: RAW_SQL_INTERP.id(), sink, call_anchor: dot.start, conditional, formats,
             });
         });
         result.incomplete |= flow_incomplete || incomplete.get();
@@ -458,7 +458,7 @@ mod flow_preview {
         shared: Vec<usize>,
         multiple_preview_sinks: Vec<(usize, usize)>,
         excluded_preview_lines: Vec<usize>,
-        optional_root_lines: Vec<usize>,
+        conditional_lines: Vec<usize>,
         split_call_lines: Vec<(usize, usize)>,
         incomplete: bool,
     }
@@ -491,7 +491,7 @@ mod flow_preview {
                 excluded.insert(line);
                 continue;
             }
-            if candidate.optional_root {
+            if candidate.conditional {
                 optional.insert(line);
             }
             if line != method_line {
@@ -506,7 +506,7 @@ mod flow_preview {
             shared: legacy.intersection(&preview_lines).copied().collect(),
             multiple_preview_sinks: counts.into_iter().filter(|(_, count)| *count > 1).collect(),
             excluded_preview_lines: excluded.into_iter().collect(),
-            optional_root_lines: optional.into_iter().collect(),
+            conditional_lines: optional.into_iter().collect(),
             split_call_lines: split.into_iter().collect(),
             incomplete: preview.incomplete || parse_error.is_some(),
         })
@@ -549,24 +549,77 @@ fn production(db: Db, value: i32) {
     }
 
     #[test]
-    fn optional_root_is_reported_separately_from_unconditional_coverage() {
+    fn conditional_is_reported_separately_from_unconditional_coverage() {
         let text = r#"#[cfg(feature = "query")]
 fn f(db: Db, value: i32) {
     db.execute_unprepared(&format!("SELECT {}", value));
 }"#;
         let result = compare_fixture(text).unwrap();
         assert_eq!(result.shared, [3]);
-        assert_eq!(result.optional_root_lines, [3]);
+        assert_eq!(result.conditional_lines, [3]);
     }
 
     #[test]
-    fn optional_local_operand_does_not_silently_claim_complete_parity() {
+    fn optional_local_operand_retains_positive_evidence_on_enabled_path() {
         let text = r#"fn f(db: Db, value: i32) {
     let sql = format!("SELECT {}", value);
     #[cfg(feature = "query")]
     db.execute_unprepared(&sql);
 }"#;
-        assert!(compare_fixture(text).unwrap().incomplete);
+        let result = compare_fixture(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.shared, [4]);
+        assert_eq!(result.conditional_lines, [4]);
+    }
+
+    #[test]
+    fn optional_shadow_is_not_resolved_as_the_outer_binding() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let sql = format!("SELECT {}", value);
+    #[cfg(feature = "query")]
+    let sql = "SELECT 1";
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(result.incomplete);
+        assert!(result.candidates.is_empty());
+    }
+
+    #[test]
+    fn conditional_appends_and_resets_keep_enabled_and_disabled_paths() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql: ::std::string::String = ::std::format!("SELECT 1");
+    #[cfg(feature = "query")]
+    { sql.push_str(&format!(" {}", value)); }
+    #[cfg(feature = "reset")]
+    { sql.clear(); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert!(!result.candidates[0].conditional);
+    }
+
+    #[test]
+    fn nested_conditional_direct_format_has_conditional_call_metadata() {
+        let text = r#"fn f(db: Db, value: i32) {
+    #[cfg(feature = "query")]
+    { db.execute_unprepared(&format!("SELECT {}", value)); }
+    db.execute_unprepared(&format!("DELETE {}", value));
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+        assert!(result.candidates[0].conditional);
+        assert!(!result.candidates[1].conditional);
+    }
+
+    #[test]
+    fn unresolved_sink_operand_is_incomplete_not_proof_of_absence() {
+        let result = preview("fn f(db: Db) { db.execute_unprepared(&EXTERNAL_SQL); }").unwrap();
+        assert!(result.incomplete);
+        assert!(result.candidates.is_empty());
     }
 
     #[test]

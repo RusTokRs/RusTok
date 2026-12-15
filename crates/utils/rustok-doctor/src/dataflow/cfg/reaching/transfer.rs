@@ -43,9 +43,10 @@ impl Transfers {
         let mut paths = BTreeMap::new();
         for usage in &analysis.root.uses {
             work.charge(1)?;
-            if !usage.optional
-                && let Resolution::Local(binding) = usage.resolution
-            {
+            // Conditional execution is represented by CFG edges. A
+            // resolved local on the enabled path keeps its identity; an
+            // ambiguous conditional shadow still resolves as Unknown.
+            if let Resolution::Local(binding) = usage.resolution {
                 let _previous = paths.insert(usage.path, (binding, usage.access));
             }
         }
@@ -122,7 +123,7 @@ impl Transfers {
         let mut paths = BTreeMap::new();
         for usage in &analysis.root.uses {
             work.charge(1)?;
-            if !usage.optional && let Resolution::Local(binding) = usage.resolution {
+            if let Resolution::Local(binding) = usage.resolution {
                 let _previous = paths.insert(usage.path, (binding, usage.access));
             }
         }

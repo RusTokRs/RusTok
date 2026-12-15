@@ -337,6 +337,8 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
             let super::NodeKind::Call(expression) = &node.kind else { continue; };
             if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
             let Some(argument) = select(expression) else { continue; };
+            let conditional = root.optional
+                || analysis.root.optional_calls.contains(&std::ptr::from_ref(*expression));
             let mut properties = BTreeSet::new();
             if let Some(property) = classify(argument).candidate() {
                 properties.insert(property);
@@ -350,23 +352,26 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
                     (transparent(&reference.expr, 128), Access::SharedBorrow),
                 _ => (Some(argument), Access::Value),
             };
-            if let Some(syn::Expr::Path(path)) = place
-                && let Some(&usage_index) = paths.get(&std::ptr::from_ref(path))
-            {
-                let usage = &analysis.root.uses[usage_index];
-                // Optional uses are not currently projected from the
-                // reaching state. Do not report their absence as parity.
-                incomplete |= usage.optional;
-                if !usage.optional && usage.access == access
+            if let Some(syn::Expr::Path(path)) = place {
+                // Query only the exact modeled operand. On an enabled cfg
+                // edge a resolved local remains usable for May evidence.
+                // An unresolved path (including a conditional shadow or
+                // captured outer name) must not look like a clean scan.
+                if let Some((usage_index, usage)) = paths.get(&std::ptr::from_ref(path))
+                    .map(|&index| (index, &analysis.root.uses[index]))
+                    && usage.access == access
                     && let Resolution::Local(binding) = usage.resolution
                     && let Some(id) = analysis.use_nodes[usage_index]
                     && let Some(state) = solution.at(id)
+                    && state.is_reachable()
                 {
                     if work.charge(state.entries() + 1).is_err() { return true; }
                     properties.extend(state.possible_properties(binding).cloned());
+                } else {
+                    incomplete = true;
                 }
             }
-            if !properties.is_empty() { visit(expression, properties, root.optional); }
+            if !properties.is_empty() { visit(expression, properties, conditional); }
         }
     }
     incomplete

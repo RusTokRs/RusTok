@@ -145,15 +145,22 @@ target work and evidence, not functionality that already exists.
   anchors are reported separately; skipped optional local operands mark
   projection incomplete. Five regression fixtures authored, unrun. Input
   main: `3eada3e3b62a92e70edd78daf0cf48170f40968f`.
-- Next implementation task: D04.1 — reconcile remaining known parity
-  differences, document fixture coverage and the scoped verification gate.
-  Explicit reset coverage, compound operand order, arbitrary mutations,
-  opaque reference creation, optional transfers, macro expansion, type
-  resolution and full parity remain limited or unverified. D03 real-consumer
-  exit evidence and scoped verification remain outstanding; no verified
+- D04.1 conditional reconciliation slice: exact resolved operand identities
+  remain usable on CFG-enabled paths; unresolved selected local operands mark
+  the projection incomplete instead of implying absence. Append/reset and
+  assignment sources use the same resolved identities. Root-local optional
+  call identities distinguish nested cfg calls from unconditional ones.
+  Four new regression fixtures and one revised fixture, unrun. Input main:
+  `be7ca0117ae0027e8aa6fb0b9e83147f025672bf`.
+- Next implementation task: D04.2 — prepare fixture-only validation consumer
+  using the same identity/CFG/fact boundaries, while D04.1 verification
+  remains pending. Explicit reset coverage, compound operand order, arbitrary
+  mutations, opaque reference creation, macro expansion, type resolution and
+  full parity remain limited or unverified. D03 real-consumer exit evidence,
+  D04.3 corpus parity, and scoped verification remain outstanding; no verified
   phase closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.1 SQL parity coverage (see above).
+- Latest implementation slice: D04.1 SQL conditional reconciliation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -319,6 +326,26 @@ Line/depth maps, format/alias/append/clear evidence; same-line ordering, branch 
 | Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
 | --- | --- | --- |
 | `P-RAW-SQL-INTERP` | `L::check_rules` | `examples::sql_interpolation_tracks_direct_appends_and_scope_sensitive_clears`; `examples::sql_interpolation_follows_direct_aliases_and_nearest_shadow`; +1 named references; JSON 30, 31, 44 |
+
+D04.1 migration fixture acceptance matrix (authored, not executed):
+
+| Boundary | Required regression evidence / known difference |
+| --- | --- |
+| Direct format | Literal, raw, captures, named width/precision, escaped braces and unsupported templates; no change to rule identity |
+| Local values | Exact binding, replacement, borrow/clone, shadowing, independent absolute format replacement |
+| Control flow | Branch join, zero-iteration loop, detached calls, optional enabled/disabled paths; unreachable candidates may differ from lexical findings |
+| Mutation | Direct append, local fragments, bounded possible alias component, typed clear, conditional clear; arbitrary receiver semantics remain unresolved |
+| Coverage | Test/migration scope eligibility, optional roots and nested calls, ambiguous/unmapped operands, unsupported templates and resource limits |
+| Reporting | Original byte ranges; compare legacy dot-line against preview method range, preserve same-line multiplicity; one public producer |
+
+Verification gate: run `cargo check -p rustok-doctor`, `cargo test -p rustok-doctor`
+(including the SQL flow preview and existing lexical/JSON/CLI regressions),
+scoped Clippy and the repository remediation gate. Review the D04.3 selected
+corpus differences individually, including unsupported syntax and fallback
+coverage. No unchecked absence is a safety proof; no switch or removal of the
+lexical producer before the required evidence. These are acceptance criteria,
+not results. D04.1 remains unchecked; D04.2 fixture development can proceed
+without enabling either new production consumer.
 
 #### D04.2 — Validation and value identity (8)
 

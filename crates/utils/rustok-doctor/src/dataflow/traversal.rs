@@ -4,7 +4,7 @@
 //! transfer candidates, not resolved types, ownership or CFG reachability.
 //! Nested execution roots are discovered separately and never inherit local IDs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::{Ident, Span};
 use syn::{Attribute, BinOp, Block, Expr, FnArg, Pat, Signature, Stmt, spanned::Spanned, visit::{self, Visit}};
@@ -65,6 +65,9 @@ pub(super) enum ScopeKey {
 pub(super) struct Root {
     pub(super) bindings: Bindings,
     pub(super) uses: Vec<Occurrence>,
+    // Exact AST identities of calls inside conditional compilation.
+    // Bounded by the same traversal node budget as ordinary occurrences.
+    pub(super) optional_calls: BTreeSet<*const Expr>,
     pub(super) pattern_defs: BTreeMap<*const Pat, Vec<BindingId>>,
     pub(super) parameter_count: usize,
     pub(super) scopes: BTreeMap<ScopeKey, ScopeId>,
@@ -128,6 +131,7 @@ impl Root {
         Self {
             bindings: Bindings::new(limits),
             uses: Vec::new(),
+            optional_calls: BTreeSet::new(),
             pattern_defs: BTreeMap::new(),
             parameter_count: 0,
             scopes: BTreeMap::new(),
@@ -481,14 +485,20 @@ impl<'ast> Visit<'ast> for Root {
                 };
                 this.place(&value.expr, access);
             }
+            Expr::Call(_) | Expr::MethodCall(_) => {
+                if this.optional {
+                    this.optional_calls.insert(std::ptr::from_ref(expression));
+                }
+                visit::visit_expr(this, expression);
+            }
             Expr::Closure(_) | Expr::Async(_) | Expr::Const(_) => this.opaque(expression.span()),
             Expr::Macro(_) | Expr::Let(_) => this.opaque(expression.span()),
             // Reuse Syn child traversal only for supported expression shapes.
             // Types, item paths and patterns are deliberately not traversed.
             Expr::Array(_) | Expr::Await(_) | Expr::Binary(_) | Expr::Block(_)
-            | Expr::Break(_) | Expr::Call(_) | Expr::Cast(_) | Expr::Continue(_)
+            | Expr::Break(_) | Expr::Cast(_) | Expr::Continue(_)
             | Expr::Field(_) | Expr::Group(_) | Expr::Index(_) | Expr::Lit(_)
-            | Expr::Loop(_) | Expr::MethodCall(_) | Expr::Paren(_) | Expr::Range(_)
+            | Expr::Loop(_) | Expr::Paren(_) | Expr::Range(_)
             | Expr::Repeat(_) | Expr::Return(_) | Expr::Struct(_)
             | Expr::Try(_) | Expr::Tuple(_) | Expr::Unary(_) | Expr::Unsafe(_) =>
                 visit::visit_expr(this, expression),
