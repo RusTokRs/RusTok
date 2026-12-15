@@ -605,3 +605,53 @@ shared = { DATETIME($instant, dateStyle: "long", timeZone: "Asia/Tokyo") }
         ));
     }
 }
+
+#[test]
+fn explicit_calendar_preferences_convert_iso_dates_without_changing_input_calendar() {
+    let iso = "2025-01-15";
+    let gregorian = UiDateTimeFormatter::new("en-u-ca-gregory", Some(UiDateStyle::Long), None)
+        .unwrap()
+        .format(iso)
+        .unwrap();
+    assert_eq!(gregorian, "January 15, 2025");
+    for (calendar, year) in [
+        ("buddhist", "2568"),
+        ("japanese", "7"),
+        ("hebrew", "5785"),
+        ("persian", "1403"),
+        ("islamic-civil", "1446"),
+        ("roc", "114"),
+        ("indian", "1946"),
+    ] {
+        let locale = format!("en-u-ca-{calendar}");
+        let formatter = UiDateTimeFormatter::new(&locale, Some(UiDateStyle::Long), None).unwrap();
+        let text = formatter.format(iso).unwrap();
+        assert_ne!(text, gregorian, "{calendar}");
+        assert!(text.contains(year), "{calendar}: {text}");
+        assert_eq!(
+            text,
+            formatter.format("2025-01-15T00:00:00Z").unwrap(),
+            "{calendar}"
+        );
+    }
+
+    let time = UiDateTimeFormatter::new("en-u-hc-h23-nu-arab", None, Some(UiTimeStyle::Short))
+        .unwrap()
+        .format("2025-01-15T16:09:00")
+        .unwrap();
+    assert!(time.contains("١٦"), "{time}");
+    assert!(time.contains("٠٩"), "{time}");
+}
+
+#[test]
+fn invalid_datetime_preferences_do_not_silently_use_locale_defaults() {
+    for locale in ["en-u-ca-unknown", "en-u-hc-h99", "en-u-nu-foo-bar"] {
+        assert!(matches!(
+            UiDateTimeFormatter::new(locale, Some(UiDateStyle::Long), None),
+            Err(DateTimeFormatError::InvalidPreference)
+        ), "{locale}");
+    }
+    assert!(
+        UiDateTimeFormatter::new("en-u-co-phonebk", Some(UiDateStyle::Long), None).is_ok()
+    );
+}

@@ -20,7 +20,7 @@ use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_datetime::fieldsets::{T, YMD, YMDE, YMDET, YMDT};
 use icu_datetime::input::{Date, DateTime, Time};
-use icu_datetime::{DateTimeFormatter, NoCalendarFormatter};
+use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences, NoCalendarFormatter};
 use icu_locale::Locale;
 
 use crate::decimal::{is_safe_fluent_number, valid_number_literal};
@@ -55,6 +55,8 @@ pub enum UiTimeStyle {
 pub enum DateTimeFormatError {
     /// The complete Unicode locale is invalid or too long.
     InvalidLocale,
+    /// A recognized date/time preference key has an invalid value.
+    InvalidPreference,
     /// Neither date nor time was selected.
     MissingStyle,
     /// ICU4X could not construct the requested formatter.
@@ -75,6 +77,7 @@ impl fmt::Display for DateTimeFormatError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::InvalidLocale => "Invalid date/time formatting locale",
+            Self::InvalidPreference => "Invalid calendar, hour-cycle or numbering-system preference",
             Self::MissingStyle => "Date or time style is required",
             Self::FormatterUnavailable => "Date/time formatter is unavailable",
             Self::InvalidDateTime => "Invalid or out-of-range date/time",
@@ -119,7 +122,10 @@ impl UiDateTimeFormatter {
         let locale = normalize_unicode_locale(locale)
             .and_then(|locale| locale.parse::<Locale>().ok())
             .ok_or(DateTimeFormatError::InvalidLocale)?;
-        let prefs = (&locale).into();
+        // The infallible conversion drops unrecognized values of known keys.
+        // A requested calendar must not silently turn into the locale default.
+        let prefs = DateTimeFormatterPreferences::from_locale_strict(&locale)
+            .map_err(|_| DateTimeFormatError::InvalidPreference)?;
         let formatter = match (date_style, time_style) {
             (None, None) => return Err(DateTimeFormatError::MissingStyle),
             (None, Some(time)) => NoCalendarFormatter::try_new(

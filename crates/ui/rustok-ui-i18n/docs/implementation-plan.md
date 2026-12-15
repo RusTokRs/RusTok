@@ -583,3 +583,10 @@ contract in the callback itself, including direct raw bundle formatting. Regress
 sources cover malformed raw FluentNumber options, fallback source-catalog locale,
 and terminal date/time errors in eager, lazy and prepared catalogs. No new host
 context or cache owner is introduced. Scoped verification remains pending.
+
+Calendar systems follow-up: direct date/time formatting now uses ICU4X's strict
+preference conversion instead of silently discarding invalid known preference
+values (this does not prove support for every syntactically valid numbering system). Calendar conversion and hour-cycle/numbering-system regression sources
+were added. The catalog locale remains extension-free; Fluent calendar overrides
+and exact cross-engine calendar/data parity are not implemented by this change.
+Scoped verification is pending.

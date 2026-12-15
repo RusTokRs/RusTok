@@ -188,6 +188,8 @@ and wall times, plus offset-bearing timestamps converted to UTC. Both datetime p
 1–9 fractional digits. `format_unix_millis` displays UTC instants. `DateTimeFormatError` carries no raw
 input. Fluent `DATETIME($date, dateStyle: "long", timeStyle: "short")` uses the source catalog
 locale, with numeric values interpreted as UTC milliseconds. No machine time-zone inference.
+Invalid recognized Unicode date/time preferences return `DateTimeFormatError::InvalidPreference`
+from the direct formatter constructor; normal CLDR locale fallback remains engine-owned.
 
 For an explicit IANA zone (ASCII case-insensitive identifier), use `format_in_time_zone(value, zone)` or
 `format_unix_millis_in_time_zone(millis, zone)`, or `DATETIME($instant, timeZone: "Europe/Paris")`.

@@ -264,6 +264,9 @@ and are **not** implemented by the current runtime:
   Localized zone-name display, fractional-second display, individual ECMA-402
   fields and time styles long/full remain unsupported. The explicit formatter
   honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
+  Malformed or unrecognized values rejected by ICU4X's strict preference parser
+  return a typed error instead of being silently discarded. Unknown unrelated locale keys
+  and ordinary CLDR language fallback remain governed by ICU4X.
 - **`normalize_admin_locale` is host policy inside this crate.** It collapses
   every request to `ru` or `en` and exists only for packages that have not yet
   migrated to a Fluent catalog. Do not use it in new code.
