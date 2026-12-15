@@ -35,7 +35,7 @@ async fn setup() -> (
     OrderService,
 ) {
     let db = setup_test_db().await;
-    support::ensure_inventory_events_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
 
     let manager = SchemaManager::new(&db);
     let find_migration = |name: &str| {

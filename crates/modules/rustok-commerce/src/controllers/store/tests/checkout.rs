@@ -4,7 +4,7 @@ use super::*;
 async fn store_payment_collection_transport_reuses_active_collection_and_preserves_cart_context_metadata()
  {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -213,7 +213,7 @@ async fn store_payment_collection_transport_reuses_active_collection_and_preserv
 #[tokio::test]
 async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -569,7 +569,7 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
 #[tokio::test]
 async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and_no_fulfillment() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -782,7 +782,7 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
 #[tokio::test]
 async fn store_checkout_transport_rejects_customer_owned_cart_without_auth() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let owner_user_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -878,7 +878,7 @@ async fn store_checkout_transport_rejects_customer_owned_cart_without_auth() {
 #[tokio::test]
 async fn store_payment_collection_transport_returns_not_found_for_unknown_cart() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
     let tenant = TenantContext {
@@ -925,7 +925,7 @@ async fn store_payment_collection_transport_returns_not_found_for_unknown_cart()
 #[tokio::test]
 async fn store_checkout_transport_rejects_payment_collection_for_completed_cart() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
     let tenant = TenantContext {
@@ -1053,7 +1053,7 @@ async fn store_checkout_transport_rejects_payment_collection_for_completed_cart(
 #[tokio::test]
 async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -1240,7 +1240,7 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
 #[tokio::test]
 async fn store_order_transport_returns_customer_owned_order_after_checkout() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -1466,7 +1466,7 @@ async fn store_order_transport_returns_customer_owned_order_after_checkout() {
 #[tokio::test]
 async fn store_order_transport_rejects_order_for_another_customer() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let owner_user_id = Uuid::new_v4();
     let other_user_id = Uuid::new_v4();
@@ -1691,7 +1691,7 @@ async fn store_order_transport_rejects_order_for_another_customer() {
 #[tokio::test]
 async fn store_customer_me_transport_returns_customer_for_authenticated_user() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
