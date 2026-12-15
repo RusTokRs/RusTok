@@ -158,3 +158,11 @@ presentation CAS and Category deletion check protected detachment while holding
 the Category lock, returning a domain conflict before destructive work. This is
 an additional source guard, not an Events writer or release consumer. The SQL
 fence and proposed status remain unchanged; no verification has run.
+
+The sealed detachment event and named acknowledged Media release handler are
+now prepared in source. Their exact identity is the assignment UUID; the
+handler confirms absence after release through the selected Media pair. The
+boot-owned listener binding, Media authorization, transactional publisher and
+coordinated writer/fence replacement still need activation together. Digest
+regeneration and runtime verification remain pending; existing slots remain
+unprotected and the SQL fence is unchanged.

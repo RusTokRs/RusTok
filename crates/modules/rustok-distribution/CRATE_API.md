@@ -104,3 +104,12 @@ must prove paired public-delivery and retention authority and owner namespace
 admission before activation. No release or presentation mutation is implemented.
 
 `TaxonomyCategoryMediaRuntime` is an explicit trusted deployment binding of public image delivery and paired asset ports. The server publishes the retention port only if the selected public/read/write instances match the binding. Deployment selection must attest that all three belong to one Media owner. No automatic seed or fallback.
+
+The staged binding now supplies a named `taxonomy_category_media_release`
+EventHandler from the exact selected Media pair. It accepts only the validated
+sealed committed-detachment fact; calls Media release for the exact tenant,
+Taxonomy namespace, assignment and asset; then confirms absence by exact lookup.
+Failures return a handler error and do not acknowledge delivery. The same
+assignment/asset uses the same release key on replay. Registration into the
+boot-owned dispatcher and the authorized Media service identity remain pending;
+no publisher or subscriber is active. Regression definitions are unrun.

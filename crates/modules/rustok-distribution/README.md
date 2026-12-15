@@ -155,3 +155,14 @@ UI surface or missing historical publication is fabricated by this bridge.
 With `mod-ai` and `mod-order`, `build_runtime_extensions` installs one
 read-only factory when both owners are registered. See the
 [conversion example](../../../docs/modules/module-presets-plan.md#ai-order-worked-example).
+
+## Staged Category Media release listener
+
+The staged binding now supplies a named `taxonomy_category_media_release`
+EventHandler from the exact selected Media pair. It accepts only the validated
+sealed committed-detachment fact; calls Media release for the exact tenant,
+Taxonomy namespace, assignment and asset; then confirms absence by exact lookup.
+Failures return a handler error and do not acknowledge delivery. The same
+assignment/asset uses the same release key on replay. Registration into the
+boot-owned dispatcher and the authorized Media service identity remain pending;
+no publisher or subscriber is active. Regression definitions are unrun.

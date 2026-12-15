@@ -128,3 +128,13 @@ host-bound `ProductCategorySeoCopyReader`; other scopes keep their own Taxonomy
 copy. The reader is required for Product targets. Explicit SEO overrides and
 SEO template precedence are unchanged. This is an embedded source implementation,
 not evidence of separate-process or mounted public SEO parity.
+
+## Staged Category Media detachment delivery
+
+The sealed detachment event and named acknowledged Media release handler are
+now prepared in source. Their exact identity is the assignment UUID; the
+handler confirms absence after release through the selected Media pair. The
+boot-owned listener binding, Media authorization, transactional publisher and
+coordinated writer/fence replacement still need activation together. Digest
+regeneration and runtime verification remain pending; existing slots remain
+unprotected and the SQL fence is unchanged.

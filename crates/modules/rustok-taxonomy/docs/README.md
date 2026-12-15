@@ -197,3 +197,11 @@ protected detachment as a domain conflict under the canonical Category lock.
 Metadata-only updates retain both IDs. This is a temporary transactional guard,
 not detachment delivery; the SQL fence remains installed. No Events publisher or
 subscriber is activated, and the focused source regression is not executed.
+
+The sealed detachment event and named acknowledged Media release handler are
+now prepared in source. Their exact identity is the assignment UUID; the
+handler confirms absence after release through the selected Media pair. The
+boot-owned listener binding, Media authorization, transactional publisher and
+coordinated writer/fence replacement still need activation together. Digest
+regeneration and runtime verification remain pending; existing slots remain
+unprotected and the SQL fence is unchanged.

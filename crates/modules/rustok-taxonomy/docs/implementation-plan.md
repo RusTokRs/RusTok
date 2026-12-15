@@ -624,3 +624,11 @@ The regression is authored but not compiled or run. Next: wire a typed committed
 detachment event and named replay-safe Media consumer together, then enable the
 confirmed-retain writer, coordinated fence replacement and backfill. The ADR
 remains Proposed; there is no active retention guarantee.
+
+The sealed detachment event and named acknowledged Media release handler are
+now prepared in source. Their exact identity is the assignment UUID; the
+handler confirms absence after release through the selected Media pair. The
+boot-owned listener binding, Media authorization, transactional publisher and
+coordinated writer/fence replacement still need activation together. Digest
+regeneration and runtime verification remain pending; existing slots remain
+unprotected and the SQL fence is unchanged.

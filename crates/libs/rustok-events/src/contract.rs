@@ -12,7 +12,7 @@ use crate::{
     MarketplaceListingEvent, MarketplaceSellerEvent, ProductIndexRefreshEvent,
     RbacArtifactPermissionEvent, RbacRoleMutationEvent, ReactionsEvent,
     SalesChannelIndexRefreshEvent, SocialGraphRelationEvent, TranslationWorkflowEvent,
-    ValidateEvent, WorkflowSignalEvent,
+    TaxonomyCategoryMediaDetachedEvent, ValidateEvent, WorkflowSignalEvent,
 };
 
 pub(crate) mod sealed {
@@ -78,6 +78,8 @@ pub enum ContractEventPayload {
     WorkflowSignal(WorkflowSignalEvent),
     #[serde(rename = "auth_recovery_email")]
     AuthRecoveryEmail(AuthRecoveryEmailEvent),
+    #[serde(rename = "taxonomy_category_media_detached")]
+    TaxonomyCategoryMediaDetached(TaxonomyCategoryMediaDetachedEvent),
 }
 
 impl ContractEventPayload {
@@ -92,6 +94,7 @@ impl ContractEventPayload {
                 | Self::SalesChannelIndexRefresh(_)
                 | Self::WorkflowSignal(_)
                 | Self::AuthRecoveryEmail(_)
+                | Self::TaxonomyCategoryMediaDetached(_)
         )
     }
 
@@ -117,6 +120,7 @@ impl ContractEventPayload {
             Self::SalesChannelIndexRefresh(event) => event.event_type(),
             Self::WorkflowSignal(event) => event.event_type(),
             Self::AuthRecoveryEmail(event) => event.event_type(),
+            Self::TaxonomyCategoryMediaDetached(event) => event.event_type(),
         }
     }
 
@@ -142,6 +146,7 @@ impl ContractEventPayload {
             Self::SalesChannelIndexRefresh(event) => event.schema_version(),
             Self::WorkflowSignal(event) => event.schema_version(),
             Self::AuthRecoveryEmail(event) => event.schema_version(),
+            Self::TaxonomyCategoryMediaDetached(event) => event.schema_version(),
         }
     }
 }
@@ -169,6 +174,7 @@ impl ValidateEvent for ContractEventPayload {
             Self::SalesChannelIndexRefresh(event) => event.validate(),
             Self::WorkflowSignal(event) => event.validate(),
             Self::AuthRecoveryEmail(event) => event.validate(),
+            Self::TaxonomyCategoryMediaDetached(event) => event.validate(),
         }
     }
 }
@@ -388,6 +394,14 @@ impl ContractEventEnvelope {
                 return Err(EventValidationError::InvalidValue(
                     "intent_id",
                     "recovery email requires exact intent identity and no actor or causation".into(),
+                ).into());
+            }
+        }
+        if let ContractEventPayload::TaxonomyCategoryMediaDetached(event) = &self.event {
+            if self.id != event.assignment_id || self.correlation_id != event.assignment_id {
+                return Err(EventValidationError::InvalidValue(
+                    "assignment_id",
+                    "Category Media detachment requires exact assignment identity".into(),
                 ).into());
             }
         }

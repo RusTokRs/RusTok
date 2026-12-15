@@ -37,6 +37,7 @@ mod reactions;
 mod sales_channel_index;
 mod schema;
 mod social_graph;
+mod taxonomy_category_media;
 mod translation_workflow;
 mod types;
 pub mod validation;
@@ -126,6 +127,10 @@ pub use social_graph::{
     SOCIAL_GRAPH_RELATION_EVENT_SCHEMAS, SocialGraphRelationEvent,
     social_graph_relation_event_schema,
 };
+pub use taxonomy_category_media::{
+    TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_SCHEMA, TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_TYPE,
+    TaxonomyCategoryMediaDetachedEvent,
+};
 pub use translation_workflow::{
     TRANSLATION_WORKFLOW_EVENT_SCHEMAS, TranslationWorkflowEvent, translation_workflow_event_schema,
 };
@@ -141,6 +146,7 @@ pub use EventEnvelope as RootEventEnvelope;
 
 pub fn event_schema(event_type: &str) -> Option<&'static EventSchema> {
     schema::event_schema(event_type)
+        .or_else(|| (event_type == TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_TYPE).then_some(&TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_SCHEMA))
         .or_else(|| (event_type == AUTH_RECOVERY_EMAIL_REQUESTED_EVENT_TYPE).then_some(&AUTH_RECOVERY_EMAIL_EVENT_SCHEMA))
         .or_else(|| blog_comments_schedule_audit_event_schema(event_type))
         .or_else(|| checkout_operation_event_schema(event_type))
@@ -193,6 +199,7 @@ pub fn event_schemas() -> impl Iterator<Item = &'static EventSchema> {
         .chain(TRANSLATION_WORKFLOW_EVENT_SCHEMAS.iter())
         .chain(std::iter::once(&WORKFLOW_SIGNAL_EVENT_SCHEMA))
         .chain(std::iter::once(&AUTH_RECOVERY_EMAIL_EVENT_SCHEMA))
+        .chain(std::iter::once(&TAXONOMY_CATEGORY_MEDIA_DETACHED_EVENT_SCHEMA))
 }
 
 #[cfg(test)]

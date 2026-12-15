@@ -1,9 +1,11 @@
 //! Prepared Taxonomy retention adapter. Construction requires the selected
 //! Media read/write pair; no automatic registration or writer activation.
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use rustok_api::{PortContext, PortError};
+use rustok_api::{PortActor, PortContext, PortError};
+use rustok_core::{Error, events::{DomainEvent, EventEnvelope, EventHandler, HandlerResult}};
+use rustok_events::{ContractEventEnvelope, ContractEventPayload};
 use rustok_media_ports::{
     MediaAssetPorts, MediaAssetReference, MediaAssetReferenceInput,
     MediaAssetReferenceLookupRequest, MediaPublicImageProvider, parse_tenant_id,
@@ -46,6 +48,12 @@ impl TaxonomyCategoryMediaRuntime {
 
     pub fn retention(&self) -> Arc<dyn TaxonomyCategoryMediaRetentionPort> {
         self.retention.clone()
+    }
+
+    /// The host must register this only for the same admitted authority and
+    /// a deployment authorized for committed Taxonomy removal delivery.
+    pub fn release_handler(&self) -> Arc<dyn EventHandler> {
+        Arc::new(CategoryMediaReleaseHandler { media: self.assets.clone() })
     }
 }
 
@@ -123,10 +131,100 @@ impl TaxonomyCategoryMediaRetentionPort for TaxonomyCategoryMediaRetentionAdapte
     }
 }
 
+/// Named, acknowledged Events listener. It cannot be constructed from a
+/// browser command or an independently selected Media read/write pair.
+struct CategoryMediaReleaseHandler {
+    media: MediaAssetPorts,
+}
+
+const RELEASE_HANDLER: &str = "taxonomy_category_media_release";
+
+fn release_context(tenant_id: Uuid, assignment_id: Uuid, media_id: Uuid) -> PortContext {
+    PortContext::new(
+        tenant_id.to_string(),
+        PortActor::service(RELEASE_HANDLER),
+        "en",
+        assignment_id.to_string(),
+    )
+    .with_deadline(Duration::from_secs(2))
+    .with_idempotency_key(format!("taxonomy-category-release:{assignment_id}:{media_id}"))
+}
+
+fn confirm_release(expected: &MediaAssetReference, actual: &[MediaAssetReference]) -> Result<(), PortError> {
+    match actual {
+        [] => Ok(()),
+        [reference] if reference == expected => Err(PortError::unavailable(
+            "taxonomy.category_media_release_unconfirmed",
+            "Category Media release could not be confirmed",
+        )),
+        _ => Err(PortError::invariant_violation(
+            "taxonomy.category_media_hold_mismatch",
+            "Category Media reference scope does not match",
+        )),
+    }
+}
+
+fn delivery_error(error: PortError) -> Error {
+    // Keep provider details out of transport diagnostics.
+    Error::External(format!("Category Media release failed: {}", error.code))
+}
+
+#[async_trait]
+impl EventHandler for CategoryMediaReleaseHandler {
+    fn name(&self) -> &'static str {
+        RELEASE_HANDLER
+    }
+
+    fn handles(&self, _event: &DomainEvent) -> bool {
+        false
+    }
+
+    async fn handle(&self, _envelope: &EventEnvelope) -> HandlerResult {
+        Err(Error::Validation("Category Media release requires a sealed detachment fact".into()))
+    }
+
+    fn handles_contract(&self, payload: &ContractEventPayload) -> bool {
+        matches!(payload, ContractEventPayload::TaxonomyCategoryMediaDetached(_))
+    }
+
+    async fn handle_contract(&self, envelope: &ContractEventEnvelope) -> HandlerResult {
+        let payload = envelope.payload().map_err(|_| {
+            Error::Validation("Category Media detachment contract is invalid".into())
+        })?;
+        let ContractEventPayload::TaxonomyCategoryMediaDetached(fact) = payload else {
+            return Err(Error::Validation("Category Media detachment contract is required".into()));
+        };
+        let context = release_context(envelope.tenant_id(), fact.assignment_id, fact.media_id);
+        let expected = expected_reference(&context, fact.media_id, fact.assignment_id)
+            .map_err(delivery_error)?;
+
+        // The committed fact is the authority to release this generation only.
+        // Media's exact tuple mutation detects a conflicting reference identity.
+        self.media.write().release_asset_reference(
+            context.clone(),
+            expected.media_id,
+            MediaAssetReferenceInput {
+                owner_module: OWNER.to_owned(),
+                reference_id: expected.reference_id,
+            },
+        ).await.map_err(delivery_error)?;
+
+        // A write receipt can be historical. Only current absence from the
+        // same authority permits successful delivery/ACK. No error is swallowed.
+        let current = self.media.read().lookup_asset_references(
+            context,
+            MediaAssetReferenceLookupRequest {
+                owner_module: OWNER.to_owned(),
+                reference_ids: vec![expected.reference_id],
+            },
+        ).await.map_err(delivery_error)?;
+        confirm_release(&expected, &current.references).map_err(delivery_error)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_api::PortActor;
 
     fn context(tenant: Uuid) -> PortContext {
         PortContext::new(
@@ -135,6 +233,32 @@ mod tests {
             "en",
             "category-retention-test",
         )
+    }
+
+    #[test]
+    fn release_confirmation_rejects_live_mismatched_and_duplicate_references() {
+        let expected = expected_reference(&context(Uuid::new_v4()), Uuid::new_v4(), Uuid::new_v4()).unwrap();
+        assert!(confirm_release(&expected, &[]).is_ok());
+        assert!(confirm_release(&expected, std::slice::from_ref(&expected)).is_err());
+        assert!(confirm_release(&expected, &[expected.clone(), expected.clone()]).is_err());
+        assert!(confirm_release(&expected, &[MediaAssetReference {
+            media_id: Uuid::new_v4(), ..expected.clone()
+        }]).is_err());
+        assert!(confirm_release(&expected, &[MediaAssetReference {
+            tenant_id: Uuid::new_v4(), ..expected.clone()
+        }]).is_err());
+    }
+
+    #[test]
+    fn release_replay_identity_is_generation_and_asset_specific() {
+        let tenant = Uuid::new_v4();
+        let assignment = Uuid::new_v4();
+        let asset = Uuid::new_v4();
+        let first = release_context(tenant, assignment, asset);
+        let replay = release_context(tenant, assignment, asset);
+        assert_eq!(first.idempotency_key, replay.idempotency_key);
+        assert_ne!(first.idempotency_key, release_context(tenant, Uuid::new_v4(), asset).idempotency_key);
+        assert_ne!(first.idempotency_key, release_context(tenant, assignment, Uuid::new_v4()).idempotency_key);
     }
 
     #[test]
