@@ -272,6 +272,21 @@ work.
   PostgreSQL, runtime replay/rebuild and ranked query admission are unverified.
   Dictionary/schema invalidation and effective channel/price/stock admission
   must still be proved before enabling a scoped Index query.
+- Query Graph continuation (2026-12-15): Distribution translates the canonical
+  selection into one `AnyLinked(variants, AND(OR(Contains(axis_terms))))`
+  predicate. The linked field path remains root-qualified. Existing root filters
+  remain outside the Variant scope; future same-SKU price/stock predicates must
+  be composed inside it. A unit regression checks the predicate structure and
+  an isolated PostgreSQL fixture checks real sparse Red/Small and Blue/Large
+  variants, unused Green, cross-variant refusal, distinct Product count and
+  pagination. This is a graph building block, not public serving admission.
+  The 128-node Index query budget is smaller than the Product maximum of 160
+  pairs; full-budget parity remains unresolved and oversized graph requests
+  must fail shape validation, never truncate. The fixture includes that refusal.
+  Dictionary/effective-schema admission and revision invalidation still require
+  proof before public routing. Cargo check failed to start (exit 127);
+  PostgreSQL fixture and unit test not executed. No new schema version,
+  fallback, migration or serving adapter.
 - Next: verify effective category admission from the existing schema resolver,
   verify selected channel/Variant visibility and the owner list with real
   PostgreSQL fixtures, then connect scope-specific facet operations before totals,

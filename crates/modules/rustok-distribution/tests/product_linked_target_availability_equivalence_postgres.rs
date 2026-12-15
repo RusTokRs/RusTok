@@ -217,6 +217,89 @@ async fn localized_m8_scope_uses_current_owner_links_in_a_query_only_runtime() -
     cleanup
 }
 
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database"]
+async fn axis_terms_match_one_variant_before_count_and_pagination() -> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let result = run_axis_terms_scenario(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
+    use rustok_distribution::product_index::attribute_terms::variant_axis_scope;
+    use rustok_product_ports::{ProductVariantAxisSelection, VariantAxisValueInput};
+
+    seed_m8_variant_and_translation(&database.writer).await?;
+    let [color, axis, red, blue, green, red_value, blue_value] =
+        [601, 602, 603, 604, 605, 606, 607].map(Uuid::from_u128);
+    database.writer.execute_unprepared(&format!(
+        r#"
+        BEGIN;
+        INSERT INTO product_attributes (id, tenant_id, code, value_type, scope, is_filterable)
+            VALUES ('{color}', '{TENANT_ID}', 'color', 'select', 'both', TRUE);
+        INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code) VALUES
+            ('{red}', '{TENANT_ID}', '{color}', 'red'),
+            ('{blue}', '{TENANT_ID}', '{color}', 'blue'),
+            ('{green}', '{TENANT_ID}', '{color}', 'green');
+        INSERT INTO product_variant_axes (id, tenant_id, product_id, attribute_id, position)
+            VALUES ('{axis}', '{TENANT_ID}', '{PRODUCT_A_ID}', '{color}', 1);
+        INSERT INTO product_variant_axis_values (id, tenant_id, axis_id, option_id, position) VALUES
+            ('{}', '{TENANT_ID}', '{axis}', '{red}', 0),
+            ('{}', '{TENANT_ID}', '{axis}', '{blue}', 1),
+            ('{}', '{TENANT_ID}', '{axis}', '{green}', 2);
+        INSERT INTO product_variant_attribute_values (id, tenant_id, variant_id, attribute_id) VALUES
+            ('{red_value}', '{TENANT_ID}', '{VARIANT_A_ID}', '{color}'),
+            ('{blue_value}', '{TENANT_ID}', '{EXTRA_VARIANT_ID}', '{color}');
+        INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id) VALUES
+            ('{TENANT_ID}', '{red_value}', '{red}'),
+            ('{TENANT_ID}', '{blue_value}', '{blue}');
+        COMMIT;
+        "#, Uuid::from_u128(608), Uuid::from_u128(609), Uuid::from_u128(610)
+    )).await?;
+    let runtime = build_runtime(database).await?;
+    run_scheduler_until_idle(&runtime.scheduler, 40).await?;
+    for product in [PRODUCT_A_ID, PRODUCT_B_ID] {
+        materialize_current(&runtime, PRODUCT_SOURCE, product_key(product)?).await?;
+    }
+    for variant in [VARIANT_A_ID, VARIANT_B_ID, EXTRA_VARIANT_ID] {
+        materialize_current(&runtime, PRODUCT_VARIANT_SOURCE, variant_key(variant)?).await?;
+    }
+    let query_runtime = database.fresh_query_runtime().await?;
+    let [size, small, large] = [501, 503, 504].map(Uuid::from_u128);
+    let pair = |attribute_id, option_id| VariantAxisValueInput { attribute_id, option_id };
+    for (pairs, expected) in [
+        (vec![pair(color, red), pair(size, small)], true),
+        (vec![pair(color, blue), pair(size, large)], true),
+        (vec![pair(color, red), pair(size, large)], false),
+        (vec![pair(color, green)], false),
+        (vec![pair(color, red), pair(color, blue)], true),
+    ] {
+        let selection = ProductVariantAxisSelection::try_from(pairs)?;
+        let mut query = base_product_query()?;
+        query.filter = variant_axis_scope(&selection)?;
+        query.pagination = Pagination::Offset { limit: 1, offset: 0 };
+        query.validate_shape()?;
+        let ids: &[Uuid] = if expected { &[PRODUCT_A_ID] } else { &[] };
+        assert_ids_ordered(query_runtime.execute_query(query).await?, ids, u64::from(expected));
+    }
+
+    // A selection that exceeds the entire Query Graph complexity budget must
+    // fail admission rather than be silently truncated to a smaller selection.
+    let oversized = ProductVariantAxisSelection::try_from(
+        (1..=8u128).flat_map(|attribute| (1..=20u128).map(move |option| {
+            pair(Uuid::from_u128(attribute), Uuid::from_u128(option + 100))
+        })).collect::<Vec<_>>(),
+    )?;
+    let mut query = base_product_query()?;
+    query.filter = variant_axis_scope(&oversized)?;
+    assert!(matches!(query.validate_shape(), Err(rustok_index::DomainError::FilterTooComplex)));
+    Ok(())
+}
+
 const EXTRA_VARIANT_ID: Uuid = Uuid::from_u128(203);
 const EXTRA_SKU: &str = "zz-unmatched-sku";
 
