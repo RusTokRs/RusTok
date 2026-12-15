@@ -73,6 +73,31 @@ decision. The command receipt is not evidence of a clean exit. An expired,
 unclaimed decision cannot be dispatched; reconcile rather than reissuing
 the same rollout's stop decision.
 
+For a retained release that the Modules owner has already prepared as a
+Recovery, use `install recovery-drain-plan` with `--root`,
+`--database-secret-ref`, and `--rollout-id`. The absolute
+`RUSTOK_INSTALL_RECOVERY_DRAIN_CONFIG` JSON file contains
+`controller_endpoint`, `tools`, `recovery_backup` and an `inspection`
+object with `node_id`, `placement`, `target`, `operations_release_id`,
+`candidate_artifact_digest` and `recovery_backup_digest`. The read-only
+plan includes the exact incumbent PID and the plan digest.
+
+Use `install recovery-maintenance` with `--root` and
+`--database-secret-ref`. Provision `RUSTOK_INSTALL_RECOVERY_MAINTENANCE_CONFIG`
+with the same keys as update maintenance, but sign a
+`rustok.core_recovery_maintenance` decision against the Recovery plan.
+The separate `rustok.core_recovery_target_rehearsal` receipt must name the
+retained candidate in `tested_artifact_digest` and attest to reads and
+writes by that artifact on an isolated database restored from the exact
+backup, with automatic migrations disabled. Hash the copied journal as
+the canonical JSON array of `[version, applied_at]` pairs sorted
+bytewise by version. Recovery compares this digest to the live journal
+before recording the decision. Provision separate trust keys
+`RUSTOK_INSTALL_RECOVERY_SUPERVISOR_PUBLIC_KEY` and
+`RUSTOK_INSTALL_RECOVERY_REHEARSAL_PUBLIC_KEY`. Update evidence is not
+accepted. These commands do not stage a Recovery, dispatch the stop,
+launch a process, restore a database or switch traffic.
+
 Once the exact clean exit is recorded,
 `install update-launch-plan --root /absolute/instance --database-secret-ref env:UPDATE_DB --rollout-id <id>`
 reads a launch plan, including the exit evidence digest, for the independent
@@ -241,6 +266,22 @@ same inventory. The same fixture signs a positive rehearsal only after the
 predecessor reads the original account, creates another on the copy and
 reads it back via the API. The maintenance grant can then trigger the real
 exit, followed by the separate launch and optional activation steps.
+With agent cutover enabled, the fixture creates another account through the
+active successor and stops it through the supervisor. It then starts the
+retained artifact on the same test database with automatic migrations
+disabled, requires the same serving readiness (`ok` or `degraded`) as
+before the update, and verifies reads of both accounts and a new write. The migration journal and owner release
+pointers must stay unchanged. This restart is test-only; it does not issue
+a rollback command, publish ingress or change the active release.
+
+With `RUSTOK_NATIVE_STOCK_RECOVERY_CLI=1`, the compatible full agent-cutover
+fixture also tests the new CLI commands against the still-serving successor.
+Use a current server and controller that support serving continuity through
+Recovery preparation. The fixture restores a fresh post-update backup in
+a separate test database, rehearses the retained artifact, signs the exact
+CLI plan, and verifies that the correct decision records one undispatched
+grant while an attestation testing the wrong artifact is refused. It
+does not execute the stop through the Recovery grant.
 
 ## Commands
 

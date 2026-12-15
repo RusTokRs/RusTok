@@ -21,7 +21,11 @@ mod predecessor_drain;
 mod release_migration;
 use agent_exchange::AgentExchange;
 pub(super) use predecessor_drain::{file_digest, predecessor_binary, run_real_predecessor_drain};
-pub(super) use release_migration::{verify_release_migration, with_version_migration};
+pub(super) use release_migration::{record_compatible_release_evidence, with_version_migration};
+
+pub(super) fn with_recovery_cli() -> bool {
+    std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_CLI").is_some()
+}
 
 pub(super) fn with_agent_cutover() -> bool {
     std::env::var_os("RUSTOK_NATIVE_STOCK_AGENT_CUTOVER").is_some()
@@ -300,7 +304,7 @@ impl StockActivation {
         )
         .unwrap();
 
-        let (schema, backup) = if with_version_migration() {
+        let (schema, backup) = if predecessor_binary().is_some() {
             (
                 fixture.config.path().join("release-migration.json"),
                 fixture.config.path().join("predecessor.dump"),
@@ -450,7 +454,7 @@ impl StockActivation {
                 .status,
             ModuleStaticDistributionRolloutStatus::Preparing
         );
-        if let Some(exchange) = &exchange {
+        let rollback_probe = if let Some(exchange) = &exchange {
             exchange
                 .activate_through_agent(
                     self,
@@ -471,13 +475,47 @@ impl StockActivation {
                 agent.try_wait().unwrap().is_none(),
                 "supervisor exited during serving"
             );
-            if with_version_migration() {
+            if let Some(predecessor) = predecessor_binary() {
                 release_migration::verify_account(fixture, exchange.port).await;
-                if release_migration::with_rollback_probe() {
-                    release_migration::verify_rollback_refusal(db, fixture, exchange.port).await;
+                let probe =
+                    release_migration::RetainedPredecessorProbe::capture(db, exchange.port).await;
+                if with_recovery_cli() {
+                    predecessor_drain::verify_recovery_cli(
+                        self,
+                        db,
+                        fixture,
+                        proof,
+                        operator,
+                        &predecessor,
+                        (handoff.rollout_id, pid),
+                    )
+                    .await;
+                    assert!(
+                        agent.try_wait().unwrap().is_none(),
+                        "grant stopped the active supervisor"
+                    );
+                    let ready = reqwest::Client::builder()
+                        .no_proxy()
+                        .timeout(Duration::from_secs(3))
+                        .build()
+                        .unwrap()
+                        .get(format!("http://127.0.0.1:{}/health/ready", exchange.port))
+                        .send()
+                        .await
+                        .unwrap();
+                    assert!(
+                        ready.status().is_success(),
+                        "Recovery grant closed public readiness"
+                    );
+                    release_migration::verify_account(fixture, exchange.port).await;
                 }
+                Some((probe, predecessor, exchange.port))
+            } else {
+                None
             }
-        }
+        } else {
+            None
+        };
         std::fs::write(shutdown, b"fixture shutdown").unwrap();
         assert!(
             tokio::time::timeout(Duration::from_secs(17), agent.wait())
@@ -494,6 +532,11 @@ impl StockActivation {
                     .await
                     .is_err()
             );
+        }
+        if let Some((probe, predecessor, old_ingress_port)) = rollback_probe {
+            probe
+                .verify_after_shutdown(db, fixture, &predecessor, old_ingress_port)
+                .await;
         }
     }
 

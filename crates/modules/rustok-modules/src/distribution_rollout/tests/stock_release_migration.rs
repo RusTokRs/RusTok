@@ -1,5 +1,5 @@
-//! Optional version-to-version proof with an additive scoped migration and
-//! an account actually created and read through each server's HTTP API.
+//! Exercise compatible restarts and incompatible release rehearsals with
+//! records created and read through the real Digital Case HTTP API.
 use super::*;
 use serde::{Deserialize, Serialize};
 
@@ -34,62 +34,23 @@ async fn version_applied(db: &DatabaseConnection) -> bool {
     .unwrap()
 }
 
-pub(in super::super) async fn verify_release_migration(
+pub(in super::super) async fn record_compatible_release_evidence(
     db: &DatabaseConnection,
     fixture: &SuccessorBootFixture,
 ) {
+    assert!(
+        !with_version_migration(),
+        "incompatible rehearsal must block maintenance"
+    );
     assert!(fixture.endpoint.path().starts_with("/native_boot_test_"));
-    assert!(
-        !version_applied(db).await,
-        "the predecessor already contains the target migration"
-    );
-    // Intentionally distinct from managed update boot. Run the target
-    // composition's ordinary migrator only after recorded predecessor exit.
-    let log = std::fs::File::create(fixture.config.path().join("upgrade-migration.log")).unwrap();
-    let mut migrator = fixture
-        .runtime_command()
-        .arg("native-managed")
-        .env("DATABASE_AUTO_MIGRATE", "true")
-        .stdout(Stdio::from(log))
-        .spawn()
-        .unwrap();
-    fixture.wait_for_application_ready(&mut migrator).await;
-    drop(migrator.stdin.take().unwrap());
-    let output = tokio::time::timeout(Duration::from_secs(15), migrator.wait_with_output())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "scoped migration host did not exit cleanly"
-    );
-    assert!(
-        version_applied(db).await,
-        "target migration must be in the journal"
-    );
-    let row = db
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT to_regclass('public.forum_categories') IS NULL
-            AND to_regclass('public.products') IS NULL
-            AND to_regclass('public.orders') IS NULL AS scoped",
-        ))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        row.try_get::<bool>("", "scoped").unwrap(),
-        "expanded outside the selected composition"
-    );
     let plan = json!({
-        "migration": CHANNEL_MIGRATION,
         "database": fixture.endpoint.path(),
         "artifact_digest": fixture.artifact_digest,
-        "tested_at": Utc::now(),
+        "migration_journal": migration_journal(db).await,
     });
     std::fs::write(
         fixture.config.path().join("release-migration.json"),
-        plan.to_string(),
+        rustok_api::manifest_hash::canonical_json_bytes(&plan).unwrap(),
     )
     .unwrap();
 }
@@ -236,8 +197,8 @@ pub(super) async fn rehearse_before_maintenance(
 
     if with_version_migration() {
         assert!(!version_applied(&clone).await);
-        let mut migrator = spawn_on_clone(fixture, &fixture.binary, &endpoint, port, true);
-        wait_for_clone_ready(port, &mut migrator).await;
+        let mut migrator = spawn_fixture_host(fixture, &fixture.binary, &endpoint, port, true);
+        wait_for_fixture_ready(port, &mut migrator).await;
         stop_fixture_host(migrator).await;
         assert!(version_applied(&clone).await);
         assert!(
@@ -248,7 +209,7 @@ pub(super) async fn rehearse_before_maintenance(
     let journal = migration_journal(&clone).await;
     let journal_digest =
         digest(&rustok_api::manifest_hash::canonical_json_bytes(&journal).unwrap());
-    let mut old = spawn_on_clone(fixture, predecessor, &endpoint, port, false);
+    let mut old = spawn_fixture_host(fixture, predecessor, &endpoint, port, false);
     let (compatible, read_write) = if with_version_migration() {
         let control = old.stdin.take().unwrap();
         let output = tokio::time::timeout(Duration::from_secs(12), old.wait_with_output())
@@ -263,7 +224,7 @@ pub(super) async fn rehearse_before_maintenance(
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
         (false, json!({"result": JOURNAL_MISMATCH}))
     } else {
-        wait_for_clone_ready(port, &mut old).await;
+        wait_for_fixture_ready(port, &mut old).await;
         verify_account(fixture, port).await;
         let written = register(port, "Created on isolated rollback rehearsal").await;
         login_and_read(port, &written).await;
@@ -286,7 +247,7 @@ pub(super) async fn rehearse_before_maintenance(
     (target, journal_digest, evidence, compatible)
 }
 
-fn spawn_on_clone(
+fn spawn_fixture_host(
     fixture: &SuccessorBootFixture,
     binary: &Path,
     endpoint: &url::Url,
@@ -306,7 +267,7 @@ fn spawn_on_clone(
         .unwrap()
 }
 
-async fn wait_for_clone_ready(port: u16, child: &mut Child) {
+async fn wait_for_fixture_ready(port: u16, child: &mut Child) {
     let http = client();
     let url = format!("http://127.0.0.1:{port}/health/ready");
     tokio::time::timeout(Duration::from_secs(30), async {
@@ -336,62 +297,120 @@ async fn stop_fixture_host(mut child: Child) {
     assert!(output.status.success());
 }
 
-pub(super) fn with_rollback_probe() -> bool {
-    std::env::var_os("RUSTOK_NATIVE_STOCK_ROLLBACK_PROBE").is_some()
+#[derive(Serialize, Deserialize)]
+struct PredecessorBaseline {
+    artifact_digest: String,
+    readiness: String,
 }
 
-pub(super) async fn verify_rollback_refusal(
-    db: &DatabaseConnection,
+pub(super) async fn record_predecessor_baseline(
     fixture: &SuccessorBootFixture,
-    active_port: u16,
+    port: u16,
+    artifact_digest: &str,
 ) {
-    assert!(with_version_migration());
-    assert!(fixture.endpoint.path().starts_with("/native_boot_test_"));
-    let second = register(active_port, SUCCESSOR_NAME).await;
-    let activation = load_rollout_state(db, false).await.unwrap();
-    let release = load_release_state(db, false).await.unwrap();
-    assert!(activation.converged_id().is_some());
-    assert!(version_applied(db).await);
-    let journal = migration_journal(db).await;
-    let predecessor = predecessor_binary().expect("the exact saved predecessor is required");
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let probe_port = listener.local_addr().unwrap().port();
-    // Do not reuse the active successor's private listener.
-    assert_ne!(probe_port, fixture.port);
-    assert_ne!(probe_port, active_port);
-    drop(listener);
-    let mut old = fixture
-        .runtime_command_for(&predecessor)
-        .arg("native-managed")
-        .env("RUSTOK_PORT", probe_port.to_string())
-        .env("DATABASE_AUTO_MIGRATE", "false")
-        .spawn()
-        .unwrap();
-    // Hold stdin open. An EOF-triggered clean stop is not a failed boot.
-    let control = old.stdin.take().unwrap();
-    let output = tokio::time::timeout(Duration::from_secs(12), old.wait_with_output())
+    let baseline = PredecessorBaseline {
+        artifact_digest: artifact_digest.to_owned(),
+        readiness: serving_readiness(port).await,
+    };
+    std::fs::write(
+        fixture.config.path().join("retained-predecessor.json"),
+        serde_json::to_vec(&baseline).unwrap(),
+    )
+    .unwrap();
+}
+
+async fn serving_readiness(port: u16) -> String {
+    let response = client()
+        .get(format!("http://127.0.0.1:{port}/health/ready"))
+        .send()
         .await
-        .expect("the old executable must refuse before it can serve")
         .unwrap();
-    drop(control);
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let body = response_json(response, "retained predecessor readiness").await;
+    let status = body["status"].as_str().unwrap();
     assert!(
-        stderr.contains(JOURNAL_MISMATCH) || stdout.contains(JOURNAL_MISMATCH),
-        "expected rejection by the old executable's strict journal gate"
+        matches!(status, "ok" | "degraded"),
+        "unexpected readiness: {body}"
     );
-    assert!(TcpStream::connect(("127.0.0.1", probe_port)).await.is_err());
-    assert_eq!(migration_journal(db).await, journal);
-    assert_eq!(load_rollout_state(db, false).await.unwrap(), activation);
-    assert_eq!(load_release_state(db, false).await.unwrap(), release);
-    // Rejected rehearsal is not a recovery operation. The active successor
-    // still reads both real accounts and no migration marker was touched.
-    verify_account(fixture, active_port).await;
-    login_and_read(active_port, &second).await;
-    println!(
-        "PASS: exact predecessor rejected expanded journal; successor and both accounts retained"
-    );
+    status.to_owned()
+}
+
+/// Capture live data after cutover; check it against the same physical test
+/// database after the supervisor has stopped the successor and closed ingress.
+pub(super) struct RetainedPredecessorProbe {
+    successor_account: Account,
+    journal: Vec<(String, i64)>,
+}
+
+impl RetainedPredecessorProbe {
+    pub(super) async fn capture(db: &DatabaseConnection, port: u16) -> Self {
+        assert!(
+            !with_version_migration(),
+            "the expanded journal fails maintenance"
+        );
+        Self {
+            successor_account: register(port, SUCCESSOR_NAME).await,
+            journal: migration_journal(db).await,
+        }
+    }
+
+    pub(super) async fn verify_after_shutdown(
+        self,
+        db: &DatabaseConnection,
+        fixture: &SuccessorBootFixture,
+        predecessor: &Path,
+        old_ingress_port: u16,
+    ) {
+        assert_eq!(fixture.endpoint.host_str(), Some("127.0.0.1"));
+        assert!(fixture.endpoint.path().starts_with("/native_boot_test_"));
+        let baseline: PredecessorBaseline = serde_json::from_slice(
+            &std::fs::read(fixture.config.path().join("retained-predecessor.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(file_digest(predecessor), baseline.artifact_digest);
+        assert_ne!(baseline.artifact_digest, fixture.artifact_digest);
+        assert_eq!(migration_journal(db).await, self.journal);
+        let activation = load_rollout_state(db, false).await.unwrap();
+        let release = load_release_state(db, false).await.unwrap();
+        let observed = load_rollout(db, activation.observed_id.unwrap(), false)
+            .await
+            .unwrap();
+        assert_eq!(
+            observed.status,
+            ModuleStaticDistributionRolloutStatus::Converged
+        );
+
+        // This is not owner-controlled recovery: only the disposable test
+        // starts the predecessor, and the owner must not observe a cutover.
+        let mut old =
+            spawn_fixture_host(fixture, predecessor, &fixture.endpoint, fixture.port, false);
+        wait_for_fixture_ready(fixture.port, &mut old).await;
+        let readiness = serving_readiness(fixture.port).await;
+        assert_eq!(
+            readiness, baseline.readiness,
+            "predecessor readiness changed after cutover"
+        );
+        verify_account(fixture, fixture.port).await;
+        login_and_read(fixture.port, &self.successor_account).await;
+        let recovered = register(fixture.port, "Created after predecessor restart").await;
+        login_and_read(fixture.port, &recovered).await;
+        assert!(
+            TcpStream::connect(("127.0.0.1", old_ingress_port))
+                .await
+                .is_err()
+        );
+        stop_fixture_host(old).await;
+        assert!(
+            TcpStream::connect(("127.0.0.1", fixture.port))
+                .await
+                .is_err()
+        );
+        assert_eq!(migration_journal(db).await, self.journal);
+        assert_eq!(load_rollout_state(db, false).await.unwrap(), activation);
+        assert_eq!(load_release_state(db, false).await.unwrap(), release);
+        println!(
+            "PASS: retained artifact returned {readiness}, read both versions' accounts, wrote a new account and left journal and owner state unchanged"
+        );
+    }
 }
 
 async fn migration_journal(db: &DatabaseConnection) -> Vec<(String, i64)> {

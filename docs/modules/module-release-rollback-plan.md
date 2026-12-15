@@ -1994,6 +1994,30 @@ backend preflight.
   schema and independently authorized recovery. The existing native
   drain/launch/serving cutover is scoped to Update; creating a generic
   Recovery rollout is not evidence that stock native rollback can run.
+  The compatible-artifact fixture separately exercises a no-migrate
+  predecessor restart after the supervisor stops an Active successor. It
+  uses the original test database without restoring a copy over it and
+  checks readiness, accounts created on both artifacts, a fresh write,
+  and an unchanged migration journal. This proves restart compatibility,
+  not an owner-authorized native Recovery or public cutover.
+  When the Modules owner stages the immediate direct-predecessor Recovery,
+  only the desired rollout head moves. The running successor can renew
+  its existing lease on the same executor, process, and proxy while that
+  exact recovery remains Preparing. Its active release, observed assignment,
+  security epoch, and signed lease horizon remain authoritative. Staging
+  is not permission to drain the incumbent, launch the retained artifact,
+  or switch traffic. The owner exposes a separate Recovery stop decision:
+  only the byte-prepared retained artifact and an exact live incumbent
+  qualify. The plan binds the active boot/PID, lease identity, executor,
+  artifact digests, heads and security epoch, but not a lease generation
+  that changes during renewal. It requires a distinct, default-deny host
+  evidence check. A recorded decision cannot be dispatched by the
+  Update-only supervisor. The CLI can inspect the plan and verify a
+  separate operator signature and signed rehearsal of the retained artifact.
+  It compares the rehearsal journal against the live PostgreSQL journal
+  before recording the decision; it does not run the rehearsal or dispatch.
+  Evidence production and Recovery dispatch (including revalidation), exit,
+  launch and traffic cutover remain open.
   The signed first-install `install apply` route remains fresh-target-only.
   It checks the prepared PostgreSQL primary before starting an installer
   session or applying schema and must reject an installed target, not use

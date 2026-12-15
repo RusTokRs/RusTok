@@ -23,7 +23,7 @@ use rustok_installer::{
     redact_install_plan,
 };
 use rustok_installer_persistence::{
-    CoreInstallPreparation, CoreInstallTarget, CoreUpdateActivation, CoreUpdateHost, CoreUpdateIngress, CoreUpdateMaintenance,
+    CoreInstallPreparation, CoreInstallTarget, CoreRecoveryDrainTarget, CoreUpdateActivation, CoreUpdateHost, CoreUpdateIngress, CoreUpdateMaintenance,
     CoreUpdatePreparation, CoreUpdateRollbackRehearsal, CoreUpdateServing, CoreUpdateTraffic, CoreUpdateTrafficHost, CoreUpdateWorkers,
     InstallerDeployment, InstallerOperationsTools, InstallerPersistenceService,
     PreparedCoreFiles, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts,
@@ -224,26 +224,74 @@ struct CoreUpdateMaintenanceConfig {
     recovery_backup: std::path::PathBuf,
 }
 
-async fn install_update_maintenance_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
-    let (root, database_ref) = update_target_options(args, false)?;
-    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG")
-        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG"))?;
-    let config: CoreUpdateMaintenanceConfig =
-        load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG")?;
-    let supervisor_public_key = std::env::var("RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY")
-        .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY"))?;
-    let rehearsal_key = std::env::var("RUSTOK_INSTALL_ROLLBACK_REHEARSAL_PUBLIC_KEY")
-        .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_ROLLBACK_REHEARSAL_PUBLIC_KEY"))?;
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoreRecoveryDrainConfig {
+    controller_endpoint: String,
+    inspection: CoreRecoveryDrainTarget,
+    tools: InstallerOperationsTools,
+    recovery_backup: std::path::PathBuf,
+}
+
+async fn install_recovery_drain_plan_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
+    let (root, database_ref) = update_target_options(args, true)?;
+    let rollout_id = option(&args["options"], "rollout_id")
+        .and_then(|value| Uuid::parse_str(&value).ok()).filter(|id| !id.is_nil())
+        .ok_or_else(|| input("native recovery plan inspection requires a valid --rollout-id"))?;
+    const CONFIG: &str = "RUSTOK_INSTALL_RECOVERY_DRAIN_CONFIG";
+    let path = std::env::var_os(CONFIG)
+        .ok_or_else(|| failed(format!("no independently provisioned {CONFIG}")))?;
+    let config: CoreRecoveryDrainConfig = load_provisioned_json(Path::new(&path), CONFIG)?;
     let database_url = update_database_url(database_ref)?;
-    let receipt = config.maintenance.authorize(CoreUpdateHost {
+    let plan = config.inspection.inspect(CoreUpdateHost {
+        supervisor_public_key: "", // Read-only inspection carries no operator grant.
+        instance_root: Path::new(&root),
+        recovery_file: config.recovery_backup,
+        tools: config.tools,
+        controller: update_controller(config.controller_endpoint)?,
+    }, &database_url, rollout_id).await.map_err(failed)?;
+    Ok(CommandOutcome::success("")
+        .with_data(serde_json::to_value(plan).map_err(failed)?))
+}
+
+async fn install_update_maintenance_command(
+    args: &serde_json::Value,
+    recovery: bool,
+) -> CliCoreResult<CommandOutcome> {
+    let (root, database_ref) = update_target_options(args, false)?;
+    let (config_key, supervisor_key, rehearsal_key) = if recovery {
+        ("RUSTOK_INSTALL_RECOVERY_MAINTENANCE_CONFIG",
+         "RUSTOK_INSTALL_RECOVERY_SUPERVISOR_PUBLIC_KEY",
+         "RUSTOK_INSTALL_RECOVERY_REHEARSAL_PUBLIC_KEY")
+    } else {
+        ("RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG",
+         "RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY",
+         "RUSTOK_INSTALL_ROLLBACK_REHEARSAL_PUBLIC_KEY")
+    };
+    let path = std::env::var_os(config_key)
+        .ok_or_else(|| failed(format!("no independently provisioned {config_key}")))?;
+    let config: CoreUpdateMaintenanceConfig = load_provisioned_json(Path::new(&path), config_key)?;
+    let supervisor_public_key = std::env::var(supervisor_key)
+        .map_err(|_| failed(format!("no independently provisioned {supervisor_key}")))?;
+    let rehearsal_public_key = std::env::var(rehearsal_key)
+        .map_err(|_| failed(format!("no independently provisioned {rehearsal_key}")))?;
+    let database_url = update_database_url(database_ref)?;
+    let host = CoreUpdateHost {
         supervisor_public_key: &supervisor_public_key,
         instance_root: Path::new(&root),
         recovery_file: config.recovery_backup,
         tools: config.tools,
         controller: update_controller(config.controller_endpoint)?,
-    }, &database_url, &config.rollback_rehearsal, &rehearsal_key).await.map_err(failed)?;
-    Ok(CommandOutcome::success("Native maintenance authorized; process stop not yet observed")
-        .with_data(serde_json::to_value(receipt).map_err(failed)?))
+    };
+    let (message, receipt) = if recovery {
+        ("",
+         config.maintenance.authorize_recovery(host, &database_url, &config.rollback_rehearsal, &rehearsal_public_key).await)
+    } else {
+        ("Native maintenance authorized; process stop not yet observed",
+         config.maintenance.authorize(host, &database_url, &config.rollback_rehearsal, &rehearsal_public_key).await)
+    };
+    Ok(CommandOutcome::success(message)
+        .with_data(serde_json::to_value(receipt.map_err(failed)?).map_err(failed)?))
 }
 
 #[derive(serde::Deserialize)]
@@ -544,6 +592,12 @@ impl CommandProvider for InstallerCommandProvider {
                 "install", "update-maintenance", "Register one independently signed predecessor stop window",
             ).with_explicit_target(),
             CommandDescriptor::new(
+                "install", "recovery-drain-plan", "Read the retained rollback target and live incumbent PID",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "recovery-maintenance", "Register an independently signed rollback stop decision",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
                 "install", "update-launch-plan", "Read the exact successor plan after the recorded stop",
             ).with_explicit_target(),
             CommandDescriptor::new(
@@ -600,7 +654,9 @@ impl CommandProvider for InstallerCommandProvider {
             }
             ("install", "update-stage") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::Stage).await,
             ("install", "update-drain-plan") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::DrainPlan).await,
-            ("install", "update-maintenance") => return install_update_maintenance_command(&request.args).await,
+            ("install", "update-maintenance") => return install_update_maintenance_command(&request.args, false).await,
+            ("install", "recovery-drain-plan") => return install_recovery_drain_plan_command(&request.args).await,
+            ("install", "recovery-maintenance") => return install_update_maintenance_command(&request.args, true).await,
             ("install", "update-launch-plan") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::LaunchPlan).await,
             ("install", "update-launch") => return install_update_launch_command(&request.args).await,
             ("install", "update-worker-plan") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::WorkerPlan).await,

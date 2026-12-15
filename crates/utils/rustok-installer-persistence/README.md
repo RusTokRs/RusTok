@@ -173,6 +173,12 @@ expanded journal and read/write evidence and must cover the entire approval
 window. No commands, migration history changes or database restoration
 are authorized by supplying it.
 
+Recovery maintenance uses separate `rustok.core_recovery_maintenance` and
+`rustok.core_recovery_target_rehearsal` signatures. The rehearsal must test
+the exact retained candidate on a distinct restored database, and the owner
+approval callback compares its signed journal digest with the current primary.
+This adapter records a decision only; it never dispatches or restores.
+
 `CoreUpdateLaunch::verify_for_launch` accepts only the distinct
 `rustok.core_update_launch` contract, signed by the independently configured
 supervisor. It compares the current Modules plan and recorded stop with the

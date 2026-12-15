@@ -66,6 +66,8 @@ pub struct CoreUpdateDrainPlan {
     pub expected_plan_digest: String,
     pub candidate_artifact_digest: String,
     pub predecessor_artifact_digest: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub predecessor_pid: Option<u32>,
 }
 
 /// Environment-provisioned inputs, separate from the signed operator decision.
@@ -169,6 +171,7 @@ impl CoreUpdatePreparation {
             node_id: p.node_id,
             expected_plan_digest: plan.plan_digest,
             candidate_artifact_digest: artifact.clone(),
+            predecessor_pid: plan.predecessor_pid,
             predecessor_artifact_digest: plan.predecessor.assignments[0]
                 .candidate_artifact_digest
                 .clone(),

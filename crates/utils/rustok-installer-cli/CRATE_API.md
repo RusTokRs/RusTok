@@ -57,6 +57,10 @@
    - Inspect the current exact drain plan without mutation, or register one
      independently signed, time-bounded maintenance decision. The CLI does
      not stop the process and cannot acknowledge its exit.
+   - `install recovery-drain-plan` and `install recovery-maintenance` are the
+     equivalent inspection and approval surfaces for an already prepared
+     retained target. They require separate Recovery evidence; neither can
+     dispatch a process stop.
 
 8. **`install update-launch-plan` / `install update-launch`:**
    - After the exact stop is recorded, inspect the launch plan or submit a

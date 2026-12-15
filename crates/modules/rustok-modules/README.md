@@ -198,6 +198,16 @@ digests and cannot change the active composition or an existing intake record.
 
 ## Known Limitations / Pending Implementation
 
+- An exact direct-predecessor native Recovery can be prepared without
+  interrupting the currently observed process's renewable serving lease.
+  Preparation alone cannot stop the incumbent or activate the retained
+  artifact. The Modules owner can persist a separate, bounded Recovery stop
+  decision bound to the retained artifact and live incumbent PID. Its host
+  authorizer defaults to deny. The installer can verify independently
+  provisioned operator and retained-artifact rehearsal signatures; it does
+  not generate them. The update-only supervisor cannot dispatch this grant.
+  Native Recovery dispatch, clean exit, launch, and traffic cutover remain pending.
+
 - In a single-node native monolith update, the observed first-install
   process may renew an existing Active lease while its exact replacement is
   prepared. An initial preparation failure does not withdraw that lease.

@@ -10,16 +10,41 @@ use rustok_modules::{
 };
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    CoreInstallTarget, CoreUpdateHost,
+    CoreInstallTarget, CoreUpdateDrainPlan, CoreUpdateHost,
     prepared_core::{valid_digest, verify_core_supervisor_evidence},
     prepared_update::{NativeUpdateHostEvidence, verify_native_update_host},
 };
 
 pub const CORE_UPDATE_MAINTENANCE_CONTRACT: &str = "rustok.core_update_maintenance";
 pub const CORE_UPDATE_ROLLBACK_REHEARSAL_CONTRACT: &str = "rustok.core_update_rollback_rehearsal";
+pub const CORE_RECOVERY_MAINTENANCE_CONTRACT: &str = "rustok.core_recovery_maintenance";
+pub const CORE_RECOVERY_TARGET_REHEARSAL_CONTRACT: &str = "rustok.core_recovery_target_rehearsal";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MaintenancePurpose {
+    Update,
+    Recovery,
+}
+
+impl MaintenancePurpose {
+    const fn approval_contract(self) -> &'static str {
+        match self {
+            Self::Update => CORE_UPDATE_MAINTENANCE_CONTRACT,
+            Self::Recovery => CORE_RECOVERY_MAINTENANCE_CONTRACT,
+        }
+    }
+
+    const fn rehearsal_contract(self) -> &'static str {
+        match self {
+            Self::Update => CORE_UPDATE_ROLLBACK_REHEARSAL_CONTRACT,
+            Self::Recovery => CORE_RECOVERY_TARGET_REHEARSAL_CONTRACT,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +64,9 @@ pub struct CoreUpdateRollbackRehearsalPayload {
     pub expected_plan_digest: String,
     pub candidate_artifact_digest: String,
     pub predecessor_artifact_digest: String,
+    /// Required for Recovery: the exact retained candidate exercised on the copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tested_artifact_digest: Option<String>,
     pub deployment_target: CoreInstallTarget,
     pub rehearsal_target: CoreInstallTarget,
     pub source_backup_digest: String,
@@ -97,16 +125,77 @@ pub struct CoreUpdateMaintenanceReceipt {
     pub expires_at: DateTime<Utc>,
 }
 
+/// Read-only operator-supplied coordinates. The plan still comes from Modules
+/// and the same instance, controller, artifact and PostgreSQL checks apply.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoreRecoveryDrainTarget {
+    pub node_id: Uuid,
+    pub placement: InstancePlacement,
+    pub target: CoreInstallTarget,
+    pub operations_release_id: Uuid,
+    pub candidate_artifact_digest: String,
+    pub recovery_backup_digest: String,
+}
+
+impl CoreRecoveryDrainTarget {
+    pub async fn inspect(
+        &self,
+        host: CoreUpdateHost<'_>,
+        database_url: &str,
+        rollout_id: Uuid,
+    ) -> Result<CoreUpdateDrainPlan, InstallExecutionError> {
+        let (db, _) = verify_native_update_host(
+            host,
+            database_url,
+            NativeUpdateHostEvidence {
+                target: &self.target,
+                placement: &self.placement,
+                operations_release_id: self.operations_release_id,
+                artifact_digest: &self.candidate_artifact_digest,
+                recovery_backup_digest: &self.recovery_backup_digest,
+            },
+        )
+        .await?;
+        let plan = ModuleControlPlane::new(db)
+            .static_distribution_rollout(MaintenanceAuthority(None), ())
+            .inspect_native_recovery_drain_plan(rollout_id, &self.node_id.to_string())
+            .await
+            .map_err(|cause| error(format!("native recovery plan unavailable: {cause}")))?;
+        let ([next], [old]) = (
+            &plan.candidate.assignments[..],
+            &plan.predecessor.assignments[..],
+        ) else {
+            return Err(error("native recovery plan must contain one monolith"));
+        };
+        if next.candidate_artifact_digest != self.candidate_artifact_digest {
+            return Err(error(
+                "prepared recovery target differs from the provisioned artifact",
+            ));
+        }
+        Ok(CoreUpdateDrainPlan {
+            rollout_id,
+            predecessor_rollout_id: plan.predecessor.rollout_id,
+            node_id: self.node_id,
+            expected_plan_digest: plan.plan_digest,
+            candidate_artifact_digest: next.candidate_artifact_digest.clone(),
+            predecessor_artifact_digest: old.candidate_artifact_digest.clone(),
+            predecessor_pid: plan.predecessor_pid,
+        })
+    }
+}
+
 impl CoreUpdateMaintenance {
     fn authority_at(
         &self,
         key: &str,
         now: DateTime<Utc>,
-    ) -> Result<MaintenanceAuthority, InstallExecutionError> {
+        purpose: MaintenancePurpose,
+    ) -> Result<VerifiedMaintenance, InstallExecutionError> {
         let p = &self.payload;
         let (key_digest, evidence) =
             verify_core_supervisor_evidence(p, key, &self.signature, "maintenance approval")?;
-        if p.contract != CORE_UPDATE_MAINTENANCE_CONTRACT
+        if p.contract != purpose.approval_contract()
             || p.signer_key_digest != key_digest
             || p.rollout_id.is_nil()
             || p.predecessor_rollout_id.is_nil()
@@ -132,7 +221,9 @@ impl CoreUpdateMaintenance {
         {
             return Err(error("invalid or expired native maintenance approval"));
         }
-        Ok(MaintenanceAuthority {
+        Ok(VerifiedMaintenance {
+            purpose,
+            recovery_journal_digest: None,
             issued_at: p.issued_at,
             command: ModuleStaticNativeDrainAuthorizationCommand {
                 rollout_id: p.rollout_id,
@@ -169,16 +260,27 @@ impl CoreUpdateMaintenance {
         rehearsal: &CoreUpdateRollbackRehearsal,
         trusted_key: &str,
         now: DateTime<Utc>,
+        purpose: MaintenancePurpose,
     ) -> Result<(), InstallExecutionError> {
         let p = &self.payload;
         let r = &rehearsal.payload;
+        let correct_tested_artifact = match purpose {
+            MaintenancePurpose::Update => r
+                .tested_artifact_digest
+                .as_ref()
+                .is_none_or(|digest| digest == &p.predecessor_artifact_digest),
+            MaintenancePurpose::Recovery => {
+                r.tested_artifact_digest.as_ref() == Some(&p.candidate_artifact_digest)
+            }
+        };
         let (signer, evidence) = verify_core_supervisor_evidence(
             r,
             trusted_key,
             &rehearsal.signature,
             "rollback rehearsal",
         )?;
-        if r.contract != CORE_UPDATE_ROLLBACK_REHEARSAL_CONTRACT
+        if r.contract != purpose.rehearsal_contract()
+            || !correct_tested_artifact
             || signer != r.signer_key_digest
             || signer == p.signer_key_digest
             || evidence != p.rollback_rehearsal_digest
@@ -211,7 +313,7 @@ impl CoreUpdateMaintenance {
         }
         if r.outcome != CoreUpdateRollbackRehearsalOutcome::Compatible {
             return Err(error(
-                "rollback rehearsal rejected the predecessor on the expanded schema; no stop authorized",
+                "maintenance rehearsal rejected the tested artifact on the copied schema; no stop authorized",
             ));
         }
         Ok(())
@@ -224,9 +326,48 @@ impl CoreUpdateMaintenance {
         rehearsal: &CoreUpdateRollbackRehearsal,
         rehearsal_public_key: &str,
     ) -> Result<CoreUpdateMaintenanceReceipt, InstallExecutionError> {
+        self.authorize_for(
+            host,
+            database_url,
+            rehearsal,
+            rehearsal_public_key,
+            MaintenancePurpose::Update,
+        )
+        .await
+    }
+
+    pub async fn authorize_recovery(
+        &self,
+        host: CoreUpdateHost<'_>,
+        database_url: &str,
+        rehearsal: &CoreUpdateRollbackRehearsal,
+        rehearsal_public_key: &str,
+    ) -> Result<CoreUpdateMaintenanceReceipt, InstallExecutionError> {
+        self.authorize_for(
+            host,
+            database_url,
+            rehearsal,
+            rehearsal_public_key,
+            MaintenancePurpose::Recovery,
+        )
+        .await
+    }
+
+    async fn authorize_for(
+        &self,
+        host: CoreUpdateHost<'_>,
+        database_url: &str,
+        rehearsal: &CoreUpdateRollbackRehearsal,
+        rehearsal_public_key: &str,
+        purpose: MaintenancePurpose,
+    ) -> Result<CoreUpdateMaintenanceReceipt, InstallExecutionError> {
         let now = Utc::now();
-        let mut authority = self.authority_at(host.supervisor_public_key, now)?;
-        self.verify_rollback_rehearsal(rehearsal, rehearsal_public_key, now)?;
+        let mut authority = self.authority_at(host.supervisor_public_key, now, purpose)?;
+        self.verify_rollback_rehearsal(rehearsal, rehearsal_public_key, now, purpose)?;
+        if purpose == MaintenancePurpose::Recovery {
+            authority.recovery_journal_digest =
+                Some(rehearsal.payload.expanded_journal_digest.clone());
+        }
         let p = &self.payload;
         let (db, tools_expires_at) = verify_native_update_host(
             host,
@@ -242,18 +383,30 @@ impl CoreUpdateMaintenance {
         .await?;
         authority.command.expires_at = authority.command.expires_at.min(tools_expires_at);
         let command = authority.command.clone();
-        let owner = ModuleControlPlane::new(db).static_distribution_rollout(authority, ());
-        let plan = owner
-            .inspect_native_drain_plan(command.rollout_id, &command.node_id)
-            .await
-            .map_err(|cause| error(format!("native maintenance is not ready: {cause}")))?;
+        let owner = ModuleControlPlane::new(db)
+            .static_distribution_rollout(MaintenanceAuthority(Some(authority)), ());
+        let plan = match purpose {
+            MaintenancePurpose::Update => {
+                owner
+                    .inspect_native_drain_plan(command.rollout_id, &command.node_id)
+                    .await
+            }
+            MaintenancePurpose::Recovery => {
+                owner
+                    .inspect_native_recovery_drain_plan(command.rollout_id, &command.node_id)
+                    .await
+            }
+        }
+        .map_err(|cause| error(format!("native maintenance is not ready: {cause}")))?;
         self.verify_plan(&plan)?;
         // The owner rederives this same digest under its locks when it writes.
-        // The read above grants nothing and need not be atomic with the write.
-        owner
-            .authorize_native_drain(command.clone())
-            .await
-            .map_err(|cause| error(format!("native maintenance refused: {cause}")))?;
+        match purpose {
+            MaintenancePurpose::Update => owner.authorize_native_drain(command.clone()).await,
+            MaintenancePurpose::Recovery => {
+                owner.authorize_native_recovery_drain(command.clone()).await
+            }
+        }
+        .map_err(|cause| error(format!("native maintenance refused: {cause}")))?;
         Ok(CoreUpdateMaintenanceReceipt {
             rollout_id: command.rollout_id,
             predecessor_rollout_id: p.predecessor_rollout_id,
@@ -264,9 +417,40 @@ impl CoreUpdateMaintenance {
     }
 }
 
-struct MaintenanceAuthority {
+struct MaintenanceAuthority(Option<VerifiedMaintenance>);
+
+struct VerifiedMaintenance {
+    purpose: MaintenancePurpose,
+    recovery_journal_digest: Option<String>,
     command: ModuleStaticNativeDrainAuthorizationCommand,
     issued_at: DateTime<Utc>,
+}
+
+impl MaintenanceAuthority {
+    fn authorize_exact(
+        &self,
+        command: &ModuleStaticNativeDrainAuthorizationCommand,
+        purpose: MaintenancePurpose,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        let now = Utc::now();
+        self.0
+            .as_ref()
+            .filter(|approval| {
+                approval.purpose == purpose
+                    && &approval.command == command
+                    && approval.issued_at <= now
+                    && now < approval.command.expires_at
+            })
+            .map(|_| ())
+            .ok_or_else(denied)
+    }
+}
+
+fn recovery_journal_digest(
+    journal: &[(String, i64)],
+) -> Result<String, ModuleStaticDistributionRolloutError> {
+    let bytes = rustok_api::manifest_hash::canonical_json_bytes(&journal).map_err(|_| denied())?;
+    Ok(format!("sha256:{}", hex::encode(Sha256::digest(bytes))))
 }
 
 fn denied() -> ModuleStaticDistributionRolloutError {
@@ -282,12 +466,32 @@ impl ModuleStaticDistributionRolloutAuthorizer for MaintenanceAuthority {
         _: &DatabaseTransaction,
         command: &ModuleStaticNativeDrainAuthorizationCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        let now = Utc::now();
-        if &self.command == command && self.issued_at <= now && now < self.command.expires_at {
-            Ok(())
-        } else {
-            Err(denied())
+        self.authorize_exact(command, MaintenancePurpose::Update)
+    }
+
+    async fn authorize_native_recovery_drain_intent(
+        &self,
+        tx: &DatabaseTransaction,
+        command: &ModuleStaticNativeDrainAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        self.authorize_exact(command, MaintenancePurpose::Recovery)?;
+        let expected = self
+            .0
+            .as_ref()
+            .and_then(|grant| grant.recovery_journal_digest.as_deref())
+            .ok_or_else(denied)?;
+        let mismatch = || {
+            ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                "live migration journal does not match the retained artifact rehearsal".into(),
+            )
+        };
+        let journal = rustok_migrations::verification::observe_postgres_migration_journal(tx)
+            .await
+            .map_err(|_| mismatch())?;
+        if recovery_journal_digest(&journal)? != expected {
+            return Err(mismatch());
         }
+        Ok(())
     }
 
     async fn authorize_request(
@@ -331,7 +535,6 @@ mod tests {
     use super::*;
     use base64::{Engine, engine::general_purpose::STANDARD};
     use ed25519_dalek::{Signer, SigningKey};
-    use sha2::{Digest, Sha256};
 
     fn signed_fixture() -> (SigningKey, String, CoreUpdateMaintenance, DateTime<Utc>) {
         let signer = SigningKey::from_bytes(&[37; 32]);
@@ -397,6 +600,7 @@ mod tests {
             expected_plan_digest: fields.expected_plan_digest.clone(),
             candidate_artifact_digest: fields.candidate_artifact_digest.clone(),
             predecessor_artifact_digest: fields.predecessor_artifact_digest.clone(),
+            tested_artifact_digest: None,
             deployment_target: fields.target.clone(),
             rehearsal_target: CoreInstallTarget {
                 database_oid: 43,
@@ -426,22 +630,31 @@ mod tests {
             )
         };
         let (valid, proof) = bind(payload.clone(), &signer);
-        assert!(valid.authority_at(&maintenance_key, now).is_ok());
         assert!(
             valid
-                .verify_rollback_rehearsal(&proof, &public, now)
+                .authority_at(&maintenance_key, now, MaintenancePurpose::Update)
                 .is_ok()
         );
         assert!(
             valid
-                .verify_rollback_rehearsal(&proof, &maintenance_key, now)
+                .verify_rollback_rehearsal(&proof, &public, now, MaintenancePurpose::Update)
+                .is_ok()
+        );
+        assert!(
+            valid
+                .verify_rollback_rehearsal(
+                    &proof,
+                    &maintenance_key,
+                    now,
+                    MaintenancePurpose::Update
+                )
                 .is_err()
         );
         let mut changed = proof.clone();
         changed.payload.expanded_journal_digest = format!("sha256:{}", "0".repeat(64));
         assert!(
             valid
-                .verify_rollback_rehearsal(&changed, &public, now)
+                .verify_rollback_rehearsal(&changed, &public, now, MaintenancePurpose::Update)
                 .is_err()
         );
 
@@ -450,7 +663,12 @@ mod tests {
         let (decision, proof) = bind(shared_key, &maintenance_signer);
         assert!(
             decision
-                .verify_rollback_rehearsal(&proof, &maintenance_key, now)
+                .verify_rollback_rehearsal(
+                    &proof,
+                    &maintenance_key,
+                    now,
+                    MaintenancePurpose::Update
+                )
                 .is_err()
         );
         let mut alias = payload.clone();
@@ -458,7 +676,7 @@ mod tests {
         let (decision, proof) = bind(alias, &signer);
         assert!(
             decision
-                .verify_rollback_rehearsal(&proof, &public, now)
+                .verify_rollback_rehearsal(&proof, &public, now, MaintenancePurpose::Update)
                 .is_err()
         );
         let mut expiring = payload.clone();
@@ -466,7 +684,7 @@ mod tests {
         let (decision, proof) = bind(expiring, &signer);
         assert!(
             decision
-                .verify_rollback_rehearsal(&proof, &public, now)
+                .verify_rollback_rehearsal(&proof, &public, now, MaintenancePurpose::Update)
                 .is_err()
         );
         let mut wrong_artifact = payload.clone();
@@ -475,24 +693,138 @@ mod tests {
         let (decision, proof) = bind(wrong_artifact, &signer);
         assert!(
             decision
-                .verify_rollback_rehearsal(&proof, &public, now)
+                .verify_rollback_rehearsal(&proof, &public, now, MaintenancePurpose::Update)
                 .is_err()
         );
+        let mut recovery_payload = payload.clone();
+        recovery_payload.contract = CORE_RECOVERY_TARGET_REHEARSAL_CONTRACT.into();
+        recovery_payload.tested_artifact_digest = Some(payload.candidate_artifact_digest.clone());
+        let (mut recovery_decision, proof) = bind(recovery_payload.clone(), &signer);
+        recovery_decision.payload.contract = CORE_RECOVERY_MAINTENANCE_CONTRACT.into();
+        recovery_decision.signature = sign(&maintenance_signer, &recovery_decision.payload);
+        let grant = recovery_decision
+            .authority_at(&maintenance_key, now, MaintenancePurpose::Recovery)
+            .unwrap();
+        let command = grant.command.clone();
+        let authority = MaintenanceAuthority(Some(grant));
+        assert!(
+            authority
+                .authorize_exact(&command, MaintenancePurpose::Recovery)
+                .is_ok()
+        );
+        assert!(
+            authority
+                .authorize_exact(&command, MaintenancePurpose::Update)
+                .is_err()
+        );
+        assert!(
+            MaintenanceAuthority(None)
+                .authorize_exact(&command, MaintenancePurpose::Recovery)
+                .is_err()
+        );
+        assert!(
+            recovery_decision
+                .authority_at(&maintenance_key, now, MaintenancePurpose::Update)
+                .is_err()
+        );
+        assert!(
+            valid
+                .authority_at(&maintenance_key, now, MaintenancePurpose::Recovery)
+                .is_err()
+        );
+        assert!(
+            recovery_decision
+                .verify_rollback_rehearsal(&proof, &public, now, MaintenancePurpose::Recovery)
+                .is_ok()
+        );
+        assert!(
+            recovery_decision
+                .verify_rollback_rehearsal(&proof, &public, now, MaintenancePurpose::Update)
+                .is_err()
+        );
+        let (update_decision, proof) = bind(payload.clone(), &signer);
+        assert!(
+            update_decision
+                .verify_rollback_rehearsal(&proof, &public, now, MaintenancePurpose::Recovery)
+                .is_err()
+        );
+        recovery_payload.tested_artifact_digest = Some(payload.predecessor_artifact_digest.clone());
+        let (decision, proof) = bind(recovery_payload, &signer);
+        assert!(
+            decision
+                .verify_rollback_rehearsal(&proof, &public, now, MaintenancePurpose::Recovery)
+                .is_err()
+        );
+
         payload.outcome = CoreUpdateRollbackRehearsalOutcome::Incompatible;
         let (decision, proof) = bind(payload, &signer);
         assert!(
             decision
-                .verify_rollback_rehearsal(&proof, &public, now)
+                .verify_rollback_rehearsal(&proof, &public, now, MaintenancePurpose::Update)
                 .unwrap_err()
                 .to_string()
                 .contains("no stop authorized")
         );
     }
 
+    #[tokio::test]
+    #[ignore = "requires a dedicated disposable RUSTOK_INSTALLER_RECOVERY_TEST_DATABASE_URL"]
+    async fn recovery_stop_refuses_live_migration_journal_drift() {
+        use sea_orm::{ConnectionTrait, Database, TransactionTrait};
+
+        let url = std::env::var("RUSTOK_INSTALLER_RECOVERY_TEST_DATABASE_URL").unwrap();
+        let endpoint = url::Url::parse(&url).unwrap();
+        assert_eq!(endpoint.host_str(), Some("127.0.0.1"));
+        assert!(endpoint.path().starts_with("/native_recovery_cli_test_"));
+        let db = Database::connect(url.as_str()).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        tx.execute_unprepared(
+            "CREATE TABLE public.seaql_migrations (version varchar(255) PRIMARY KEY, applied_at bigint NOT NULL);
+             INSERT INTO public.seaql_migrations VALUES ('b', 2), ('a', 1)",
+        ).await.unwrap();
+        let (signer, key, mut approval, now) = signed_fixture();
+        approval.payload.contract = CORE_RECOVERY_MAINTENANCE_CONTRACT.into();
+        approval.signature = sign(&signer, &approval.payload);
+        let mut grant = approval
+            .authority_at(&key, now, MaintenancePurpose::Recovery)
+            .unwrap();
+        grant.recovery_journal_digest =
+            Some(recovery_journal_digest(&[("a".into(), 1), ("b".into(), 2)]).unwrap());
+        let command = grant.command.clone();
+        let authority = MaintenanceAuthority(Some(grant));
+        assert!(
+            authority
+                .authorize_native_recovery_drain_intent(&tx, &command)
+                .await
+                .is_ok()
+        );
+        assert!(
+            authority
+                .authorize_native_drain_intent(&tx, &command)
+                .await
+                .is_err()
+        );
+        tx.execute_unprepared("INSERT INTO public.seaql_migrations VALUES ('newer', 3)")
+            .await
+            .unwrap();
+        assert!(
+            authority
+                .authorize_native_recovery_drain_intent(&tx, &command)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("migration journal")
+        );
+        tx.rollback().await.unwrap();
+        db.close().await.unwrap();
+    }
+
     #[test]
     fn maintenance_requires_its_own_signature_and_exact_bounded_window() {
         let (signer, key, approval, now) = signed_fixture();
-        let authority = approval.authority_at(&key, now).unwrap();
+        let authority = approval
+            .authority_at(&key, now, MaintenancePurpose::Update)
+            .unwrap();
         assert_eq!(authority.command.expires_at, approval.payload.expires_at);
         assert_eq!(
             authority.command.expected_plan_digest,
@@ -500,22 +832,38 @@ mod tests {
         );
         assert!(
             approval
-                .authority_at(&key, approval.payload.expires_at)
+                .authority_at(
+                    &key,
+                    approval.payload.expires_at,
+                    MaintenancePurpose::Update
+                )
                 .is_err()
         );
 
         let mut changed = approval.clone();
         changed.payload.predecessor_rollout_id = Uuid::new_v4();
-        assert!(changed.authority_at(&key, now).is_err());
+        assert!(
+            changed
+                .authority_at(&key, now, MaintenancePurpose::Update)
+                .is_err()
+        );
 
         let mut wrong_contract = approval.clone();
         wrong_contract.payload.contract = crate::CORE_UPDATE_PREPARATION_CONTRACT.into();
         wrong_contract.signature = sign(&signer, &wrong_contract.payload);
-        assert!(wrong_contract.authority_at(&key, now).is_err());
+        assert!(
+            wrong_contract
+                .authority_at(&key, now, MaintenancePurpose::Update)
+                .is_err()
+        );
 
         let mut too_long = approval;
         too_long.payload.expires_at = now + chrono::Duration::minutes(6);
         too_long.signature = sign(&signer, &too_long.payload);
-        assert!(too_long.authority_at(&key, now).is_err());
+        assert!(
+            too_long
+                .authority_at(&key, now, MaintenancePurpose::Update)
+                .is_err()
+        );
     }
 }

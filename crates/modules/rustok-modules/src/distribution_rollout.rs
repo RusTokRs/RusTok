@@ -367,6 +367,19 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
         ))
     }
 
+    /// Authenticate a separate decision to stop the active native process for
+    /// the exact retained rollback target. An update approval is not a rollback
+    /// approval; verify the retained target's rehearsal against the live schema.
+    async fn authorize_native_recovery_drain_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeDrainAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native recovery stop requires independently verified rollback evidence".into(),
+        ))
+    }
+
     /// Verify the independently signed, current launch evidence and the
     /// authenticated operator in the same transaction before owner locks.
     /// A stop receipt or signed first-install preparation is not evidence.
@@ -4186,6 +4199,31 @@ mod tests {
             }
         }
 
+        async fn authorize_native_recovery_drain_intent(
+            &self,
+            tx: &sea_orm::DatabaseTransaction,
+            command: &super::ModuleStaticNativeDrainAuthorizationCommand,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            let backend = super::SupportedBackend::new(tx.get_database_backend()).unwrap();
+            let approved = tx.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT 1 FROM fixture_recovery_stop_approvals WHERE plan = {} AND evidence = {} AND actor = {}",
+                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+                vec![
+                    command.expected_plan_digest.clone().into(),
+                    command.maintenance_evidence_digest.clone().into(),
+                    command.context.actor_id.to_string().into(),
+                ],
+            )).await.unwrap().is_some();
+            if approved {
+                Ok(())
+            } else {
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                    "missing independent recovery fixture approval".into(),
+                ))
+            }
+        }
+
         async fn authorize_request(
             &self,
             _: &ModuleStaticDistributionRolloutRequest,
@@ -4212,9 +4250,15 @@ mod tests {
         }
         async fn authorize_recovery(
             &self,
-            _: &super::ModuleStaticDistributionRecoveryRequest,
+            request: &super::ModuleStaticDistributionRecoveryRequest,
         ) -> Result<(), ModuleStaticDistributionRolloutError> {
-            panic!("maintenance fixture cannot request recovery")
+            if request.reason == "native serving continuity fixture" {
+                Ok(())
+            } else {
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                    "unexpected recovery fixture".into(),
+                ))
+            }
         }
     }
 
@@ -4245,6 +4289,13 @@ mod tests {
                 || (stock && agent && stock_activation::with_agent_cutover()
                     && stock_activation::predecessor_binary().is_some()),
             "version migration needs both Digital Case binaries and the complete stock fixture",
+        );
+        assert!(
+            !stock_activation::with_recovery_cli()
+                || (stock && agent && stock_activation::with_agent_cutover()
+                    && stock_activation::predecessor_binary().is_some()
+                    && !stock_activation::with_version_migration()),
+            "Recovery CLI fixture requires the compatible two-artifact managed cutover",
         );
         let scenarios: &[&str] = if agent {
             &["stock-agent-paused"]
@@ -4663,15 +4714,19 @@ mod tests {
                         assert_eq!(load_rollout_state(db, false).await.unwrap(), state);
                         return;
                     };
-                    if stock_activation::with_version_migration() {
-                        stock_activation::verify_release_migration(db, boot).await;
-                    }
+                    stock_activation::record_compatible_release_evidence(db, boot).await;
                     verify_launch_gate(
                         db, &gate, &command.context, rollout_id, &claim_command.node_id,
                         &receipt, Some(boot), scenario,
                     ).await;
                     let next = load_rollout_state(db, false).await.unwrap();
-                    assert_eq!(next.desired_id, Some(rollout_id));
+                    if stock_activation::with_recovery_cli() {
+                        let recovery = load_rollout(db, next.desired_id.unwrap(), false).await.unwrap();
+                        assert_eq!(recovery.transition_kind, ModuleStaticDistributionTransitionKind::Recovery);
+                        assert_eq!(recovery.predecessor_rollout_id, Some(rollout_id));
+                    } else {
+                        assert_eq!(next.desired_id, Some(rollout_id));
+                    }
                     assert_eq!(next.observed_id, if stock_activation::with_agent_cutover() {
                         Some(rollout_id)
                     } else { state.observed_id });
@@ -4958,7 +5013,19 @@ mod tests {
                     scenario,
                 )
                 .await;
-                let expected = if scenario.starts_with("workers-active")
+                let after = load_rollout_state(db, false).await.unwrap();
+                let expected = if scenario == "workers-active" {
+                    let recovery_id = after.desired_id.expect("expected staged Recovery");
+                    assert_ne!(recovery_id, rollout_id);
+                    let recovery = load_rollout(db, recovery_id, false).await.unwrap();
+                    assert_eq!(recovery.transition_kind, ModuleStaticDistributionTransitionKind::Recovery);
+                    assert_eq!(recovery.predecessor_rollout_id, Some(rollout_id));
+                    ModuleDesiredObservedState {
+                        revision: state.revision + 2,
+                        desired_id: Some(recovery_id),
+                        observed_id: Some(rollout_id),
+                    }
+                } else if scenario.starts_with("workers-active")
                     || (scenario == "serving-active-pipe" && boot.is_some())
                     || (scenario == "stock-agent-paused" && stock_activation::with_agent_cutover())
                 {
@@ -4970,7 +5037,7 @@ mod tests {
                 } else {
                     state
                 };
-                assert_eq!(load_rollout_state(db, false).await.unwrap(), expected);
+                assert_eq!(after, expected);
             } else {
                 let failed = service
                     .report_assignment(report_from(lease, ModuleReconciliationPhase::Failed))
@@ -5531,6 +5598,7 @@ mod tests {
                 let remaining = (serving.expires_at - Utc::now()).to_std().unwrap_or_default();
                 tokio::time::sleep(remaining + std::time::Duration::from_millis(50)).await;
             } else {
+                verify_recovery_preparation_keeps_serving(db, operator, &serving, ingress_observation.observation).await;
                 crate::SeaOrmSecurityEpochStore::advance(db, "revoke activated serving fixture", Utc::now())
                     .await.unwrap();
             }
@@ -5795,6 +5863,176 @@ mod tests {
         next
     }
 
+    async fn verify_recovery_preparation_keeps_serving(
+        db: &sea_orm::DatabaseConnection,
+        operator: &ModuleCommandContext,
+        serving: &super::ModuleStaticNativeServingLease,
+        mut observation: super::ModuleStaticNativeIngressObservation,
+    ) {
+        use super::*;
+
+        let state = load_rollout_state(db, false).await.unwrap();
+        let release = load_release_state(db, false).await.unwrap();
+        let incumbent = load_rollout(db, serving.bridge.boot.rollout_id, false).await.unwrap();
+        let retained = load_rollout(db, incumbent.predecessor_rollout_id.unwrap(), false)
+            .await.unwrap();
+        let events = CapturingEventWriter::default();
+        let owner = SeaOrmModuleStaticDistributionRolloutService {
+            db: db.clone(),
+            authorizer: TestNativeMaintenanceGate,
+            topology: FixedStageTopology(ModuleStaticDistributionTopologySnapshot {
+                topology_reference: retained.topology_reference.clone(),
+                topology_digest: retained.topology_digest.clone(),
+                assignments: retained.assignments.iter().map(|assignment| ModuleStaticDistributionAssignment {
+                    node_id: assignment.node_id.clone(),
+                    role: assignment.role,
+                    candidate_artifact_digest: assignment.candidate_artifact_digest.clone(),
+                }).collect(),
+            }),
+            infrastructure: ControlPlaneInfrastructure::default()
+                .with_transactional_event_writer(Arc::new(events.clone())),
+        };
+        let mut request = ModuleStaticDistributionRecoveryRequest {
+            current_rollout_id: incumbent.rollout_id,
+            expected_release_state_revision: release.revision,
+            expected_rollout_state_revision: state.revision,
+            policy_revision: incumbent.policy_revision.clone(),
+            reason: "native serving continuity fixture".into(),
+            context: operator.clone(),
+        };
+        request.context.idempotency_key = Uuid::new_v4();
+        assert!(matches!(owner.recover(ModuleStaticDistributionRecoveryRequest {
+            expected_rollout_state_revision: state.revision - 1,
+            ..request.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::StaleRollout)));
+        assert_eq!(load_rollout_state(db, false).await.unwrap(), state);
+        let recovery = owner.recover(request.clone()).await.unwrap();
+        assert!(recovery.created);
+        assert_eq!(owner.recover(request).await.unwrap().rollout_id, recovery.rollout_id);
+        assert_eq!(events.0.lock().unwrap().len(), 1);
+        let staged = load_rollout(db, recovery.rollout_id, false).await.unwrap();
+        assert_eq!(staged.status, ModuleStaticDistributionRolloutStatus::Preparing);
+        assert_eq!(staged.distribution_release_id, retained.distribution_release_id);
+        assert_eq!(staged.assignments[0].candidate_artifact_digest,
+            retained.assignments[0].candidate_artifact_digest);
+        assert_eq!(load_rollout_state(db, false).await.unwrap(), ModuleDesiredObservedState {
+            revision: recovery.rollout_state_revision, desired_id: Some(recovery.rollout_id),
+            observed_id: Some(incumbent.rollout_id)
+        });
+        assert_eq!(load_release_state(db, false).await.unwrap(), release);
+        assert_eq!(load_rollout(db, incumbent.rollout_id, false).await.unwrap(), incumbent);
+        assert!(owner.inspect_native_drain_plan(recovery.rollout_id, &serving.bridge.boot.node_id)
+            .await.is_err(), "recovery staging must not grant native drain");
+        assert!(owner.inspect_native_launch_plan(recovery.rollout_id, &serving.bridge.boot.node_id)
+            .await.is_err(), "recovery staging must not grant native launch");
+        assert_eq!(verify_native_serving_lease(db, &serving.bridge.boot,
+            serving.bridge.backend_port, serving.lease_key).await.unwrap().expires_at, serving.expires_at);
+        let snapshot = db.begin().await.unwrap();
+        assert!(super::native_activation::has_current_activation_or_legacy_observation(
+            &snapshot, &incumbent, load_rollout_state(&snapshot, false).await.unwrap(),
+            load_release_state(&snapshot, false).await.unwrap(),
+        ).await.unwrap());
+        snapshot.rollback().await.unwrap();
+
+        let tx = db.begin().await.unwrap();
+        let executor_id = super::native_serving::load_serving_lease(
+            &tx, incumbent.rollout_id, serving.lease_key,
+        ).await.unwrap().unwrap().executor_id;
+        observation.checked_at = rollout_lease_database_now(&tx).await.unwrap();
+        tx.rollback().await.unwrap();
+        let executor = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
+            db.clone(), ControlPlaneInfrastructure::default(),
+        );
+        let renewed = executor.renew_native_serving(ModuleStaticNativeServingRenewCommand {
+            lease_key: serving.lease_key, expected_generation: serving.generation,
+            observation, node_id: serving.bridge.boot.node_id.clone(),
+            executor_id,
+        }).await.unwrap();
+        assert_eq!(renewed.generation, serving.generation + 1);
+        assert_eq!(renewed.lease_key, serving.lease_key);
+        assert_eq!(renewed.bridge, serving.bridge);
+        assert!(renewed.expires_at > serving.expires_at);
+
+        let node = &serving.bridge.boot.node_id;
+        assert!(owner.inspect_native_recovery_drain_plan(recovery.rollout_id, node).await.is_err(),
+            "a pending Recovery has no stop plan");
+        let preparation = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
+            db.clone(), ControlPlaneInfrastructure::default()
+                .with_transactional_event_writer(Arc::new(CapturingEventWriter::default())),
+        );
+        let claim = preparation.claim_preparation(ModuleStaticDistributionAssignmentClaimCommand {
+            node_id: node.clone(), agent_id: "recovery-preparer".into(),
+        }).await.unwrap().unwrap();
+        assert_eq!(claim.rollout.rollout_id, recovery.rollout_id);
+        assert_eq!(claim.assignment.phase, ModuleReconciliationPhase::Pending);
+        let report = ModuleStaticDistributionAssignmentReport {
+            claim_id: claim.claim_id, rollout_id: claim.rollout.rollout_id,
+            node_id: claim.assignment.node_id.clone(), role: claim.assignment.role,
+            candidate_artifact_digest: claim.assignment.candidate_artifact_digest.clone(),
+            expected_observation_revision: claim.expected_observation_revision,
+            phase: ModuleReconciliationPhase::Prepared,
+            distribution_release_id: claim.rollout.distribution_release_id,
+            distribution_release_revision: claim.rollout.distribution_release_revision,
+            composition_revision: claim.rollout.composition_revision,
+            composition_digest: claim.rollout.composition_digest.clone(),
+            bundle_root_digest: claim.rollout.bundle_root_digest.clone(),
+            role_set_digest: claim.rollout.role_set_digest.clone(),
+            policy_revision: claim.rollout.policy_revision.clone(),
+            executor_mode: claim.rollout.executor_mode, health_evidence: None, failure: None,
+            agent_id: "recovery-preparer".into(), idempotency_key: Uuid::new_v4(),
+        };
+        assert_eq!(preparation.report_assignment(report).await.unwrap().phase,
+            ModuleReconciliationPhase::Prepared);
+        let plan = owner.inspect_native_recovery_drain_plan(recovery.rollout_id, node).await.unwrap();
+        assert_eq!(plan.predecessor_pid, Some(serving.bridge.boot.process_id));
+        assert_eq!(plan.candidate.distribution_release_id, retained.distribution_release_id);
+        assert_eq!(plan.predecessor.rollout_id, incumbent.rollout_id);
+        assert!(owner.inspect_native_recovery_drain_plan(recovery.rollout_id, "other-node").await.is_err());
+
+        let mut approval = ModuleStaticNativeDrainAuthorizationCommand {
+            rollout_id: recovery.rollout_id, node_id: node.clone(),
+            expected_plan_digest: plan.plan_digest.clone(), maintenance_evidence_digest: digest('a'),
+            expires_at: Utc::now() + chrono::Duration::seconds(10), context: operator.clone(),
+        };
+        approval.context.idempotency_key = Uuid::new_v4();
+        db.execute_unprepared("CREATE TABLE fixture_recovery_stop_approvals (plan TEXT, evidence TEXT, actor TEXT)")
+            .await.unwrap();
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        let decision = |table| Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO {table} VALUES ({}, {}, {})",
+                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+            vec![plan.plan_digest.clone().into(), approval.maintenance_evidence_digest.clone().into(),
+                operator.actor_id.to_string().into()],
+        );
+        db.execute_raw(decision("fixture_maintenance_approvals")).await.unwrap();
+        assert!(matches!(owner.authorize_native_recovery_drain(approval.clone()).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        assert!(owner.authorize_native_drain(approval.clone()).await.is_err(),
+            "an Update decision must not enter the Recovery path");
+        db.execute_raw(decision("fixture_recovery_stop_approvals")).await.unwrap();
+        assert!(matches!(owner.authorize_native_recovery_drain(ModuleStaticNativeDrainAuthorizationCommand {
+            expires_at: Utc::now() - chrono::Duration::seconds(1), ..approval.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        assert_eq!(owner.authorize_native_recovery_drain(approval.clone()).await.unwrap().plan_digest,
+            plan.plan_digest);
+        assert_eq!(owner.authorize_native_recovery_drain(approval.clone()).await.unwrap().plan_digest,
+            plan.plan_digest);
+        let mut duplicate = approval;
+        duplicate.context.idempotency_key = Uuid::new_v4();
+        assert!(matches!(owner.authorize_native_recovery_drain(duplicate).await,
+            Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)));
+
+        assert!(executor.claim_native_drain(ModuleStaticNativeDrainClaimCommand {
+            predecessor_rollout_id: incumbent.rollout_id,
+            node_id: node.clone(), actor_id: executor_id, dispatch_key: Uuid::new_v4(),
+        }).await.unwrap().is_none(), "legacy Update drain cannot dispatch a Recovery grant");
+        assert!(owner.inspect_native_launch_plan(recovery.rollout_id, node).await.is_err());
+        assert_eq!(load_release_state(db, false).await.unwrap(), release);
+        assert_eq!(verify_native_serving_lease(db, &serving.bridge.boot,
+            serving.bridge.backend_port, serving.lease_key).await.unwrap().generation, renewed.generation);
+    }
+
     async fn verify_activation_cutover(
         db: &sea_orm::DatabaseConnection,
         gate: &super::SeaOrmModuleStaticDistributionRolloutService<TestNativeMaintenanceGate, ()>,
@@ -6057,7 +6295,7 @@ mod tests {
             let public_key = signer.verifying_key();
             let operations_release_id = Uuid::new_v4();
             let now = Utc::now();
-            let (schema_digest, backup_digest) = if stock_activation::with_version_migration() {
+            let (schema_digest, backup_digest) = if self.config.path().join("predecessor.dump").is_file() {
                 (
                     stock_activation::file_digest(&self.config.path().join("release-migration.json")),
                     stock_activation::file_digest(&self.config.path().join("predecessor.dump")),

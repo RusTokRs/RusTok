@@ -180,13 +180,11 @@ pub(in super::super) async fn run_real_predecessor_drain(
     assert!(!receipt.exists());
     assert!(client.get(&url).send().await.unwrap().status().is_success());
 
+    release_migration::record_predecessor_baseline(successor, port, &old.candidate_artifact_digest)
+        .await;
     release_migration::register_predecessor_account(db, successor, port).await;
 
-    let backup = if with_version_migration() {
-        successor.config.path().join("predecessor.dump")
-    } else {
-        host.target.join("predecessor.dump")
-    };
+    let backup = successor.config.path().join("predecessor.dump");
     let dump = std::env::var_os("RUSTOK_NATIVE_STOCK_TEST_PG_DUMP").unwrap();
     let output = Command::new(dump)
         .env_clear()
@@ -271,6 +269,7 @@ pub(in super::super) async fn run_real_predecessor_drain(
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(compatible, !with_version_migration());
     if !compatible {
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains("no stop authorized"));
@@ -327,4 +326,266 @@ pub(in super::super) async fn run_real_predecessor_drain(
         i64::from(pid)
     );
     Some(stopped)
+}
+
+/// Full stock CLI verification of the grant, while the real incumbent and
+/// proxy keep serving. Preparation is driven by the fixture's owner/agent
+/// ports; there is deliberately no Recovery stop consumer in this test.
+pub(super) async fn verify_recovery_cli(
+    host: &StockActivation,
+    db: &DatabaseConnection,
+    fixture: &SuccessorBootFixture,
+    proof: &SignedSuccessorBootFixture,
+    operator: &ModuleCommandContext,
+    predecessor: &Path,
+    (incumbent_id, incumbent_pid): (Uuid, u32),
+) {
+    use super::super::{CapturingEventWriter, FixedStageTopology, TestNativeMaintenanceGate};
+    use crate::{
+        ControlPlaneInfrastructure, ModuleControlPlane, ModuleStaticDistributionAgentPort,
+        ModuleStaticDistributionAssignment, ModuleStaticDistributionAssignmentClaimCommand,
+        ModuleStaticDistributionAssignmentReport, ModuleStaticDistributionRecoveryRequest,
+        ModuleStaticDistributionTopologySnapshot,
+    };
+    use std::sync::Arc;
+
+    let incumbent = load_rollout(db, incumbent_id, false).await.unwrap();
+    let retained = load_rollout(db, incumbent.predecessor_rollout_id.unwrap(), false)
+        .await
+        .unwrap();
+    let artifact = &retained.assignments[0].candidate_artifact_digest;
+    assert_eq!(file_digest(predecessor), *artifact);
+    let cache = proof.layout.deployment_cache_entry(artifact).unwrap();
+    std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    std::fs::copy(predecessor, cache).unwrap();
+
+    // Fresh archive from the updated primary, not the pre-update archive.
+    let backup = host.target.join("recovery-source.dump");
+    let output = Command::new(std::env::var_os("RUSTOK_NATIVE_STOCK_TEST_PG_DUMP").unwrap())
+        .env_clear()
+        .args(["--format=custom", "--dbname", fixture.endpoint.as_str()])
+        .arg("--file")
+        .arg(&backup)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "recovery backup: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let backup_digest = file_digest(&backup);
+    let (test_target, journal_digest, read_write_digest, compatible) =
+        release_migration::rehearse_before_maintenance(db, fixture, predecessor, &backup).await;
+    assert!(compatible);
+
+    let state = load_rollout_state(db, false).await.unwrap();
+    let release = load_release_state(db, false).await.unwrap();
+    assert_eq!(state.converged_id(), Some(incumbent_id));
+    let infrastructure = ControlPlaneInfrastructure::default()
+        .with_transactional_event_writer(Arc::new(CapturingEventWriter::default()));
+    let owner = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure.clone())
+        .static_distribution_rollout(
+            TestNativeMaintenanceGate,
+            FixedStageTopology(ModuleStaticDistributionTopologySnapshot {
+                topology_reference: retained.topology_reference.clone(),
+                topology_digest: retained.topology_digest.clone(),
+                assignments: retained
+                    .assignments
+                    .iter()
+                    .map(|assignment| ModuleStaticDistributionAssignment {
+                        node_id: assignment.node_id.clone(),
+                        role: assignment.role,
+                        candidate_artifact_digest: assignment.candidate_artifact_digest.clone(),
+                    })
+                    .collect(),
+            }),
+        );
+    let node = &incumbent.assignments[0].node_id;
+    let mut context = operator.clone();
+    context.idempotency_key = Uuid::new_v4();
+    let recovery = owner
+        .recover(ModuleStaticDistributionRecoveryRequest {
+            current_rollout_id: incumbent_id,
+            expected_release_state_revision: release.revision,
+            expected_rollout_state_revision: state.revision,
+            policy_revision: incumbent.policy_revision.clone(),
+            reason: "native serving continuity fixture".into(),
+            context,
+        })
+        .await
+        .unwrap();
+    let agent = crate::distribution_rollout::agent::SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
+        db.clone(), infrastructure,
+    );
+    let agent_id = "stock-recovery-cli-preparer".to_owned();
+    let work = agent
+        .claim_preparation(ModuleStaticDistributionAssignmentClaimCommand {
+            node_id: node.clone(),
+            agent_id: agent_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(work.rollout.rollout_id, recovery.rollout_id);
+    agent
+        .report_assignment(ModuleStaticDistributionAssignmentReport {
+            claim_id: work.claim_id,
+            rollout_id: work.rollout.rollout_id,
+            node_id: node.clone(),
+            role: work.assignment.role,
+            candidate_artifact_digest: artifact.clone(),
+            expected_observation_revision: work.expected_observation_revision,
+            phase: ModuleReconciliationPhase::Prepared,
+            distribution_release_id: work.rollout.distribution_release_id,
+            distribution_release_revision: work.rollout.distribution_release_revision,
+            composition_revision: work.rollout.composition_revision,
+            composition_digest: work.rollout.composition_digest,
+            bundle_root_digest: work.rollout.bundle_root_digest,
+            role_set_digest: work.rollout.role_set_digest,
+            policy_revision: work.rollout.policy_revision,
+            executor_mode: work.rollout.executor_mode,
+            health_evidence: None,
+            failure: None,
+            agent_id,
+            idempotency_key: Uuid::new_v4(),
+        })
+        .await
+        .unwrap();
+
+    let placement = &host.launch["payload"]["placement"];
+    let target = &host.launch["payload"]["target"];
+    let plan_config = host.target.join("recovery-plan.json");
+    std::fs::write(
+        &plan_config,
+        json!({
+            "controller_endpoint": host.controller_endpoint, "tools": host.tools,
+            "recovery_backup": backup, "inspection": {
+                "node_id": node, "placement": placement, "target": target,
+                "operations_release_id": proof.operations_release_id,
+                "candidate_artifact_digest": artifact, "recovery_backup_digest": backup_digest,
+            },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let plan: Value = cli_json(
+        tokio::time::timeout(
+            Duration::from_secs(12),
+            host.cli_command("recovery-drain-plan")
+                .env("RUSTOK_INSTALL_RECOVERY_DRAIN_CONFIG", &plan_config)
+                .args(["--rollout-id", &recovery.rollout_id.to_string()])
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap(),
+    );
+    assert_eq!(plan["predecessor_pid"], incumbent_pid);
+    assert_eq!(plan["rollout_id"], json!(recovery.rollout_id));
+    assert_eq!(plan["candidate_artifact_digest"], *artifact);
+    let rollback_signer = SigningKey::from_bytes(&[99; 32]);
+    let operator_signer = SigningKey::from_bytes(&[100; 32]);
+    let config = host.target.join("recovery-maintenance.json");
+    let checked_at = Utc::now();
+    let mut context = operator.clone();
+    context.idempotency_key = Uuid::new_v4();
+    let write_config = |tested: &str| {
+        let rehearsed = json!({
+            "contract": "rustok.core_recovery_target_rehearsal",
+            "rollout_id": recovery.rollout_id, "predecessor_rollout_id": incumbent_id,
+            "expected_plan_digest": plan["expected_plan_digest"],
+            "predecessor_artifact_digest": plan["predecessor_artifact_digest"],
+            "candidate_artifact_digest": artifact, "tested_artifact_digest": tested,
+            "deployment_target": target, "rehearsal_target": test_target,
+            "source_backup_digest": backup_digest, "expanded_journal_digest": journal_digest,
+            "read_write_evidence_digest": read_write_digest, "outcome": "compatible",
+            "checked_at": checked_at, "valid_until": checked_at + chrono::Duration::minutes(2),
+            "signer_key_digest": digest(rollback_signer.verifying_key().as_bytes()),
+        });
+        let rehearsal_digest =
+            digest(&rustok_api::manifest_hash::canonical_json_bytes(&rehearsed).unwrap());
+        let maintenance = json!({
+            "contract": "rustok.core_recovery_maintenance",
+            "rollout_id": recovery.rollout_id, "predecessor_rollout_id": incumbent_id,
+            "node_id": node, "expected_plan_digest": plan["expected_plan_digest"],
+            "predecessor_artifact_digest": plan["predecessor_artifact_digest"],
+            "candidate_artifact_digest": artifact, "placement": placement,
+            "target": target, "operations_release_id": proof.operations_release_id,
+            "recovery_backup_digest": backup_digest, "recovery_evidence_digest": read_write_digest,
+            "rollback_rehearsal_digest": rehearsal_digest,
+            "signer_key_digest": digest(operator_signer.verifying_key().as_bytes()),
+            "issued_at": checked_at, "expires_at": checked_at + chrono::Duration::seconds(35),
+            "context": context,
+        });
+        std::fs::write(&config, json!({
+            "controller_endpoint": host.controller_endpoint, "tools": host.tools, "recovery_backup": backup,
+            "maintenance": signed(maintenance, &operator_signer), "rollback_rehearsal": signed(rehearsed, &rollback_signer),
+        }).to_string()).unwrap();
+    };
+    let command = || {
+        let mut cmd = host.cli_command("recovery-maintenance");
+        cmd.env("RUSTOK_INSTALL_RECOVERY_MAINTENANCE_CONFIG", &config)
+            .env(
+                "RUSTOK_INSTALL_RECOVERY_SUPERVISOR_PUBLIC_KEY",
+                public_key(&operator_signer),
+            )
+            .env(
+                "RUSTOK_INSTALL_RECOVERY_REHEARSAL_PUBLIC_KEY",
+                public_key(&rollback_signer),
+            );
+        cmd
+    };
+    write_config(plan["predecessor_artifact_digest"].as_str().unwrap());
+    let refused = tokio::time::timeout(Duration::from_secs(12), command().output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("rollback rehearsal"));
+    let grant = || {
+        Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT plan_digest, dispatch_key FROM module_static_native_drain_authorizations WHERE rollout_id = $1",
+            [recovery.rollout_id.into()],
+        )
+    };
+    assert!(db.query_one_raw(grant()).await.unwrap().is_none());
+    write_config(artifact);
+    let receipt: Value = cli_json(
+        tokio::time::timeout(Duration::from_secs(12), command().output())
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!(receipt["rollout_id"], json!(recovery.rollout_id));
+    assert_eq!(
+        receipt["expected_plan_digest"],
+        plan["expected_plan_digest"]
+    );
+    let replay: Value = cli_json(
+        tokio::time::timeout(Duration::from_secs(12), command().output())
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!(receipt, replay);
+    let row = db.query_one_raw(grant()).await.unwrap().unwrap();
+    assert_eq!(
+        row.try_get::<String>("", "plan_digest").unwrap(),
+        plan["expected_plan_digest"].as_str().unwrap()
+    );
+    assert!(
+        row.try_get::<Option<Uuid>>("", "dispatch_key")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(load_release_state(db, false).await.unwrap(), release);
+    assert_eq!(
+        load_rollout_state(db, false).await.unwrap().observed_id,
+        Some(incumbent_id)
+    );
+    println!(
+        "PASS: signed Recovery CLI grant accepted and replayed without dispatch; wrong retained artifact rejected"
+    );
 }

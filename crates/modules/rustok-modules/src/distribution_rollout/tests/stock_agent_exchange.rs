@@ -201,7 +201,7 @@ impl AgentExchange {
             "serving",
             json!({
                 "receipt": receipt, "node_id": port, "issued_at": now,
-                "authorized_until": now + chrono::Duration::seconds(30),
+                "authorized_until": now + chrono::Duration::seconds(if super::with_recovery_cli() { 90 } else { 30 }),
             }),
         );
         std::fs::write(&serving_proof, decision.to_string()).unwrap();

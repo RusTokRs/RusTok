@@ -1,5 +1,7 @@
 //! Owner journal for cold native monolith replacement. Recording an observed
 //! clean exit is deliberately not a worker/traffic admission decision.
+use super::native_activation::load_native_activation;
+use super::native_serving::{current_serving_time, load_serving_lease};
 use super::*;
 
 const NATIVE_DRAIN_DISPATCH_SECONDS: i64 = 15;
@@ -45,6 +47,8 @@ impl ModuleStaticNativeDrainWorkItem {
 pub struct ModuleStaticNativeDrainPlan {
     pub rollout_state_revision: u64,
     pub plan_digest: String,
+    /// Present for Recovery: the PID from the incumbent's exact serving boot.
+    pub predecessor_pid: Option<u32>,
     pub candidate: ModuleStaticDistributionRollout,
     pub predecessor: ModuleStaticDistributionRollout,
 }
@@ -114,13 +118,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         &self,
         command: ModuleStaticNativeDrainAuthorizationCommand,
     ) -> Result<ModuleStaticNativeDrainPlan, ModuleStaticDistributionRolloutError> {
-        if !valid_digest(&command.expected_plan_digest)
-            || !valid_digest(&command.maintenance_evidence_digest)
-            || command.context.tenant_id.is_some()
-            || command.context.validate().is_err()
-        {
-            return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
-        }
+        validate_drain_authorization(&command)?;
         let tx = native_drain_transaction(&self.db).await?;
         self.authorizer
             .authorize_native_drain_intent(&tx, &command)
@@ -128,21 +126,41 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         let heads = lock_native_drain_heads(&tx).await?;
         let plan =
             load_native_drain_plan(&tx, &heads, command.rollout_id, &command.node_id, true).await?;
-        if plan.plan_digest != command.expected_plan_digest {
-            return Err(ModuleStaticDistributionRolloutError::StaleRollout);
-        }
-        if native_predecessor_drain_recorded(&tx, command.rollout_id).await? {
-            return Err(ModuleStaticDistributionRolloutError::InvalidTransition);
-        }
-        let now = rollout_lease_database_now(&tx).await?;
-        if command.expires_at <= now
-            || command.expires_at - now > chrono::Duration::seconds(NATIVE_DRAIN_DECISION_SECONDS)
-        {
-            return Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
-                "native maintenance decision is expired or unbounded".into(),
-            ));
-        }
-        persist_authorization(&tx, &command).await?;
+        record_drain_authorization(&tx, &command, &plan).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(plan)
+    }
+
+    /// Inspect the retained, byte-prepared rollback target and its still-live
+    /// incumbent. This yields no maintenance or execution authority.
+    pub async fn inspect_native_recovery_drain_plan(
+        &self,
+        rollout_id: Uuid,
+        node_id: &str,
+    ) -> Result<ModuleStaticNativeDrainPlan, ModuleStaticDistributionRolloutError> {
+        let tx = native_drain_transaction(&self.db).await?;
+        let heads = lock_native_drain_heads(&tx).await?;
+        let plan = load_native_recovery_drain_plan(&tx, &heads, rollout_id, node_id).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(plan)
+    }
+
+    /// Persist an operator decision independently of update maintenance.
+    /// Existing update-only supervisor dispatch cannot consume this grant.
+    pub async fn authorize_native_recovery_drain(
+        &self,
+        command: ModuleStaticNativeDrainAuthorizationCommand,
+    ) -> Result<ModuleStaticNativeDrainPlan, ModuleStaticDistributionRolloutError> {
+        validate_drain_authorization(&command)?;
+        let tx = native_drain_transaction(&self.db).await?;
+        self.authorizer
+            .authorize_native_recovery_drain_intent(&tx, &command)
+            .await?;
+        let heads = lock_native_drain_heads(&tx).await?;
+        let plan =
+            load_native_recovery_drain_plan(&tx, &heads, command.rollout_id, &command.node_id)
+                .await?;
+        record_drain_authorization(&tx, &command, &plan).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(plan)
     }
@@ -333,9 +351,106 @@ pub(super) async fn load_native_drain_plan(
     Ok(ModuleStaticNativeDrainPlan {
         rollout_state_revision: state.revision,
         plan_digest,
+        predecessor_pid: None,
         candidate,
         predecessor,
     })
+}
+
+async fn load_native_recovery_drain_plan(
+    tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
+    rollout_id: Uuid,
+    node_id: &str,
+) -> Result<ModuleStaticNativeDrainPlan, ModuleStaticDistributionRolloutError> {
+    if rollout_id.is_nil() || !valid_text(node_id, MAX_NODE_ID_BYTES) {
+        return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+    }
+    let predecessor_id = heads
+        .state
+        .observed_id
+        .filter(|id| *id != rollout_id && heads.state.desired_id == Some(rollout_id))
+        .ok_or(ModuleStaticDistributionRolloutError::StaleRollout)?;
+    let candidate = load_rollout(tx, rollout_id, true).await?;
+    let predecessor = load_rollout(tx, predecessor_id, true).await?;
+    let (next, old) = native_drain_assignments(&candidate, &predecessor, node_id)?;
+    if candidate.transition_kind != ModuleStaticDistributionTransitionKind::Recovery
+        || candidate.status != ModuleStaticDistributionRolloutStatus::Preparing
+        || next.phase != ModuleReconciliationPhase::Prepared
+        || old.phase != ModuleReconciliationPhase::Active
+    {
+        return Err(ModuleStaticDistributionRolloutError::InvalidTransition);
+    }
+    let activation = load_native_activation(tx, predecessor_id)
+        .await?
+        .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
+    let serving = load_serving_lease(tx, predecessor_id, activation.receipt.lease_key)
+        .await?
+        .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
+    // Uses the same exact continuity and direct predecessor rules as the
+    // incumbent's renewable serving path, not the first-install claim fields.
+    current_serving_time(tx, heads, &serving).await?;
+    let bridge = &serving.lease.bridge;
+    let plan_digest = digest_json(&(
+        "rustok.static_distribution.native_recovery_drain",
+        heads.state.revision,
+        heads.release_state.revision,
+        heads.security_epoch,
+        rollout_work_identity(&candidate),
+        rollout_work_identity(&predecessor),
+        &candidate.topology_digest,
+        &predecessor.topology_digest,
+        node_id,
+        next.observation_revision,
+        &next.candidate_artifact_digest,
+        old.observation_revision,
+        bridge,
+        serving.lease.lease_key,
+        serving.executor_id,
+    ))
+    .map_err(promotion_error)?;
+    Ok(ModuleStaticNativeDrainPlan {
+        rollout_state_revision: heads.state.revision,
+        plan_digest,
+        predecessor_pid: Some(bridge.boot.process_id),
+        candidate,
+        predecessor,
+    })
+}
+
+fn validate_drain_authorization(
+    command: &ModuleStaticNativeDrainAuthorizationCommand,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    if !valid_digest(&command.expected_plan_digest)
+        || !valid_digest(&command.maintenance_evidence_digest)
+        || command.context.tenant_id.is_some()
+        || command.context.validate().is_err()
+    {
+        return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+    }
+    Ok(())
+}
+
+async fn record_drain_authorization(
+    tx: &DatabaseTransaction,
+    command: &ModuleStaticNativeDrainAuthorizationCommand,
+    plan: &ModuleStaticNativeDrainPlan,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    if plan.plan_digest != command.expected_plan_digest {
+        return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+    }
+    if native_predecessor_drain_recorded(tx, command.rollout_id).await? {
+        return Err(ModuleStaticDistributionRolloutError::InvalidTransition);
+    }
+    let now = rollout_lease_database_now(tx).await?;
+    if command.expires_at <= now
+        || command.expires_at - now > chrono::Duration::seconds(NATIVE_DRAIN_DECISION_SECONDS)
+    {
+        return Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native maintenance decision is expired or unbounded".into(),
+        ));
+    }
+    persist_authorization(tx, command).await
 }
 
 pub(super) fn native_drain_assignments<'a>(

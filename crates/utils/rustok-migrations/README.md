@@ -1,5 +1,10 @@
 # rustok-migrations
 
+`verification::observe_postgres_migration_journal` returns a bounded,
+read-only snapshot of installed migration names and applied timestamps,
+in bytewise name order. Installer Recovery uses it to compare the current
+journal with an independently signed retained-artifact rehearsal.
+
 Public surface and contract invariants are documented in [CRATE_API.md](CRATE_API.md).
 
 ## Purpose

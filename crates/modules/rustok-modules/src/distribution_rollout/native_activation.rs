@@ -46,7 +46,7 @@ pub struct ModuleStaticNativeActivationReceipt {
 }
 
 pub(super) struct NativeActivation {
-    receipt: ModuleStaticNativeActivationReceipt,
+    pub(super) receipt: ModuleStaticNativeActivationReceipt,
     intent_key: Uuid,
     request_digest: String,
     continuity_digest: String,
@@ -198,7 +198,11 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
 
         let after = lock_native_drain_heads(&tx).await?;
         let activated = load_rollout(&tx, candidate.rollout_id, true).await?;
-        let continuity_digest = continuity_digest(&after, &activated, &serving)?;
+        if after.state.converged_id() != Some(candidate.rollout_id) {
+            return Err(denied());
+        }
+        let continuity_digest =
+            continuity_digest(&after, after.state.revision, &activated, &serving)?;
         let receipt = ModuleStaticNativeActivationReceipt {
             rollout_id: candidate.rollout_id,
             lease_key: serving.lease.lease_key,
@@ -358,10 +362,12 @@ async fn observe_serving_assignment(
     Ok(())
 }
 
-/// An immutable fingerprint of the *post-cutover* state and same bridge,
-/// not an exception that disables the epoch/release/rollout owner checks.
+/// Fingerprint of the activation revision and the immutable serving
+/// identity. A later, authorized recovery preparation can advance only the
+/// desired head; it cannot substitute for the activation that owns serving.
 fn continuity_digest(
     heads: &NativeDrainHeads,
+    activation_revision: u64,
     rollout: &ModuleStaticDistributionRollout,
     serving: &StoredServingLease,
 ) -> Result<String, ModuleStaticDistributionRolloutError> {
@@ -370,7 +376,7 @@ fn continuity_digest(
     };
     let bridge = &serving.lease.bridge;
     if bridge.boot.rollout_id != rollout.rollout_id
-        || heads.state.converged_id() != Some(rollout.rollout_id)
+        || heads.state.observed_id != Some(rollout.rollout_id)
         || heads.release_state.active_release_id != Some(rollout.distribution_release_id)
         || rollout.status != ModuleStaticDistributionRolloutStatus::Converged
         || rollout.transition_kind != ModuleStaticDistributionTransitionKind::Update
@@ -390,7 +396,7 @@ fn continuity_digest(
     digest_json(&(
         "rustok.static_distribution.native_serving.activation",
         heads.security_epoch,
-        heads.state.revision,
+        activation_revision,
         heads.release_state.revision,
         rollout_work_identity(rollout),
         &rollout.topology_digest,
@@ -420,7 +426,93 @@ pub(super) async fn validate_serving_continuity(
         .map_err(release_error)?;
     if !rollout_release_identity_valid(&rollout, &heads.release_state, &release, None)
         || !release.admission.admitted()
-        || continuity_digest(heads, &rollout, serving)? != activation.continuity_digest
+        || continuity_digest(
+            heads,
+            activation.receipt.rollout_state_revision,
+            &rollout,
+            serving,
+        )? != activation.continuity_digest
+    {
+        return Err(denied());
+    }
+    if heads.state.converged_id() == Some(rollout.rollout_id)
+        && heads.state.revision == activation.receipt.rollout_state_revision
+    {
+        return Ok(());
+    }
+    validate_recovery_preparation(tx, heads, &rollout, &release, activation).await
+}
+
+/// Staging rollback changes intent, not serving authority. Allow only the
+/// immediate owner-written Recovery of the direct retained predecessor.
+/// Do not admit the candidate to launch, workers or traffic here.
+async fn validate_recovery_preparation(
+    tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
+    incumbent: &ModuleStaticDistributionRollout,
+    incumbent_release: &ModuleStaticDistributionRelease,
+    activation: &NativeActivation,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    let Some(candidate_id) = heads
+        .state
+        .desired_id
+        .filter(|id| *id != incumbent.rollout_id)
+    else {
+        return Err(denied());
+    };
+    if activation.receipt.rollout_state_revision.checked_add(1) != Some(heads.state.revision) {
+        return Err(denied());
+    }
+    let candidate = load_rollout(tx, candidate_id, false).await?;
+    if candidate.transition_kind != ModuleStaticDistributionTransitionKind::Recovery
+        || candidate.status != ModuleStaticDistributionRolloutStatus::Preparing
+        || candidate.predecessor_rollout_id != Some(incumbent.rollout_id)
+        || incumbent.rollout_revision.checked_add(1) != Some(candidate.rollout_revision)
+        || candidate.topology_reference != incumbent.topology_reference
+        || candidate.failure.is_some()
+    {
+        return Err(denied());
+    }
+    let retained = load_rollout(
+        tx,
+        incumbent.predecessor_rollout_id.ok_or_else(denied)?,
+        false,
+    )
+    .await?;
+    let ([old], [next], [previous]) = (
+        incumbent.assignments.as_slice(),
+        candidate.assignments.as_slice(),
+        retained.assignments.as_slice(),
+    ) else {
+        return Err(denied());
+    };
+    if retained.status != ModuleStaticDistributionRolloutStatus::Superseded
+        || candidate.distribution_release_id != retained.distribution_release_id
+        || next.node_id != old.node_id
+        || previous.node_id != old.node_id
+        || next.role != old.role
+        || previous.role != old.role
+        || next.candidate_artifact_digest != previous.candidate_artifact_digest
+        || old.predecessor_artifact_digest.as_deref()
+            != Some(next.candidate_artifact_digest.as_str())
+        || !matches!(
+            next.phase,
+            ModuleReconciliationPhase::Pending | ModuleReconciliationPhase::Prepared
+        )
+        || next.failure.is_some()
+    {
+        return Err(denied());
+    }
+    let target = load_release_record(tx, candidate.distribution_release_id, false)
+        .await
+        .map_err(release_error)?;
+    if !target.admission.admitted()
+        || !rollout_release_identity_valid(
+            &candidate,
+            &heads.release_state,
+            &target,
+            Some(incumbent_release),
+        )
     {
         return Err(denied());
     }
