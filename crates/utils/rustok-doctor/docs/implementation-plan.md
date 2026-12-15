@@ -634,7 +634,16 @@ candidate is advisory; absence is not proof of a safe operation. Run
 `cargo check -p rustok-doctor`, `cargo test -p rustok-doctor`, scoped
 Clippy and the repository remediation gate; review selected D04.3 corpus
 deltas and CLI/JSON contracts. No production producer switch or legacy
-removal before evidence is recorded. D04.2 remains unchecked.
+removal before evidence is recorded.
+
+D04.2 validation-pair parity follow-up: legacy and CFG preview now share
+the same syntactic pair selectors for VALIDATION-RESULT-REPLACED and
+STALE-VALIDATION. Preview candidates are additionally restricted to the
+legacy statement windows; benign intervening statements, nested-scope
+shadows, detached replacements and receiver/target identity exclusions
+remain negative controls. Positive parity fixtures cover assignment,
+same-scope shadow, direct replacement and named decisions. Fixtures
+authored, unrun; no producer switch. D04.2 remains unchecked.
 
 #### D05.1 — Authority, identity and guarded query facts (13)
 
