@@ -150,7 +150,7 @@ for (const marker of [
 }
 requireText(
   source.nativeShared,
-  '.is_module_enabled_for_tenant(tenant_id, channel_id, "forum")',
+  '.for_request(tenant_id, request)',
   paths.nativeShared,
 );
 

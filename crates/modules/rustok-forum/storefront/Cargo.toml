@@ -22,7 +22,6 @@ ssr = [
     "leptos/ssr",
     "rustok-auth-ui/ssr",
     "dep:leptos_axum",
-    "dep:rustok-channel",
     "dep:rustok-core",
     "dep:rustok-forum",
     "rustok-api/server",
@@ -40,7 +39,6 @@ rustok-ui-leptos.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 rustok-api = { workspace = true, default-features = false }
-rustok-channel = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-forum = { workspace = true, optional = true }
 uuid.workspace = true

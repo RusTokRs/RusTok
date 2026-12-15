@@ -1,8 +1,8 @@
+use super::forum_channel_enabled;
 use crate::topic_read_transport::validate_forum_read_context;
-use async_graphql::{Context, Enum, ErrorExtensions, Object, Result, SimpleObject};
+use async_graphql::{Context, Enum, Object, Result, SimpleObject};
 use rustok_api::graphql::require_module_enabled;
 use rustok_api::{AuthContext, RequestContext, TenantContext};
-use rustok_channel::ChannelService;
 use rustok_core::SecurityContext;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -178,32 +178,6 @@ fn map_public_category_route_resolution(
         disposition,
         canonical: resolution.canonical.into(),
     }
-}
-
-async fn forum_channel_enabled(ctx: &Context<'_>) -> Result<bool> {
-    let Some(request_context) = ctx.data_opt::<RequestContext>() else {
-        return Ok(true);
-    };
-    let Some(channel_id) = request_context.channel_id else {
-        return Ok(true);
-    };
-    let db = ctx.data::<DatabaseConnection>()?;
-    let tenant = ctx.data::<TenantContext>()?;
-    match ChannelService::new(db.clone())
-        .is_module_enabled_for_tenant(tenant.id, channel_id, MODULE_SLUG)
-        .await
-    {
-        Ok(enabled) => Ok(enabled),
-        Err(rustok_channel::ChannelError::NotFound(_)) => Ok(false),
-        Err(error) => Err(internal_error(format!(
-            "Channel module check failed: {error}"
-        ))),
-    }
-}
-
-fn internal_error(message: impl Into<String>) -> async_graphql::Error {
-    async_graphql::Error::new(message.into())
-        .extend_with(|_, extension| extension.set("code", "INTERNAL_SERVER_ERROR"))
 }
 
 #[cfg(test)]

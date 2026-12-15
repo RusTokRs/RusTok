@@ -1,10 +1,42 @@
 #![recursion_limit = "512"]
 
 use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema};
-use rustok_api::{AuthContext, Permission, RequestContext, TenantContext};
+use rustok_api::{
+    AuthContext, HostRuntimeContext, ModuleEffectivePolicyDecisionView,
+    ModuleEffectivePolicySelectionSource, ModuleEffectivePolicyView, Permission, RequestContext,
+    TenantContext,
+    graphql::GraphqlRuntimeInputs,
+    module_policy::{
+        ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError,
+        SharedModuleEffectivePolicyReader,
+    },
+};
 use rustok_forum::ForumQuery;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database};
+use std::sync::Arc;
 use uuid::Uuid;
+
+struct EnabledForum(Uuid);
+
+#[async_trait::async_trait]
+impl ModuleEffectivePolicyReader for EnabledForum {
+    async fn resolve(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+        assert_eq!(tenant_id, self.0);
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: "test".into(),
+            decisions: vec![ModuleEffectivePolicyDecisionView {
+                module_slug: "forum".into(),
+                enabled: true,
+                selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
+                denial_reasons: Vec::new(),
+                policy_revision: "test".into(),
+            }],
+        })
+    }
+}
 
 #[tokio::test]
 async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_viewer() {
@@ -27,7 +59,6 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
     let binding = Uuid::new_v4();
 
     for statement in [
-        "CREATE TABLE tenant_modules (tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
         "CREATE TABLE channels (\
             id TEXT PRIMARY KEY, tenant_id TEXT, slug TEXT, \
             is_active INTEGER, is_default INTEGER, settings TEXT, \
@@ -42,7 +73,6 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
             .expect("channel policy table");
     }
     for statement in [
-        format!("INSERT INTO tenant_modules VALUES ('{tenant}', 'forum', 1)"),
         format!(
             "INSERT INTO channels VALUES (\
             '{channel}', '{tenant}', 'web', 1, 1, '{{}}', \
@@ -64,18 +94,28 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
             .expect("channel policy row");
     }
 
-    let schema = Schema::build(ForumQuery::default(), EmptyMutation, EmptySubscription)
-        .data(db)
-        .data(TenantContext {
-            id: tenant,
-            name: "Tenant".into(),
-            slug: "tenant".into(),
-            domain: None,
-            settings: serde_json::json!({}),
-            default_locale: "en".into(),
-            is_active: true,
-        })
-        .finish();
+    let host = HostRuntimeContext::new(db.clone()).with_shared_value(
+        SharedModuleEffectivePolicyReader(Arc::new(EnabledForum(tenant))),
+    );
+    let tenant_context = TenantContext {
+        id: tenant,
+        name: "Tenant".into(),
+        slug: "tenant".into(),
+        domain: None,
+        settings: serde_json::json!({}),
+        default_locale: "en".into(),
+        is_active: true,
+    };
+    let schema_with = |host| {
+        Schema::build(ForumQuery::default(), EmptyMutation, EmptySubscription)
+            .data(db.clone())
+            .data(tenant_context.clone())
+            .data(GraphqlRuntimeInputs::new(host))
+            .finish()
+    };
+    let schema = schema_with(host.clone().with_shared_value(
+        rustok_channel::in_process_public_module_read_port(db.clone()),
+    ));
     let request_context = |channel_id, user_id| RequestContext {
         tenant_id: tenant,
         user_id,
@@ -134,6 +174,17 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
             .contains("not enabled for this channel")
     );
 
+    // A local database with valid Channel tables is not a fallback when the
+    // serving host did not register a port.
+    let unavailable = schema_with(host)
+        .execute(Request::new(query).data(request_context(channel, None)))
+        .await;
+    assert_eq!(unavailable.errors.len(), 1);
+    assert_eq!(
+        unavailable.errors[0].message,
+        "Forum channel availability is temporarily unavailable"
+    );
+
     // Neither a channel owned by another tenant nor an unknown channel may
     // bypass or identify the local Forum. Both receive the same denial as a
     // disabled local binding, without attempting to read Forum rows.
@@ -149,4 +200,73 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
         assert_eq!(rejected.errors.len(), 1);
         assert_eq!(rejected.errors[0].message, signed_in.errors[0].message);
     }
+}
+
+struct IndependentChannelProvider {
+    tenant: Uuid,
+    channel: Uuid,
+}
+
+#[async_trait::async_trait]
+impl rustok_channel_ports::ChannelPublicModuleReadPort for IndependentChannelProvider {
+    async fn is_public_module_available(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_channel_ports::ReadChannelPublicModule,
+    ) -> Result<bool, rustok_api::PortError> {
+        use rustok_channel_ports::{CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector};
+        assert_eq!(context.tenant_id, self.tenant.to_string());
+        assert_eq!(context.locale, "en");
+        assert_eq!(context.correlation_id, "forum-test-trace");
+        assert_eq!(context.actor.kind, rustok_api::PortActorKind::Service);
+        assert_eq!(context.actor.id, "forum");
+        assert_eq!(context.deadline_ms, Some(2_000));
+        assert!(
+            context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+        );
+        assert_eq!(
+            request.channel,
+            ChannelPublicModuleSelector::Id(self.channel)
+        );
+        assert_eq!(request.module_slug, "forum");
+        Ok(true)
+    }
+}
+
+#[tokio::test]
+async fn identical_public_channel_client_uses_the_host_selected_provider_without_sql() {
+    use rustok_forum::ForumChannelAvailability;
+
+    let db = Database::connect("sqlite::memory:").await.expect("sqlite");
+    let tenant = Uuid::new_v4();
+    let channel = Uuid::new_v4();
+    let port: Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort> =
+        Arc::new(IndependentChannelProvider { tenant, channel });
+    let host = HostRuntimeContext::new(db).with_shared_value(port);
+    let reader = ForumChannelAvailability::from_host(&host);
+    let request = RequestContext {
+        tenant_id: tenant,
+        user_id: None,
+        channel_id: Some(channel),
+        channel_slug: Some("web".into()),
+        channel_resolution_source: None,
+        locale: "en".into(),
+        correlation_id: "forum-test-trace".into(),
+    };
+    assert!(reader.for_request(tenant, &request).await.unwrap());
+    assert!(!reader.for_request(Uuid::new_v4(), &request).await.unwrap());
+    let unscoped = RequestContext {
+        channel_id: None,
+        channel_slug: None,
+        ..request
+    };
+    assert!(
+        ForumChannelAvailability::default()
+            .for_request(tenant, &unscoped)
+            .await
+            .unwrap()
+    );
 }

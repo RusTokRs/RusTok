@@ -41,7 +41,7 @@ assertContains(pagesStorefront, "Module '{MODULE_SLUG}' is not enabled for chann
 
 assertAll('crates/modules/rustok-pages/src/graphql/query.rs', [
   'ChannelService::new',
-  '.is_module_enabled_for_tenant(request_context.tenant_id, channel_id, MODULE_SLUG)',
+  '.is_module_enabled_for_tenant(request_context.tenant_id, channel_id, module_slug)',
   'public_channel_slug(ctx)',
   'is_page_visible_for_channel',
   'public_request_rejects_disabled_pages_channel_binding',
@@ -149,8 +149,12 @@ assertAll('crates/modules/rustok-commerce/README.md', [
 // runtime queries.
 assertAll('crates/modules/rustok-forum/src/graphql/mod.rs', [
   'async fn require_public_forum_channel_enabled(',
-  'ChannelService::new',
-  '.is_module_enabled_for_tenant(tenant.id, channel_id, "forum")',
+  'ForumChannelAvailability::from_host(inputs.host())',
+]);
+assertAll('crates/modules/rustok-forum/src/channel_availability.rs', [
+  'ChannelPublicModuleReadPort',
+  '.is_public_module_available(',
+  'module_slug: "forum".into()',
 ]);
 assertAll('crates/modules/rustok-forum/src/graphql/query_runtime.rs', [
   'require_public_forum_channel_enabled(ctx)',
@@ -184,7 +188,7 @@ assertAll('crates/modules/rustok-forum/README.md', [
 ]);
 assertAll('crates/modules/rustok-forum/docs/README.md', [
   'rustok-channel',
-  'visibility and SEO gating',
+  'ChannelPublicModuleReadPort',
 ]);
 
 for (const path of [

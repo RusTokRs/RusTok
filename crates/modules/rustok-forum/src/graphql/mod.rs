@@ -180,34 +180,37 @@ pub(crate) fn resolve_tenant_scope(
     }
 }
 
-/// Storefront admission is channel-scoped for every viewer, even when the
-/// viewer also holds owner/admin permissions on a separate read surface.
+/// Resolve the Channel-owned storefront decision from the same host inputs
+/// as other owner providers. Route queries turn a denial into absence; content
+/// and read-state handlers reject it explicitly, for guests and signed-in users.
+pub(crate) async fn forum_channel_enabled(
+    ctx: &async_graphql::Context<'_>,
+) -> async_graphql::Result<bool> {
+    let Some(request) = ctx.data_opt::<rustok_api::RequestContext>() else {
+        return Ok(true);
+    };
+    let tenant = ctx.data::<rustok_api::TenantContext>()?;
+    let channels = ctx
+        .data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+        .map(|inputs| crate::ForumChannelAvailability::from_host(inputs.host()))
+        .unwrap_or_default();
+    channels
+        .for_request(tenant.id, request)
+        .await
+        .map_err(|error| {
+            tracing::warn!(code = %error.code, "forum GraphQL channel admission failed");
+            async_graphql::Error::new("Forum channel availability is temporarily unavailable")
+                .extend_with(|_, extension| extension.set("code", "INTERNAL_SERVER_ERROR"))
+        })
+}
+
 pub(crate) async fn require_public_forum_channel_enabled(
     ctx: &async_graphql::Context<'_>,
 ) -> async_graphql::Result<()> {
-    let Some(request) = ctx.data_opt::<rustok_api::RequestContext>() else {
-        return Ok(());
-    };
-    let Some(channel_id) = request.channel_id else {
-        return Ok(());
-    };
-
-    let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-    let tenant = ctx.data::<rustok_api::TenantContext>()?;
-    match rustok_channel::ChannelService::new(db.clone())
-        .is_module_enabled_for_tenant(tenant.id, channel_id, "forum")
-        .await
-    {
-        Ok(true) => Ok(()),
-        // Unknown and foreign channels must look like disabled channels to
-        // the storefront; neither is authority to read this tenant's Forum.
-        Ok(false) | Err(rustok_channel::ChannelError::NotFound(_)) => Err(
-            async_graphql::Error::new("Forum module is not enabled for this channel")
-                .extend_with(|_, extension| extension.set("code", "FORBIDDEN")),
-        ),
-        Err(error) => Err(async_graphql::Error::new(format!(
-            "Channel module check failed: {error}"
-        ))
-        .extend_with(|_, extension| extension.set("code", "INTERNAL_SERVER_ERROR"))),
+    if forum_channel_enabled(ctx).await? {
+        Ok(())
+    } else {
+        Err(async_graphql::Error::new("Forum module is not enabled for this channel")
+            .extend_with(|_, extension| extension.set("code", "FORBIDDEN")))
     }
 }

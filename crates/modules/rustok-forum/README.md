@@ -134,7 +134,7 @@ and Pages and does not change the website homepage.
   `forum_category` and `forum_topic`, while owner-side SEO authoring stays embedded
   in `rustok-forum-admin`; public SEO for channel-restricted topics is resolved only
   when the host passes the matching request channel slug into the shared SEO contract.
-- Depends on `rustok-channel` for public channel module gating and topic/reply/SEO visibility filtering with host-provided request channel slugs.
+- Uses the host-selected `ChannelPublicModuleReadPort` from `rustok-channel-ports` for public channel admission in HTTP, GraphQL and native storefront. Forum-owned topic/reply/SEO visibility still uses the host-provided request channel slug.
 - Depends on `rustok-core` for module contracts, permissions, and `SecurityContext`.
 - Declares the runtime module dependency set `content`, `events`, `media`, `taxonomy` in
   `rustok-module.toml`, `modules.toml`, and `RusToKModule::dependencies()`; the

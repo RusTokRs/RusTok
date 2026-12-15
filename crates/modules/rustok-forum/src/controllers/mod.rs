@@ -48,6 +48,7 @@ pub struct ForumHttpRuntime {
     settings_providers: ForumSettingsProviders,
     mention_reader: Option<crate::SharedForumMentionReader>,
     taxonomy_port: Arc<dyn ForumTaxonomyPort>,
+    channel_availability: crate::ForumChannelAvailability,
 }
 
 impl ForumHttpRuntime {
@@ -184,6 +185,7 @@ impl ForumHttpRuntime {
             mention_reader: runtime.shared_get::<crate::SharedForumMentionReader>(),
             settings_providers,
             taxonomy_port,
+            channel_availability: crate::ForumChannelAvailability::from_host(runtime),
         })
     }
 }
@@ -660,6 +662,7 @@ mod tests {
             mention_reader: None,
             settings_providers: crate::ForumSettingsProviders::default(),
             taxonomy_port: Arc::new(NoopForumTaxonomyPort),
+            channel_availability: Default::default(),
         }
     }
 
@@ -729,6 +732,7 @@ mod tests {
                 mention_reader: None,
                 settings_providers: crate::ForumSettingsProviders::default(),
                 taxonomy_port: Arc::new(NoopForumTaxonomyPort),
+                channel_availability: Default::default(),
             }
         };
 

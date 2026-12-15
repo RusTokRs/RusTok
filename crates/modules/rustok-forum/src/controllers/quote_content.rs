@@ -73,20 +73,18 @@ async fn ensure_public_channel_enabled(
     tenant_id: Uuid,
     request: &RequestContext,
 ) -> HttpResult<()> {
-    let Some(channel_id) = request.channel_id else {
-        return Ok(());
-    };
-    match rustok_channel::ChannelService::new(runtime.db_clone())
-        .is_module_enabled_for_tenant(tenant_id, channel_id, "forum")
+    match runtime
+        .channel_availability
+        .for_request(tenant_id, request)
         .await
     {
         Ok(true) => Ok(()),
-        Ok(false) | Err(rustok_channel::ChannelError::NotFound(_)) => Err(HttpError::forbidden(
+        Ok(false) => Err(HttpError::forbidden(
             "FORBIDDEN",
             "Forum module is not enabled for this channel",
         )),
         Err(error) => {
-            tracing::warn!(error = %error, "forum quote channel admission failed");
+            tracing::warn!(code = %error.code, "forum quote channel admission failed");
             Err(HttpError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",

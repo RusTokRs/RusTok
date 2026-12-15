@@ -33,7 +33,7 @@ for (const owner of [
   includes(`${forum}/services/${owner}`, 'anonymous_reading_allowed(tenant_id)');
 }
 for (const owner of ['topic_audience_read.rs', 'reply_audience_read.rs']) {
-  includes(`${forum}/services/${owner}`, '.is_topic_visible(');
+  includes(`${forum}/services/${owner}`, '.admit_exact_read(', '.exact_read_still_current(');
 }
 const gql = includes(`${forum}/graphql/storefront_audience_topics.rs`,
   'ctx.data_opt::<AuthContext>()',
@@ -46,13 +46,16 @@ if (gql.indexOf('.list_authenticated_storefront_visible_with_audience_context(')
 const settingsCompositionErrors = inspectSettingsComposition(
   source(`${forum}/graphql/runtime_data.rs`), 'GraphQL anonymous discovery', 1);
 if (settingsCompositionErrors.length) throw new Error(settingsCompositionErrors.join('\n'));
-includes(`${forum}/graphql/mod.rs`, '.is_module_enabled_for_tenant(tenant.id, channel_id, "forum")');
+includes(`${forum}/graphql/mod.rs`, 'ForumChannelAvailability::from_host(inputs.host())',
+  '.for_request(tenant.id, request)');
+includes(`${forum}/channel_availability.rs`, 'ChannelPublicModuleReadPort',
+  '.is_public_module_available(', 'CHANNEL_PUBLIC_MODULE_READ_CLAIM', 'module_slug: "forum".into()');
 includes(`${forum}/graphql/storefront_read_state.rs`,
   'super::require_public_forum_channel_enabled(ctx).await?');
 
 includes(`${native}/native_server_adapter.rs`,
   'pub(super) async fn forum_channel_enabled(',
-  '.is_module_enabled_for_tenant(tenant_id, channel_id, "forum")',
+  '.for_request(tenant_id, request)',
   '.with_settings_providers(settings_providers.clone())');
 for (const path of [
   `${native}/native_server_adapter.rs`,

@@ -12,6 +12,10 @@ pub mod audience;
 #[cfg(feature = "server")]
 pub mod category_read_transport;
 #[cfg(feature = "server")]
+mod channel_availability;
+#[cfg(feature = "server")]
+pub use channel_availability::ForumChannelAvailability;
+#[cfg(feature = "server")]
 pub mod constants;
 #[cfg(feature = "server")]
 pub mod controllers;
