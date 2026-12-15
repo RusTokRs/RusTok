@@ -896,7 +896,11 @@ impl DateTimeInput {
                 let local = convert_instant(*instant, zone)?;
                 // Derive the offset from the original instant, not the local
                 // wall time (which can be ambiguous during a DST overlap).
-                let seconds = instant.with_timezone(&zone).offset().fix().local_minus_utc();
+                let seconds = instant
+                    .with_timezone(&zone)
+                    .offset()
+                    .fix()
+                    .local_minus_utc();
                 let offset = UtcOffset::try_from_seconds(seconds).ok();
                 formatter.format_parts_with_offset(local.date(), Some(local), offset)
             }
@@ -1036,7 +1040,9 @@ impl DateTimeCache {
                 date, time, zone, ..
             } = effective;
             let input = DateTimeInput::from_fluent(value)?.in_zone(zone)?;
-            if effective.components.zone_name.is_some() && matches!(&input, DateTimeInput::Civil(..)) {
+            if effective.components.zone_name.is_some()
+                && matches!(&input, DateTimeInput::Civil(..))
+            {
                 return None;
             }
             // Keep the existing lock-free default path. The preference cache
