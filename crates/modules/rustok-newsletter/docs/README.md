@@ -81,7 +81,9 @@ This follows the same pattern as `rustok-notifications-api` / `rustok-notificati
 - `newsletterCancelCampaign(id, tenantId)` — cancel campaign
 - `newsletterDeleteCampaign(id, tenantId)` — delete campaign
 
-### Ports (from `rustok-newsletter`)
+### Ports
+
+Campaign and content-provider types are published by `rustok-newsletter-ports`.
 
 **`NewsletterContentProvider`** — trait for source modules:
 - `source_slug()` — identifier (e.g., "blog", "forum")

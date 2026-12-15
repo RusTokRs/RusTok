@@ -24,7 +24,7 @@ function withFixture(mutate, check) {
     const fixture = { registry: JSON.parse(read(registryPath)), manifest: read(manifestPath) };
     fixture.module = read('src/module.rs');
     mutate(fixture);
-    for (const path of ['src/ports/mod.rs', 'src/lib.rs']) write(path, read(path));
+    for (const path of ['src/ports/mod.rs', 'src/lib.rs', 'ports/src/lib.rs', 'ports/src/embedded.rs']) write(path, read(path));
     write('src/module.rs', fixture.module);
     write(registryPath, JSON.stringify(fixture.registry));
     write(manifestPath, fixture.manifest);
@@ -45,9 +45,11 @@ for (const [label, mutate, expected] of [
     /Newsletter campaign registry contract identity drift/],
   ['different manifest ID', (fixture) => { fixture.manifest = fixture.manifest.replace('newsletter.campaign', 'newsletter.other'); },
     /Newsletter manifest must resolve one current campaign contract/],
+  ['runtime package as contract', ({ registry }) => { registry.ports[0].package = 'rustok-newsletter'; },
+    /Newsletter campaign registry does not match the owner port surface/],
   ['invented operation', ({ registry }) => { registry.ports[0].operations.push('send_campaign'); },
     /Newsletter campaign registry does not match the owner port surface/],
-  ['missing host registration', (fixture) => { fixture.module = fixture.module.replace('crate::ports::NewsletterCampaignFactory(', 'other_factory('); },
+  ['missing host registration', (fixture) => { fixture.module = fixture.module.replace('rustok_newsletter_ports::embedded::NewsletterCampaignFactory(', 'other_factory('); },
     /Newsletter campaign host registration drift/],
   ['unproven readiness', ({ registry }) => { registry.status = 'boundary_ready'; },
     /Newsletter campaign registry must not claim production readiness/],

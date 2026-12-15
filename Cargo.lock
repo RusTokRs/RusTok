@@ -15984,6 +15984,7 @@ dependencies = [
  "rustok-core",
  "rustok-email",
  "rustok-events",
+ "rustok-newsletter-ports",
  "rustok-outbox-storage",
  "sea-orm",
  "sea-orm-migration",
@@ -15993,6 +15994,19 @@ dependencies = [
  "tokio",
  "tracing",
  "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-newsletter-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
  "uuid",
 ]
 

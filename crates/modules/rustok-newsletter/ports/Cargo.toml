@@ -1,0 +1,25 @@
+[package]
+name = "rustok-newsletter-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Storage-independent RusToK Newsletter campaign and content contracts"
+readme = "README.md"
+
+[features]
+default = []
+embedded = ["rustok-api/runtime"]
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+rustok-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

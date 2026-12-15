@@ -8,7 +8,8 @@ const owner = 'crates/modules/rustok-newsletter/';
 const registryPath = 'contracts/newsletter-fba-registry.json';
 const contractId = 'newsletter.campaign';
 const portName = 'NewsletterCampaignPort';
-const portSource = owner + 'src/ports/mod.rs';
+const portSource = owner + 'ports/src/lib.rs';
+const implSource = owner + 'src/ports/mod.rs';
 
 export function verifyNewsletterFba({ root = new URL('../../', import.meta.url) } = {}) {
   const read = (path) => readFileSync(new URL(owner + path, root), 'utf8');
@@ -33,22 +34,25 @@ export function verifyNewsletterFba({ root = new URL('../../', import.meta.url) 
       /^[ \t]*(runtime_profile|fallback_profiles|degraded_modes)\s*=/m.test(provider)) {
     throw new Error('Newsletter campaign registry must not claim production readiness');
   }
-  const source = maskRustNonCode(read('src/ports/mod.rs'));
+  const source = maskRustNonCode(read('ports/src/lib.rs'));
+  const implementation = maskRustNonCode(read('src/ports/mod.rs'));
+  const embedded = maskRustNonCode(read('ports/src/embedded.rs'));
   const trait = /pub trait NewsletterCampaignPort\b[^{}]*\{([^{}]+)\}/.exec(source)?.[1] ?? '';
   const operations = [...trait.matchAll(/\basync\s+fn\s+(\w+)\s*\(/g)].map(([, name]) => name);
   const module = maskRustNonCode(read('src/module.rs'));
-  if (!/extensions\s*\.\s*insert\s*\(\s*crate::ports::NewsletterCampaignFactory\s*\(/.test(module) ||
-      !/pub fn campaign_port_from_host\s*\(/.test(source) ||
-      !source.includes('shared_get::<SharedModuleEffectivePolicyReader>()?')) {
+  if (!/extensions\s*\.\s*insert\s*\(\s*rustok_newsletter_ports::embedded::NewsletterCampaignFactory\s*\(/.test(module) ||
+      !/pub fn campaign_port_from_host\s*\(/.test(embedded) ||
+      !implementation.includes('shared_get::<SharedModuleEffectivePolicyReader>()?')) {
     throw new Error('Newsletter campaign host registration drift');
   }
   const [port] = registry.ports ?? [];
   if (registry.ports?.length !== 1 || !port || port.name !== portName ||
       port.owner !== 'newsletter' || port.source !== portSource ||
+      port.package !== 'rustok-newsletter-ports' || port.implementation_source !== implSource ||
       port.implementation !== 'CampaignPortImpl' ||
-      !source.includes('impl NewsletterCampaignPort for CampaignPortImpl') ||
+      !implementation.includes('impl NewsletterCampaignPort for CampaignPortImpl') ||
       !operations.length || JSON.stringify(operations) !== JSON.stringify(port.operations) ||
-      !new RegExp(`\\b${portName}\\b`).test(maskRustNonCode(read('src/lib.rs')))) {
+      new RegExp(`\\b${portName}\\b`).test(maskRustNonCode(read('src/lib.rs')))) {
     throw new Error('Newsletter campaign registry does not match the owner port surface');
   }
 }

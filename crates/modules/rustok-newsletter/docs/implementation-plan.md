@@ -12,7 +12,7 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 
 - **Slug:** `newsletter`
 - **Crate:** `rustok-newsletter`
-- **Public port types:** `rustok_newsletter::ports` (the owner crate)
+- **Public campaign and content types:** [`rustok-newsletter-ports`](../ports/README.md)
 - **Kind:** Optional
 - **Category:** Communication / Marketing
 

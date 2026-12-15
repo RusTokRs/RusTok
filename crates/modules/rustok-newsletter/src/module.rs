@@ -52,9 +52,11 @@ impl RusToKModule for NewsletterModule {
         &self,
         extensions: &mut ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
-        extensions.insert(crate::ports::NewsletterCampaignFactory(
-            crate::ports::embedded_campaign_port,
-        ));
+        extensions.insert(
+            rustok_newsletter_ports::embedded::NewsletterCampaignFactory(
+                crate::ports::embedded_campaign_port,
+            ),
+        );
         Ok(())
     }
 

@@ -18,7 +18,7 @@
     parameter. The adapter requires a valid user and an effective Newsletter
     grant: CREATE for draft creation, UPDATE for schedule/cancel, READ for
     content. The host still needs to verify the tenant-bound principal and
-    supply current grants before dispatch. Resolve through `campaign_port_from_host`:
+    supply current grants before dispatch. Resolve through `rustok_newsletter_ports::embedded::campaign_port_from_host`:
     it requires the Newsletter runtime extension and the host's effective
     module-policy reader. A disabled tenant is denied before service access.
     Content reads require `Arc<ContentProviderRegistry>` in the host runtime.

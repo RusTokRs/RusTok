@@ -1,5 +1,6 @@
-use crate::model::{CampaignStatus, NewsletterApiError};
+use crate::model::CampaignStatus;
 use chrono::Utc;
+use rustok_newsletter_ports::NewsletterApiError;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,

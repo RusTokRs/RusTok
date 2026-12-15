@@ -14,9 +14,10 @@ use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 use crate::dto::{CreateCampaignInput, ScheduleCampaignInput, SubscribeInput};
-use crate::model::{ContentSourceSlug, NewsletterContentItem, SubscriberStatus};
+use crate::model::SubscriberStatus;
 use crate::provider::ContentProviderRegistry;
 use crate::services::{CampaignService, SubscriberService};
+use rustok_newsletter_ports::{ContentSourceSlug, NewsletterCampaignPort, NewsletterContentItem};
 
 /// Typed port for subscriber management operations.
 ///
@@ -56,49 +57,6 @@ pub trait NewsletterSubscriberPort: Send + Sync {
         tenant_id: Uuid,
         subscriber_id: Uuid,
     ) -> Result<SubscriberStatus, PortError>;
-}
-
-/// Typed port for campaign operations.
-///
-/// The host must construct the context from an authenticated, tenant-bound
-/// user and current effective grants. The adapter checks those grants for
-/// each operation. Caller-supplied claims and service actors are not supported.
-/// Each operation requires a positive `deadline_ms` (remaining milliseconds).
-/// Writes require an idempotency key; an exact retry replays the recorded outcome
-/// without reapplying the operation.
-#[async_trait]
-pub trait NewsletterCampaignPort: Send + Sync {
-    /// Create a new draft campaign. This operation requires a non-empty
-    /// idempotency key. Retries of the same request return the original ID.
-    async fn create_campaign(
-        &self,
-        context: PortContext,
-        title: String,
-        subject: String,
-        content_sources: Vec<ContentSourceSlug>,
-    ) -> Result<Uuid, PortError>;
-
-    /// Schedule a campaign for delivery.
-    async fn schedule_campaign(
-        &self,
-        context: PortContext,
-        campaign_id: Uuid,
-        scheduled_at: chrono::DateTime<chrono::Utc>,
-    ) -> Result<(), PortError>;
-
-    /// Cancel a scheduled campaign.
-    async fn cancel_campaign(
-        &self,
-        context: PortContext,
-        campaign_id: Uuid,
-    ) -> Result<(), PortError>;
-
-    /// Fetch content items for a campaign from registered providers.
-    async fn fetch_campaign_content(
-        &self,
-        context: PortContext,
-        campaign_id: Uuid,
-    ) -> Result<Vec<NewsletterContentItem>, PortError>;
 }
 
 /// Port implementation for subscriber management operations.
@@ -218,19 +176,6 @@ impl NewsletterSubscriberPort for SubscriberPortImpl {
         Ok(response.status)
     }
 }
-
-/// Resolve the embedded port after the host applies the module's typed extensions.
-pub fn campaign_port_from_host(
-    host: &HostRuntimeContext,
-) -> Option<Arc<dyn NewsletterCampaignPort>> {
-    let factory = host.shared_get::<NewsletterCampaignFactory>()?;
-    (factory.0)(host)
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct NewsletterCampaignFactory(
-    pub fn(&HostRuntimeContext) -> Option<Arc<dyn NewsletterCampaignPort>>,
-);
 
 pub(crate) fn embedded_campaign_port(
     host: &HostRuntimeContext,
@@ -744,6 +689,10 @@ mod campaign_port_tests {
             ModuleEffectivePolicyView,
         },
     };
+    use rustok_newsletter_ports::{
+        ContentFetchRequest, NewsletterApiError, NewsletterContentProvider,
+        embedded::campaign_port_from_host,
+    };
 
     struct TestPolicy {
         blocked: Option<Uuid>,
@@ -953,15 +902,15 @@ mod campaign_port_tests {
     }
 
     #[async_trait]
-    impl crate::NewsletterContentProvider for TestContent {
+    impl NewsletterContentProvider for TestContent {
         fn source_slug(&self) -> ContentSourceSlug {
             ContentSourceSlug::new("fixture").unwrap()
         }
 
         async fn fetch_content(
             &self,
-            request: crate::ContentFetchRequest,
-        ) -> Result<Vec<NewsletterContentItem>, crate::NewsletterApiError> {
+            request: ContentFetchRequest,
+        ) -> Result<Vec<NewsletterContentItem>, NewsletterApiError> {
             assert_eq!(request.tenant_id, self.tenant);
             Ok(vec![NewsletterContentItem {
                 source_id: Uuid::new_v4(),

@@ -8,7 +8,9 @@
     {
       "name": "NewsletterCampaignPort",
       "owner": "newsletter",
-      "source": "crates/modules/rustok-newsletter/src/ports/mod.rs",
+      "source": "crates/modules/rustok-newsletter/ports/src/lib.rs",
+      "package": "rustok-newsletter-ports",
+      "implementation_source": "crates/modules/rustok-newsletter/src/ports/mod.rs",
       "implementation": "CampaignPortImpl",
       "operations": [
         "create_campaign",
