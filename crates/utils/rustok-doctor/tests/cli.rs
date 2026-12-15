@@ -347,6 +347,61 @@ fn numeric_cast_diagnostics_preserve_distinct_causes_and_deduplicate_replays() {
 }
 
 #[test]
+fn cargo_diagnostics_normalize_aliases_and_preserve_parallel_report_order() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let line = "pub fn check() {}";
+    fs::create_dir(root.join("nested")).unwrap();
+    for number in 0..24 {
+        fs::write(root.join(format!("file-{number:02}.rs")), line).unwrap();
+    }
+
+    let mut messages = Vec::new();
+    for number in 0..24 {
+        let name = format!("file-{number:02}.rs");
+        let alias = root.join("nested").join("..").join(&name);
+        messages.push(compiler_message("static_mut_refs", &alias, 1, 1, line));
+        messages.push(compiler_message("let_underscore_lock", Path::new(&name), 1, 1, line));
+        messages.push(compiler_message("let_underscore_lock", &alias, 1, 1, line));
+    }
+    let capture = root.join("cargo.jsonl");
+    let run = |threads| {
+        doctor(root, &[
+            "hygiene", "--path", ".", "--cargo-diagnostics", "cargo.jsonl",
+            "--threads", threads, "--strict", "--json",
+        ])
+    };
+    write_cargo_capture(&capture, &messages, Some(true));
+    let serial = run("1");
+    messages.reverse();
+    write_cargo_capture(&capture, &messages, Some(true));
+    let parallel = run("4");
+    assert_eq!(serial.status.code(), Some(1), "{serial:?}");
+    assert_eq!(parallel.status.code(), Some(1), "{parallel:?}");
+    assert_eq!(serial.stdout, parallel.stdout);
+    let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(report["scanned_files"], 24);
+    assert_eq!(findings.len(), 48);
+    for (number, pair) in findings.chunks_exact(2).enumerate() {
+        let name = format!("file-{number:02}.rs");
+        assert_eq!(pair[0]["file"], name);
+        assert_eq!(pair[1]["file"], name);
+        assert_eq!(pair[0]["evidence"]["code"], "let_underscore_lock");
+        assert_eq!(pair[1]["evidence"]["code"], "static_mut_refs");
+    }
+
+    let stale = compiler_message(
+        "static_mut_refs", Path::new("nested/../file-00.rs"), 1, 1, "stale source",
+    );
+    write_cargo_capture(&capture, &[stale], Some(true));
+    let output = run("4");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("diagnostic span does not match"));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn cargo_diagnostics_join_selected_sources_and_existing_reports() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

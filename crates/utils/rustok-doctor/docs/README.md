@@ -267,7 +267,8 @@ working-tree capture.
 
 Doctor imports the [cataloged lint codes](../../../../docs/standards/logic-hygiene-patterns.md#rustc-and-clippy-diagnostics)
 from warning or error diagnostics at primary spans. It matches source paths
-against the current selection, checks reported lines against current source, and
+against the current selection, resolving existing filesystem path aliases when
+an exact path does not match. It checks reported lines against current source and
 deduplicates the same lint at the same file, line, and column across build targets.
 Normal profile selection determines whether tests, examples, build scripts, or
 feature-gated code were compiled. Keep Cargo's stderr for its full error messages.
