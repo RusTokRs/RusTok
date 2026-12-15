@@ -270,6 +270,132 @@ fn filtered_query_preview(path: &Path, original: &str) -> (Vec<super::parity_pre
     (witnesses, flow_incomplete || incomplete.get())
 }
 
+// D05.1 direct delegations with bounded, transparent local preparation.
+// All modeled reads of a parameter suppress the omission candidate.
+#[cfg(test)]
+fn forwarding_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use std::cell::Cell;
+    use crate::catalog::rule::{RUST_FORWARDING_AUTHORITY_OMITTED, RUST_FORWARDING_QUERY_PARAMETER_OMITTED};
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if !path.attrs.is_empty() || path.qself.is_some() { return None; }
+        path.path.get_ident()
+    }
+    fn simple_value(expr: &Expr) -> bool {
+        let Some(expr) = peel(expr) else { return false; };
+        match expr {
+            Expr::Path(_) => name(expr).is_some(),
+            Expr::Lit(value) => value.attrs.is_empty(),
+            Expr::Reference(value) => value.attrs.is_empty() && value.mutability.is_none()
+                && name(&value.expr).is_some(),
+            Expr::MethodCall(call) => call.attrs.is_empty() && call.turbofish.is_none()
+                && call.method == "clone" && call.args.is_empty() && name(&call.receiver).is_some(),
+            _ => false,
+        }
+    }
+    fn select<'a>(signature: &'a syn::Signature, block: &'a syn::Block) -> Option<&'a Expr> {
+        if signature.abi.is_some() || signature.variadic.is_some()
+            || !signature.generics.params.is_empty() || signature.generics.where_clause.is_some() {
+            return None;
+        }
+        let mut input_count = 0usize;
+        for argument in &signature.inputs {
+            if let syn::FnArg::Typed(argument) = argument {
+                let syn::Pat::Ident(binding) = argument.pat.as_ref() else { return None; };
+                if !argument.attrs.is_empty() || !binding.attrs.is_empty() || binding.by_ref.is_some()
+                    || binding.subpat.is_some() || binding.ident.to_string().starts_with('_') {
+                    return None;
+                }
+                input_count += 1;
+            }
+        }
+        let (last, prefix) = block.stmts.split_last()?;
+        for statement in prefix {
+            let syn::Stmt::Local(local) = statement else { return None; };
+            let syn::Pat::Ident(binding) = &local.pat else { return None; };
+            let init = local.init.as_ref()?;
+            if !local.attrs.is_empty() || !binding.attrs.is_empty() || binding.by_ref.is_some()
+                || binding.subpat.is_some() || init.diverge.is_some() || !simple_value(&init.expr) {
+                return None;
+            }
+        }
+        let syn::Stmt::Expr(expr, ending) = last else { return None; };
+        let expr = match peel(expr)? {
+            Expr::Return(ret) if ret.attrs.is_empty() => peel(ret.expr.as_deref()?)?,
+            expr if ending.is_none() => expr,
+            _ => return None,
+        };
+        let expr = match expr {
+            Expr::Await(value) if value.attrs.is_empty() => peel(&value.base)?,
+            expr => expr,
+        };
+        let args = match expr {
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.method == signature.ident => {
+                let receiver = peel(&call.receiver)?;
+                let named_delegate = name(receiver).is_some_and(|receiver|
+                    matches!(receiver.to_string().as_str(), "inner" | "backend" | "service" | "port" |
+                        "repo" | "client" | "adapter" | "delegate"));
+                let self_field = matches!(receiver, Expr::Field(field) if field.attrs.is_empty()
+                    && name(&field.base).is_some_and(|name| name == "self")
+                    && matches!(&field.member, syn::Member::Named(_)));
+                if !named_delegate && !self_field { return None; }
+                &call.args
+            }
+            Expr::Call(call) if call.attrs.is_empty() => {
+                let Expr::Path(path) = peel(&call.func)? else { return None; };
+                if !path.attrs.is_empty() || path.qself.is_some() || path.path.segments.len() < 2
+                    || !path.path.segments.last().is_some_and(|part| part.ident == signature.ident)
+                    || path.path.segments.iter().any(|part| !matches!(&part.arguments, syn::PathArguments::None)) {
+                    return None;
+                }
+                &call.args
+            }
+            _ => return None,
+        };
+        (args.len() <= input_count && args.iter().all(simple_value)).then_some(expr)
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_unread_delegation_inputs(&file, select,
+        |signature, parameter, sink, conditional| {
+            let rule = match parameter.to_string().as_str() {
+                "tenant_id" | "actor_id" | "actor" | "principal" | "auth" | "auth_context" | "authorization" =>
+                    RUST_FORWARDING_AUTHORITY_OMITTED,
+                "filter" | "filters" | "sort" | "sort_by" | "order_by" | "pagination" | "page"
+                | "page_size" | "cursor" | "limit" | "offset" => RUST_FORWARDING_QUERY_PARAMETER_OMITTED,
+                _ => return,
+            };
+            let (Some(anchor), Some(source), Some(sink)) = (
+                map.range(signature.ident.span()), map.range(parameter.span()), map.range(sink.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= anchor.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (rule.id(), line), source, sink, anchor: anchor.start,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
 // Narrow one-argument call shapes, like the legacy adjacent-statement
 // rules. Select the original AST operand, never a reconstructed name.
 fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
@@ -1590,4 +1716,68 @@ async fn g(query: Query, db: Db) -> Result<(), E> {
     let (witnesses, _) = filtered_query_preview(Path::new("src/service.rs"), source);
     assert!(witnesses.is_empty(), "{witnesses:?}");
     assert!(filtered_query_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn forwarding_preview_tracks_unread_policy_inputs_after_local_preparation() {
+    use crate::catalog::rule::{RUST_FORWARDING_AUTHORITY_OMITTED, RUST_FORWARDING_QUERY_PARAMETER_OMITTED};
+    let source = r#"fn list(tenant_id: Id, filter: Filter, input: Input) {
+    backend::list(input)
+}
+fn search(actor: Id, page: Page, input: Input) {
+    let forwarded = input.clone();
+    backend::search(forwarded)
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = forwarding_preview(path, source);
+    let expected = BTreeSet::from([
+        (RUST_FORWARDING_AUTHORITY_OMITTED.id(), 1),
+        (RUST_FORWARDING_QUERY_PARAMETER_OMITTED.id(), 1),
+        (RUST_FORWARDING_AUTHORITY_OMITTED.id(), 4),
+        (RUST_FORWARDING_QUERY_PARAMETER_OMITTED.id(), 4),
+    ]);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key).collect::<BTreeSet<_>>(),
+        expected, "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter().filter(|f|
+        expected.contains(&(f.pattern_id, f.line))).map(|f| (f.pattern_id, f.line)).collect();
+    assert_eq!(legacy, BTreeSet::from([
+        (RUST_FORWARDING_AUTHORITY_OMITTED.id(), 1),
+        (RUST_FORWARDING_QUERY_PARAMETER_OMITTED.id(), 1),
+    ]));
+    assert!(witnesses.iter().all(|w| matches!(&source[w.source.clone()], "tenant_id" | "filter" | "actor" | "page")));
+}
+
+#[test]
+fn forwarding_preview_preserves_alias_reads_and_rejects_opaque_preparation() {
+    let source = r#"fn list(tenant_id: Id, filter: Filter) {
+    let tenant = tenant_id.clone();
+    let constraint = &filter;
+    backend::list(tenant, constraint)
+}
+fn search(actor: Id, page: Page) {
+    let transformed = normalize(page);
+    backend::search(transformed)
+}
+fn unrelated(tenant_id: Id, page: Page) {
+    backend::another(page)
+}"#;
+    let (witnesses, _) = forwarding_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn forwarding_preview_does_not_confuse_shadowed_input_and_preserves_scope() {
+    let source = r#"#[cfg(feature = "adapter")]
+fn list(tenant_id: Id, page: Page) {
+    let tenant_id = 0;
+    backend::list(tenant_id, page)
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = forwarding_preview(path, source);
+    assert_eq!(witnesses.len(), 1, "{witnesses:?}");
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    assert_eq!(&source[witnesses[0].source.clone()], "tenant_id");
+    let (excluded, _) = forwarding_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
 }

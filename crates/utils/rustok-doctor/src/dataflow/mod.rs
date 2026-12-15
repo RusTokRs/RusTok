@@ -9,7 +9,7 @@ mod positions;
 // Internal consumer boundary shared by migration fixtures and gated selection.
 pub(crate) use cfg::reaching::{visit_completed_calls, visit_guarded_receivers, visit_result_lifecycle, visit_ordered_targets, visit_replaced_results};
 #[cfg(test)]
-pub(crate) use cfg::reaching::visit_unused_derivation;
+pub(crate) use cfg::reaching::{visit_unused_derivation, visit_unread_delegation_inputs};
 pub(crate) use positions::SourceMap;
 
 /// Rule-owned syntax contract for a possible append or a direct reset.

@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.1 filtered-query identity preview (see D05.1; D04 verification remains pending).
+- Latest implementation slice: D05.1 delegation input identity preview (see D05.1; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1402,6 +1402,14 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   are negative controls. Three regression fixtures authored, unrun. No
   production activation or D04 approval-set expansion. Input main:
   `cbb2fb555d29a118f85a72ecc202be5d173ca9ca`.
+  Third implementation slice: test-only `visit_unread_delegation_inputs`
+  projects root-local unread parameter identities at reachable same-named
+  delegations. The two authority/query omission rules accept only narrow
+  local preparation (direct values, references, clone-shaped expressions)
+  and suppress candidates on modeled reads; unknown transformations are
+  outside coverage. This is not proof that a read forwards a value or that
+  an omitted value violates the owner contract. Three authored regression
+  fixtures, unrun; no production activation. Input main: `1b852857cb04a3328db98ef2341f0005ff81e1e0`.
 - [ ] D05.2 — Transaction lifetime/finalization, outbox, event and cache
   ordering, retries, state transitions and mutation/result propagation:
   distinguish deferred execution and changed identities; do not claim actual

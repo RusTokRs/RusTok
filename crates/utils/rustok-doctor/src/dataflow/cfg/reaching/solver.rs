@@ -1154,6 +1154,72 @@ pub(crate) fn visit_unused_derivation(
     incomplete
 }
 
+// Report a named input with no modeled read on a route to the selected
+// delegation. The rule owns the wrapper/call shape. A read through an
+// alias or preparation expression suppresses the candidate; it is not
+// proof that the delegate receives the input or preserves its semantics.
+#[cfg(test)]
+pub(crate) fn visit_unread_delegation_inputs(
+    file: &syn::File,
+    mut select: impl for<'a> FnMut(&'a syn::Signature, &'a syn::Block) -> Option<&'a syn::Expr>,
+    mut visit: impl FnMut(&syn::Signature, &syn::Ident, &syn::Expr, bool),
+) -> bool {
+    use super::NodeKind;
+    use crate::dataflow::traversal::{Body, direct_pattern};
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        let Body::Function(signature, block) = root.body else { continue; };
+        if work.charge(analysis.graph.nodes.len() + signature.inputs.len() + block.stmts.len()).is_err() {
+            return true;
+        }
+        let Some(sink) = select(signature, block) else { continue; };
+        let Some(sink_node) = analysis.graph.nodes.iter().enumerate().find_map(|(index, node)| {
+            match &node.kind {
+                NodeKind::Call(expr) if std::ptr::eq(*expr, sink) => Some(NodeId(index)),
+                _ => None,
+            }
+        }) else { incomplete = true; continue; };
+        if !solution.at(sink_node).is_some_and(State::is_reachable) { continue; }
+        let reached = match analysis.graph.reachable(analysis.graph.entry, None, &mut work) {
+            Ok(reached) => reached,
+            Err(_) => return true,
+        };
+        match analysis.graph.hidden_consumer_on_route(analysis.graph.entry, sink_node, &reached, &mut work) {
+            Ok(false) => {}
+            Ok(true) => { incomplete = true; continue; }
+            Err(_) => return true,
+        }
+        for argument in &signature.inputs {
+            if work.charge(129).is_err() { return true; }
+            let syn::FnArg::Typed(argument) = argument else { continue; };
+            let Some(name) = direct_pattern(&argument.pat, 128) else { continue; };
+            let Some([binding]) = analysis.root.pattern_defs.get(&std::ptr::from_ref(argument.pat.as_ref())).map(Vec::as_slice)
+            else { incomplete = true; continue; };
+            let mut used = false;
+            for (index, usage) in analysis.root.uses.iter().enumerate() {
+                if work.charge(1).is_err() { return true; }
+                if usage.resolution != Resolution::Local(*binding) || usage.access == Access::Write { continue; }
+                let Some(node) = analysis.use_nodes[index] else { incomplete = true; used = true; break; };
+                if !reached[node.0] { continue; }
+                match analysis.graph.may_reach(node, sink_node, &mut work) {
+                    Ok(true) => { used = true; break; }
+                    Ok(false) => {}
+                    Err(_) => return true,
+                }
+            }
+            if !used {
+                visit(signature, name, sink, root.optional
+                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(sink)));
+            }
+        }
+    }
+    incomplete
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
