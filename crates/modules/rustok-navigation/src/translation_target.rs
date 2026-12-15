@@ -1061,6 +1061,10 @@ fn navigation_error_to_port_error(error: NavigationError) -> PortError {
                 "Navigation translation storage is unavailable",
             )
         }
+        NavigationError::ChannelUnavailable => PortError::unavailable(
+            "navigation.channel_unavailable",
+            "Channel identity is temporarily unavailable",
+        ),
     }
 }
 

@@ -115,13 +115,13 @@ pub async fn read_admitted_section_routes(
     let enabled = |slug| policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled);
     let (mut pages_enabled, mut blog_enabled, mut forum_enabled) =
         (enabled("pages"), enabled("blog"), enabled("forum"));
-    if let Some(channel) = selected.as_ref() {
-        let channels = rustok_channel::ChannelService::new(host.db_clone());
+    if selected.is_some() {
+        let channels = rustok_pages::PagesChannelAvailability::from_host(&host);
         for (slug, enabled) in [
             ("pages", &mut pages_enabled), ("blog", &mut blog_enabled), ("forum", &mut forum_enabled),
         ] {
             if *enabled {
-                *enabled = channels.is_module_enabled_for_tenant(tenant.id, channel.id, slug)
+                *enabled = channels.for_request(tenant.id, Some(&request), slug)
                     .await.map_err(|_| ())?;
             }
         }
@@ -160,7 +160,6 @@ async fn admitted_storefront_pages_scope(
         HostRuntimeContext, RequestContext, TenantContext,
         module_policy::SharedModuleEffectivePolicyReader,
     };
-    use rustok_channel::ChannelService;
     use rustok_core::events::TransactionalEventBus;
 
     let host = use_context::<HostRuntimeContext>().ok_or(())?;
@@ -178,9 +177,9 @@ async fn admitted_storefront_pages_scope(
     let channel = match (request.channel_id, request.channel_slug.as_deref()) {
         (Some(id), Some(slug)) if !id.is_nil() => {
             let slug = normalize_channel_slug(Some(slug)).ok_or(())?;
-            let channels = ChannelService::new(host.db_clone());
+            let channels = rustok_pages::PagesChannelAvailability::from_host(&host);
             for module in required_modules {
-                if !channels.is_module_enabled_for_tenant(tenant.id, id, module).await.map_err(|_| ())? {
+                if !channels.for_request(tenant.id, Some(&request), module).await.map_err(|_| ())? {
                     return Ok(None);
                 }
             }
@@ -231,7 +230,6 @@ async fn storefront_pages_native(
     {
         use leptos::prelude::expect_context;
         use rustok_api::HostRuntimeContext;
-        use rustok_channel::ChannelService;
         use rustok_content::entities::node::ContentStatus;
         use rustok_core::SecurityContext;
         use rustok_core::events::TransactionalEventBus;
@@ -279,25 +277,25 @@ async fn storefront_pages_native(
             )
         };
 
-        let channel_id = request_context
-            .as_ref()
-            .and_then(|ctx| ctx.channel_id)
-            .or_else(|| channel_context.as_ref().map(|ctx| ctx.id));
-        if let Some(channel_id) = channel_id {
-            let enabled = ChannelService::new(runtime_ctx.db_clone())
-                .is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)
-                .await
-                .map_err(ServerFnError::new)?;
-            if !enabled {
-                return Err(ServerFnError::new(format!(
-                    "Module '{MODULE_SLUG}' is not enabled for channel '{}'",
-                    request_context
-                        .as_ref()
-                        .and_then(|ctx| ctx.channel_slug.as_deref())
-                        .or_else(|| channel_context.as_ref().map(|ctx| ctx.slug.as_str()))
-                        .unwrap_or("current"),
-                )));
-            }
+        let channels = rustok_pages::PagesChannelAvailability::from_host(&runtime_ctx);
+        if !channels
+            .for_request_or_selected(
+                tenant_id,
+                request_context.as_ref(),
+                channel_context.as_ref(),
+                MODULE_SLUG,
+            )
+            .await
+            .map_err(|_| ServerFnError::new("Pages channel availability is temporarily unavailable"))?
+        {
+            return Err(ServerFnError::new(format!(
+                "Module '{MODULE_SLUG}' is not enabled for channel '{}'",
+                request_context
+                    .as_ref()
+                    .and_then(|ctx| ctx.channel_slug.as_deref())
+                    .or_else(|| channel_context.as_ref().map(|ctx| ctx.slug.as_str()))
+                    .unwrap_or("current"),
+            )));
         }
 
         let requested_locale = locale
@@ -307,14 +305,10 @@ async fn storefront_pages_native(
             .map(ToOwned::to_owned)
             .or_else(|| request_context.as_ref().map(|ctx| ctx.locale.clone()))
             .unwrap_or_else(|| fallback_locale.clone());
-        let public_channel_slug = request_context
-            .as_ref()
-            .and_then(|ctx| normalize_channel_slug(ctx.channel_slug.as_deref()))
-            .or_else(|| {
-                channel_context
-                    .as_ref()
-                    .and_then(|ctx| normalize_channel_slug(Some(&ctx.slug)))
-            });
+        let public_channel_slug = match request_context.as_ref() {
+            Some(ctx) if ctx.channel_id.is_some() => normalize_channel_slug(ctx.channel_slug.as_deref()),
+            _ => channel_context.as_ref().and_then(|channel| normalize_channel_slug(Some(&channel.slug))),
+        };
 
         let service = PageService::new(runtime_ctx.db_clone(), event_bus);
 

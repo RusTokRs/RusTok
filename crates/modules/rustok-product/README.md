@@ -48,6 +48,24 @@ Product detail pricing, or legacy list pricing. See
 
 ## Known Limitations / Pending Implementation
 
+Both mounted category workspaces still lack complete category update/reparent/delete
+and direct localized SEO authoring. The selected Product schema ports and Commerce
+GraphQL now expose category move, exact copy and SEO updates, advisory delete
+preflight and guarded hard delete in source; PostgreSQL and the selected Flex/Taxonomy
+cleanup capability remain necessary for hard deletion. Native/client exposure,
+public redirect policy and runtime verification remain open.
+Taxonomy hierarchy primitives are not a substitute for Product's inherited-form,
+SKU and membership admission. Missing Taxonomy provider writes now return retryable
+unavailability rather than terminal validation. Follow the existing
+[category CRUD review](docs/implementation-plan.md#category-crud-boundary-continuation-2026-12-15-source-only).
+
+Category creation persists localized Product SEO title/description only on PostgreSQL.
+Blank optional SEO fields are treated as absent. A create with nonblank SEO on an
+unsupported storage backend is rejected before Taxonomy or Product writes rather than
+silently losing the submitted copy. Direct editing/clearing of existing category SEO
+and category reparenting/deletion still need mounted client parity; see the
+[functional review matrix](docs/implementation-plan.md#catalog-functional-review-2026-12-15).
+
 The host defaults to embedded Product for both reads and commands. Set
 `RUSTOK_PRODUCT_DEPLOYMENT=grpc` to select both remote providers, or use
 `RUSTOK_PRODUCT_CATALOG_PROVIDER` and `RUSTOK_PRODUCT_COMMAND_PROVIDER` to override
@@ -776,3 +794,13 @@ buckets use the same active-option constraints so they cannot offer an option th
 corresponding list filter will ignore. The changes affect the shared owner read
 semantics used by storefront and admin, native and GraphQL; authored regressions
 are **not run**, and SQL/runtime verification remains with the maintainer.
+
+### Shared Category SEO metadata read
+
+The shared Taxonomy SEO target reads Product Category SEO copy through the
+host-registered embedded Product reader for the effective Taxonomy locale. Meta
+fields supply the domain fallback and template inputs; explicit SEO overrides and
+generated templates retain precedence. Missing Product reader or PostgreSQL read
+failure is an error, not empty copy. SQLite has no Category SEO store by design.
+Separate-process binding, public category admission, sitemap, image projection
+and end-to-end verification remain open.

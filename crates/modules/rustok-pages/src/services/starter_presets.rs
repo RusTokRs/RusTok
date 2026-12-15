@@ -733,7 +733,10 @@ mod tests {
         let materialized = fly::materialize_component_actions(&doc, &Value::Null);
         let cta = materialized.document.component("eco-catalog").unwrap();
         assert_eq!(cta.tag_name.as_deref(), Some("button"));
-        let action: Value = serde_json::from_str(&cta.attributes["data-fly-action"]).unwrap();
+        let action_payload = cta.attributes["data-fly-action"]
+            .as_str()
+            .expect("the materialized action is a serialized attribute");
+        let action: Value = serde_json::from_str(action_payload).unwrap();
         assert_eq!(action["kind"], "emit_event");
         assert_eq!(action["event"], "catalog:open");
     }

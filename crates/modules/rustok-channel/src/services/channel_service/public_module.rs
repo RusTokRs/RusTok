@@ -6,12 +6,12 @@ use rustok_channel_ports::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
     ReadChannelPublicModule,
 };
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 
 use super::{ChannelService, normalize_channel_slug, normalize_module_slug};
 use crate::entities::{channel, channel_module_binding};
-use crate::{ChannelError, ChannelResult};
 use crate::ports::{map_channel_error, parse_tenant_id};
+use crate::{ChannelError, ChannelResult};
 
 const MAX_PUBLIC_MODULE_READ_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -99,13 +99,18 @@ impl ChannelPublicModuleReadPort for ChannelService {
             ));
         }
         let (selector, required_identity) = match request.channel {
-            ChannelPublicModuleSelector::Id(id) if id.is_nil() => {
+            ChannelPublicModuleSelector::Id(id)
+            | ChannelPublicModuleSelector::IdAndSlug { id, .. }
+                if id.is_nil() =>
+            {
                 return Err(PortError::validation(
                     "channel.public_module_request_invalid",
                     "Channel ID must not be nil",
                 ));
             }
-            ChannelPublicModuleSelector::Id(id) => (channel::Column::Id.eq(id), true),
+            ChannelPublicModuleSelector::Id(id) => {
+                (Condition::all().add(channel::Column::Id.eq(id)), true)
+            }
             ChannelPublicModuleSelector::Slug(slug) => {
                 let slug = normalize_channel_slug(&slug).map_err(|_| {
                     PortError::validation(
@@ -113,25 +118,40 @@ impl ChannelPublicModuleReadPort for ChannelService {
                         "Channel slug exceeds its bounds",
                     )
                 })?;
-                (channel::Column::Slug.eq(slug), false)
+                (Condition::all().add(channel::Column::Slug.eq(slug)), false)
+            }
+            ChannelPublicModuleSelector::IdAndSlug { id, slug } => {
+                let canonical = normalize_channel_slug(&slug).map_err(|_| {
+                    PortError::validation(
+                        "channel.public_module_request_invalid",
+                        "Channel slug exceeds its bounds",
+                    )
+                })?;
+                if canonical != slug {
+                    return Ok(false);
+                }
+                (
+                    Condition::all()
+                        .add(channel::Column::Id.eq(id))
+                        .add(channel::Column::Slug.eq(slug)),
+                    false,
+                )
             }
         };
 
         let query = channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
             .filter(selector);
-        let state = tokio::time::timeout(
-            deadline,
-            self.read_module_availability(query, &module_slug),
-        )
-        .await
-        .map_err(|_| {
-            PortError::timeout(
-                "channel.public_module_timeout",
-                "Channel availability read timed out",
-            )
-        })?
-        .map_err(map_channel_error)?;
+        let state =
+            tokio::time::timeout(deadline, self.read_module_availability(query, &module_slug))
+                .await
+                .map_err(|_| {
+                    PortError::timeout(
+                        "channel.public_module_timeout",
+                        "Channel availability read timed out",
+                    )
+                })?
+                .map_err(map_channel_error)?;
         match state {
             Some(enabled) => Ok(enabled),
             None if required_identity => Err(PortError::not_found(

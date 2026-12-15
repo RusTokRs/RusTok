@@ -8,6 +8,12 @@ pub const CHANNEL_PUBLIC_MODULE_READ_CLAIM: &str = "channel:public_module:read";
 pub enum ChannelPublicModuleSelector {
     Id(Uuid),
     Slug(String),
+    /// Match both trusted request selectors in one tenant-scoped observation.
+    /// Unlike a standalone slug selector, this requires the exact stored slug.
+    IdAndSlug {
+        id: Uuid,
+        slug: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,8 +25,9 @@ pub struct ReadChannelPublicModule {
 /// Channel-owned availability for a tenant-scoped public request. The
 /// caller supplies an authenticated service context with the read claim and
 /// deadline. Inactive channels and explicit denials produce `false`, as does
-/// an unknown slug. An ID absent from the caller's tenant produces a typed
-/// not-found error. Storage and transport failures are typed errors.
+/// an unknown slug or mismatched ID/slug pair. An ID absent from the
+/// caller's tenant produces a typed not-found error for the ID-only selector.
+/// Storage and transport failures are typed errors.
 #[async_trait]
 pub trait ChannelPublicModuleReadPort: Send + Sync {
     async fn is_public_module_available(

@@ -352,6 +352,22 @@ fn expanding_variable_graph_is_bounded_across_admission_paths() {
     );
     assert!(build_fluent_bundle("en", &small).is_ok());
 
+    // Each var-NNNN costs 72 units. A chain of n public patterns charges
+    // 72 * n * (n + 1), including union work and retained public schemas.
+    // Match the next-fluent checker/typegen boundary exactly.
+    let at_limit = chain(482);
+    assert!(extract_locale_entry_schemas("en", &at_limit).is_ok());
+    assert!(build_fluent_bundle("en", &at_limit).is_ok());
+    let over_limit = chain(483);
+    assert!(matches!(
+        extract_locale_entry_schemas("en", &over_limit),
+        Err(BundleBuildError::SchemaExpansionLimit { .. })
+    ));
+    assert!(matches!(
+        build_fluent_bundle("en", &over_limit),
+        Err(BundleBuildError::SchemaExpansionLimit { .. })
+    ));
+
     let large = chain(1_000);
     let entries = [("en", large.as_str())];
     let is_limit = |error: &BundleBuildError| {
@@ -703,6 +719,40 @@ fn private_term_graphs_do_not_materialize_unused_caller_schemas() {
         Err(BundleBuildError::UnresolvedReference { .. })
     ));
     let cycle = format!("{source}-unused = {{ -unused }}\n");
+    assert!(matches!(
+        extract_locale_entry_schemas("en", &cycle),
+        Err(BundleBuildError::CyclicReference { .. })
+    ));
+}
+
+#[test]
+fn dense_reference_graph_reuses_completed_dependencies_without_false_cycles() {
+    use rustok_ui_i18n::extract_locale_entry_schemas;
+    use std::fmt::Write as _;
+
+    // Every node references all later nodes, including the common leaf.
+    // Pending siblings are not active ancestors and must never be diagnosed
+    // as cycles. The only public variable is shared by every branch.
+    const NODES: usize = 180;
+    let mut source = String::new();
+    for index in 0..NODES {
+        write!(source, "node-{index:03} =").unwrap();
+        for target in index + 1..NODES {
+            write!(source, " {{ node-{target:03} }}").unwrap();
+        }
+        writeln!(source, " {{ leaf }}").unwrap();
+    }
+    source.push_str("leaf = { $name }\n");
+    let schemas = extract_locale_entry_schemas("en", &source).unwrap();
+    assert_eq!(schemas.len(), NODES + 1);
+    for entry in schemas.values() {
+        assert_eq!(
+            entry.value.as_ref().unwrap().variables,
+            ["name".to_string()].into_iter().collect()
+        );
+    }
+
+    let cycle = source.replace("leaf = { $name }", "leaf = { node-000 }");
     assert!(matches!(
         extract_locale_entry_schemas("en", &cycle),
         Err(BundleBuildError::CyclicReference { .. })

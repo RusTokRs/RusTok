@@ -1,9 +1,8 @@
 use async_graphql::{Context, Enum, ErrorExtensions, Object, Result};
 use rustok_api::{
-    AuthContext, RequestContext, TenantContext, graphql::require_module_enabled,
+    AuthContext, RequestContext, TenantContext, graphql::{GraphqlRuntimeInputs, require_module_enabled},
     graphql::resolve_graphql_locale, graphql::require_modules_enabled,
 };
-use rustok_channel::ChannelService;
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_telemetry::metrics;
@@ -571,9 +570,9 @@ async fn storefront_assignment_scope(
             "Invalid storefront Pages assignment scope",
         )));
     }
-    let db = ctx.data::<DatabaseConnection>()?;
+    let channels = pages_channel_availability(ctx);
     for module in modules {
-        ensure_public_channel_module_enabled(db, request, module).await?;
+        ensure_public_channel_module_enabled(&channels, tenant_id, request, module).await?;
     }
     let web_target = ctx.data_opt::<rustok_api::ChannelContext>()
         .filter(|channel| channel.tenant_id == tenant_id
@@ -698,10 +697,16 @@ fn resolve_graphql_locale_fallback(requested: Option<&str>, fallback: &str) -> S
         .unwrap_or_else(|| fallback.to_string())
 }
 
+fn pages_channel_availability(ctx: &Context<'_>) -> crate::PagesChannelAvailability {
+    ctx.data_opt::<GraphqlRuntimeInputs>()
+        .map(|inputs| crate::PagesChannelAvailability::from_host(inputs.host()))
+        .unwrap_or_default()
+}
+
 async fn require_public_pages_channel_enabled(ctx: &Context<'_>) -> Result<()> {
-    let db = ctx.data::<DatabaseConnection>()?;
     ensure_public_pages_channel_enabled(
-        db,
+        &pages_channel_availability(ctx),
+        ctx.data::<TenantContext>()?.id,
         ctx.data_opt::<RequestContext>(),
         !is_public_request(ctx),
     )
@@ -709,33 +714,32 @@ async fn require_public_pages_channel_enabled(ctx: &Context<'_>) -> Result<()> {
 }
 
 async fn ensure_public_pages_channel_enabled(
-    db: &DatabaseConnection,
+    channels: &crate::PagesChannelAvailability,
+    tenant_id: Uuid,
     request_context: Option<&RequestContext>,
     is_author: bool,
 ) -> Result<()> {
     if is_author {
         return Ok(());
     }
-    ensure_public_channel_module_enabled(db, request_context, MODULE_SLUG).await
+    ensure_public_channel_module_enabled(channels, tenant_id, request_context, MODULE_SLUG).await
 }
 
 async fn ensure_public_channel_module_enabled(
-    db: &DatabaseConnection,
+    channels: &crate::PagesChannelAvailability,
+    tenant_id: Uuid,
     request_context: Option<&RequestContext>,
     module_slug: &str,
 ) -> Result<()> {
     let Some(request_context) = request_context else {
         return Ok(());
     };
-    let Some(channel_id) = request_context.channel_id else {
-        return Ok(());
-    };
-
-    let enabled = ChannelService::new(db.clone())
-        .is_module_enabled_for_tenant(request_context.tenant_id, channel_id, module_slug)
+    let enabled = channels
+        .for_request(tenant_id, Some(request_context), module_slug)
         .await
         .map_err(|error| {
-            async_graphql::Error::new(format!("Channel module check failed: {error}"))
+            tracing::warn!(code = %error.code, "Pages GraphQL channel admission failed");
+            async_graphql::Error::new("Pages channel availability is temporarily unavailable")
                 .extend_with(|_, ext| ext.set("code", "INTERNAL_SERVER_ERROR"))
         })?;
 
@@ -782,6 +786,11 @@ mod tests {
         ))
         .await
         .expect("tenants table should exist for channel foreign keys");
+        db.execute_unprepared(
+            "CREATE TABLE oauth_apps (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL)",
+        )
+        .await
+        .expect("OAuth apps table should exist for Channel migration dependencies");
         let manager = SchemaManager::new(&db);
         for migration in migrations::migrations() {
             match migration.up(&manager).await {
@@ -812,9 +821,15 @@ mod tests {
         .expect("tenant should be inserted");
     }
 
-    fn request_context(channel_id: Uuid, channel_slug: &str) -> RequestContext {
+    fn channel_provider(db: &DatabaseConnection) -> crate::PagesChannelAvailability {
+        let host = rustok_api::HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_channel::in_process_public_module_read_port(db.clone()));
+        crate::PagesChannelAvailability::from_host(&host)
+    }
+
+    fn request_context(tenant_id: Uuid, channel_id: Uuid, channel_slug: &str) -> RequestContext {
         RequestContext {
-            tenant_id: Uuid::new_v4(),
+            tenant_id,
             user_id: None,
             channel_id: Some(channel_id),
             channel_slug: Some(channel_slug.to_string()),
@@ -852,8 +867,9 @@ mod tests {
             .expect("binding should be saved");
 
         let result = ensure_public_pages_channel_enabled(
-            &db,
-            Some(&request_context(channel.id, "web")),
+            &channel_provider(&db),
+            tenant_id,
+            Some(&request_context(tenant_id, channel.id, "web")),
             false,
         )
         .await;
@@ -892,8 +908,9 @@ mod tests {
             .expect("binding should be saved");
 
         let result = ensure_public_pages_channel_enabled(
-            &db,
-            Some(&request_context(channel.id, "web")),
+            &channel_provider(&db),
+            tenant_id,
+            Some(&request_context(tenant_id, channel.id, "web")),
             true,
         )
         .await;
@@ -918,8 +935,9 @@ mod tests {
             .expect("channel should be created");
 
         let result = ensure_public_pages_channel_enabled(
-            &db,
-            Some(&request_context(channel.id, "web")),
+            &channel_provider(&db),
+            tenant_id,
+            Some(&request_context(tenant_id, channel.id, "web")),
             false,
         )
         .await;
@@ -996,7 +1014,7 @@ mod tests {
             correlation_id: "test-correlation-id".to_string(),
         };
 
-        let error = ensure_public_pages_channel_enabled(&db, Some(&request_context), false)
+        let error = ensure_public_pages_channel_enabled(&channel_provider(&db), tenant_id, Some(&request_context), false)
             .await
             .expect_err("disabled binding should be reported");
 

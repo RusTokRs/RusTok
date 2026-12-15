@@ -27,6 +27,7 @@ server = [
     "dep:percent-encoding",
     "dep:rustok-api",
     "dep:rustok-channel",
+    "dep:rustok-channel-ports",
     "dep:rustok-events",
     "dep:rustok-content",
     "dep:rustok-outbox-storage",
@@ -67,6 +68,7 @@ chrono = { workspace = true, optional = true }
 percent-encoding = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
 rustok-channel = { workspace = true, optional = true }
+rustok-channel-ports = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-search-ports = { workspace = true, features = ["embedded"], optional = true }
 rustok-events = { workspace = true, optional = true }

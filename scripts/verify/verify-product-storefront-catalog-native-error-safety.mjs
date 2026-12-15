@@ -13,6 +13,7 @@ const base = "crates/modules/rustok-product/";
 const list = read(`${base}storefront/src/transport/catalog_list_native.rs`);
 const facets = read(`${base}storefront/src/transport/catalog_facets_native.rs`);
 const native = read(`${base}storefront/src/transport/native_server_adapter.rs`);
+const channel = read(`${base}storefront/src/transport/channel_admission.rs`);
 const transport = read(`${base}storefront/src/transport/mod.rs`);
 const ui = read(`${base}storefront/src/ui/leptos.rs`);
 const cargo = read(`${base}storefront/Cargo.toml`);
@@ -101,6 +102,23 @@ for (const [source, name, operation, port] of [
     failures.push(`${name}: admission must precede owner IO`);
 }
 
+for (const marker of [
+  "shared_get::<Arc<dyn ChannelPublicModuleReadPort>>()",
+  "ChannelPublicModuleSelector::IdAndSlug",
+  "CHANNEL_PUBLIC_MODULE_READ_CLAIM",
+  "deadline.saturating_duration_since(Instant::now())",
+  "timeout_at(",
+])
+  requireText(channel, marker, "host-selected Channel capability");
+requireText(cargo, '"dep:rustok-channel-ports"', "SSR Channel port dependency");
+forbidText(native, "rustok_channel::ChannelService", "native Product may not construct Channel");
+forbidText(cargo, '"dep:rustok-channel"', "native Product may not link Channel directly");
+requireText(
+  body(native, "admit_product_buyer_request"),
+  'modules_available(host, tenant_id, request, &["commerce"], deadline)',
+  "catalog entry uses Channel capability",
+);
+
 const scope = body(native, "product_buyer_scope");
 for (const marker of [
   "use_context::<rustok_api::HostRuntimeContext>()",
@@ -108,7 +126,7 @@ for (const marker of [
   "require_request_context(",
   "extract::<rustok_api::TenantContext>()",
   "extract::<rustok_api::OptionalAuthContext>()",
-  "admit_product_buyer_request(&host, tenant.id, &request)",
+  "admit_product_buyer_request(&host, tenant.id, &request, deadline)",
   "shared_get::<rustok_core::events::TransactionalEventBus>()",
   "tokio::time::timeout_at(",
 ])
@@ -182,7 +200,9 @@ for (const source of [list, facets, native]) {
 }
 for (const marker of [
   "StorefrontProductListQuery::try_from_transport_with_attribute_filters(",
-  ".with_pagination(page, crate::core::CATALOG_PER_PAGE)",
+  "per_page.unwrap_or(crate::core::CATALOG_PER_PAGE)",
+  "catalog_accepts_page_size(per_page)",
+  ".with_pagination(page, per_page)",
   ".with_currency_code(currency_code)",
   "map_product_public_error(",
 ])

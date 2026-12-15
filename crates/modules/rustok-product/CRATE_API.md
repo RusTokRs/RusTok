@@ -276,3 +276,48 @@ preserve the current choice, set it to an attachment UUID, or send null to use
 the Product cover. Removing an attachment clears every dependent Variant in
 the same Product transaction. Variant images share the gallery's Media
 retention, visibility and delivery path; no additional Media reference is held.
+
+### Category placement and move
+
+- `ProductCatalogSchemaReadPort::read_category_placement` returns the exact live owner
+  parent and sibling position for a Product category. Requires read policy and a Product
+  read/manage claim; unsupported selected providers return unavailable.
+- `ProductCatalogSchemaWritePort::move_category` compares the observed placement, checks
+  effective schema policy impacts and commits the scoped Taxonomy move, events and receipt.
+- Commerce GraphQL exposes `catalogCategoryPlacement(tenantId, categoryId)` (products:read)
+  and `moveCatalogCategory(idempotencyKey, input)` (products:manage). The mutation obtains
+  the tenant and actor from authenticated context; input carries categoryId, expectedParentId,
+  expectedPosition, parentId and position. A null parent means root. Both return categoryId,
+  parentId and position. Selected capability unavailability is not a local fallback.
+- Placement comparison is not a monotonic hierarchy revision or destination sibling-set CAS.
+  Native UI transport, remote profile and runtime verification remain pending.
+
+### Category localized copy
+
+- `catalogCategoryCopy(tenantId, categoryId, locale)` requires products:read and delegates to the selected Product schema read port.
+- `updateCatalogCategoryCopy(idempotencyKey, input)` requires products:manage and delegates to the receipt-backed owner write port. Input contains categoryId, locale, expectedOwnerRevision, name, slug and optional description (null/omitted clears).
+- Both return categoryId, canonical locale, ownerRevision as positive decimal text and optional exact-locale copy. Absent copy is null, not fallback. The operation does not change hierarchy, presentation, Product SEO or assignments.
+- Native transport, remote capability, client controls and runtime verification remain pending.
+
+### Category SEO authoring
+
+- `ProductCatalogSchemaReadPort::read_category_seo` reads the exact locale and opaque aggregate revision, even when no SEO copy exists.
+- `ProductCatalogSchemaWritePort::update_category_seo` replaces both fields of one locale using the observed resource revision, with receipt-backed authorization and PostgreSQL owner serialization. Blank/null clears a field; clearing both removes the locale row. The installed SEO revision trigger and existing category event/Translation journal are reused.
+- Commerce GraphQL `catalogCategorySeo(tenantId, categoryId, locale)` requires products:read; `updateCatalogCategorySeo(idempotencyKey, input)` requires products:manage. Both return categoryId, locale, opaque resourceRevision and optional exact-locale copy. The mutation input contains categoryId, locale, expectedResourceRevision, metaTitle and metaDescription (omitted/null/blank clears each field). No fallback, Taxonomy copy changes or SEO-module override writes.
+- Native transport, effective SEO projection and PostgreSQL runtime verification remain pending.
+
+### Category deletion dependency preflight
+
+`ProductCatalogSchemaReadPort::read_category_delete_preflight` is an advisory PostgreSQL-only
+read requiring products:manage. It returns typed known Product and Taxonomy dependency kinds,
+not a deletion permit; the final command must recheck under owner locks and coordinate external
+capability cleanup. GraphQL/Native exposure remains pending; the embedded command below rechecks these facts.
+
+### Conservative category leaf deletion
+
+`ProductCatalogSchemaWritePort::delete_category` is receipt-backed and requires products:manage.
+It compares positive owner revision and observed parent/position, refuses known Product and
+Taxonomy dependencies, and uses the caller transaction to remove membership and canonical leaf,
+compact siblings and record Product/Taxonomy/Flex deletion evidence. The native adapter requires
+mod-flex and PostgreSQL storage. Route history is removed by canonical hard deletion; public
+redirect/tombstone policy, external consumers, runtime tests and mounted APIs remain pending.

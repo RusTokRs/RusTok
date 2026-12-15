@@ -61,6 +61,31 @@ impl TaxonomyOwnerCategoryReader {
         Self { db }
     }
 
+    /// Check all direct hierarchy references to an already admitted module Category.
+    /// Do not restrict children to the consumer's live subset or hide malformed
+    /// cross-scope references: the canonical delete guard refuses those too.
+    pub async fn module_category_has_children_in<C: ConnectionTrait>(
+        connection: &C,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        module_scope: &str,
+    ) -> TaxonomyResult<bool> {
+        let scope_value = normalize_scope_value(TaxonomyScopeType::Module, Some(module_scope))?;
+        let term = taxonomy_term::Entity::find_by_id(category_id)
+            .filter(taxonomy_term::Column::TenantId.eq(tenant_id))
+            .filter(taxonomy_term::Column::Kind.eq(TaxonomyTermKind::Category))
+            .filter(taxonomy_term::Column::ScopeType.eq(TaxonomyScopeType::Module))
+            .filter(taxonomy_term::Column::ScopeValue.eq(&scope_value))
+            .one(connection).await?;
+        if term.is_none() {
+            return Err(TaxonomyError::TermNotFound(category_id));
+        }
+        Ok(taxonomy_category_hierarchy::Entity::find()
+            .filter(taxonomy_category_hierarchy::Column::TenantId.eq(tenant_id))
+            .filter(taxonomy_category_hierarchy::Column::ParentTermId.eq(category_id))
+            .one(connection).await?.is_some())
+    }
+
     /// Load direct sibling identities for a module-owned Category parent.
     ///
     /// The result is ordered by canonical Taxonomy position and stable term identity.

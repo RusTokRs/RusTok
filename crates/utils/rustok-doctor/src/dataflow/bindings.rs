@@ -14,10 +14,10 @@ const MAX_SCOPES: usize = 4_096;
 const MAX_NESTING: usize = 128;
 const MAX_PATTERN_NODES: usize = 8_192;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct BindingId(usize);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ScopeId(usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +114,14 @@ impl Bindings {
             return false;
         }
         self.scopes.pop().is_some()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.declarations.len()
+    }
+
+    pub(super) fn ids_from(&self, start: usize) -> impl Iterator<Item = BindingId> + '_ {
+        (start..self.len()).map(BindingId)
     }
 
     pub(super) fn binding(&self, id: BindingId) -> Option<&Binding> {

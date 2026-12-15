@@ -44,6 +44,7 @@
 - `sync_module_category_copy_in_tx` synchronizes localized copy and hierarchy while retaining presentation state and extending owner-managed route history.
 - `TaxonomyOwnerReader::load_terms_for_module_in` and `load_term_ids_for_module_in` read global and module terms on the caller's connection.
 - `TaxonomyService::delete_module_category_with_cleanup` preserves the callback's typed error while rolling back the canonical delete on refusal.
+- `delete_module_leaf_category_in_tx` shares canonical deletion evidence with the existing command, compares a positive owner revision, requires a leaf, compacts siblings and calls explicit host cleanup in the caller transaction. The caller owns authorization and must roll back on every refusal.
 - `TaxonomyCategoryDeleteCleanupPort`: Cleans category tree references and compacts siblings upon category deletion.
 - `TaxonomyTranslationTargetProvider`: Handles exact-locale translation synchronization and change tracking.
 
@@ -55,6 +56,10 @@
 
 ### Domain Invariants
 - **Scope Isolation & Precedence**: Module-scoped terms take precedence over global terms for owner modules.
+- **Module Category mutation admission**: Generic `set_category_placement` and
+  `delete_category_with_cleanup` admit global categories only. Module-owned
+  categories require their owner's authorized command and the existing scoped
+  transactional hierarchy/delete helpers. Generic read behavior is unchanged.
 - **Hierarchy Depth Bounds**: Maximum category hierarchy depth enforced by `MAX_TAXONOMY_CATEGORY_DEPTH`.
 - **Cycle Prevention**: Moving or parenting categories enforces strict cycle detection (`candidate_hierarchy_rejects_cycle`).
 - **Route Key & Slug Storage Bounds**: Route keys bounded to 120 characters, scope values to 64 characters.

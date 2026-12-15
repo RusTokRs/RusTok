@@ -31,6 +31,14 @@ pub(crate) fn require_commerce_permission(
     super::require_commerce_permission(ctx, permissions, message).map_err(Into::into)
 }
 
+pub(crate) async fn require_catalog_channel_enabled(
+    ctx: &::async_graphql::Context<'_>,
+) -> Result<(), query_error_boundary::BoundaryError> {
+    super::catalog_channel::require_catalog_channel_enabled(ctx)
+        .await
+        .map_err(Into::into)
+}
+
 pub(crate) async fn require_storefront_channel_enabled(
     ctx: &::async_graphql::Context<'_>,
 ) -> Result<(), query_error_boundary::BoundaryError> {

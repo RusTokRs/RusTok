@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const gate = fileURLToPath(new URL("./verify-ui-i18n-keys.mjs", import.meta.url));
+
+function run(catalog, rust) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ui-i18n-keys-"));
+  try {
+    const pkg = path.join(root, "crates", "ui", "fixture");
+    fs.mkdirSync(path.join(pkg, "locales"), { recursive: true });
+    fs.mkdirSync(path.join(pkg, "src"), { recursive: true });
+    fs.writeFileSync(path.join(pkg, "locales", "en.ftl"), catalog);
+    fs.writeFileSync(path.join(pkg, "src", "lib.rs"), rust);
+    const result = spawnSync(process.execPath, [gate, "--strict"], {
+      cwd: root, encoding: "utf8",
+    });
+    if (result.error) throw result.error;
+    return { status: result.status, output: result.stdout + result.stderr };
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("a static message value does not inherit sibling attribute requirements", () => {
+  const result = run(
+    "app-label = Label\n    .hint = { $name }\n",
+    'fn render() { t(locale, "app-label", "Label"); }',
+  );
+  assert.equal(result.status, 0, result.output);
+});
+
+test("transitive variables require arguments even with a trailing macro comma", () => {
+  const result = run(
+    "app-label = { base-label.hint }\nbase-label = Base\n    .hint = { $name }\n",
+    'fn render() { module_t!(locale, "app-label", "Label",); }',
+  );
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /declares Fluent variables \[name\]/);
+});
+
+test("private term parameters are not public caller variables", () => {
+  const result = run(
+    '-brand = { $local }\napp-label = { -brand(local: "Brand") }\n',
+    'fn render() { t(locale, "app-label", "Label"); }',
+  );
+  assert.equal(result.status, 0, result.output);
+});
+
+test("value lookups cannot resolve an attribute-only message", () => {
+  const result = run(
+    "app-label =\n    .hint = Hint\n",
+    'fn render() { t(locale, "app-label", "Label"); }',
+  );
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /has no value/);
+});
+
+test("invalid reference graphs fail the strict key gate", () => {
+  const result = run(
+    "app-label = { app-label }\n",
+    'fn render() { t(locale, "app-label", "Label"); }',
+  );
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /cyclic reference/);
+});

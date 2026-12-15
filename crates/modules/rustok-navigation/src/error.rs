@@ -13,6 +13,8 @@ pub enum NavigationError {
     MenuNotFound(Uuid),
     #[error("Validation error: {0}")]
     Validation(String),
+    #[error("Channel identity is temporarily unavailable")]
+    ChannelUnavailable,
     #[error("Conflict: {0}")]
     Conflict(String),
     #[error("Menu translation revision exhausted for menu {menu_id} locale {locale}")]
@@ -57,6 +59,11 @@ impl From<NavigationError> for RichError {
             }
             NavigationError::Validation(message) => RichError::new(ErrorKind::Validation, message)
                 .with_user_message("Invalid navigation input"),
+            NavigationError::ChannelUnavailable => RichError::new(
+                ErrorKind::ExternalService,
+                "Channel identity is temporarily unavailable",
+            )
+            .with_error_code("NAVIGATION_CHANNEL_UNAVAILABLE"),
             NavigationError::Conflict(message) => RichError::new(ErrorKind::Conflict, message)
                 .with_user_message("Navigation data changed; refresh and retry"),
             NavigationError::TranslationRevisionExhausted { menu_id, locale } => RichError::new(

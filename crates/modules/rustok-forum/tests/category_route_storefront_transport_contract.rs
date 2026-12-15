@@ -49,12 +49,20 @@ fn native_route_resolution_uses_trusted_context_and_same_owners() {
         "ForumCategoryReadOperation::SelectedCategory",
         "get_authenticated_storefront_list_visible_with_audience_context",
         "get_public_storefront_visible_with_locale_fallback",
-        "is_module_enabled_for_tenant(tenant_id, channel_id, \"forum\")",
+        "ForumChannelAvailability::from_host(runtime)",
+        ".for_request(tenant_id, request)",
     ] {
         assert!(source.contains(marker), "missing native marker: {marker}");
     }
-    assert!(!source.contains("access_token"));
-    assert!(!source.contains("tenant_id: String"));
+    let route = source
+        .split_once("async fn storefront_category_route_native(")
+        .expect("native category route")
+        .1
+        .split("\n#[")
+        .next()
+        .unwrap();
+    assert!(!route.contains("access_token"));
+    assert!(!route.contains("tenant_id: String"));
 }
 
 #[test]

@@ -25,7 +25,12 @@ by the host. Public menu reads require effective tenant enablement; channel-scop
 expose the menu, and a missing provider fails closed. Requests without a
 resolved channel retain tenant-scoped reads by menu ID. Navigation admits
 only its own public read scope; writes still require their existing grants.
-Administrative menu binding is unchanged. Storefront components are contributed through the generic `header_navigation` and `footer_navigation` slots.
+Administrative menu binding in HTTP and GraphQL requires Navigation update
+permission and an active Channel in the current tenant, checked through
+`ChannelActiveIdentityReadPort`. A public Navigation denial on that channel
+does not prevent an administrator from setting its menu; an unavailable
+provider prevents writes. Storefront components are contributed through the
+generic `header_navigation` and `footer_navigation` slots.
 
 ## Known Limitations
 

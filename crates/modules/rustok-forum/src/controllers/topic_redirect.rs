@@ -378,6 +378,7 @@ mod tests {
             mention_reader: None,
             settings_providers: crate::services::ForumSettingsProviders::default(),
             taxonomy_port: std::sync::Arc::new(crate::ports::taxonomy::NoopForumTaxonomyPort),
+            channel_availability: Default::default(),
         };
         let app = Router::new()
             .route(

@@ -136,9 +136,11 @@ impl CommerceQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let request = ctx.data::<RequestContext>()?;
         let db = ctx.data::<DatabaseConnection>()?;
+        let host = ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+            .map(|inputs| inputs.host());
         if !tenant.is_active
             || ctx.data_opt::<AuthContext>().is_some_and(|auth| auth.tenant_id != tenant.id)
-            || !shop_route_channel_admitted(db, tenant.id, request).await.map_err(|_| {
+            || !shop_route_channel_admitted(host, tenant.id, request).await.map_err(|_| {
                 <FieldError as GraphQLError>::internal_error("Shop availability could not be verified")
             })?
         {
@@ -2164,6 +2166,149 @@ impl CommerceQuery {
         })
     }
 
+    /// Exact Product-owned SEO fields; no effective SEO override or locale fallback.
+    async fn catalog_category_seo(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        locale: String,
+    ) -> Result<GqlCatalogCategorySeoSnapshot> {
+        require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
+        let tenant_id = product_query_tenant(ctx, tenant_id)?;
+        let auth = require_commerce_permission(
+            ctx,
+            &[Permission::PRODUCTS_READ],
+            "Permission denied: products:read required",
+        )?;
+        let mut context = product_schema_read_port_context(
+            ctx, tenant_id, rustok_api::PortActor::user(auth.user_id.to_string()),
+            &locale, "catalog_category_seo",
+        );
+        for permission in &auth.permissions {
+            context = context.with_claim(permission.to_string());
+        }
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        product_schema_read_port(db, event_bus, &context, "catalog_category_seo")?
+            .read_category_seo(context.clone(), category_id)
+            .await
+            .map(Into::into)
+            .map_err(|error| FieldError::from(
+                crate::graphql::product_catalog::product_catalog_port_error(
+                    &context, error, "catalog_category_seo",
+                ),
+            ))
+    }
+
+    /// Current exact localized category copy, including an absent locale and owner revision.
+    async fn catalog_category_copy(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        locale: String,
+    ) -> Result<GqlCatalogCategoryCopySnapshot> {
+        require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
+        let tenant_id = product_query_tenant(ctx, tenant_id)?;
+        let auth = require_commerce_permission(
+            ctx,
+            &[Permission::PRODUCTS_READ],
+            "Permission denied: products:read required",
+        )?;
+        let mut context = product_schema_read_port_context(
+            ctx, tenant_id, rustok_api::PortActor::user(auth.user_id.to_string()),
+            &locale, "catalog_category_copy",
+        );
+        for permission in &auth.permissions {
+            context = context.with_claim(permission.to_string());
+        }
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        product_schema_read_port(db, event_bus, &context, "catalog_category_copy")?
+            .read_category_copy(context.clone(), category_id)
+            .await
+            .map(Into::into)
+            .map_err(|error| FieldError::from(
+                crate::graphql::product_catalog::product_catalog_port_error(
+                    &context, error, "catalog_category_copy",
+                ),
+            ))
+    }
+
+    /// Advisory deletion blockers; the owner repeats admission under write locks.
+    async fn catalog_category_delete_preflight(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> Result<GqlCatalogCategoryDeletePreflight> {
+        require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
+        let tenant_id = product_query_tenant(ctx, tenant_id)?;
+        let auth = require_commerce_permission(
+            ctx,
+            &[Permission::PRODUCTS_MANAGE],
+            "Permission denied: products:manage required",
+        )?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let mut context = product_schema_read_port_context(
+            ctx,
+            tenant_id,
+            rustok_api::PortActor::user(auth.user_id.to_string()),
+            &tenant.default_locale,
+            "catalog_category_delete_preflight",
+        );
+        for permission in &auth.permissions {
+            context = context.with_claim(permission.to_string());
+        }
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        product_schema_read_port(db, event_bus, &context, "catalog_category_delete_preflight")?
+            .read_category_delete_preflight(context.clone(), category_id)
+            .await
+            .map(Into::into)
+            .map_err(|error| {
+                FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
+                    &context, error, "catalog_category_delete_preflight",
+                ))
+            })
+    }
+
+    /// Current exact owner placement for a subsequent category move.
+    async fn catalog_category_placement(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> Result<GqlCatalogCategoryPlacement> {
+        require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
+        let tenant_id = product_query_tenant(ctx, tenant_id)?;
+        let auth = require_commerce_permission(
+            ctx,
+            &[Permission::PRODUCTS_READ],
+            "Permission denied: products:read required",
+        )?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let mut context = product_schema_read_port_context(
+            ctx, tenant_id, rustok_api::PortActor::user(auth.user_id.to_string()),
+            &tenant.default_locale, "catalog_category_placement",
+        );
+        for permission in &auth.permissions {
+            context = context.with_claim(permission.to_string());
+        }
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        product_schema_read_port(db, event_bus, &context, "catalog_category_placement")?
+            .read_category_placement(context.clone(), category_id)
+            .await
+            .map(Into::into)
+            .map_err(|error| FieldError::from(
+                crate::graphql::product_catalog::product_catalog_port_error(
+                    &context, error, "catalog_category_placement",
+                ),
+            ))
+    }
+
     async fn product_attribute_schemas(
         &self,
         ctx: &Context<'_>,
@@ -2365,7 +2510,7 @@ impl CommerceQuery {
         shop_preview: Option<bool>,
     ) -> Result<GqlProductCatalogSearchOptions> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
-        super::require_storefront_channel_enabled(ctx).await?;
+        super::require_catalog_channel_enabled(ctx).await?;
         if locale.trim().is_empty() {
             return Err(BoundaryError::new("locale is required"));
         }
@@ -2458,7 +2603,7 @@ impl CommerceQuery {
         tenant_id: Option<Uuid>,
     ) -> Result<Option<GqlProduct>> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
-        super::require_storefront_channel_enabled(ctx).await?;
+        super::require_catalog_channel_enabled(ctx).await?;
 
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -2537,7 +2682,7 @@ impl CommerceQuery {
             view.storefront_brand_locale = admitted.then_some(locale);
             view.catalog_tags = tags.into_iter().filter_map(|tag| {
                 let name = tag.name.trim();
-                (!tag.id.is_nil() && !name.is_empty()).then(|| super::GqlStorefrontCatalogTag {
+                (!tag.id.is_nil() && !name.is_empty()).then(|| GqlStorefrontCatalogTag {
                     id: tag.id,
                     name: name.to_owned(),
                 })
@@ -2554,7 +2699,7 @@ impl CommerceQuery {
         filter: Option<StorefrontProductsFilter>,
     ) -> Result<GqlProductList> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
-        super::require_storefront_channel_enabled(ctx).await?;
+        super::require_catalog_channel_enabled(ctx).await?;
 
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;

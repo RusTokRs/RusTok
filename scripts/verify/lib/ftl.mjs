@@ -98,7 +98,7 @@ export function parseFtl(source) {
       continue;
     }
 
-    if (current && /^[ \t]+\S/.test(line)) {
+    if (current && (/^[ \t]+\S/.test(line) || line === "}")) {
       if (currentAttribute) {
         current.attributes.set(
           currentAttribute,
@@ -130,41 +130,147 @@ function stripStringLiterals(pattern) {
  * @returns {Set<string>}
  */
 export function patternVariables(pattern) {
-  const variables = new Set();
-  if (!pattern) return variables;
-  for (const match of stripStringLiterals(pattern).matchAll(
-    /\$([a-zA-Z][a-zA-Z0-9_-]*)/g,
-  )) {
-    variables.add(match[1]);
-  }
-  return variables;
+  return scanPattern(pattern).variables;
 }
 
-/** Fluent builtins that are function calls rather than message references. */
-const FLUENT_BUILTINS = new Set(["NUMBER", "DATETIME"]);
-
-/**
- * Returns message and term references made by a raw pattern.
- *
- * @param {string|null|undefined} pattern
- * @returns {{ messages: Set<string>, terms: Set<string> }}
+/** Extract exact pattern references, excluding text, strings and call names.
+ * This lightweight scanner is not a replacement for the runtime FTL parser.
  */
 export function patternReferences(pattern) {
+  const { messages, terms } = scanPattern(pattern);
+  return { messages, terms };
+}
+
+function scanPattern(pattern) {
   const messages = new Set();
   const terms = new Set();
-  if (!pattern) return { messages, terms };
+  const variables = new Set();
+  if (!pattern) return { messages, terms, variables };
+  const modes = [];
+  const identifier = /(\$|-)?([a-zA-Z][a-zA-Z0-9_-]*)(?:\.([a-zA-Z][a-zA-Z0-9_-]*))?/y;
+  const number = /-?[0-9]+(?:\.[0-9]+)?/y;
+  for (let i = 0; i < pattern.length;) {
+    const ch = pattern[i];
+    if (ch === "{") { modes.push("expression"); i++; continue; }
+    if (ch === "}") { modes.pop(); i++; continue; }
+    if (modes.at(-1) !== "expression") { i++; continue; }
+    if (ch === '"') {
+      i++;
+      while (i < pattern.length) {
+        if (pattern[i] === "\\") i += 2;
+        else if (pattern[i++] === '"') break;
+      }
+      continue;
+    }
+    if (pattern.startsWith("->", i)) {
+      modes[modes.length - 1] = "text";
+      i += 2;
+      continue;
+    }
+    number.lastIndex = i;
+    if (number.exec(pattern)) { i = number.lastIndex; continue; }
+    identifier.lastIndex = i;
+    const match = identifier.exec(pattern);
+    if (!match) { i++; continue; }
+    i = identifier.lastIndex;
+    const [, prefix, name, attribute] = match;
+    const target = name + (attribute ? "." + attribute : "");
+    let next = i;
+    while (next < pattern.length && /\s/.test(pattern[next])) next++;
+    if (prefix === "$") { variables.add(name); continue; }
+    if (prefix === "-") terms.add(target);
+    else if (pattern[next] !== "(" && pattern[next] !== ":") messages.add(target);
+  }
+  return { messages, terms, variables };
+}
 
-  const cleaned = stripStringLiterals(pattern);
-  for (const match of cleaned.matchAll(/\{\s*-([a-zA-Z][a-zA-Z0-9_-]*)/g)) {
-    terms.add(match[1]);
+const MAX_SCHEMA_EXPANSION_UNITS = 16 * 1024 * 1024;
+
+/** Validate exact pattern edges and extract transitive public caller schemas.
+ * Invalid graphs never produce partial schemas. Term bodies are checked for
+ * missing references and cycles, but their variables stay in local scope.
+ */
+export function analyzeReferenceGraph(entries) {
+  const graph = new Map();
+  const problems = [];
+  for (const entry of entries) {
+    const owner = (entry.kind === "term" ? "-" : "") + entry.id;
+    for (const { part, pattern } of entryPatterns(entry)) {
+      const key = owner + (part === "value" ? "" : part);
+      const { messages, terms, variables } = scanPattern(pattern);
+      graph.set(key, {
+        targets: new Set([...messages, ...Array.from(terms, term => "-" + term)]),
+        variables,
+      });
+    }
   }
-  for (const match of cleaned.matchAll(
-    /\{\s*([a-zA-Z][a-zA-Z0-9_-]*)(?:\.[a-zA-Z][a-zA-Z0-9_-]*)?\s*[}\s]/g,
-  )) {
-    if (FLUENT_BUILTINS.has(match[1])) continue;
-    messages.add(match[1]);
+  for (const [key, { targets }] of graph) {
+    for (const target of targets) {
+      if (!graph.has(target)) problems.push("'" + key + "' references missing pattern '" + target + "'");
+    }
   }
-  return { messages, terms };
+  const active = new Set();
+  const complete = new Set();
+  const finished = [];
+  for (const root of graph.keys()) {
+    if (complete.has(root)) continue;
+    const stack = [{ key: root, edges: graph.get(root).targets.values() }];
+    active.add(root);
+    while (stack.length) {
+      const frame = stack.at(-1);
+      const edge = frame.edges.next();
+      if (edge.done) {
+        active.delete(frame.key);
+        complete.add(frame.key);
+        finished.push(frame.key);
+        stack.pop();
+        continue;
+      }
+      const target = edge.value;
+      if (!graph.has(target) || complete.has(target)) continue;
+      if (active.has(target)) {
+        problems.push("cyclic reference: '" + frame.key + "' references active ancestor '" + target + "'");
+        continue;
+      }
+      active.add(target);
+      stack.push({ key: target, edges: graph.get(target).targets.values() });
+    }
+  }
+  if (problems.length > 0) return { problems, schemas: null };
+
+  const schemas = new Map();
+  let remaining = MAX_SCHEMA_EXPANSION_UNITS;
+  const charge = (variable) => {
+    // Fluent identifiers are ASCII. Count both union attempts and exported
+    // public variables, matching the Rust and next-fluent logical budget.
+    remaining -= 64 + variable.length;
+    return remaining >= 0;
+  };
+  const limit = () => ({
+    problems: ["Fluent schema expansion exceeds the 16777216-unit budget."],
+    schemas: null,
+  });
+  for (const key of finished) {
+    if (key.startsWith("-")) continue;
+    const { targets, variables } = graph.get(key);
+    const schema = new Set();
+    for (const variable of variables) {
+      if (!charge(variable)) return limit();
+      schema.add(variable);
+    }
+    for (const target of targets) {
+      if (target.startsWith("-")) continue;
+      for (const variable of schemas.get(target)) {
+        if (!charge(variable)) return limit();
+        schema.add(variable);
+      }
+    }
+    for (const variable of schema) {
+      if (!charge(variable)) return limit();
+    }
+    schemas.set(key, schema);
+  }
+  return { problems, schemas };
 }
 
 /**

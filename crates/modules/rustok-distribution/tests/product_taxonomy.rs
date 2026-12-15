@@ -266,6 +266,16 @@ async fn product_category_schema_and_service_use_canonical_same_id_taxonomy() ->
         }],
     };
 
+    // SQLite has no supported localized SEO owner writer. A nonblank SEO
+    // request must fail atomically, not silently lose the supplied text.
+    assert!(matches!(
+        service.create_category(tenant_id, actor_id, parent_input.clone()).await,
+        Err(CommerceError::Validation(_))
+    ));
+    assert!(service.list_categories(tenant_id, "en").await?.is_empty());
+    let mut parent_input = parent_input;
+    parent_input.translations[0].meta_title = None;
+    parent_input.translations[0].meta_description = None;
     let parent = service
         .create_category(tenant_id, actor_id, parent_input)
         .await?;
@@ -376,6 +386,144 @@ async fn product_category_schema_and_service_use_canonical_same_id_taxonomy() ->
         Err(CommerceError::Core(rustok_core::error::Error::Internal(_)))
     ));
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn category_child_creation_is_independent_of_directory_limit() -> TestResult<()> {
+    let db = setup_database().await?;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let service = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus())
+        .with_taxonomy_port(in_process_product_taxonomy_port(db.clone()));
+
+    let input = |slug: &str, parent_id| CreateCatalogCategoryInput {
+        code: slug.to_owned(),
+        slug: slug.to_owned(),
+        kind: CatalogCategoryKind::Structural,
+        parent_id,
+        position: 0,
+        rule_config: serde_json::json!({}),
+        metadata: serde_json::json!({}),
+        translations: vec![CategoryTranslationInput {
+            locale: "en".to_owned(),
+            name: slug.to_owned(),
+            description: None,
+            meta_title: None,
+            meta_description: None,
+        }],
+    };
+    let root = service.create_category(tenant_id, actor_id, input("root", None)).await?;
+    let middle = service.create_category(tenant_id, actor_id, input("middle", Some(root.id))).await?;
+
+    // Unrelated Product directory fixtures intentionally have no Taxonomy owners.
+    // The selected ancestry is complete; neither the list cap nor unrelated
+    // owner corruption may be consulted by the targeted parent-path read.
+    let txn = db.begin().await?;
+    for index in 0..1000 {
+        let code = format!("unrelated-{index}");
+        txn.execute_raw(Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            "INSERT INTO catalog_categories (id, tenant_id, code, path) VALUES ($1, $2, $3, $4)",
+            vec![Uuid::new_v4().into(), tenant_id.into(), code.clone().into(), code.into()],
+        )).await?;
+    }
+    txn.commit().await?;
+    assert!(matches!(service.list_categories(tenant_id, "en").await, Err(CommerceError::Validation(_))));
+
+    let child = service.create_category(tenant_id, actor_id, input("child", Some(middle.id))).await?;
+    assert_eq!(child.path, "root/middle/child");
+    assert!(matches!(
+        service.create_category(tenant_id, actor_id, input("missing", Some(Uuid::new_v4()))).await,
+        Err(CommerceError::Validation(_))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn product_category_move_uses_owner_and_refuses_stale_or_cyclic_placement() -> TestResult<()> {
+    use rustok_product::services::MoveCatalogCategoryInput;
+    let db = setup_database().await?;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let service = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus())
+        .with_taxonomy_port(in_process_product_taxonomy_port(db.clone()));
+    let input = |slug: &str, parent_id, position| CreateCatalogCategoryInput {
+        code: slug.to_owned(),
+        slug: slug.to_owned(),
+        kind: CatalogCategoryKind::Structural,
+        parent_id,
+        position,
+        rule_config: serde_json::json!({}),
+        metadata: serde_json::json!({}),
+        translations: vec![CategoryTranslationInput {
+            locale: "en".to_owned(), name: slug.to_owned(), description: None,
+            meta_title: None, meta_description: None,
+        }],
+    };
+    let first = service.create_category(tenant_id, actor_id, input("first", None, 0)).await?;
+    let second = service.create_category(tenant_id, actor_id, input("second", None, 1)).await?;
+    let child = service.create_category(tenant_id, actor_id, input("child", Some(first.id), 0)).await?;
+    let request = MoveCatalogCategoryInput {
+        category_id: child.id, expected_parent_id: Some(first.id), expected_position: 0,
+        parent_id: Some(second.id), position: 0,
+    };
+    let moved = service.move_category(tenant_id, actor_id, request.clone()).await?;
+    assert_eq!(moved.parent_id, Some(second.id));
+    assert_eq!(service.category_placement(tenant_id, child.id).await?, moved);
+    assert!(matches!(service.move_category(tenant_id, actor_id, request).await, Err(CommerceError::Conflict(_))));
+    let cycle = MoveCatalogCategoryInput {
+        category_id: second.id, expected_parent_id: None, expected_position: 1,
+        parent_id: Some(child.id), position: 0,
+    };
+    assert!(matches!(service.move_category(tenant_id, actor_id, cycle).await, Err(CommerceError::Validation(_))));
+    assert_eq!(service.category_placement(tenant_id, second.id).await?.parent_id, None);
+    let listed = service.list_categories(tenant_id, "en").await?;
+    assert_eq!(listed.iter().find(|c| c.id == child.id).unwrap().path, "second/child");
+    Ok(())
+}
+
+#[tokio::test]
+async fn product_category_edit_uses_exact_locale_revision_and_preserves_placement() -> TestResult<()> {
+    use rustok_product::services::UpdateCatalogCategoryCopyInput;
+    let db = setup_database().await?;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let service = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus())
+        .with_taxonomy_port(in_process_product_taxonomy_port(db.clone()));
+    let input = |slug: &str, parent_id| CreateCatalogCategoryInput {
+        code: slug.to_owned(), slug: slug.to_owned(), kind: CatalogCategoryKind::Structural,
+        parent_id, position: 0, rule_config: serde_json::json!({}), metadata: serde_json::json!({}),
+        translations: vec![CategoryTranslationInput {
+            locale: "en".to_owned(), name: slug.to_owned(), description: Some("Original".to_owned()),
+            meta_title: None, meta_description: None,
+        }],
+    };
+    let root = service.create_category(tenant_id, actor_id, input("root", None)).await?;
+    let child = service.create_category(tenant_id, actor_id, input("shoes", Some(root.id))).await?;
+    let before = service.category_copy(tenant_id, child.id, "en").await?;
+    let absent = service.category_copy(tenant_id, child.id, "de").await?;
+    assert!(absent.copy.is_none());
+    let request = UpdateCatalogCategoryCopyInput {
+        category_id: child.id, locale: "en".into(), expected_owner_revision: before.owner_revision,
+        name: "Footwear".into(), slug: "footwear".into(), description: None,
+    };
+    let saved = service.update_category_copy(tenant_id, actor_id, request.clone()).await?;
+    assert!(saved.owner_revision > before.owner_revision);
+    assert_eq!(saved.copy.as_ref().unwrap().description, None);
+    assert!(matches!(service.update_category_copy(tenant_id, actor_id, request).await, Err(CommerceError::Conflict(_))));
+    let german = service.update_category_copy(tenant_id, actor_id, UpdateCatalogCategoryCopyInput {
+        category_id: child.id, locale: "de".into(), expected_owner_revision: saved.owner_revision,
+        name: "Schuhe".into(), slug: "schuhe".into(), description: None,
+    }).await?;
+    assert_eq!(german.copy.unwrap().name, "Schuhe");
+    assert_eq!(service.category_copy(tenant_id, child.id, "en").await?.copy, saved.copy);
+    assert_eq!(service.category_placement(tenant_id, child.id).await?.parent_id, Some(root.id));
+    let route = TaxonomyService::new(db).resolve_term_route_for_module(
+        tenant_id, TaxonomyTermKind::Category, "product", "en", None, "shoes",
+    ).await?.expect("historical route");
+    assert_eq!(route.term_id, child.id);
+    assert!(route.alias_id.is_some());
     Ok(())
 }
 

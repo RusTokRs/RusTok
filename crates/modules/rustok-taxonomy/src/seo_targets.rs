@@ -4,17 +4,21 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use rustok_seo_targets::{
-    SeoBulkSummaryPage, SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
+    ProductCategorySeoCopy, ProductCategorySeoCopyReader, ProductCategorySeoImageReader,
+    SeoBulkSummaryPage,
+    SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
     SeoSitemapCandidateRecord, SeoTargetAlternateRoute, SeoTargetBulkPageRequest,
     SeoTargetCapabilities, SeoTargetError, SeoTargetLoadRequest, SeoTargetOpenGraphRecord,
     SeoTargetProvider, SeoTargetResult as AnyResult, SeoTargetRouteResolveRequest,
     SeoTargetRuntimeContext, SeoTargetSitemapRequest, SeoTargetSlug, SeoTemplateFieldMap,
-    builtin_slug, schema,
+    builtin_slug, populate_image_template_fields, schema,
 };
 
 use crate::TaxonomyScopeType;
 use crate::dto::TaxonomyTermKind;
-use crate::entities::{taxonomy_term, taxonomy_term_translation};
+use crate::entities::{taxonomy_term, taxonomy_term_route_key, taxonomy_term_translation};
+use crate::module_term_lookup::resolve_locale_candidates;
+use crate::normalize_term_locale;
 use crate::owner_category_read::TaxonomyOwnerCategoryReader;
 
 #[derive(Clone, Default)]
@@ -73,6 +77,22 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
             return Ok(None);
         };
 
+        let is_product = category.scope_type == TaxonomyScopeType::Module
+            && category.scope_value.as_deref() == Some("product");
+        let copy = if is_product {
+            let reader = runtime
+                .runtime_extensions
+                .get::<std::sync::Arc<dyn ProductCategorySeoCopyReader>>()
+                .ok_or_else(|| SeoTargetError::provider("Product Category SEO reader is unavailable"))?;
+            reader
+                .read_copy(runtime, request.tenant_id, category.id, &category.effective_locale)
+                .await?
+        } else {
+            ProductCategorySeoCopy::default()
+        };
+        let (title, description) = category_metadata(
+            &category.name, category.description.as_deref(), copy,
+        );
         let route = format!("/categories/{}", category.slug);
 
         // Load all localized slugs to provide exact hreflang alternate routes
@@ -103,28 +123,53 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         };
 
         let mut template_fields = SeoTemplateFieldMap::default();
-        template_fields.insert("title", category.name.as_str());
+        template_fields.insert("title", title.as_str());
         template_fields.insert("slug", category.slug.as_str());
         template_fields.insert("canonical_key", category.canonical_key.as_str());
-        if let Some(description) = category.description.as_deref() {
+        if let Some(description) = description.as_deref() {
             template_fields.insert("description", description);
         }
         template_fields.insert("route", route.as_str());
         template_fields.insert("locale", category.effective_locale.as_str());
 
+        let image = if is_product {
+            match runtime
+                .runtime_extensions
+                .get::<std::sync::Arc<dyn ProductCategorySeoImageReader>>()
+            {
+                Some(reader) => reader
+                    .read_public_image(
+                        runtime,
+                        request,
+                        &category.effective_locale,
+                        category.cover_media_id.map(|id| id.into_uuid()),
+                        category.image_media_id.map(|id| id.into_uuid()),
+                    )
+                    .await,
+                None => None,
+            }
+        } else {
+            None
+        };
+        let images = image.iter().cloned().collect::<Vec<_>>();
+        if is_product {
+            populate_image_template_fields(&mut template_fields, &images);
+        }
+
         let open_graph = SeoTargetOpenGraphRecord {
-            title: Some(category.name.clone()),
-            description: category.description.clone(),
+            title: Some(title.clone()),
+            description: description.clone(),
             kind: Some("website".to_string()),
             site_name: None,
             url: Some(route.clone()),
             locale: Some(category.effective_locale.clone()),
-            images: Vec::new(),
+            images,
         };
 
-        let structured_data = schema::collection_page(
+        let structured_data = schema::collection_page_with_image(
             category.name.as_str(),
             category.description.as_deref(),
+            image.as_ref(),
             category.effective_locale.as_str(),
         );
 
@@ -133,8 +178,8 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
             target_id: category.id,
             requested_locale: Some(request.locale.to_string()),
             effective_locale: category.effective_locale,
-            title: category.name,
-            description: category.description,
+            title,
+            description,
             canonical_route: route,
             alternates,
             open_graph,
@@ -149,41 +194,21 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetRouteResolveRequest<'_>,
     ) -> AnyResult<Option<SeoRouteMatchRecord>> {
-        let route = request.route.trim();
-        let path = route
-            .split_once('?')
-            .map_or(route, |(p, _)| p)
-            .split_once('#')
-            .map_or(route, |(p, _)| p);
-        let slug = path
-            .strip_prefix("/categories/")
-            .or_else(|| path.strip_prefix("/category/"))
-            .or_else(|| path.strip_prefix("categories/"))
-            .or_else(|| path.strip_prefix("category/"))
-            .unwrap_or(path)
-            .trim_matches('/');
-
-        if slug.is_empty() {
+        let Some(slug) = category_route_slug(request.route) else {
             return Ok(None);
-        }
-
-        let matched = taxonomy_term_translation::Entity::find()
-            .filter(taxonomy_term_translation::Column::TenantId.eq(request.tenant_id))
-            .filter(taxonomy_term_translation::Column::Slug.eq(slug))
-            .inner_join(taxonomy_term::Entity)
-            .filter(taxonomy_term::Column::Kind.eq(TaxonomyTermKind::Category))
-            .one(&runtime.db)
-            .await
-            .map_err(SeoTargetError::provider)?;
-
-        if let Some(translation) = matched {
-            return Ok(Some(SeoRouteMatchRecord {
-                target_kind: self.slug(),
-                target_id: translation.term_id,
-            }));
-        }
-
-        Ok(None)
+        };
+        let matched = resolve_category_seo_route(
+            &runtime.db,
+            request.tenant_id,
+            request.locale,
+            request.default_locale,
+            slug,
+        )
+        .await?;
+        Ok(matched.map(|target_id| SeoRouteMatchRecord {
+            target_kind: self.slug(),
+            target_id,
+        }))
     }
 
     async fn list_bulk_summaries_page(
@@ -344,5 +369,146 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         }
 
         Ok(candidates)
+    }
+}
+
+/// Only claim this provider's existing Category path family, not arbitrary
+/// one-segment storefront routes. Query strings and fragments are not route keys.
+fn category_route_slug(route: &str) -> Option<&str> {
+    let path = route.trim().split(['?', '#']).next()?;
+    let path = path.strip_prefix('/').unwrap_or(path);
+    let slug = path
+        .strip_prefix("categories/")
+        .or_else(|| path.strip_prefix("category/"))?
+        .trim_end_matches('/');
+    (!slug.is_empty() && !slug.contains('/')).then_some(slug)
+}
+
+/// The generic Category URL has no module-scope discriminator. Resolve within
+/// each locale in priority order and refuse ambiguous ownership instead of
+/// selecting a random category or falling through to another locale.
+async fn resolve_category_seo_route(
+    db: &sea_orm::DatabaseConnection,
+    tenant_id: Uuid,
+    locale: &str,
+    default_locale: &str,
+    slug: &str,
+) -> AnyResult<Option<Uuid>> {
+    let locale = normalize_term_locale(locale)
+        .ok_or_else(|| SeoTargetError::provider("invalid Category SEO route locale"))?;
+    let default_locale = normalize_term_locale(default_locale)
+        .ok_or_else(|| SeoTargetError::provider("invalid Category SEO default locale"))?;
+    for candidate in resolve_locale_candidates(&locale, Some(&default_locale)) {
+        let rows = taxonomy_term_route_key::Entity::find()
+            .filter(taxonomy_term_route_key::Column::TenantId.eq(tenant_id))
+            .filter(taxonomy_term_route_key::Column::Kind.eq(TaxonomyTermKind::Category))
+            .filter(taxonomy_term_route_key::Column::Locale.eq(candidate))
+            .filter(taxonomy_term_route_key::Column::RouteKey.eq(slug))
+            .limit(2)
+            .all(db)
+            .await
+            .map_err(SeoTargetError::provider)?;
+        match rows.as_slice() {
+            [] => continue,
+            [row] => return Ok(Some(row.term_id)),
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod category_route_tests {
+    use super::*;
+
+    #[test]
+    fn route_parser_claims_only_category_paths() {
+        for path in ["/categories/shoes", "category/shoes/", "/categories/shoes?q=1#top", "/categories/shoes#top"] {
+            assert_eq!(category_route_slug(path), Some("shoes"));
+        }
+        for path in ["shoes", "/shoes", "/products/shoes", "/categories/", "/categories/a/b", "/"] {
+            assert_eq!(category_route_slug(path), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn registry_resolution_is_locale_and_tenant_scoped_and_refuses_scope_collision() {
+        use rustok_core::MigrationSource;
+        use rustok_test_utils::db::setup_test_db;
+        use sea_orm::TransactionTrait;
+        use sea_orm_migration::prelude::SchemaManager;
+
+        let db = setup_test_db().await;
+        let manager = SchemaManager::new(&db);
+        for migration in crate::TaxonomyModule.migrations() {
+            migration.up(&manager).await.expect("taxonomy migration");
+        }
+        let tenant = Uuid::new_v4();
+        let en = Uuid::new_v4();
+        let fr = Uuid::new_v4();
+        let txn = db.begin().await.expect("transaction");
+        for (id, scope, locale, key, aliases, position) in [
+            (en, "product", "en", "english", vec!["old-shoes".to_string()], 0),
+            (fr, "product", "fr", "french", vec![], 1),
+        ] {
+            crate::sync_module_category_in_tx(&txn, tenant, crate::SyncModuleCategoryInput {
+                category_id: id, module_scope: scope.to_string(), canonical_key: key.to_string(),
+                locale: locale.to_string(), name: key.to_string(), slug: "shoes".to_string(),
+                aliases, description: None, parent_id: None, position, icon_key: None, color: None,
+            }).await.expect("category sync");
+        }
+        txn.commit().await.expect("commit");
+        assert_eq!(resolve_category_seo_route(&db, tenant, "fr", "en", "shoes").await.unwrap(), Some(fr));
+        assert_eq!(resolve_category_seo_route(&db, tenant, "de", "en", "shoes").await.unwrap(), Some(en));
+        assert_eq!(resolve_category_seo_route(&db, tenant, "en", "en", "old-shoes").await.unwrap(), Some(en));
+        assert_eq!(resolve_category_seo_route(&db, Uuid::new_v4(), "en", "en", "shoes").await.unwrap(), None);
+
+        let txn = db.begin().await.expect("transaction");
+        crate::sync_module_category_in_tx(&txn, tenant, crate::SyncModuleCategoryInput {
+            category_id: Uuid::new_v4(), module_scope: "blog".to_string(),
+            canonical_key: "blog-shoes".to_string(), locale: "en".to_string(),
+            name: "Blog shoes".to_string(), slug: "shoes".to_string(), aliases: vec![],
+            description: None, parent_id: None, position: 0, icon_key: None, color: None,
+        }).await.expect("second scope category");
+        txn.commit().await.expect("commit");
+        assert_eq!(resolve_category_seo_route(&db, tenant, "en", "fr", "shoes").await.unwrap(), None);
+        assert_eq!(resolve_category_seo_route(&db, tenant, "fr", "en", "shoes").await.unwrap(), Some(fr));
+    }
+}
+
+fn category_metadata(
+    name: &str,
+    description: Option<&str>,
+    copy: ProductCategorySeoCopy,
+) -> (String, Option<String>) {
+    let title = copy.meta_title
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| name.to_owned());
+    let description = copy.meta_description
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| description.map(str::to_owned));
+    (title, description)
+}
+
+#[cfg(test)]
+mod category_metadata_tests {
+    use super::*;
+
+    #[test]
+    fn product_copy_overrides_each_fallback_field_independently() {
+        let result = category_metadata("Shoes", Some("Catalog copy"), ProductCategorySeoCopy {
+            meta_title: Some("Buy shoes".into()),
+            meta_description: None,
+        });
+        assert_eq!(result, ("Buy shoes".into(), Some("Catalog copy".into())));
+        let result = category_metadata("Shoes", Some("Catalog copy"), ProductCategorySeoCopy {
+            meta_title: Some("   ".into()),
+            meta_description: Some("SEO copy".into()),
+        });
+        assert_eq!(result, ("Shoes".into(), Some("SEO copy".into())));
+        assert_eq!(
+            category_metadata("Shoes", None, ProductCategorySeoCopy::default()),
+            ("Shoes".into(), None),
+        );
     }
 }

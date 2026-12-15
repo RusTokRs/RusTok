@@ -40,6 +40,30 @@ pub struct ProductTaxonomyCategoryTranslationInput {
     pub position: i32,
 }
 
+/// Exact locale copy, never populated from fallback text.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProductTaxonomyCategoryCopy {
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProductTaxonomyCategoryCopySnapshot {
+    pub category_id: Uuid,
+    pub locale: String,
+    pub owner_revision: i64,
+    pub copy: Option<ProductTaxonomyCategoryCopy>,
+}
+
+/// Exact Taxonomy-owned dependency facts for a deletion preflight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProductTaxonomyCategoryDeleteFacts {
+    pub has_children: bool,
+    pub has_image: bool,
+    pub has_cover: bool,
+}
+
 /// Category metadata projected from the taxonomy provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductTaxonomyCategorySnapshot {
@@ -144,6 +168,89 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
         input: ProductTaxonomyCategoryTranslationInput,
     ) -> Result<(), CommerceError>;
 
+    /// Read exact locale and aggregate revision on the supplied transaction.
+    async fn read_category_copy_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+        _locale: &str,
+    ) -> Result<ProductTaxonomyCategoryCopySnapshot, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category copy requires an active Taxonomy read capability".to_owned(),
+        ).into())
+    }
+
+    /// Compare the locked canonical owner revision before updating one locale.
+    /// The caller must preserve the current placement under the hierarchy fence.
+    async fn update_category_copy_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _expected_owner_revision: i64,
+        _input: ProductTaxonomyCategoryTranslationInput,
+    ) -> Result<ProductTaxonomyCategoryCopySnapshot, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category copy requires an active Taxonomy write capability".to_owned(),
+        ).into())
+    }
+
+    /// Lock the exact scoped owner before checking dependencies; no deletion
+    /// is admitted by a provider without the selected cleanup capability.
+    async fn lock_category_delete_owner_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+        _expected_owner_revision: i64,
+    ) -> Result<(), CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category deletion requires an active owner cleanup capability".into(),
+        ).into())
+    }
+
+    /// Delete the canonical leaf and attached capability data in the same
+    /// transaction, returning remaining siblings for Product event publication.
+    async fn delete_category_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+        _expected_owner_revision: i64,
+        _parent_id: Option<Uuid>,
+    ) -> Result<Vec<Uuid>, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category deletion requires an active owner cleanup capability".into(),
+        ).into())
+    }
+
+    /// Read direct canonical deletion dependencies in the caller's snapshot.
+    async fn category_delete_facts_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+    ) -> Result<ProductTaxonomyCategoryDeleteFacts, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category deletion preflight requires an active Taxonomy capability".to_owned(),
+        ).into())
+    }
+
+    /// Move a Product-owned category and return every affected sibling identity.
+    /// The caller owns the transaction and Product schema-policy admission.
+    async fn move_category_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+        _parent_id: Option<Uuid>,
+        _position: i32,
+    ) -> Result<Vec<Uuid>, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category move requires an active Taxonomy write capability".to_owned(),
+        ).into())
+    }
+
     /// Loads scoped product categories from the taxonomy provider using the supplied
     /// connection/transaction. The provider must reject missing requested owners, missing
     /// hierarchy rows for requested categories, and missing or foreign-scope Taxonomy
@@ -217,9 +324,10 @@ impl ProductTaxonomyPort for NoopProductTaxonomyPort {
         if tag_names.is_empty() {
             return Ok(Vec::new());
         }
-        Err(CommerceError::Validation(
-            "Product tag operations require an active Taxonomy capability".to_string(),
-        ))
+        Err(rustok_core::error::Error::External(
+            "Product tag operations require an active Taxonomy capability".to_owned(),
+        )
+        .into())
     }
 
     async fn sync_category_translation_in_tx(
@@ -228,9 +336,10 @@ impl ProductTaxonomyPort for NoopProductTaxonomyPort {
         _tenant_id: Uuid,
         _input: ProductTaxonomyCategoryTranslationInput,
     ) -> Result<(), CommerceError> {
-        Err(CommerceError::Validation(
-            "Category taxonomy synchronization requires an active Taxonomy capability".to_string(),
-        ))
+        Err(rustok_core::error::Error::External(
+            "Category taxonomy synchronization requires an active Taxonomy capability".to_owned(),
+        )
+        .into())
     }
 
     async fn load_scoped_categories(
@@ -254,6 +363,54 @@ impl ProductTaxonomyPort for NoopProductTaxonomyPort {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn missing_taxonomy_writes_are_retryable_dependency_failures() {
+        use sea_orm::TransactionTrait;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let txn = db.begin().await.unwrap();
+        let tenant_id = Uuid::new_v4();
+        let category_id = Uuid::new_v4();
+        let tag_error = NoopProductTaxonomyPort
+            .ensure_product_tags_in_tx(&txn, tenant_id, "en", &["tag".to_owned()])
+            .await
+            .unwrap_err();
+        let category_error = NoopProductTaxonomyPort
+            .sync_category_translation_in_tx(
+                &txn,
+                tenant_id,
+                ProductTaxonomyCategoryTranslationInput {
+                    category_id,
+                    module_scope: "product".to_owned(),
+                    canonical_key: format!("product-category-{category_id}"),
+                    locale: "en".to_owned(),
+                    name: "Category".to_owned(),
+                    slug: "category".to_owned(),
+                    aliases: Vec::new(),
+                    description: None,
+                    parent_id: None,
+                    position: 0,
+                },
+            )
+            .await
+            .unwrap_err();
+        for error in [tag_error, category_error] {
+            let CommerceError::Core(core) = error else {
+                panic!("missing provider must be classified as a dependency failure");
+            };
+            let port = crate::error::core_port_error(&core);
+            assert_eq!(port.kind, rustok_api::PortErrorKind::Unavailable);
+            assert!(port.retryable);
+            assert!(!crate::product_catalog_command_error_is_terminal(&port));
+        }
+        assert!(NoopProductTaxonomyPort
+            .ensure_product_tags_in_tx(&txn, tenant_id, "en", &[])
+            .await
+            .unwrap()
+            .is_empty());
+        txn.rollback().await.unwrap();
+    }
 
     #[tokio::test]
     async fn missing_taxonomy_does_not_hide_categories() {

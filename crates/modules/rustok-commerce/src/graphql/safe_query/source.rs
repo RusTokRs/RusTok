@@ -8,20 +8,21 @@ mod async_graphql_shim {
 
 mod rustok_api_shim {
     pub use ::rustok_api::{
-        AuthContext, Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
-        TenantContext, locale_tags_match, normalize_locale_tag,
+        AuthContext, ChannelContext, Permission, PortActor, PortContext, PortError, PortErrorKind,
+        RequestContext, SiteLocaleAdmission, TenantContext, locale_tags_match, normalize_locale_tag,
     };
 
     /// The scoped alias surface `query.rs` consumes when it is compiled inside this
-    /// boundary. Only the two constructors the query implementation actually calls are
-    /// exposed; the rest of the upstream surface is dead here and would need a lint
-    /// suppression to keep, which AGENTS.md §14 refuses.
+    /// boundary. Expose only the constructors and runtime inputs used by the
+    /// query implementation; errors still cross the typed BoundaryError adapter.
     pub mod graphql {
+        pub use ::rustok_api::graphql::GraphqlRuntimeInputs;
         use super::super::super::query_error_boundary::BoundaryError;
 
         pub trait GraphQLError {
             fn unauthenticated() -> BoundaryError;
             fn permission_denied(message: &str) -> BoundaryError;
+            fn internal_error(message: &str) -> BoundaryError;
         }
 
         impl GraphQLError for BoundaryError {
@@ -36,6 +37,12 @@ mod rustok_api_shim {
                     <::async_graphql::FieldError as ::rustok_api::graphql::GraphQLError>::permission_denied(message),
                 )
             }
+
+            fn internal_error(message: &str) -> BoundaryError {
+                BoundaryError::from(
+                    <::async_graphql::FieldError as ::rustok_api::graphql::GraphQLError>::internal_error(message),
+                )
+            }
         }
 
         pub async fn require_module_enabled(
@@ -43,6 +50,15 @@ mod rustok_api_shim {
             module_slug: &str,
         ) -> Result<(), BoundaryError> {
             ::rustok_api::graphql::require_module_enabled(ctx, module_slug)
+                .await
+                .map_err(Into::into)
+        }
+
+        pub async fn require_modules_enabled(
+            ctx: &::async_graphql::Context<'_>,
+            module_slugs: &[&str],
+        ) -> Result<(), BoundaryError> {
+            ::rustok_api::graphql::require_modules_enabled(ctx, module_slugs)
                 .await
                 .map_err(Into::into)
         }

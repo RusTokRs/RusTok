@@ -437,9 +437,73 @@ Product subset remains a visible-root boundary: the returned `parent_id` is pres
 the visible path starts at the child.
 
 Creating a child category derives the parent path and level from the same transaction-bound
-Taxonomy hierarchy after acquiring the shared schema/hierarchy writer fence. Persisted Product
+Taxonomy hierarchy after acquiring the shared schema/hierarchy writer fence. The write reads
+only the selected live Product ancestry (at most 16 ancestors for a new child), validating
+each exact Taxonomy owner and detecting cycles. It does not depend on the directory's
+1,000-row listing limit or unrelated category projections. The directory remains bounded;
+the Taxonomy writer still enforces canonical depth and scope. Persisted Product
 `catalog_categories.path` and `level` are retained as compatibility storage, but Product no
 longer reads them for directory navigation or child-path construction. A Taxonomy reparent is
 therefore reflected by the next Product directory read and subsequent child creation without an
 asynchronous Product path-refresh worker. Runtime reparent/read/write concurrency and snapshot
 cost still require maintainer verification.
+
+### Embedded Product category move (source only)
+
+`MoveCatalogCategoryInput` supplies the observed parent/position and requested parent/zero-based
+sibling index. `ProductCatalogSchemaService::category_placement` reads that placement;
+`ProductCatalogSchemaWritePort::move_category` provides the authorized, receipt-backed
+embedded write. The exclusive tenant schema/hierarchy fence encloses membership, Taxonomy
+sibling normalization, effective SKU-axis and publish requirement impact checks, readback,
+category update events and receipt commit. Compatibility path/level storage is not the
+navigation authority. The compare is placement-based, not a monotonic revision or full
+sibling-set CAS. Mounted transports, downstream fanout, remote capability and runtime
+verification are pending; this source slice does not add UI controls.
+
+### Embedded exact-locale category copy editing
+
+The Product schema read port `read_category_copy` returns one exact locale (including absence)
+with the canonical Taxonomy owner revision. `update_category_copy` replaces name, localized slug
+and optional description using the observed positive revision and the existing receipt contract.
+The native Taxonomy adapter compares the locked owner revision before synchronization. The
+Product hierarchy fence keeps the current parent and position stable; the canonical sync retains
+historical routes and presentation. Other locales, Product SEO fields and assignments are not
+rewritten. Commerce GraphQL exposes `catalogCategoryCopy` and `updateCatalogCategoryCopy`.
+Owner revisions are positive decimal strings (not GraphQL Int or JavaScript Number);
+`copy: null` denotes an absent exact locale. Name and slug are required, while a null or
+omitted description clears that locale's description. Native transport, UI controls and
+runtime verification remain open.
+
+### Embedded Product category SEO authoring
+
+The exact-locale `read_category_seo` and receipt-backed `update_category_seo` owner ports
+read and replace Product-owned meta title/description. Null or blank clears the respective
+field; two empty fields delete the locale row, not the category. Absence retains the opaque
+aggregate revision. PostgreSQL's installed SEO revision trigger, Product owner row lock and
+existing transactional category event/Translation journal handle mutations including last-copy
+removal; unchanged copy does not emit an event. Taxonomy copy and SEO-module overrides are
+independent. Commerce GraphQL exposes `catalogCategorySeo` and `updateCatalogCategorySeo`.
+The opaque resource revision travels unchanged as text; `copy: null` means no exact-locale
+SEO record. The mutation replaces both fields (omitted/null/blank clears each field), not
+a partial patch. Native exposure, effective SEO projection and runtime evidence are open.
+
+### Category deletion preflight (advisory)
+
+The selected Product schema read port `read_category_delete_preflight` requires products:manage.
+A PostgreSQL repeatable-read read-only snapshot reports known Product dependencies and canonical
+Taxonomy children/image/cover references. It reports retained product assignments, cloned schema
+sources, inherited/external groups, local schema/group/binding/SEO rows and live virtual subtree
+rules. An empty list is not delete authorization: the final owner command must repeat checks under
+locks and perform host capability cleanup, including Flex, Media and route history. The following embedded command rechecks these facts; mounted transport remains pending.
+
+### Conservative embedded leaf deletion
+
+The receipt-backed `delete_category` command compares the canonical owner revision and observed
+placement under the Product schema fence and both owner row locks. It refuses every reported
+local dependency (including SEO, schema and images), explicitly deletes the Product membership,
+then delegates canonical leaf deletion, sibling compaction and Flex cleanup to Distribution.
+The selected native adapter requires mod-flex; absent capability or installed storage fails closed.
+Taxonomy removes canonical routes and aliases as part of hard deletion and records deletion
+evidence. Product publishes category deletion and sibling updates before the receipt commits.
+Public redirect/tombstone policy, other external consumers, mounted transport and PostgreSQL
+verification remain open; no client control is added.

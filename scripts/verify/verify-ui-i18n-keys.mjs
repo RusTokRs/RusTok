@@ -22,7 +22,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { entryPatterns, parseFtl, patternVariables } from "./lib/ftl.mjs";
+import { analyzeReferenceGraph, parseFtl } from "./lib/ftl.mjs";
 
 
 const workspaceRoot = process.cwd();
@@ -154,7 +154,8 @@ function splitArguments(source, openParenIndex) {
     if (character === ")" || character === "]" || character === "}") {
       depth -= 1;
       if (depth === 0) {
-        args.push(current);
+        // A trailing comma is not an additional argument.
+        if (current.trim() !== "") args.push(current);
         return { args, endIndex: index };
       }
       current += character;
@@ -201,17 +202,22 @@ function extractOccurrences(source) {
     if (!key.includes(".") && !key.includes("-")) continue;
     if (!/^[a-zA-Z][a-zA-Z0-9_.-]*$/.test(key)) continue;
 
+    const attribute = spec.attribute === undefined
+      ? null : literalOf(parsed.args[spec.attribute]);
+    // A dynamic attribute cannot be resolved to a specific pattern statically.
+    if (spec.attribute !== undefined && attribute === null) continue;
+
     occurrences.push({
       line: code.slice(0, match.index).split("\n").length,
       call: bang ? `${name}!` : name,
       key,
       kebabKey: key.replaceAll(".", "-"),
-      attribute:
-        spec.attribute === undefined ? null : literalOf(parsed.args[spec.attribute]),
+      attribute,
       fallback:
         spec.fallback === undefined ? null : literalOf(parsed.args[spec.fallback]),
-      // `t`/`t_for_locale`/`module_t!` have no argument slot at all; `t!` only
-      // carries arguments when extra pairs follow the fallback.
+      // The macro forms carry arguments only when pairs follow the fallback.
+      // Function forms with an argument slot are not statically checked for
+      // individual argument names.
       suppliesArguments: spec.argumentsFrom !== undefined
         ? parsed.args.length > spec.argumentsFrom
         : spec.acceptsArguments === true,
@@ -222,20 +228,23 @@ function extractOccurrences(source) {
 }
 
 function readCatalog(filePath) {
-  const { entries } = parseFtl(fs.readFileSync(filePath, "utf8"));
+  const { entries, junkLines } = parseFtl(fs.readFileSync(filePath, "utf8"));
   const messages = new Map();
+  const problems = junkLines.map(line => "unparsable catalog line " + line);
+  const owners = new Set();
   for (const entry of entries) {
-    if (entry.kind !== "message") continue;
-    const variables = new Set();
-    for (const { pattern } of entryPatterns(entry)) {
-      for (const variable of patternVariables(pattern)) variables.add(variable);
+    const owner = (entry.kind === "term" ? "-" : "") + entry.id;
+    if (owners.has(owner)) problems.push("duplicate catalog entry " + owner);
+    owners.add(owner);
+    if (entry.duplicateAttributes?.size) {
+      problems.push("duplicate catalog attributes on " + owner);
     }
-    messages.set(entry.id, {
-      attributes: new Set(entry.attributes.keys()),
-      variables,
-    });
+    if (entry.kind !== "message") continue;
+    messages.set(entry.id, entry);
   }
-  return messages;
+  const graph = analyzeReferenceGraph(entries);
+  for (const problem of graph.problems) problems.push(problem);
+  return { messages, problems, schemas: problems.length === 0 ? graph.schemas : null };
 }
 
 /**
@@ -314,8 +323,14 @@ const wiringBaseline = new Set(
 const observedWiring = new Set();
 
 for (const pkg of packages) {
-  const catalog = readCatalog(pkg.catalog);
+  const { messages: catalog, problems, schemas } = readCatalog(pkg.catalog);
   const missing = [];
+  if (problems.length > 0) {
+    hasError = true;
+    console.error(`FAIL ${pkg.name}: invalid catalog reference graph`);
+    for (const problem of problems) console.error("  " + problem);
+    // Continue checking key identities, but never use an incomplete schema.
+  }
 
   // Only Rust packages load catalogs through this crate; the Next apps use
   // @rustok/next-fluent and legitimately have no Rust loader.
@@ -371,12 +386,22 @@ for (const pkg of packages) {
         continue;
       }
 
-      // A catalog entry that declares Fluent variables can only be rendered by
-      // an argument-bearing API. Calling it through the no-argument `t` family
-      // makes every locale fail formatting and silently fall back to the
-      // English literal, which is how `String::replace("{slug}", ..)` call
-      // sites used to "work".
-      if (message.variables.size > 0 && !occurrence.suppliesArguments) {
+      if (occurrence.attribute === null && message.value === null) {
+        missing.push({
+          file: path.relative(workspaceRoot, filePath),
+          line: occurrence.line,
+          detail: `message "${occurrence.key}" has no value`,
+        });
+        continue;
+      }
+
+      // Only the selected value or attribute contributes caller variables.
+      // A reference can introduce variables transitively; sibling attributes
+      // and private term parameters must not introduce false requirements.
+      const patternKey = message.id + (occurrence.attribute === null
+        ? "" : "." + occurrence.attribute);
+      const variables = schemas?.get(patternKey);
+      if (variables?.size > 0 && !occurrence.suppliesArguments) {
         const baselineId = `${pkg.name} ${occurrence.key}`;
         if (argumentBaseline.has(baselineId)) {
           observedBaseline.add(baselineId);
@@ -387,7 +412,7 @@ for (const pkg of packages) {
           line: occurrence.line,
           detail:
             `"${occurrence.key}" declares Fluent variables ` +
-            `[${[...message.variables].sort().join(", ")}] but is resolved through ` +
+            `[${[...variables].sort().join(", ")}] but is resolved through ` +
             `\`${occurrence.call}\` without arguments`,
         });
       }

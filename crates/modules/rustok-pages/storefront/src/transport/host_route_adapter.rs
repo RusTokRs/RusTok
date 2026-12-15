@@ -56,7 +56,6 @@ async fn storefront_page_route_native(
     {
         use leptos::prelude::expect_context;
         use rustok_api::{HostRuntimeContext, PLATFORM_FALLBACK_LOCALE, build_locale_candidates};
-        use rustok_channel::ChannelService;
         use rustok_content::entities::node::ContentStatus;
         use rustok_core::SecurityContext;
         use rustok_core::events::TransactionalEventBus;
@@ -79,6 +78,10 @@ async fn storefront_page_route_native(
         let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
             .await
             .ok();
+        let selected_channel = leptos_axum::extract::<rustok_api::OptionalChannel>()
+            .await
+            .map_err(|_| ServerFnError::new("Pages channel context is unavailable"))?
+            .0;
         let tenant_context = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
             .ok();
@@ -100,19 +103,20 @@ async fn storefront_page_route_native(
             )
         };
 
-        let channel_id = request_context
-            .as_ref()
-            .and_then(|context| context.channel_id);
-        if let Some(channel_id) = channel_id {
-            let enabled = ChannelService::new(runtime_ctx.db_clone())
-                .is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)
-                .await
-                .map_err(ServerFnError::new)?;
-            if !enabled {
-                return Ok(StorefrontPageRouteDecision::terminal(
-                    StorefrontPageRouteDisposition::NotFound,
-                ));
-            }
+        let channels = rustok_pages::PagesChannelAvailability::from_host(&runtime_ctx);
+        if !channels
+            .for_request_or_selected(
+                tenant_id,
+                request_context.as_ref(),
+                selected_channel.as_ref(),
+                MODULE_SLUG,
+            )
+            .await
+            .map_err(|_| ServerFnError::new("Pages channel availability is temporarily unavailable"))?
+        {
+            return Ok(StorefrontPageRouteDecision::terminal(
+                StorefrontPageRouteDisposition::NotFound,
+            ));
         }
 
         let requested_locale = locale
@@ -129,9 +133,14 @@ async fn storefront_page_route_native(
             ],
             true,
         );
-        let public_channel_slug = request_context
+        let channel_id = request_context
             .as_ref()
-            .and_then(|ctx| normalize_channel_slug(ctx.channel_slug.as_deref()));
+            .and_then(|request| request.channel_id)
+            .or_else(|| selected_channel.as_ref().map(|channel| channel.id));
+        let public_channel_slug = match request_context.as_ref() {
+            Some(ctx) if ctx.channel_id.is_some() => normalize_channel_slug(ctx.channel_slug.as_deref()),
+            _ => selected_channel.as_ref().and_then(|channel| normalize_channel_slug(Some(&channel.slug))),
+        };
         let route_service = PageRouteService::new(runtime_ctx.db_clone());
 
         for candidate_locale in locale_candidates {

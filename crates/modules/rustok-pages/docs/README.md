@@ -91,6 +91,10 @@ drain old inventory readers before persisting versioned checkpoints.
 - An unpublished page exists only for principals that hold a page authoring
   permission; any other principal is a visitor of the request channel, on
   GraphQL and on REST.
+- Public GraphQL, REST and native storefront admission use the host-selected
+  `ChannelPublicModuleReadPort` from `rustok-channel-ports`. A scoped request
+  never falls back to Channel storage when its provider is absent. Authoring
+  permissions and Channel-owned homepage assignment management are unchanged.
 - Pages checks current publication and channel visibility and resolves a
   locale binding before using the versioned artifact cache. GraphQL, REST and
   the native storefront share the immutable artifact entry. The native list

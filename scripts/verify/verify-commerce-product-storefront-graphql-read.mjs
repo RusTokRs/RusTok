@@ -184,7 +184,7 @@ const legacyList = resolverSlice(
 );
 
 for (const required of [
-  "super::require_storefront_channel_enabled(ctx)",
+  "super::require_catalog_channel_enabled(ctx)",
   "Storefront catalog reads must use the current tenant",
   "storefront_catalog_locale(",
   "request_public_channel_slug(ctx)",
@@ -223,7 +223,7 @@ for (const forbidden of [
 }
 
 for (const required of [
-  "super::require_storefront_channel_enabled(ctx)",
+  "super::require_catalog_channel_enabled(ctx)",
   "Storefront catalog reads must use the current tenant",
   "storefront_catalog_locale(",
   "page must be at least 1 and per_page must be between 1 and 48",

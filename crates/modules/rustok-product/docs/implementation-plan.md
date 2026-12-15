@@ -7,6 +7,142 @@
 
 ## Current state
 
+### Catalog functional review (2026-12-15)
+
+Scope: inspect existing Next and Leptos clients without modifying frontend source; repair
+owner/backend defects directly on main. Base: `aed2a0bdb537a696a7610ab416a8f6966bc0c20e`.
+No compilation, tests, database or browser runs in this pass. Source presence is not certification.
+
+| Capability | Owner / review boundary | Current review result |
+| --- | --- | --- |
+| Category create, localized name/description, slug and parent | Product schema service → transactional Taxonomy sync | Entry path inspected; further validation and integration review pending |
+| Category SEO at creation | Product category SEO storage | Blank copy omitted; unsupported nonblank writes refused before any owner write; two regression definitions unrun (`5fff2ad4c0796d53b3603aee91a20b105d7b71ec`) |
+| Category tree and ordering | Taxonomy hierarchy → Product directory | Snapshot, ordering and cycle checks inspected; mutation review pending |
+| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move and exact-locale copy read/write exposed through GraphQL; owner-local delete preflight and conservative embedded leaf delete added; mounted delete/Native transport and hierarchy revision pending; no UI controls |
+| Category image set/replace/remove | Product admission → Taxonomy presentation → Media | Admission source inspected; owner retention, revision and delivery review pending |
+| Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Exact-locale SEO read/replace/clear exposed through GraphQL and receipt-backed owner ports; Native, route metadata, overrides and sitemap review pending |
+| Product create/update/delete, publish/unpublish/archive | CatalogService, command port, receipts, events | Entry points identified; full mutation chain pending |
+| Variant create/update/delete, axes, sparse combinations | Product SKU/axis owner, Pricing, Inventory | Entry points identified; full mutation and combination review pending |
+| Product images, attributes, categories, tags, brands, related items, bundles | Product and selected owner ports | Pending |
+| Price, stock, channels, localized copy, fulfillment and shipping | Selected owner ports | Pending |
+| Admin Next / Leptos and storefront API parity | Existing clients, GraphQL, native and selected runtime profiles | Category workspace source inspected on both clients; missing category mutation controls recorded; remaining transport comparison pending; no UI edits |
+
+Continue vertically: category CRUD and destructive invariants first, then Product document
+CRUD and publication, variants and axis changes, ancillary catalog operations, and finally
+cross-client payload/response/error parity. For every mutation trace tenant admission,
+validation, revision/receipt, transaction, related owner effects, events and readback.
+Do not change UI code; record any client-only defect separately for maintainer review.
+
+
+### Category CRUD boundary continuation (2026-12-15; source only)
+
+- Both mounted Product category pages were inspected: Next `src/pages/categories-page.tsx`
+  and `src/api/categories.ts`, Leptos `admin/src/ui/categories.rs`. Creation supports a
+  parent and description. Image editing is separate. Neither inspected category workspace
+  exposes full update/reparent/delete or direct localized SEO authoring; the Product schema
+  command port exposes create and schema operations, not these lifecycle commands.
+- Taxonomy has transaction-bound module move, sibling reorder, placement delete and
+  scoped term deletion APIs. These primitives do not enforce Product membership,
+  effective form or SKU policy. A generic Taxonomy placement writer currently checks
+  same-scope hierarchy but did not call Product's policy impact validation; the generic
+  admission correction below closes that path. Do not use the scoped Taxonomy primitives
+  as a Product lifecycle shortcut.
+- Fixed missing Taxonomy provider classification for Product tag creation and category
+  sync: unavailable dependencies use the existing Core External mapping, so the receipt
+  is not terminally rejected for an unavailable provider. The empty tag operation remains
+  a no-op. One focused regression definition is unrun
+  (`e8199e4655c34e0174ac97b2b193f31c94d3bbbb`).
+- Child creation now reads only the selected parent ancestry under the shared writer
+  fence, validates each exact owner, checks cycles/depth, and preserves visible-root
+  semantics. It no longer depends on the 1,000-row directory cap. The directory remains
+  bounded and needs a separate paging contract. A Distribution regression covers the
+  targeted write beyond the cap with unrelated Product fixtures; the SQLite SEO fixture
+  also now asserts refusal before retrying without SEO. Neither regression is executed.
+- The generic Taxonomy placement and cleanup-delete entry points now refuse module-owned
+  categories before hierarchy writes, translation evidence or cleanup. Product, Forum and
+  other module owners retain their explicitly scoped APIs. The generic global route and
+  read behavior are unchanged. Two focused source regressions cover refusal and unchanged
+  owner state; not executed. This closes an alternate entry point, not Product CRUD itself.
+- Added the embedded Product category move service and receipt-backed schema command
+  port. It compares the observed current parent/position, verifies live tenant membership
+  for target/parent/affected siblings, delegates to the scoped Taxonomy move, validates
+  before/after effective SKU-axis and publish requirements under the existing exclusive
+  fence, reads back the requested placement and publishes existing category-update
+  events in the transaction. A source integration regression covers move, stale
+  placement, cycle and navigation readback. This is not a monotonic revision CAS:
+  placement ABA and destination sibling snapshot protection remain open. GraphQL now
+  exposes the exact placement query and move mutation through selected Product read/write
+  ports, with tenant/permission admission, scoped idempotency and existing public errors.
+  Foreign-tenant/actor and root-field source regressions were extended. Native exposure,
+  remote profile, downstream fanout and policy-conflict runtime checks remain pending.
+  No UI edits or tests run.
+- Added embedded category copy read and receipt-backed update for a single exact locale,
+  including absent locale creation. The selected Taxonomy adapter locks the scoped owner
+  and compares its positive aggregate revision before sync; existing alias history,
+  current placement, presentation, Product membership and SEO are preserved. Stale copy
+  edits conflict, and an unchanged owner revision does not publish a Product update.
+  A Distribution source regression covers exact-locale absence, rename, clear description,
+  new locale, stale revision, unchanged parent and old slug resolution; unrun. GraphQL now
+  exposes exact-locale copy read and replacement through selected owner ports. Positive i64
+  revisions travel as decimal strings, absence is explicit, and the existing authorization,
+  tenant admission, scoped receipt and public error contracts remain in force. Source tests
+  cover revision bounds, root fields and foreign-tenant/actor denial; unrun. Native exposure,
+  direct Product SEO authoring now has embedded read/write ports (see below); category deletion remains open.
+- Added direct Product SEO authoring on the existing PostgreSQL localized owner table:
+  exact locale read, first-copy creation, replacement, single-field/full clear, opaque
+  aggregate revision compare under the Product row lock, existing database revision
+  trigger, exact readback, no-op receipt and transactional category event/Translation
+  journal. Removing the last locale uses the established journal tombstone path.
+  Separate Taxonomy copy and SEO-module overrides are untouched. Unit source scenarios
+  cover normalization, field bounds and exact-locale absence. GraphQL exposes
+  catalogCategorySeo and updateCatalogCategorySeo through the selected owner ports,
+  with opaque revision text, explicit absence and full-locale replacement semantics.
+  Foreign-tenant/actor and root-field source regressions extended, unrun. PostgreSQL
+  integration, Native exposure, effective SEO precedence and route/sitemap fanout remain pending.
+- Added PostgreSQL read-only deletion preflight in the Product schema service and
+  selected schema read port (products:manage). It verifies live same-ID owner membership,
+  direct Taxonomy children (even outside the Product live subset), image/cover references,
+  primary Product and navigation/virtual assignments, external clone/group dependencies,
+  local schema/attribute/SEO data, and live virtual subtree rules. Rule rows are paged and
+  parsed; invalid stored rules fail closed. This is advisory only, not deletion admission:
+  the embedded delete command now repeats checks under owner locks and calls the scoped
+  Taxonomy leaf delete with explicit Flex cleanup; no mounted transport or runtime evidence.
+- Conservative embedded hard delete: requires PostgreSQL and the selected Distribution
+  adapter built with mod-flex (missing capability/storage fails closed); checks Product
+  row, Taxonomy owner revision and observed placement, refuses all listed dependencies,
+  deletes membership explicitly, compacts siblings, records Taxonomy and Flex Translation
+  deletion evidence, and publishes Product deletion/sibling events with the receipt in
+  one transaction. Product-owned SEO/schema rows and Media references must be cleared
+  separately. Canonical route reservations/aliases are removed by Taxonomy hard deletion;
+  public redirect/tombstone policy, other external consumers, placement ABA, PostgreSQL
+  regression and mounted delete/preflight remain open. Added unrun stale-revision
+  Taxonomy source regression. This is not yet a public deletion API.
+- Commerce GraphQL now exposes `catalogCategoryDeletePreflight` and
+  `deleteCatalogCategory` through the selected schema read/write ports. Both require
+  products:manage and authenticated tenant admission; the dependency enum maps every
+  owner blocker. The preflight is advisory only. The delete mutation takes a positive
+  decimal owner revision from exact copy and the observed parent/position from placement,
+  and uses the existing scoped idempotency key without a pre-read or fallback. Owner
+  errors use the existing Product public error boundary. Source regressions extend
+  cross-tenant and cross-actor denial and cover read-only actor denial; unrun. Native
+  exposure, UI, PostgreSQL execution, redirect policy and downstream deletion fanout
+  remain unverified or pending.
+- Category SEO route audit: the Taxonomy provider previously selected a translation
+  by tenant and slug without locale/scope discrimination, ignored historical aliases
+  and could claim unrelated single-segment routes. The provider now uses the canonical
+  route-key registry, restricts matching to its existing category paths, follows locale
+  precedence and refuses ambiguous cross-scope matches. Added unrun source regressions
+  for path ownership, locale fallback, alias and tenant/scope collision. This resolves
+  target identity, not HTTP alias redirects. Product localized SEO fields are still
+  absent from the generic Taxonomy fallback, category OG images are not projected, and
+  sitemap admission, URL-family disambiguation, explicit SEO override cleanup and
+  post-delete redirect/tombstone policy remain open. No client changes.
+- Next backend slice: establish Product-authorized category mutation admission,
+  exact current owner revision, descendant/schema impact under the existing tenant
+  fence, dependent membership/deletion refusal, SEO and Media cleanup, and selected
+  transport error mapping. No client changes in this pass; missing UI controls remain
+  explicit gaps, not completed features.
+
 ### Accepted variant-axis target
 
 [Unified variant axis architecture](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md)
@@ -1841,3 +1977,13 @@ The following remediations from the product module audit are codified in code an
 - source-complete durable owner replay
 
 
+
+- Category SEO metadata continuation: connected Product's exact-locale Category SEO copy to the shared Taxonomy SEO target via a host-registered typed reader in seo-targets. PostgreSQL reuses the existing Product owner snapshot read; SQLite has no writable SEO store. Nonblank fields independently replace the domain title/description fallback, including template inputs and Open Graph fallback, without rewriting canonical routes or domain JSON-LD. Explicit SEO overrides and generated templates retain existing precedence. Missing binding and database errors refuse rather than masquerading as cleared metadata. Source regressions cover registration and field merging; unrun. Remote provider, public lifecycle/channel admission, mounted effective metadata, media and sitemap remain open.
+
+### Category image continuation (source only)
+
+- Traced Product/Taxonomy/Media admission, exact tenant/owner lookup, pre-transaction public Media validation, locked Product membership recheck, and Taxonomy presentation CAS. Clear retains cover/icon/color and does not delete the Media asset. Read/replace/clear exist in the embedded owner path; mounted and remote verification remains open.
+- Product Category SEO now resolves canonical cover then thumbnail via the existing selected public Media image provider, with one shared two-second budget, deduplication, exact tenant/locale/channel context and no untrusted URL fallback. Supplies Open Graph, image template fields and CollectionPage JSON-LD. Missing capability, inaccessible or invalid asset omits the image; other category scopes unchanged. Source regressions for selection and registration are unrun. Sitemap image projection remains open.
+- Category image admission is not a durable Media reference hold. Unlike product_images, category presentation slots have no verified retain-before-commit/release-after-commit protocol on this path. A Media deletion between validation and write or later can leave a dangling reference. Do not claim retention coverage or automatically release unexplained holds. A separate Taxonomy-owned slot retention contract, reconciliation and tests remain necessary.
+
+- Category Media retention boundary: published the proposed [Taxonomy Category retention ADR](../../../../DECISIONS/2026-12-15-taxonomy-category-media-retention.md) with separate assignment identities, retain/confirm-before-write, committed detachment, ABA fencing, all-writer cutover and reconciliation. No retention enforcement is activated. Shared Taxonomy Media validation now rejects nil UUIDs in either slot independently of the external validator; regression definition added, unrun. Existing image/cover references still require a retention implementation and legacy migration.

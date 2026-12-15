@@ -174,7 +174,7 @@ const storefrontSearchOptions = resolverSlice(
 );
 for (const required of [
   "require_module_enabled(ctx, PRODUCT_MODULE_SLUG)",
-  "super::require_storefront_channel_enabled(ctx)",
+  "super::require_catalog_channel_enabled(ctx)",
   "let locale = locale.trim();",
   "if locale.is_empty()",
   "ctx.data::<TenantContext>()",

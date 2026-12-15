@@ -1,3 +1,7 @@
+use std::sync::Arc;
+
+use rustok_api::{PortActorKind, PortContext, PortError, RequestContext};
+use rustok_channel_ports::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
 use rustok_core::{MigrationSource, SecurityContext, error::RichError};
 use rustok_navigation::NavigationModule;
 use rustok_navigation::dto::{
@@ -215,12 +219,22 @@ async fn test_navigation_nil_uuid_and_bounds_guards() {
         .unwrap_err();
     assert!(err.to_string().contains("position cannot be negative"));
 
+    let request = |channel_id| RequestContext {
+        tenant_id,
+        channel_id: Some(channel_id),
+        user_id: None,
+        channel_slug: None,
+        channel_resolution_source: None,
+        locale: "en".into(),
+        correlation_id: "navigation-bind".into(),
+    };
+
     // Nil checks in MenuBindingService
     let err = binding_service
         .bind(
             Uuid::nil(),
             SecurityContext::system(),
-            Uuid::new_v4(),
+            &request(Uuid::new_v4()),
             MenuLocation::Header,
             Uuid::new_v4(),
         )
@@ -232,7 +246,7 @@ async fn test_navigation_nil_uuid_and_bounds_guards() {
         .bind(
             tenant_id,
             SecurityContext::system(),
-            Uuid::nil(),
+            &request(Uuid::nil()),
             MenuLocation::Header,
             Uuid::new_v4(),
         )
@@ -244,11 +258,163 @@ async fn test_navigation_nil_uuid_and_bounds_guards() {
         .bind(
             tenant_id,
             SecurityContext::system(),
-            Uuid::new_v4(),
+            &request(Uuid::new_v4()),
             MenuLocation::Header,
             Uuid::nil(),
         )
         .await
         .unwrap_err();
     assert!(err.to_string().contains("Menu ID must not be nil"));
+}
+
+struct ActiveChannel {
+    tenant_id: Uuid,
+    channel_id: Uuid,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl ChannelActiveIdentityReadPort for ActiveChannel {
+    async fn is_channel_active(
+        &self,
+        context: PortContext,
+        channel_id: Uuid,
+    ) -> Result<bool, PortError> {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(context.tenant_id, self.tenant_id.to_string());
+        assert_eq!(context.actor.kind, PortActorKind::Service);
+        assert_eq!(context.actor.id, "navigation");
+        assert_eq!(context.locale, "en");
+        assert_eq!(context.correlation_id, "admin-menu-bind");
+        assert_eq!(context.deadline_ms, Some(2000));
+        assert!(
+            context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_ACTIVE_IDENTITY_READ_CLAIM)
+        );
+        Ok(channel_id == self.channel_id)
+    }
+}
+
+#[tokio::test]
+async fn administrative_binding_uses_only_exact_active_channel_capability() {
+    use rustok_navigation::{MenuBindingService, NavigationError};
+
+    let (db, service, tenant_id) = setup().await;
+    let channel_id = Uuid::new_v4();
+    // The existing embedded FK remains. A minimal fixture deliberately has no
+    // Channel implementation schema or storefront policy to fall back to.
+    db.execute_unprepared("CREATE TABLE channels (id BLOB PRIMARY KEY NOT NULL)")
+        .await
+        .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO channels (id) VALUES (?)",
+        [channel_id.into()],
+    ))
+    .await
+    .unwrap();
+    let menu = service
+        .create(tenant_id, SecurityContext::system(), "en", localized_menu())
+        .await
+        .unwrap();
+    let location = menu.location;
+    let request = RequestContext {
+        tenant_id,
+        user_id: None,
+        channel_id: Some(channel_id),
+        channel_slug: None,
+        channel_resolution_source: None,
+        locale: "en".into(),
+        correlation_id: "admin-menu-bind".into(),
+    };
+    let missing = MenuBindingService::new(db.clone());
+    assert!(matches!(
+        missing
+            .bind(
+                tenant_id,
+                SecurityContext::system(),
+                &request,
+                location,
+                menu.id
+            )
+            .await,
+        Err(NavigationError::ChannelUnavailable)
+    ));
+    let channels = Arc::new(ActiveChannel {
+        tenant_id,
+        channel_id,
+        calls: 0.into(),
+    });
+    let binding = MenuBindingService::new(db).with_active_channel_reader(Some(channels.clone()));
+    assert!(matches!(
+        binding
+            .bind(
+                tenant_id,
+                SecurityContext::public_read(),
+                &request,
+                location,
+                menu.id
+            )
+            .await,
+        Err(NavigationError::Forbidden(_))
+    ));
+    let mismatch = RequestContext {
+        tenant_id: Uuid::new_v4(),
+        ..request.clone()
+    };
+    assert!(matches!(
+        binding
+            .bind(
+                tenant_id,
+                SecurityContext::system(),
+                &mismatch,
+                location,
+                menu.id
+            )
+            .await,
+        Err(NavigationError::Forbidden(_))
+    ));
+    assert_eq!(channels.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert!(
+        missing
+            .get_binding(tenant_id, SecurityContext::system(), channel_id, location)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let inactive = RequestContext {
+        channel_id: Some(Uuid::new_v4()),
+        ..request.clone()
+    };
+    assert!(matches!(
+        binding
+            .bind(
+                tenant_id,
+                SecurityContext::system(),
+                &inactive,
+                location,
+                menu.id
+            )
+            .await,
+        Err(NavigationError::Validation(_))
+    ));
+    let saved = binding
+        .bind(
+            tenant_id,
+            SecurityContext::system(),
+            &request,
+            location,
+            menu.id,
+        )
+        .await
+        .unwrap();
+    let read = missing
+        .get_binding(tenant_id, SecurityContext::system(), channel_id, location)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((read.id, read.menu_id), (saved.id, menu.id));
 }

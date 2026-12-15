@@ -61,7 +61,7 @@ fn route_query_reuses_exact_audience_and_tombstone_decision_owners() {
         "ForumTopicRouteTombstoneVisibilityService::new(db.clone())",
         ".can_disclose_public_gone(",
         "GqlForumStorefrontTopicRouteDecisionDisposition::Gone",
-        "ChannelService::new(db.clone())",
+        "use super::forum_channel_enabled;",
     ] {
         assert!(
             TOPIC_ROUTE_QUERY.contains(marker),
@@ -71,6 +71,7 @@ fn route_query_reuses_exact_audience_and_tombstone_decision_owners() {
 
     for forbidden in [
         "TopicService::new",
+        "ChannelService::new",
         "is_topic_visible_for_channel(",
         "crate::constants::topic_status::OPEN",
         "pub requested_topic_id",

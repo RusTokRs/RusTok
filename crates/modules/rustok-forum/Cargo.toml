@@ -25,7 +25,7 @@ base64 = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 flex = { workspace = true, optional = true, features = ["migrations"] }
 rustok-api = { workspace = true, optional = true }
-rustok-channel = { workspace = true, optional = true }
+rustok-channel-ports = { workspace = true, optional = true }
 rustok-telemetry = { workspace = true, optional = true }
 prometheus = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
@@ -54,6 +54,7 @@ sea-orm-migration = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-channel.workspace = true
 rustok-media.workspace = true
 tracing.workspace = true
 rustok-outbox.workspace = true
@@ -79,7 +80,7 @@ server = [
     "dep:base64",
     "dep:chrono",
     "rustok-api/server",
-    "dep:rustok-channel",
+    "dep:rustok-channel-ports",
     "dep:rustok-telemetry",
     "dep:prometheus",
     "dep:serde_json",

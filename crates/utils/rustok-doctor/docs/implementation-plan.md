@@ -7,7 +7,7 @@ target work and evidence, not functionality that already exists.
 
 ## Resume here
 
-- Active implementation phase: **D02 — control-flow graph and reachability** (D01 verification pending).
+- Active implementation phase: **D04 — SQL and validation migration** (D00–D03 verification pending).
 - D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
   for real report and performance evidence. D00 is not fully verified.
 - D01.1 implementation slice: binding table and bounded single-root Syn
@@ -28,11 +28,103 @@ target work and evidence, not functionality that already exists.
 - D02.1 initial implementation slice: bounded graph representation, entry/exit,
   normal/cfg/unknown-exit edges and straight-line AST lowering; four fixtures
   added, not executed. No external graph dependency.
-- Next task: D02.2 explicit branching, short-circuiting, match, let-else and
-  early exits; then D02.3 loops. Opaque nodes are not reachability proofs.
-  D01 verification remains blocked; no production cutover.
+- D02.2 implementation slice: explicit if/else, short-circuit conditions,
+  let chains, match/guards, let-else, return and question-mark edges;
+  five regression fixtures added (not executed).
+- D02.3 implementation slice: loop/while/while-let/for, labeled blocks,
+  break/continue, literal conditions, backedges and iterator alternatives;
+  five regression fixtures added (not executed).
+- D02.4 implementation slice: forward/reverse adjacency, budgeted reachability
+  and focused structural dominance queries; four regression fixtures added
+  (not executed). Existing CFG tests now use the common traversal.
+- D02.5 source review: calls/method calls lower operands before unknown call
+  effects; direct syntactic assignment lowers RHS before write; lowering work
+  includes skipped statements/arms. Four regression fixtures added, not executed.
+- D03.1 implementation slice: root-local AST identity links between binding
+  occurrences/declarations and CFG nodes, bidirectional definition/use indices,
+  bounded reverse reaching-definition queries, explicit unreachable, unmapped,
+  unresolved and unknown-effect outcomes. Six fixtures authored, not executed.
+  Input main: `e72e51cf05246cacf4c92baabb77cd1e9b4d8a3d`.
+- D03.1 file integration: reuse the discovered binding roots and their AST
+  bodies without a second binding pass; preserve root metadata and typed
+  failures. Shared file-wide lowering/node/edge/query budget complements the
+  existing binding traversal budget. Three additional regression fixtures
+  authored, not executed. Input main: `5712ba36765862275b923f8ffa186aee69d70f9d`.
+- D03.2 implementation slice: sparse reachable/unreachable states, bounded
+  origin alternatives with absorbing widening, flat constant lattice and
+  definition-keyed may/must evidence; unknown reachable inputs weaken must
+  proofs without discarding positive may evidence. Reaching-definition links
+  project into the origin domain. Six new fixtures and one extended D03.1
+  fixture authored, not executed. Input main: `1efd5cda0b71ad4525c1ea60bcb4af9adcab0866`.
+- D03.3 initial transfer slice: bounded syntactic literals, direct local
+  copy, conservative clone candidates, local may-alias facts and mutation/
+  escape/scope-exit transfer primitives. Seven focused fixtures authored, unrun.
+  Input main: `c70968145d9a9f23b80ce1cfd28dffc9d5ce6815`.
+- D03.3 CFG adapter slice: precomputed definition-to-transfer mapping,
+  direct local borrows and shared AST scope identities; edge-local cleanup
+  for fallthrough, break, continue and return. Unknown calls and unsupported
+  mutations conservatively widen facts; precise escape/call summaries remain
+  unsupported. Five focused fixtures authored, unrun. Input main: `7cb4beb1024e7d14f875551e3a659e314bbd1851`.
+- D03.4 initial solver slice: deterministic deduplicated forward worklist,
+  incoming sparse states, node/edge transfer application, root/file visit and
+  abstract fact-work budgets, aggregate retained-entry ceiling and atomic
+  failure results. Five focused fixtures authored, unrun. Input main: `8a5f71856296666504b9811000007f0141cb1781`.
+- D03.4 review slice: assignment kills no longer depend on sparse entry
+  presence; widened or missing alias observers propagate invalidation to
+  dependent aliases. Alternate LIFO fixture compares completed states with
+  FIFO. File result retention bounded to 524,288 entries in addition to
+  per-root ceilings; unavailable roots consume file work. Four regression
+  fixtures authored, unrun. Input main: `fed3b3b529d757e0f9710f3392d04ceaa8508bc2`.
+- D03.5 initial evidence slice: on-demand root-local definition and direct
+  transfer sites, possible invalidation barriers, rule-selected structural
+  guard candidates and sink byte ranges. Eight supporting sites maximum;
+  ambiguity, unknown provenance, truncation and query exhaustion are explicit.
+  Six fixtures authored, unrun. Input main: `a5a7e58060ce01ebbd112db7fab7beff3cf6ab0e`.
+- D03.5 integration slice: file solutions borrow their exact analysis owner;
+  evidence requests require a completed root, preserve optional and incomplete
+  file coverage, and reconcile syntactic sites with bounded solver origins.
+  Widened origins remain explicit; unavailable and unexamined roots do not
+  produce evidence. Four fixtures authored, unrun. Input main: `96e658b78a73db2dc387a062a43649c1efe55985`.
+- D03.6 initial stabilization slice: opaque replacements retain bounded
+  positive candidates as May; local copies preserve unknown provenance,
+  borrows preserve possible target evidence, and aggregate joins charge
+  property growth against the remaining allowance. Scope metadata lowering
+  charges before allocation. Five regression fixtures authored, unrun.
+  Input main: `bb3406a0371a85a343fa0a24e1c7c416cdbefaf1`.
+- D03.6 follow-up stabilization slice: one root-local barrier classification
+  is reused by reverse links, forward transfers and diagnostic provenance;
+  unmapped patterns and unresolved writes cannot silently preserve facts.
+  Parenthesized direct local assignments use the same AST identity in both
+  lowering and binding links. Four fixtures authored, unrun. Input main:
+  `912c4f1a6a603406e70ac2afc940d372b8b90933`.
+- D04.1 initial implementation slice: a neutral completed-call projection
+  feeds a fixture-only SQL producer for direct format macro arguments to
+  execute_unprepared. It reuses the lexical format classifier and rule ID,
+  preserves original sink/format byte ranges, and excludes detached CFG calls.
+  Five fixtures authored, unrun. Public findings still come only from the
+  lexical producer. Input main: `24dd8a9d63cac4a1e96438bdd44c10418f9fa3f0`.
+- D04.1 value-facts slice: generic rule-owned RHS classifiers seed May
+  properties on existing definition IDs before fixpoint iteration; direct
+  selected call arguments query the exact resolved operand state. SQL format
+  origin ranges survive assignments, copies, borrows, clone candidates and
+  branch/loop joins, and literal replacement resets the destination. Four
+  regression fixtures authored, unrun. Input main: `6540b4f85fc897aa361577edc2a212735bc12c35`.
+- D04.1 append slice: rule-selected direct push_str and += candidates
+  add positive properties to the resolved receiver. Direct format seeds use
+  separate root-local mutation-site identities (never Must or reaching
+  definitions); local fragments retain their original property origins.
+  Compound assignments preserve opaque control-flow/effect boundaries.
+  Four regression fixtures authored, unrun. Input main: `3f3a256ff62d885260cb85f9523b0aabb23f75b1`.
+- Next implementation task: D04.1 — establish bounded receiver/alias
+  semantics for clear and append through references; improve format
+  classification and compare old/new producers. Unknown clear retains May
+  evidence; no strong reset from method spelling. Compound operand order,
+  arbitrary mutations, static format replacements, optional argument coverage,
+  macro expansion, type resolution, full coverage and parity remain limited
+  or unverified. D03 real-consumer exit evidence and scoped verification remain
+  outstanding; no verified phase closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Last completed source slice: `0c9c539` (direct SQL string mutations).
+- Latest implementation slice: D04.1 SQL append candidates (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -761,25 +853,137 @@ with explicit control flow; D02.4 adds queries. Integrating per-file CFG
 budgets, binding/effect correspondence and production status is still open.
 The graph is test-compiled only and no verification has been claimed.
 
+D02.2 adds explicit if/else, short-circuit conditions and let chains,
+ordered match pattern and guard alternatives, let-else success/failure,
+return and question-mark residual edges. A terminator has no edge to its
+detached source continuation; unreachable nodes may remain in the graph.
+Only a plain wildcard is treated as an irrefutable match pattern. A failed
+let-else continuation cannot enter its successful binding. Opaque nested
+expression effects, type-dependent exhaustiveness, cfg condition removal and
+loop/label semantics remain conservative. Five fixtures cover these paths;
+actual Rust verification is pending. No production scanner change.
+
+D02.3 models loop headers and backedges, while/while-let conditions, and
+for iterator item/exhaustion paths (iterable evaluation is outside the loop).
+Break/continue resolve through a bounded lexical target stack, including
+labeled blocks; unresolved transfers have unknown exit. Direct literal bool
+conditions prune only the impossible alternative. Opaque subtrees conservatively
+allow unknown transfers to enclosing targets, so omitted syntax cannot prove
+infinite execution. Iterator effects remain unknown, not pure. Deferred bodies
+are not traversed. Explicit scope/definition mapping for the solver and aggregate
+CFG accounting remain open. Five regression fixtures added; not executed.
+
+D02.4 adds reverse adjacency alongside existing successors; the edge limit
+bounds logical edges, each stored in both directions. Reachability marks
+nodes on enqueue and includes opaque/unknown-exit and cfg alternatives.
+Focused dominance excludes a candidate and checks whether a reachable use
+can still be reached from entry; unreachable uses are not vacuously dominated.
+This establishes structural domination only, not a guard result or a fact
+preserved through mutation. Queries share an initial 500,000-unit root budget
+(charging vector initialization, node visits and edge inspections), fail
+explicitly on exhaustion and return no partial proof. Aggregate file budget
+integration and actual verification remain pending. No dense dominator matrix.
+
+D02.5 review fixes opaque call lowering that previously hid explicit
+argument-level returns and residual exits. Calls/method calls evaluate their
+operands before an unknown call effect; a callee cannot lexically jump to
+its caller's loop labels. Simple unqualified assignment places get an
+explicit write node after RHS evaluation; qualified/projected/compound places
+remain opaque. Lowering work has a separate 65,536-unit ceiling, including
+skipped statements and match arms. The new write/call nodes are syntactic,
+not resolved types or proof of purity. Remaining work includes mapping these
+nodes to root-local bindings, scope exits, aggregate budgets and production
+status. Four focused fixtures added, not executed; D02 acceptance remains
+open, but D03 implementation can begin.
+
 ### D03 — Shared data-flow facts and transfer engine
 
 - [ ] D03.1 — Implement def-use/use-def links and reaching definitions over
   BindingId, including multiple possible definitions after joins.
+  Implementation present; verification pending. File root discovery is reused
+  with independent binding traversal and shared graph/query budgets. Completed
+  roots retain local evidence; incomplete discovery and flow budget exhaustion
+  remain explicit. Uses are linked by identity within one live AST, not by spans or
+  names. Parameters, initialized/uninitialized declarations, pattern binds and
+  direct writes generate definitions; reverse traversal stops at the most
+  recent whole-binding definition on each reachable path, handles cycles and
+  excludes detached nodes. Unknown effects preserve possible syntactic origins
+  but mark uncertainty. Unsupported/unmapped reads do not establish evidence.
+  No general mutation, alias, drop, move or type semantics are inferred; D03.2–4
+  own fact preservation, invalidation and the shared fixpoint. Nine regression
+  fixtures are authored, unrun.
 - [ ] D03.2 — Implement a small fact lattice with explicit unknown, known and
   possible states, distinguishing may from must. Join only reachable paths;
   a proof of validation/authorization must survive every relevant predecessor.
+  Implementation present, verification pending. `facts.rs` owns sparse states,
+  bounded origin alternatives (32, absorbing widening on overflow), flat
+  constants, definition-keyed positive evidence and atomic bounded state joins.
+  Missing reachable facts are unknown; unreachable is the join identity.
+  Must requires the same established definition on all reachable inputs;
+  equivalent proofs across different definitions are not yet modeled.
+  May evidence is retained across unknown inputs. D03.1 use links project into
+  the origin domain without truncating the original links. The per-state
+  entry ceiling is 131,072; aggregate accounting across program points and
+  worklist operations belongs to D03.4. Six new fixtures and one extended
+  reaching-definition fixture are authored, unrun.
 - [ ] D03.3 — Add conservative constant propagation (literal values only,
   bounded simple operations when justified), direct local alias propagation
   and binding invalidation on replacement, compound assignment, mutation,
   mutable borrow, escaping aliases, unknown calls and scope exits.
+  Initial transfer primitives present in `facts/transfer.rs`: bounded literal
+  recognition, conservative local value copies, local may-alias sets and
+  positive-evidence-preserving invalidation. Unsupported clone semantics
+  remain unknown; no type/ownership/lifetime or arbitrary arithmetic proof.
+  CFG adapter maps definitions to literal/local/borrow/clone/unknown transfers
+  once per root, and applies scope-exit cleanup on edges using shared lexical
+  AST identities. Unknown calls, compound/indirect mutations, deferred
+  construction and unsupported effects widen conservatively; no precise escape
+  summaries or Drop semantics are established. Twelve fixtures authored, unrun.
+  D03.4 connects the adapter to the worklist and accounts for total work.
 - [ ] D03.4 — Implement bounded deterministic worklist/fixpoint over loops,
   with explicit node/edge/iteration/fact limits, convergence and conservative
   fallback. Never present exhausted analysis as proof of absence of defects.
+  Initial forward solver implemented in `cfg/reaching/solver.rs`: deterministic
+  deduplicated FIFO, reachable incoming states only, bounded node/edge
+  transfers and joins, root/file visit and abstract fact-work budgets,
+  retained-entry ceiling across incoming states, no partial solution on failure.
+  File results preserve completed roots and explicit incomplete coverage.
+  Source review corrected sparse-kill and transitive unknown-alias
+  invalidation. FIFO/LIFO comparison, alias regression and file retention
+  fixtures authored; nine fixtures across the solver and transfer review
+  are unrun. File result storage has an additional conservative ceiling
+  of 524,288 entries (four root ceilings), not a measured tuning target.
+  Abstract work charges are engineering bounds, not measured timings.
+  Implementation present; verification pending; no production integration.
 - [ ] D03.5 — Retain bounded source-to-use evidence (definition, transfer,
   guard, invalidation and sink) only as needed by rules. Do not copy source
   strings per node or enumerate all execution paths.
+  Initial on-demand collector in `cfg/reaching/evidence.rs` records up to
+  eight supporting sites plus the sink, using existing definition/use links,
+  bounded reverse walks and checked source ranges. Guards are rule-selected
+  structural candidates, never semantic proofs. Alternatives, unknown
+  provenance and truncation are separate; query exhaustion returns an error.
+  File solution evidence is restricted to its own completed roots and
+  reconciles syntactic sites with solver origins at every traced use.
+  Optional root, incomplete file, widened origins and failed/unexamined
+  roots remain distinct; no safety proof is inferred from provenance.
+  Ten fixtures authored, unrun. Implementation present; verification pending.
+  Public diagnostic output and stable IDs remain unchanged.
 - [ ] D03.6 — Test lattice joins, worklist order independence, loops, kills,
   conflicting facts, unsupported effects, branch-local writes and exhaustion.
+  Initial stabilization review corrected unknown replacement losing possible
+  evidence and local copies losing unknown provenance. Opaque RHS candidates
+  conservatively include all tracked positive evidence as May; literal
+  replacements still reset old evidence. Borrow transfers retain possible
+  target evidence. Property union uses remaining retained allowance and
+  scope metadata growth consumes lowering work before allocation.
+  Follow-up review aligned the uncertainty barriers of reverse reaching
+  definitions, forward facts and diagnostic evidence, including unresolved
+  assignments and missing pattern identity. Transparent parenthesized
+  local places are handled as whole-binding writes. Nine additional fixtures
+  authored, unrun across D03.6. Unknown arbitrary call/Drop semantics remain
+  conservative and type/ownership inference unsupported. Actual scoped
+  test execution and real-consumer exit evidence remain pending.
 
 Exit: common mechanics can serve at least two real consumers without
 domain-specific logic in the engine. Resource and uncertainty behavior is tested.
@@ -1001,8 +1205,12 @@ be grounded in actual command output.
 | D01.4 | Implementation slice integrated; verification pending | Input main 4b630fe0a63de2b5da5db05799f02437d038ca60. Shared syntax policy, conditional subtree provenance and checked original UTF-8 range mapping; four fixtures. Span mapping is on-demand, not yet consumed by production reports. |
 | D01.5 | Source review slice integrated; verification pending | Input main abc889534410c06047543f2687b18a2c48f6541b. Corrected optional scope-local binding resolution; shared cfg predicate recursion is bounded and malformed multi-predicate cfg is not treated as test-only. Three regression fixtures. Environment rechecked: no cargo/rustc/rustfmt or checkout; tests/gates not run. |
 | D02.1 | Initial implementation slice; verification pending | Input main f8422522157968c58d2d266387049cc73a259bf7. Dense root-local graph IDs, bounded adjacency, source spans/borrowed AST, straight-line lowering and explicit cfg bypass; unsupported flow has unknown exit. Four fixtures; no runtime checks. |
-| D02.2 | Next implementation task | Lower branching, short-circuit, guards, let-else and returns/question mark explicitly. |
-| D03–D09 redesign | Not started | Follow ordered tasks above; D01/D02 execution evidence remains pending. |
+| D02.2 | Implementation slice; verification pending | Input main 3c1ecd27da036901ded6e13d89178b85f302280f. Explicit conditional/guard/pattern/return/residual paths and detached continuations; five fixtures. No type-based exhaustiveness or nested opaque expression semantics. |
+| D02.3 | Implementation slice; verification pending | Input main 00bc112b2ad34d2917d1b944d6efc874b8fc8306. Loop/iterator paths, labeled targets, detached control transfers and conservative opaque transfers; five fixtures. No compiler evidence. |
+| D02.4 | Implementation slice; verification pending | Input main 0f72cb29f4d901f35874734b7ee32223f6e63b39. Reverse adjacency, bounded may-reach and non-vacuous structural domination, including opaque/cfg paths. Four fixtures; no compiler evidence. |
+| D02.5 | Source review slice; verification pending | Input main 5fff2ad4c0796d53b3603aee91a20b105d7b71ec. Explicit operand ordering, direct assignment nodes, call effects distinct from lexical transfers, and bounded lowering work; four fixtures. No Rust execution evidence. |
+| D03.1 | Next implementation task | Integrate binding/CFG correspondence and reaching definitions. |
+| D03–D09 redesign | Implementation pending | Follow ordered tasks above; D01/D02 execution evidence remains pending. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.
 The GitHub connector permits source and diff review but the project toolchain

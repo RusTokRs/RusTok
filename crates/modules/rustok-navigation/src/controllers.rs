@@ -15,7 +15,7 @@ use rustok_api::{
     AuthContext, HostRuntimeContext, Permission, RequestContext, TenantContext,
     has_any_effective_permission, module_policy::SharedModuleEffectivePolicyReader,
 };
-use rustok_channel_ports::ChannelPublicModuleReadPort;
+use rustok_channel_ports::{ChannelActiveIdentityReadPort, ChannelPublicModuleReadPort};
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
 use serde::Deserialize;
@@ -37,6 +37,7 @@ pub struct NavigationHttpRuntime {
     db: DatabaseConnection,
     channels: Option<Arc<dyn ChannelPublicModuleReadPort>>,
     module_policy: Option<SharedModuleEffectivePolicyReader>,
+    active_channels: Option<Arc<dyn ChannelActiveIdentityReadPort>>,
 }
 impl NavigationHttpRuntime {
     fn from_host(runtime: &HostRuntimeContext) -> Self {
@@ -44,6 +45,7 @@ impl NavigationHttpRuntime {
             db: runtime.db_clone(),
             channels: runtime.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>(),
             module_policy: runtime.shared_get::<SharedModuleEffectivePolicyReader>(),
+            active_channels: runtime.shared_get::<Arc<dyn ChannelActiveIdentityReadPort>>(),
         }
     }
 }
@@ -189,7 +191,7 @@ pub async fn create_menu(
 
 #[utoipa::path(put, path = "/api/admin/menus/active/{location}", tag = "navigation",
     params(("location" = MenuLocation, Path)), request_body = BindActiveMenuInput,
-    responses((status = 200, body = ActiveMenuBindingResponse), (status = 400), (status = 401), (status = 403), (status = 404)))]
+    responses((status = 200, body = ActiveMenuBindingResponse), (status = 400), (status = 401), (status = 403), (status = 404), (status = 503)))]
 pub async fn bind_active_menu(
     State(runtime): State<NavigationHttpRuntime>,
     tenant: TenantContext,
@@ -236,10 +238,11 @@ pub async fn bind_active_menu(
         ));
     }
     MenuBindingService::new(runtime.db.clone())
+        .with_active_channel_reader(runtime.active_channels.clone())
         .bind(
             tenant.id,
             security(&auth),
-            channel_id,
+            &request,
             location,
             input.menu_id,
         )
@@ -318,6 +321,9 @@ fn map_error(error: NavigationError) -> HttpError {
             HttpError::forbidden("navigation_permission_denied", message)
         }
         NavigationError::Database(_) => HttpError::internal(message),
+        NavigationError::ChannelUnavailable => {
+            HttpError::service_unavailable("navigation_channel_unavailable", message)
+        }
         _ => HttpError::bad_request("navigation_operation_failed", message),
     }
 }

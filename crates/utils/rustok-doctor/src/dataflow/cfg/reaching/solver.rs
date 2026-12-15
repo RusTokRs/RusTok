@@ -1,0 +1,550 @@
+//! Bounded forward data-flow solver. Only completed fixpoints expose facts.
+//! The graph and transfers remain root-local; a file shares resource budgets.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use super::{
+    Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget, UseLink,
+    evidence::{Evidence, EvidenceError}, transfer::{Append, AppendSelector, Transfers},
+};
+use crate::dataflow::{bindings::Resolution, traversal::{Access, transparent}};
+use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
+
+const ROOT_VISITS: usize = 65_536;
+const ROOT_WORK: usize = 2_000_000;
+const FILE_VISITS: usize = 500_000;
+const FILE_WORK: usize = 10_000_000;
+// FileSolutions retains completed roots together. Bound that storage as
+// well as each root's working set; this is an initial conservative ceiling.
+const FILE_RETAINED: usize = 4 * MAX_FACT_ENTRIES;
+
+#[derive(Clone, Copy)]
+enum Order {
+    Fifo,
+    #[cfg(test)]
+    Lifo,
+}
+
+#[derive(Clone, Copy)]
+struct Limits {
+    visits: usize,
+    work: usize,
+    retained: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { visits: ROOT_VISITS, work: ROOT_WORK, retained: MAX_FACT_ENTRIES }
+    }
+}
+
+struct Budget {
+    visits: usize,
+    work: usize,
+}
+
+impl Budget {
+    fn file() -> Self {
+        Self { visits: FILE_VISITS, work: FILE_WORK }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SolveError {
+    RootVisits,
+    FileVisits,
+    RootWork,
+    FileWork,
+    Retained,
+    FileRetained,
+    Transfer(FactError),
+    Preparation(Error),
+    Unavailable,
+}
+
+impl From<FactError> for SolveError {
+    fn from(error: FactError) -> Self {
+        Self::Transfer(error)
+    }
+}
+
+impl SolveError {
+    fn file_exhausted(&self) -> bool {
+        matches!(self, Self::FileVisits | Self::FileWork | Self::FileRetained)
+    }
+}
+
+struct Meter<'a> {
+    root: Budget,
+    file: &'a mut Budget,
+}
+
+impl Meter<'_> {
+    fn visit(&mut self) -> Result<(), SolveError> {
+        if self.file.visits == 0 { return Err(SolveError::FileVisits); }
+        if self.root.visits == 0 { return Err(SolveError::RootVisits); }
+        self.file.visits -= 1;
+        self.root.visits -= 1;
+        Ok(())
+    }
+
+    fn charge(&mut self, units: usize) -> Result<(), SolveError> {
+        if units > self.file.work { return Err(SolveError::FileWork); }
+        if units > self.root.work { return Err(SolveError::RootWork); }
+        self.file.work -= units;
+        self.root.work -= units;
+        Ok(())
+    }
+
+    fn prepare<P: Clone + Ord>(
+        &mut self, analysis: &Analysis<'_>,
+        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+        select_append: Option<AppendSelector>,
+    ) -> Result<(Transfers, BTreeMap<DefinitionId, P>, BTreeMap<NodeId, Append<P>>), SolveError> {
+        let allowance = self.root.work.min(self.file.work);
+        let mut work = QueryBudget { remaining: allowance };
+        let transfers = Transfers::build(analysis, &mut work).and_then(|transfers| {
+            let seeds = Transfers::seed_properties(analysis, &mut work, classify)?;
+            let appends = match select_append {
+                Some(select) => Transfers::seed_appends(analysis, &mut work, classify, select)?,
+                None => BTreeMap::new(),
+            };
+            Ok((transfers, seeds, appends))
+        });
+        self.charge(allowance - work.remaining)?;
+        match transfers {
+            Ok(transfers) => Ok(transfers),
+            Err(Error::Graph(super::GraphError::QueryWork)) => {
+                if self.file.work == 0 { Err(SolveError::FileWork) }
+                else { Err(SolveError::RootWork) }
+            }
+            Err(error) => Err(SolveError::Preparation(error)),
+        }
+    }
+}
+
+/// Incoming states only. A solution exists only after the queue is empty.
+#[derive(Debug)]
+struct Solution<P> {
+    incoming: Vec<State<Literal, P>>,
+    visits: usize,
+    work: usize,
+    retained: usize,
+}
+
+impl<P: Clone + Ord> Solution<P> {
+    fn at(&self, node: NodeId) -> Option<&State<Literal, P>> {
+        self.incoming.get(node.0)
+    }
+
+    fn solve(
+        analysis: &Analysis<'_>, limits: Limits, file: &mut Budget,
+    ) -> Result<Self, SolveError> {
+        Self::solve_ordered(analysis, limits, file, Order::Fifo)
+    }
+
+    fn solve_ordered(
+        analysis: &Analysis<'_>, limits: Limits, file: &mut Budget, order: Order,
+    ) -> Result<Self, SolveError> {
+        Self::solve_classified(analysis, limits, file, order, &mut |_| None, None)
+    }
+
+    fn solve_classified(
+        analysis: &Analysis<'_>, limits: Limits, file: &mut Budget, order: Order,
+        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+        select_append: Option<AppendSelector>,
+    ) -> Result<Self, SolveError> {
+        let mut meter = Meter {
+            root: Budget { visits: limits.visits, work: limits.work }, file,
+        };
+        let (transfers, seeds, appends) = meter.prepare(analysis, classify, select_append)?;
+        let graph = &analysis.graph;
+        let count = graph.nodes.len();
+        meter.charge(count * 2 + 1)?;
+        let mut incoming = vec![State::unreachable(); count];
+        let mut queued = vec![false; count];
+        let mut queue = VecDeque::new();
+        incoming[graph.entry.0] = State::entry();
+        queued[graph.entry.0] = true;
+        queue.push_back(graph.entry);
+        let mut retained = 0usize;
+        let ceiling = limits.retained.min(MAX_FACT_ENTRIES);
+
+        while let Some(node) = match order {
+            Order::Fifo => queue.pop_front(),
+            #[cfg(test)]
+            Order::Lifo => queue.pop_back(),
+        } {
+            meter.visit()?;
+            queued[node.0] = false;
+            meter.charge(incoming[node.0].entries() + 1)?;
+            let mut outgoing = incoming[node.0].clone();
+            transfers.apply_node_seeded(node, &mut outgoing, &seeds, &appends, &mut |units| meter.charge(units))?;
+            for edge in &graph.nodes[node.0].successors {
+                meter.charge(outgoing.entries() + 1)?;
+                let mut candidate = outgoing.clone();
+                let target = edge.target;
+                transfers.apply_edge_metered(analysis, node, target, &mut candidate,
+                    &mut |units| meter.charge(units))?;
+                let old = &incoming[target.0];
+                meter.charge(old.entries() + candidate.entries() + 1)?;
+                let other = retained.checked_sub(old.entries()).ok_or(SolveError::Retained)?;
+                let allowance = ceiling.checked_sub(other).ok_or(SolveError::Retained)?;
+                let joined = old.join_bounded(&candidate, allowance).map_err(|error| match error {
+                    FactError::Entries => SolveError::Retained,
+                    _ => SolveError::Transfer(error),
+                })?;
+                if &joined == old { continue; }
+                retained = other.checked_add(joined.entries()).ok_or(SolveError::Retained)?;
+                incoming[target.0] = joined;
+                if !queued[target.0] {
+                    queued[target.0] = true;
+                    queue.push_back(target);
+                }
+            }
+        }
+
+        Ok(Self {
+            incoming, retained,
+            visits: limits.visits - meter.root.visits,
+            work: limits.work - meter.root.work,
+        })
+    }
+}
+
+/// Aligned with the completed discovery prefix. An unavailable or failed
+/// root has no solution; file exhaustion leaves further roots unexamined.
+pub(super) struct FileSolutions<'flow, 'ast, P> {
+    // Keep the exact discovery/analysis owner borrowed. Root-local IDs
+    // must never be interpreted against an independently supplied graph.
+    flow: &'flow FileFlow<'ast>,
+    roots: Vec<Result<Solution<P>, SolveError>>,
+    incomplete: bool,
+}
+
+impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
+    pub(super) fn solve(flow: &'flow FileFlow<'ast>) -> Self {
+        Self::bounded(flow, Limits::default(), &mut Budget::file())
+    }
+
+    fn bounded(flow: &'flow FileFlow<'ast>, limits: Limits, file: &mut Budget) -> Self {
+        Self::bounded_retained(flow, limits, file, FILE_RETAINED)
+    }
+
+    fn bounded_retained(
+        flow: &'flow FileFlow<'ast>, limits: Limits, file: &mut Budget, retained_limit: usize,
+    ) -> Self {
+        Self::bounded_classified(flow, limits, file, retained_limit, &mut |_| None, None)
+    }
+
+    fn bounded_classified(
+        flow: &'flow FileFlow<'ast>, limits: Limits, file: &mut Budget,
+        retained_limit: usize, classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+        select_append: Option<AppendSelector>,
+    ) -> Self {
+        let mut result = Self {
+            flow,
+            roots: Vec::new(),
+            incomplete: flow.discovery_incomplete.is_some() || flow.flow_incomplete,
+        };
+        let mut remaining = retained_limit;
+        for root in &flow.roots {
+            // Even unavailable roots consume a unit of file work.
+            if file.work == 0 {
+                result.incomplete = true;
+                result.roots.push(Err(SolveError::FileWork));
+                break;
+            }
+            file.work -= 1;
+            let root_limit = limits.retained.min(MAX_FACT_ENTRIES);
+            let allowance = root_limit.min(remaining);
+            let solution = match &root.result {
+                Ok(analysis) => Solution::solve_classified(analysis,
+                    Limits { retained: allowance, ..limits }, file, Order::Fifo, classify, select_append)
+                    .map_err(|error| {
+                        if error == SolveError::Retained && allowance < root_limit {
+                            SolveError::FileRetained
+                        } else {
+                            error
+                        }
+                    }),
+                Err(_) => Err(SolveError::Unavailable),
+            };
+            if let Ok(completed) = &solution {
+                // The solver enforced allowance before retaining entries.
+                remaining -= completed.retained;
+            }
+            let exhausted = solution.as_ref().err().is_some_and(SolveError::file_exhausted);
+            result.incomplete |= solution.is_err();
+            result.roots.push(solution);
+            if exhausted { break; }
+        }
+        result
+    }
+
+    /// Request evidence only from a completed root in this exact file.
+    /// A failed root or undiscovered suffix cannot supply a partial proof.
+    pub(super) fn evidence(&self, root: usize, sink: usize, work: &mut QueryBudget) -> Result<Evidence, EvidenceError> {
+        let metadata = self.flow.roots.get(root).ok_or_else(|| {
+            if self.incomplete { EvidenceError::RootUnexamined }
+            else { EvidenceError::InvalidIdentity }
+        })?;
+        let solution = self.roots.get(root).ok_or(EvidenceError::RootUnexamined)?
+            .as_ref().map_err(|_| EvidenceError::RootUnavailable)?;
+        let analysis = metadata.result.as_ref().map_err(|_| EvidenceError::RootUnavailable)?;
+        Evidence::completed(analysis, sink, root, metadata.optional, self.incomplete, work, |usage| {
+            let link = analysis.uses.get(usage).ok_or(EvidenceError::InvalidIdentity)?;
+            if !matches!(link, UseLink::Reached { .. }) { return Ok(None); }
+            let occurrence = analysis.root.uses.get(usage).ok_or(EvidenceError::InvalidIdentity)?;
+            let Resolution::Local(binding) = occurrence.resolution else {
+                return Err(EvidenceError::InvalidIdentity);
+            };
+            let node = analysis.use_nodes.get(usage).copied().flatten()
+                .ok_or(EvidenceError::InvalidIdentity)?;
+            let state = solution.at(node).ok_or(EvidenceError::InvalidIdentity)?;
+            // A reached structural use must have a reachable solver state.
+            // Reject inconsistencies instead of falling back to a proof.
+            state.origins_for(binding).map(Some).ok_or(EvidenceError::InvalidIdentity)
+        })
+    }
+}
+
+/// Project selected call arguments from completed roots only. The rule owns
+/// classification and sink selection; the engine owns identity, transfers,
+/// reachability and property queries. True means incomplete coverage.
+pub(crate) fn visit_completed_calls<P: Clone + Ord>(
+    file: &syn::File,
+    mut classify: impl FnMut(&syn::Expr) -> Option<P>,
+    select_append: Option<for<'a> fn(&'a syn::Expr) -> Option<(&'a syn::Expr, &'a syn::Expr)>>,
+    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut visit: impl FnMut(&syn::Expr, BTreeSet<P>),
+) -> bool {
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<P>::bounded_classified(
+        &flow, Limits::default(), &mut Budget::file(), FILE_RETAINED, &mut classify, select_append,
+    );
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else {
+            continue;
+        };
+        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(1).is_err() { return true; }
+            let super::NodeKind::Call(expression) = &node.kind else { continue; };
+            if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
+            let Some(argument) = select(expression) else { continue; };
+            let mut properties = BTreeSet::new();
+            if let Some(property) = classify(argument) {
+                properties.insert(property);
+            }
+            // Read a direct argument at its own operand node, not after the
+            // call's unresolved effects. The identity map is root-local.
+            let Some(argument) = transparent(argument, 128) else { return true; };
+            let (place, access) = match argument {
+                syn::Expr::Reference(reference) if reference.attrs.is_empty()
+                    && reference.mutability.is_none() =>
+                    (transparent(&reference.expr, 128), Access::SharedBorrow),
+                _ => (Some(argument), Access::Value),
+            };
+            if let Some(syn::Expr::Path(path)) = place
+                && let Some(&usage_index) = paths.get(&std::ptr::from_ref(path))
+            {
+                let usage = &analysis.root.uses[usage_index];
+                if !usage.optional && usage.access == access
+                    && let Resolution::Local(binding) = usage.resolution
+                    && let Some(id) = analysis.use_nodes[usage_index]
+                    && let Some(state) = solution.at(id)
+                {
+                    if work.charge(state.entries() + 1).is_err() { return true; }
+                    properties.extend(state.possible_properties(binding).cloned());
+                }
+            }
+            if !properties.is_empty() { visit(expression, properties); }
+        }
+    }
+    solved.incomplete
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dataflow::{bindings::BindingId, facts::Constant, traversal::Body};
+    use super::super::NodeKind;
+
+    type Solved = Solution<&'static str>;
+
+    fn analysis(item: &syn::ItemFn) -> Analysis<'_> {
+        Analysis::build(Body::Function(&item.sig, &item.block), false, &mut QueryBudget::default()).unwrap()
+    }
+
+    fn solve(analysis: &Analysis<'_>) -> Solved {
+        Solved::solve(analysis, Limits::default(), &mut Budget::file()).unwrap()
+    }
+
+    fn read(analysis: &Analysis<'_>, name: &str) -> (NodeId, BindingId) {
+        let (index, _) = analysis.graph.nodes.iter().enumerate().rev().find(|(_, node)| {
+            matches!(&node.kind, NodeKind::Evaluate(syn::Expr::Path(path)) if path.path.is_ident(name))
+        }).unwrap();
+        let binding = analysis.root.uses.iter().zip(&analysis.use_nodes).find_map(|(usage, id)| {
+            if *id == Some(NodeId(index)) {
+                if let crate::dataflow::bindings::Resolution::Local(binding) = usage.resolution {
+                    return Some(binding);
+                }
+            }
+            None
+        }).unwrap();
+        (NodeId(index), binding)
+    }
+
+    #[test]
+    fn branches_merge_equal_literals_but_not_conflicting_values() {
+        for (rhs, expected) in [("true", Constant::Known(Literal::Bool(true))), ("false", Constant::Unknown)] {
+            let item = syn::parse_str(&format!("fn f(flag: bool) {{ let mut x = true; if flag {{ x = {rhs}; }} x; }}")).unwrap();
+            let analysis = analysis(&item);
+            let solution = solve(&analysis);
+            let (node, binding) = read(&analysis, "x");
+            let facts = solution.at(node).unwrap().get(binding).unwrap();
+            assert_eq!(facts.constant(), &expected);
+            assert_eq!(facts.origins().candidates().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn parenthesized_write_replaces_only_the_resolved_local() {
+        let item = syn::parse_str("fn f() { let mut x = false; let y = true; (x) = true; x; y; }").unwrap();
+        let analysis = analysis(&item);
+        let solution = solve(&analysis);
+        for name in ["x", "y"] {
+            let (node, binding) = read(&analysis, name);
+            let facts = solution.at(node).unwrap().get(binding).unwrap();
+            assert_eq!(facts.constant(), &Constant::Known(Literal::Bool(true)));
+            assert!(facts.origins().known().is_some());
+        }
+    }
+
+    #[test]
+    fn missing_pattern_identity_is_an_unknown_effect_not_a_noop() {
+        let item: syn::ItemFn = syn::parse_str("fn f() { let x = true; let y = false; x; }").unwrap();
+        let body = Body::Function(&item.sig, &item.block);
+        let mut root = crate::dataflow::traversal::Root::for_body(
+            body, false, crate::dataflow::bindings::Limits::default(),
+        ).unwrap();
+        let syn::Stmt::Local(local) = &item.block.stmts[1] else { panic!("fixture"); };
+        assert!(root.pattern_defs.remove(&std::ptr::from_ref(&local.pat)).is_some());
+        let analysis = Analysis::from_root(body, root, &mut QueryBudget::default()).unwrap();
+        let solution = solve(&analysis);
+        let (node, binding) = read(&analysis, "x");
+        assert!(analysis.barriers.iter().any(|barrier| *barrier));
+        assert!(solution.at(node).unwrap().get(binding).unwrap().origins().has_unknown());
+        assert_eq!(solution.at(node).unwrap().get(binding).unwrap().constant(), &Constant::Unknown);
+    }
+
+    #[test]
+    fn copied_unknown_rhs_remains_uncertain_after_fixpoint() {
+        let item = syn::parse_str("fn f() { let x = opaque(); let y = x; y; }").unwrap();
+        let analysis = analysis(&item);
+        let solution = solve(&analysis);
+        let (node, binding) = read(&analysis, "y");
+        let facts = solution.at(node).unwrap().get(binding).unwrap();
+        assert!(facts.origins().has_unknown());
+        assert_eq!(facts.origins().candidates().unwrap().len(), 1);
+        assert_eq!(facts.constant(), &Constant::Unknown);
+    }
+
+    #[test]
+    fn loop_converges_with_zero_iteration_and_backedge_alternatives() {
+        let item = syn::parse_str("fn f(flag: bool) { let mut x = true; while flag { x = false; } x; }").unwrap();
+        let analysis = analysis(&item);
+        let solution = solve(&analysis);
+        let (node, binding) = read(&analysis, "x");
+        let facts = solution.at(node).unwrap().get(binding).unwrap();
+        assert_eq!(facts.constant(), &Constant::Unknown);
+        assert_eq!(facts.origins().candidates().unwrap().len(), 2);
+        assert!(solution.visits > 0 && solution.visits <= ROOT_VISITS);
+        assert!(solution.work <= ROOT_WORK && solution.retained <= MAX_FACT_ENTRIES);
+    }
+
+    #[test]
+    fn dead_code_never_contributes_to_a_reachable_join() {
+        let item = syn::parse_str("fn f() { let mut x = true; if false { x = false; } x; return; x; }").unwrap();
+        let analysis = analysis(&item);
+        let solution = solve(&analysis);
+        let (dead, binding) = read(&analysis, "x");
+        assert!(!solution.at(dead).unwrap().is_reachable());
+        let live = analysis.use_nodes.iter().flatten().copied().filter(|id| *id != dead)
+            .find(|id| matches!(&analysis.graph.nodes[id.0].kind, NodeKind::Evaluate(syn::Expr::Path(path)) if path.path.is_ident("x"))).unwrap();
+        assert_eq!(solution.at(live).unwrap().get(binding).unwrap().constant(), &Constant::Known(Literal::Bool(true)));
+    }
+
+    #[test]
+    fn root_limits_return_errors_not_partial_proofs() {
+        let item = syn::parse_str("fn f() { let x = true; x; }").unwrap();
+        let analysis = analysis(&item);
+        assert!(matches!(Solved::solve(&analysis, Limits { visits: 1, ..Limits::default() }, &mut Budget::file()), Err(SolveError::RootVisits)));
+        assert!(matches!(Solved::solve(&analysis, Limits { work: 1, ..Limits::default() }, &mut Budget::file()), Err(SolveError::RootWork)));
+        assert!(matches!(Solved::solve(&analysis, Limits { retained: 1, ..Limits::default() }, &mut Budget::file()), Err(SolveError::Retained)));
+    }
+
+    #[test]
+    fn worklist_order_agrees_for_branches_loops_and_alias_widening() {
+        for source in [
+            "fn f(flag: bool) { let mut x = true; if flag { x = false; } x; }",
+            "fn f(flag: bool) { let mut x = true; while flag { x = false; } x; }",
+            "fn f(flag: bool) { let x = true; let mut y = &x; let z = &y; if flag { y = unknown(); } let w = x; z; w; }",
+            "fn f(flag: bool) { let mut x = true; while flag { let y = &mut x; if flag { continue; } y; break; } x; }",
+        ] {
+            let item = syn::parse_str(source).unwrap();
+            let analysis = analysis(&item);
+            let fifo = solve(&analysis);
+            let lifo = Solved::solve_ordered(&analysis, Limits::default(), &mut Budget::file(), Order::Lifo).unwrap();
+            assert_eq!(fifo.incoming, lifo.incoming, "{source}");
+            assert_eq!(fifo.retained, lifo.retained, "{source}");
+        }
+    }
+
+    #[test]
+    fn file_retention_limit_preserves_completed_roots() {
+        let file = syn::parse_file("fn a() { let x = true; x; } fn b() { let y = true; y; }").unwrap();
+        let flow = FileFlow::analyze(&file);
+        let first = flow.roots[0].result.as_ref().unwrap();
+        let retained = solve(first).retained;
+        assert!(retained > 0);
+        let result = FileSolutions::<&str>::bounded_retained(
+            &flow, Limits::default(), &mut Budget::file(), retained,
+        );
+        assert!(result.incomplete);
+        assert!(result.roots[0].is_ok());
+        assert!(matches!(&result.roots[1], Err(SolveError::FileRetained)));
+    }
+
+    #[test]
+    fn evidence_requires_a_completed_root_not_a_partial_fixpoint() {
+        let file = syn::parse_file("fn a() { let x = true; x; } fn b() { let y = false; y; } fn c() {}").unwrap();
+        let flow = FileFlow::analyze(&file);
+        let first = solve(flow.roots[0].result.as_ref().unwrap());
+        let solved = FileSolutions::<&str>::bounded(
+            &flow, Limits::default(), &mut Budget { visits: first.visits + 1, work: FILE_WORK },
+        );
+        assert!(solved.incomplete);
+        assert!(solved.evidence(0, 0, &mut QueryBudget::default()).is_ok());
+        assert!(matches!(solved.evidence(1, 0, &mut QueryBudget::default()), Err(EvidenceError::RootUnavailable)));
+        assert!(matches!(solved.evidence(2, 0, &mut QueryBudget::default()), Err(EvidenceError::RootUnexamined)));
+    }
+
+    #[test]
+    fn file_limits_retain_completed_roots_and_report_incomplete() {
+        let file = syn::parse_file("fn a() {} fn b() {} fn c() {}").unwrap();
+        let flow = FileFlow::analyze(&file);
+        let solved = FileSolutions::<&str>::bounded(&flow, Limits::default(), &mut Budget { visits: 3, work: FILE_WORK });
+        assert!(solved.incomplete);
+        assert!(solved.roots[0].is_ok());
+        assert!(matches!(&solved.roots[1], Err(SolveError::FileVisits)));
+        assert_eq!(solved.roots.len(), 2);
+        let complete = FileSolutions::<&str>::solve(&flow);
+        assert!(!complete.incomplete);
+        assert_eq!(complete.roots.len(), 3);
+    }
+}

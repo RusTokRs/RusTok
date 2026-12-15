@@ -4,14 +4,15 @@
 //! page channel list applies to it, exactly as to an anonymous GraphQL reader. A page author
 //! resolves the page on any channel.
 
-use std::error::Error;
+use std::{error::Error, sync::Arc};
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use chrono::Utc;
 use rustok_api::{
-    AuthContext, AuthContextExtension, HostRuntimeContext, Permission, ResolvedRequestLocale,
-    TenantContext, TenantContextExtension,
+    AuthContext, AuthContextExtension, ChannelContext, ChannelContextExtension,
+    ChannelResolutionSource, HostRuntimeContext, Permission, ResolvedRequestLocale, TenantContext,
+    TenantContextExtension,
 };
 use rustok_core::MigrationSource;
 use rustok_pages::entities::{page, page_channel_visibility, page_translation};
@@ -224,4 +225,102 @@ async fn setup_db() -> TestResult<DatabaseConnection> {
         migration.up(&manager).await?;
     }
     Ok(db)
+}
+
+struct ChannelDecision {
+    tenant: Uuid,
+    channel: Uuid,
+    enabled: bool,
+}
+
+#[async_trait::async_trait]
+impl rustok_channel_ports::ChannelPublicModuleReadPort for ChannelDecision {
+    async fn is_public_module_available(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_channel_ports::ReadChannelPublicModule,
+    ) -> Result<bool, rustok_api::PortError> {
+        use rustok_channel_ports::{CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector};
+        assert_eq!(context.tenant_id, self.tenant.to_string());
+        assert_eq!(context.actor.id, "pages");
+        assert_eq!(context.locale, "en");
+        assert_eq!(context.deadline_ms, Some(2_000));
+        assert!(
+            context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+        );
+        assert_eq!(request.module_slug, "pages");
+        assert_eq!(
+            request.channel,
+            ChannelPublicModuleSelector::Id(self.channel)
+        );
+        Ok(self.enabled)
+    }
+}
+
+#[tokio::test]
+async fn page_http_channel_admission_uses_the_host_provider_without_channel_tables()
+-> TestResult<()> {
+    let db = setup_db().await?;
+    let tenant = Uuid::new_v4();
+    let channel = Uuid::new_v4();
+    let page = insert_published_page(&db, tenant, "en", "web-page", &["web"]).await?;
+    let host = HostRuntimeContext::new(db).with_shared_value(mock_transactional_event_bus());
+    let scoped_request = |permissions| {
+        let mut request = page_request(tenant, "en", "web-page", permissions);
+        request
+            .extensions_mut()
+            .insert(ChannelContextExtension(ChannelContext {
+                id: channel,
+                tenant_id: tenant,
+                slug: "web".into(),
+                name: "Web".into(),
+                is_active: true,
+                status: "active".into(),
+                target_type: None,
+                target_value: None,
+                settings: Value::Null,
+                resolution_source: ChannelResolutionSource::Host,
+                resolution_trace: Vec::new(),
+            }));
+        request
+    };
+    for (decision, expected) in [
+        (Some(true), StatusCode::OK),
+        (Some(false), StatusCode::NOT_FOUND),
+        (None, StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        let runtime = match decision {
+            Some(enabled) => {
+                let port: Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort> =
+                    Arc::new(ChannelDecision {
+                        tenant,
+                        channel,
+                        enabled,
+                    });
+                host.clone().with_shared_value(port)
+            }
+            None => host.clone(),
+        };
+        let response = controllers::axum_router(&runtime)?
+            .oneshot(scoped_request(vec![Permission::PAGES_READ]))
+            .await?;
+        assert_eq!(response.status(), expected);
+        if expected == StatusCode::OK {
+            assert_eq!(
+                response_json(response).await?["id"],
+                json!(page.to_string())
+            );
+        }
+    }
+    let author = controllers::axum_router(&host)?
+        .oneshot(scoped_request(vec![
+            Permission::PAGES_READ,
+            Permission::PAGES_UPDATE,
+        ]))
+        .await?;
+    assert_eq!(author.status(), StatusCode::OK);
+    Ok(())
 }

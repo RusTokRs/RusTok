@@ -20,7 +20,15 @@ to the new URL; previously configured custom segments are not kept as aliases.
 The migration copies old Commerce Shop addresses only to the current default
 channel. The old module setting still supports deployments without any Channel
 records. It does not feed another channel. The address map does not enable
-languages that a host does not support.
+languages that a host does not support. GraphQL and the native storefront
+check both Commerce and Product against the exact live ID and slug through
+the host-selected `ChannelPublicModuleReadPort` before reading Shop addresses.
+A missing provider blocks channel-scoped routing; requests without a channel
+keep the existing tenant behavior. Public Product GraphQL reads also use the
+same Channel provider for catalog admission and optional Brand, Pricing,
+Media and recommendation scopes. Native catalog and cart/checkout admission
+are separate.
+
 ## Build features
 
 The default `server` feature enables the Commerce runtime and its migrations.

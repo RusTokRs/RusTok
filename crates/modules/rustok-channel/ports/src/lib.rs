@@ -14,7 +14,10 @@ use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortContext, PortError};
 use uuid::Uuid;
 
+mod active_identity;
 mod public_module;
+
+pub use active_identity::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
 
 pub use public_module::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,

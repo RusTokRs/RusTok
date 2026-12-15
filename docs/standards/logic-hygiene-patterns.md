@@ -6671,3 +6671,43 @@ Source regressions authored, unrun.
   Regression source: [storefront header](../../apps/storefront/src/widgets/header/mod.rs),
   [admin dashboard](../../apps/admin/src/pages/dashboard.rs).
   SSR rendering/browser checks are not established by source inspection alone.
+
+### P-PRODUCT-CATEGORY-SEO-STORAGE — Reject unsupported optional writes
+
+- Category: persistence integrity; dimensions: branch completeness and side-effect completeness.
+- Failure: category creation silently skipped supplied SEO copy on non-PostgreSQL storage,
+  while blank strings on PostgreSQL materialized empty SEO-only rows.
+- Correction: normalize blank optional copy to absence, then validate the selected storage
+  capability before beginning the cross-owner write; retain the same guard at persistence.
+  A backend with no canonical SEO storage must not acknowledge a nonempty SEO write.
+- Detection: `rg -n 'ensure_category_seo_backend|write_category_seo_translation_in_tx' crates/modules/rustok-product`.
+- Evidence: Product category creation source correction and two unrun regression definitions
+  in `crates/modules/rustok-product/src/services/catalog_schema_service/categories.rs`.
+
+### P-PRODUCT-TAXONOMY-UNAVAILABLE — Do not finalize dependency failures as invalid requests
+
+- Category: typed error and receipt integrity; dimensions: branch completeness and recovery.
+- Failure: the absent Taxonomy adapter returned Product Validation for nonempty tag writes
+  and category synchronization. The Product receipt boundary could finalize this temporary
+  dependency failure as a terminal rejection, unlike the same adapter's reads.
+- Correction: classify missing required providers as Core External (retryable Unavailable);
+  retain successful empty operations only when there is no dependency work. Use the existing
+  Product error mapper and receipt terminal policy, not a new error hierarchy.
+- Detection: `rg -n 'require an active Taxonomy capability|requires an active Taxonomy capability' crates/modules/rustok-product/src/ports/taxonomy.rs`.
+- Evidence: source regression `missing_taxonomy_writes_are_retryable_dependency_failures`
+  in that file; not executed.
+
+### P-TAXONOMY-MODULE-CATEGORY-ADMISSION — Generic commands cannot bypass module ownership
+
+- Category: authorization and cross-owner invariants; dimensions: alternate entry points, deletion and hierarchy integrity.
+- Failure: generic Category placement and cleanup-delete commands admitted module-scoped categories even though generic term CRUD already required the owning module. A caller could bypass the consumer's membership, inheritance and lifecycle policy.
+- Correction: after tenant-scoped owner lookup under the existing transaction fence, refuse module scope on generic commands before any mutation or cleanup. Keep explicit module-scope owner commands available; do not grant their authority to generic transports.
+- Detection: `rg -n 'Module-owned Category|Module-owned Categories' crates/modules/rustok-taxonomy/src/{category_hierarchy,category_delete}.rs`.
+- Evidence: two source regressions in `crates/modules/rustok-taxonomy/tests/category_hierarchy.rs`, unrun.
+
+### P-PRODUCT-CATEGORY-POINT-WRITE — Directory bounds must not gate ancestry writes
+
+- Category: query scope and lifecycle completeness.
+- Failure: child creation loaded the entire bounded category directory, rejecting valid parent IDs in tenants exceeding its 1,000-row cap and coupling a point mutation to unrelated owner projections.
+- Correction: follow the selected live Product ancestry inside the existing tenant writer fence, validate every exact Taxonomy owner, bound traversal by canonical depth, and retain the visible-root projection rule. Leave the directory cap and authoritative Taxonomy mutation checks intact.
+- Evidence: `category_child_creation_is_independent_of_directory_limit` in Distribution's `tests/product_taxonomy.rs` (source only, unrun).

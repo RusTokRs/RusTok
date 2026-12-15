@@ -176,3 +176,11 @@ Owners supply tenant enablement and field policy. The embedded Blog owner
 uses the Category and Tag editor limits and excludes Tag descriptions from
 translation. Sparse patches preserve stored descriptions when the request
 omits them.
+
+## Category Media retention boundary
+
+The [Category Media retention ADR](../../../../DECISIONS/2026-12-15-taxonomy-category-media-retention.md)
+is proposed, not implemented. Current presentation admission validates public
+Media references and rejects nil UUIDs in either slot before consulting the
+validator. It does not establish a durable Media hold. Slot assignment identity,
+confirmed retention, detachment delivery and legacy cutover remain open.

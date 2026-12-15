@@ -13,10 +13,11 @@
  *   - message / term identity parity against the baseline;
  *   - value presence parity (attribute-only messages stay attribute-only);
  *   - attribute identity parity;
- *   - external variable parity for the value and for every attribute;
- *   - select-expression (plural) parity for the value and every attribute;
+ *   - transitive external variable parity for every public value and attribute;
+ *   - direct local parameter parity for terms (repository authoring policy);
+ *   - English count pluralization checks;
  *   - duplicate entries and duplicate attributes inside one file;
- *   - message/term references that resolve to nothing.
+ *   - unresolved exact message/term patterns and potential reference cycles.
  */
 
 import fs from "node:fs";
@@ -25,7 +26,7 @@ import path from "node:path";
 import {
   entryPatterns,
   parseFtl,
-  patternReferences,
+  analyzeReferenceGraph,
   patternVariables,
   selectorVariables,
 } from "./lib/ftl.mjs";
@@ -137,24 +138,10 @@ function readFtlCatalog(filePath) {
     problems.push(`unparsable line ${lineNumber} (not a comment, entry, or continuation)`);
   }
 
-  for (const [, entry] of [...messages, ...terms]) {
-    const display = entry.kind === "term" ? `-${entry.id}` : entry.id;
-    for (const { part, pattern } of entryPatterns(entry)) {
-      const { messages: messageRefs, terms: termRefs } = patternReferences(pattern);
-      for (const reference of messageRefs) {
-        if (!messages.has(reference)) {
-          problems.push(`'${display}${part === "value" ? "" : part}' references missing message '${reference}'`);
-        }
-      }
-      for (const reference of termRefs) {
-        if (!terms.has(reference)) {
-          problems.push(`'${display}${part === "value" ? "" : part}' references missing term '-${reference}'`);
-        }
-      }
-    }
-  }
+  const graph = analyzeReferenceGraph([...messages.values(), ...terms.values()]);
+  for (const problem of graph.problems) problems.push(problem);
 
-  return { messages, terms, problems };
+  return { messages, terms, problems, schemas: problems.length === 0 ? graph.schemas : null };
 }
 
 function compareFtlCatalog(directory, fileNames) {
@@ -263,8 +250,15 @@ function compareFtlCatalog(directory, fileNames) {
       for (const [suffix, baselinePattern, localePattern] of parts) {
         if (baselinePattern === null || localePattern === null) continue;
 
-        const baselineVars = patternVariables(baselinePattern);
-        const localeVars = patternVariables(localePattern);
+        // Public patterns inherit exact message-reference schemas. Term
+        // parameters are private, but retain the workspace's separate
+        // direct term-parameter authoring check.
+        if (!baseline.schemas || !catalog.schemas) continue;
+        const key = display + suffix;
+        const baselineVars = baselineEntry.kind === "term"
+          ? patternVariables(baselinePattern) : baseline.schemas.get(key);
+        const localeVars = baselineEntry.kind === "term"
+          ? patternVariables(localePattern) : catalog.schemas.get(key);
         if (sortedList(baselineVars) !== sortedList(localeVars)) {
           failures.push(
             `${file}: '${display}${suffix}' variables [${sortedList(localeVars)}] != baseline [${sortedList(baselineVars)}]`,

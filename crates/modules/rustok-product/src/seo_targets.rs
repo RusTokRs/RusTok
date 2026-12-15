@@ -3,7 +3,8 @@ use crate::dto::{
 };
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext};
-use rustok_seo_targets::SeoTargetImageRecord;
+use rustok_seo_targets::{ProductCategorySeoCopy, ProductCategorySeoCopyReader, ProductCategorySeoImageReader, SeoTargetImageRecord};
+use sea_orm::{ConnectionTrait, DatabaseBackend};
 use rustok_seo_targets::{
     SeoBulkSummaryPage, SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
     SeoSitemapCandidateRecord, SeoTargetAlternateRoute, SeoTargetBulkPageRequest,
@@ -29,6 +30,92 @@ use crate::media_presentation::{MediaPublicImageProvider, resolve_product_image_
 const BULK_FETCH_SIZE: u64 = 48;
 const COVER_READ_BUDGET: Duration = Duration::from_secs(2);
 const COVER_READ_CONCURRENCY: usize = 16;
+
+/// Embedded Product implementation of the shared Category SEO read capability.
+pub(crate) struct ProductCategorySeoReader;
+
+#[async_trait]
+impl ProductCategorySeoCopyReader for ProductCategorySeoReader {
+    async fn read_copy(
+        &self,
+        runtime: &SeoTargetRuntimeContext,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        locale: &str,
+    ) -> AnyResult<ProductCategorySeoCopy> {
+        // The canonical Category SEO migration and all writers are PostgreSQL-only.
+        // Portable SQLite fixtures have no such store and cannot author this copy.
+        if runtime.db.get_database_backend() == DatabaseBackend::Sqlite {
+            return Ok(ProductCategorySeoCopy::default());
+        }
+        let service = crate::services::ProductCatalogSchemaService::new(
+            runtime.db.clone(),
+            runtime.event_bus.clone(),
+        );
+        let snapshot = service
+            .category_seo(tenant_id, category_id, locale)
+            .await
+            .map_err(SeoTargetError::provider)?;
+        Ok(snapshot.copy.map_or_else(ProductCategorySeoCopy::default, |copy| {
+            ProductCategorySeoCopy {
+                meta_title: copy.meta_title,
+                meta_description: copy.meta_description,
+            }
+        }))
+    }
+}
+
+#[async_trait]
+impl ProductCategorySeoImageReader for ProductCategorySeoReader {
+    async fn read_public_image(
+        &self,
+        runtime: &SeoTargetRuntimeContext,
+        request: SeoTargetLoadRequest<'_>,
+        effective_locale: &str,
+        cover_media_id: Option<Uuid>,
+        image_media_id: Option<Uuid>,
+    ) -> Option<SeoTargetImageRecord> {
+        let provider = runtime.runtime_extensions.get::<MediaPublicImageProvider>()?;
+        let deadline = Instant::now() + COVER_READ_BUDGET;
+        for media_id in category_image_candidates(cover_media_id, image_media_id) {
+            let context = cover_port_context(
+                request.tenant_id,
+                request.channel_slug,
+                media_id,
+                effective_locale.to_owned(),
+            );
+            // Always use the public Media port, even for authoring previews.
+            // Taxonomy supplies identities, not trusted delivery URLs.
+            if let Some(image) =
+                resolve_public_cover(Some(provider), context, media_id, "", None, deadline).await
+            {
+                return Some(image);
+            }
+        }
+        None
+    }
+}
+
+fn category_image_candidates(cover: Option<Uuid>, image: Option<Uuid>) -> impl Iterator<Item = Uuid> {
+    let cover = cover.filter(|id| !id.is_nil());
+    let image = image.filter(|id| !id.is_nil() && Some(*id) != cover);
+    cover.into_iter().chain(image)
+}
+
+#[cfg(test)]
+mod category_image_tests {
+    use super::*;
+
+    #[test]
+    fn cover_precedes_thumbnail_without_duplicate_or_nil_reads() {
+        let cover = Uuid::new_v4();
+        let image = Uuid::new_v4();
+        assert_eq!(category_image_candidates(Some(cover), Some(image)).collect::<Vec<_>>(), vec![cover, image]);
+        assert_eq!(category_image_candidates(Some(cover), Some(cover)).collect::<Vec<_>>(), vec![cover]);
+        assert_eq!(category_image_candidates(Some(Uuid::nil()), Some(image)).collect::<Vec<_>>(), vec![image]);
+        assert!(category_image_candidates(None, None).next().is_none());
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct ProductSeoTargetProvider;

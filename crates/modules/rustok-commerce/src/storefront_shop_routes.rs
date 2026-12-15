@@ -10,9 +10,11 @@
 
 use std::collections::HashSet;
 
-use rustok_api::{ChannelContext, RequestContext, TenantLocale};
-use rustok_channel::{ChannelError, ChannelService};
-pub use rustok_channel::homepage_web_routing::{DEFAULT_SHOP_SEGMENT, LEGACY_SHOP_URLS_SETTING as SHOP_URLS_SETTING};
+use rustok_api::{ChannelContext, HostRuntimeContext, PortError, RequestContext, TenantLocale};
+use rustok_channel::ChannelService;
+pub use rustok_channel::homepage_web_routing::{
+    DEFAULT_SHOP_SEGMENT, LEGACY_SHOP_URLS_SETTING as SHOP_URLS_SETTING,
+};
 use rustok_channel::homepage_web_routing::{MAX_ROUTE_LOCALES, normalize_shop_segment};
 use rustok_tenant::{TenantError, TenantService};
 use sea_orm::DatabaseConnection;
@@ -112,41 +114,32 @@ pub async fn read_shop_routes(
     Ok(project_shop_routes(&settings, locales))
 }
 
-/// The trusted request must use the same active tenant-owned channel for both modules.
+/// Shop routing requires both modules on the exact, live Channel identity from
+/// the trusted request. The route settings read remains a separate owner operation.
 pub async fn shop_route_channel_admitted(
-    db: &DatabaseConnection,
+    host: Option<&HostRuntimeContext>,
     tenant_id: Uuid,
     request: &RequestContext,
-) -> Result<bool, ChannelError> {
-    if tenant_id.is_nil() || request.tenant_id != tenant_id {
-        return Ok(false);
-    }
-    match (request.channel_id, request.channel_slug.as_deref()) {
-        (None, None) => Ok(true),
-        (Some(id), Some(slug)) if !id.is_nil() && !slug.is_empty() => {
-            let channels = ChannelService::new(db.clone());
-            if !channels
-                .get_channel_by_slug(tenant_id, slug)
-                .await?
-                .is_some_and(|channel| channel.id == id && channel.slug == slug && channel.is_active)
-            {
-                return Ok(false);
-            }
-            for module in ["commerce", "product"] {
-                if !channels.is_module_enabled_for_tenant(tenant_id, id, module).await? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
+) -> Result<bool, PortError> {
+    crate::storefront_channel::public_channel_modules_available(
+        host,
+        tenant_id,
+        request,
+        &["commerce", "product"],
+    )
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustok_api::{PortActor, PortContext};
+    use rustok_channel_ports::{
+        CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
+        ReadChannelPublicModule,
+    };
     use serde_json::json;
+    use std::sync::Arc;
 
     #[test]
     fn exact_localized_routes_are_independent() {
@@ -170,6 +163,119 @@ mod tests {
             let mut settings = json!({ "storefront_shop_urls": {"en": segment} });
             assert!(normalize_shop_url_settings(&mut settings, &locales).is_err());
             assert_eq!(project_shop_routes(&settings, &locales)[0].segment, "shop");
+        }
+    }
+
+    struct TestChannel {
+        tenant: Uuid,
+        channel: Uuid,
+        product_enabled: bool,
+        modules: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ChannelPublicModuleReadPort for TestChannel {
+        async fn is_public_module_available(
+            &self,
+            context: PortContext,
+            request: ReadChannelPublicModule,
+        ) -> Result<bool, PortError> {
+            assert_eq!(context.tenant_id, self.tenant.to_string());
+            assert_eq!(context.actor, PortActor::service("commerce"));
+            assert_eq!(context.locale, "en");
+            assert_eq!(context.correlation_id, "shop-test");
+            assert_eq!(context.deadline_ms, Some(2_000));
+            assert!(
+                context
+                    .claims
+                    .iter()
+                    .any(|claim| claim == CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+            );
+            self.modules
+                .lock()
+                .unwrap()
+                .push(request.module_slug.clone());
+            let exact_pair = ChannelPublicModuleSelector::IdAndSlug {
+                id: self.channel,
+                slug: "web".into(),
+            };
+            Ok(request.channel == exact_pair
+                && (request.module_slug == "commerce" || self.product_enabled))
+        }
+    }
+
+    #[tokio::test]
+    async fn shop_route_checks_exact_channel_and_both_modules_through_host_port() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let channel = Uuid::new_v4();
+        let request = RequestContext {
+            tenant_id: tenant,
+            user_id: None,
+            channel_id: Some(channel),
+            channel_slug: Some("web".into()),
+            channel_resolution_source: None,
+            locale: "en".into(),
+            correlation_id: "shop-test".into(),
+        };
+        assert_eq!(
+            shop_route_channel_admitted(None, tenant, &request)
+                .await
+                .unwrap_err()
+                .kind,
+            rustok_api::PortErrorKind::Unavailable,
+        );
+        assert!(
+            !shop_route_channel_admitted(None, Uuid::new_v4(), &request)
+                .await
+                .unwrap()
+        );
+        let partial = RequestContext {
+            channel_slug: None,
+            ..request.clone()
+        };
+        assert!(
+            !shop_route_channel_admitted(None, tenant, &partial)
+                .await
+                .unwrap()
+        );
+        let unscoped = RequestContext {
+            channel_id: None,
+            ..partial
+        };
+        assert!(
+            shop_route_channel_admitted(None, tenant, &unscoped)
+                .await
+                .unwrap()
+        );
+        for product_enabled in [false, true] {
+            let provider = Arc::new(TestChannel {
+                tenant,
+                channel,
+                product_enabled,
+                modules: Default::default(),
+            });
+            let port: Arc<dyn ChannelPublicModuleReadPort> = provider.clone();
+            let host = HostRuntimeContext::new(db.clone()).with_shared_value(port);
+            assert_eq!(
+                shop_route_channel_admitted(Some(&host), tenant, &request)
+                    .await
+                    .unwrap(),
+                product_enabled,
+            );
+            let stale = RequestContext {
+                channel_slug: Some("previous".into()),
+                ..request.clone()
+            };
+            assert!(
+                !shop_route_channel_admitted(Some(&host), tenant, &stale)
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(
+                *provider.modules.lock().unwrap(),
+                ["commerce", "product", "commerce"]
+            );
         }
     }
 }

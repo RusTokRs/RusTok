@@ -34,17 +34,10 @@ pub(super) async fn forum_channel_enabled(
     tenant_id: uuid::Uuid,
     request: &rustok_api::RequestContext,
 ) -> Result<bool, ServerFnError> {
-    let Some(channel_id) = request.channel_id else {
-        return Ok(true);
-    };
-    match rustok_channel::ChannelService::new(runtime.db_clone())
-        .is_module_enabled_for_tenant(tenant_id, channel_id, "forum")
+    rustok_forum::ForumChannelAvailability::from_host(runtime)
+        .for_request(tenant_id, request)
         .await
-    {
-        Ok(enabled) => Ok(enabled),
-        Err(rustok_channel::ChannelError::NotFound(_)) => Ok(false),
-        Err(error) => Err(server_error(error)),
-    }
+        .map_err(|_| ServerFnError::new("Forum channel availability is temporarily unavailable"))
 }
 
 /// Read the host's static-module-settings owner port for public audience reads.

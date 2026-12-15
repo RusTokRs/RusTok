@@ -4,10 +4,12 @@
 //! transfer candidates, not resolved types, ownership or CFG reachability.
 //! Nested execution roots are discovered separately and never inherit local IDs.
 
+use std::collections::BTreeMap;
+
 use proc_macro2::{Ident, Span};
 use syn::{Attribute, BinOp, Block, Expr, FnArg, Pat, Signature, Stmt, spanned::Spanned, visit::{self, Visit}};
 
-use super::bindings::{BindingId, Bindings, Limit, Limits, Resolution};
+use super::bindings::{BindingId, Bindings, Limit, Limits, Resolution, ScopeId};
 use crate::syntax::{conditional_attributes as conditional, expression_attributes, is_test_item, statement_attributes};
 
 const MAX_TRAVERSAL_NODES: usize = 8_192;
@@ -15,7 +17,7 @@ const MAX_FILE_WORK: usize = 500_000;
 
 /// A value use may copy or move; without type information neither is proven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Access {
+pub(super) enum Access {
     Value,
     Write,
     ReadWrite,
@@ -24,11 +26,13 @@ enum Access {
     IndirectPlace,
 }
 
-struct Occurrence {
-    origin: Span,
-    resolution: Resolution,
-    access: Access,
-    optional: bool,
+pub(super) struct Occurrence {
+    pub(super) origin: Span,
+    // Identity only, never dereferenced. Link construction uses the same live AST.
+    pub(super) path: *const syn::ExprPath,
+    pub(super) resolution: Resolution,
+    pub(super) access: Access,
+    pub(super) optional: bool,
 }
 
 /// Syntactic transfer shape only. A clone candidate is not a proven
@@ -48,9 +52,22 @@ struct Transfer {
     kind: TransferKind,
 }
 
-struct Root {
-    bindings: Bindings,
-    uses: Vec<Occurrence>,
+/// Identity of an AST-owned lexical scope, shared with CFG lowering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ScopeKey {
+    Block(*const Block),
+    If(*const syn::ExprIf),
+    While(*const syn::ExprWhile),
+    For(*const syn::ExprForLoop),
+    Arm(*const syn::Arm),
+}
+
+pub(super) struct Root {
+    pub(super) bindings: Bindings,
+    pub(super) uses: Vec<Occurrence>,
+    pub(super) pattern_defs: BTreeMap<*const Pat, Vec<BindingId>>,
+    pub(super) parameter_count: usize,
+    pub(super) scopes: BTreeMap<ScopeKey, ScopeId>,
     transfers: Vec<Transfer>,
     opaque: Vec<Span>,
     remaining: usize,
@@ -65,7 +82,7 @@ struct Root {
 
 // Strip only transparent, attribute-free wrappers. Limit the helper walk
 // independently of the main visitor.
-fn transparent(mut expression: &Expr, limit: usize) -> Option<&Expr> {
+pub(super) fn transparent(mut expression: &Expr, limit: usize) -> Option<&Expr> {
     for _ in 0..limit {
         match expression {
             Expr::Paren(value) if value.attrs.is_empty() => expression = &value.expr,
@@ -86,7 +103,7 @@ fn direct_ident(expression: &Expr, limit: usize) -> Option<&Ident> {
     path.path.get_ident()
 }
 
-fn direct_pattern(mut pattern: &Pat, limit: usize) -> Option<&Ident> {
+pub(super) fn direct_pattern(mut pattern: &Pat, limit: usize) -> Option<&Ident> {
     for _ in 0..limit {
         match pattern {
             Pat::Type(value) if value.attrs.is_empty() => pattern = &value.pat,
@@ -111,6 +128,9 @@ impl Root {
         Self {
             bindings: Bindings::new(limits),
             uses: Vec::new(),
+            pattern_defs: BTreeMap::new(),
+            parameter_count: 0,
+            scopes: BTreeMap::new(),
             transfers: Vec::new(),
             opaque: Vec::new(),
             remaining: nodes,
@@ -124,12 +144,36 @@ impl Root {
     }
 
     fn function(sig: &Signature, block: &Block, limits: Limits) -> Result<Self, Limit> {
+        Self::for_body(Body::Function(sig, block), false, limits)
+    }
+
+    pub(super) fn for_body(body: Body<'_>, external: bool, limits: Limits) -> Result<Self, Limit> {
         let mut root = Self::new(limits, MAX_TRAVERSAL_NODES);
-        root.parameters(sig);
-        root.visit_block(block);
+        root.external = external;
+        root.visit_body(body);
         match root.failure {
             Some(limit) => Err(limit),
             None => Ok(root),
+        }
+    }
+
+    fn visit_body(&mut self, body: Body<'_>) {
+        match body {
+            Body::Function(sig, block) => {
+                self.parameters(sig);
+                self.parameter_count = self.bindings.len();
+                self.visit_block(block);
+            }
+            Body::Closure(closure) => {
+                for parameter in &closure.inputs {
+                    if !self.charge() { break; }
+                    self.declare(parameter, false, false);
+                }
+                self.parameter_count = self.bindings.len();
+                self.visit_expr(&closure.body);
+            }
+            Body::Block(block) => self.visit_block(block),
+            Body::Expression(expression) => self.visit_expr(expression),
         }
     }
 
@@ -199,14 +243,18 @@ impl Root {
         self.depth -= 1;
     }
 
-    fn scoped(&mut self, run: impl FnOnce(&mut Self)) {
+    fn scoped(&mut self, key: ScopeKey, run: impl FnOnce(&mut Self)) {
         if self.failure.is_some() {
             return;
         }
-        if let Err(limit) = self.bindings.enter() {
-            self.failure = Some(limit);
-            return;
-        }
+        let scope = match self.bindings.enter() {
+            Ok(scope) => scope,
+            Err(limit) => {
+                self.failure = Some(limit);
+                return;
+            }
+        };
+        let _previous = self.scopes.insert(key, scope);
         // A new lexical scope only exists on the paths that enter it. An
         // enclosing cfg does not by itself make declarations in it optional
         // relative to uses in the same scope.
@@ -221,7 +269,11 @@ impl Root {
         if self.failure.is_some() {
             return;
         }
+        let start = self.bindings.len();
         let result = self.bindings.declare_bounded(pattern, optional || self.optional_binding, refutable, &mut self.remaining);
+        if result.is_ok() {
+            let _previous = self.pattern_defs.insert(std::ptr::from_ref(pattern), self.bindings.ids_from(start).collect());
+        }
         self.record(result);
     }
 
@@ -244,7 +296,7 @@ impl Root {
         } else {
             resolution
         };
-        self.uses.push(Occurrence { origin: path.span(), resolution, access, optional: self.optional || conditional(&path.attrs) });
+        self.uses.push(Occurrence { origin: path.span(), path: std::ptr::from_ref(path), resolution, access, optional: self.optional || conditional(&path.attrs) });
     }
 
     // Projections are not whole-binding replacements. The index is a value
@@ -322,7 +374,7 @@ impl Root {
 
 impl<'ast> Visit<'ast> for Root {
     fn visit_block(&mut self, block: &'ast Block) {
-        self.nested(|this| this.scoped(|this| {
+        self.nested(|this| this.scoped(ScopeKey::Block(std::ptr::from_ref(block)), |this| {
             for statement in &block.stmts {
                 if this.failure.is_some() {
                     break;
@@ -367,7 +419,7 @@ impl<'ast> Visit<'ast> for Root {
         self.with_attrs(expression_attributes(expression), |this| this.nested(|this| match expression {
             Expr::Path(path) => this.visit_expr_path(path),
             Expr::If(value) => {
-                this.scoped(|this| {
+                this.scoped(ScopeKey::If(std::ptr::from_ref(value)), |this| {
                     this.condition(&value.cond);
                     this.visit_block(&value.then_branch);
                 });
@@ -375,13 +427,13 @@ impl<'ast> Visit<'ast> for Root {
                     this.visit_expr(alternative);
                 }
             }
-            Expr::While(value) => this.scoped(|this| {
+            Expr::While(value) => this.scoped(ScopeKey::While(std::ptr::from_ref(value)), |this| {
                 this.condition(&value.cond);
                 this.visit_block(&value.body);
             }),
             Expr::ForLoop(value) => {
                 this.visit_expr(&value.expr);
-                this.scoped(|this| {
+                this.scoped(ScopeKey::For(std::ptr::from_ref(value)), |this| {
                     this.declare(&value.pat, false, false);
                     this.visit_block(&value.body);
                 });
@@ -392,7 +444,7 @@ impl<'ast> Visit<'ast> for Root {
                     if !this.charge() {
                         break;
                     }
-                    this.with_attrs(&arm.attrs, |this| this.scoped(|this| {
+                    this.with_attrs(&arm.attrs, |this| this.scoped(ScopeKey::Arm(std::ptr::from_ref(arm)), |this| {
                         this.declare(&arm.pat, false, true);
                         if let Some((_, guard)) = &arm.guard {
                             this.visit_expr(guard);
@@ -466,7 +518,7 @@ impl<'ast> Visit<'ast> for Root {
 
 /// A root index is stable within this file, not across source revisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RootKind {
+pub(super) enum RootKind {
     Function,
     Method,
     Closure,
@@ -477,7 +529,7 @@ enum RootKind {
 }
 
 #[derive(Clone, Copy)]
-enum Body<'ast> {
+pub(super) enum Body<'ast> {
     Function(&'ast Signature, &'ast Block),
     Closure(&'ast syn::ExprClosure),
     Block(&'ast Block),
@@ -646,26 +698,27 @@ impl<'ast> Visit<'ast> for Discovery<'ast> {
     fn visit_macro(&mut self, _: &'ast syn::Macro) {}
 }
 
-struct AnalyzedRoot {
-    kind: RootKind,
-    origin: Span,
-    parent: Option<usize>,
-    optional: bool,
-    result: Result<Root, Limit>,
+pub(super) struct AnalyzedRoot<'ast> {
+    pub(super) kind: RootKind,
+    pub(super) origin: Span,
+    pub(super) parent: Option<usize>,
+    pub(super) optional: bool,
+    pub(super) body: Body<'ast>,
+    pub(super) result: Result<Root, Limit>,
 }
 
-struct FileAnalysis {
-    roots: Vec<AnalyzedRoot>,
+pub(super) struct FileAnalysis<'ast> {
+    pub(super) roots: Vec<AnalyzedRoot<'ast>>,
     /// Discovery or aggregate exhaustion can leave further roots unexamined.
-    incomplete: Option<Limit>,
+    pub(super) incomplete: Option<Limit>,
 }
 
-impl FileAnalysis {
-    fn analyze(file: &syn::File, limits: Limits) -> Self {
+impl<'ast> FileAnalysis<'ast> {
+    pub(super) fn analyze(file: &'ast syn::File, limits: Limits) -> Self {
         Self::bounded(file, limits, MAX_FILE_WORK)
     }
 
-    fn bounded(file: &syn::File, limits: Limits, work: usize) -> Self {
+    fn bounded(file: &'ast syn::File, limits: Limits, work: usize) -> Self {
         let mut discovery = Discovery {
             roots: Vec::new(),
             parent: None,
@@ -691,21 +744,7 @@ impl FileAnalysis {
             let allowance = remaining.min(MAX_TRAVERSAL_NODES);
             let mut root = Root::new(limits, allowance);
             root.external = matches!(spec.kind, RootKind::Closure | RootKind::Async);
-            match spec.body {
-                Body::Function(sig, block) => {
-                    root.parameters(sig);
-                    root.visit_block(block);
-                }
-                Body::Closure(closure) => {
-                    for parameter in &closure.inputs {
-                        if !root.charge() { break; }
-                        root.declare(parameter, false, false);
-                    }
-                    root.visit_expr(&closure.body);
-                }
-                Body::Block(block) => root.visit_block(block),
-                Body::Expression(expression) => root.visit_expr(expression),
-            }
+            root.visit_body(spec.body);
             remaining -= allowance - root.remaining;
             let analysis = match root.failure {
                 Some(Limit::TraversalNodes) if allowance < MAX_TRAVERSAL_NODES => {
@@ -716,7 +755,7 @@ impl FileAnalysis {
                 None => Ok(root),
             };
             result.roots.push(AnalyzedRoot {
-                kind: spec.kind, origin: spec.origin, parent: spec.parent, optional: spec.optional, result: analysis,
+                kind: spec.kind, origin: spec.origin, parent: spec.parent, optional: spec.optional, body: spec.body, result: analysis,
             });
             if result.incomplete == Some(Limit::FileWork) { break; }
         }

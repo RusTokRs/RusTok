@@ -1,5 +1,5 @@
 //! Parse the browser-facing, published Shop fragment before starting owner reads.
-use html5ever::{QualName, local_name, namespace_url, ns, parse_fragment, tendril::TendrilSink};
+use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use rustok_page_builder::shop_catalog_slot::{
     SHOP_CATALOG_CATEGORY_ATTRIBUTE, SHOP_CATALOG_SLOT_ATTRIBUTE, parse_shop_catalog_category,
@@ -40,7 +40,10 @@ pub fn discover_shop_catalog_sources(html: &str) -> Vec<ShopCatalogRequest> {
             let attr = |key: &str| {
                 attrs
                     .iter()
-                    .find(|a| a.name.ns == ns!() && a.name.local.as_ref() == key)
+                    .find(|a| {
+                        let local: &str = a.name.local.as_ref();
+                        a.name.ns == ns!() && local == key
+                    })
                     .map(|a| a.value.as_ref())
             };
             if attr("data-fly-page-body").is_some()

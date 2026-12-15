@@ -495,15 +495,12 @@ impl SchemaNodeId {
     }
 }
 
-#[derive(Debug, Clone)]
-struct PatternReference {
-    target: SchemaNodeId,
-}
-
 #[derive(Debug, Default)]
 struct PatternContract {
     direct_variables: BTreeSet<String>,
-    references: Vec<PatternReference>,
+    // Match next-fluent's unique exact pattern edges. Repeated placeables
+    // still render independently, but do not duplicate graph work.
+    references: BTreeSet<SchemaNodeId>,
 }
 
 fn collect_pattern_contract(pattern: &ast::Pattern<&str>, out: &mut PatternContract) {
@@ -557,7 +554,7 @@ fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut Patte
                 }
                 None => SchemaNodeId::MessageValue(id.name.to_string()),
             };
-            out.references.push(PatternReference { target });
+            out.references.insert(target);
         }
         ast::InlineExpression::TermReference {
             id,
@@ -573,7 +570,7 @@ fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut Patte
                 }
                 None => SchemaNodeId::TermValue(id.name.to_string()),
             };
-            out.references.push(PatternReference { target });
+            out.references.insert(target);
         }
         _ => {}
     }
@@ -598,9 +595,10 @@ fn insert_schema_node(
 }
 
 /// Per-resource budget for materializing transitive public message variable schemas.
-/// Each attempted variable insertion costs 64 units plus its UTF-8 byte length.
-/// This bounds both retained names and repeated union work; units are not
-/// measured heap bytes. The budget is independent of reference-chain depth.
+/// Each attempted variable insertion and each retained public schema variable
+/// costs 64 units plus its UTF-8 byte length. This matches next-fluent's
+/// logical expansion accounting for acyclic graphs, independent of allocation
+/// strategy. Units are not measured heap bytes. The budget is independent of reference-chain depth.
 pub const MAX_SCHEMA_EXPANSION_UNITS: usize = 16 * 1024 * 1024;
 
 /// Aggregate retained variable-schema budget for a strict multi-locale catalog.
@@ -650,62 +648,71 @@ fn resolve_node_variables(
     memo: &mut BTreeMap<SchemaNodeId, BTreeSet<String>>,
     remaining: &mut usize,
 ) -> Result<(), BundleBuildError> {
-    // Acyclic reference chains can be arbitrarily deep. Use explicit enter/exit
-    // frames so validation does not consume one native stack frame per node.
-    let mut work = vec![(root, false)];
-    let mut visiting = BTreeSet::new();
+    if memo.contains_key(root) {
+        return Ok(());
+    }
+    let Some(root_contract) = nodes.get(root) else {
+        return Err(BundleBuildError::UnresolvedReference {
+            locale: locale.to_string(),
+            message: root.display_name(),
+            reference: root.display_name(),
+        });
+    };
 
-    while let Some((node, exiting)) = work.pop() {
-        if memo.contains_key(node) {
-            continue;
-        }
-        let Some(contract) = nodes.get(node) else {
-            return Err(BundleBuildError::UnresolvedReference {
-                locale: locale.to_string(),
-                message: node.display_name(),
-                reference: node.display_name(),
-            });
-        };
+    // Keep one cursor per active path node, not one pending frame per edge.
+    // A dense DAG can have many references to siblings already waiting on the
+    // worklist. Advance each edge once and descend only into unfinished nodes.
+    let mut work = vec![(root, root_contract, root_contract.references.iter())];
+    let mut visiting = BTreeSet::from([root]);
 
-        if exiting {
-            // Term edges participate in graph validation, but no caller ever
-            // inherits a term's variable set. Mark the node complete without
-            // materializing an unobservable schema or charging its unions to
-            // the public schema budget.
-            if matches!(
-                node,
-                SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)
-            ) {
-                visiting.remove(node);
-                memo.insert(node.clone(), BTreeSet::new());
+    while let Some((node, contract, edges)) = work.last_mut() {
+        let node = *node;
+        let contract = *contract;
+        if let Some(target) = edges.next() {
+            if memo.contains_key(target) {
                 continue;
             }
-            let mut variables = BTreeSet::new();
+            if visiting.contains(target) {
+                return Err(BundleBuildError::CyclicReference {
+                    locale: locale.to_string(),
+                    reference: target.display_name(),
+                });
+            }
+            let Some(dependency) = nodes.get(target) else {
+                return Err(BundleBuildError::UnresolvedReference {
+                    locale: locale.to_string(),
+                    message: node.display_name(),
+                    reference: target.display_name(),
+                });
+            };
+            visiting.insert(target);
+            work.push((target, dependency, dependency.references.iter()));
+            continue;
+        }
+
+        // All outgoing edges have been validated and their targets completed.
+        // Private term schemas never propagate to external callers.
+        let mut variables = BTreeSet::new();
+        if !matches!(
+            node,
+            SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)
+        ) {
             for variable in &contract.direct_variables {
                 charge_schema_variable(locale, remaining, variable)?;
                 variables.insert(variable.clone());
             }
-            // Repeated references in a pattern have the same schema. Preserve
-            // graph validation order but merge each referenced set only once.
-            let mut merged = BTreeSet::new();
-            for reference in &contract.references {
-                // Fluent terms resolve variables against their own call arguments,
-                // not the caller's external arguments. Still traverse term edges
-                // to validate missing references and cycles.
+            for target in &contract.references {
                 if matches!(
-                    &reference.target,
+                    target,
                     SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)
                 ) {
                     continue;
                 }
-                if !merged.insert(&reference.target) {
-                    continue;
-                }
-                let Some(referenced) = memo.get(&reference.target) else {
+                let Some(referenced) = memo.get(target) else {
                     return Err(BundleBuildError::UnresolvedReference {
                         locale: locale.to_string(),
                         message: node.display_name(),
-                        reference: reference.target.display_name(),
+                        reference: target.display_name(),
                     });
                 };
                 for variable in referenced {
@@ -715,29 +722,14 @@ fn resolve_node_variables(
                     }
                 }
             }
-            visiting.remove(node);
-            memo.insert(node.clone(), variables);
-            continue;
-        }
-
-        if !visiting.insert(node) {
-            return Err(BundleBuildError::CyclicReference {
-                locale: locale.to_string(),
-                reference: node.display_name(),
-            });
-        }
-
-        work.push((node, true));
-        for reference in contract.references.iter().rev() {
-            if !nodes.contains_key(&reference.target) {
-                return Err(BundleBuildError::UnresolvedReference {
-                    locale: locale.to_string(),
-                    message: node.display_name(),
-                    reference: reference.target.display_name(),
-                });
+            // Charge the logical exported schema even when moving the set.
+            for variable in &variables {
+                charge_schema_variable(locale, remaining, variable)?;
             }
-            work.push((&reference.target, false));
         }
+        visiting.remove(node);
+        memo.insert(node.clone(), variables);
+        work.pop();
     }
 
     Ok(())
@@ -1803,6 +1795,27 @@ pub(crate) fn resolve_candidates_with_provider<'bundle, 'args>(
 #[cfg(test)]
 mod retained_schema_budget_tests {
     use super::*;
+
+
+    #[test]
+    fn graph_edges_are_unique_and_keep_exact_pattern_identity() {
+        let source = "shared = { $name }\n    .label = { $label }\n-brand = Brand\napp = { shared } { shared } { shared.label } { -brand } { -brand }\n";
+        let resource = fluent_syntax::parser::parse(source).unwrap();
+        let app = resource.body.iter().find_map(|entry| match entry {
+            ast::Entry::Message(message) if message.id.name == "app" => message.value.as_ref(),
+            _ => None,
+        }).unwrap();
+        let mut contract = PatternContract::default();
+        collect_pattern_contract(app, &mut contract);
+        assert_eq!(
+            contract.references,
+            BTreeSet::from([
+                SchemaNodeId::MessageValue("shared".into()),
+                SchemaNodeId::MessageAttribute("shared".into(), "label".into()),
+                SchemaNodeId::TermValue("brand".into()),
+            ])
+        );
+    }
 
     #[test]
     fn retained_budget_counts_values_and_attributes_across_locales() {

@@ -9,7 +9,9 @@ use uuid::Uuid;
 use rustok_api::{Action, Resource};
 use rustok_core::{PermissionScope, SecurityContext};
 
-use crate::dto::{SetTaxonomyCategoryPlacementInput, TaxonomyCategoryPlacement, TaxonomyTermKind};
+use crate::dto::{
+    SetTaxonomyCategoryPlacementInput, TaxonomyCategoryPlacement, TaxonomyScopeType, TaxonomyTermKind,
+};
 use crate::entities::{taxonomy_category_hierarchy, taxonomy_term};
 use crate::error::{TaxonomyError, TaxonomyResult};
 use crate::services::TaxonomyService;
@@ -44,7 +46,8 @@ impl TaxonomyService {
             }))
     }
 
-    /// Set a Category's parent and sibling position inside its Taxonomy-owned hierarchy.
+    /// Set a global Category's parent and sibling position inside its Taxonomy-owned hierarchy.
+    /// Module-owned categories must use their owner's authorized hierarchy command.
     ///
     /// Parent and child must be Categories in the same tenant and Taxonomy scope. The resulting
     /// hierarchy is checked for cycles and the shared maximum depth before the placement is written.
@@ -70,6 +73,11 @@ impl TaxonomyService {
         let txn = self.database().begin().await?;
         lock_category_hierarchy_writer_in_tx(&txn, tenant_id).await?;
         let term = load_category(&txn, tenant_id, term_id).await?;
+        if term.scope_type == TaxonomyScopeType::Module {
+            return Err(TaxonomyError::forbidden(
+                "Module-owned Category placement must be changed by its owning module",
+            ));
+        }
 
         if let Some(parent_id) = input.parent_id {
             let parent = load_category(&txn, tenant_id, parent_id).await?;

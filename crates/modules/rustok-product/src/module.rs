@@ -88,6 +88,12 @@ impl RusToKModule for ProductModule {
         extensions.insert(rustok_search_ports::embedded::ProductSearchConsistencyPort(
             std::sync::Arc::new(crate::search_consistency::SearchConsistencyReader),
         ));
+        let category_seo: std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoCopyReader> =
+            std::sync::Arc::new(seo_targets::ProductCategorySeoReader);
+        extensions.insert(category_seo);
+        let category_image: std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoImageReader> =
+            std::sync::Arc::new(seo_targets::ProductCategorySeoReader);
+        extensions.insert(category_image);
         extensions.insert(ProductRuntimeSelected);
         Ok(())
     }
@@ -119,6 +125,18 @@ mod tests {
         assert_eq!(module.kind(), ModuleKind::Optional);
         assert_eq!(module.dependencies(), &["taxonomy"]);
         assert!(!module.permissions().is_empty());
+    }
+
+    #[test]
+    fn registers_product_category_seo_reader() {
+        let mut extensions = ModuleRuntimeExtensions::default();
+        ProductModule.register_runtime_extensions(&mut extensions).unwrap();
+        assert!(extensions
+            .get::<std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoCopyReader>>()
+            .is_some());
+        assert!(extensions
+            .get::<std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoImageReader>>()
+            .is_some());
     }
 
     #[tokio::test]

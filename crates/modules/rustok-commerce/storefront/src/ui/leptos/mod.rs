@@ -76,11 +76,12 @@ pub fn CommerceView() -> impl IntoView {
     let checkout_draft = RwSignal::new(CheckoutDetailsDraft::default());
     let checkout_retry = Signal::derive(move || checkout_attempt.get().is_some());
 
+    let resource_locale = selected_locale.clone();
     let resource = Resource::new_blocking(
         move || {
             (
                 selected_cart_id.clone(),
-                selected_locale.clone(),
+                resource_locale.clone(),
                 refresh_nonce.get(),
             )
         },

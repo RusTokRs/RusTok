@@ -540,6 +540,98 @@ pub struct ProductAttributeGroupRecord {
     pub code: String,
 }
 
+/// Known owner-local dependencies observed in a single delete preflight snapshot.
+/// An empty list is not permission to delete: host capability and route cleanup
+/// still require a transaction-bound owner command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogCategoryDeleteDependency {
+    ChildCategory,
+    PrimaryProduct,
+    ProductAssignment,
+    VirtualProductAssignment,
+    VirtualSubtreeRule,
+    ClonedSchemaSource,
+    InheritedAttributeGroup,
+    ExternalAttributeGroupBinding,
+    LocalSchemaAssignment,
+    LocalAttributeGroup,
+    LocalAttributeBinding,
+    LocalSeo,
+    Image,
+    Cover,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogCategoryDeletePreflight {
+    pub category_id: Uuid,
+    pub dependencies: Vec<CatalogCategoryDeleteDependency>,
+}
+
+/// Conservative hard delete of a leaf with no known Product-owned dependencies.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeleteCatalogCategoryInput {
+    pub category_id: Uuid,
+    pub expected_owner_revision: i64,
+    pub expected_parent_id: Option<Uuid>,
+    pub expected_position: i32,
+}
+
+/// Product-owned localized SEO, separate from Taxonomy copy and SEO-module overrides.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogCategorySeoCopy {
+    pub meta_title: Option<String>,
+    pub meta_description: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogCategorySeoSnapshot {
+    pub category_id: Uuid,
+    pub locale: String,
+    /// Opaque monotonic aggregate revision, including when no locale copy exists.
+    pub resource_revision: String,
+    pub copy: Option<CatalogCategorySeoCopy>,
+}
+
+/// Replace both fields for one exact locale. Null or blank clears each field.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UpdateCatalogCategorySeoInput {
+    pub category_id: Uuid,
+    pub locale: String,
+    pub expected_resource_revision: String,
+    pub meta_title: Option<String>,
+    pub meta_description: Option<String>,
+}
+
+/// Replace canonical copy for one exact locale. None description clears it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UpdateCatalogCategoryCopyInput {
+    pub category_id: Uuid,
+    pub locale: String,
+    pub expected_owner_revision: i64,
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+}
+
+/// Compare the currently observed placement before changing it. Positions are
+/// zero-based destination sibling indices, not arbitrary sort weights.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MoveCatalogCategoryInput {
+    pub category_id: Uuid,
+    pub expected_parent_id: Option<Uuid>,
+    pub expected_position: i32,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogCategoryPlacementRecord {
+    pub category_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SetCategorySchemaModeInput {
     pub category_id: Uuid,

@@ -306,6 +306,143 @@ pub struct GqlCatalogCategorySummary {
     pub name: String,
 }
 
+#[derive(Enum, Copy, Clone, Eq, PartialEq)]
+pub enum GqlCatalogCategoryDeleteDependency {
+    ChildCategory,
+    PrimaryProduct,
+    ProductAssignment,
+    VirtualProductAssignment,
+    VirtualSubtreeRule,
+    ClonedSchemaSource,
+    InheritedAttributeGroup,
+    ExternalAttributeGroupBinding,
+    LocalSchemaAssignment,
+    LocalAttributeGroup,
+    LocalAttributeBinding,
+    LocalSeo,
+    Image,
+    Cover,
+}
+
+impl From<rustok_product::services::CatalogCategoryDeleteDependency>
+    for GqlCatalogCategoryDeleteDependency
+{
+    fn from(value: rustok_product::services::CatalogCategoryDeleteDependency) -> Self {
+        use rustok_product::services::CatalogCategoryDeleteDependency as Owner;
+        match value {
+            Owner::ChildCategory => Self::ChildCategory,
+            Owner::PrimaryProduct => Self::PrimaryProduct,
+            Owner::ProductAssignment => Self::ProductAssignment,
+            Owner::VirtualProductAssignment => Self::VirtualProductAssignment,
+            Owner::VirtualSubtreeRule => Self::VirtualSubtreeRule,
+            Owner::ClonedSchemaSource => Self::ClonedSchemaSource,
+            Owner::InheritedAttributeGroup => Self::InheritedAttributeGroup,
+            Owner::ExternalAttributeGroupBinding => Self::ExternalAttributeGroupBinding,
+            Owner::LocalSchemaAssignment => Self::LocalSchemaAssignment,
+            Owner::LocalAttributeGroup => Self::LocalAttributeGroup,
+            Owner::LocalAttributeBinding => Self::LocalAttributeBinding,
+            Owner::LocalSeo => Self::LocalSeo,
+            Owner::Image => Self::Image,
+            Owner::Cover => Self::Cover,
+        }
+    }
+}
+
+#[derive(SimpleObject)]
+pub struct GqlCatalogCategoryDeletePreflight {
+    pub category_id: Uuid,
+    /// Advisory blockers, not an authorization or a promise that deletion will succeed.
+    pub dependencies: Vec<GqlCatalogCategoryDeleteDependency>,
+}
+
+impl From<rustok_product::services::CatalogCategoryDeletePreflight>
+    for GqlCatalogCategoryDeletePreflight
+{
+    fn from(value: rustok_product::services::CatalogCategoryDeletePreflight) -> Self {
+        Self {
+            category_id: value.category_id,
+            dependencies: value.dependencies.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(SimpleObject)]
+pub struct GqlCatalogCategorySeoCopy {
+    pub meta_title: Option<String>,
+    pub meta_description: Option<String>,
+}
+
+#[derive(SimpleObject)]
+pub struct GqlCatalogCategorySeoSnapshot {
+    pub category_id: Uuid,
+    pub locale: String,
+    /// Opaque Product SEO resource revision, even if the exact locale has no copy.
+    pub resource_revision: String,
+    /// Null denotes absence, not fallback or an unavailable owner.
+    pub copy: Option<GqlCatalogCategorySeoCopy>,
+}
+
+impl From<rustok_product::services::CatalogCategorySeoSnapshot> for GqlCatalogCategorySeoSnapshot {
+    fn from(value: rustok_product::services::CatalogCategorySeoSnapshot) -> Self {
+        Self {
+            category_id: value.category_id,
+            locale: value.locale,
+            resource_revision: value.resource_revision,
+            copy: value.copy.map(|copy| GqlCatalogCategorySeoCopy {
+                meta_title: copy.meta_title,
+                meta_description: copy.meta_description,
+            }),
+        }
+    }
+}
+
+#[derive(SimpleObject)]
+pub struct GqlCatalogCategoryCopy {
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+}
+
+#[derive(SimpleObject)]
+pub struct GqlCatalogCategoryCopySnapshot {
+    pub category_id: Uuid,
+    pub locale: String,
+    /// Positive decimal owner revision, encoded as text to retain all i64 bits.
+    pub owner_revision: String,
+    /// Null means the exact locale does not exist. No fallback copy is returned.
+    pub copy: Option<GqlCatalogCategoryCopy>,
+}
+
+impl From<rustok_product::ports::ProductTaxonomyCategoryCopySnapshot>
+    for GqlCatalogCategoryCopySnapshot
+{
+    fn from(value: rustok_product::ports::ProductTaxonomyCategoryCopySnapshot) -> Self {
+        Self {
+            category_id: value.category_id,
+            locale: value.locale,
+            owner_revision: value.owner_revision.to_string(),
+            copy: value.copy.map(|copy| GqlCatalogCategoryCopy {
+                name: copy.name,
+                slug: copy.slug,
+                description: copy.description,
+            }),
+        }
+    }
+}
+
+#[derive(SimpleObject)]
+pub struct GqlCatalogCategoryPlacement {
+    pub category_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
+}
+
+impl From<rustok_product::services::CatalogCategoryPlacementRecord> for GqlCatalogCategoryPlacement {
+    fn from(value: rustok_product::services::CatalogCategoryPlacementRecord) -> Self {
+        Self { category_id: value.category_id, parent_id: value.parent_id, position: value.position }
+    }
+}
+
 #[derive(SimpleObject)]
 pub struct GqlProductCatalogSearchOption {
     pub value: String,
@@ -1252,6 +1389,52 @@ pub struct CreateCatalogCategoryInput {
     pub rule_json: Option<String>,
     pub name: String,
     pub description: Option<String>,
+}
+
+/// Delete an empty category using the observed owner revision and placement.
+#[derive(InputObject)]
+pub struct DeleteCatalogCategoryInput {
+    pub category_id: Uuid,
+    /// Positive decimal owner revision from catalogCategoryCopy.
+    pub expected_owner_revision: String,
+    /// Null for a root; otherwise the observed parent from catalogCategoryPlacement.
+    pub expected_parent_id: Option<Uuid>,
+    pub expected_position: i32,
+}
+
+/// Replace both Product-owned SEO fields of one exact locale.
+#[derive(InputObject)]
+pub struct UpdateCatalogCategorySeoInput {
+    pub category_id: Uuid,
+    pub locale: String,
+    /// Pass resourceRevision from catalogCategorySeo unchanged.
+    pub expected_resource_revision: String,
+    /// Null, omitted or blank clears the title.
+    pub meta_title: Option<String>,
+    /// Null, omitted or blank clears the description.
+    pub meta_description: Option<String>,
+}
+
+/// Complete replacement of the copy of one exact locale, not a partial patch.
+#[derive(InputObject)]
+pub struct UpdateCatalogCategoryCopyInput {
+    pub category_id: Uuid,
+    pub locale: String,
+    /// Owner revision from catalogCategoryCopy, as positive decimal text.
+    pub expected_owner_revision: String,
+    pub name: String,
+    pub slug: String,
+    /// Null or omitted clears the description for this locale.
+    pub description: Option<String>,
+}
+
+#[derive(InputObject)]
+pub struct MoveCatalogCategoryInput {
+    pub category_id: Uuid,
+    pub expected_parent_id: Option<Uuid>,
+    pub expected_position: i32,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
 }
 
 #[derive(InputObject)]

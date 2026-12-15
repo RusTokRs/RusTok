@@ -215,3 +215,307 @@ pub(super) fn check(
     }
     false
 }
+
+
+// D04.1 migration fixture producer. It deliberately does not enter the
+// public finding pipeline; the lexical rule remains the sole reporter.
+#[cfg(test)]
+mod flow_preview {
+    use super::dynamic_format;
+    use crate::{catalog::rule::RAW_SQL_INTERP, dataflow, source};
+    use std::{cell::Cell, ops::Range};
+    use syn::{Expr, spanned::Spanned};
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Candidate {
+        rule_id: &'static str,
+        sink: Range<usize>,
+        formats: Vec<Range<usize>>,
+    }
+
+    #[derive(Default)]
+    struct Preview {
+        candidates: Vec<Candidate>,
+        incomplete: bool,
+    }
+
+    // These are syntactic candidates only: a macro of this name may be
+    // shadowed, and the method receiver's type is not resolved.
+    fn format_argument(mut expr: &Expr) -> Option<&syn::ExprMacro> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Reference(value) if value.attrs.is_empty() && value.mutability.is_none() => {
+                    expr = &value.expr;
+                }
+                Expr::Macro(value) if value.attrs.is_empty() => {
+                    let path = &value.mac.path;
+                    let mut segments = path.segments.iter();
+                    let first = segments.next()?;
+                    let valid = if first.ident == "format" {
+                        path.leading_colon.is_none() && segments.next().is_none()
+                    } else if first.ident == "std" || first.ident == "alloc" {
+                        segments.next().is_some_and(|part| part.ident == "format")
+                            && segments.next().is_none()
+                    } else {
+                        false
+                    };
+                    return valid.then_some(value);
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    fn preview(original: &str) -> Result<Preview, syn::Error> {
+        let file = syn::parse_file(original)?;
+        let Some(map) = dataflow::SourceMap::new(original, &file) else {
+            return Ok(Preview { incomplete: true, ..Preview::default() });
+        };
+        let views = source::lex(original);
+        let mut result = Preview::default();
+        // Bound classification work across definitions and direct arguments.
+        let remaining = Cell::new(500_000usize);
+        let incomplete = Cell::new(false);
+        let classify = |expr: &Expr| -> Option<(usize, usize)> {
+            let value = format_argument(expr)?;
+            let Some(format) = map.range(value.mac.span()) else {
+                incomplete.set(true);
+                return None;
+            };
+            let Some(left) = remaining.get().checked_sub(format.len()) else {
+                remaining.set(0);
+                incomplete.set(true);
+                return None;
+            };
+            remaining.set(left);
+            let code = &views.code[format.clone()];
+            let syntax = &views.syntax[format.clone()];
+            let Some(opening) = syntax.find(['(', '[', '{']) else {
+                incomplete.set(true);
+                return None;
+            };
+            dynamic_format(code, syntax, opening).then_some((format.start, format.end))
+        };
+        fn select(expr: &Expr) -> Option<&Expr> {
+            let Expr::MethodCall(call) = expr else { return None; };
+            if call.method != "execute_unprepared" || call.args.len() != 1 {
+                return None;
+            }
+            call.args.first()
+        }
+        // Name/shape candidates only: the engine retains unknown effects,
+        // and neither String identity nor overloaded AddAssign is proven.
+        fn select_append(expr: &Expr) -> Option<(&Expr, &Expr)> {
+            match expr {
+                Expr::MethodCall(call) if call.attrs.is_empty()
+                    && call.method == "push_str" && call.turbofish.is_none()
+                    && call.args.len() == 1 =>
+                    Some((call.receiver.as_ref(), call.args.first()?)),
+                Expr::Binary(binary) if binary.attrs.is_empty()
+                    && matches!(binary.op, syn::BinOp::AddAssign(_)) =>
+                    Some((binary.left.as_ref(), binary.right.as_ref())),
+                _ => None,
+            }
+        }
+        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(select_append), select, |expr, properties| {
+            let Expr::MethodCall(call) = expr else { return; };
+            let Some(sink) = map.range(call.method.span()) else {
+                incomplete.set(true);
+                return;
+            };
+            let formats = properties.into_iter().map(|(start, end)| start..end).collect();
+            result.candidates.push(Candidate { rule_id: RAW_SQL_INTERP.id(), sink, formats });
+        });
+        result.incomplete |= flow_incomplete || incomplete.get();
+        result.candidates.sort_by_key(|candidate| candidate.sink.start);
+        result.candidates.dedup_by_key(|candidate| candidate.sink.start);
+        Ok(result)
+    }
+
+    #[test]
+    fn direct_dynamic_formats_reuse_rule_identity_and_original_spans() {
+        let text = r##"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value));
+    db.execute_unprepared(&std::format!(r#"SELECT {id}"#, id = value));
+    db.execute_unprepared(&format!("SELECT {value}"));
+}"##;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 3);
+        for candidate in result.candidates {
+            assert_eq!(candidate.rule_id, "P-RAW-SQL-INTERP");
+            assert_eq!(&text[candidate.sink], "execute_unprepared");
+            assert_eq!(candidate.formats.len(), 1);
+            assert!(text[candidate.formats[0].clone()].contains("format!"));
+        }
+    }
+
+    #[test]
+    fn static_formats_and_unrelated_calls_do_not_become_candidates() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", 1));
+    db.execute_unprepared(&format!("SELECT {id}", id = "literal"));
+    db.execute_unprepared(&format!("SELECT '{{value}}'"));
+    db.execute_prepared(&format!("SELECT {}", value));
+    db.execute_unprepared("SELECT 1");
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert!(result.candidates.is_empty());
+    }
+
+    #[test]
+    fn completed_cfg_excludes_detached_calls_and_retains_branch_candidates() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    if flag { db.execute_unprepared(&format!("SELECT {}", value)); }
+    return;
+    db.execute_unprepared(&format!("DELETE {}", value));
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert!(text[result.candidates[0].formats[0].clone()].contains("SELECT"));
+    }
+
+    #[test]
+    fn same_line_sinks_are_distinct_and_public_report_stays_lexical() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value)); db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+        assert_ne!(result.candidates[0].sink, result.candidates[1].sink);
+        let findings = crate::scan_source(std::path::Path::new("src/service.rs"), text);
+        assert_eq!(findings.iter().filter(|finding| finding.pattern_id == RAW_SQL_INTERP.id()).count(), 1);
+    }
+
+    #[test]
+    fn local_assignment_borrow_and_clone_keep_format_origin() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = "SELECT 1";
+    sql = format!("SELECT {}", value);
+    let copied = sql;
+    let cloned = copied.clone();
+    let borrowed = &cloned;
+    db.execute_unprepared(borrowed);
+    db.execute_unprepared(&cloned);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+        for candidate in result.candidates {
+            assert_eq!(candidate.formats.len(), 1);
+            assert_eq!(&text[candidate.formats[0].clone()], r#"format!("SELECT {}", value)"#);
+        }
+    }
+
+    #[test]
+    fn literal_replacement_and_shadowing_do_not_resurrect_old_value() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = format!("SELECT {}", value);
+    { let sql = "SELECT 1"; db.execute_unprepared(sql); }
+    db.execute_unprepared(&sql);
+    sql = "SELECT 2";
+    db.execute_unprepared(sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert!(text[result.candidates[0].sink.end..].starts_with("(&sql)"));
+    }
+
+    #[test]
+    fn branch_join_retains_all_positive_format_origins() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    let sql;
+    if flag { sql = format!("SELECT {}", value); }
+    else { sql = format!("DELETE {}", value); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].formats.len(), 2);
+        assert!(text[result.candidates[0].formats[0].clone()].contains("SELECT"));
+        assert!(text[result.candidates[0].formats[1].clone()].contains("DELETE"));
+    }
+
+    #[test]
+    fn zero_iteration_and_backedge_keep_possible_positive_not_a_proof() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    let mut sql = "SELECT 1";
+    while flag { sql = format!("SELECT {}", value); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+    }
+
+    #[test]
+    fn append_candidates_keep_direct_and_local_fragment_origins() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = "SELECT";
+    sql.push_str(&format!(" {}", value));
+    let fragment = format!(" WHERE id = {}", value);
+    sql += &fragment;
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].formats.len(), 2);
+    }
+
+    #[test]
+    fn append_to_inner_shadow_does_not_add_evidence_to_outer_receiver() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let sql = "SELECT 1";
+    { let mut sql = "SELECT"; sql.push_str(&format!(" {}", value));
+      db.execute_unprepared(&sql); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+    }
+
+    #[test]
+    fn conditional_and_loop_appends_keep_possible_origins() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    let mut sql = "SELECT";
+    if flag { sql.push_str(&format!(" {}", value)); }
+    while flag { sql += &format!(" {}", value); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].formats.len(), 2);
+    }
+
+    #[test]
+    fn static_append_and_unknown_clear_do_not_invent_or_erase_evidence() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = "SELECT";
+    sql.push_str(" 1");
+    db.execute_unprepared(&sql);
+    sql += &format!(" {}", value);
+    sql.clear();
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].sink.start, text.rfind("execute_unprepared").unwrap());
+    }
+
+    #[test]
+    fn parse_failure_is_not_an_empty_completed_scan() {
+        assert!(preview("fn f( {").is_err());
+    }
+}

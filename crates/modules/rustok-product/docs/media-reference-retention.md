@@ -203,3 +203,17 @@ GC fences, ambiguous commit/lease reclaim, process crash/restart and multi-repli
 races; exercise authenticated mounted routes and both admin image-command paths. The
 current workspace has no cargo/rustc or PostgreSQL service, so these remain open. The
 available WASM rustfmt wrapper formats source; it is not a compiler or cargo-fmt check.
+
+## Category presentation is outside this protocol
+
+The Product Category image editor validates the selected public Media asset before
+its Taxonomy presentation CAS. It does not use the `product_images.id` retention
+protocol described above. Clearing a category image removes the attachment only;
+no durable hold is established by this path. A valid asset can disappear after
+validation, leaving an unavailable reference. Category cover/thumbnail slot
+retention requires its own Taxonomy owner identity and reconciliation contract;
+never reuse Product image IDs or claim category retention from this workflow.
+
+The proposed [Taxonomy Category Media retention ADR](../../../../DECISIONS/2026-12-15-taxonomy-category-media-retention.md)
+records the owner boundary and required all-writer cutover. It is not an active
+retention capability.

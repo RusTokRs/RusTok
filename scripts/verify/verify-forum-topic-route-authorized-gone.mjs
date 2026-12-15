@@ -113,7 +113,7 @@ for (const marker of [
 ]) {
   requireText(source.nativeAdapter, marker, paths.nativeAdapter);
 }
-requireText(source.nativeAdapter, ".is_module_enabled_for_tenant(tenant_id, channel_id, \"forum\")", paths.nativeAdapter);
+requireText(source.nativeAdapter, ".for_request(tenant_id, request)", paths.nativeAdapter);
 for (const marker of [
   "ForumTopicHostAction::Gone",
   "StatusCode::GONE",
