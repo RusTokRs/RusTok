@@ -142,8 +142,9 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
     }
 
     /// Reads the canonical Product Category parent map in the caller's transaction.
-    /// Every requested identity must be a live Product-scoped Taxonomy Category;
-    /// missing/foreign placements are errors, never fabricated roots.
+    /// Every requested identity must be a canonical Product-scoped Taxonomy Category;
+    /// missing/foreign placements are errors, never fabricated roots. Product applies
+    /// its own live/active category policy to the returned ancestor identities.
     async fn load_product_category_parents_in_tx(
         &self,
         _txn: &DatabaseTransaction,
