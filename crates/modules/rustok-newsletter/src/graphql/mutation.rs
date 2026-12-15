@@ -37,19 +37,22 @@ impl NewsletterMutation {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
+        token: String,
         tenant_id: Option<Uuid>,
     ) -> Result<bool> {
         let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
         let tenant_id = super::public_tenant_id(ctx, tenant_id)?;
-        if id.is_nil() {
-            return Err(Error::new("id must not be nil"));
-        }
-
         let service = SubscriberService::new(runtime.db.clone());
         service
-            .confirm(tenant_id, id)
+            .confirm(tenant_id, id, &token)
             .await
-            .map_err(|e| Error::new(e.to_string()))?;
+            .map_err(|error| match error {
+                crate::NewsletterError::InvalidConfirmation => Error::new(error.to_string()),
+                _ => {
+                    tracing::warn!("Newsletter subscription confirmation could not be completed");
+                    Error::new("Subscription confirmation is temporarily unavailable")
+                }
+            })?;
 
         Ok(true)
     }

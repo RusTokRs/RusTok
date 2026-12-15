@@ -20,6 +20,9 @@ pub enum NewsletterError {
     #[error("subscriber already exists: {0}")]
     DuplicateSubscriber(String),
 
+    #[error("Subscription confirmation is invalid or expired")]
+    InvalidConfirmation,
+
     #[error("campaign status invalid for operation: current={current}, required={required}")]
     InvalidCampaignStatus { current: String, required: String },
 

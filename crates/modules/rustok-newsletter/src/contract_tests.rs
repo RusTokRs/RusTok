@@ -68,16 +68,19 @@ async fn newsletter_service_nil_uuid_guards() {
     assert!(err.to_string().contains("Invalid email address"));
 
     let err = subscriber_service
-        .confirm(Uuid::nil(), Uuid::new_v4())
+        .confirm(Uuid::nil(), Uuid::new_v4(), "not-a-token")
         .await
         .unwrap_err();
     assert!(err.to_string().contains("Tenant ID must not be nil"));
 
     let err = subscriber_service
-        .confirm(Uuid::new_v4(), Uuid::nil())
+        .confirm(Uuid::new_v4(), Uuid::nil(), "not-a-token")
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("Subscriber ID must not be nil"));
+    assert!(
+        err.to_string()
+            .contains("Subscription confirmation is invalid or expired")
+    );
 
     let err = campaign_service
         .create(
@@ -312,8 +315,8 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
     };
     let owner_email = "local@example.test";
     let foreign_email = "unrelated@example.test";
-    let own = service
-        .subscribe(
+    let (own, own_token) = service
+        .start_subscription(
             current,
             SubscribeInput {
                 email: owner_email.into(),
@@ -323,8 +326,8 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
         )
         .await
         .unwrap();
-    let other = service
-        .subscribe(
+    let (other, foreign_token) = service
+        .start_subscription(
             foreign,
             SubscribeInput {
                 email: foreign_email.into(),
@@ -336,28 +339,34 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
         .unwrap();
 
     let schema = Schema::build(NewsletterQuery, NewsletterMutation, EmptySubscription)
-        .data(Arc::new(NewsletterGraphqlRuntimeData::new(db)))
+        .data(Arc::new(NewsletterGraphqlRuntimeData::new(db.clone())))
         .finish();
 
-    for operation in ["newsletterConfirmSubscription", "newsletterUnsubscribe"] {
-        let mutation = format!(
-            "mutation Act($id: UUID!, $tenant: UUID) {{ {operation}(id: $id, tenantId: $tenant) }}"
-        );
-        let request = |requested| {
-            Request::new(&mutation).variables(Variables::from_json(
-                json!({"id": other.id, "tenant": requested}),
-            ))
-        };
-        for request in [
-            request(Some(foreign)),
-            request(Some(foreign)).data(tenant(current, true)),
-            request(Some(foreign)).data(tenant(foreign, false)),
-            request(None).data(tenant(current, true)),
-        ] {
-            let result = schema.execute(request).await;
-            assert_eq!(result.errors.len(), 1, "{operation}: {result:?}");
-        }
+    let confirm = r#"mutation Confirm($id: UUID!, $token: String!, $tenant: UUID) {
+        newsletterConfirmSubscription(id: $id, token: $token, tenantId: $tenant)
+    }"#;
+    let unauthorized = |requested| {
+        Request::new(confirm).variables(Variables::from_json(
+            json!({"id": other.id, "token": foreign_token, "tenant": requested}),
+        ))
+    };
+    for request in [
+        unauthorized(Some(foreign)),
+        unauthorized(Some(foreign)).data(tenant(current, true)),
+        unauthorized(Some(foreign)).data(tenant(foreign, false)),
+        unauthorized(None).data(tenant(current, true)),
+    ] {
+        let result = schema.execute(request).await;
+        assert_eq!(result.errors.len(), 1, "{result:?}");
     }
+    let unsubscribe = Request::new(
+        r#"mutation Unsubscribe($id: UUID!) {
+        newsletterUnsubscribe(id: $id)
+    }"#,
+    )
+    .variables(Variables::from_json(json!({"id": other.id})))
+    .data(tenant(current, true));
+    assert_eq!(schema.execute(unsubscribe).await.errors.len(), 1);
     assert_eq!(
         service.get(foreign, other.id).await.unwrap().status,
         SubscriberStatus::Pending
@@ -409,20 +418,77 @@ async fn verify_subscriber_graphql_tenant_boundary(db: sea_orm::DatabaseConnecti
         owner_email
     );
 
-    let confirmed = schema
-        .execute(
-            Request::new(
-                r#"mutation Confirm($id: UUID!) {
-        newsletterConfirmSubscription(id: $id)
-    }"#,
-            )
-            .variables(Variables::from_json(json!({"id": own.id})))
-            .data(tenant(current, true)),
+    use crate::entities::subscriber;
+    use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+    let own_row = subscriber::Entity::find_by_id(own.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let digest = own_row.confirm_token.as_deref().unwrap();
+    assert_eq!(digest.len(), 64);
+    assert_ne!(digest, own_token);
+
+    // A token issued by another subscription in this tenant still cannot
+    // confirm the requested ID, and an expired token never changes state.
+    let (expired, expired_token) = service
+        .start_subscription(
+            current,
+            SubscribeInput {
+                email: "expired@example.test".into(),
+                name: None,
+                locale: None,
+            },
         )
-        .await;
-    assert!(confirmed.errors.is_empty(), "{:?}", confirmed.errors);
+        .await
+        .unwrap();
+    let expired_row = subscriber::Entity::find_by_id(expired.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut expired_row: subscriber::ActiveModel = expired_row.into();
+    expired_row.subscribed_at =
+        Set((chrono::Utc::now() - chrono::Duration::hours(25)).fixed_offset());
+    expired_row.update(&db).await.unwrap();
+    let request = |id, token: &str| {
+        Request::new(confirm)
+            .variables(Variables::from_json(json!({"id": id, "token": token})))
+            .data(tenant(current, true))
+    };
+    for (id, token) in [
+        (expired.id, expired_token.as_str()),
+        (own.id, expired_token.as_str()),
+        (own.id, "malformed"),
+    ] {
+        let denied = schema.execute(request(id, token)).await;
+        assert_eq!(denied.errors.len(), 1);
+        assert_eq!(
+            denied.errors[0].message,
+            "Subscription confirmation is invalid or expired"
+        );
+    }
+
+    let (first, second) = tokio::join!(
+        schema.execute(request(own.id, &own_token)),
+        schema.execute(request(own.id, &own_token)),
+    );
+    assert_eq!(
+        first.errors.is_empty() as u8 + second.errors.is_empty() as u8,
+        1
+    );
+    let used = subscriber::Entity::find_by_id(own.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(used.confirm_token.is_none());
     assert_eq!(
         service.get(current, own.id).await.unwrap().status,
         SubscriberStatus::Active
+    );
+    assert_eq!(
+        service.get(current, expired.id).await.unwrap().status,
+        SubscriberStatus::Pending
     );
 }

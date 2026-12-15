@@ -14,8 +14,11 @@
     require an active tenant resolved by the host for public mutations, or an
     authenticated tenant-bound actor with the relevant grant for admin operations.
     The tenant argument is a consistency check, not a tenant selector. The
-    current public confirmation and unsubscribe handlers use subscriber IDs,
-    not a verified mailbox control token.
+    Confirmation requires both the subscriber ID and its one-time token. The
+    owner issues the secret only to trusted delivery code, stores a digest,
+    and consumes it atomically while pending and less than 24 hours old.
+    Public signup does not return it, and email delivery is not wired yet.
+    The public unsubscribe handler remains ID-based.
 - **Campaign Lifecycle & Delivery**:
   - `CampaignService`: Campaign creation, content assembly, scheduling, dispatch, cancellation, and metrics.
   - `NewsletterCampaignPort`: Embedded campaign scheduling and management.
@@ -68,7 +71,7 @@
 
 ### Input DTOs/Commands
 - `SubscribeInput` (`email`, `name`, `locale`)
-- `ConfirmSubscriptionInput` (`token`)
+- `newsletterConfirmSubscription` (`id`, `token`, optional `tenantId`)
 - `UnsubscribeInput` (`token`, `reason`)
 - `CreateCampaignInput` (`title`, `subject`, `content_html`, `content_text`, `segment_id`)
 - `ScheduleCampaignInput` (`scheduled_at`)
@@ -95,8 +98,9 @@
 - Campaign progression currently uses owner state and Email integration.
 
 ### Errors / Failure Codes
-- `NewsletterError::SubscriberNotFound` — subscriber ID or token does not exist.
+- `NewsletterError::SubscriberNotFound` — subscriber ID does not exist.
 - `NewsletterError::DuplicateSubscriber` — email is already subscribed in this tenant.
+- `NewsletterError::InvalidConfirmation` — generic rejection for an unusable, expired, or consumed confirmation token.
 - `NewsletterError::InvalidSubscriberState` — illegal subscriber state machine transition.
 - `NewsletterError::CampaignNotFound` — campaign ID does not exist.
 - `NewsletterError::InvalidCampaignState` — illegal campaign state machine transition.

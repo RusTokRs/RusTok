@@ -16,7 +16,7 @@ The newsletter module provides cross-domain email campaign management for the Ru
 
 Newsletter is NOT a sub-feature of any source module:
 
-- **Subscriber management** — subscription state, confirmation and suppression; mailbox-token verification is not yet wired
+- **Subscriber management** — subscription state, confirmation and suppression; confirmation tokens are checked, but delivery is not yet wired
 - **Campaign lifecycle** — draft → scheduled → sending → sent / cancelled
 - **Content aggregation** — source modules implement `NewsletterContentProvider` trait
 - **Delivery** — uses `EmailDeliveryPort` from `rustok-email` as transport
@@ -46,7 +46,7 @@ The server does not need to know the source's implementation.
 
 - `idx_newsletter_subscribers_tenant_email` — unique email per tenant
 - `idx_newsletter_subscribers_tenant_status` — filtered queries by status
-- `idx_newsletter_subscribers_confirm_token` — reserved for token lookups
+- `idx_newsletter_subscribers_confirm_token` — tenant-scoped confirmation digest lookups
 - `idx_newsletter_campaigns_tenant_status` — filtered campaign listings
 - `idx_newsletter_campaigns_scheduled` — scheduler worker queries
 - `idx_newsletter_subscriptions_unique` — unique subscriber+segment pair
@@ -63,7 +63,7 @@ The server does not need to know the source's implementation.
 
 **Mutations:**
 - `newsletterSubscribe(input, tenantId)` — subscribe new email
-- `newsletterConfirmSubscription(id, tenantId)` — confirm pending subscription
+- `newsletterConfirmSubscription(id, token, tenantId)` — consume a pending subscription’s one-time token
 - `newsletterUnsubscribe(id, tenantId)` — unsubscribe from newsletter
 - `newsletterUpdateSubscriber(id, input, tenantId)` — update metadata
 - `newsletterDeleteSubscriber(id, tenantId)` — delete subscriber

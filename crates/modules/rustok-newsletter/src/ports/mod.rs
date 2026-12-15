@@ -481,6 +481,10 @@ fn map_newsletter_error(error: crate::NewsletterError) -> PortError {
             message: msg,
             retryable: false,
         },
+        crate::NewsletterError::InvalidConfirmation => PortError::validation(
+            "newsletter.invalid_confirmation",
+            "Subscription confirmation is invalid or expired",
+        ),
         crate::NewsletterError::DuplicateSubscriber(email) => PortError {
             kind: PortErrorKind::Conflict,
             code: "newsletter.duplicate_subscriber".to_string(),

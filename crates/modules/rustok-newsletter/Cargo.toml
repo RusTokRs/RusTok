@@ -22,6 +22,7 @@ server = [
     "migrations",
     "dep:async-graphql",
     "dep:async-trait",
+    "dep:hex",
     "dep:rustok-api",
     "dep:rustok-core",
     "dep:rustok-email",
@@ -29,6 +30,7 @@ server = [
     "rustok-newsletter-ports/embedded",
     "dep:rustok-outbox-storage",
     "dep:sea-orm",
+    "dep:sha2",
     "dep:tokio",
     "dep:tracing",
 ]
@@ -37,6 +39,7 @@ server = [
 async-graphql = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 chrono.workspace = true
+hex = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true, features = ["server"] }
 rustok-core = { workspace = true, optional = true }
 rustok-email = { workspace = true, optional = true }
@@ -47,6 +50,7 @@ sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+sha2 = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
