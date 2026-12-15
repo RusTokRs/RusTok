@@ -352,10 +352,10 @@ fn locale_snapshot(
     // sites without explicit locale policy rows.
     let site_default = policy.default_locale.clone();
     let effective = requested
-        .and_then(rustok_api::normalize_locale_tag)
+        .and_then(|locale| rustok_api::RuntimeLocale::new(locale).ok())
         .map_or_else(
             || site_default.clone(),
-            |locale| constrain_locale_to_tenant(Some(&locale), locales, tenant_default),
+            |locale| constrain_locale_to_tenant(Some(locale.as_str()), locales, tenant_default),
         );
     let admission = rustok_api::SiteLocaleAdmission::new(
         locales
@@ -448,12 +448,13 @@ fn constrain_locale_to_tenant(
             return fallback;
         }
 
-        if let Some(primary) = rustok_api::locale_primary_language(requested_locale)
-            && locale_map
-                .get(primary.as_str())
+        for candidate in rustok_api::build_locale_candidates([Some(requested_locale)], true) {
+            if locale_map
+                .get(candidate.as_str())
                 .is_some_and(|record| record.is_enabled)
-        {
-            return primary;
+            {
+                return candidate;
+            }
         }
     }
 
@@ -472,12 +473,13 @@ fn constrain_locale_to_tenant(
         return tenant_default_locale.to_string();
     }
 
-    if let Some(primary_default) = rustok_api::locale_primary_language(tenant_default_locale)
-        && locale_map
-            .get(primary_default.as_str())
+    for candidate in rustok_api::build_locale_candidates([Some(tenant_default_locale)], true) {
+        if locale_map
+            .get(candidate.as_str())
             .is_some_and(|record| record.is_enabled)
-    {
-        return primary_default;
+        {
+            return candidate;
+        }
     }
 
     locales
@@ -855,6 +857,31 @@ mod tests {
             constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "ru"),
             "en"
         );
+    }
+
+    #[test]
+    fn tenant_locale_snapshot_preserves_script_and_regional_parents() {
+        for (requested, parent, generic) in [
+            ("zh-Hant-TW", "zh-Hant", "zh"),
+            ("es-MX", "es-419", "es"),
+        ] {
+            let policy = TenantLocaleSnapshot {
+                default_locale: "en".into(),
+                locales: ["en", generic, parent]
+                    .into_iter()
+                    .map(|locale| TenantLocaleRecord {
+                        locale: locale.into(),
+                        is_enabled: true,
+                        is_default: locale == "en",
+                        fallback_locale: None,
+                    })
+                    .collect(),
+            };
+            let (effective, admission) = locale_snapshot(&policy, Some(requested));
+            assert_eq!(effective, parent);
+            assert_eq!(admission.default_locale(), "en");
+            assert_eq!(locale_snapshot(&policy, Some("und")).0, "en");
+        }
     }
 
     #[test]

@@ -1145,7 +1145,7 @@ async fn build_ws_connection_data(
         runtime_ctx.settings(),
         current_user.oauth_app_id(),
         crate::middleware::channel::ChannelRequestLocales {
-            effective: Some(locale.to_string()),
+            effective: Some(locale.clone()),
             fallback: Some(site_locales.default_locale().to_owned()),
         },
     )
@@ -1192,7 +1192,7 @@ async fn build_ws_connection_data(
         channel_resolution_source: channel
             .as_ref()
             .map(|channel| channel.resolution_source.clone()),
-        locale: locale.to_string(),
+        locale: locale.clone(),
         correlation_id: uuid::Uuid::new_v4().to_string(),
     };
     let mut data = Data::default();
@@ -1205,7 +1205,8 @@ async fn build_ws_connection_data(
     data.insert(runtime_ctx.db_clone());
     data.insert(runtime_ctx);
     data.insert(registry);
-    data.insert(locale);
+    // Match HTTP: the system-message enum is a rendering projection only.
+    data.insert(Locale::parse(&locale).unwrap_or_default());
     data.insert(site_locales);
     data.insert(request_context);
     data.insert(tenant_ctx);
@@ -1236,17 +1237,14 @@ async fn resolve_ws_locale(
     runtime_ctx: &ServerRuntimeContext,
     tenant_ctx: &TenantContext,
     requested_locale: Option<&str>,
-) -> Result<(Locale, rustok_api::SiteLocaleAdmission), async_graphql::Error> {
-    let (effective, policy) = crate::middleware::locale::resolve_tenant_locale_snapshot(
+) -> Result<(String, rustok_api::SiteLocaleAdmission), async_graphql::Error> {
+    crate::middleware::locale::resolve_tenant_locale_snapshot(
         runtime_ctx,
         tenant_ctx.id,
         requested_locale,
     )
     .await
-    .map_err(|_| async_graphql::Error::new("Tenant locale policy unavailable"))?;
-    let locale = Locale::parse(&effective)
-        .ok_or_else(|| async_graphql::Error::new("Invalid tenant locale policy"))?;
-    Ok((locale, policy))
+    .map_err(|_| async_graphql::Error::new("Tenant locale policy unavailable"))
 }
 
 pub(crate) const GRAPHQL_HTTP_PATH: &str = "/api/graphql";
@@ -2384,51 +2382,43 @@ mod tests {
         );
     }
 
-    #[test]
-    fn websocket_locale_selection_prefers_enabled_requested_locale() {
-        let policy = rustok_tenant::TenantLocalePolicyProjection {
-            tenant_id: uuid::Uuid::new_v4(),
-            revision: 1,
-            default_locale: rustok_api::TenantLocale::new("en").expect("valid locale"),
-            locales: vec![
-                rustok_tenant::TenantLocalePolicyEntry {
-                    locale: rustok_api::TenantLocale::new("en").expect("valid locale"),
-                    name: "English".to_string(),
-                    native_name: "English".to_string(),
-                    is_default: true,
-                    is_enabled: true,
-                    fallback_locale: None,
-                },
-                rustok_tenant::TenantLocalePolicyEntry {
-                    locale: rustok_api::TenantLocale::new("de-DE").expect("valid locale"),
-                    name: "German".to_string(),
-                    native_name: "Deutsch".to_string(),
-                    is_default: false,
-                    is_enabled: false,
-                    fallback_locale: Some(
-                        rustok_api::TenantLocale::new("en").expect("valid locale"),
-                    ),
-                },
-            ],
-        };
+    #[tokio::test]
+    #[serial]
+    async fn websocket_locale_selection_preserves_full_runtime_identity() {
+        let db = rustok_test_utils::db::setup_test_db_with_migrations::<Migrator>().await;
+        let runtime = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        tenant::init_tenant_cache_infrastructure(&runtime, &CacheService::from_url(None))
+            .await
+            .expect("initialize tenant cache");
 
-        let select = |requested: Option<&str>| {
-            let requested = requested.and_then(rustok_api::normalize_locale_tag);
-            requested
-                .as_deref()
-                .and_then(|value| {
-                    policy
-                        .locales
-                        .iter()
-                        .find(|entry| entry.is_enabled && entry.locale.as_str() == value)
-                        .map(|entry| entry.locale.as_str().to_string())
-                })
-                .unwrap_or_else(|| policy.default_locale.as_str().to_string())
-        };
-
-        assert_eq!(select(Some("en")), "en");
-        assert_eq!(select(Some("de-DE")), "en");
-        assert_eq!(select(Some("fr")), "en");
+        for (slug, default_locale) in [("ws-locale-de", "de-DE"), ("ws-locale-ja", "ja")] {
+            let now = chrono::Utc::now();
+            rustok_tenant::entities::tenant::ActiveModel {
+                id: Set(uuid::Uuid::new_v4()),
+                name: Set(slug.to_owned()),
+                slug: Set(slug.to_owned()),
+                domain: Set(None),
+                settings: Set(serde_json::json!({})),
+                default_locale: Set(default_locale.to_owned()),
+                is_active: Set(true),
+                created_at: Set(now.into()),
+                updated_at: Set(now.into()),
+            }
+            .insert(&db)
+            .await
+            .expect("tenant should insert");
+            let tenant_ctx = tenant::resolve_tenant_context_by_slug(&runtime, slug)
+                .await
+                .expect("resolve tenant");
+            for requested in [None, Some(default_locale), Some("und"), Some("fr")] {
+                let (effective, policy) =
+                    super::resolve_ws_locale(&runtime, &tenant_ctx, requested)
+                        .await
+                        .expect("valid tenant locale must admit the handshake");
+                assert_eq!(effective, default_locale);
+                assert_eq!(policy.default_locale(), default_locale);
+            }
+        }
     }
 
     #[test]

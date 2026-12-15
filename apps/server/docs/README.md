@@ -1,5 +1,11 @@
 # Documentation: `apps/server`
 
+HTTP and GraphQL WebSocket preserve the complete tenant-admitted locale in
+request and Channel context. The legacy system-message language enum is only
+a rendering projection and cannot reject a valid runtime locale. Tenant
+locale fallback uses the shared script-aware and regional-parent chain.
+Mounted verification remains pending.
+
 ## Native Cart dependency admission
 
 The server exposes `mod-tax` and includes it in the default native commerce feature list. Cart selects Tax, Region and Fulfillment and its declared owner dependencies feed the existing installation preview, manifest removal protection and lifecycle validation. Existing snapshots without Tax need a reviewed composition upgrade; no automatic snapshot mutation or completed runtime proof is claimed.

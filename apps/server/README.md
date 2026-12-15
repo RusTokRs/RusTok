@@ -38,6 +38,12 @@ The default native commerce composition now includes Tax, and Cart's package and
 
 ## Responsibilities
 
+HTTP and GraphQL WebSocket preserve the complete tenant-admitted locale in
+request and Channel context. The legacy system-message language enum is only
+a rendering projection and cannot reject a valid runtime locale. Tenant
+locale fallback uses the shared script-aware and regional-parent chain.
+Mounted verification remains pending.
+
 RBAC generation-watchdog pre-migration diagnostics distinguish the
 RBAC generation table from unrelated missing relations. Shutdown
 interrupts pending watchdog admission, and multi-stage module
