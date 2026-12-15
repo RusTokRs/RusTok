@@ -111,3 +111,43 @@ test("bound no-argument macro checks its actual key", () => {
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /declares Fluent variables \[name\]/);
 });
+
+test("inline argument constructors are checked for exact value and attribute schemas", () => {
+  const catalog = "app-label = { $name }\n    .hint = { $hint }\n";
+  for (const call of [
+    'MESSAGES.format(locale, "app-label", Some(&fluent_args!(name = user)), "Label")',
+    'translator.try_format("app-label", Some(&rustok_ui_i18n::try_fluent_args!("name" => user)?))',
+    'translator.format_attribute("app-label", "hint", Some(&fluent_args!{hint = text}), "Hint")',
+    'MESSAGES.try_format_attribute(locale, "app-label", "hint", Some(&try_fluent_args!(hint = text).unwrap()))',
+  ]) {
+    const result = run(catalog, "fn render() { " + call + "; }");
+    assert.equal(result.status, 0, result.output);
+  }
+  const wrong = run(catalog,
+    'fn render() { MESSAGES.format_attribute(locale, "app-label", "hint", Some(&fluent_args!(name = user)), "Hint"); }');
+  assert.equal(wrong.status, 1, wrong.output);
+  assert.match(wrong.output, /unknown arguments \[name\]/);
+  assert.match(wrong.output, /missing declared arguments \[hint\]/);
+});
+
+test("None and empty inline argument sets cannot satisfy declared variables", () => {
+  for (const args of ["None", "Option::None", "Some(&fluent_args!())"]) {
+    const result = run("app-label = { $name }\n",
+      'fn render() { translator.try_format("app-label", ' + args + '); }');
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /declares Fluent variables \[name\]/);
+  }
+});
+
+test("dynamic function argument sets are not guessed", () => {
+  const result = run("app-label = { $name }\n",
+    'fn render() { MESSAGES.format(locale, "app-label", Some(&args), "Label"); }');
+  assert.equal(result.status, 0, result.output);
+});
+
+test("bound t method selects the value schema", () => {
+  const result = run("app-label = { $name }\n",
+    'fn render() { translator.t("app-label", "Label"); }');
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /declares Fluent variables \[name\]/);
+});

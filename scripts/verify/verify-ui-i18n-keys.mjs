@@ -49,13 +49,13 @@ const ARGUMENT_BASELINE_PATH = path.join(
 
 /** Call shapes and the zero-based argument index that carries the key. */
 const FUNCTION_CALLS = new Map([
-  ["t", { key: 1, fallback: 2 }],
-  ["t_for_locale", { key: 1, fallback: 2 }],
-  ["format", { key: 1, fallback: 3, acceptsArguments: true }],
-  ["try_format", { key: 1, acceptsArguments: true }],
-  ["try_format_with_locale", { key: 1, acceptsArguments: true }],
-  ["format_attribute", { key: 1, attribute: 2, fallback: 4, acceptsArguments: true }],
-  ["try_format_attribute", { key: 1, attribute: 2, acceptsArguments: true }],
+  ["t", { key: 1, fallback: 2, arity: 3, bound: true }],
+  ["t_for_locale", { key: 1, fallback: 2, arity: 3 }],
+  ["format", { key: 1, fallback: 3, argument: 2, arity: 4, bound: true }],
+  ["try_format", { key: 1, argument: 2, arity: 3, bound: true }],
+  ["try_format_with_locale", { key: 1, argument: 2, arity: 3, bound: true }],
+  ["format_attribute", { key: 1, attribute: 2, fallback: 4, argument: 3, arity: 5, bound: true }],
+  ["try_format_attribute", { key: 1, attribute: 2, argument: 3, arity: 4, bound: true }],
 ]);
 
 const MACRO_CALLS = new Map([
@@ -147,7 +147,7 @@ function splitArguments(source, openParenIndex) {
     }
     if (character === "(" || character === "[" || character === "{") {
       depth += 1;
-      if (depth === 1 && character === "(") continue;
+      if (index === openParenIndex) continue;
       current += character;
       continue;
     }
@@ -202,6 +202,26 @@ function macroArgumentNames(args) {
   };
 }
 
+// Recognize only self-contained argument constructors. Variables, helper
+// results and other expressions may contain arbitrary names at runtime.
+function inlineArgumentNames(argument) {
+  const expression = argument.trim();
+  if (/^(?:(?:::)?(?:core|std)::option::Option::|Option::)?None$/.test(expression)) {
+    return { known: [], complete: true };
+  }
+
+  const prefix = /^(?:(?:::)?(?:core|std)::option::Option::|Option::)?Some\s*\(\s*&\s*(?:(?:::)?[a-zA-Z_][a-zA-Z0-9_]*::)*(fluent_args|try_fluent_args)\s*!\s*([({[])/.exec(expression);
+  if (!prefix) return null;
+  const parsed = splitArguments(expression, prefix[0].length - 1);
+  if (!parsed) return null;
+
+  const suffix = expression.slice(parsed.endIndex + 1).trim();
+  if (prefix[1] === "fluent_args" && suffix !== ")") return null;
+  if (prefix[1] === "try_fluent_args"
+      && !/^(?:\?|\.\s*unwrap\s*\(\s*\))\s*\)$/.test(suffix)) return null;
+  return macroArgumentNames(parsed.args);
+}
+
 const CALL_RE = /\b([a-zA-Z_][a-zA-Z0-9_]*)\s*(!?)\s*\(/g;
 
 function extractOccurrences(source) {
@@ -218,6 +238,18 @@ function extractOccurrences(source) {
     const openParenIndex = code.indexOf("(", match.index + name.length);
     const parsed = splitArguments(code, openParenIndex);
     if (!parsed) continue;
+
+    if (!bang) {
+      if (parsed.args.length === spec.arity - 1 && spec.bound
+          && code.slice(0, match.index).trimEnd().endsWith(".")) {
+        spec = { ...spec, key: spec.key - 1 };
+        for (const field of ["fallback", "attribute", "argument"]) {
+          if (spec[field] !== undefined) spec[field]--;
+        }
+      } else if (parsed.args.length !== spec.arity) {
+        continue;
+      }
+    }
 
     // t!(translator, key, fallback, ...) is distinct from the unbound
     // t!(catalog, locale, key, fallback, ...) form.
@@ -246,6 +278,10 @@ function extractOccurrences(source) {
     // A dynamic attribute cannot be resolved to a specific pattern statically.
     if (spec.attribute !== undefined && attribute === null) continue;
 
+    const argumentNames = spec.argumentsFrom !== undefined
+      ? macroArgumentNames(parsed.args.slice(spec.argumentsFrom))
+      : spec.argument !== undefined ? inlineArgumentNames(parsed.args[spec.argument]) : null;
+
     occurrences.push({
       line: code.slice(0, match.index).split("\n").length,
       call: bang ? `${name}!` : name,
@@ -254,14 +290,12 @@ function extractOccurrences(source) {
       attribute,
       fallback:
         spec.fallback === undefined ? null : literalOf(parsed.args[spec.fallback]),
-      // The macro forms carry arguments only when pairs follow the fallback.
-      // Function forms with an argument slot are not statically checked for
-      // individual argument names.
-      argumentNames: spec.argumentsFrom === undefined
-        ? null : macroArgumentNames(parsed.args.slice(spec.argumentsFrom)),
+      argumentNames,
+      // Unknown argument expressions may supply names; do not guess.
       suppliesArguments: spec.argumentsFrom !== undefined
         ? parsed.args.length > spec.argumentsFrom
-        : spec.acceptsArguments === true,
+        : spec.argument !== undefined
+          && (argumentNames === null || !argumentNames.complete || argumentNames.known.length > 0),
     });
   }
 
