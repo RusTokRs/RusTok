@@ -557,7 +557,7 @@ fn raw_datetime_callback_rejects_invalid_numeric_options() {
     };
     args.set("instant", FluentValue::Number(FluentNumber::new(0.0, options)));
     let mut errors = Vec::new();
-    bundle.format_pattern(pattern, Some(&args), &mut errors);
+    let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
     assert!(!errors.is_empty());
 
     args.set("instant", 0);
@@ -571,7 +571,7 @@ fn raw_datetime_callback_rejects_invalid_numeric_options() {
 fn datetime_fallback_uses_source_catalog_locale_and_does_not_mask_errors() {
     const EN: &str = r#"
 fallback-only = { DATETIME($instant, dateStyle: "long", timeZone: "Asia/Tokyo") }
-shared = English fallback
+shared = English fallback { $instant }
 "#;
     const DE: &str = r#"
 shared = { DATETIME($instant, dateStyle: "long", timeZone: "Asia/Tokyo") }
