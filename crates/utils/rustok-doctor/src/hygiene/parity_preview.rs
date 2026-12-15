@@ -256,13 +256,61 @@ const CORPUS: &[&str] = &[
     "crates/utils/rustok-doctor/tests/logic.rs",
 ];
 
+// Corpus-wide readiness is distinct from per-file rehearsal. A ready row
+// still requires manual review, scoped verification and explicit approval.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CorpusRow {
+    shared: usize,
+    non_control_shared: usize,
+    legacy_only: usize,
+    unassessed: usize,
+    preview_only: usize,
+    excluded: usize,
+    conditional: usize,
+    multiple: usize,
+    incomplete_files: usize,
+}
+
+impl CorpusRow {
+    fn observe(&mut self, rule: &'static str, report: &Report, control: bool) {
+        let count = |keys: &BTreeSet<Key>| keys.iter().filter(|(id, _)| *id == rule).count();
+        let shared = count(&report.shared);
+        self.shared += shared;
+        if !control { self.non_control_shared += shared; }
+        self.legacy_only += count(&report.legacy_only);
+        self.unassessed += count(&report.unassessed_legacy);
+        self.preview_only += count(&report.preview_only);
+        self.excluded += count(&report.excluded);
+        let sql = rule == RAW_SQL_INTERP.id();
+        self.conditional += if sql { report.conditional_sql.len() } else {
+            count(&report.conditional_validation)
+        };
+        self.multiple += report.multiple_evidence.iter()
+            .filter(|((id, _), _)| *id == rule).count();
+        self.incomplete_files += usize::from(report.parse_failed
+            || if sql { report.sql_incomplete } else { report.validation_incomplete });
+    }
+
+    fn blockers(&self) -> Vec<&'static str> {
+        let mut blockers = Vec::new();
+        if self.non_control_shared == 0 { blockers.push("no non-control shared positive"); }
+        if self.legacy_only != 0 { blockers.push("legacy-only keys"); }
+        if self.unassessed != 0 { blockers.push("unassessed legacy keys"); }
+        if self.preview_only != 0 { blockers.push("preview-only keys"); }
+        if self.conditional != 0 { blockers.push("conditional evidence"); }
+        if self.multiple != 0 { blockers.push("multiple witnesses"); }
+        if self.incomplete_files != 0 { blockers.push("incomplete files"); }
+        blockers
+    }
+}
+
 #[test]
 #[ignore = "explicit repository corpus review; inspect every reported delta"]
 fn compare_selected_repository_corpus() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut totals = BTreeMap::new();
     for rule in std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES) {
-        totals.insert(rule, [0usize; 8]);
+        totals.insert(rule, CorpusRow::default());
     }
     for relative in CORPUS {
         let path = workspace.join(relative);
@@ -272,25 +320,19 @@ fn compare_selected_repository_corpus() {
         assert!(original.len() <= 500_000, "oversized corpus file: {relative}");
         let report = compare(Path::new(relative), &original);
         println!("{relative}: {report:#?}");
-        for (rule, counts) in &mut totals {
-            for (index, keys) in [&report.shared, &report.legacy_only,
-                &report.unassessed_legacy, &report.preview_only, &report.excluded].into_iter().enumerate()
-            {
-                counts[index] += keys.iter().filter(|(id, _)| id == rule).count();
-            }
-            let sql = *rule == RAW_SQL_INTERP.id();
-            counts[5] += if sql { report.conditional_sql.len() } else {
-                report.conditional_validation.iter().filter(|(id, _)| id == rule).count()
-            };
-            counts[6] += report.multiple_evidence.iter().filter(|((id, _), _)| id == rule).count();
-            counts[7] += usize::from(report.parse_failed || if sql { report.sql_incomplete } else { report.validation_incomplete });
+        // Explicit test-path control cannot establish non-control coverage.
+        // Non-control matches are still candidates, not verified defects.
+        let control = relative.starts_with("crates/utils/rustok-doctor/tests/");
+        for (&rule, row) in &mut totals {
+            row.observe(rule, &report, control);
         }
     }
-    println!("rule | shared | legacy-only | unassessed | preview-only | excluded | conditional | multiple keys | incomplete files");
-    for (rule, counts) in totals {
-        println!("{rule}: {counts:?}");
+    for (rule, row) in totals {
+        let blockers = row.blockers();
+        let status = if blockers.is_empty() { "ready for review" } else { "blocked" };
+        println!("{rule}: {row:?}; {status}; blockers={blockers:?}");
     }
-    println!("Observation only: zero observed positives is not parity; review per-file evidence before any approval.");
+    println!("Observation only: no production approval; review every per-file witness and exclusion.");
 }
 
 #[test]
@@ -396,4 +438,105 @@ fn parse_failure_rehearsal_preserves_all_legacy_keys_even_with_approval() {
     let (owners, keys) = report.rehearsal(&approved);
     assert!(owners.values().all(|owner| *owner == Producer::Legacy));
     assert_eq!(keys, Observed::scan(path, source).legacy);
+}
+
+#[test]
+fn every_migrated_rule_retains_a_known_legacy_positive() {
+    let cases = [
+        (RAW_SQL_INTERP.id(), 2, r#"fn f(db: Db, input: i32) {
+    db.execute_unprepared(&format!("SELECT {}", input));
+}"#),
+        ("P-CHECK-THEN-UNWRAP", 2, r#"fn f(value: Option<u8>) {
+    if value.is_some() { value.unwrap(); }
+}"#),
+        ("P-RUST-INVERTED-RESULT-GUARD", 2, r#"fn f(value: Result<(), E>) -> Result<(), E> {
+    if value.is_err() { return Ok(()); }
+    Err(error)
+}"#),
+        ("P-RUST-IGNORED-VALIDATION-RESULT", 2, r#"fn f(input: Input) {
+    validate(input);
+}"#),
+        ("P-RUST-VALIDATION-BEFORE-SUCCESS", 3, r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(&input);
+    Ok(())
+}"#),
+        ("P-RUST-GUARD-TARGET-MISMATCH", 3, r#"fn f(actor: Input, target: Input) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    save(target)?;
+    Ok(())
+}"#),
+        ("P-RUST-MUTATION-BEFORE-VALIDATION", 3, r#"fn f(input: Input) -> Result<(), E> {
+    save(input)?;
+    if !validate(input) { return Err(error); }
+    Ok(())
+}"#),
+        ("P-RUST-VALIDATION-RESULT-REPLACED", 3, r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    decision = true;
+}"#),
+        ("P-RUST-STALE-VALIDATION", 5, r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    let decision = validate(input);
+    input = other;
+    if !decision { return Err(error); }
+    save(input)?;
+    Ok(())
+}"#),
+    ];
+    let mut covered = BTreeSet::new();
+    let path = Path::new("src/service.rs");
+    for (rule, line, source) in cases {
+        assert!(covered.insert(rule), "duplicate fixture rule: {rule}");
+        let report = compare(path, source);
+        let key = (rule, line);
+        assert!(report.shared.contains(&key), "{rule}: {report:?}");
+        assert!(report.witnesses.iter().any(|witness|
+            witness.key == key && !witness.excluded
+            && source.get(witness.source.clone()).is_some_and(|value| !value.is_empty())
+            && source.get(witness.sink.clone()).is_some_and(|value| !value.is_empty())),
+            "{rule}: missing original evidence");
+        assert_eq!(report, compare(path, source), "{rule}: nondeterministic report");
+    }
+    assert_eq!(covered, std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES).collect());
+}
+
+#[test]
+fn corpus_readiness_rejects_vacuous_and_control_only_coverage() {
+    let rule = RAW_SQL_INTERP.id();
+    let mut row = CorpusRow::default();
+    assert_eq!(row.blockers(), ["no non-control shared positive"]);
+    let report = Report { shared: BTreeSet::from([(rule, 2)]), ..Report::default() };
+    row.observe(rule, &report, true);
+    assert_eq!(row.shared, 1);
+    assert_eq!(row.blockers(), ["no non-control shared positive"]);
+    row.observe(rule, &report, false);
+    assert_eq!(row.non_control_shared, 1);
+    assert!(row.blockers().is_empty());
+}
+
+#[test]
+fn corpus_readiness_keeps_all_blockers_and_rule_groups_independent() {
+    let sql = RAW_SQL_INTERP.id();
+    let validation = "P-RUST-IGNORED-VALIDATION-RESULT";
+    let report = Report {
+        shared: BTreeSet::from([(sql, 2), (validation, 3)]),
+        legacy_only: BTreeSet::from([(validation, 4)]),
+        unassessed_legacy: BTreeSet::from([(validation, 5)]),
+        preview_only: BTreeSet::from([(validation, 6)]),
+        excluded: BTreeSet::from([(sql, 7)]),
+        conditional_validation: BTreeSet::from([(validation, 3)]),
+        multiple_evidence: vec![((validation, 3), 2)],
+        validation_incomplete: true,
+        ..Report::default()
+    };
+    let mut sql_row = CorpusRow::default();
+    let mut validation_row = CorpusRow::default();
+    sql_row.observe(sql, &report, false);
+    validation_row.observe(validation, &report, false);
+    assert_eq!(sql_row.excluded, 1);
+    assert!(sql_row.blockers().is_empty());
+    assert_eq!(validation_row.blockers(), ["legacy-only keys", "unassessed legacy keys",
+        "preview-only keys", "conditional evidence", "multiple witnesses", "incomplete files"]);
+    let failed = Report { parse_failed: true, ..Report::default() };
+    sql_row.observe(sql, &failed, false);
+    assert_eq!(sql_row.blockers(), ["incomplete files"]);
 }

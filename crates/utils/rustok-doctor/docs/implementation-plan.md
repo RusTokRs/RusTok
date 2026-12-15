@@ -252,14 +252,24 @@ target work and evidence, not functionality that already exists.
   static SQL controls); known production positives are not yet measured.
   Print a deterministic nine-rule summary alongside per-file witnesses;
   counts are observations, not approvals. Input main: `f69ffa7f7d4e5d444ed29d581ed62044799354b1`.
-- Next implementation task: D04.3 — review actual corpus output, expand
-  representative known production positives where coverage is absent, and
-  reconcile any remaining multiline or statement-anchor deltas.
+- D04.3 positive coverage and acceptance-gate slice: add one exact shared
+  legacy-positive fixture per migrated rule (nine cases with non-excluded
+  original witnesses and deterministic reports). Distinguish corpus shared
+  positives outside the explicit test-path control from control-only coverage;
+  per-rule review blockers include absent positives, deltas, unassessed keys,
+  conditional/multiple witnesses and incomplete files. Exclusions remain
+  visible for manual review. Three regression tests authored, unrun. No
+  evidence of real production positives or approval yet. Input main:
+  `508298d799541ce6b507725186ae5df85aeaaf18`.
+- Next implementation task: D04.3 — execute scoped checks and corpus runner,
+  identify representative verified production positives for missing rules,
+  review remaining diagnostic-anchor and semantic deltas, and record per-rule
+  acceptance decisions. Do not infer approval from a ready-for-review row.
   D04.1/D04.2 scoped verification, D03 real-consumer exit evidence and
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 final corpus reconciliation (see above).
+- Latest implementation slice: D04.3 positive coverage and acceptance gate (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1191,7 +1201,13 @@ domain-specific logic in the engine. Resource and uncertainty behavior is tested
   observations; a passing runner is not a parity approval. Review all
   shared/legacy-only/preview-only/unassessed keys, exclusions and multiplicity.
   The nine-rule summary counts file-local keys, conditional and multiple
-  evidence and incomplete files; zero observed positives is not approval.
+  evidence and incomplete files. The explicit Doctor test-path control does
+  not establish non-control positive coverage. Rows with no non-control
+  shared positives or unresolved evidence are blocked; a ready-for-review
+  row is not approval and its exclusions/semantics still require review.
+  The separate `every_migrated_rule_retains_a_known_legacy_positive` unit
+  fixture pins a shared rule/line and original evidence for all nine rules;
+  synthetic positives do not count as production corpus evidence.
   Expand the selected corpus with representative known production positives
   before acceptance. No corpus execution or measured parity is recorded yet.
   Cutover contract (proposed, test-only rehearsal): one producer owns each
