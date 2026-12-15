@@ -1174,3 +1174,58 @@ fn decimal_number_rejects_unsafe_integer_literals_at_catalog_admission() {
     assert!(build_fluent_bundle("en", source).is_ok());
     assert!(extract_locale_entry_schemas("en", source).is_ok());
 }
+
+#[test]
+fn number_preserves_signed_zero_and_nested_precision_transitions() {
+    const SOURCE: &str = r#"
+zero = { NUMBER($n) }
+rounded = { NUMBER($n, maximumFractionDigits: 0) }
+fixed = { NUMBER($n, minimumFractionDigits: 2, maximumFractionDigits: 2) }
+nested-zero = { NUMBER(NUMBER($n, maximumFractionDigits: 0), minimumFractionDigits: 2) }
+exact-zero = { NUMBER($n, maximumFractionDigits: 0) ->
+    [0] exact
+   *[other] other
+}
+literal-zero = { NUMBER(-0.00) }
+significant-to-fraction = { NUMBER(NUMBER($n, minimumSignificantDigits: 3), maximumFractionDigits: 2) }
+fraction-to-significant = { NUMBER(NUMBER($n, minimumFractionDigits: 3), maximumSignificantDigits: 2) }
+nested-fraction-category = { NUMBER(NUMBER($n, minimumSignificantDigits: 3), maximumFractionDigits: 2) ->
+    [one] one
+   *[other] other
+}
+nested-significant-category = { NUMBER(NUMBER($n, minimumFractionDigits: 3), maximumSignificantDigits: 2) ->
+    [one] one
+   *[other] other
+}
+nested-padding = { NUMBER(NUMBER($n, minimumIntegerDigits: 4, useGrouping: 0), minimumFractionDigits: 2) }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, n, expected) in [
+        ("zero", -0.0, "-0"),
+        ("zero", 0.0, "0"),
+        ("rounded", -0.4, "-0"),
+        ("rounded", -0.5, "-1"),
+        ("rounded", 0.4, "0"),
+        ("fixed", -0.004, "-0.00"),
+        ("nested-zero", -0.4, "-0.00"),
+        ("exact-zero", -0.4, "exact"),
+        ("literal-zero", 0.0, "-0.00"),
+        ("significant-to-fraction", 1.0, "1.00"),
+        ("fraction-to-significant", 1.0, "1"),
+        ("nested-fraction-category", 1.0, "other"),
+        ("nested-significant-category", 1.0, "one"),
+        ("nested-padding", 1.0, "0001.00"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}: {n}");
+        }
+    }
+}

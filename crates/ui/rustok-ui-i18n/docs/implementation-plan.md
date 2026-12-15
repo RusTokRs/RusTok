@@ -861,3 +861,15 @@ The Next implementation already checks this boundary; matching runtime
 vectors cover both signs, exact variant selection, nested rounding and the
 19-digit fractional boundary. Rust admission still rejects unsafe literals
 earlier than Next resolution. Scoped verification is pending.
+
+### Signed zero and nested NUMBER precision
+
+The Rust NUMBER normalizer explicitly preserves the original decimal sign
+when applying rounding, including negative magnitudes that become zero.
+Signed zero remains equal to zero for exact variant matching and does not
+change CLDR plural operands. Shared regression vectors cover literal and
+argument negative zero, half-expand ties, nested fraction/significant
+precision transitions, retained integer padding and grouping, and plural
+selection after normalization. These vectors are authored but unexecuted.
+External FluentNumber option admission and TypeScript source/distribution
+alignment remain separate work; no broad parity claim is made.

@@ -232,7 +232,10 @@ and are **not** implemented by the current runtime:
   Explicit rounding uses half-expand and updates the selector value and visible
   fraction scale before plural selection. An explicit maximum fraction precision
   clamps inherited literal/nested NUMBER scale instead of erasing it. An explicit minimum is a padding floor and retains inherited scale within the maximum. Fraction and significant digit options
-  cannot be mixed in the same call. Rounded values must remain representable by
+  cannot be mixed in the same call. Nested calls can change precision mode after
+  the inner value is normalized; sign is retained when a negative number rounds
+  to zero, while exact selectors treat both zero signs equally.
+  Rounded values must remain representable by
   Fluent's bounded f64/u64 plural contract. Decimal NUMBER additionally enforces
   the shared JavaScript safe-integer magnitude (2^53 - 1) before and after rounding,
   including directly authored NUMBER operands. Raw interpolation and dimension

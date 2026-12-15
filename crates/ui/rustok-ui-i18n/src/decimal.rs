@@ -248,6 +248,7 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
     }
 
     let mut decimal = Decimal::try_from_str(&number.value.to_string()).ok()?;
+    let original_sign = decimal.sign;
     let minimum_fraction = if significant {
         let minimum = i16::try_from(opts.minimum_significant_digits.unwrap_or(1)).ok()?;
         let maximum = i16::try_from(
@@ -287,6 +288,10 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
     // Fluent still represents the selector as f64. Refuse a rounded decimal
     // that would change value on that conversion; use the exact formatter for
     // quantities beyond Fluent's representable range.
+    // Intl's default signDisplay preserves negative zero, including when a
+    // negative magnitude rounds to zero. Keep the sign independently of the
+    // decimal rounding operation; exact and plural matching use the magnitude.
+    decimal.sign = original_sign;
     let canonical = decimal.to_string();
     number.value = canonical.parse::<f64>().ok()?;
     if number.value.to_string() != canonical {
