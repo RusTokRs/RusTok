@@ -425,3 +425,39 @@ rounded = { NUMBER($ratio, style: "percent", maximumFractionDigits: 2, useGroupi
         }
     }
 }
+
+#[test]
+fn dimension_parity_exact_currency_and_percent_half_expand_vectors() {
+    const SOURCE: &str = r#"
+money = { NUMBER($amount, style: "currency", currency: "USD") }
+ratio = { NUMBER($ratio, style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2) }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+
+    // Shared vectors with next-fluent's explicit CURRENCY/PERCENT options.
+    // The common subset supplies money scale from the domain, not ISO defaults.
+    for (key, arg, value, expected) in [
+        ("money", "amount", "9007199254740993.2500", "$9,007,199,254,740,993.2500"),
+        ("money", "amount", "-12.3400", "-$12.3400"),
+        ("money", "amount", "00012.3400", "$12.3400"),
+        ("ratio", "ratio", "0.12505", "12.51%"),
+        ("ratio", "ratio", "-0.12505", "-12.51%"),
+        ("ratio", "ratio", "0.00005", "0.01%"),
+        ("ratio", "ratio", "-0.00005", "-0.01%"),
+        ("ratio", "ratio", "0.99995", "100.00%"),
+        ("ratio", "ratio", "0.12", "12.00%"),
+    ] {
+        let mut args = FluentArgs::new();
+        args.set(arg, value);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}: {value}");
+        }
+    }
+}
