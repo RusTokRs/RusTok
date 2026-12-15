@@ -7,7 +7,7 @@
 - Core DTOs & Models: `SubscriberStatus`, `CampaignStatus`, `SubscribeInput`, `CreateCampaignInput`, `ScheduleCampaignInput`, `NewsletterContentItem`, `ContentFetchRequest`.
 
 ## Platform Capability Bindings
-- **Core Module Registration**: Exposes `NewsletterModule` implementing `RusToKModule` (slug `"newsletter"`, kind `ModuleKind::Optional`, dependencies `["email"]`) and `MigrationSource`.
+- **Core Module Registration**: Exposes `NewsletterModule` implementing `RusToKModule` (slug `"newsletter"`, kind `ModuleKind::Optional`, dependencies `["email"]`) and `MigrationSource`. The owner declares the canonical Newsletter grant keys so the host can associate them with effective module availability.
 - **Subscriber & List Management**:
   - `SubscriberService`: Double opt-in confirmation tokens, subscription lists, status transitions (`Pending`, `Active`, `Unsubscribed`, `Suppressed`).
   - `NewsletterSubscriberPort`: Neutral port for subscribing, unsubscribing, and status inspection.

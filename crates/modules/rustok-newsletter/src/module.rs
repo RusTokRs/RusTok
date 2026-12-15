@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use rustok_api::Permission;
 use rustok_core::module::{
     HealthStatus, MigrationSource, ModuleKind, ModuleRuntimeExtensions, RusToKModule,
 };
@@ -48,6 +49,17 @@ impl RusToKModule for NewsletterModule {
         &["email"]
     }
 
+    fn permissions(&self) -> Vec<Permission> {
+        vec![
+            Permission::NEWSLETTER_CREATE,
+            Permission::NEWSLETTER_READ,
+            Permission::NEWSLETTER_UPDATE,
+            Permission::NEWSLETTER_DELETE,
+            Permission::NEWSLETTER_LIST,
+            Permission::NEWSLETTER_MANAGE,
+        ]
+    }
+
     fn register_runtime_extensions(
         &self,
         extensions: &mut ModuleRuntimeExtensions,
@@ -69,6 +81,20 @@ impl RusToKModule for NewsletterModule {
 mod tests {
     use super::NewsletterModule;
     use rustok_core::module::{HealthStatus, MigrationSource, ModuleKind, RusToKModule};
+
+    #[test]
+    fn module_declares_only_the_canonical_newsletter_permissions() {
+        use rustok_api::{Permission, Resource};
+
+        let declared = NewsletterModule::new().permissions();
+        let canonical: Vec<_> = Permission::CATALOG
+            .iter()
+            .copied()
+            .filter(|permission| permission.resource == Resource::Newsletter)
+            .collect();
+        assert_eq!(declared, canonical);
+        assert!(!declared.is_empty());
+    }
 
     #[tokio::test]
     async fn newsletter_module_metadata_and_health() {
