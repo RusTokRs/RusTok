@@ -859,6 +859,10 @@ impl<'ast> Lower<'ast> {
                             && path.path.get_ident().is_some() && path.attrs.is_empty())) =>
             {
                 let tail = self.expr(&value.right, from, depth)?;
+                let Some(Expr::Field(field)) = transparent(&value.left, MAX_DEPTH) else {
+                    return self.opaque(tail, expr.span());
+                };
+                let tail = self.expr(&field.base, tail, depth)?;
                 self.append(tail, NodeKind::FieldAssign(value), expr.span())
             }
             Expr::Reference(value) if matches!(transparent(&value.expr, MAX_DEPTH),

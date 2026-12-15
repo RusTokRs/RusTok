@@ -1571,7 +1571,7 @@ pub(crate) fn visit_ordered_mutations(
                     let Some(value) = analysis.graph.node(node) else { return true; };
                     if node != entry && matches!(&value.kind, NodeKind::Call(_) | NodeKind::Await(_)
                         | NodeKind::Try(_) | NodeKind::Opaque | NodeKind::Deferred(_)
-                        | NodeKind::Compound(_) | NodeKind::IteratorNext)
+                        | NodeKind::Compound(_) | NodeKind::IteratorNext | NodeKind::FieldAssign(_)
                     {
                         intervening = true;
                         break;
@@ -1666,7 +1666,7 @@ pub(crate) fn visit_success_before_mutations(
                 incomplete = true;
                 continue;
             };
-            sources.push((source_node, *assign, binding, definition));
+            sources.push((source_node, *assign, binding, base));
         }
 
         let mut sinks = Vec::new();
@@ -1728,7 +1728,7 @@ pub(crate) fn visit_success_before_mutations(
             sinks.push((sink_node, *expression, call_node, awaited_node, receiver));
         }
 
-        for &(source_node, source, base_binding, _base_definition) in &sources {
+        for &(source_node, source, base_binding, source_base) in &sources {
             let reached = match analysis.graph.reachable(source_node, None, &mut work) {
                 Ok(reached) => reached,
                 Err(_) => return true,
@@ -1804,7 +1804,7 @@ pub(crate) fn visit_success_before_mutations(
                 if intervening { continue; }
 
                 visit(&source, &sink, root.optional
-                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(&source))
+                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source_base))
                     || analysis.root.optional_expressions.contains(&std::ptr::from_ref(&sink)));
             }
         }
