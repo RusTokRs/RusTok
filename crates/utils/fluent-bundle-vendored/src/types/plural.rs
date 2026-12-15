@@ -7,7 +7,6 @@ use crate::types::FluentNumberType;
 
 pub struct PluralRules(pub IcuPluralRules);
 
-
 impl Memoizable for PluralRules {
     type Args = (FluentNumberType,);
     type Error = &'static str;
