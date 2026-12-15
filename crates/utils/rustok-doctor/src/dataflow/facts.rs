@@ -335,6 +335,7 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
     /// Unknown aliases are not interpreted as proof that two receivers differ.
     /// This is syntactic local-place evidence, not runtime object identity.
     pub(super) fn observed_reference_disjoint(&self, left: BindingId, right: BindingId) -> bool {
+        if left == right { return false; }
         let Some(entries) = &self.facts else { return false; };
         let (Some(a), Some(b)) = (entries.get(&left), entries.get(&right)) else { return false; };
         let (Aliases::Local(a_targets), Aliases::Local(b_targets)) = (&a.aliases, &b.aliases)
@@ -439,6 +440,7 @@ mod tests {
         let third = BindingId(2);
         let fourth = BindingId(3);
         let unknown = BindingId(4);
+        let other_target = BindingId(5);
         let mut flow = TestState::entry();
 
         let mut first_ref = BindingFacts::new(Origins::definition(DefinitionId(0)), Constant::Unknown);
@@ -452,10 +454,11 @@ mod tests {
         flow.replace(third, same_ref).unwrap();
 
         let mut other_ref = BindingFacts::new(Origins::definition(DefinitionId(2)), Constant::Unknown);
-        other_ref.aliases = Aliases::local(fourth);
-        other_ref.possible_aliases.insert(fourth);
+        other_ref.aliases = Aliases::local(other_target);
+        other_ref.possible_aliases.insert(other_target);
         flow.replace(fourth, other_ref).unwrap();
 
+        assert!(!flow.observed_reference_disjoint(second, second));
         assert!(!flow.observed_reference_disjoint(second, third));
         assert!(flow.observed_reference_disjoint(second, fourth));
         flow.replace(unknown, BindingFacts::unknown()).unwrap();
