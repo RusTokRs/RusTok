@@ -32,6 +32,7 @@ product-list-previousPage = Предыдущая страница
 product-list-nextPage = Следующая страница
 product-list-pageEmpty = На этой странице нет товаров.
 product-list-pagination = Страницы каталога
+product-list-page-number = Страница { $page }
 product-list-open = Открыть
 product-list-searchLabel = Поиск по каталогу
 product-list-searchPlaceholder = Поиск опубликованных товаров

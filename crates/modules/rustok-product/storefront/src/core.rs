@@ -1213,22 +1213,42 @@ pub(crate) fn catalog_pagination_labels(locale: Option<&str>) -> CatalogPaginati
     }
 }
 
-/// Owner counts and has_next bound links; an emptied page has a single recovery link.
-pub fn catalog_page_targets(
+/// The owner continuation bit permits an adjacent link even without an exact total.
+pub fn catalog_page_targets(page: u64, has_next: bool, empty: bool) -> (Option<u64>, Option<u64>) {
+    if !(1..=MAX_CATALOG_PAGE).contains(&page) {
+        return (None, None);
+    }
+    (
+        (page > 1).then(|| if empty { 1 } else { page - 1 }),
+        (!empty && has_next && page < MAX_CATALOG_PAGE).then(|| page + 1),
+    )
+}
+
+/// Only show numbered links when the observed page agrees with the owner's total.
+pub(crate) fn catalog_numbered_pages(
     page: u64,
     per_page: u64,
     total: u64,
     has_next: bool,
-    empty: bool,
-) -> (Option<u64>, Option<u64>) {
-    if empty {
-        return ((page > 1).then_some(1), None);
+    item_count: usize,
+) -> Option<Vec<Option<usize>>> {
+    if page == 0 || per_page == 0 || total == 0 || item_count == 0 {
+        return None;
     }
-    let last = total.div_ceil(per_page.max(1)).clamp(1, MAX_CATALOG_PAGE);
-    (
-        page.checked_sub(1).filter(|previous| *previous >= 1),
-        (has_next && page < last).then(|| page + 1),
-    )
+    let last = total.div_ceil(per_page);
+    if last > MAX_CATALOG_PAGE || page > last || has_next != (page < last) {
+        return None;
+    }
+    // Since page <= ceil(total / per_page), this offset is strictly below total.
+    let offset = (page - 1) * per_page;
+    let page_items = (total - offset).min(per_page);
+    if u64::try_from(item_count).ok()? != page_items {
+        return None;
+    }
+    Some(rustok_grid::pagination::pagination_items(
+        usize::try_from(page).ok()?,
+        usize::try_from(last).ok()?,
+    ))
 }
 
 /// Query of the current catalog page with one facet selection flipped.
@@ -1863,18 +1883,41 @@ mod tests {
         assert_eq!(parse_catalog_page(Some("002")), 2);
         assert_eq!(parse_catalog_page(Some("2147483647")), MAX_CATALOG_PAGE);
         assert_eq!(
-            catalog_page_targets(1, 12, 25, true, false),
+            catalog_page_targets(1, true, false),
             (None, Some(2))
         );
         assert_eq!(
-            catalog_page_targets(2, 12, 25, false, false),
+            catalog_page_targets(2, false, false),
             (Some(1), None)
         );
         assert_eq!(
-            catalog_page_targets(5, 12, 25, false, true),
+            catalog_page_targets(5, false, true),
             (Some(1), None)
         );
-        assert_eq!(catalog_page_targets(1, 12, 0, false, true), (None, None));
+        assert_eq!(catalog_page_targets(1, false, true), (None, None));
+        assert_eq!(
+            catalog_page_targets(MAX_CATALOG_PAGE, true, false),
+            (Some(MAX_CATALOG_PAGE - 1), None)
+        );
+        assert_eq!(catalog_page_targets(0, true, false), (None, None));
+    }
+
+    #[test]
+    fn catalog_numbered_pages_requires_a_consistent_owner_slice() {
+        assert_eq!(
+            catalog_numbered_pages(5, 12, 120, true, 12),
+            Some(vec![Some(1), None, Some(4), Some(5), Some(6), None, Some(10)])
+        );
+        assert_eq!(
+            catalog_numbered_pages(3, 12, 25, false, 1),
+            Some(vec![Some(1), Some(2), Some(3)])
+        );
+        assert_eq!(catalog_numbered_pages(3, 12, 25, true, 1), None);
+        assert_eq!(catalog_numbered_pages(2, 12, 25, true, 1), None);
+        assert_eq!(catalog_numbered_pages(4, 12, 25, false, 0), None);
+        assert_eq!(catalog_numbered_pages(1, 0, 25, true, 12), None);
+        assert_eq!(catalog_numbered_pages(1, 1, MAX_CATALOG_PAGE + 1, true, 1), None);
+        assert_eq!(catalog_numbered_pages(1, 12, 0, true, 12), None);
     }
 
     #[test]

@@ -25,7 +25,7 @@ import {
 import {
   catalogAppliedAttributesHref, catalogPageHref, catalogPageTargets, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
   catalogViewHref, normalizeCatalogSort, parseCatalogPage, parseCatalogView, recoverEmptyCatalogHref,
-  resetCatalogFilters, storefrontCatalogReturnHref,
+  resetCatalogFilters, standaloneCatalogPageTargets, storefrontCatalogReturnHref, verifiedCatalogLastPage,
 } from "./catalog/pagination.ts";
 import {
   buildProductSpecificationLabels,
@@ -183,6 +183,19 @@ test("catalog page routes use whole GraphQL Int values and recover after pages d
   assert.deepEqual(catalogPageTargets(2, 12, 25, false, false), { previous: 1, next: null });
   assert.deepEqual(catalogPageTargets(5, 12, 25, false, true), { previous: 1, next: null });
   assert.deepEqual(catalogPageTargets(1, 12, 0, false, true), { previous: null, next: null });
+});
+
+test("numbered catalog jumps require a consistent bounded owner slice", () => {
+  assert.equal(verifiedCatalogLastPage(5, 12, 120, true, 12), 10);
+  assert.equal(verifiedCatalogLastPage(3, 12, 25, false, 1), 3);
+  assert.equal(verifiedCatalogLastPage(3, 12, 25, true, 1), null);
+  assert.equal(verifiedCatalogLastPage(2, 12, 25, true, 1), null);
+  assert.equal(verifiedCatalogLastPage(4, 12, 25, false, 0), null);
+  assert.equal(verifiedCatalogLastPage(1, 0, 25, true, 12), null);
+  assert.equal(verifiedCatalogLastPage(1, 1, 2147483648, true, 1), null);
+  assert.deepEqual(standaloneCatalogPageTargets(2, true, false), { previous: 1, next: 3 });
+  assert.deepEqual(standaloneCatalogPageTargets(4, true, true), { previous: 1, next: null });
+  assert.deepEqual(standaloneCatalogPageTargets(2147483647, true, false), { previous: 2147483646, next: null });
 });
 
 test("shop category cards link the admitted roots and bounded direct children in owner order", () => {

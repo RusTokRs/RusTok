@@ -8,7 +8,8 @@ use crate::core::{
     build_catalog_facet_filters_view_model, build_catalog_rail_view_model, build_fetch_request,
     build_product_catalog_rail_labels, build_selected_product_empty_view_model,
     build_selected_product_view_model, build_shell_view_model, build_transport_error_dom_evidence,
-    catalog_page_href, catalog_page_targets, catalog_pagination_labels, parse_catalog_page,
+    catalog_numbered_pages, catalog_page_href, catalog_page_targets, catalog_pagination_labels,
+    parse_catalog_page,
     resolve_route_segment,
 };
 use crate::i18n::t;
@@ -1528,11 +1529,7 @@ fn CatalogRail(
     );
 
     let (previous, next) = catalog_page_targets(
-        catalog.page,
-        catalog.per_page,
-        catalog.total,
-        catalog.has_next,
-        catalog.items.is_empty(),
+        catalog.page, catalog.has_next, catalog.items.is_empty(),
     );
     let previous =
         previous.map(|target| catalog_page_href(&route_context, &module_route_base, target));
@@ -1618,7 +1615,7 @@ fn CatalogRail(
                 <span class="text-sm text-muted-foreground">{total_label}</span>
             </div>
             <div class="ms-auto flex min-w-0 flex-wrap items-start gap-2">
-                <CatalogSortMenu route_context=route_context.clone() catalog_base=module_route_base />
+                <CatalogSortMenu route_context=route_context.clone() catalog_base=module_route_base.clone() />
                 <nav aria-label=layout_label class="flex flex-wrap gap-1">
                     <a data-product-catalog-link="" href=grid_href aria-current=(!list_view).then_some("true")
                         class=button_classes(if list_view { ButtonVariant::Outline } else { ButtonVariant::Secondary }, Size::Sm, None)>{grid_label}</a>
@@ -1657,6 +1654,42 @@ fn CatalogRail(
     }
 
     let has_links = previous.is_some() || next.is_some();
+    let number_links = has_links.then(|| {
+        let items = catalog_numbered_pages(catalog.page, catalog.per_page, catalog.total,
+            catalog.has_next, catalog.items.len());
+        if let Some(items) = items {
+            items.into_iter().map(|item| match item {
+                Some(page) => {
+                    let label = crate::i18n::format(locale.as_deref(), "product-list-page-number",
+                        Some(&rustok_ui_i18n::fluent_args!("page" => page.to_string())),
+                        &format!("Page {page}"));
+                    if page as u64 == catalog.page {
+                        return view! {
+                            <li>
+                                <span aria-current="page" class=button_classes(ButtonVariant::Secondary, Size::Sm,
+                                    Some("min-w-9 px-2 tabular-nums"))>
+                                    <span class="sr-only">{label}</span><span aria-hidden="true">{page}</span>
+                                </span>
+                            </li>
+                        }.into_any();
+                    }
+                    let href = catalog_page_href(&route_context, &module_route_base, page as u64);
+                    view! {
+                        <li><a data-product-catalog-link="" href=href aria-label=label
+                            class=button_classes(ButtonVariant::Outline, Size::Sm,
+                                Some("min-w-9 px-2 tabular-nums"))>{page}</a></li>
+                    }.into_any()
+                }
+                None => view! {
+                    <li aria-hidden="true" class="px-1 text-muted-foreground">"…"</li>
+                }.into_any(),
+            }).collect_view().into_any()
+        } else {
+            view! {
+                <li><span aria-current="page" class="px-2 tabular-nums">{catalog.page}</span></li>
+            }.into_any()
+        }
+    });
     let price_missing_label = view_model.price_missing_label;
     // Keep the discovery state on this combined list/detail route, not the previous SKU or quote.
     let catalog_query = [
@@ -1688,10 +1721,18 @@ fn CatalogRail(
             <CatalogCardGrid items=view_model.items locale price_missing_label
                 catalog_query=catalog_query.to_vec() list=list_view />
             {has_links.then(|| view! {
-                <nav aria-label=pagination.navigation class="flex items-center gap-4 text-sm">
-                    {previous.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href rel="prev">{pagination.previous_page}</a> })}
-                    <span>{catalog.page}</span>
-                    {next.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href rel="next">{pagination.next_page}</a> })}
+                <nav aria-label=pagination.navigation>
+                    <ul class="flex flex-wrap items-center gap-2">
+                        {previous.map(|href| view! {
+                            <li><a data-product-catalog-link="" href=href rel="prev"
+                                class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{pagination.previous_page}</a></li>
+                        })}
+                        {number_links}
+                        {next.map(|href| view! {
+                            <li><a data-product-catalog-link="" href=href rel="next"
+                                class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{pagination.next_page}</a></li>
+                        })}
+                    </ul>
                 </nav>
             })}
         </div>

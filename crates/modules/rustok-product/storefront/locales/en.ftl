@@ -32,6 +32,7 @@ product-list-previousPage = Previous page
 product-list-nextPage = Next page
 product-list-pageEmpty = No products on this page.
 product-list-pagination = Catalog pages
+product-list-page-number = Page { $page }
 product-list-open = Open
 product-list-searchLabel = Search catalog
 product-list-searchPlaceholder = Search published products

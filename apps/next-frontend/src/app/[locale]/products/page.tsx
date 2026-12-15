@@ -181,7 +181,7 @@ export default async function ProductsCatalogPage({
               locale={locale}
               view={view}
               brandSearch={brandSearch}
-              pagination={{ path: catalogPath, query: Object.fromEntries(catalogQuery) }}
+              pagination={{ path: catalogPath, query: Object.fromEntries(catalogQuery), numbered: true }}
               categoryOptions={options?.categoryOptions}
               attributeOptions={options?.attributeOptions}
               currentSearch={search}

@@ -165,6 +165,7 @@ Catalog-recentlyPublished = Недавно опубликованные това
 Catalog-emptyPage = На этой странице нет товаров.
 Catalog-firstPage = На первую страницу
 Catalog-pageNavigation = Страницы каталога
+Catalog-pageNumber = Страница { $page }
 Catalog-previousPage = Предыдущая страница
 Catalog-nextPage = Следующая страница
 Catalog-pageStatus = Показано { $first }–{ $last } из { $total } товаров

@@ -11,7 +11,8 @@ import type { ReactNode } from "react";
 
 import Link from "@/shared/locale/shopper-navigation";
 import { ChevronLeft, ChevronRight, LayoutGrid, List, PackageOpen, X } from "lucide-react";
-import { Button } from "@/shared/ui/base/button";
+import { Button, buttonVariants } from "@/shared/ui/base/button";
+import { paginationItems } from "@rustok/ui-grid";
 import { forLocale } from "@rustok/next-fluent/server";
 import type {
   ProductCatalogFacet,
@@ -23,6 +24,8 @@ import {
   catalogViewHref,
   type CatalogViewMode,
   catalogPageTargets,
+  standaloneCatalogPageTargets,
+  verifiedCatalogLastPage,
   catalogSortOptions,
   clearCatalogSearchHref,
   catalogAppliedAttributesHref,
@@ -60,7 +63,7 @@ interface ProductGridProps {
   currencyCode?: string;
   showFilters?: boolean;
   /** Omit on embedded previews that do not own a paginated route. */
-  pagination?: { path: string; query: CatalogQuery };
+  pagination?: { path: string; query: CatalogQuery; numbered?: boolean };
 }
 
 export async function ProductGrid({
@@ -95,9 +98,12 @@ export async function ProductGrid({
   const list = Boolean(pagination) && view === "list";
   const totalPages = Math.max(1, Math.ceil(total / perPage));
 
-  const { previous, next } = catalogPageTargets(
-    currentPage, perPage, total, hasNext, products.length === 0,
-  );
+  const numbered = pagination?.numbered === true;
+  const last = numbered ? verifiedCatalogLastPage(currentPage, perPage, total, hasNext, products.length) : null;
+  const pageItems = last !== null ? paginationItems(currentPage, last) : null;
+  const { previous, next } = numbered
+    ? standaloneCatalogPageTargets(currentPage, hasNext, products.length === 0)
+    : catalogPageTargets(currentPage, perPage, total, hasNext, products.length === 0);
   const nextHref = pagination && next !== null
     ? catalogPageHref(pagination.path, pagination.query, next)
     : null;
@@ -130,7 +136,8 @@ export async function ProductGrid({
   const activeSort = catalogSortOptions.find(
     ({ by, direction }) => by === currentSortBy && direction === currentSortDirection,
   ) ?? catalogSortOptions[0];
-  const pageLinkClass = "inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-card text-foreground transition hover:bg-accent";
+  const formattedPage = new Intl.NumberFormat(locale, { useGrouping: false });
+  const pageLinkClass = numbered ? buttonVariants({ variant: "outline", size: "icon" }) : "inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-card text-foreground transition hover:bg-accent";
 
   return (
     <div className={showFilters ? "grid min-w-0 gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start xl:gap-6" : "min-w-0"}>
@@ -291,7 +298,7 @@ export async function ProductGrid({
               {t(previousHref ? "emptyPage" : "empty")}
             </h3>
             {previousHref ? (
-              <Link href={previousHref} className="mt-4 text-sm underline">
+              <Link href={previousHref} prefetch={numbered ? false : undefined} className="mt-4 text-sm underline">
                 {t("firstPage")}
               </Link>
             ) : recoveryHref && (
@@ -319,28 +326,51 @@ export async function ProductGrid({
             {/* Pagination Controls */}
             {(previousHref || nextHref) && (
               <div className="flex justify-end border-t border-border pt-4">
-                <nav aria-label={t("pageNavigation")} className="flex items-center gap-2">
+                <nav aria-label={t("pageNavigation")} className={numbered ? "flex flex-wrap items-center justify-end gap-1 sm:gap-2" : "flex items-center gap-2"}>
                   {previousHref && (
                     <Link
                       href={previousHref}
                       className={pageLinkClass}
                       aria-label={t("previousPage")}
                       rel="prev"
+                      prefetch={numbered ? false : undefined}
                     >
-                      <ChevronLeft className="h-4 w-4" />
+                      <ChevronLeft aria-hidden="true" className="size-4 rtl:rotate-180" />
                     </Link>
                   )}
-                  <span className="px-3 text-xs font-medium text-foreground">
-                    {currentPage} / {totalPages}
-                  </span>
+                  {numbered && pagination ? (pageItems ?? [currentPage]).map((item, index) =>
+                    item === null ? (
+                      <span key={`gap-${index}`} aria-hidden="true" className="px-1 text-sm text-muted-foreground">…</span>
+                    ) : item === currentPage ? (
+                      <span key={item} aria-current="page" className="inline-flex h-9 min-w-9 items-center justify-center rounded-md border border-primary bg-primary/10 px-2 text-sm font-semibold tabular-nums">
+                        <span className="sr-only">{t("pageNumber", { page: formattedPage.format(item) })}</span>
+                        <span aria-hidden="true">{formattedPage.format(item)}</span>
+                      </span>
+                    ) : (
+                      <Button key={item} asChild variant="outline" size="sm" className="h-9 min-w-9 px-2 tabular-nums">
+                        <Link
+                          href={catalogPageHref(pagination.path, pagination.query, item)}
+                          aria-label={t("pageNumber", { page: formattedPage.format(item) })}
+                          prefetch={false}
+                        >
+                          {formattedPage.format(item)}
+                        </Link>
+                      </Button>
+                    )
+                  ) : (
+                    <span className="px-3 text-xs font-medium text-foreground">
+                      {currentPage} / {totalPages}
+                    </span>
+                  )}
                   {nextHref && (
                     <Link
                       href={nextHref}
                       className={pageLinkClass}
                       aria-label={t("nextPage")}
                       rel="next"
+                      prefetch={numbered ? false : undefined}
                     >
-                      <ChevronRight className="h-4 w-4" />
+                      <ChevronRight aria-hidden="true" className="size-4 rtl:rotate-180" />
                     </Link>
                   )}
                 </nav>

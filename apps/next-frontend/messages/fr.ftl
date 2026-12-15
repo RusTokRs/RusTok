@@ -161,6 +161,7 @@ Catalog-recentlyPublished = Produits publiés récemment
 Catalog-emptyPage = Aucun produit sur cette page.
 Catalog-firstPage = Revenir à la première page
 Catalog-pageNavigation = Pages du catalogue
+Catalog-pageNumber = Page { $page }
 Catalog-previousPage = Page précédente
 Catalog-nextPage = Page suivante
 Catalog-pageStatus = Produits { $first } à { $last } sur { $total }

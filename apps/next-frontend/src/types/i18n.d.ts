@@ -278,6 +278,8 @@ export type AppMessageKey =
   | 'Catalog.outOfStock'
   | 'Catalog-pageNavigation'
   | 'Catalog.pageNavigation'
+  | 'Catalog-pageNumber'
+  | 'Catalog.pageNumber'
   | 'Catalog-pageStatus'
   | 'Catalog.pageStatus'
   | 'Catalog-previousPage'
@@ -1466,6 +1468,8 @@ export interface AppMessageArgs {
   'Catalog.outOfStock'?: Record<string, never>;
   'Catalog-pageNavigation'?: Record<string, never>;
   'Catalog.pageNavigation'?: Record<string, never>;
+  'Catalog-pageNumber': { 'page': string | number | Date };
+  'Catalog.pageNumber': { 'page': string | number | Date };
   'Catalog-pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog.pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog-previousPage'?: Record<string, never>;
@@ -2655,6 +2659,8 @@ export interface AppMessages {
   'Catalog.outOfStock': Record<string, never>;
   'Catalog-pageNavigation': Record<string, never>;
   'Catalog.pageNavigation': Record<string, never>;
+  'Catalog-pageNumber': { 'page': string | number | Date };
+  'Catalog.pageNumber': { 'page': string | number | Date };
   'Catalog-pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog.pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog-previousPage': Record<string, never>;

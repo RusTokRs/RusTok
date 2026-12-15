@@ -227,6 +227,33 @@ export function resetCatalogFilters(path: string, query: CatalogQuery | URLSearc
   return catalogHref(path, params);
 }
 
+/** Trust numbered jumps only if the owner total agrees with this nonempty slice. */
+export function verifiedCatalogLastPage(
+  page: number,
+  perPage: number,
+  total: number,
+  hasNext: boolean,
+  itemCount: number,
+): number | null {
+  if (![page, perPage, total, itemCount].every(Number.isSafeInteger) ||
+      page < 1 || perPage < 1 || total < 1 || itemCount < 1) return null;
+
+  const last = Math.ceil(total / perPage);
+  if (last > MAX_CATALOG_PAGE || page > last || hasNext !== (page < last)) return null;
+  const offset = (page - 1) * perPage;
+  return itemCount === Math.min(perPage, total - offset) ? last : null;
+}
+
+/** Use the owner continuation bit when the total cannot prove a last page. */
+export function standaloneCatalogPageTargets(page: number, hasNext: boolean, empty: boolean) {
+  if (!Number.isInteger(page) || page < 1 || page > MAX_CATALOG_PAGE)
+    return { previous: null, next: null };
+  return {
+    previous: page > 1 ? (empty ? 1 : page - 1) : null,
+    next: !empty && hasNext && page < MAX_CATALOG_PAGE ? page + 1 : null,
+  };
+}
+
 export function catalogPageTargets(
   page: number,
   perPage: number,

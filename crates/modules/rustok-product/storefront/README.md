@@ -26,7 +26,9 @@ wires Cart SSR and the optional buyer assets explicitly.
   other modules are not intercepted. The toolbar switches Grid/List using
   `view=list` as presentation state. It retains the current page and scope
   and does not send the layout to the Product or Pricing owner. Embedded
-  previews remain grids. On narrow screens the existing filter controls are
+  previews remain grids. Catalog pagination numbers are bounded and appear
+  only when the owner total, current slice and next-page flag agree. Otherwise
+  available previous/next links or the empty-page recovery remain. On narrow screens the existing filter controls are
   under a native disclosure, closed initially, with a permanent desktop
   sidebar. Catalog refresh keeps an open panel open and restores focus to
   an equivalent filter control when available. An unchanged Page Builder category
