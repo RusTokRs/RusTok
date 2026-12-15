@@ -261,3 +261,18 @@ cutover admission token. The SQL fence, proposed ADR, missing durable
 pending-attempt recovery, all-writer/tenant cascade coverage, digest
 regeneration and owner-real verification still block production cutover.
 Source regression definitions are unrun.
+
+The staged permanent generation identity guard adds a single owner-local
+append-only registry for committed assignment UUIDs across both slots and
+all tenants in the Taxonomy database. A transactional unique primary key
+serializes concurrent claims, and triggers reserve new IDs only on actual
+presentation insertion/update. Retired IDs remain reserved; unchanged
+generations cannot be rebound to another owner or asset. Migration seeding
+fails on invalid/duplicate protected assignments, rather than guessing a
+replacement. Rollback refuses to discard any committed identity history.
+SQLite normalizes UUID representations and rejects protected-row replacement
+and conflict-policy bypasses. The registry records committed identity use,
+not Media hold evidence, pending retain attempts, or release authority.
+The original detachment fence is unchanged. PostgreSQL migration locking
+and registry storage growth need deployment review; the new race and
+rollback regressions are unrun. No retention activation is implied.

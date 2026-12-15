@@ -1080,3 +1080,105 @@ async fn staged_retained_global_command_requires_events_before_retaining_and_kee
         .one(&db).await.unwrap().unwrap(), row);
     assert!(SysEvents::find_by_id(row.image_assignment_id.unwrap()).one(&db).await.unwrap().is_none());
 }
+
+
+// Raw SQL deliberately exercises the permanent owner-local identity guard,
+// without pretending that fixture assignments are confirmed Media holds.
+#[tokio::test]
+async fn category_media_generation_identity_is_global_and_never_reused() {
+    let (db, service) = setup().await;
+    let fence = TaxonomyModule.migrations().into_iter()
+        .find(|migration| migration.name() == "m20261215_000014_fence_category_media_assignments")
+        .unwrap();
+    // Only this isolated fixture removes the temporary detachment fence.
+    fence.down(&SchemaManager::new(&db)).await.unwrap();
+    let tenant = Uuid::new_v4();
+    let other_tenant = Uuid::new_v4();
+    let first = create_term(&service, tenant, TaxonomyTermKind::Category, "FirstGeneration").await;
+    let second = create_term(&service, tenant, TaxonomyTermKind::Category, "SecondGeneration").await;
+    let foreign = create_term(&service, other_tenant, TaxonomyTermKind::Category, "ForeignGeneration").await;
+    let asset = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    let backend = db.get_database_backend();
+    let insert_image = "INSERT INTO taxonomy_category_presentations (tenant_id, term_id, image_media_id, image_assignment_id, revision) VALUES ($1,$2,$3,$4,1)";
+    let insert_cover = "INSERT INTO taxonomy_category_presentations (tenant_id, term_id, cover_media_id, cover_assignment_id, revision) VALUES ($1,$2,$3,$4,1)";
+    db.execute_raw(Statement::from_sql_and_values(backend, insert_image,
+        vec![tenant.into(), first.into(), asset.into(), id.into()])).await.unwrap();
+    for (scope, category, sql) in [(tenant, second, insert_image), (tenant, second, insert_cover), (other_tenant, foreign, insert_cover)] {
+        assert!(db.execute_raw(Statement::from_sql_and_values(backend, sql,
+            vec![scope.into(), category.into(), asset.into(), id.into()])).await.is_err());
+    }
+    // Existing generation cannot be rebound to another asset, even after
+    // the test-only removal of the original fence.
+    assert!(db.execute_raw(Statement::from_sql_and_values(backend,
+        "UPDATE taxonomy_category_presentations SET image_media_id=$3, revision=2 WHERE tenant_id=$1 AND term_id=$2",
+        vec![tenant.into(), first.into(), Uuid::new_v4().into()])).await.is_err());
+    db.execute_raw(Statement::from_sql_and_values(backend,
+        "UPDATE taxonomy_category_presentations SET image_media_id=NULL, image_assignment_id=NULL, revision=2 WHERE tenant_id=$1 AND term_id=$2",
+        vec![tenant.into(), first.into()])).await.unwrap();
+    assert!(db.execute_raw(Statement::from_sql_and_values(backend, insert_cover,
+        vec![tenant.into(), second.into(), asset.into(), id.into()])).await.is_err());
+    let fresh = Uuid::new_v4();
+    let txn = db.begin().await.unwrap();
+    txn.execute_raw(Statement::from_sql_and_values(backend, insert_cover,
+        vec![tenant.into(), second.into(), asset.into(), fresh.into()])).await.unwrap();
+    txn.rollback().await.unwrap();
+    // Uncommitted reservations roll back with the presentation.
+    db.execute_raw(Statement::from_sql_and_values(backend, insert_cover,
+        vec![tenant.into(), second.into(), asset.into(), fresh.into()])).await.unwrap();
+    let registry = TaxonomyModule.migrations().into_iter()
+        .find(|migration| migration.name() == "m20261215_000015_reserve_category_media_assignment_ids").unwrap();
+    assert!(registry.down(&SchemaManager::new(&db)).await.is_err());
+}
+
+#[tokio::test]
+async fn sqlite_category_media_replace_cannot_bypass_protected_identity() {
+    let (db, service) = setup().await;
+    let tenant = Uuid::new_v4();
+    let first = create_term(&service, tenant, TaxonomyTermKind::Category, "ReplaceGuard").await;
+    let second = create_term(&service, tenant, TaxonomyTermKind::Category, "DuplicateGuard").await;
+    let asset = Uuid::new_v4();
+    let assignment = Uuid::new_v4();
+    let backend = db.get_database_backend();
+    let insert = "INSERT INTO taxonomy_category_presentations (tenant_id, term_id, image_media_id, image_assignment_id, revision) VALUES ($1,$2,$3,$4,1)";
+    db.execute_raw(Statement::from_sql_and_values(backend, insert,
+        vec![tenant.into(), first.into(), asset.into(), assignment.into()])).await.unwrap();
+    assert!(db.execute_raw(Statement::from_sql_and_values(backend,
+        "INSERT OR REPLACE INTO taxonomy_category_presentations (tenant_id, term_id, revision) VALUES ($1,$2,1)",
+        vec![tenant.into(), first.into()])).await.is_err());
+    assert!(db.execute_raw(Statement::from_sql_and_values(backend,
+        "INSERT OR IGNORE INTO taxonomy_category_presentations (tenant_id, term_id, cover_media_id, cover_assignment_id, revision) VALUES ($1,$2,$3,$4,1)",
+        vec![tenant.into(), second.into(), asset.into(), assignment.into()])).await.is_err());
+    let current = service.get_category_presentation(tenant, admin(), first).await.unwrap();
+    assert_eq!(current.image_media_id, Some(asset.into()));
+}
+
+
+#[tokio::test]
+async fn category_media_generation_migration_refuses_ambiguous_existing_ids_atomically() {
+    let (db, service) = setup().await;
+    let registry = TaxonomyModule.migrations().into_iter()
+        .find(|migration| migration.name() == "m20261215_000015_reserve_category_media_assignment_ids")
+        .unwrap();
+    let manager = SchemaManager::new(&db);
+    registry.down(&manager).await.unwrap();
+    let tenant = Uuid::new_v4();
+    let first = create_term(&service, tenant, TaxonomyTermKind::Category, "UpgradeFirst").await;
+    let second = create_term(&service, tenant, TaxonomyTermKind::Category, "UpgradeSecond").await;
+    let asset = Uuid::new_v4();
+    let assignment = Uuid::new_v4();
+    let backend = db.get_database_backend();
+    for id in [first, second] {
+        db.execute_raw(Statement::from_sql_and_values(backend,
+            "INSERT INTO taxonomy_category_presentations (tenant_id, term_id, image_media_id, image_assignment_id, revision) VALUES ($1,$2,$3,$4,1)",
+            vec![tenant.into(), id.into(), asset.into(), assignment.into()])).await.unwrap();
+    }
+    assert!(registry.up(&manager).await.is_err());
+    assert!(!manager.has_table("taxonomy_category_media_assignment_ids").await.unwrap());
+    // Failed migration must not rewrite either ambiguous owner.
+    for id in [first, second] {
+        let current = service.get_category_presentation(tenant, admin(), id).await.unwrap();
+        assert_eq!(current.image_media_id, Some(asset.into()));
+        assert_eq!(current.revision, 1);
+    }
+}

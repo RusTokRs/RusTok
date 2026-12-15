@@ -9,6 +9,7 @@ mod m20260822_000011_create_taxonomy_category_presentations;
 mod m20261124_000012_order_taxonomy_translation_changes;
 mod m20261215_000013_add_category_media_assignment_slots;
 mod m20261215_000014_fence_category_media_assignments;
+mod m20261215_000015_reserve_category_media_assignment_ids;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -26,6 +27,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261124_000012_order_taxonomy_translation_changes::Migration),
         Box::new(m20261215_000013_add_category_media_assignment_slots::Migration),
         Box::new(m20261215_000014_fence_category_media_assignments::Migration),
+        Box::new(m20261215_000015_reserve_category_media_assignment_ids::Migration),
     ]
 }
 
@@ -62,6 +64,10 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         MigrationDependencyDescriptor::new(
             "m20261215_000014_fence_category_media_assignments",
             vec!["m20261215_000013_add_category_media_assignment_slots"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261215_000015_reserve_category_media_assignment_ids",
+            vec!["m20261215_000014_fence_category_media_assignments"],
         ),
     ]
 }
