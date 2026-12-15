@@ -11,14 +11,16 @@ use rustok_core::{
 use rustok_events::{ContractEventEnvelope, ContractEventPayload};
 use rustok_media_ports::{
     MediaAssetPorts, MediaAssetReference, MediaAssetReferenceInput,
-    MediaAssetReferenceLookupRequest, MediaPublicImageProvider, parse_tenant_id,
+    MediaAssetReferenceLookupRequest, MediaPublicImageProvider, TAXONOMY_MEDIA_REFERENCE_OWNER,
+    TAXONOMY_MEDIA_REFERENCE_READ, TAXONOMY_MEDIA_REFERENCE_RELEASE, TAXONOMY_MEDIA_REFERENCE_RETAIN,
+    parse_tenant_id,
 };
 use rustok_taxonomy::{
     TaxonomyCategoryMediaId, TaxonomyCategoryMediaReleaseListener, TaxonomyCategoryMediaRetentionPort,
 };
 use uuid::Uuid;
 
-const OWNER: &str = "taxonomy";
+const OWNER: &str = TAXONOMY_MEDIA_REFERENCE_OWNER;
 
 pub struct TaxonomyCategoryMediaRetentionAdapter {
     media: MediaAssetPorts,
@@ -137,7 +139,10 @@ impl TaxonomyCategoryMediaRetentionPort for TaxonomyCategoryMediaRetentionAdapte
         let expected = expected_reference(&context, media_id.into_uuid(), assignment_id)?;
         // Assignment identity is owner-generated and never reused. An admitted
         // resumable attempt must retain the same ID, tenant, actor and asset.
-        let mut command_context = context.clone();
+        // Trusted in-process bridge grants retain and read; gRPC replaces
+        // these with independently authenticated authority.
+        let context = context.with_claim(TAXONOMY_MEDIA_REFERENCE_READ);
+        let mut command_context = context.clone().with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN);
         command_context.idempotency_key = Some(format!("taxonomy-category-retain:{assignment_id}"));
         let retained = self.media.write().retain_asset_reference(
             command_context,
@@ -179,6 +184,8 @@ fn release_context(tenant_id: Uuid, assignment_id: Uuid, media_id: Uuid) -> Port
         assignment_id.to_string(),
     )
     .with_deadline(Duration::from_secs(2))
+    .with_claim(TAXONOMY_MEDIA_REFERENCE_READ)
+    .with_claim(TAXONOMY_MEDIA_REFERENCE_RELEASE)
     .with_idempotency_key(format!("taxonomy-category-release:{assignment_id}:{media_id}"))
 }
 

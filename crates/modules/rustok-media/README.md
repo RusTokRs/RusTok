@@ -182,3 +182,20 @@ The limit caps samples per finding (and unknown PUT samples), not traversal.
 LIST advancement and unresolved PUT HEAD probes have a 30-second wait deadline;
 a stalled LIST fails the scan and a stalled HEAD is reported as a probe error.
 Optional `--verify-checksums` streams SHA-256 for canonical, size-matched Ready blobs with a 30-second per-object deadline. This read-only mode reports checksum, stream/range, metadata and provider failures separately; it does not repair bytes or prove absence of unlisted objects.
+
+## Reserved Taxonomy reference namespace (source only)
+
+The existing Media reference ports reserve normalized `taxonomy` for trusted
+owner grants: `media.reference.taxonomy.read` (lookup/list),
+`media.reference.taxonomy.retain`, and `media.reference.taxonomy.release`.
+Release also requires a service actor. Authorization precedes persistence and
+receipt replay. gRPC checks authenticated context (client claims are replaced
+by server authority) before invoking even an alternate provider. Embedded
+trusted adapters supply the required grants; raw in-process owner methods
+remain trusted owner internals. Other reference namespaces are unchanged.
+
+Standalone Media denies this namespace by default. A trusted deployment may
+explicitly set `RUSTOK_MEDIA_TAXONOMY_REFERENCE_ACCESS=true` to grant all three
+capabilities to its existing authenticated bearer principal. This is not a new
+per-tenant or per-module credential system; enable only for an already trusted
+Media host. No activation or migration is implied. Regressions are unrun.

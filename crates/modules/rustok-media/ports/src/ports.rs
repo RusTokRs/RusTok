@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{
-    PortCallPolicy, PortContext, PortError, module_policy::SharedModuleEffectivePolicyReader,
+    PortActorKind, PortCallPolicy, PortContext, PortError, module_policy::SharedModuleEffectivePolicyReader,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -12,6 +12,46 @@ use crate::dto::{
     MediaImageDescriptor, MediaItem, MediaPublicImageAsset, MediaReconciliationReport,
     MediaTranslationItem, MediaUsageSnapshot, OwnMediaImageChoice, UpsertTranslationInput,
 };
+
+/// Reserved reference namespace and internal grants, not user-facing RBAC permissions.
+pub const TAXONOMY_MEDIA_REFERENCE_OWNER: &str = "taxonomy";
+pub const TAXONOMY_MEDIA_REFERENCE_READ: &str = "media.reference.taxonomy.read";
+pub const TAXONOMY_MEDIA_REFERENCE_RETAIN: &str = "media.reference.taxonomy.retain";
+pub const TAXONOMY_MEDIA_REFERENCE_RELEASE: &str = "media.reference.taxonomy.release";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaReferenceAccess {
+    Read,
+    Retain,
+    Release,
+}
+
+/// Authorize before dispatch and receipt admission. Match every spelling that
+/// Media normalizes to the reserved namespace. Other namespaces are unchanged.
+pub fn require_media_reference_access(
+    context: &PortContext,
+    owner_module: &str,
+    access: MediaReferenceAccess,
+) -> Result<(), PortError> {
+    if !owner_module.trim().eq_ignore_ascii_case(TAXONOMY_MEDIA_REFERENCE_OWNER) {
+        return Ok(());
+    }
+    let claim = match access {
+        MediaReferenceAccess::Read => TAXONOMY_MEDIA_REFERENCE_READ,
+        MediaReferenceAccess::Retain => TAXONOMY_MEDIA_REFERENCE_RETAIN,
+        MediaReferenceAccess::Release => TAXONOMY_MEDIA_REFERENCE_RELEASE,
+    };
+    if !context.claims.iter().any(|granted| granted == claim)
+        || (access == MediaReferenceAccess::Release
+            && (context.actor.kind != PortActorKind::Service || context.actor.id.trim().is_empty()))
+    {
+        return Err(PortError::forbidden(
+            "media.taxonomy_reference_access_denied",
+            "Taxonomy Media reference operation requires trusted owner authority",
+        ));
+    }
+    Ok(())
+}
 
 /// An atomically selected read/write capability from ONE owner instance. This
 /// prevents consumers from combining a remote read with an embedded write port.

@@ -81,3 +81,20 @@
 
 - `MediaService::inventory_storage` and `storage_inventory::MediaStorageInventory`:
   trusted operator-only tenant inventory, no transport port or deletion authority.
+
+## Reserved Taxonomy reference namespace (source only)
+
+The existing Media reference ports reserve normalized `taxonomy` for trusted
+owner grants: `media.reference.taxonomy.read` (lookup/list),
+`media.reference.taxonomy.retain`, and `media.reference.taxonomy.release`.
+Release also requires a service actor. Authorization precedes persistence and
+receipt replay. gRPC checks authenticated context (client claims are replaced
+by server authority) before invoking even an alternate provider. Embedded
+trusted adapters supply the required grants; raw in-process owner methods
+remain trusted owner internals. Other reference namespaces are unchanged.
+
+Standalone Media denies this namespace by default. A trusted deployment may
+explicitly set `RUSTOK_MEDIA_TAXONOMY_REFERENCE_ACCESS=true` to grant all three
+capabilities to its existing authenticated bearer principal. This is not a new
+per-tenant or per-module credential system; enable only for an already trusted
+Media host. No activation or migration is implied. Regressions are unrun.

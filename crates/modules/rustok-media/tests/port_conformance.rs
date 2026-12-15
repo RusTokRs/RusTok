@@ -6,7 +6,8 @@ use rustok_media::{
     MediaAssetReadPort, MediaAssetReferenceAdmissionState, MediaAssetReferenceInput,
     MediaAssetWritePort, MediaPublicImageReadPort, MediaPublicImageService,
     MediaReconciliationRequest, MediaService, MediaUploadRequest, MediaUploadTransport,
-    UploadInput, UpsertTranslationInput, migrations,
+    UploadInput, UpsertTranslationInput, TAXONOMY_MEDIA_REFERENCE_READ,
+    TAXONOMY_MEDIA_REFERENCE_RETAIN, TAXONOMY_MEDIA_REFERENCE_RELEASE, migrations,
 };
 use rustok_media_ports::grpc::{
     GrpcMediaProvider, GrpcMediaPublicImageConnectionConfig, MediaGrpcOperation, MediaGrpcService,
@@ -551,6 +552,41 @@ async fn lifecycle_receipt_completion_failure_allows_immediate_delete_retry() {
 }
 
 #[tokio::test]
+async fn embedded_taxonomy_reference_grants_are_operation_specific_and_checked_before_replay() {
+    let (service, _, database, _directory) = test_service().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant(&database, tenant).await;
+    let asset = service.upload(png_upload(tenant, "taxonomy.png")).await.unwrap();
+    let read: &dyn MediaAssetReadPort = service.as_ref();
+    let write: &dyn MediaAssetWritePort = service.as_ref();
+    let input = MediaAssetReferenceInput {
+        owner_module: " TAXONOMY ".to_owned(), reference_id: Uuid::new_v4(),
+    };
+    let context = write_context(tenant, "taxonomy-retain");
+    assert_eq!(write.retain_asset_reference(context.clone(), asset.id, input.clone()).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    let retained = write.retain_asset_reference(
+        context.clone().with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN), asset.id, input.clone(),
+    ).await.unwrap();
+    assert_eq!(retained.owner_module, "taxonomy");
+    assert_eq!(write.retain_asset_reference(context, asset.id, input.clone()).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    let lookup = rustok_media::MediaAssetReferenceLookupRequest {
+        owner_module: input.owner_module.clone(), reference_ids: vec![input.reference_id],
+    };
+    assert_eq!(read.lookup_asset_references(read_context(tenant), lookup.clone()).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(read.lookup_asset_references(read_context(tenant).with_claim(TAXONOMY_MEDIA_REFERENCE_READ), lookup.clone()).await.unwrap().references, vec![retained]);
+    let release = write_context(tenant, "taxonomy-release");
+    assert_eq!(write.release_asset_reference(release.clone().with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN), asset.id, input.clone()).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    let mut user = release.clone().with_claim(TAXONOMY_MEDIA_REFERENCE_RELEASE);
+    user.actor = PortActor::user(Uuid::new_v4().to_string());
+    assert_eq!(write.release_asset_reference(user, asset.id, input.clone()).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    let granted = release.clone().with_claim(TAXONOMY_MEDIA_REFERENCE_RELEASE);
+    write.release_asset_reference(granted.clone(), asset.id, input.clone()).await.unwrap();
+    write.release_asset_reference(granted, asset.id, input.clone()).await.unwrap();
+    assert_eq!(write.release_asset_reference(release, asset.id, input).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert!(read.lookup_asset_references(read_context(tenant).with_claim(TAXONOMY_MEDIA_REFERENCE_READ), lookup).await.unwrap().references.is_empty());
+}
+
+#[tokio::test]
 async fn embedded_and_loopback_grpc_providers_pass_the_same_port_suite() {
     let (service, public_images, database, _directory) = test_service().await;
     let tenant_id = Uuid::new_v4();
@@ -626,6 +662,12 @@ async fn embedded_and_loopback_grpc_providers_pass_the_same_port_suite() {
         .upload(png_upload(tenant_id, "remote.png"))
         .await
         .expect("remote asset should upload through the Media-owned binary path");
+    let forged = write_context(tenant_id, "taxonomy-spoof")
+        .with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN);
+    let denied = remote.retain_asset_reference(forged, remote_asset.id, MediaAssetReferenceInput {
+        owner_module: "Taxonomy".into(), reference_id: Uuid::new_v4(),
+    }).await.unwrap_err();
+    assert_eq!(denied.kind, PortErrorKind::Forbidden);
     exercise_provider(&remote, &remote, &remote, tenant_id, remote_asset.id).await;
 
     let rebased_source_asset = service

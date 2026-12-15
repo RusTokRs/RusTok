@@ -21,8 +21,10 @@ use rustok_media::{
     entities::{asset, blob},
     migrations::Migrator as MediaMigrator,
 };
-use rustok_media_ports::grpc::{
-    MediaGrpcBearerInterceptor, MediaGrpcService, proto::media_service_server::MediaServiceServer,
+use rustok_media_ports::{
+    TAXONOMY_MEDIA_REFERENCE_READ, TAXONOMY_MEDIA_REFERENCE_RELEASE, TAXONOMY_MEDIA_REFERENCE_RETAIN,
+    grpc::{MediaGrpcBearerAuthenticator, MediaGrpcBearerInterceptor, MediaGrpcService,
+        proto::media_service_server::MediaServiceServer},
 };
 use rustok_outbox_storage::{idempotency, migration::prepare_owner_operation_receipt_schema};
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
@@ -50,6 +52,7 @@ const DATABASE_CONNECT_TIMEOUT_MS_ENV: &str = "RUSTOK_MEDIA_DATABASE_CONNECT_TIM
 const DATABASE_MAX_CONNECTIONS_ENV: &str = "RUSTOK_MEDIA_DATABASE_MAX_CONNECTIONS";
 const BEARER_TOKEN_ENV: &str = "RUSTOK_MEDIA_GRPC_BEARER_TOKEN";
 const TRUSTED_SERVICE_ACTOR_ENV: &str = "RUSTOK_MEDIA_TRUSTED_SERVICE_ACTOR";
+const TAXONOMY_REFERENCE_ACCESS_ENV: &str = "RUSTOK_MEDIA_TAXONOMY_REFERENCE_ACCESS";
 const STORAGE_ROOT_ENV: &str = "RUSTOK_MEDIA_STORAGE_ROOT";
 const TLS_CERT_PATH_ENV: &str = "RUSTOK_MEDIA_SERVICE_TLS_CERT_PATH";
 const TLS_KEY_PATH_ENV: &str = "RUSTOK_MEDIA_SERVICE_TLS_KEY_PATH";
@@ -101,6 +104,7 @@ struct ServiceConfig {
     database_max_connections: u32,
     bearer_token: RedactedSecret,
     trusted_service_actor: String,
+    taxonomy_reference_access: bool,
     storage_root: PathBuf,
     transport: ServiceTransport,
 }
@@ -160,6 +164,7 @@ impl ServiceConfig {
             database_max_connections,
             bearer_token,
             trusted_service_actor,
+            taxonomy_reference_access: optional_bool(TAXONOMY_REFERENCE_ACCESS_ENV, false)?,
             storage_root,
             transport,
         })
@@ -216,12 +221,25 @@ async fn run() -> Result<()> {
     let service =
         MediaGrpcService::new(media_service).with_public_image_provider(public_image_service);
 
-    let interceptor = MediaGrpcBearerInterceptor::from_bearer_token(
+    let authenticator = MediaGrpcBearerAuthenticator::new(
         config.bearer_token.expose(),
         PortActor::service(config.trusted_service_actor.clone()),
     )
     .map_err(|error| anyhow!("Media service authentication is invalid: {error}"))?;
-    let service = MediaServiceServer::with_interceptor(service, interceptor);
+    // Existing bearer trust is deployment-wide. Never infer a namespace grant
+    // from claimed actor or payload; the Media operator must explicitly opt in.
+    let authenticator = if config.taxonomy_reference_access {
+        authenticator.with_claims([
+            TAXONOMY_MEDIA_REFERENCE_READ.to_owned(),
+            TAXONOMY_MEDIA_REFERENCE_RETAIN.to_owned(),
+            TAXONOMY_MEDIA_REFERENCE_RELEASE.to_owned(),
+        ])
+    } else {
+        authenticator
+    };
+    let service = MediaServiceServer::with_interceptor(
+        service, MediaGrpcBearerInterceptor::new(authenticator),
+    );
 
     let mut server = Server::builder();
     if let ServiceTransport::Tls {

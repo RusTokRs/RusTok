@@ -642,3 +642,10 @@ requires the existing durable transactional Events writer. The owner commands
 still do not publish detachment events or populate assignment IDs. Remote Media
 namespace authorization, digest admission and coordinated cutover remain pending.
 The registration regression is authored, not compiled or executed.
+
+The staged bridge supplies distinct namespace grants for retain/lookup and
+service release/lookup. Media owner ports and authenticated gRPC dispatch
+enforce them before receipt replay; the standalone bearer needs explicit
+authorization. Existing deployment-wide bearer trust is unchanged. No writer,
+protected assignment, digest admission or production activation is implied.
+Regression definitions are unrun.
