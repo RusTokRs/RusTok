@@ -1,11 +1,10 @@
+use rustok_channel_ports::postgres_projection::SALES_CHANNEL_QUERY_MATERIALIZED_FRESHNESS;
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_index::{
     EntityName, ModuleName, PostgresQueryEntityAdmission, SchemaRef, SchemaVersion,
     register_postgres_index_query_admission,
     register_postgres_index_query_link_target_availability,
 };
-
-use rustok_channel::index_projection::SALES_CHANNEL_QUERY_MATERIALIZED_FRESHNESS;
 use rustok_product::index_projection::{
     PRODUCT_QUERY_MATERIALIZED_FRESHNESS, PRODUCT_VARIANT_QUERY_MATERIALIZED_FRESHNESS,
 };

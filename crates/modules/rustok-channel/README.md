@@ -51,7 +51,7 @@ coexist in a single-tenant installation without any additional tenant setup.
 - Own a positive monotonic `channels.index_revision` storage column and retained `channel_index_tombstones`. Every Channel update advances the live revision exactly once; hard deletion retains an exact source version strictly above the final live row. These values remain storage-internal and are not exposed through Channel DTOs or the SeaORM write model.
 - Own tenant-scoped `channel_index_identity_generations` for cross-owner Index relation freshness. This generation advances transactionally only when Channel identity resolution can change: insert, delete, id movement, tenant movement, or canonical slug change. `is_active`, targets, OAuth bindings, and resolution-policy changes do not advance this identity watermark. Restricted Index identity lookup and the generation trigger use the same Rust-compatible Unicode edge trim and ASCII-only lowercase, with byte-exact SQL comparison. Migration 000020 advances existing live-tenant generations to invalidate witnesses computed by the former SQL predicate. Drain old embedded/standalone identity providers and Product relation writers before applying the migration; restart with the matching release so old providers cannot issue witnesses under the new generation.
 - Publish the neutral `ChannelRuntimeSelected` marker and the owner-defined
-  `index_projection` PostgreSQL read contracts for replay, live revision
+  `rustok_channel_ports::postgres_projection` read contracts for replay, live revision
   admission, and tenant-scoped identity resolution. Channel has no Rust
   dependency on Index. Distribution maps the owner projections into Index mutations.
 - Expose `ChannelIndexIdentityReadPort` for the Channel generation and selected

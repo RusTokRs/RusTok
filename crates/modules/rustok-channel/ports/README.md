@@ -21,6 +21,13 @@ the gRPC deadline; the server independently bounds the owner call. Both use
 the existing workspace Tokio runtime only when the gRPC feature is enabled.
 These are source changes; execution evidence remains pending. See [standalone Channel configuration](../README.md#standalone-index-identity-service).
 
+For an embedded resolver that already holds a PostgreSQL transaction, enable
+`embedded-read` and use `ChannelIndexIdentityTransactionReadPort`. It reuses that
+transaction and applies the same service grant, tenant and deadline as the
+regular identity port. The caller chooses the isolation level: use repeatable
+read to share one snapshot with earlier reads. The port does not manage the
+transaction.
+
 ## Public module availability
 
 `ChannelPublicModuleReadPort` observes active state and explicit module
@@ -38,6 +45,11 @@ the same negative result. The check uses the dedicated
 authorized administrators can configure a Channel before public enablement.
 The embedded provider is available in the shared host runtime; no remote
 transport is advertised for this port.
+
+`ChannelStorefrontModuleAdmissionPort` filters the effective tenant module
+list in one Channel snapshot. Bindings can only remove candidates, never add
+them. An unscoped request keeps the existing tenant-wide policy. The batch
+port uses the same service claim and bounded deadline as the single read.
 
 ## Public channel options
 
@@ -105,3 +117,11 @@ to keep a single snapshot and allow row locks on the actual Channel owner.
 Both relations refuse a same-named table outside the selected native schema,
 including a temporary shadow. These relations take no raw caller input and
 are not a substitute for module admission.
+
+The same feature supplies the Sales Channel Index row and tombstone projection
+(`SALES_CHANNEL_ROWS_CTE` and `SALES_CHANNEL_ROW_SELECT`), materialized
+revision check (`SALES_CHANNEL_QUERY_MATERIALIZED_FRESHNESS`), and tenant
+identity generation relation (`POSTGRES_IDENTITY_GENERATIONS`). These fragments
+preserve the existing Index snapshot and freshness rules. Compose them only
+within the trusted native schema, with the Index adapter's tenant binding
+and its existing schema and freshness guards.

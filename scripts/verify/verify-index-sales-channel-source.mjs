@@ -160,7 +160,7 @@ if (distributionRoot.includes('#[cfg(feature = "mod-product")]\nmod channel_inde
 
 const hostPath = 'crates/modules/rustok-distribution/src/channel_index.rs';
 const sourcePath = 'crates/modules/rustok-distribution/src/channel_index/source.rs';
-requireMarkers('crates/modules/rustok-channel/src/index_projection.rs', [
+requireMarkers('crates/modules/rustok-channel/ports/src/postgres_projection.rs', [
   'sales_channel_index_union AS (',
   'FALSE AS is_deleted',
   'TRUE AS is_deleted',
@@ -181,6 +181,7 @@ const host = requireMarkers(hostPath, [
   'selected_sales_channel_bridge_registers_schema_and_factory',
 ]);
 const source = requireMarkers(sourcePath, [
+  'use rustok_channel_ports::postgres_projection::{SALES_CHANNEL_ROW_SELECT, SALES_CHANNEL_ROWS_CTE};',
   'use rustok_index_ports::{',
   'SALES_CHANNEL_EVENT_DOMAIN: &str = "rustok-channel.sales-channel-replay-v1"',
   'SALES_CHANNEL_ROWS_CTE',

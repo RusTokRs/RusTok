@@ -181,8 +181,31 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
         ).into())
     }
 
+    /// Lock the canonical Product Category hierarchy and target owner in Taxonomy lock order.
+    async fn lock_category_move_owner_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+    ) -> Result<i64, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category move requires an active Taxonomy owner lock capability".to_owned(),
+        ).into())
+    }
+
+    /// Read exact destination siblings in canonical position/identity order.
+    async fn load_category_sibling_ids_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _parent_id: Option<Uuid>,
+    ) -> Result<Vec<Uuid>, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category move requires an active Taxonomy hierarchy read capability".to_owned(),
+        ).into())
+    }
+
     /// Compare the locked canonical owner revision before updating one locale.
-    /// The caller must preserve the current placement under the hierarchy fence.
     async fn update_category_copy_in_tx(
         &self,
         _txn: &DatabaseTransaction,

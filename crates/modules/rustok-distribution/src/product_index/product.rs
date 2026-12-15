@@ -203,7 +203,7 @@ impl PostgresIndexSourceFactory for ProductPostgresIndexSourceFactory {
             .unwrap_or_else(|| {
                 Arc::new(PostgresProductLocaleReplay::embedded(
                     db,
-                    rustok_channel::index_projection::POSTGRES_IDENTITY_GENERATIONS,
+                    rustok_channel_ports::postgres_projection::POSTGRES_IDENTITY_GENERATIONS,
                 ))
             });
         register_index_source(

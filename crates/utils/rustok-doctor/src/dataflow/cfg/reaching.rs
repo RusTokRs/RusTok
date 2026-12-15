@@ -11,8 +11,6 @@ mod transfer;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use proc_macro2::Span;
-
 use super::{Graph, GraphError, Lower, NodeId, NodeKind, QueryBudget, MAX_QUERY_WORK};
 use crate::dataflow::{
     bindings::{BindingId, Limit, Limits as BindingLimits, Resolution},
@@ -302,7 +300,6 @@ impl<'ast> Analysis<'ast> {
 /// completed roots remain usable for local evidence, never as a complete scan.
 struct RootAnalysis<'ast> {
     kind: RootKind,
-    origin: Span,
     parent: Option<usize>,
     optional: bool,
     body: Body<'ast>,
@@ -341,7 +338,6 @@ impl<'ast> FileFlow<'ast> {
             result.flow_incomplete |= analysis.is_err();
             result.roots.push(RootAnalysis {
                 kind: entry.kind,
-                origin: entry.origin,
                 parent: entry.parent,
                 optional: entry.optional,
                 body: entry.body,
@@ -391,7 +387,7 @@ mod tests {
 
     #[test]
     fn guarded_match_binds_the_same_pattern_in_cfg_and_resolution() {
-        let item = syn::parse_str("fn f(input: Option<bool>) {\n match input {\n Some(value) if value => {\n value;\n }\n _ => {}\n }\n}").unwrap();
+        let item = syn::parse_str("fn f(input: Option<bool>) {\n match input {\n Some(value @ true) if value => {\n value;\n }\n _ => {}\n }\n}").unwrap();
         let analysis = function(&item);
         let (_, guard) = read(&analysis, 3);
         let (_, body) = read(&analysis, 4);

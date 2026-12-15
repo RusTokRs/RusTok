@@ -211,15 +211,16 @@ fn rejecting_target(guard: &syn::ExprIf) -> Option<(CheckKind, &Expr)> {
 // functions can enforce unrelated permissions even with identical targets;
 // method receiver identity is not available at this selector boundary.
 fn compatible_rejection(first: &syn::ExprIf, second: &syn::ExprIf) -> bool {
-    fn admission_function(guard: &syn::ExprIf) -> Option<&syn::Ident> {
+    fn predicate_function(guard: &syn::ExprIf) -> Option<&syn::Ident> {
         let Expr::Unary(negated) = rejecting_condition(guard)? else { return None; };
         let Expr::Call(call) = negated.expr.as_ref() else { return None; };
         let Expr::Path(path) = call.func.as_ref() else { return None; };
         path.path.get_ident()
     }
     match (rejecting_target(first), rejecting_target(second)) {
-        (Some((CheckKind::Admission, _)), Some((CheckKind::Admission, _))) =>
-            admission_function(first).zip(admission_function(second))
+        (Some((CheckKind::Admission, _)), Some((CheckKind::Admission, _)))
+        | (Some((CheckKind::Validation, _)), Some((CheckKind::Validation, _))) =>
+            predicate_function(first).zip(predicate_function(second))
                 .is_some_and(|(left, right)| left == right),
         (Some((CheckKind::OptionResult, _)), Some((CheckKind::OptionResult, _))) =>
             predicate(&first.cond).zip(predicate(&second.cond))
@@ -599,6 +600,27 @@ fn conventional_returns_and_merged_result_guard_do_not_report_inversion() {
 }
 
 #[test]
+fn compound_return_guards_do_not_remove_receiver_review() {
+    let text = r#"fn f(value: Result<(), E>, flag: bool) -> Result<(), E> {
+    if value.is_err() && flag { return Ok(()); }
+    if !value.is_ok() { value.unwrap(); }
+    if value.is_ok() || flag { value.unwrap(); }
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.candidates.iter().all(|candidate|
+        candidate.rule_id != RUST_INVERTED_RESULT_GUARD.id()));
+    assert!(result.candidates.iter().any(|candidate|
+        candidate.rule_id == CHECK_THEN_UNWRAP.id()
+        && &text[candidate.guard.clone()] == "!value.is_ok()"));
+    assert!(result.candidates.iter().any(|candidate|
+        candidate.rule_id == CHECK_THEN_UNWRAP.id()
+        && candidate.sink.start == text.rfind("unwrap").unwrap()
+        && candidate.guard.start == text.rfind("value.is_ok()").unwrap()
+        && candidate.outcome == GuardOutcome::Merged));
+}
+
+#[test]
 fn result_replacement_invalidates_old_guard_for_return() {
     let text = r#"fn f(mut value: Result<(), E>, other: Result<(), E>) -> Result<(), E> {
     if value.is_err() {
@@ -756,6 +778,27 @@ fn g(mut input: Input, other: Input, flag: bool) -> Result<(), E> {
     assert_eq!(result.targets.len(), 1);
     assert_eq!(result.targets[0].rule_id, RUST_MUTATION_BEFORE_VALIDATION.id());
     assert_eq!(&text[result.targets[0].operation.clone()], "save(input)?");
+}
+
+#[test]
+fn earlier_compatible_validation_prevents_redundant_order_candidate() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    save(input)?;
+    if !validate(input) { return Err(error); }
+    Ok(())
+}
+fn g(input: Input) -> Result<(), E> {
+    if !validate_shape(input) { return Err(error); }
+    save(input)?;
+    if !validate_permissions(input) { return Err(error); }
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    let candidates: Vec<_> = result.targets.iter().filter(|candidate|
+        candidate.rule_id == RUST_MUTATION_BEFORE_VALIDATION.id()).collect();
+    assert_eq!(candidates.len(), 1, "{candidates:?}");
+    assert!(text[candidates[0].guard.clone()].contains("validate_permissions"));
 }
 
 #[test]

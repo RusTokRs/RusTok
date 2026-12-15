@@ -19,7 +19,7 @@
     or promotes an existing channel merely because the tenant has no default.
   - `ChannelStatus` (`active`/`inactive`) is the typed projection of `channels.is_active`.
     There is no separate stored status column: `dto::ChannelResponse::status` and the index
-    projection in `index_projection::SALES_CHANNEL_ROWS_CTE` are both derived, so the Sales
+    projection in `rustok_channel_ports::postgres_projection::SALES_CHANNEL_ROWS_CTE` are both derived, so the Sales
     Channel Index `status` field can never contradict `is_active` again.
   - Read surfaces for consumers: `list_channel_options(tenant_id, include_inactive)` returns
     the complete tenant channel option list (no pagination, no silent truncation) for
@@ -47,8 +47,12 @@
   - `ChannelIndexIdentityReadPort` reads generation and UUID membership from
     one tenant snapshot. The typed contract and gRPC adapters live under
     [ports](ports/README.md).
-  - `PostgresChannelIndexIdentity::read_in` uses the same query with the
+  - `ChannelIndexIdentityTransactionReadPort` uses the same query with the
     embedded resolver's existing PostgreSQL transaction.
+  - `ChannelStorefrontModuleAdmissionPort` intersects an effective tenant module
+    list with live Channel bindings in one snapshot. Both storefront transports
+    consume the provider selected by the host; no provider falls back to an
+    implicit database service.
 - **Cache Invalidation & Generation**:
   - `read_resolution_invalidation_generation` and `CHANNEL_RESOLUTION_INVALIDATION_SCOPE`.
 

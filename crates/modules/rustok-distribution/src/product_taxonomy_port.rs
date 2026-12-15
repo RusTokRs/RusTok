@@ -320,6 +320,34 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         Ok(())
     }
 
+    async fn lock_category_move_owner_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> Result<i64, CommerceError> {
+        rustok_taxonomy::lock_category_hierarchy_writer_in_tx(txn, tenant_id)
+            .await.map_err(map_taxonomy_sync_error)?;
+        rustok_taxonomy::lock_module_term_in_tx(
+            txn, tenant_id, category_id, TaxonomyTermKind::Category, "product",
+        ).await.map_err(map_taxonomy_sync_error)?;
+        let revision = rustok_taxonomy::lock_category_owner_revision_in_tx(
+            txn, tenant_id, category_id,
+        ).await.map_err(map_taxonomy_sync_error)?;
+        Ok(revision.revision)
+    }
+
+    async fn load_category_sibling_ids_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        parent_id: Option<Uuid>,
+    ) -> Result<Vec<Uuid>, CommerceError> {
+        TaxonomyOwnerCategoryReader::load_module_category_sibling_ids_in(
+            txn, tenant_id, "product", parent_id,
+        ).await.map_err(map_taxonomy_read_error)
+    }
+
     async fn read_category_copy_in_tx(
         &self,
         txn: &DatabaseTransaction,
@@ -386,6 +414,8 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         category_id: Uuid,
         expected_owner_revision: i64,
     ) -> Result<(), CommerceError> {
+        rustok_taxonomy::lock_category_hierarchy_writer_in_tx(txn, tenant_id)
+            .await.map_err(map_taxonomy_sync_error)?;
         rustok_taxonomy::lock_module_term_in_tx(
             txn, tenant_id, category_id, TaxonomyTermKind::Category, "product",
         ).await.map_err(map_taxonomy_sync_error)?;

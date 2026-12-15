@@ -295,6 +295,19 @@ impl<'source> FluentValue<'source> {
         {
             return val.into();
         }
+        self.into_string_without_formatter(scope)
+    }
+
+    /// Converts an already-resolved pattern without applying the value formatter
+    /// to the complete message a second time. Individual placeables have already
+    /// passed through the formatter while the pattern was resolved.
+    pub(crate) fn into_string_without_formatter<R: Borrow<FluentResource>, M>(
+        self,
+        scope: &Scope<R, M>,
+    ) -> Cow<'source, str>
+    where
+        M: MemoizerKind,
+    {
         match self {
             FluentValue::String(s) => s,
             FluentValue::Number(n) => n.as_string(),

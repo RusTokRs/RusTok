@@ -279,18 +279,27 @@ retention, visibility and delivery path; no additional Media reference is held.
 
 ### Category placement and move
 
-- `ProductCatalogSchemaReadPort::read_category_placement` returns the exact live owner
-  parent and sibling position for a Product category. Requires read policy and a Product
-  read/manage claim; unsupported selected providers return unavailable.
-- `ProductCatalogSchemaWritePort::move_category` compares the observed placement, checks
-  effective schema policy impacts and commits the scoped Taxonomy move, events and receipt.
-- Commerce GraphQL exposes `catalogCategoryPlacement(tenantId, categoryId)` (products:read)
-  and `moveCatalogCategory(idempotencyKey, input)` (products:manage). The mutation obtains
-  the tenant and actor from authenticated context; input carries categoryId, expectedParentId,
-  expectedPosition, parentId and position. A null parent means root. Both return categoryId,
-  parentId and position. Selected capability unavailability is not a local fallback.
-- Placement comparison is not a monotonic hierarchy revision or destination sibling-set CAS.
-  Native UI transport, remote profile and runtime verification remain pending.
+- `ProductCatalogSchemaReadPort::read_category_placement` returns the live Product
+  category parent and sibling position. `read_category_move_snapshot` additionally
+  returns the positive canonical ownerRevision and the exact ordered destination sibling
+  IDs (excluding the moving category). The snapshot is read from one repeatable-read view.
+- `ProductCatalogSchemaWritePort::move_category` requires the observed parent/position,
+  ownerRevision, destination parent and exact ordered destination sibling IDs. It acquires
+  the Product schema fence and Taxonomy hierarchy/owner locks before comparing them,
+  rejects stale placement, ABA and changed destination sibling membership/order, then
+  validates effective schema policy impacts and commits the scoped Taxonomy move, events
+  and receipt. Taxonomy advances the owner revision for every category whose placement
+  actually changes; unchanged placements do not advance.
+- Commerce GraphQL exposes `catalogCategoryPlacement(tenantId, categoryId)`,
+  `catalogCategoryMoveSnapshot(tenantId, categoryId, destinationParentId)` (products:read)
+  and `moveCatalogCategory(idempotencyKey, input)` (products:manage). For the snapshot,
+  omitted destinationParentId means the current parent, null means root, and a UUID selects
+  that parent. The mutation input carries categoryId, expectedParentId, expectedPosition,
+  expectedOwnerRevision (positive decimal text), expectedDestinationParentId,
+  expectedDestinationSiblingIds (exact ordered list), parentId and position. A null parent
+  means root. The mutation returns categoryId, parentId and position. Selected capability
+  unavailability is not a local fallback.
+- Native UI transport, remote profile and runtime verification remain pending.
 
 ### Category localized copy
 

@@ -3,7 +3,7 @@ mod absence;
 fn with_channel_identity_source(template: &'static str) -> String {
     template.replace(
         "__channel_identity_source__",
-        rustok_channel::index_projection::POSTGRES_IDENTITY_GENERATIONS,
+        rustok_channel_ports::postgres_projection::POSTGRES_IDENTITY_GENERATIONS,
     )
 }
 pub mod attribute_terms;

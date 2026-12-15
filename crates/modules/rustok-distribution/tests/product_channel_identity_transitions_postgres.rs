@@ -1,6 +1,10 @@
 #![cfg(feature = "mod-product")]
 
-use std::{env, error::Error};
+use std::{env, error::Error, time::Duration};
+
+use rustok_api::{PortActor, PortContext, PortErrorKind};
+use rustok_channel::in_process_index_identity_transaction_read_port;
+use rustok_channel_ports::{CHANNEL_INDEX_IDENTITY_READ_CLAIM, ChannelIndexIdentitySelector};
 
 use rustok_core::{MigrationSource, ModuleRegistry};
 use rustok_index::{
@@ -13,7 +17,8 @@ use rustok_index::{
 };
 use rustok_runtime::{HostRuntimeContext, ModuleWorkRegistrations, ModuleWorkScheduler};
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    AccessMode, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
+    IsolationLevel, Statement, TransactionTrait,
 };
 use sea_orm_migration::SchemaManager;
 use serde_json::Value as JsonValue;
@@ -31,6 +36,10 @@ const ALPHA_CHANNEL: Uuid = Uuid::from_u128(201);
 const BETA_CHANNEL: Uuid = Uuid::from_u128(202);
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
+
+// Product migrations inspect some constraint names database-wide. Keep the
+// disposable schemas from coexisting within this harness.
+static FIXTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct TestDatabase {
     control: DatabaseConnection,
@@ -144,6 +153,7 @@ struct Runtime {
 
 #[tokio::test]
 async fn channel_identity_transitions_drive_exact_product_convergence() -> TestResult<()> {
+    let _fixture = FIXTURE_LOCK.lock().await;
     let Some(database) = TestDatabase::setup().await? else {
         return Ok(());
     };
@@ -151,6 +161,62 @@ async fn channel_identity_transitions_drive_exact_product_convergence() -> TestR
     let cleanup = database.cleanup().await;
     result?;
     cleanup
+}
+
+#[tokio::test]
+async fn channel_identity_port_uses_the_callers_snapshot() -> TestResult<()> {
+    let _fixture = FIXTURE_LOCK.lock().await;
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let result = verify_embedded_snapshot(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn verify_embedded_snapshot(database: &TestDatabase) -> TestResult<()> {
+    let port = in_process_index_identity_transaction_read_port();
+    let context = PortContext::new(
+        TENANT_A.to_string(),
+        PortActor::service("test-index"),
+        "und",
+        "channel-snapshot",
+    )
+    .with_deadline(Duration::from_secs(5));
+    let old = database
+        .source
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    let selector = ChannelIndexIdentitySelector::All;
+    let denied = port
+        .read_index_identity_in(&old, context.clone(), selector.clone())
+        .await
+        .expect_err("caller needs the dedicated identity read grant");
+    assert_eq!(denied.kind, PortErrorKind::Forbidden);
+    let context = context.with_claim(CHANNEL_INDEX_IDENTITY_READ_CLAIM);
+    let before = port
+        .read_index_identity_in(&old, context.clone(), selector.clone())
+        .await?;
+    assert_eq!(before.channel_ids, [ALPHA_CHANNEL]);
+    insert_channel(&database.writer, TENANT_A, BETA_CHANNEL, "beta", "Beta").await?;
+
+    assert_eq!(
+        port.read_index_identity_in(&old, context.clone(), selector.clone())
+            .await?,
+        before
+    );
+    old.commit().await?;
+
+    let current = database.source.begin().await?;
+    let after = port.read_index_identity_in(&current, context, selector).await?;
+    assert_eq!(after.channel_ids, [ALPHA_CHANNEL, BETA_CHANNEL]);
+    assert_eq!(after.generation, before.generation + 1);
+    current.commit().await?;
+    Ok(())
 }
 
 async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {

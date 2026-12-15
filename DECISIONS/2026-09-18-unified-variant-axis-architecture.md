@@ -263,10 +263,17 @@ explicit **full target tuples** for reassigned existing variants. Unmentioned va
 their current active EAV assignments for the proposed axes. The owner rechecks schema admission
 and computes the same bounded plan under schema → Product locks before any data mutation.
 The token covers the tenant/Product, document revision, axis configuration (including ordering),
-complete variant membership/SKU identities, relevant EAV rows and the exact proposal. It deliberately does not
-use the document revision alone: assignment-only writes need not update that revision. Labels,
-stock and price changes are not combination identity. Relevant schema eligibility is revalidated
-under the schema fence on both paths.
+complete variant membership/SKU identities, Variant business revisions, relevant EAV rows and
+the exact proposal. It deliberately does not use the document revision alone: assignment-only
+writes need not update that revision. The existing Variant business predecessor rejects ABA
+even when a tuple/SKU returns to its original value with retained row identities. Preview and
+apply capture those predecessors under schema → Product → Variant row locks (Variant UUID
+order). Labels, stock and price are not combination identity. The token does not include
+Inventory quantity or the independent Index watermark; a base-price edit that advances the
+shared Variant business predecessor conservatively stales the preview. This avoids inventing
+an additional tuple revision or coupling to Pricing storage. Existing uncompleted preview tokens
+with the earlier fingerprint must be refreshed; completed receipts replay unchanged. Relevant
+schema eligibility is revalidated under the schema fence on both paths.
 
 The synchronous contract is bounded to 256 existing variants, 32 axes and 256 allowed values
 per axis; it returns all preview rows or refuses an oversized request, never a truncated plan.

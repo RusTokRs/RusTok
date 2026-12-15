@@ -13,7 +13,6 @@ pub mod error;
 pub mod homepage_assignments;
 pub mod homepage_web_routing;
 mod index_identity;
-pub mod index_projection;
 pub mod invalidation_generation;
 pub mod migrations;
 pub mod module;
@@ -46,7 +45,9 @@ pub use dto::{
     create_resolution_rule_input, update_resolution_rule_input,
 };
 pub use error::{ChannelError, ChannelResult};
-pub use index_identity::PostgresChannelIndexIdentity;
+pub use index_identity::{
+    PostgresChannelIndexIdentity, in_process_index_identity_transaction_read_port,
+};
 pub use invalidation_generation::{
     CHANNEL_RESOLUTION_INVALIDATION_SCOPE, read_resolution_invalidation_generation,
     require_resolution_invalidation_generation_on,
@@ -71,6 +72,7 @@ pub use rustok_channel_ports::{
 };
 pub use services::{
     ChannelService, SalesChannelIndexEventWriter, in_process_public_module_read_port,
+    in_process_storefront_module_admission_port,
 };
 pub use status::ChannelStatus;
 pub use target_type::ChannelTargetType;

@@ -107,7 +107,7 @@ requireMarkers(
 requireMarkers('crates/modules/rustok-product/src/index_projection.rs', [
   'owner_variant.index_revision = {{entity}}.source_version',
 ]);
-requireMarkers('crates/modules/rustok-channel/src/index_projection.rs', [
+requireMarkers('crates/modules/rustok-channel/ports/src/postgres_projection.rs', [
   'owner_channel.index_revision = {{entity}}.source_version',
 ]);
 

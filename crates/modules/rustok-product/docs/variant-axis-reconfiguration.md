@@ -23,18 +23,30 @@ are conflicts, not fields that the owner silently prunes.
 Preview returns the Product UUID/revision, a proposal-specific SHA-256 `state_token`, complete
 bounded SKU rows with current/proposed tuples, `can_apply`, `has_changes`, and bounded conflicts.
 The fingerprint binds tenant/Product, document revision, existing axis/allowed-value row IDs and
-ordering, complete Variant membership/SKU/combination identity, relevant EAV row/link/detachment
-state, and the exact ordered proposal. `expected_state` is excluded from its own fingerprint.
-Independent Inventory/Pricing state is not a tuple predecessor. Schema eligibility is revalidated
-under the schema fence rather than accepted from the client or inferred from this token.
+ordering, complete Variant membership/SKU/combination identity, every Variant business revision,
+relevant EAV row/link/detachment state, and the exact ordered proposal. `expected_state` is excluded
+from its own fingerprint. The existing business predecessor closes tuple/SKU ABA even when IDs
+and values return to the original state. Inventory quantity and the Index watermark are not
+fingerprinted. Catalog base-price writes already advance the same Variant business revision, so
+they conservatively require a fresh preview; independent Inventory-only writes do not. No new
+counter or price/stock dependency is introduced. Previously issued uncompleted previews with
+the old fingerprint refuse as stale; completed receipts still replay unchanged. Schema eligibility
+is revalidated under the schema fence rather than accepted from the client or inferred from this
+token. Source ABA and Index-only regressions are authored, not executed.
 Every configured option must independently satisfy the effective single-select EAV rules;
 standalone SKU creation and tuple edits also recheck the current effective rules. A conflicting
 standalone tuple is rejected under the parent lock before catalog or collaborator mutations.
-Tuple edits retain existing EAV value IDs through the canonical upsert. Active Products are
+Tuple edits retain existing EAV value IDs through the canonical upsert. The shared axis
+assignment writer requires a returned upsert identity, verifies it against the previous scoped
+row and the active stored row, and checks that exactly the requested option link is persisted.
+Suppressed or altered writes return a storage error rather than a terminal business refusal.
+A focused SQLite fault-injection regression is authored, not executed; deferred PostgreSQL
+constraints and full transaction settlement still require runtime evidence. Active Products are
 checked for required attribute completeness after tuple edits and changed axis applications,
 before the same transaction commits. Focused regressions are authored, not executed.
 
-Apply recomputes the plan under schema → Product locks and compares the expected token before
+Preview and apply load the bounded Variant snapshot under schema → Product → Variant row
+locks, ordering Variant acquisition by UUID. Apply compares the recomputed token before
 mutation. It retains Variant UUIDs and retained configuration row UUIDs. Unique combination
 identities are staged before tuple swaps; configuration positions use bounded, disjoint,
 **nonnegative** temporary holes so immediate unique indexes and historical CHECK constraints
@@ -51,6 +63,14 @@ title advance, while other authored copy is preserved. This is the existing
 value-comparison heuristic, not explicit persisted title provenance. The focused
 regression is authored but unrun.
 
+After the transactional event write, changed applications re-read the bounded configuration,
+SKU membership/identities, Product revision and relevant EAV, including removed axes. They
+require the exact approved tuples and positions, retained configuration row identities and
+unchanged removed-axis assignments before recording the result. Contradictory storage
+settlement refuses the transaction as a storage error. The focused planner/settlement regression
+is authored, not executed; this does not establish deferred-constraint or cross-owner runtime
+evidence.
+
 Changed configuration/assignments advance the Product revision, index invalidation and
 `ProductUpdated` event atomically with the existing durable receipt. No-ops still complete their
 receipt without an extra revision/event. The response remains `Vec<VariantAxisConfigResponse>`:
@@ -61,7 +81,11 @@ uncompleted request without a token is refused, not upgraded/rebased.
 ## Bounds and actionable conflicts
 
 - At most 256 existing SKUs, 32 axes and 256 allowed values per axis. Over-limit snapshots or
-  proposals refuse; no first-N plan or Cartesian generation is used.
+  proposals refuse; no first-N plan or Cartesian generation is used. Stored allowed values
+  are checked per axis, not only in aggregate. Standalone SKU and category-transition
+  configuration reads also use limit-plus-one admission for axes and their allowed
+  values, refusing oversized stored configurations without truncation. The focused
+  per-axis bound regression is authored, not executed.
 - At most 16 conflicts, each with up to eight Variant UUID examples and explicit more flags.
   Missing, duplicate and unexpected assignments, disallowed options, duplicate combinations and
   multiple no-axis defaults require explicit correction/reassignment.

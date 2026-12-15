@@ -439,20 +439,42 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
         target_type: None, target_value: None, settings: serde_json::Value::Null,
         resolution_source: rustok_api::ChannelResolutionSource::Host, resolution_trace: Vec::new(),
     };
-    let request_for = |channel: &crate::ChannelResponse| rustok_api::RequestContext {
-        tenant_id, user_id: None, channel_id: Some(channel.id), channel_slug: Some(channel.slug.clone()),
-        channel_resolution_source: Some(rustok_api::ChannelResolutionSource::Host),
-        locale: "en".to_owned(), correlation_id: "storefront-availability".to_owned(),
+    fn request_for(channel: &crate::ChannelResponse) -> rustok_channel_ports::StorefrontModuleRequestChannel<'_> {
+        rustok_channel_ports::StorefrontModuleRequestChannel {
+            tenant_id: channel.tenant_id,
+            id: Some(channel.id),
+            slug: Some(&channel.slug),
+        }
+    }
+    let batch = crate::in_process_storefront_module_admission_port(db.clone());
+    let ungranted = || {
+        PortContext::new(
+            tenant_id.to_string(), PortActor::service("batch-reader"), "en", "channel-batch-test",
+        )
+        .with_deadline(std::time::Duration::from_secs(2))
     };
-    assert_eq!(service.admit_storefront_modules(
-        tenant_id, &request_for(&web_channel), Some(&storefront_context(&web_channel)), available.clone(),
+    let context = || ungranted().with_claim(rustok_channel_ports::CHANNEL_PUBLIC_MODULE_READ_CLAIM);
+    let web = storefront_context(&web_channel);
+    let denied = batch
+        .admit_storefront_modules(ungranted(), request_for(&web_channel), Some(&web), available.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(denied.kind, rustok_api::PortErrorKind::Forbidden);
+    assert_eq!(batch.admit_storefront_modules(
+        context(), request_for(&web_channel), Some(&web), available.clone(),
     ).await.unwrap(), vec!["pages".to_owned()]);
-    assert_eq!(service.admit_storefront_modules(
-        tenant_id, &request_for(&default_channel), Some(&storefront_context(&default_channel)), available.clone(),
+    assert_eq!(batch.admit_storefront_modules(
+        context(), request_for(&default_channel), Some(&storefront_context(&default_channel)), available.clone(),
     ).await.unwrap(), available);
-    assert!(service.admit_storefront_modules(
-        tenant_id, &request_for(&web_channel), Some(&storefront_context(&foreign_channel)), available.clone(),
+    assert!(batch.admit_storefront_modules(
+        context(), request_for(&web_channel), Some(&storefront_context(&foreign_channel)), available.clone(),
     ).await.is_err());
+    let unscoped = rustok_channel_ports::StorefrontModuleRequestChannel { tenant_id, id: None, slug: None };
+    assert_eq!(
+        batch.admit_storefront_modules(context(), unscoped, None, available.clone()).await.unwrap(),
+        available
+    );
+    assert!(batch.admit_storefront_modules(context(), unscoped, Some(&web), available.clone()).await.is_err());
 
     let public_port = crate::in_process_public_module_read_port(db.clone());
     {

@@ -35,7 +35,7 @@ fn refusal(message: &'static str) -> CommerceError {
     CommerceError::Validation(message.to_owned())
 }
 
-#[derive(Clone, Debug, Serialize, FromQueryResult)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, FromQueryResult)]
 struct AssignmentRow {
     variant_id: Uuid,
     attribute_id: Uuid,
@@ -135,20 +135,41 @@ fn validate_input(input: &SetVariantAxesInput) -> CommerceResult<()> {
         .map_err(|error| CommerceError::Validation(error.to_string()))
 }
 
+fn validate_snapshot_allowed_value_counts(
+    values: &[entities::product_variant_axis_value::Model],
+) -> CommerceResult<()> {
+    let mut counts = HashMap::<Uuid, usize>::new();
+    for value in values {
+        let count = counts.entry(value.axis_id).or_default();
+        *count += 1;
+        if *count > MAX_VARIANT_AXIS_VALUES {
+            return Err(refusal(LIMIT_EXCEEDED));
+        }
+    }
+    Ok(())
+}
+
 /// Caller already holds schema → Product locks. Limit+1 is a refusal, not a partial snapshot.
 async fn load_snapshot(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     product: entities::product::Model,
     input: &SetVariantAxesInput,
+    additional_attribute_ids: &[Uuid],
 ) -> CommerceResult<AxisSnapshot> {
-    let variants = entities::product_variant::Entity::find()
+    // Product admission serializes membership and tuple writers; Pricing and Inventory
+    // also lock Variant rows directly. Capture business predecessors under the same
+    // child locks, in UUID order, before comparing the approved token.
+    let query = entities::product_variant::Entity::find()
         .filter(entities::product_variant::Column::TenantId.eq(tenant_id))
         .filter(entities::product_variant::Column::ProductId.eq(product.id))
         .order_by_asc(entities::product_variant::Column::Id)
-        .limit((MAX_VARIANT_AXIS_RECONFIGURATION_VARIANTS + 1) as u64)
-        .all(txn)
-        .await?;
+        .limit((MAX_VARIANT_AXIS_RECONFIGURATION_VARIANTS + 1) as u64);
+    let query = match txn.get_database_backend() {
+        DatabaseBackend::Postgres | DatabaseBackend::MySql => query.lock_exclusive(),
+        _ => query,
+    };
+    let variants = query.all(txn).await?;
     if variants.is_empty() {
         return Err(CommerceError::NoVariants);
     }
@@ -193,12 +214,14 @@ async fn load_snapshot(
         if values.len() > MAX_VARIANT_AXES * MAX_VARIANT_AXIS_VALUES {
             return Err(refusal(LIMIT_EXCEEDED));
         }
+        validate_snapshot_allowed_value_counts(&values)?;
         values
     };
     let attribute_ids = axes
         .iter()
         .map(|axis| axis.attribute_id)
         .chain(input.axes.iter().map(|axis| axis.attribute_id))
+        .chain(additional_attribute_ids.iter().copied())
         .collect::<BTreeSet<_>>();
     let assignments = if attribute_ids.is_empty() {
         Vec::new()
@@ -325,10 +348,17 @@ fn plan(snapshot: &AxisSnapshot, input: &SetVariantAxesInput) -> CommerceResult<
     let membership = snapshot
         .variants
         .iter()
-        .map(|variant| (variant.id, &variant.sku, &variant.combination_identity))
+        .map(|variant| (
+            variant.id,
+            variant.revision,
+            &variant.sku,
+            &variant.combination_identity,
+        ))
         .collect::<Vec<_>>();
-    // Include the entire proposal, not only the old state. A token cannot approve later tuple
-    // edits. Serialization of expected_state is intentionally excluded.
+    // A state-only tuple fingerprint admits A -> B -> A. Include the existing Variant
+    // business predecessor, not its independent Index watermark or Inventory quantity.
+    // Catalog base-price edits also advance this predecessor and conservatively stale a plan.
+    // Include the entire proposal; expected_state is deliberately excluded.
     let bytes = serde_json::to_vec(&(
         "product.variant-axes.preview.v1",
         snapshot.product.tenant_id,
@@ -486,6 +516,95 @@ fn plan(snapshot: &AxisSnapshot, input: &SetVariantAxesInput) -> CommerceResult<
     })
 }
 
+fn axis_settlement_failed() -> CommerceError {
+    CommerceError::Database(sea_orm::DbErr::Custom(
+        "variant axis reconfiguration did not persist the approved catalog state".into(),
+    ))
+}
+
+/// Compare independently captured predecessor identities and the approved plan with the
+/// actual owner rows, before recording success. Removed-axis values remain ordinary EAV.
+fn verify_axis_settlement(
+    before: &AxisSnapshot,
+    after: &AxisSnapshot,
+    input: &SetVariantAxesInput,
+    approved: &AxisPlan,
+    expected_revision: i32,
+) -> CommerceResult<()> {
+    if after.product.id != before.product.id
+        || after.product.tenant_id != before.product.tenant_id
+        || after.product.revision != expected_revision
+        || after.product.primary_category_id != before.product.primary_category_id
+        || after.product.status != before.product.status
+        || configuration_changed(after, input)?
+        || after.variants.len() != before.variants.len()
+    {
+        return Err(axis_settlement_failed());
+    }
+
+    for (previous, current) in before.variants.iter().zip(&after.variants) {
+        let expected = approved.variants.iter()
+            .find(|row| row.variant_id == previous.id)
+            .ok_or_else(axis_settlement_failed)?;
+        if current.id != previous.id
+            || current.sku != previous.sku
+            || current.combination_identity != expected.identity
+        {
+            return Err(axis_settlement_failed());
+        }
+    }
+
+    for previous in &before.axes {
+        if let Some(current) = after.axes.iter().find(|axis| axis.attribute_id == previous.attribute_id) {
+            if current.id != previous.id {
+                return Err(axis_settlement_failed());
+            }
+            for old_value in before.allowed.iter().filter(|value| value.axis_id == previous.id) {
+                if let Some(new_value) = after.allowed.iter().find(|value| {
+                    value.axis_id == current.id && value.option_id == old_value.option_id
+                }) {
+                    if new_value.id != old_value.id {
+                        return Err(axis_settlement_failed());
+                    }
+                }
+            }
+        }
+    }
+
+    let target_attributes = input.axes.iter()
+        .map(|axis| axis.attribute_id)
+        .collect::<HashSet<_>>();
+    let removed_before = before.assignments.iter()
+        .filter(|row| !target_attributes.contains(&row.attribute_id))
+        .collect::<Vec<_>>();
+    let removed_after = after.assignments.iter()
+        .filter(|row| !target_attributes.contains(&row.attribute_id))
+        .collect::<Vec<_>>();
+    if removed_before != removed_after {
+        return Err(axis_settlement_failed());
+    }
+
+    let mut actual = BTreeMap::<Uuid, Vec<VariantAxisValueInput>>::new();
+    for row in after.assignments.iter().filter(|row| target_attributes.contains(&row.attribute_id)) {
+        let option_id = row.option_id.filter(|_| !row.detached)
+            .ok_or_else(axis_settlement_failed)?;
+        actual.entry(row.variant_id).or_default().push(VariantAxisValueInput {
+            attribute_id: row.attribute_id,
+            option_id,
+        });
+    }
+    for expected in &approved.preview.variants {
+        let values = actual.remove(&expected.variant_id).unwrap_or_default();
+        if canonical_values(&values) != expected.proposed_values {
+            return Err(axis_settlement_failed());
+        }
+    }
+    if !actual.is_empty() {
+        return Err(axis_settlement_failed());
+    }
+    Ok(())
+}
+
 impl CatalogService {
     /// Consistent owner read with the same lock order/planner as the command. No receipt, outbox,
     /// index or catalog data is persisted; rollback releases the short-lived snapshot locks.
@@ -508,7 +627,7 @@ impl CatalogService {
             &input.axes,
         )
         .await?;
-        let snapshot = load_snapshot(&txn, tenant_id, product, &input).await?;
+        let snapshot = load_snapshot(&txn, tenant_id, product, &input, &[]).await?;
         let result = plan(&snapshot, &input)?.preview;
         txn.rollback().await?;
         Ok(result)
@@ -541,7 +660,7 @@ impl CatalogService {
             &input.axes,
         )
         .await?;
-        let snapshot = load_snapshot(&txn, tenant_id, product, &input).await?;
+        let snapshot = load_snapshot(&txn, tenant_id, product, &input, &[]).await?;
         let plan = plan(&snapshot, &input)?;
         if expected != plan.preview.state_token {
             return Err(refusal(STALE_PREVIEW));
@@ -628,7 +747,7 @@ impl CatalogService {
                 )
                 .await?;
             }
-            let mut product: entities::product::ActiveModel = snapshot.product.into();
+            let mut product: entities::product::ActiveModel = snapshot.product.clone().into();
             product.revision = Set(revision);
             product.updated_at = Set(Utc::now().into());
             product.update(&txn).await?;
@@ -638,6 +757,23 @@ impl CatalogService {
                 DomainEvent::ProductUpdated { product_id },
             )
             .await?;
+
+            let retained_attributes = snapshot.axes.iter()
+                .map(|axis| axis.attribute_id)
+                .collect::<Vec<_>>();
+            let stored_product = find_product_for_update_in_tx(&txn, tenant_id, product_id)
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, "axis settlement lost the Product row");
+                    axis_settlement_failed()
+                })?;
+            let stored = load_snapshot(&txn, tenant_id, stored_product, &input, &retained_attributes)
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, "axis settlement snapshot could not be loaded");
+                    axis_settlement_failed()
+                })?;
+            verify_axis_settlement(&snapshot, &stored, &input, &plan, revision)?;
         }
         let result = super::super::projection::load_product_variant_axes(
             &txn,
@@ -1143,7 +1279,7 @@ mod tests {
     }
 
     #[test]
-    fn token_binds_exact_proposal_membership_and_relevant_eav_not_stock() {
+    fn token_binds_exact_proposal_membership_business_revision_and_relevant_eav_not_stock() {
         let mut snapshot = snapshot();
         let mut proposal = input();
         let token = plan(&snapshot, &proposal).unwrap().preview.state_token;
@@ -1158,6 +1294,20 @@ mod tests {
             token
         );
         let mut changed = snapshot.clone();
+        changed.variants[0].index_revision += 1;
+        assert_eq!(
+            plan(&changed, &proposal).unwrap().preview.state_token,
+            token,
+            "an Index-only watermark is not a business predecessor"
+        );
+        changed = snapshot.clone();
+        changed.variants[0].revision += 2;
+        assert_ne!(
+            plan(&changed, &proposal).unwrap().preview.state_token,
+            token,
+            "A -> B -> A with retained EAV IDs and the original tuple still stales the preview"
+        );
+        changed = snapshot.clone();
         changed.variants[0].sku = Some("renamed".into());
         assert_ne!(
             plan(&changed, &proposal).unwrap().preview.state_token,
@@ -1206,6 +1356,52 @@ mod tests {
     }
 
     #[test]
+    fn axis_settlement_rejects_valid_but_unapproved_tuples_and_identity_drift() {
+        let before = snapshot();
+        let mut proposal = input();
+        proposal.axes.pop();
+        proposal.reassignments.push(VariantAxisReassignmentInput {
+            variant_id: id(11),
+            axis_values: vec![VariantAxisValueInput {
+                attribute_id: id(3),
+                option_id: id(6),
+            }],
+        });
+        let approved = plan(&before, &proposal).unwrap();
+        assert!(approved.preview.can_apply);
+        let mut stored = before.clone();
+        stored.product.revision += 1;
+        stored.axes.retain(|axis| axis.attribute_id == id(3));
+        stored.allowed.retain(|value| value.axis_id == id(20));
+        stored.assignments.iter_mut()
+            .find(|row| row.variant_id == id(11) && row.attribute_id == id(3))
+            .unwrap().option_id = Some(id(6));
+        for (variant, planned) in stored.variants.iter_mut().zip(&approved.variants) {
+            variant.combination_identity = planned.identity.clone();
+        }
+        let revision = before.product.revision + 1;
+        assert!(verify_axis_settlement(&before, &stored, &proposal, &approved, revision).is_ok());
+
+        let mut drift = stored.clone();
+        drift.assignments.iter_mut().find(|row| row.attribute_id == id(4)).unwrap().detached = true;
+        assert!(verify_axis_settlement(&before, &drift, &proposal, &approved, revision).is_err());
+        let mut drift = stored.clone();
+        drift.allowed[0].id = id(999);
+        assert!(verify_axis_settlement(&before, &drift, &proposal, &approved, revision).is_err());
+        let mut drift = stored.clone();
+        drift.product.revision = before.product.revision;
+        assert!(verify_axis_settlement(&before, &drift, &proposal, &approved, revision).is_err());
+        let mut drift = stored.clone();
+        for row in drift.assignments.iter_mut().filter(|row| row.attribute_id == id(3)) {
+            row.option_id = Some(if row.variant_id == id(10) { id(6) } else { id(5) });
+        }
+        let first = drift.variants[0].combination_identity.clone();
+        drift.variants[0].combination_identity = drift.variants[1].combination_identity.clone();
+        drift.variants[1].combination_identity = first;
+        assert!(verify_axis_settlement(&before, &drift, &proposal, &approved, revision).is_err());
+    }
+
+    #[test]
     fn no_axes_cannot_coalesce_two_skus_into_one_default() {
         let planned = plan(&snapshot(), &SetVariantAxesInput::default()).unwrap();
         assert!(!planned.preview.can_apply);
@@ -1249,6 +1445,33 @@ mod tests {
             serde_json::to_value(old).unwrap(),
             serde_json::json!({ "axes": [] })
         );
+    }
+
+    #[test]
+    fn stored_allowed_values_are_bounded_per_axis_not_only_in_total() {
+        let snapshot = snapshot();
+        let template = &snapshot.allowed[0];
+        let mut allowed = (0..MAX_VARIANT_AXIS_VALUES)
+            .map(|index| {
+                let mut value = template.clone();
+                value.id = id(1_000 + index as u128);
+                value.option_id = id(2_000 + index as u128);
+                value.position = index as i32;
+                value
+            })
+            .collect::<Vec<_>>();
+        allowed.push(snapshot.allowed[2].clone());
+        assert!(validate_snapshot_allowed_value_counts(&allowed).is_ok());
+        let mut overflow = template.clone();
+        overflow.id = id(3_000);
+        overflow.option_id = id(4_000);
+        overflow.position = MAX_VARIANT_AXIS_VALUES as i32;
+        allowed.push(overflow);
+        assert!(allowed.len() < MAX_VARIANT_AXES * MAX_VARIANT_AXIS_VALUES);
+        assert!(matches!(
+            validate_snapshot_allowed_value_counts(&allowed),
+            Err(CommerceError::Validation(message)) if message == LIMIT_EXCEEDED
+        ));
     }
 
     #[test]

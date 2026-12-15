@@ -8,7 +8,7 @@ use crate::ports::{product_owner_error_facts, product_port_context_facts};
 
 use crate::services::{
     AttributeLifecycleRequest, AttributeLifecycleWorkspace, AttributeValueType,
-    CatalogCategoryListRecord, CatalogCategoryPlacementRecord, EffectiveAttributeSource,
+    CatalogCategoryListRecord, CatalogCategoryMoveSnapshot, CatalogCategoryPlacementRecord, EffectiveAttributeSource,
     ProductAttributeListRecord,
     ProductAttributeOptionListRecord, ProductAttributeSchemaListRecord,
     ProductAttributeValueRecord, ProductCatalogSchemaService, ProductResolvedAttributeFilter,
@@ -133,6 +133,18 @@ pub trait ProductCatalogSchemaReadPort: Send + Sync {
         Err(PortError::unavailable(
             "product.category_placement_unavailable",
             "product category placement is unavailable",
+        ))
+    }
+
+    async fn read_category_move_snapshot(
+        &self,
+        _context: PortContext,
+        _category_id: Uuid,
+        _destination_parent_id: Option<Option<Uuid>>,
+    ) -> Result<CatalogCategoryMoveSnapshot, PortError> {
+        Err(PortError::unavailable(
+            "product.category_move_snapshot_unavailable",
+            "product category move snapshot is unavailable",
         ))
     }
 
@@ -327,6 +339,29 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
         ProductCatalogSchemaService::category_placement(self, tenant_id, category_id)
             .await
             .map_err(|error| schema_error_to_port_error(&context, operation, error))
+    }
+
+    async fn read_category_move_snapshot(
+        &self,
+        context: PortContext,
+        category_id: Uuid,
+        destination_parent_id: Option<Option<Uuid>>,
+    ) -> Result<CatalogCategoryMoveSnapshot, PortError> {
+        let operation = "read_category_move_snapshot";
+        require_schema_read_context(&context, operation)?;
+        if !context.claims.iter().any(|claim| claim == "products:read" || claim == "products:manage") {
+            return Err(PortError::forbidden(
+                "product.schema_read_forbidden",
+                "products:read permission is required",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context, operation)?;
+        if category_id.is_nil() {
+            return Err(PortError::validation("product.schema_validation", "product category identity is invalid"));
+        }
+        ProductCatalogSchemaService::category_move_snapshot(
+            self, tenant_id, category_id, destination_parent_id,
+        ).await.map_err(|error| schema_error_to_port_error(&context, operation, error))
     }
 
     async fn list_schemas(

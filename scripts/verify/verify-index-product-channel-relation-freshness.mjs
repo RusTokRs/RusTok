@@ -143,7 +143,7 @@ const visibility = requireMarkers(visibilityPath, [
 forbidMarkers(visibilityPath, visibility, ['IndexMutation', 'FROM channels', 'JOIN channels']);
 
 const resolverPath = 'crates/modules/rustok-product/src/services/index_channel_relation_resolver.rs';
-requireMarkers('crates/modules/rustok-channel/src/index_projection.rs', [
+requireMarkers('crates/modules/rustok-channel/ports/src/postgres_projection.rs', [
   'channel_index_identity_generations',
 ]);
 const resolver = requireMarkers(resolverPath, [
@@ -178,7 +178,7 @@ const absencePath = 'crates/modules/rustok-distribution/src/product_index/absenc
 requireMarkers('crates/modules/rustok-product/src/index_projection.rs', [
   'product_sales_channel_index_relation_freshness_snapshots',
 ]);
-requireMarkers('crates/modules/rustok-channel/src/index_projection.rs', [
+requireMarkers('crates/modules/rustok-channel/ports/src/postgres_projection.rs', [
   'channel_index_identity_generations',
 ]);
 const absence = requireMarkers(absencePath, [

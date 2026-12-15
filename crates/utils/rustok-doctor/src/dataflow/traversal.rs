@@ -72,8 +72,9 @@ pub(super) struct Root {
     // the original statement expression span for diagnostic projection.
     pub(super) discarded_expressions: BTreeMap<*const Expr, Span>,
     pub(super) pattern_defs: BTreeMap<*const Pat, Vec<BindingId>>,
-    // Same-scope, unconditional direct declaration shadows only. This
-    // records lexical predecessor identity, not a value transfer.
+    // Unconditional direct declaration shadows, including nested scopes.
+    // Records lexical predecessor identity, not a value transfer. Consumers
+    // distinguish same-scope replacement from a nested shadow.
     pub(super) shadows: BTreeMap<BindingId, BindingId>,
     pub(super) parameter_count: usize,
     pub(super) scopes: BTreeMap<ScopeKey, ScopeId>,
@@ -301,10 +302,9 @@ impl Root {
         let result = self.bindings.declare_bounded(pattern, optional || self.optional_binding, refutable, &mut self.remaining);
         if result.is_ok() {
             let ids: Vec<_> = self.bindings.ids_from(start).collect();
-            if let (Some(previous), [current]) = (previous, ids.as_slice())
-                && self.bindings.binding(previous).zip(self.bindings.binding(*current))
-                    .is_some_and(|(old, new)| old.scope == new.scope)
-            {
+            if let (Some(previous), [current]) = (previous, ids.as_slice()) {
+                // Lexical shadows can cross block boundaries. CFG reachability
+                // still decides whether the new binding reaches a later sink.
                 let _previous = self.shadows.insert(*current, previous);
             }
             let _previous = self.pattern_defs.insert(std::ptr::from_ref(pattern), ids);

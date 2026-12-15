@@ -25,8 +25,8 @@ mod-social_graph = ["dep:rustok-social-graph"]
 mod-profiles = ["dep:rustok-profiles", "mod-media", "mod-social_graph", "mod-taxonomy"]
 mod-groups = ["dep:rustok-groups"]
 mod-region = ["dep:rustok-region"]
-mod-pricing = ["dep:rustok-pricing", "mod-product", "rustok-channel-ports/postgres-projection"]
-mod-inventory = ["dep:rustok-inventory", "mod-product", "rustok-channel-ports/postgres-projection"]
+mod-pricing = ["dep:rustok-pricing", "mod-product"]
+mod-inventory = ["dep:rustok-inventory", "mod-product"]
 mod-order = ["dep:rustok-order"]
 mod-payment = ["dep:rustok-payment"]
 mod-fulfillment = ["dep:rustok-fulfillment"]
@@ -95,7 +95,7 @@ rustok-manifest = { workspace = true, optional = true }
 rustok-auth.workspace = true
 rustok-cache.workspace = true
 rustok-channel.workspace = true
-rustok-channel-ports.workspace = true
+rustok-channel-ports = { workspace = true, features = ["postgres-projection", "embedded-read"] }
 rustok-email.workspace = true
 rustok-index.workspace = true
 rustok-index-ports.workspace = true

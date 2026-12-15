@@ -446,7 +446,9 @@ pub(crate) fn visit_guarded_receivers(
             if work.charge(1).is_err() { return true; }
             if let NodeKind::IfFalse(value) = &node.kind {
                 if work.charge(128).is_err() { return true; }
-                if let Some(condition) = transparent(&value.cond, 128) {
+                if let Some(condition) = transparent(&value.cond, 128)
+                    && guard(condition).is_some()
+                {
                     if_anchors.insert(std::ptr::from_ref(condition), value.if_token.span);
                 }
             }
@@ -456,10 +458,13 @@ pub(crate) fn visit_guarded_receivers(
             if work.charge(1).is_err() { return true; }
             let NodeKind::Condition(expression) = &node.kind else { continue; };
             if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
+            // Receiver review also includes compound-condition operands.
+            // Only a direct if condition has a legacy return-rule anchor.
+            let if_anchor = if_anchors.get(&std::ptr::from_ref(*expression)).copied();
             let Some(operand) = guard(expression) else { continue; };
             match receiver(operand, &mut work) {
                 Ok(Some((binding, definition, uncertain))) => {
-                    guards.entry(binding).or_default().push((NodeId(index), *expression, definition, uncertain));
+                    guards.entry(binding).or_default().push((NodeId(index), *expression, definition, uncertain, if_anchor));
                 }
                 Ok(None) => incomplete = true,
                 Err(_) => return true,
@@ -494,8 +499,11 @@ pub(crate) fn visit_guarded_receivers(
                 None => Box::new(guards.iter()
                     .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry)))),
             };
-            for (binding, &(condition, checked, checked_definition, checked_uncertain)) in candidates {
+            for (binding, &(condition, checked, checked_definition, checked_uncertain, if_anchor)) in candidates {
                 if work.charge(1).is_err() { return true; }
+                // Return polarity is a direct-if review, not an inference
+                // from an isolated short-circuit or loop operand.
+                if is_return && if_anchor.is_none() { continue; }
                 // Reject unrelated branches before querying return-state
                 // origins. An exited local must not abort other roots.
                 match analysis.graph.dominates(condition, use_node, &mut work) {
@@ -546,7 +554,7 @@ pub(crate) fn visit_guarded_receivers(
                 // unchanged across a loop, a custom predicate or a call.
                 let conditional = root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(checked)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression));
                 visit(checked, expression, outcome, uncertain || checked_uncertain || conditional, conditional,
-                    if_anchors.get(&std::ptr::from_ref(checked)).copied());
+                    if_anchor);
             }
         }
     }
@@ -791,6 +799,29 @@ pub(crate) fn visit_ordered_targets(
                 {
                     match analysis.graph.dominates(operation, check_node, &mut work) {
                         Ok(true) => {
+                            // A later duplicate guard must not make a write
+                            // appear unchecked when an earlier compatible
+                            // guard already dominates it for the same version.
+                            let mut previously_validated = false;
+                            for &(prior, prior_guard, (binding, version, _), _, named) in &guards {
+                                if work.charge(1).is_err() { return true; }
+                                if prior == continuation || named || binding != checked
+                                    || version != checked_definition
+                                    || !compatible_guard(prior_guard, guard)
+                                { continue; }
+                                let Some(definition) = analysis.definitions.get(version.0) else { return true; };
+                                match analysis.graph.dominates(prior, operation, &mut work) {
+                                    Ok(true) => {}
+                                    Ok(false) => continue,
+                                    Err(_) => return true,
+                                }
+                                match analysis.graph.definition_may_repeat(prior, definition.node, operation, &mut work) {
+                                    Ok(false) => { previously_validated = true; break; }
+                                    Ok(true) => incomplete = true,
+                                    Err(_) => return true,
+                                }
+                            }
+                            if previously_validated { continue; }
                             let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
                             match analysis.graph.definition_may_repeat(operation, definition.node, check_node, &mut work) {
                                 Ok(false) => visit(guard, expression, TargetRelation::OperationBeforeSameDefinition,
@@ -925,7 +956,14 @@ pub(crate) fn visit_replaced_results(
             if replacement(value) {
                 let previous = match definition.kind {
                     super::DefinitionKind::Assignment => Some(definition.binding),
-                    super::DefinitionKind::Declaration => analysis.root.shadows.get(&definition.binding).copied(),
+                    super::DefinitionKind::Declaration => analysis.root.shadows.get(&definition.binding)
+                        .copied().filter(|previous| {
+                            // A nested declaration does not overwrite the
+                            // outer decision; that binding survives its block.
+                            analysis.root.bindings.binding(*previous)
+                                .zip(analysis.root.bindings.binding(definition.binding))
+                                .is_some_and(|(old, new)| old.scope == new.scope)
+                        }),
                     _ => None,
                 };
                 if let Some(previous) = previous {

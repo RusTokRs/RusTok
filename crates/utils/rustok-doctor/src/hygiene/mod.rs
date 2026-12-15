@@ -512,7 +512,7 @@ pub(crate) fn scan_crate_source_with_status(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
 ) -> (Vec<Finding>, Option<String>) {
-    scan_crate_source_observed(path, content, dev_only_crates, |_, _, _, _| {})
+    scan_crate_source_observed(path, content, dev_only_crates, |_, _, _, _| {}, |_, _| {})
 }
 
 // Migration fixtures observe the scanner's existing SQL, lexical guard
@@ -522,6 +522,7 @@ fn scan_crate_source_observed(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
     mut observe_line: impl FnMut(usize, bool, bool, bool),
+    mut observe_ast: impl FnMut(usize, &'static str),
 ) -> (Vec<Finding>, Option<String>) {
     let file = source::report_path(path);
     let name = path
@@ -993,12 +994,16 @@ fn scan_crate_source_observed(
     if !scan.vendored
         && let Some(parsed) = parsed
     {
-        for finding in ast::scan(
+        let (ast_findings, ast_occurrences) = ast::scan_observed(
             &parsed,
             &lines,
             scan.test_file,
             !scan.test_file && !scan.build_file,
-        ) {
+        );
+        for (line, rule) in ast_occurrences {
+            observe_ast(line, rule);
+        }
+        for finding in ast_findings {
             if finding.line == 0 || finding.line > scan.lines.len() {
                 continue;
             }

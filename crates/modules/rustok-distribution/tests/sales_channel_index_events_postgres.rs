@@ -33,7 +33,7 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
     let url = std::env::var("RUSTOK_SALES_CHANNEL_EVENTS_TEST_DATABASE_URL")?;
     let db = Database::connect(url).await?;
     assert_eq!(db.get_database_backend(), DbBackend::Postgres);
-    db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY, default_locale VARCHAR(32) NOT NULL DEFAULT 'en'); CREATE TABLE oauth_apps (id UUID PRIMARY KEY);").await?;
+    db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY, default_locale VARCHAR(32) NOT NULL DEFAULT 'en'); CREATE TABLE oauth_apps (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, UNIQUE (tenant_id, id));").await?;
     let manager = SchemaManager::new(&db);
     for migration in ChannelModule
         .migrations()

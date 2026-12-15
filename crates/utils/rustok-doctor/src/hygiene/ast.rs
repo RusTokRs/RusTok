@@ -31,20 +31,23 @@ pub(super) struct AstFinding {
     pub suggested_fix: String,
 }
 
-pub(super) fn scan(
+pub(super) fn scan_observed(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
     test_file: bool,
     scan_production: bool,
-) -> Vec<AstFinding> {
+) -> (Vec<AstFinding>, Vec<(usize, &'static str)>) {
     let mut findings = suppressions::scan(file, test_file);
+    let mut observations = Vec::new();
     if scan_production {
         let mut visitor = AstVisitor::default();
         visitor.visit_file(file);
         findings.extend(visitor.findings);
-        findings.extend(rust_patterns::scan(file, lines));
+        let (patterns, occurrences) = rust_patterns::scan_observed(file, lines);
+        findings.extend(patterns);
+        observations = occurrences;
     }
-    findings
+    (findings, observations)
 }
 
 #[derive(Default)]

@@ -1,7 +1,7 @@
 use self::{
     rustok_fulfillment_shim as rustok_fulfillment, rustok_pricing_shim as rustok_pricing,
 };
-use async_graphql::{Context, FieldError, Json, Object, Result};
+use async_graphql::{Context, FieldError, Json, MaybeUndefined, Object, Result};
 use super::query_error_boundary::BoundaryError;
 use crate::graphql::product_catalog::storefront_catalog_locale;
 use rustok_api::Permission;
@@ -2330,6 +2330,48 @@ impl CommerceQuery {
             .map_err(|error| FieldError::from(
                 crate::graphql::product_catalog::product_catalog_port_error(
                     &context, error, "catalog_category_placement",
+                ),
+            ))
+    }
+
+    /// Snapshot the exact owner revision and ordered destination siblings before a move.
+    /// Omitted destinationParentId uses the current parent; explicit null selects the root.
+    async fn catalog_category_move_snapshot(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        destination_parent_id: MaybeUndefined<Uuid>,
+    ) -> Result<GqlCatalogCategoryMoveSnapshot> {
+        require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
+        let tenant_id = product_query_tenant(ctx, tenant_id)?;
+        let auth = require_commerce_permission(
+            ctx,
+            &[Permission::PRODUCTS_READ],
+            "Permission denied: products:read required",
+        )?;
+        let destination_parent_id = match destination_parent_id {
+            MaybeUndefined::Undefined => None,
+            MaybeUndefined::Null => Some(None),
+            MaybeUndefined::Value(id) => Some(Some(id)),
+        };
+        let tenant = ctx.data::<TenantContext>()?;
+        let mut context = product_schema_read_port_context(
+            ctx, tenant_id, rustok_api::PortActor::user(auth.user_id.to_string()),
+            &tenant.default_locale, "catalog_category_move_snapshot",
+        );
+        for permission in &auth.permissions {
+            context = context.with_claim(permission.to_string());
+        }
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        product_schema_read_port(db, event_bus, &context, "catalog_category_move_snapshot")?
+            .read_category_move_snapshot(context.clone(), category_id, destination_parent_id)
+            .await
+            .map(Into::into)
+            .map_err(|error| FieldError::from(
+                crate::graphql::product_catalog::product_catalog_port_error(
+                    &context, error, "catalog_category_move_snapshot",
                 ),
             ))
     }
