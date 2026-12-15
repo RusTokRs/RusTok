@@ -1,4 +1,4 @@
-use rustok_media::{MediaImageDescriptor, MediaItem};
+use rustok_media_ports::{MediaImageDescriptor, MediaItem};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

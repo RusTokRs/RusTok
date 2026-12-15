@@ -49,6 +49,7 @@ const paths = {
   transportServer: "crates/modules/rustok-media/ports/src/grpc/server.rs",
   transportTest: "crates/modules/rustok-media/tests/port_conformance.rs",
   brandGraphql: "crates/modules/rustok-commerce/src/graphql/brand_media.rs",
+  brandLogo: "crates/modules/rustok-brand/src/logo.rs",
   profileGraphql: "crates/modules/rustok-profiles/src/graphql/types.rs",
   profileNative: "crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs",
 };
@@ -69,6 +70,7 @@ const transportClient = readRepo(paths.transportClient);
 const transportServer = readRepo(paths.transportServer);
 const transportTest = readRepo(paths.transportTest);
 const brandGraphql = readRepo(paths.brandGraphql);
+const brandLogo = readRepo(paths.brandLogo);
 const profileGraphql = readRepo(paths.profileGraphql);
 const profileNative = readRepo(paths.profileNative);
 
@@ -181,11 +183,16 @@ for (const marker of [
 for (const marker of [
   ".get::<MediaPublicImageProvider>()",
   "get_public_image_asset(context, media_id, None)",
+  "rustok_brand::brand_logo_public_url(tenant_id, media_id, &image)",
+]) {
+  assertContains(brandGraphql, marker, `${paths.brandGraphql}: missing public Brand logo boundary ${marker}`);
+}
+for (const marker of [
   "image.asset.id != media_id",
   "image.asset.tenant_id != tenant_id",
   "descriptor.normalized_public_url()",
 ]) {
-  assertContains(brandGraphql, marker, `${paths.brandGraphql}: missing public Brand logo boundary ${marker}`);
+  assertContains(brandLogo, marker, `${paths.brandLogo}: missing owner logo validation ${marker}`);
 }
 assertNotContains(brandGraphql, "public_image_path(", "Commerce must not construct Media URLs");
 
@@ -197,6 +204,7 @@ for (const [source, sourcePath] of [
   assertContains(source, "MediaPublicImageProvider", `${sourcePath}: must select a typed runtime provider`);
   assertContains(source, "get_public_image_asset", `${sourcePath}: must request owner descriptor`);
   assertContains(source, "validate_profile_media_asset", `${sourcePath}: must revalidate profile uploader/tenant/MIME`);
+  assertNotContains(source, "MediaPublicImageService::new(", `${sourcePath}: only the host may construct a public image provider`);
   assertNotContains(source, "GrpcMediaProvider", `${sourcePath}: consumer must not know the gRPC adapter type`);
   assertNotContains(source, "tonic::", `${sourcePath}: consumer must not own gRPC framing`);
   assertNotContains(source, "public_image_path(", `${sourcePath}: consumer must not construct Media capability URLs`);
@@ -205,15 +213,14 @@ for (const [source, sourcePath] of [
 for (const marker of [
   "data_opt::<Arc<ModuleRuntimeExtensions>>()",
   "extensions.get::<MediaPublicImageProvider>()",
-  "MediaPublicImageService::new(",
+  "use rustok_media_ports::{MediaPublicImageProvider, MediaPublicImageReadPort};",
 ]) {
   assertContains(profileGraphql, marker, `${paths.profileGraphql}: missing provider-selection marker ${marker}`);
 }
 for (const marker of [
   "shared_get::<MediaPublicImageProvider>()",
-  "Arc<dyn MediaPublicImageReadPort>",
-  "media: &dyn rustok_media::MediaPublicImageReadPort",
-  "MediaPublicImageService::new(",
+  "use rustok_media_ports::MediaPublicImageProvider;",
+  "media: &dyn rustok_media_ports::MediaPublicImageReadPort",
 ]) {
   assertContains(profileNative, marker, `${paths.profileNative}: missing provider-selection marker ${marker}`);
 }

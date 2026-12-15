@@ -34,7 +34,7 @@ Module-owned storefront surface for public profiles and follow/unfollow controls
 - after a failed write, the UI performs one read-only state refresh and never retries the mutation automatically;
 - avatar/banner presentation calls `MediaPublicImageReadPort`, then Profiles revalidates tenant, uploader, and image MIME before rendering;
 - server composition selects one `MediaPublicImageProvider` and publishes the same wrapper through `ModuleRuntimeExtensions` to GraphQL and native server-function `HostRuntimeContext`;
-- an explicitly configured remote provider wins over an existing extension provider, which wins over the embedded Media owner-service fallback;
+- at host composition, an explicitly configured remote provider wins over an existing extension provider, which wins over the embedded Media owner service. The consumer never constructs its own provider; an absent provider leaves the profile visible without images;
 - invalid remote configuration or an unavailable configured gRPC service fails server startup rather than silently falling back;
 - the package never imports `GrpcMediaProvider`, tonic, Media endpoints, object keys, or public route construction;
 - absolute direct-public Media descriptors remain unchanged;
