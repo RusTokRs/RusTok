@@ -411,7 +411,7 @@ async fn load_axis_facets_in_snapshot(
             values: buckets.into_iter().map(|row| StorefrontCatalogFacetValue {
                 value: row.option_id.to_string(),
                 label: labels.get(&row.option_id).cloned().unwrap_or_else(|| row.option_id.to_string()),
-                count: row.product_count.max(0) as u64,
+                count: std::cmp::max(row.product_count, 0) as u64,
             }).collect(),
         });
     }
@@ -1035,7 +1035,7 @@ async fn aggregate_axis_facet(
         .order_by((Alias::new("facet_selected"), Alias::new("option_id")), Order::Asc)
         .limit(MAX_CATALOG_FACET_VALUES as u64 + 1);
     let buckets = FacetOptionBucketRow::find_by_statement(backend.build(&base)).all(db).await?;
-    Ok((total.product_count.max(0) as u64, buckets))
+    Ok((std::cmp::max(total.product_count, 0) as u64, buckets))
 }
 
 fn root_filters_without_facet(filters: &[ProductAttributeFilter], code: &str) -> Vec<ProductAttributeFilter> {
