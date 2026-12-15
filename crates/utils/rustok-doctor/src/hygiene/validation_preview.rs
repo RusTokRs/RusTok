@@ -26,6 +26,7 @@ struct LifecycleCandidate {
     rule_id: &'static str,
     source: Range<usize>,
     success: Option<Range<usize>>,
+    anchor: usize,
     conditional: bool,
 }
 
@@ -253,7 +254,8 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             };
             let rule_id = if success.is_some() { RUST_VALIDATION_BEFORE_SUCCESS.id() }
                 else { RUST_IGNORED_VALIDATION_RESULT.id() };
-            result.lifecycle.push(LifecycleCandidate { rule_id, source, success, conditional });
+            let anchor = success.as_ref().map_or(source.start, |range| range.start);
+            result.lifecycle.push(LifecycleCandidate { rule_id, source, success, anchor, conditional });
         });
     result.incomplete |= lifecycle_incomplete;
     let targets_incomplete = dataflow::visit_ordered_targets(&file,
@@ -297,13 +299,15 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             }
             false
         },
-        |source, replacement, conditional| {
-            let (Some(source), Some(replacement)) = (map.range(source.span()), map.range(replacement.span())) else {
+        |source, replacement, anchor, conditional| {
+            let (Some(source), Some(replacement), Some(anchor)) =
+                (map.range(source.span()), map.range(replacement.span()), map.range(anchor)) else {
                 result.incomplete = true;
                 return;
             };
             result.replacements.push(LifecycleCandidate {
-                rule_id: RUST_VALIDATION_RESULT_REPLACED.id(), source, success: Some(replacement), conditional,
+                rule_id: RUST_VALIDATION_RESULT_REPLACED.id(), source, success: Some(replacement),
+                anchor: anchor.start, conditional,
             });
         });
     result.incomplete |= replacements_incomplete;
@@ -381,7 +385,7 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
     }
     for candidate in preview.lifecycle.into_iter().chain(preview.replacements) {
         let sink = candidate.success.unwrap_or_else(|| candidate.source.clone());
-        record(candidate.rule_id, sink.start, candidate.source, sink, candidate.conditional);
+        record(candidate.rule_id, candidate.anchor, candidate.source, sink, candidate.conditional);
     }
     for candidate in preview.targets {
         let anchor = if candidate.rule_id == RUST_MUTATION_BEFORE_VALIDATION.id() {
@@ -992,4 +996,44 @@ fn possible_production(input: Input) {
     let parity = compare_fixture_at(Path::new("src/service.rs"), text);
     assert!(parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 7)));
     assert!(!parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 3)));
+}
+
+#[test]
+fn multiline_replacement_preserves_statement_anchor_and_rhs_evidence() {
+    let text = r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    decision =
+        true;
+}
+fn g(input: Input) {
+    let decision = validate(input);
+    let decision =
+        false;
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    for line in [3, 8] {
+        assert!(parity.shared.contains(&(RUST_VALIDATION_RESULT_REPLACED.id(), line)), "{parity:?}");
+    }
+    assert!(parity.witnesses.iter().any(|witness|
+        witness.key == (RUST_VALIDATION_RESULT_REPLACED.id(), 3)
+        && &text[witness.sink.clone()] == "true"));
+}
+
+#[test]
+fn unrelated_guard_scope_does_not_abort_later_return_candidates() {
+    let text = r#"fn f(flag: bool) -> Result<(), E> {
+    if flag {
+        let value = obtain();
+        if value.is_ok() { observe(); }
+    }
+    return Ok(());
+}
+fn g(value: Result<(), E>) -> Result<(), E> {
+    if value.is_err() { return Ok(()); }
+    Err(error)
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.candidates.iter().any(|candidate|
+        candidate.rule_id == RUST_INVERTED_RESULT_GUARD.id()
+        && &text[candidate.guard.clone()] == "value.is_err()"));
 }

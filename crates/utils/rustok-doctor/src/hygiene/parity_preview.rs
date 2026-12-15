@@ -1,5 +1,5 @@
 //! D04.3 test-only comparison. Never publishes or suppresses findings.
-use std::{collections::BTreeSet, ops::Range, path::Path};
+use std::{collections::{BTreeMap, BTreeSet}, ops::Range, path::Path};
 
 use crate::catalog::rule::RAW_SQL_INTERP;
 
@@ -98,6 +98,53 @@ impl Report {
         } else {
             self.legacy_only.extend(keys);
         }
+    }
+}
+
+// Test-only cutover rehearsal. Approval is explicit per rule; this
+// conservative first contract permits exact observed parity only. Actual
+// approval additionally needs corpus review and verified runtime contracts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Producer {
+    Legacy,
+    Preview,
+}
+
+impl Report {
+    fn rehearsal(&self, approved: &BTreeSet<&str>) -> (BTreeMap<&'static str, Producer>, BTreeSet<Key>) {
+        let mut producers = BTreeMap::new();
+        let mut selected = BTreeSet::new();
+        for rule in std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES) {
+            let incomplete = self.parse_failed || if rule == RAW_SQL_INTERP.id() {
+                self.sql_incomplete
+            } else {
+                self.validation_incomplete
+            };
+            let has_delta = self.legacy_only.iter().chain(&self.unassessed_legacy)
+                .chain(&self.preview_only).any(|(id, _)| *id == rule);
+            let conditional = if rule == RAW_SQL_INTERP.id() {
+                !self.conditional_sql.is_empty()
+            } else {
+                self.conditional_validation.iter().any(|(id, _)| *id == rule)
+            };
+            let multiple = self.multiple_evidence.iter().any(|((id, _), _)| *id == rule);
+            let producer = if approved.contains(rule) && !incomplete && !has_delta && !conditional && !multiple {
+                Producer::Preview
+            } else {
+                Producer::Legacy
+            };
+            producers.insert(rule, producer);
+            // One owner per rule. Never union old and new occurrences.
+            // Shared keys are present in either owner.
+            selected.extend(self.shared.iter().copied().filter(|(id, _)| *id == rule));
+            match producer {
+                Producer::Legacy => selected.extend(self.legacy_only.iter().chain(&self.unassessed_legacy)
+                    .copied().filter(|(id, _)| *id == rule)),
+                Producer::Preview => selected.extend(self.preview_only.iter().copied()
+                    .filter(|(id, _)| *id == rule)),
+            }
+        }
+        (producers, selected)
     }
 }
 
@@ -280,4 +327,47 @@ fn g(input: Input) { validate(input); }"#;
     let excluded = compare(Path::new("tests/service.rs"), source);
     assert!(excluded.excluded.contains(&key));
     assert!(excluded.conditional_validation.is_empty());
+}
+
+#[test]
+fn cutover_rehearsal_requires_approval_and_exact_complete_parity() {
+    let sql = RAW_SQL_INTERP.id();
+    let guard = "P-CHECK-THEN-UNWRAP";
+    let ignored = "P-RUST-IGNORED-VALIDATION-RESULT";
+    let mut report = Report {
+        shared: BTreeSet::from([(sql, 2), (guard, 3), (ignored, 4)]),
+        ..Report::default()
+    };
+    let (owners, keys) = report.rehearsal(&BTreeSet::new());
+    assert_eq!(owners.len(), 9);
+    assert!(owners.values().all(|owner| *owner == Producer::Legacy));
+    assert_eq!(keys, report.shared);
+    let approved = BTreeSet::from([sql, guard, ignored]);
+    let (owners, keys) = report.rehearsal(&approved);
+    assert_eq!(owners[sql], Producer::Preview);
+    assert_eq!(owners[guard], Producer::Preview);
+    assert_eq!(keys, report.shared);
+    report.sql_incomplete = true;
+    report.unassessed_legacy.insert((sql, 5));
+    report.preview_only.insert((sql, 6));
+    report.conditional_validation.insert((guard, 3));
+    report.multiple_evidence.push(((ignored, 4), 2));
+    let (owners, keys) = report.rehearsal(&approved);
+    assert_eq!(owners[sql], Producer::Legacy);
+    assert_eq!(owners[guard], Producer::Legacy);
+    assert_eq!(owners[ignored], Producer::Legacy);
+    assert!(keys.contains(&(sql, 5)));
+    assert!(!keys.contains(&(sql, 6)));
+    assert_eq!(keys.len(), 4);
+}
+
+#[test]
+fn parse_failure_rehearsal_preserves_all_legacy_keys_even_with_approval() {
+    let source = "fn f(value: Option<u8>) {\nif value.is_some() { value.unwrap(); }\n";
+    let path = Path::new("src/service.rs");
+    let report = compare(path, source);
+    let approved = std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES).collect();
+    let (owners, keys) = report.rehearsal(&approved);
+    assert!(owners.values().all(|owner| *owner == Producer::Legacy));
+    assert_eq!(keys, Observed::scan(path, source).legacy);
 }

@@ -237,15 +237,21 @@ target work and evidence, not functionality that already exists.
   metadata uses the same bounded traversal index. Test-only roots remain
   excluded; endpoint metadata is not complete conditional provenance.
   Three fixtures authored, unrun. Input main: `57bb92e308924b340ed0d3284cb1cc00f213cea5`.
-- Next implementation task: D04.3 — reconcile remaining validation
-  anchors and known fixture differences, add known production positive
-  corpus cases and document fallback/cutover contract. Format recognition
-  remains syntactic; named decision reassignment, nested success
-  expressions, captures, alias completeness and arbitrary mutations remain
-  limited. D04.1/D04.2 scoped verification, D03 real-consumer exit evidence
-  and actual corpus results remain outstanding; no verified closure or cutover.
+- D04.3 fallback rehearsal slice: guard queries check dominance before
+  return-state lookup and continue after unavailable origins. Replacement
+  candidates retain statement-start anchors separately from RHS evidence.
+  Test-only per-rule producer rehearsal requires explicit approval, exact
+  observed parity, complete coverage and no conditional or multiple
+  witnesses; otherwise legacy owns the entire rule for the file. Four
+  regression fixtures authored, unrun. Input main: `2f3007da4ef6a1f303526f173e4641c7ab83057b`.
+- Next implementation task: D04.3 — expand known-positive production
+  corpus, reconcile remaining anchors (including multiline if/condition
+  and parenthesized statements), and record reviewed corpus deltas.
+  D04.1/D04.2 scoped verification, D03 real-consumer exit evidence and
+  actual corpus results remain outstanding. The rehearsal is not a
+  production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 validation conditional evidence (see above).
+- Latest implementation slice: D04.3 fallback rehearsal and replacement anchors (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1177,6 +1183,18 @@ domain-specific logic in the engine. Resource and uncertainty behavior is tested
   shared/legacy-only/preview-only/unassessed keys, exclusions and multiplicity.
   Expand the selected corpus with representative known production positives
   before acceptance. No corpus execution or measured parity is recorded yet.
+  Cutover contract (proposed, test-only rehearsal): one producer owns each
+  migrated rule for a file; preserve legacy on parse failure, incomplete
+  group coverage, unreviewed differences or absent explicit approval.
+  Do not merge diagnostics from both producers. Conditional candidates,
+  multiplicity and anchor deltas require review; the first rehearsal blocks
+  conditional/multiple evidence and all nonidentical keys even when an
+  operator supplies approval. A matching rule/line is not proof of semantic
+  equivalence. Before enabling a production selector, record per-rule
+  corpus decisions (including justified additions/removals), scoped
+  verification, baseline/report/exit-code regressions and fallback behavior
+  for unsupported syntax/budgets. Preserve unselected rules and original
+  public findings; never count rehearsal keys as published diagnostics.
 - [ ] D04.4 — Remove superseded SQL maps/duplicated sequence helpers only
   after migration parity and scoped verification, retaining unsupported/parse
   fallback coverage and documenting its limits.

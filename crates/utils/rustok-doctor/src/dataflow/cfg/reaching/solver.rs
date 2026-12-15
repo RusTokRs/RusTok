@@ -466,13 +466,23 @@ pub(crate) fn visit_guarded_receivers(
             };
             for (binding, &(condition, checked, checked_definition, checked_uncertain)) in candidates {
                 if work.charge(1).is_err() { return true; }
+                // Reject unrelated branches before querying return-state
+                // origins. An exited local must not abort other roots.
+                match analysis.graph.dominates(condition, use_node, &mut work) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(_) => return true,
+                }
                 let uncertain = if let Some((_, definition, uncertain)) = receiver_facts {
                     if checked_definition != definition { continue; }
                     uncertain
                 } else {
                     let Some(state) = solution.at(use_node) else { return true; };
                     if work.charge(state.entries() + 1).is_err() { return true; }
-                    let Some(origins) = state.origins_for(binding) else { return true; };
+                    let Some(origins) = state.origins_for(binding) else {
+                        incomplete = true;
+                        continue;
+                    };
                     let Some(ids) = origins.candidates() else { incomplete = true; continue; };
                     if ids.len() != 1 {
                         incomplete |= ids.contains(&checked_definition);
@@ -481,11 +491,6 @@ pub(crate) fn visit_guarded_receivers(
                     if ids.first() != Some(&checked_definition) { continue; }
                     origins.has_unknown()
                 };
-                match analysis.graph.dominates(condition, use_node, &mut work) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(_) => return true,
-                }
                 let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
                 match analysis.graph.definition_may_repeat(condition, definition.node, use_node, &mut work) {
                     Ok(false) => {}
@@ -836,7 +841,7 @@ pub(crate) fn visit_replaced_results(
     file: &syn::File,
     mut select: impl FnMut(&syn::Expr) -> bool,
     mut replacement: impl FnMut(&syn::Expr) -> bool,
-    mut visit: impl FnMut(&syn::Expr, &syn::Expr, bool),
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, proc_macro2::Span, bool),
 ) -> bool {
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<()>::solve(&flow);
@@ -861,11 +866,12 @@ pub(crate) fn visit_replaced_results(
                     _ => None,
                 };
                 if let Some(previous) = previous {
-                    replacements.push((definition.node, previous, value));
+                    let Some(anchor) = node.origin else { incomplete = true; continue; };
+                    replacements.push((definition.node, previous, value, anchor));
                 }
             }
         }
-        for (node, previous, value) in replacements {
+        for (node, previous, value, anchor) in replacements {
             let Some(state) = solution.at(node) else { return true; };
             if work.charge(state.entries() + 1).is_err() { return true; }
             let Some(origins) = state.origins_for(previous) else { continue; };
@@ -905,7 +911,7 @@ pub(crate) fn visit_replaced_results(
             }
             if !consumed {
                 match analysis.graph.hidden_consumer_on_route(definition.node, node, &reached, &mut work) {
-                    Ok(false) => visit(source, value, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(value))),
+                    Ok(false) => visit(source, value, anchor, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(value))),
                     Ok(true) => incomplete = true,
                     Err(_) => return true,
                 }
