@@ -174,6 +174,32 @@ impl AstVisitor {
         }
     }
 
+    fn check_thiserror_fields(&mut self, fields: &syn::Fields) {
+        // Conditional field sets can change which field the derive selects.
+        if fields.iter().any(|field| conditional_attributes(&field.attrs)) {
+            return;
+        }
+        let explicit = fields.iter().find(|field| field.attrs.iter().any(|attr|
+            matches!(&attr.meta, Meta::Path(_))
+                && (attr.path().is_ident("source") || attr.path().is_ident("from"))));
+        let implicit = || fields.iter().find(|field|
+            field.ident.as_ref().is_some_and(|ident| ident.to_string() == "source"));
+        let Some(field) = explicit.or_else(implicit) else {
+            return;
+        };
+        if !is_string_error_source(&field.ty) {
+            return;
+        }
+        self.add(
+            field.ident.as_ref().map_or_else(|| field.ty.span(), |ident| ident.span()).start().line,
+            THISERROR_SOURCE_FIELD_COLLISION,
+            "Colliding thiserror Source Field",
+            Severity::High,
+            "An Error-derived type selects a string-shaped field as its error source. Ordinary String, str and Box<str> payloads are not error causes; confirm the derive and field type.",
+            "For a text payload, rename the field to message/details, or use r#source with thiserror 2 when preserving its name and remove any source/from attribute on it. Use a real Error type when retaining a cause. Verify public field and serialization contracts.",
+        );
+    }
+
     fn check_split_inherent_impl(&mut self, item: &ItemImpl) {
         if item.trait_.is_some() {
             return;
@@ -224,6 +250,28 @@ impl<'ast> Visit<'ast> for AstVisitor {
     fn visit_arm(&mut self, arm: &'ast syn::Arm) {
         if !is_test_item(&arm.attrs) {
             visit::visit_arm(self, arm);
+        }
+    }
+
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        if !is_test_item(&item.attrs) {
+            if derives_error(&item.attrs) {
+                self.check_thiserror_fields(&item.fields);
+            }
+            visit::visit_item_struct(self, item);
+        }
+    }
+
+    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        if !is_test_item(&item.attrs) {
+            if derives_error(&item.attrs) {
+                for variant in &item.variants {
+                    if !is_test_item(&variant.attrs) {
+                        self.check_thiserror_fields(&variant.fields);
+                    }
+                }
+            }
+            visit::visit_item_enum(self, item);
         }
     }
 
@@ -461,6 +509,40 @@ fn meta_contains_test(meta: &Meta) -> bool {
                     false
                 }
             })
+        }
+        _ => false,
+    }
+}
+
+fn derives_error(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| attr.path().is_ident("derive")
+        && attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)
+            .is_ok_and(|paths| paths.iter().any(|path| {
+                path.is_ident("Error")
+                    || (path.segments.len() == 2
+                        && path.segments[0].ident == "thiserror"
+                        && path.segments[1].ident == "Error")
+            })))
+}
+
+fn is_string_error_source(ty: &syn::Type) -> bool {
+    match ty {
+        syn::Type::Reference(reference) => is_string_error_source(&reference.elem),
+        syn::Type::Path(ty) if ty.qself.is_none() => {
+            let segments: Vec<_> = ty.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+            let names: Vec<_> = segments.iter().map(String::as_str).collect();
+            match names.as_slice() {
+                ["String"] | ["std" | "alloc", "string", "String"]
+                | ["str"] | ["std" | "core", "primitive", "str"] => true,
+                ["Box"] | ["std" | "alloc", "boxed", "Box"] => {
+                    ty.path.segments.last().is_some_and(|segment| {
+                        matches!(&segment.arguments, syn::PathArguments::AngleBracketed(args)
+                            if matches!(args.args.first(), Some(syn::GenericArgument::Type(syn::Type::Path(inner)))
+                                if inner.qself.is_none() && inner.path.is_ident("str")))
+                    })
+                }
+                _ => false,
+            }
         }
         _ => false,
     }

@@ -2895,7 +2895,7 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-SPLIT-INHERENT-IMPL-HACK` | Architecture | Inherent impl blocks not mechanically split across include! files | Heuristic AST: multiple literal Rust includes in one inherent impl |
 | `P-DEV-DEP-PROD-LEAK` | Build invariants | Production code only uses dependencies declared in [dependencies] | High: dev-only dependency referenced in non-test source |
 | `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Type safety | Error variant function pointers match parameter types | Heuristic: .map_err(Constructor) with string-variant on typed error |
-| `P-THISERROR-SOURCE-FIELD-COLLISION` | Error derivation | `#[from]` and `#[source]` are attached to valid error variants and fields without thiserror collisions | Heuristic: invalid `#[from]` on tuple/struct variant or mismatched error source attribute |
+| `P-THISERROR-SOURCE-FIELD-COLLISION` | Error derivation | `#[from]` and `#[source]` are attached to valid error variants and fields without thiserror collisions | Heuristic AST: explicit or implicit source selection of a string-shaped payload in an Error-derived struct or variant |
 | `P-LOSSY-JSON-NUMBER` | Numeric precision | Integer values and JSON numbers preserve exact precision without lossy `as f64` / `.as_f64()` casts | Heuristic: float coercion of integer types or `Value::as_f64()` comparisons |
 | `P-NIL-UUID-COMPARE` | Identity invariants | Nil UUID checks use `.is_nil()` rather than direct `==` / `!= Uuid::nil()` equality | P2 heuristic: `== Uuid::nil()` or `!= Uuid::nil()` |
 | `P-GRPC-DEADLINE-STATUS` | Transport timeouts | gRPC error mapping treats `Code::Cancelled` alongside `Code::DeadlineExceeded` as timeout | High: match arm with `Code::DeadlineExceeded` missing `Code::Cancelled` |
@@ -4026,8 +4026,8 @@ inspect numeric values and whether the parsed document is ever written back.
 
 - **Category:** Domain error typing and macro attribute collision.
 - **Logic dimensions:** Branch completeness, anti-swallowing.
-- **Observed behavior:** In a struct or enum derived with `#[derive(thiserror::Error)]`, declaring a field named `source: String` (or `&str` / `Box<str>`) causes `thiserror`'s derive macro to infer `source` as an error cause (`std::error::Error::source`). Because `String` does not implement `std::error::Error`, the compiler rejects the derived code with `error[E0599]: the method as_dyn_error exists for reference &String, but its trait bounds were not satisfied`.
-- **Remediation:** Name the payload field `message`, `details`, or `cause`, or explicitly disable the automatic source inference by annotating the field with `#[source(false)]`.
+- **Observed behavior:** In a struct or enum derived with `#[derive(thiserror::Error)]`, declaring a field named `source: String` (or `&str` / `Box<str>`) without another explicit source causes `thiserror`'s derive macro to infer `source` as an error cause (`std::error::Error::source`). Because `String` does not implement `std::error::Error`, the compiler rejects the derived code with `error[E0599]: the method as_dyn_error exists for reference &String, but its trait bounds were not satisfied`.
+- **Remediation:** Name the payload field `message`, `details`, or `cause`, or use `r#source` with thiserror 2 to opt out of name-based inference without changing the public field name. Do not use `#[source(false)]`; thiserror 2.0.18 requires a path-only source attribute. Preserve real typed causes and serialization contracts.
 
 ```rust
 // Forbidden: collisions between field name and thiserror source inference
@@ -4037,7 +4037,7 @@ pub enum FieldDefinitionError {
     UnknownFieldType { source: String },
 }
 
-// Canonical remediation: use descriptive field name or explicit #[source(false)]
+// Canonical remediation: use a descriptive field name or thiserror 2 raw identifier
 #[derive(Debug, thiserror::Error)]
 pub enum FieldDefinitionError {
     #[error("unknown field type: {message}")]
@@ -4046,7 +4046,7 @@ pub enum FieldDefinitionError {
 ```
 
 Detection: `cargo xtask doctor hygiene --crate <crate>`.
-Doctor flags fields named `source` with string types inside types deriving `thiserror::Error`.
+Doctor uses AST evidence for string-shaped fields selected as the cause by an explicit `#[source]`/`#[from]` or the implicit `source` name. Explicit fields take precedence within each variant; `r#source` opts out of implicit selection in thiserror 2. Conditional field sets and unresolved types remain owner/compiler review topics.
 
 
 ## Distributed event delivery, leases, and backpressure

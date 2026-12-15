@@ -1825,7 +1825,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     RUST_TRANSMUTE_OVERUSE,
                     "Raw Bit Reinterpretation",
                     Severity::High,
-                    format!("A call to '{}' bypasses ordinary conversion and target-type validity checks. Verify size, alignment, provenance, aliasing, lifetime, and that every target bit pattern is valid.", last.as_deref().unwrap_or("transmute")),
+                    format!("A call to '{}' bypasses ordinary conversion and target-type validity checks. Verify size, alignment, provenance, aliasing, lifetime, and that the actual resulting value is valid for its target type.", last.as_deref().unwrap_or("transmute")),
                     "Prefer From/Into, TryFrom/TryInto, byte-order-aware parsing, or a representation-checked abstraction. Keep transmute only with a complete local safety proof.",
                 );
             }
@@ -1856,7 +1856,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     RUST_MAYBEUNINIT_PROOF,
                     "MaybeUninit Assume-Initialized Operation",
                     Severity::High,
-                    "An assume_init operation is called. It is sound only after every required field and non-padding byte contains a valid initialized value on every path.",
+                    "An assume_init operation is called. It is sound only when the exact target value satisfies its initialization and validity requirements on every path; padding need not be initialized.",
                     "Track exactly which elements are initialized and ensure cleanup drops only initialized elements. Prefer safe constructors unless the performance benefit justifies the unsafe proof.",
                 );
             }
@@ -1871,8 +1871,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     RUST_PIN_UNSAFE_PROJECTION,
                     "Unchecked Pin Construction",
                     Severity::High,
-                    "Pin::new_unchecked is used. The caller must prove that the pointee will remain at a stable address for the entire pinned lifetime and that the pinning contract is upheld.",
-                    "Prefer Pin::new for Unpin values or a safe pinning constructor. If new_unchecked is required, document and enforce the address-stability invariant for the full lifetime.",
+                    "An unchecked Pin construction or projection is used. Verify address stability, structural pinning, lifetimes, and the contract of the exact operation.",
+                    "Use safe pin construction or projection when possible. For manual operations document and enforce the full pinning and Drop invariants.",
                 );
             }
 

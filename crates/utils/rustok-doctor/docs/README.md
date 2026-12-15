@@ -137,7 +137,7 @@ Local sequence checks treat outer cfg/cfg_attr statements as conservative barrie
 
 Nested conditional returns do not establish unconditional guards or first-item loop exits. Local Rc/Arc read-use review omits candidates whose complete remaining block exceeds 64 statements or contains an unresolved conditional boundary; it never reports from an incomplete suffix. Specific cache invalidation ordering takes precedence over the generic partial-mutation candidate for the same pair.
 
-The AST pass currently emits heuristic findings for cancellation-unsafe method
+The AST pass checks thiserror source-field selection within each struct or enum variant (including explicit source/from fields and the raw-identifier opt-out in thiserror 2). Conditional field sets are left to owner/compiler review. The AST pass currently emits heuristic findings for cancellation-unsafe method
 calls in select! branch futures (excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync
 impls, panic-capable operations in non-unwinding extern functions, and reversed

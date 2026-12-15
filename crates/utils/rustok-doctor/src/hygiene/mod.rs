@@ -590,8 +590,6 @@ pub(crate) fn scan_crate_source_with_status(
     let mut static_delimiters = Vec::new();
     let mut async_depth = None;
     let mut pending_async = false;
-    let mut thiserror_depth = None;
-    let mut pending_thiserror = false;
     let mut in_fn_params = false;
     let mut fn_param_parens = 0usize;
     let mut guards: BTreeMap<String, (usize, usize)> = BTreeMap::new();
@@ -746,41 +744,6 @@ pub(crate) fn scan_crate_source_with_status(
                 pending_static = false;
             } else {
                 pending_static = !terminated;
-            }
-        }
-
-        let thiserror_derive =
-            re!(r"#\s*\[\s*derive\s*\([^]]*\b(?:thiserror::)?Error\b").is_match(code_part);
-        if thiserror_derive {
-            pending_thiserror = true;
-        }
-        if pending_thiserror {
-            if opens > 0 {
-                thiserror_depth = Some(depth);
-                pending_thiserror = false;
-            } else if code_part.contains(';') {
-                pending_thiserror = false;
-            }
-        }
-        if thiserror_depth.is_some()
-            && !test_context
-            && re!(r"\bsource\s*:\s*(?:String|&str|Box<str>)\b").is_match(code_part)
-        {
-            let has_source_false = code_part.contains("#[source(false)]")
-                || scan.lines[..index]
-                    .iter()
-                    .rev()
-                    .take(3)
-                    .any(|prev| prev.syntax.contains("#[source(false)]"));
-            if !has_source_false {
-                scan.add(
-                    line_number,
-                    THISERROR_SOURCE_FIELD_COLLISION,
-                    "Colliding thiserror Source Field",
-                    Severity::High,
-                    "A source-named string field occurs in an Error-derived type. Verify the derive macro, field type and source attribute before classifying a collision.",
-                    "Rename field to 'message', 'details', or annotate it with #[source(false)].",
-                );
             }
         }
 
@@ -961,9 +924,6 @@ pub(crate) fn scan_crate_source_with_status(
         }
         if static_depth.is_some_and(|scope| depth <= scope) {
             static_depth = None;
-        }
-        if thiserror_depth.is_some_and(|scope| depth <= scope) {
-            thiserror_depth = None;
         }
     }
     if !scan.vendored

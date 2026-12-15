@@ -3114,3 +3114,44 @@ fn lock_order_index_uses_earlier_methods_and_respects_conditional_barriers() {
     assert!(cycles[0].message.contains("'first'"));
     assert!(cycles[0].message.contains("'reverse'"));
 }
+
+#[test]
+fn thiserror_sources_follow_field_selection_not_textual_proximity() {
+    let source = r#"#[derive(
+    Debug, thiserror::Error
+)]
+struct TextError {
+    source: String,
+}
+#[derive(thiserror::Error)]
+struct RawText { r#source: String }
+#[derive(thiserror::Error)]
+struct ExplicitCause {
+    source: String,
+    #[source]
+    cause: std::io::Error,
+}
+#[derive(thiserror::Error)]
+enum Variants {
+    Text { source: Box<str> },
+    Raw { r#source: String },
+    Explicit { #[source] details: String },
+    Borrowed { source: &'static str },
+    Real { source: std::io::Error },
+}
+#[derive(thiserror::Error)]
+struct InvalidAttribute {
+    #[source(false)]
+    source: String,
+}
+struct Ordinary { source: String }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/errors.rs"), source);
+    let collisions: Vec<_> = findings.iter()
+        .filter(|f| f.pattern_id == "P-THISERROR-SOURCE-FIELD-COLLISION")
+        .collect();
+    assert_eq!(collisions.iter().map(|f| f.line).collect::<Vec<_>>(), [5, 17, 19, 20, 26]);
+    assert!(collisions.iter().all(|f| f.confidence == rustok_doctor::Confidence::Heuristic));
+    assert!(collisions.iter().all(|f| f.evidence == rustok_doctor::Evidence::Ast
+        && !f.suggested_fix.as_deref().unwrap_or("").contains("source(false)")));
+}
