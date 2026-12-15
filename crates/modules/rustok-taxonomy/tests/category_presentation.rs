@@ -2,7 +2,12 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use rustok_core::{MigrationSource, SecurityContext, UserRole};
+use rustok_api::{PortActor, PortContext, PortError};
+use rustok_core::{MigrationSource, SecurityContext, UserRole, events::TransactionalEventBus};
+use rustok_events::{ContractEventEnvelope, ContractEventPayload, TaxonomyCategoryMediaDetachedEvent};
+use rustok_outbox_storage::{OutboxTransport, SysEvents, SysEventsMigration};
+use sea_orm_migration::MigrationTrait;
+use rustok_taxonomy::{TaxonomyCategoryMediaRetentionPort, apply_prepared_category_media_assignments_in_tx};
 use rustok_taxonomy::{
     CreateTaxonomyTermInput, SetTaxonomyCategoryPresentationInput, SetTaxonomyModuleCategoryImageInput,
     SyncModuleCategoryInput, TaxonomyCategoryMediaId, TaxonomyCategoryMediaReferenceValidator,
@@ -622,4 +627,153 @@ async fn staged_media_assignment_columns_reject_unpaired_and_duplicate_slot_ids(
         "UPDATE taxonomy_category_presentations SET color = '#112233', revision = 3 WHERE tenant_id = $1 AND term_id = $2",
         vec![tenant_id.into(), category_id.into()],
     )).await.expect("unrelated metadata remains writable");
+}
+
+struct RecordingRetention(std::sync::Mutex<Vec<(Uuid, Uuid)>>);
+
+#[async_trait]
+impl TaxonomyCategoryMediaRetentionPort for RecordingRetention {
+    async fn retain_confirmed(
+        &self, _context: PortContext, media_id: TaxonomyCategoryMediaId, assignment_id: Uuid,
+    ) -> Result<(), PortError> {
+        self.0.lock().unwrap().push((media_id.into_uuid(), assignment_id));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn staged_retained_writer_persists_exact_generations_and_rejects_stale_preparation() {
+    let (db, service) = setup().await;
+    SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+    let tenant_id = Uuid::new_v4();
+    let category_id = create_term(&service, tenant_id, TaxonomyTermKind::Category, "Retained").await;
+    let asset = Uuid::new_v4();
+    let validator = FakeMediaValidator::new(tenant_id, [asset]);
+    let retention = RecordingRetention(Default::default());
+    let context = PortContext::new(tenant_id.to_string(), PortActor::service("test"), "en", "retain");
+    let input = SetTaxonomyCategoryPresentationInput {
+        icon_key: Some("  Image ".into()), color: Some("#ABC".into()),
+        image_media_id: Some(asset.into()), cover_media_id: Some(asset.into()),
+        expected_revision: Some(0),
+    };
+    let prepared = service.prepare_retained_category_media_assignments(
+        tenant_id, &admin(), category_id, &input, context.clone(), Some(&validator), &retention,
+    ).await.unwrap();
+    let stale = service.prepare_retained_category_media_assignments(
+        tenant_id, &admin(), category_id, &input, context.clone(), Some(&validator), &retention,
+    ).await.unwrap();
+    let txn = db.begin().await.unwrap();
+    let saved = apply_prepared_category_media_assignments_in_tx(
+        &txn, tenant_id, category_id, prepared, &events,
+    ).await.unwrap();
+    assert_eq!(saved.revision, 1);
+    assert_eq!(saved.icon_key.as_deref(), Some("image"));
+    assert_eq!(saved.color.as_deref(), Some("#aabbcc"));
+    txn.commit().await.unwrap();
+
+    use sea_orm::EntityTrait;
+    let row = taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
+        .one(&db).await.unwrap().unwrap();
+    let calls = retention.0.lock().unwrap().clone();
+    assert_eq!(row.image_assignment_id, Some(calls[0].1));
+    assert_eq!(row.cover_assignment_id, Some(calls[1].1));
+    assert_ne!(row.image_assignment_id, row.cover_assignment_id);
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_prepared_category_media_assignments_in_tx(&txn, tenant_id, category_id, stale, &events).await,
+        Err(TaxonomyError::Conflict(_))
+    ));
+    txn.commit().await.unwrap();
+
+    let clear = SetTaxonomyCategoryPresentationInput {
+        expected_revision: Some(1), image_media_id: None,
+        ..input
+    };
+    let prepared = service.prepare_retained_category_media_assignments(
+        tenant_id, &admin(), category_id, &clear, context, None, &retention,
+    ).await.unwrap();
+    let txn = db.begin().await.unwrap();
+    assert!(apply_prepared_category_media_assignments_in_tx(
+        &txn, tenant_id, category_id, prepared, &events,
+    ).await.is_err(), "the temporary SQL fence remains authoritative");
+    txn.commit().await.unwrap();
+    let current = taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
+        .one(&db).await.unwrap().unwrap();
+    assert_eq!(current, row);
+}
+
+// Exercise the eventual writer on a fresh isolated fixture without the
+// temporary SQL detachment fence. Production migrations are unchanged.
+#[tokio::test]
+async fn staged_retained_detach_and_event_are_atomic_after_test_only_fence_removal() {
+    use sea_orm::EntityTrait;
+    let (db, service) = setup().await;
+    let fence = TaxonomyModule.migrations().into_iter()
+        .find(|migration| migration.name() == "m20261215_000014_fence_category_media_assignments")
+        .expect("temporary fence migration");
+    fence.down(&SchemaManager::new(&db)).await.unwrap();
+    SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+    let tenant_id = Uuid::new_v4();
+    let category_id = create_term(&service, tenant_id, TaxonomyTermKind::Category, "Detach").await;
+    let asset = Uuid::new_v4();
+    let validator = FakeMediaValidator::new(tenant_id, [asset]);
+    let retention = RecordingRetention(Default::default());
+    let context = PortContext::new(tenant_id.to_string(), PortActor::service("test"), "en", "detach");
+    let input = SetTaxonomyCategoryPresentationInput {
+        icon_key: None, color: None, image_media_id: Some(asset.into()),
+        cover_media_id: Some(asset.into()), expected_revision: Some(0),
+    };
+    let prepared = service.prepare_retained_category_media_assignments(
+        tenant_id, &admin(), category_id, &input, context.clone(), Some(&validator), &retention,
+    ).await.unwrap();
+    let txn = db.begin().await.unwrap();
+    apply_prepared_category_media_assignments_in_tx(&txn, tenant_id, category_id, prepared, &events)
+        .await.unwrap();
+    txn.commit().await.unwrap();
+    let row = taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
+        .one(&db).await.unwrap().unwrap();
+    let image_assignment = row.image_assignment_id.unwrap();
+    let cover_assignment = row.cover_assignment_id.unwrap();
+    let clear = SetTaxonomyCategoryPresentationInput {
+        image_media_id: None, expected_revision: Some(1), ..input
+    };
+
+    // A caller rollback removes the exact event as well as the slot change.
+    for commit in [false, true] {
+        let prepared = service.prepare_retained_category_media_assignments(
+            tenant_id, &admin(), category_id, &clear, context.clone(), None, &retention,
+        ).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        let saved = apply_prepared_category_media_assignments_in_tx(
+            &txn, tenant_id, category_id, prepared, &events,
+        ).await.unwrap();
+        assert_eq!(saved.revision, 2);
+        let event = SysEvents::find_by_id(image_assignment).one(&txn).await.unwrap().unwrap();
+        let envelope: ContractEventEnvelope = serde_json::from_value(event.payload).unwrap();
+        assert_eq!(envelope.id(), image_assignment);
+        assert_eq!(envelope.tenant_id(), tenant_id);
+        assert_eq!(envelope.payload().unwrap(), &ContractEventPayload::TaxonomyCategoryMediaDetached(
+            TaxonomyCategoryMediaDetachedEvent { assignment_id: image_assignment, media_id: asset }
+        ));
+        assert!(SysEvents::find_by_id(cover_assignment).one(&txn).await.unwrap().is_none());
+        if commit {
+            txn.commit().await.unwrap();
+        } else {
+            txn.rollback().await.unwrap();
+            assert!(SysEvents::find_by_id(image_assignment).one(&db).await.unwrap().is_none());
+            assert_eq!(taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
+                .one(&db).await.unwrap().unwrap(), row);
+        }
+    }
+    let current = taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
+        .one(&db).await.unwrap().unwrap();
+    assert_eq!(current.revision, 2);
+    assert_eq!(current.image_assignment_id, None);
+    assert_eq!(current.image_media_id, None);
+    assert_eq!(current.cover_assignment_id, Some(cover_assignment));
+    assert_eq!(current.cover_media_id, Some(asset));
+    assert!(SysEvents::find_by_id(image_assignment).one(&db).await.unwrap().is_some());
+    assert_eq!(retention.0.lock().unwrap().len(), 2);
 }

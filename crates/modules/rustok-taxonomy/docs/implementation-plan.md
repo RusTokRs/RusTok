@@ -657,8 +657,18 @@ changed images, confirms every candidate before returning the opaque preparation
 and checks the same snapshot under the canonical Category lock. Unchanged
 protected slots keep their UUID; unchanged legacy nonempty slots require the
 explicit backfill. The legacy writer/delete guard uses the same exact detachment
-calculation. No SQL assignment write or event publication is enabled by these
-APIs; their consumers, coordinated writer, fence replacement, digest admission
-and deployment verification remain pending. Regression definitions are unrun.
+calculation. At this preparation stage no SQL assignment write or event publication was
+enabled; the subsequent writer stage is recorded below. Regression definitions are unrun.
 
 Preparation also binds the canonical scope/key, checks tenant context before Media access, and tests partial confirmation failure. Generic retained preparation is restricted to full-scope global Categories; scoped module preparation is separate.
+
+The staged retained writer now consumes the opaque preparation, including its
+normalized presentation input, and rechecks the exact owner and slot snapshot
+under the Category lock. It shares the existing presentation CAS, persists
+asset and assignment IDs together, verifies the saved row, and appends each
+removed assignment through the transactional Events write-once API with the
+assignment UUID as envelope ID. A savepoint rolls back presentation and event
+writes together on error. No Media calls occur inside it. The SQL detachment
+fence remains installed and no live command invokes the staged writer; module
+membership admission, all-writer/deletion integration, digest regeneration,
+backfill, reconciliation and cutover remain pending. Source tests are unrun.

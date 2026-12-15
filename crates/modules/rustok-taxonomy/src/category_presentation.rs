@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{Action, PortContext, PortError, Resource};
-use rustok_core::{PermissionScope, SecurityContext};
+use rustok_core::{PermissionScope, SecurityContext, events::{ReliabilityLevel, TransactionalEventBus}};
+use rustok_events::ContractEventEnvelope;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     QuerySelect, Set, TransactionTrait, sea_query::{Expr, LockType},
@@ -130,7 +131,7 @@ impl TaxonomyService {
         lock_category_for_presentation(&txn, tenant_id, term_id).await?;
         let existing = category_presentation_row(&txn, tenant_id, term_id).await?;
         let input = SetTaxonomyCategoryPresentationInput { icon_key, color, ..input };
-        let result = persist_category_presentation(&txn, tenant_id, term_id, existing, input).await?;
+        let result = persist_category_presentation(&txn, tenant_id, term_id, existing, input, None).await?;
         txn.commit().await?;
         Ok(result)
     }
@@ -153,8 +154,11 @@ impl TaxonomyService {
         let revision = input.expected_revision.filter(|revision| *revision >= 0)
             .ok_or_else(|| TaxonomyError::validation("Retained Category Media requires an explicit nonnegative revision"))?;
         // Reject invalid presentation input before acquiring any hold.
-        if let Some(icon) = &input.icon_key { normalize_taxonomy_category_icon_key(icon)?; }
-        if let Some(color) = &input.color { normalize_taxonomy_category_color(color)?; }
+        let input = SetTaxonomyCategoryPresentationInput {
+            icon_key: input.icon_key.as_deref().map(normalize_taxonomy_category_icon_key).transpose()?.flatten(),
+            color: input.color.as_deref().map(normalize_taxonomy_category_color).transpose()?.flatten(),
+            ..(*input).clone()
+        };
         let owner = load_category(self.database(), tenant_id, term_id).await?;
         if owner.scope_type != TaxonomyScopeType::Global {
             return Err(TaxonomyError::forbidden("Module-owned Categories require the scoped owner preparation"));
@@ -165,8 +169,7 @@ impl TaxonomyService {
             media_validator, tenant_id, row.as_ref(), input.image_media_id, input.cover_media_id,
         ).await?;
         PreparedCategoryMediaAssignments::prepare(
-            &owner, row.as_ref(), revision, input.image_media_id,
-            input.cover_media_id, context, retention,
+            &owner, row.as_ref(), input, context, retention,
         ).await
     }
 
@@ -192,8 +195,13 @@ impl TaxonomyService {
             media_validator, tenant_id, row.as_ref(), input.image_media_id, cover,
         ).await?;
         PreparedCategoryMediaAssignments::prepare(
-            &owner, row.as_ref(), input.expected_revision,
-            input.image_media_id, cover, context, retention,
+            &owner, row.as_ref(), SetTaxonomyCategoryPresentationInput {
+                icon_key: row.as_ref().and_then(|row| row.icon_key.clone()),
+                color: row.as_ref().and_then(|row| row.color.clone()),
+                image_media_id: input.image_media_id,
+                cover_media_id: cover,
+                expected_revision: Some(input.expected_revision),
+            }, context, retention,
         ).await
     }
 
@@ -272,7 +280,7 @@ pub async fn apply_prepared_module_category_image_in_tx(
         image_media_id: input.image_media_id,
         expected_revision: Some(input.expected_revision),
     };
-    persist_category_presentation(txn, tenant_id, target.term_id, existing, composed).await
+    persist_category_presentation(txn, tenant_id, target.term_id, existing, composed, None).await
 }
 
 /// Recheck the prepared snapshot under the canonical Category row lock.
@@ -287,6 +295,67 @@ pub async fn verify_prepared_category_media_assignments_in_tx(
     let owner = load_category(txn, tenant_id, term_id).await?;
     let current = category_presentation_row(txn, tenant_id, term_id).await?;
     prepared.verify_current(&owner, current.as_ref())
+}
+
+/// Staged retained writer. The embedding owner must recheck module membership
+/// in the enclosing transaction before calling this API. No live command uses
+/// it until coordinated cutover. The installed SQL fence still refuses
+/// protected detachment. All SQL and Events work below is in one savepoint,
+/// so an error cannot leave a partially applied presentation in the caller's
+/// transaction. No Media I/O or compensating release occurs here.
+pub async fn apply_prepared_category_media_assignments_in_tx(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    term_id: Uuid,
+    prepared: PreparedCategoryMediaAssignments,
+    events: &TransactionalEventBus,
+) -> TaxonomyResult<TaxonomyCategoryPresentation> {
+    if !matches!(events.reliability_level(), Some(ReliabilityLevel::Outbox | ReliabilityLevel::Streaming)) {
+        return Err(TaxonomyError::internal("Category Media writer requires durable Events"));
+    }
+    let work = txn.begin().await?;
+    let result = async {
+        lock_category_for_presentation(&work, tenant_id, term_id).await?;
+        let owner = load_category(&work, tenant_id, term_id).await?;
+        let existing = category_presentation_row(&work, tenant_id, term_id).await?;
+        prepared.verify_current(&owner, existing.as_ref())?;
+        let write = prepared.into_write();
+        let assignments = (write.image_assignment_id, write.cover_assignment_id);
+        let saved = persist_category_presentation(
+            &work, tenant_id, term_id, existing, write.input, Some(assignments),
+        ).await?;
+        let current = category_presentation_row(&work, tenant_id, term_id).await?;
+        let current_assignments = current.as_ref().map_or((None, None), |row| {
+            (row.image_assignment_id, row.cover_assignment_id)
+        });
+        if current_assignments != assignments
+            || current.map(presentation_from_model).unwrap_or_else(|| empty_presentation(term_id)) != saved
+        {
+            return Err(TaxonomyError::invariant("Category Media presentation readback mismatch"));
+        }
+        for fact in write.detachments {
+            let id = fact.assignment_id;
+            let envelope = ContractEventEnvelope::new_with_envelope_id(
+                id, tenant_id, write.actor_id, fact,
+            ).map_err(|error| TaxonomyError::internal(format!("Category Media event encoding failed: {error}")))?;
+            let recorded_id = events.publish_contract_once_in_tx(&work, envelope).await
+                .map_err(|error| TaxonomyError::internal(format!("Category Media detachment publication failed: {error:?}")))?;
+            if recorded_id != id {
+                return Err(TaxonomyError::invariant("Category Media detachment event identity mismatch"));
+            }
+        }
+        Ok(saved)
+    }.await;
+    match result {
+        Ok(saved) => {
+            work.commit().await?;
+            Ok(saved)
+        }
+        Err(error) => {
+            work.rollback().await?;
+            Err(error)
+        }
+    }
 }
 
 fn require_retention_context(tenant_id: Uuid, context: &PortContext) -> TaxonomyResult<()> {
@@ -335,6 +404,7 @@ async fn persist_category_presentation(
     term_id: Uuid,
     existing: Option<taxonomy_category_presentation::Model>,
     input: SetTaxonomyCategoryPresentationInput,
+    retained_assignments: Option<(Option<Uuid>, Option<Uuid>)>,
 ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
     let SetTaxonomyCategoryPresentationInput {
         icon_key, color, image_media_id, cover_media_id, expected_revision,
@@ -365,8 +435,8 @@ async fn persist_category_presentation(
                 color: Set(color.clone()),
                 image_media_id: Set(image_media_id.map(TaxonomyCategoryMediaId::into_uuid)),
                 cover_media_id: Set(cover_media_id.map(TaxonomyCategoryMediaId::into_uuid)),
-                image_assignment_id: Set(None),
-                cover_assignment_id: Set(None),
+                image_assignment_id: Set(retained_assignments.and_then(|ids| ids.0)),
+                cover_assignment_id: Set(retained_assignments.and_then(|ids| ids.1)),
                 revision: Set(1),
                 created_at: Set(now),
                 updated_at: Set(now),
@@ -395,11 +465,19 @@ async fn persist_category_presentation(
 
             let image_uuid = image_media_id.map(TaxonomyCategoryMediaId::into_uuid);
             let cover_uuid = cover_media_id.map(TaxonomyCategoryMediaId::into_uuid);
-            ensure_legacy_change_allowed(&existing, image_uuid, cover_uuid)?;
+            let assignments = match retained_assignments {
+                Some(ids) => ids,
+                None => {
+                    ensure_legacy_change_allowed(&existing, image_uuid, cover_uuid)?;
+                    (existing.image_assignment_id, existing.cover_assignment_id)
+                }
+            };
             if existing.icon_key == icon_key
                 && existing.color == color
                 && existing.image_media_id == image_uuid
                 && existing.cover_media_id == cover_uuid
+                && existing.image_assignment_id == assignments.0
+                && existing.cover_assignment_id == assignments.1
             {
                 return Ok(presentation_from_model(existing));
             }
@@ -424,6 +502,14 @@ async fn persist_category_presentation(
                 .col_expr(
                     taxonomy_category_presentation::Column::CoverMediaId,
                     Expr::value(cover_uuid),
+                )
+                .col_expr(
+                    taxonomy_category_presentation::Column::ImageAssignmentId,
+                    Expr::value(assignments.0),
+                )
+                .col_expr(
+                    taxonomy_category_presentation::Column::CoverAssignmentId,
+                    Expr::value(assignments.1),
                 )
                 .col_expr(
                     taxonomy_category_presentation::Column::Revision,

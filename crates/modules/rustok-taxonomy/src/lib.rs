@@ -67,7 +67,8 @@ pub use category_media_assignments::PreparedCategoryMediaAssignments;
 pub use category_presentation::{
     PreparedModuleCategoryImage, TAXONOMY_CATEGORY_ICON_KEY_MAX_BYTES,
     TaxonomyCategoryMediaReferenceValidator, TaxonomyCategoryMediaRetentionPort,
-    apply_prepared_module_category_image_in_tx, verify_prepared_category_media_assignments_in_tx,
+    apply_prepared_category_media_assignments_in_tx, apply_prepared_module_category_image_in_tx,
+    verify_prepared_category_media_assignments_in_tx,
     normalize_taxonomy_category_color, normalize_taxonomy_category_icon_key,
 };
 #[cfg(feature = "server")]

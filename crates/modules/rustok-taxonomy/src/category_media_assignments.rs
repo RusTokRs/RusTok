@@ -1,11 +1,11 @@
 //! Owner-only preparation of Category Media assignment generations.
-//! No persistence or event publication is performed here.
-use rustok_api::PortContext;
+//! Confirmation is separated from the transaction-bound writer.
+use rustok_api::{PortActorKind, PortContext};
 use rustok_events::TaxonomyCategoryMediaDetachedEvent;
 use uuid::Uuid;
 
 use crate::{
-    TaxonomyCategoryMediaId, TaxonomyCategoryMediaRetentionPort, TaxonomyError, TaxonomyResult,
+    SetTaxonomyCategoryPresentationInput, TaxonomyCategoryMediaRetentionPort, TaxonomyError, TaxonomyResult,
     TaxonomyScopeType, TaxonomyTermKind, entities::{taxonomy_category_presentation, taxonomy_term},
 };
 
@@ -115,15 +115,15 @@ pub struct PreparedCategoryMediaAssignments {
     canonical_key: String,
     before: Snapshot,
     after: Snapshot,
+    input: SetTaxonomyCategoryPresentationInput,
+    actor_id: Option<Uuid>,
 }
 
 impl PreparedCategoryMediaAssignments {
     pub(crate) async fn prepare(
         owner: &taxonomy_term::Model,
         row: Option<&taxonomy_category_presentation::Model>,
-        expected_revision: i64,
-        image: Option<TaxonomyCategoryMediaId>,
-        cover: Option<TaxonomyCategoryMediaId>,
+        input: SetTaxonomyCategoryPresentationInput,
         context: PortContext,
         retention: &dyn TaxonomyCategoryMediaRetentionPort,
     ) -> TaxonomyResult<Self> {
@@ -138,10 +138,22 @@ impl PreparedCategoryMediaAssignments {
         if row.is_some_and(|row| row.tenant_id != tenant_id || row.term_id != term_id) {
             return Err(TaxonomyError::invariant("Category Media snapshot owner mismatch"));
         }
-        if expected_revision != before.revision {
+        if input.expected_revision != Some(before.revision) {
             return Err(TaxonomyError::conflict("Category presentation revision changed"));
         }
-        let after = before.desired(image.map(TaxonomyCategoryMediaId::into_uuid), cover.map(TaxonomyCategoryMediaId::into_uuid))?;
+        let actor_id = match &context.actor.kind {
+            PortActorKind::User => Some(
+                Uuid::parse_str(&context.actor.id)
+                    .ok()
+                    .filter(|id| !id.is_nil())
+                    .ok_or_else(|| TaxonomyError::forbidden("Invalid Category Media actor identity"))?,
+            ),
+            _ => None,
+        };
+        let after = before.desired(
+            input.image_media_id.map(Into::into),
+            input.cover_media_id.map(Into::into),
+        )?;
         if before != after && before.revision.checked_add(1).is_none() {
             return Err(TaxonomyError::conflict("Category presentation revision is exhausted"));
         }
@@ -158,7 +170,7 @@ impl PreparedCategoryMediaAssignments {
         Ok(Self {
             tenant_id, term_id, scope_type: owner.scope_type,
             scope_value: owner.scope_value.clone(), canonical_key: owner.canonical_key.clone(),
-            before, after,
+            before, after, input, actor_id,
         })
     }
 
@@ -181,6 +193,19 @@ impl PreparedCategoryMediaAssignments {
         Ok(())
     }
 
+    /// Consume the exact admitted input and assignment generations. The
+    /// caller must verify the locked owner snapshot before using this value.
+    pub(crate) fn into_write(self) -> PreparedCategoryMediaWrite {
+        let detachments = self.before.detachments(self.after).collect();
+        PreparedCategoryMediaWrite {
+            input: self.input,
+            image_assignment_id: self.after.image.assignment_id,
+            cover_assignment_id: self.after.cover.assignment_id,
+            actor_id: self.actor_id,
+            detachments,
+        }
+    }
+
     /// Owner-internal diagnostics only. No ID is accepted from clients and no
     /// event may be published from this pre-commit preparation.
     pub fn changed_slots(&self) -> usize {
@@ -191,6 +216,14 @@ impl PreparedCategoryMediaAssignments {
     pub fn detached_slots(&self) -> usize {
         self.before.detachments(self.after).count()
     }
+}
+
+pub(crate) struct PreparedCategoryMediaWrite {
+    pub(crate) input: SetTaxonomyCategoryPresentationInput,
+    pub(crate) image_assignment_id: Option<Uuid>,
+    pub(crate) cover_assignment_id: Option<Uuid>,
+    pub(crate) actor_id: Option<Uuid>,
+    pub(crate) detachments: Vec<TaxonomyCategoryMediaDetachedEvent>,
 }
 
 /// Existing callers remain fenced until the coordinated writer is active.
@@ -216,6 +249,15 @@ pub(crate) fn ensure_legacy_change_allowed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TaxonomyCategoryMediaId;
+
+    fn input(revision: i64, image: Option<Uuid>, cover: Option<Uuid>) -> SetTaxonomyCategoryPresentationInput {
+        SetTaxonomyCategoryPresentationInput {
+            icon_key: None, color: None,
+            image_media_id: image.map(Into::into), cover_media_id: cover.map(Into::into),
+            expected_revision: Some(revision),
+        }
+    }
 
     #[test]
     fn same_asset_two_slots_and_aba_have_distinct_generations() {
@@ -287,7 +329,7 @@ mod tests {
             .with_deadline(std::time::Duration::from_secs(1));
         let retention = RecordingRetention { calls: Default::default(), fail_on: None };
         let prepared = PreparedCategoryMediaAssignments::prepare(
-            &owner, None, 0, Some(asset.into()), Some(asset.into()), context.clone(), &retention,
+            &owner, None, input(0, Some(asset), Some(asset)), context.clone(), &retention,
         ).await.unwrap();
         assert_eq!(prepared.changed_slots(), 2);
         assert_eq!(prepared.detached_slots(), 0);
@@ -296,14 +338,19 @@ mod tests {
         assert_eq!(calls[0].0, asset);
         assert_eq!(calls[1].0, asset);
         assert_ne!(calls[0].1, calls[1].1);
+        let write = prepared.into_write();
+        assert_eq!(write.input, input(0, Some(asset), Some(asset)));
+        assert_eq!(write.image_assignment_id, Some(calls[0].1));
+        assert_eq!(write.cover_assignment_id, Some(calls[1].1));
+        assert!(write.detachments.is_empty());
         let failing = RecordingRetention { calls: Default::default(), fail_on: Some(2) };
         assert!(PreparedCategoryMediaAssignments::prepare(
-            &owner, None, 0, Some(asset.into()), Some(asset.into()), context.clone(), &failing,
+            &owner, None, input(0, Some(asset), Some(asset)), context.clone(), &failing,
         ).await.is_err());
         assert_eq!(failing.calls.lock().unwrap().len(), 2);
         let stale = RecordingRetention { calls: Default::default(), fail_on: None };
         assert!(PreparedCategoryMediaAssignments::prepare(
-            &owner, None, 1, Some(asset.into()), None, context, &stale,
+            &owner, None, input(1, Some(asset), None), context, &stale,
         ).await.is_err());
         assert!(stale.calls.lock().unwrap().is_empty());
     }
@@ -326,6 +373,7 @@ mod tests {
             tenant_id, term_id, scope_type: owner.scope_type,
             scope_value: owner.scope_value.clone(), canonical_key: owner.canonical_key.clone(),
             before, after: before.desired(None, None).unwrap(),
+            input: input(5, None, None), actor_id: None,
         };
         assert!(prepared.verify_current(&owner, Some(&row)).is_ok());
         let mut changed_owner = owner.clone();
