@@ -37,6 +37,7 @@ fn fallback_chain_preserves_script_region_and_variant_levels() {
             "en-GB",
             "en-Latn-GB",
             "en-001",
+            "en-Latn-001",
             "en-Latn",
             "en",
         ]

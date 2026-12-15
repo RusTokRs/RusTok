@@ -199,7 +199,8 @@ pub fn locale_text_direction(locale: &str) -> Option<TextDirection> {
 /// 1. Requested catalog locale from most-specific to least-specific.
 /// 2. If a request has a region but no script, CLDR likely-subtag data adds the
 ///    inferred script branch before the base language (`zh-TW` -> `zh-Hant`).
-///    Same-language CLDR regional parents precede generic language/script parents.
+///    Same-language CLDR regional parents and their equivalent script spellings
+///    precede generic language/script parents.
 /// 3. Valid extension-free default locale from most-specific to least-specific.
 /// 4. Canonical platform fallback (`"en"`).
 ///
@@ -368,6 +369,10 @@ fn push_cldr_regional_parents(candidates: &mut Vec<String>, langid: &LanguageIde
             break;
         };
         push_langid_candidate(candidates, &candidate);
+        // Preserve the CLDR parent's spelling, then try its equivalent regional
+        // spelling before broader parents, without dropping conflicting scripts.
+        let regional_script = regional_script_branch(&candidate);
+        push_regional_equivalent(candidates, &candidate, regional_script.as_ref());
         visited.push(region);
         locale = parent;
         likely_script = parent_likely_script;

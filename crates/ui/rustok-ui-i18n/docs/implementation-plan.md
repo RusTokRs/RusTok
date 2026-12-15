@@ -420,6 +420,10 @@ exact extension-bearing configured identities for compatibility. Rust now mirror
 Dart's symmetric regional-script equivalence and common-script branch behavior:
 an explicit script is dropped only when it matches the region's CLDR likely script,
 and scriptless regional requests may try that likely-script spelling.
+Rust also probes each same-language regional parent's equivalent script spelling
+before moving to broader parents, matching next-fluent. Regression sources cover
+English, Spanish, Portuguese and Chinese parent ordering, conflicting scripts,
+and eager, lazy and prepared catalog lookup. Scoped runtime checks remain unrun.
 Exact cross-runtime parity still depends on ICU/CLDR versions, alias data, and
 the separate Next adapter's policy. Runtime and generated distribution
 verification remain open.

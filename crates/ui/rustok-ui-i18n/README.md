@@ -54,11 +54,12 @@ subject to extension grammar, not base-variant uniqueness. Region-qualified requ
 CLDR likely-script spelling even when it matches the language default
 (`ru-RU -> ru-Cyrl-RU -> ru-Cyrl -> ru`). An explicit script is projected to its
 scriptless regional equivalent only when CLDR assigns that same script to the region
-(`en-Latn-GB -> en-GB -> en-001 -> en-Latn -> en`); conflicting scripts are never
+(`en-Latn-GB -> en-GB -> en-001 -> en-Latn-001 -> en-Latn -> en`); conflicting scripts are never
 discarded (`az-Latn-IR` does not fall back through `az-IR`). Same-language regional
 parents from compiled CLDR data precede generic parents
-(`es-MX -> es-Latn-MX -> es-419 -> es-Latn -> es`). Script-specific parent keys
-take precedence (`zh-Hant-MO -> zh-Hant-HK`). A scriptless parent key applies
+(`es-MX -> es-Latn-MX -> es-419 -> es-Latn-419 -> es-Latn -> es`). Script-specific parent keys
+take precedence. Each regional parent is followed by its equivalent script spelling
+(`zh-Hant-HK -> zh-HK`) before broader candidates. A scriptless parent key applies
 only when the request uses the region's likely script. Cross-language ICU data
 inheritance is excluded from product message lookup; host defaults remain separate.
 Unknown `Zzzz` script and `ZZ` region markers retain exact catalog priority but are

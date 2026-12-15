@@ -32,6 +32,7 @@ fn locale_fallback_matrix_preserves_language_script_region_and_variant_levels() 
             "en-GB",
             "en-Latn-GB",
             "en-001",
+            "en-Latn-001",
             "en-Latn",
             "en",
         ]
@@ -52,6 +53,7 @@ fn locale_fallback_matrix_preserves_language_script_region_and_variant_levels() 
             "en-GB",
             "en-Latn-GB",
             "en-001",
+            "en-Latn-001",
             "en-Latn",
             "en",
         ]

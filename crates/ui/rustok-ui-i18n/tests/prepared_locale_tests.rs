@@ -49,6 +49,7 @@ fn prepared_locale_keeps_the_expected_fallback_chain() {
             "en-GB",
             "en-Latn-GB",
             "en-001",
+            "en-Latn-001",
             "en-Latn",
             "en",
         ]
