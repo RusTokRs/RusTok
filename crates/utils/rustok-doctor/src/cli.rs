@@ -187,8 +187,7 @@ fn root() -> Result<PathBuf, String> {
         Ok(bytes) => bytes,
         Err(_) => return Ok(cwd),
     };
-    let path = String::from_utf8(bytes).map_err(|error| error.to_string())?;
-    Ok(PathBuf::from(path.trim()))
+    discovery::path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes))
 }
 
 fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, String), String> {
@@ -257,7 +256,7 @@ fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, St
 fn load_dev_only_crates_by_manifest(
     root: &Path,
     targets: &[discovery::Target],
-    baseline: Option<&BTreeMap<PathBuf, discovery::Target>>,
+    manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
 ) -> Result<BTreeMap<PathBuf, BTreeSet<String>>, String> {
     let mut manifests = BTreeMap::new();
     let mut absent = BTreeSet::new();
@@ -269,7 +268,7 @@ fn load_dev_only_crates_by_manifest(
                 break;
             }
             if !absent.contains(&path) {
-                let content = match baseline {
+                let content = match manifest_blobs {
                     Some(tree) => tree
                         .get(&path)
                         .map(|manifest| discovery::read(root, manifest))
@@ -309,9 +308,9 @@ fn scan(
     threads: usize,
     capture_sources: bool,
     cargo_diagnostics: Option<&CargoDiagnostics>,
-    baseline_manifests: Option<&BTreeMap<PathBuf, discovery::Target>>,
+    manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
 ) -> Result<Vec<(Vec<Finding>, Option<String>)>, String> {
-    let manifests = load_dev_only_crates_by_manifest(root, targets, baseline_manifests)?;
+    let manifests = load_dev_only_crates_by_manifest(root, targets, manifest_blobs)?;
     let empty_crates = BTreeSet::new();
     let workers = if targets.len() > 20 {
         threads.min(targets.len()).max(1)
@@ -501,6 +500,10 @@ fn execute(options: Options) -> Result<i32, String> {
             previous_findings.insert(path, findings);
         }
     }
+    let staged_manifests = options
+        .staged
+        .then(|| discovery::staged_manifests(&root, &targets))
+        .transpose()?;
     let mut existing_findings = 0;
     let mut findings = Vec::new();
     let mut sources = BTreeMap::new();
@@ -510,7 +513,7 @@ fn execute(options: Options) -> Result<i32, String> {
         threads,
         options.patch.is_some(),
         cargo_diagnostics.as_ref(),
-        None,
+        staged_manifests.as_ref(),
     )?
     .into_iter()
     .enumerate()

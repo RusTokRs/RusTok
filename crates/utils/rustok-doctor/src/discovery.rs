@@ -29,13 +29,13 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(unix)]
-fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
     use std::os::unix::ffi::OsStringExt;
     Ok(PathBuf::from(OsString::from_vec(bytes.to_vec())))
 }
 
 #[cfg(not(unix))]
-fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
     let text = std::str::from_utf8(bytes).map_err(|error| format!("invalid Git path: {error}"))?;
     Ok(PathBuf::from(OsString::from(text)))
 }
@@ -91,6 +91,55 @@ pub(crate) fn staged(root: &Path) -> Result<Vec<Target>, String> {
     Ok(targets.into_values().collect())
 }
 
+pub(crate) fn staged_manifests(
+    root: &Path,
+    targets: &[Target],
+) -> Result<BTreeMap<PathBuf, Target>, String> {
+    let ancestors: BTreeSet<_> = targets
+        .iter()
+        .flat_map(|target| target.path.ancestors().skip(1))
+        .map(|dir| dir.join("Cargo.toml"))
+        .collect();
+    let entries = git(
+        root,
+        &["ls-files", "--stage", "-z", "--", ":(glob)**/Cargo.toml"],
+    )?;
+    let mut manifests = BTreeMap::new();
+    for record in nul_records(&entries) {
+        let separator = record
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .ok_or("invalid Git index record")?;
+        let path = path_from_bytes(&record[separator + 1..])?;
+        if !ancestors.contains(&path) {
+            continue;
+        }
+        let metadata =
+            std::str::from_utf8(&record[..separator]).map_err(|error| error.to_string())?;
+        let mut fields = metadata.split_ascii_whitespace();
+        match (fields.next(), fields.next(), fields.next(), fields.next()) {
+            (Some("100644" | "100755"), Some(blob), Some("0"), None) => {
+                manifests.insert(
+                    path.clone(),
+                    Target {
+                        path,
+                        blob: Some(blob.to_owned()),
+                    },
+                );
+            }
+            (Some(_), Some(_), Some("0"), None) => {}
+            (Some(_), Some(_), Some("1" | "2" | "3"), None) => {
+                return Err(format!(
+                    "Unmerged Cargo manifest in Git index: {}",
+                    path.display()
+                ));
+            }
+            _ => return Err(format!("invalid Git index record for {}", path.display())),
+        }
+    }
+    Ok(manifests)
+}
+
 fn commit_at(root: &Path, reference: &str) -> Result<String, String> {
     let revision = format!("{reference}^{{commit}}");
     String::from_utf8(git(
@@ -126,8 +175,7 @@ pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target
         .filter(|item| !item.is_empty())
     {
         let path = path_from_bytes(bytes)?;
-        if path.extension().is_some_and(|extension| extension == "rs") && root.join(&path).is_file()
-        {
+        if is_rust_file(&path) && is_working_file(root, &path)? {
             selected.insert(path);
         }
     }

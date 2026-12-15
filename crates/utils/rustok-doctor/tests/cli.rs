@@ -591,6 +591,84 @@ fn staged_scan_uses_index_blobs_and_patches_them() {
 }
 
 #[test]
+fn staged_scan_uses_index_manifests() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir_all(root.join("owner/src")).unwrap();
+    fs::write(root.join("owner/src/lib.rs"), "use helper::Fixture;\n").unwrap();
+    let manifest = root.join("owner/Cargo.toml");
+    let prod = "[dependencies]\nhelper = \"1\"\n";
+    let dev = "[dev-dependencies]\nhelper = \"1\"\n";
+    for (staged, working_tree, expected) in [(dev, prod, 1), (prod, dev, 0)] {
+        fs::write(&manifest, staged).unwrap();
+        git(root, &["add", "owner"]);
+        fs::write(&manifest, working_tree).unwrap();
+        let output = doctor(root, &["--staged", "--strict", "--json"]);
+        assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["total_findings"], expected);
+        if expected == 1 {
+            assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn git_root_preserves_native_path_bytes() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join(OsStr::from_bytes(b"doctor-\xff "));
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q", "--template="]);
+    fs::write(root.join("lib.rs"), "include!(\"file.rs\");\n").unwrap();
+    git(&root, &["add", "lib.rs"]);
+    let output = doctor(&root, &["--staged", "--strict", "--json"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["findings"][0]["file"], "lib.rs");
+}
+
+#[cfg(unix)]
+#[test]
+fn changed_and_diff_skip_symlinked_rust_files() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::write(root.join("tracked.rs"), "fn run() {}\n").unwrap();
+    git(root, &["add", "tracked.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    let external = TempDir::new().unwrap();
+    let source = external.path().join("source.rs");
+    fs::write(&source, "include!(\"external.rs\");\n").unwrap();
+    fs::remove_file(root.join("tracked.rs")).unwrap();
+    for name in ["tracked.rs", "untracked.rs"] {
+        std::os::unix::fs::symlink(&source, root.join(name)).unwrap();
+    }
+    for selector in [&["--changed"][..], &["--diff", "HEAD"]] {
+        let args = [selector, &["--strict", "--json"]].concat();
+        let output = doctor(root, &args);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 0);
+    }
+}
+
+#[test]
 fn invalid_ref_and_thresholds_preserve_exit_codes() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
