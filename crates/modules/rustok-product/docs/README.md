@@ -4,8 +4,12 @@
 
 ## Purpose
 
+See [attributes, options and variants](../README.md#attributes-options-and-variants)
+for the catalog vocabulary and [variant axis delivery](implementation-plan.md#variant-axis-delivery)
+for the remaining work.
+
 - product catalog;
-- variants, options, translations and publishing;
+- variant axes, attribute options, variants, translations and publishing;
 - taxonomy-backed product tags via shared `rustok-taxonomy` and product-owned relation `product_tags`;
 - product-owned migrations; the historical field-definition cache-generation trigger
   shares the DDL from `flex::cache_generation`. The global inventory retains its explicit
@@ -368,7 +372,7 @@ Product validates and stores rules at category creation. The storefront category
 
 ## Storage ownership and ER summary
 
-`rustok-product` owns the catalog rows, product translations, variants, options,
+`rustok-product` owns the catalog rows, product translations, variants, axes, attribute options,
 catalog categories, EAV schema/value tables, and `product_tags`. `rustok-taxonomy`
 owns term identity; `rustok-inventory` owns stock quantities; `rustok-pricing`
 owns resolved prices; `rustok-media` owns media assets; and shipping-profile
@@ -409,8 +413,17 @@ erDiagram
     products }o--o| catalog_categories : primary_category
     products ||--o{ product_attribute_values : has
     product_attributes ||--o{ product_attribute_values : defines
+    product_attributes ||--o{ product_attribute_options : offers
     product_attribute_values ||--o{ product_attribute_value_options : selects
     product_attribute_options ||--o{ product_attribute_value_options : chosen_by
+    products ||--o{ product_variant_axes : configures
+    product_attributes ||--o{ product_variant_axes : serves_as
+    product_variant_axes ||--|{ product_variant_axis_values : allows
+    product_attribute_options ||--o{ product_variant_axis_values : permitted_by
+    product_variants ||--o{ product_variant_attribute_values : has
+    product_attributes ||--o{ product_variant_attribute_values : defines
+    product_variant_attribute_values ||--o{ product_variant_attribute_value_options : selects
+    product_attribute_options ||--o{ product_variant_attribute_value_options : chosen_by
     products ||--o{ product_tags : tagged_with
     taxonomy_terms ||--o{ product_tags : attached_by
 ```

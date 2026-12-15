@@ -2064,8 +2064,14 @@ backend preflight.
   plan digest. Update commands cannot register or consume it. The Recovery
   process accepts only a Recovery worker frame on its private pipe, consumes
   the owner grant once, and opens only loopback diagnostics until the
-  original launch window closes. That observation is not authority to expose
-  any business route. Recovery traffic and observed cutover remain open.
+  original launch window closes. The owner separately records a signed
+  short-lived Recovery loopback grant for a fresh `Ok` observation. It
+  rechecks the exact retained PID, consumed worker decision and live journal;
+  no Update or degraded observation can grant Recovery traffic. A
+  Recovery-specific private frame consumes that exact grant once and opens
+  business requests only on loopback. The host revalidates owner state and
+  closes the routes by the original deadline without admitting serving
+  renewal. Ingress and observed cutover remain open.
   The signed first-install `install apply` route remains fresh-target-only.
   It checks the prepared PostgreSQL primary before starting an installer
   session or applying schema and must reject an installed target, not use

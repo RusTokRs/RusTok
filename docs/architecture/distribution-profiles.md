@@ -240,6 +240,16 @@ the server SHA-256 was
 This is local acceptance evidence, not a published release or a verification
 of production update and rollback.
 
+A later local repeat at `9a4a1c35ad` built the server and CLI from the same
+revision and verified the signed stock install on disposable PostgreSQL. It
+retained all 817 earlier entries in order under the same Standard scope and
+added nine: two Media and seven Taxonomy migrations. The 826-entry result
+again reached `Active` with the exact 30-module catalog and administrator
+login. The old 817-entry binary failed read-only candidate preflight against
+the expanded journal; the rebuilt 826-entry binary passed. The two probes
+left the journal unchanged. Do not use the older binary with the expanded
+target merely because it supports the Recovery protocol.
+
 #### Compatible Content update
 
 On Linux at `3c1ecd27da`, the stock CLI and node-agent fixtures exercised a

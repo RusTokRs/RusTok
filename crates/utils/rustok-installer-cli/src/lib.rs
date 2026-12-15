@@ -399,15 +399,20 @@ struct CoreUpdateTrafficConfig {
     traffic_file: std::path::PathBuf,
 }
 
-async fn install_update_traffic_command(
+async fn install_traffic_command(
     args: &serde_json::Value,
     inspect: bool,
+    recovery: bool,
 ) -> CliCoreResult<CommandOutcome> {
     let (root, reference) = update_target_options(args, false)?;
-    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_TRAFFIC_CONFIG")
-        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_UPDATE_TRAFFIC_CONFIG"))?;
-    let config: CoreUpdateTrafficConfig =
-        load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_TRAFFIC_CONFIG")?;
+    let (config_var, key_var) = if recovery {
+        ("RUSTOK_INSTALL_RECOVERY_TRAFFIC_CONFIG", "RUSTOK_INSTALL_RECOVERY_TRAFFIC_SUPERVISOR_PUBLIC_KEY")
+    } else {
+        ("RUSTOK_INSTALL_UPDATE_TRAFFIC_CONFIG", "RUSTOK_INSTALL_TRAFFIC_SUPERVISOR_PUBLIC_KEY")
+    };
+    let path = std::env::var_os(config_var)
+        .ok_or_else(|| failed(format!("no independently provisioned {config_var}")))?;
+    let config: CoreUpdateTrafficConfig = load_provisioned_json(Path::new(&path), config_var)?;
     let url = update_database_url(reference)?;
     let host = CoreUpdateTrafficHost {
         instance_root: Path::new(&root),
@@ -418,12 +423,22 @@ async fn install_update_traffic_command(
     };
     let data = if inspect {
         let observation = load_provisioned_json(&config.observation_file, "native readiness observation")?;
-        serde_json::to_value(host.inspect(&url, &observation).await.map_err(failed)?)
+        let plan = if recovery {
+            host.inspect_recovery(&url, &observation).await
+        } else {
+            host.inspect(&url, &observation).await
+        }.map_err(failed)?;
+        serde_json::to_value(plan)
     } else {
-        let key = std::env::var("RUSTOK_INSTALL_TRAFFIC_SUPERVISOR_PUBLIC_KEY")
-            .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_TRAFFIC_SUPERVISOR_PUBLIC_KEY"))?;
+        let key = std::env::var(key_var)
+            .map_err(|_| failed(format!("no independently provisioned {key_var}")))?;
         let evidence: CoreUpdateTraffic = load_provisioned_json(&config.traffic_file, "native traffic evidence")?;
-        serde_json::to_value(evidence.authorize(host, &url, &key).await.map_err(failed)?)
+        let handoff = if recovery {
+            evidence.authorize_recovery(host, &url, &key).await
+        } else {
+            evidence.authorize(host, &url, &key).await
+        }.map_err(failed)?;
+        serde_json::to_value(handoff)
     };
     Ok(CommandOutcome::success("").with_data(data.map_err(failed)?))
 }
@@ -659,6 +674,12 @@ impl CommandProvider for InstallerCommandProvider {
                 "install", "update-traffic", "Authorize one signed successor loopback traffic window",
             ).with_explicit_target(),
             CommandDescriptor::new(
+                "install", "recovery-traffic-plan", "Inspect the exact healthy Recovery loopback observation",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "recovery-traffic", "Record an independently signed Recovery loopback grant without opening routes",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
                 "install", "update-ingress-plan", "Read the exact owner publication plan after local traffic is consumed",
             ).with_explicit_target(),
             CommandDescriptor::new(
@@ -708,8 +729,10 @@ impl CommandProvider for InstallerCommandProvider {
             ("install", "update-workers") => return install_workers_command(&request.args, false).await,
             ("install", "recovery-worker-plan") => return install_recovery_plan_command(&request.args, RecoveryPlanCommand::Workers).await,
             ("install", "recovery-workers") => return install_workers_command(&request.args, true).await,
-            ("install", "update-traffic-plan") => return install_update_traffic_command(&request.args, true).await,
-            ("install", "update-traffic") => return install_update_traffic_command(&request.args, false).await,
+            ("install", "update-traffic-plan") => return install_traffic_command(&request.args, true, false).await,
+            ("install", "update-traffic") => return install_traffic_command(&request.args, false, false).await,
+            ("install", "recovery-traffic-plan") => return install_traffic_command(&request.args, true, true).await,
+            ("install", "recovery-traffic") => return install_traffic_command(&request.args, false, true).await,
             ("install", "update-ingress-plan") => return install_update_ingress_command(&request.args, true).await,
             ("install", "update-ingress") => return install_update_ingress_command(&request.args, false).await,
             ("install", "update-serving-plan") => return install_update_serving_command(&request.args, true).await,

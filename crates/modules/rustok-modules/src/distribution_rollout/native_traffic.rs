@@ -57,8 +57,23 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         &self,
         observation: &ModuleStaticNativeReadinessObservation,
     ) -> Result<ModuleStaticNativeTrafficPlan, ModuleStaticDistributionRolloutError> {
+        self.inspect_traffic_plan(observation, false).await
+    }
+
+    pub async fn inspect_native_recovery_traffic_plan(
+        &self,
+        observation: &ModuleStaticNativeReadinessObservation,
+    ) -> Result<ModuleStaticNativeTrafficPlan, ModuleStaticDistributionRolloutError> {
+        self.inspect_traffic_plan(observation, true).await
+    }
+
+    async fn inspect_traffic_plan(
+        &self,
+        observation: &ModuleStaticNativeReadinessObservation,
+        recovery: bool,
+    ) -> Result<ModuleStaticNativeTrafficPlan, ModuleStaticDistributionRolloutError> {
         let tx = native_drain_transaction(&self.db).await?;
-        let (plan, _, _) = current_traffic_plan(&tx, observation).await?;
+        let (plan, _, _) = current_traffic_plan(&tx, observation, recovery).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(plan)
     }
@@ -70,6 +85,21 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
     pub async fn authorize_native_traffic(
         &self,
         command: ModuleStaticNativeTrafficAuthorizationCommand,
+    ) -> Result<ModuleStaticNativeTrafficPlan, ModuleStaticDistributionRolloutError> {
+        self.authorize_traffic(command, false).await
+    }
+
+    pub async fn authorize_native_recovery_traffic(
+        &self,
+        command: ModuleStaticNativeTrafficAuthorizationCommand,
+    ) -> Result<ModuleStaticNativeTrafficPlan, ModuleStaticDistributionRolloutError> {
+        self.authorize_traffic(command, true).await
+    }
+
+    async fn authorize_traffic(
+        &self,
+        command: ModuleStaticNativeTrafficAuthorizationCommand,
+        recovery: bool,
     ) -> Result<ModuleStaticNativeTrafficPlan, ModuleStaticDistributionRolloutError> {
         validate_observation(&command.readiness)?;
         if !valid_digest(&command.expected_plan_digest)
@@ -87,10 +117,17 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
         }
         let tx = native_drain_transaction(&self.db).await?;
-        self.authorizer
-            .authorize_native_traffic_intent(&tx, &command)
-            .await?;
-        let (plan, now, launch_expiry) = current_traffic_plan(&tx, &command.readiness).await?;
+        if recovery {
+            self.authorizer
+                .authorize_native_recovery_traffic_intent(&tx, &command)
+                .await?;
+        } else {
+            self.authorizer
+                .authorize_native_traffic_intent(&tx, &command)
+                .await?;
+        }
+        let (plan, now, launch_expiry) =
+            current_traffic_plan(&tx, &command.readiness, recovery).await?;
         if command.expected_plan_digest != plan.plan_digest {
             return Err(ModuleStaticDistributionRolloutError::StaleRollout);
         }
@@ -165,7 +202,7 @@ pub async fn consume_native_traffic(
     db: &DatabaseConnection,
     command: &ModuleStaticNativeTrafficCommand,
 ) -> Result<ModuleStaticNativeTrafficWindow, ModuleStaticDistributionRolloutError> {
-    native_traffic_window(db, command, true).await
+    native_traffic_window(db, command, true, false).await
 }
 
 /// A consumed decision may be checked while its original window is still
@@ -175,16 +212,34 @@ pub async fn revalidate_native_traffic(
     db: &DatabaseConnection,
     command: &ModuleStaticNativeTrafficCommand,
 ) -> Result<ModuleStaticNativeTrafficWindow, ModuleStaticDistributionRolloutError> {
-    native_traffic_window(db, command, false).await
+    native_traffic_window(db, command, false, false).await
+}
+
+/// Consume an independently signed Recovery decision for this exact process.
+pub async fn consume_native_recovery_traffic(
+    db: &DatabaseConnection,
+    command: &ModuleStaticNativeTrafficCommand,
+) -> Result<ModuleStaticNativeTrafficWindow, ModuleStaticDistributionRolloutError> {
+    native_traffic_window(db, command, true, true).await
+}
+
+/// Check the original non-renewable Recovery window against current owner
+/// facts and journal; never admits a previously unconsumed decision.
+pub async fn revalidate_native_recovery_traffic(
+    db: &DatabaseConnection,
+    command: &ModuleStaticNativeTrafficCommand,
+) -> Result<ModuleStaticNativeTrafficWindow, ModuleStaticDistributionRolloutError> {
+    native_traffic_window(db, command, false, true).await
 }
 
 async fn native_traffic_window(
     db: &DatabaseConnection,
     command: &ModuleStaticNativeTrafficCommand,
     consume: bool,
+    recovery: bool,
 ) -> Result<ModuleStaticNativeTrafficWindow, ModuleStaticDistributionRolloutError> {
     let tx = native_drain_transaction(db).await?;
-    let (window, _) = load_native_traffic_window(&tx, command, consume).await?;
+    let (window, _) = load_traffic_window(&tx, command, consume, recovery).await?;
     tx.commit().await.map_err(store_error)?;
     Ok(window)
 }
@@ -198,6 +253,19 @@ pub(super) async fn load_native_traffic_window(
         ModuleStaticNativeTrafficWindow,
         ModuleStaticNativeTrafficPlan,
     ),
+    ModuleStaticDistributionRolloutError,
+> {
+    // Ingress and serving callers always stay in the Update domain.
+    load_traffic_window(tx, command, consume, false).await
+}
+
+async fn load_traffic_window(
+    tx: &DatabaseTransaction,
+    command: &ModuleStaticNativeTrafficCommand,
+    consume: bool,
+    recovery: bool,
+) -> Result<
+    (ModuleStaticNativeTrafficWindow, ModuleStaticNativeTrafficPlan),
     ModuleStaticDistributionRolloutError,
 > {
     if command.decision_key.is_nil()
@@ -235,7 +303,7 @@ pub(super) async fn load_native_traffic_window(
     {
         return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
     }
-    let (plan, issued_at, launch_expiry) = current_traffic_plan(tx, &observation).await?;
+    let (plan, issued_at, launch_expiry) = current_traffic_plan(tx, &observation, recovery).await?;
     if plan.plan_digest != stored_plan {
         return Err(ModuleStaticDistributionRolloutError::StaleRollout);
     }
@@ -296,13 +364,19 @@ fn traffic_denied() -> ModuleStaticDistributionRolloutError {
 async fn current_traffic_plan(
     tx: &DatabaseTransaction,
     observation: &ModuleStaticNativeReadinessObservation,
+    recovery: bool,
 ) -> Result<
     (ModuleStaticNativeTrafficPlan, DateTime<Utc>, DateTime<Utc>),
     ModuleStaticDistributionRolloutError,
 > {
     validate_observation(observation)?;
+    if recovery && observation.status != ModuleStaticNativeReadinessStatus::Ok {
+        return Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery traffic requires an OK observation".into(),
+        ));
+    }
     let (workers, launch_expiry, consumed_at) =
-        load_consumed_native_worker(tx, &observation.boot, observation.worker_admission_key)
+        load_consumed_native_worker(tx, &observation.boot, observation.worker_admission_key, recovery)
             .await?;
     let now = rollout_lease_database_now(tx).await?;
     if observation.checked_at < consumed_at
@@ -314,7 +388,11 @@ async fn current_traffic_plan(
         return Err(traffic_denied());
     }
     let plan_digest = digest_json(&(
-        "rustok.static_distribution.native_traffic",
+        if recovery {
+            "rustok.static_distribution.native_recovery_traffic"
+        } else {
+            "rustok.static_distribution.native_traffic"
+        },
         &workers.plan_digest,
         observation,
     ))

@@ -10,6 +10,36 @@
 
 `rustok-product` is the default catalog submodule of the `Ecommerce` family.
 
+## Attributes, options and variants
+
+An **axis** is the role an attribute plays when its value distinguishes variants
+of a particular product. A shirt and a jacket can share the same Color dictionary
+and allow different colors. The shirt below comes in Red/M and Blue/L.
+
+| Term | Question it answers | Shirt example |
+| --- | --- | --- |
+| Attribute | Which property does the catalog define and what is its type? | Color, a single choice (`select`) |
+| Attribute option | Which named value belongs to that dictionary? | Red |
+| Attribute schema | Which properties and rules apply through the primary category? | Clothing requires Size as an axis and allows Color |
+| Product attribute value | What describes the product as a whole? | Material = Cotton |
+| Variant axis | Which attribute distinguishes this product's variants? | Color is one axis, Size is the other |
+| Allowed axis value | Which dictionary option may this product use? | Red or Blue for Color, M or L for Size |
+| Variant | Which concrete item can the buyer select? | The red shirt in M, identified by its variant UUID |
+| SKU | What optional business code identifies that variant for the merchant? | `SHIRT-RED-M` |
+| Variant attribute value | What is true of this particular variant? | Color = Red and Size = M define the combination. Fabric density = 220 g/m² describes it. |
+
+`product_variant_axes` links products and attributes many-to-many.
+`product_variant_axis_values` limits each link to the allowed dictionary options.
+The actual choices live in the variant's ordinary attribute values. Each variant
+selects exactly one allowed option per axis. The database derives the unique
+combination within the product from those choices. Changing a label or the axis
+order preserves the variant UUID used by Cart, Pricing and Inventory.
+
+Allowing two colors and two sizes does not create four variants. Here Red/L
+does not exist, while Red/M can exist and be out of stock. A product without
+axes has exactly one default variant. See the [storage relationships](docs/README.md#storage-ownership-and-er-summary)
+and [variant axis decision](../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md).
+
 ## Standalone catalog profile
 
 Product follows the [canonical FBA layout](../../../docs/backend/module-backend-implementation.md#remote-fba-module-layout):
@@ -47,6 +77,15 @@ Product detail pricing, or legacy list pricing. See
 [Pricing service configuration](../rustok-pricing/README.md#standalone-storefront-price-reads).
 
 ## Known Limitations / Pending Implementation
+
+Catalog attribute filters and facets currently read product-level values.
+The web buyer can select a variant by its axes, but those choices do not
+automatically populate catalog filters. With `scope = both`, product and
+variant values are independent. Publication checks a required attribute at
+both levels. Requiring an axis is a separate category rule.
+The [variant axis delivery plan](docs/implementation-plan.md#variant-axis-delivery)
+covers these gaps, editor and mobile workflows, and decisions on local
+options, capacity and numeric values.
 
 Both mounted category workspaces still lack complete category update/reparent/delete
 and direct localized SEO authoring. The selected Product schema ports and Commerce

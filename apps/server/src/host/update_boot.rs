@@ -12,10 +12,11 @@ use rustok_installer_persistence::{CoreInstallTarget, CoreUpdateLaunch, CoreUpda
 use rustok_modules::{
     ModuleCommandContext, ModuleStaticDistributionRolloutError,
     ModuleStaticNativeLaunchBootCommand, ModuleStaticNativeLaunchBootReceipt,
-    ModuleStaticNativeServingLease, ModuleStaticNativeTrafficCommand,
+    ModuleStaticNativeServingLease, ModuleStaticNativeTrafficCommand, ModuleStaticNativeTrafficWindow,
     ModuleStaticNativeWorkerConsumeCommand, confirm_native_serving_continuity,
-    consume_native_recovery_worker_admission, consume_native_traffic, consume_native_worker_admission, record_native_launch_boot, record_native_recovery_launch_boot,
-    revalidate_native_traffic, verify_native_serving_lease,
+    consume_native_recovery_traffic, consume_native_recovery_worker_admission, consume_native_traffic,
+    consume_native_worker_admission, record_native_launch_boot, record_native_recovery_launch_boot,
+    revalidate_native_recovery_traffic, revalidate_native_traffic, verify_native_serving_lease,
 };
 use rustok_runtime::{
     InstanceLayout, ManagedUpdateServingAdmission, ManagedUpdateTrafficAdmission,
@@ -170,10 +171,11 @@ pub async fn run_managed_update() -> Result<()> {
     run_with_shutdown(true, Some(admission), Some(startup), lifetime).await
 }
 
-/// The Recovery pipe admits at most one independent worker decision. It
-/// never accepts Update worker, traffic, or serving frames.
+/// The Recovery pipe admits one worker decision and one independent local
+/// traffic decision. It never accepts Update frames or a serving lease.
 pub async fn run_managed_recovery() -> Result<()> {
     let (request, incoming) = tokio::sync::oneshot::channel();
+    let (traffic_request, incoming_traffic) = tokio::sync::oneshot::channel();
     let (finished, ended) = tokio::sync::oneshot::channel();
     let (permit, admission) = tokio::sync::watch::channel(CoreAdmission::Waiting);
     let pipe_permit = permit.clone();
@@ -186,6 +188,12 @@ pub async fn run_managed_recovery() -> Result<()> {
                     return Ok(());
                 };
                 if request.send(frame).is_err() {
+                    return Ok(());
+                }
+                let Some(frame) = ManagedUpdateTrafficAdmission::read_recovery(&mut input)? else {
+                    return Ok(());
+                };
+                if traffic_request.send(frame).is_err() {
                     return Ok(());
                 }
                 read_managed_shutdown(input)
@@ -264,9 +272,27 @@ pub async fn run_managed_recovery() -> Result<()> {
         target: verified.launch.payload.target.clone(),
         launch_expires_at,
     };
-    // Only the diagnostics phase is reachable in Recovery. The shared
-    // managed host enforces loopback, the admitted database and no migrations.
-    run_with_shutdown(true, Some(admission), Some(startup), lifetime).await
+    // The shared host enforces loopback, the admitted database and no
+    // migrations. No path here accepts or renews a serving or ingress lease.
+    let active = async {
+        let traffic = async {
+            match incoming_traffic.await {
+                Ok(decision) => verified.serve_recovery_local_traffic(decision, &frame, &permit).await,
+                Err(_) => Ok(()),
+            }
+        };
+        let result = tokio::select! {
+            biased;
+            result = &mut lifetime => result,
+            result = traffic => match result {
+                Ok(()) => lifetime.await,
+                Err(error) => Err(error),
+            },
+        };
+        permit.send_replace(CoreAdmission::Closed);
+        result
+    };
+    run_with_shutdown(true, Some(admission), Some(startup), active).await
 }
 
 /// Only constructed here after successful consumption in this process.
@@ -287,13 +313,13 @@ struct VerifiedBoot {
 }
 
 impl VerifiedBoot {
-    async fn serve_local_traffic(
+    async fn open_local_traffic(
         &self,
         decision: ManagedUpdateTrafficAdmission,
         workers: &ManagedUpdateWorkerAdmission,
-        mut incoming_serving: tokio::sync::oneshot::Receiver<ManagedUpdateServingAdmission>,
         permit: &tokio::sync::watch::Sender<CoreAdmission>,
-    ) -> Result<()> {
+        recovery: bool,
+    ) -> Result<(ModuleStaticNativeTrafficCommand, ModuleStaticNativeTrafficWindow, Instant)> {
         let invalid = || {
             Error::BadRequest("successor traffic decision is not current for this listener".into())
         };
@@ -320,9 +346,11 @@ impl VerifiedBoot {
             if current != self.launch.payload.target {
                 return Err(invalid());
             }
-            consume_native_traffic(&self.db, &command)
-                .await
-                .map_err(|_| invalid())
+            if recovery {
+                consume_native_recovery_traffic(&self.db, &command).await
+            } else {
+                consume_native_traffic(&self.db, &command).await
+            }.map_err(|_| invalid())
         })
         .await
         .map_err(|_| invalid())??;
@@ -332,7 +360,7 @@ impl VerifiedBoot {
             .filter(|deadline| *deadline > Instant::now())
             .ok_or_else(invalid)?;
         if !permit.send_if_modified(|phase| {
-            if *phase != CoreAdmission::Workers {
+            if *phase != CoreAdmission::Workers || Instant::now() >= deadline {
                 return false;
             }
             *phase = CoreAdmission::SuccessorTraffic(deadline);
@@ -342,9 +370,21 @@ impl VerifiedBoot {
         }
         {
             let mut pipe = std::io::stdout().lock();
-            pipe.write_all(&decision.encode()?)?;
+            let reply = if recovery { decision.encode_recovery()? } else { decision.encode()? };
+            pipe.write_all(&reply)?;
             pipe.flush()?;
         }
+        Ok((command, window, deadline))
+    }
+
+    async fn serve_local_traffic(
+        &self,
+        decision: ManagedUpdateTrafficAdmission,
+        workers: &ManagedUpdateWorkerAdmission,
+        mut incoming_serving: tokio::sync::oneshot::Receiver<ManagedUpdateServingAdmission>,
+        permit: &tokio::sync::watch::Sender<CoreAdmission>,
+    ) -> Result<()> {
+        let (command, window, deadline) = self.open_local_traffic(decision, workers, permit, false).await?;
         loop {
             tokio::select! {
                 biased;
@@ -360,19 +400,58 @@ impl VerifiedBoot {
                 }
                 _ = sleep(Duration::from_millis(250)) => {}
             }
-            let valid = tokio::select! {
-                biased;
-                _ = sleep_until(deadline) => false,
-                result = timeout(Duration::from_millis(750), async {
-                    let target = CoreInstallTarget::inspect(&self.db).await.ok()?;
-                    if target != self.launch.payload.target { return None; }
-                    revalidate_native_traffic(&self.db, &command).await.ok()
-                }) => matches!(result, Ok(Some(current)) if current.expires_at == window.expires_at),
-            };
-            if !valid {
+            if !self.local_traffic_is_current(&command, window, deadline, false).await {
                 break;
             }
         }
+        Self::close_local_traffic(permit);
+        Ok(())
+    }
+
+    async fn serve_recovery_local_traffic(
+        &self,
+        decision: ManagedUpdateTrafficAdmission,
+        workers: &ManagedUpdateWorkerAdmission,
+        permit: &tokio::sync::watch::Sender<CoreAdmission>,
+    ) -> Result<()> {
+        let (command, window, deadline) = self.open_local_traffic(decision, workers, permit, true).await?;
+        loop {
+            tokio::select! {
+                biased;
+                _ = sleep_until(deadline) => break,
+                _ = sleep(Duration::from_millis(250)) => {}
+            }
+            if !self.local_traffic_is_current(&command, window, deadline, true).await {
+                break;
+            }
+        }
+        Self::close_local_traffic(permit);
+        Ok(())
+    }
+
+    async fn local_traffic_is_current(
+        &self,
+        command: &ModuleStaticNativeTrafficCommand,
+        window: ModuleStaticNativeTrafficWindow,
+        deadline: Instant,
+        recovery: bool,
+    ) -> bool {
+        tokio::select! {
+            biased;
+            _ = sleep_until(deadline) => false,
+            result = timeout(Duration::from_millis(750), async {
+                let target = CoreInstallTarget::inspect(&self.db).await.ok()?;
+                if target != self.launch.payload.target { return None; }
+                if recovery {
+                    revalidate_native_recovery_traffic(&self.db, command).await.ok()
+                } else {
+                    revalidate_native_traffic(&self.db, command).await.ok()
+                }
+            }) => matches!(result, Ok(Some(current)) if current.expires_at == window.expires_at),
+        }
+    }
+
+    fn close_local_traffic(permit: &tokio::sync::watch::Sender<CoreAdmission>) {
         permit.send_if_modified(|phase| {
             if !matches!(*phase, CoreAdmission::SuccessorTraffic(_)) {
                 return false;
@@ -380,7 +459,6 @@ impl VerifiedBoot {
             *phase = CoreAdmission::Workers;
             true
         });
-        Ok(())
     }
 
     async fn try_serving_handoff(

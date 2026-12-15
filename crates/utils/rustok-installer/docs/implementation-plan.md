@@ -370,8 +370,14 @@ performed afterwards.
   Browser-smoke's disabled Email degrades readiness by design; the healthy
   Content fixture uses a loopback TLS SMTP probe and requires `Ok` without
   opening GraphQL or login.
-- [ ] Observe separately authorized traffic cutover to the retained
-  artifact with user data preserved. A registered
+- [x] Record separate signed Recovery loopback authority for a fresh `Ok`
+  observation tied to the exact retained process and consumed worker grant.
+  Update and degraded readiness cannot enter this gate.
+- [x] Consume that grant once on the exact Recovery process, without
+  publishing ingress. Gate business requests on loopback and close the
+  routes by the original deadline or on owner validation loss.
+- [ ] Observe separately authorized ingress and traffic cutover to the
+  retained artifact with user data preserved. A registered
   grant, a dispatch receipt, or a fixture restart alone is not a rollback.
   Follow the
   [module release and rollback plan](../../../../docs/modules/module-release-rollback-plan.md).

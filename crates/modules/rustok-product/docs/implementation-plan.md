@@ -3,7 +3,11 @@
 > Canonical large-reference hardening is tracked in
 > [reference-hardening-current.md](./reference-hardening-current.md). That cursor is authoritative
 > for cross-module parity with the source-certified Blog v1 reference; this long-form plan remains
-> authoritative for Product-specific historical/runtime work.
+> authoritative for Product feature delivery and runtime evidence.
+
+For product options, start with the [catalog vocabulary](../README.md#attributes-options-and-variants)
+and follow [Variant axis delivery](#variant-axis-delivery). The dated reviews below
+record separate work with their own scope and evidence.
 
 ## Current state
 
@@ -31,7 +35,8 @@ Continue vertically: category CRUD and destructive invariants first, then Produc
 CRUD and publication, variants and axis changes, ancillary catalog operations, and finally
 cross-client payload/response/error parity. For every mutation trace tenant admission,
 validation, revision/receipt, transaction, related owner effects, events and readback.
-Do not change UI code; record any client-only defect separately for maintainer review.
+During this catalog review only, record client defects for maintainer review without
+editing UI code. The variant axis feature work has its own client tasks below.
 
 
 ### Category CRUD boundary continuation (2026-12-15; source only)
@@ -143,12 +148,148 @@ Do not change UI code; record any client-only defect separately for maintainer r
   transport error mapping. No client changes in this pass; missing UI controls remain
   explicit gaps, not completed features.
 
+## Variant axis delivery
+
+**Status on 2026-12-15** — Open. Start at step 1. Record the result of each step
+here, including tests actually run, remaining risks and the next action. Preserve
+the separate category review and downstream checkout work.
+
 ### Accepted variant-axis target
 
 [Unified variant axis architecture](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md)
 is the accepted target for Product variant identity. Implementation is **In progress**. Current
 writers already use the unified model; the ADR's historical legacy inventory is not evidence
 that similarly named current dictionaries, journals or installed rows may be deleted.
+
+Product already owns [category rules](../../../../DECISIONS/2026-07-01-product-category-bound-attribute-schemas.md),
+[sparse combination selection](variant-combinations.md) and
+[atomic reconfiguration](variant-axis-reconfiguration.md). The [web buyer](#buyer-source-implementation-and-handoff-2026-10-30)
+selects existing variants. Reuse these entry points and the common attribute
+dictionary. Preserve variant UUIDs, existing receipts and saved values. Do not
+reintroduce a separate ProductOption dictionary or generate every combination.
+
+Steps 1–4 cover feature delivery. Steps 5–7 require a decision based on actual
+catalog needs. Document the outcome of each decision here. Before changing an
+accepted rule, update the owning contract and ADR under AGENTS.md §11. Implement
+and verify the agreed design, or record why the existing behavior should remain.
+An unresolved decision leaves its step open.
+
+### 1. Match filters and facets on one variant
+
+- [ ] **Product contract.** Start with [attribute filters](../src/services/catalog/attribute_filters.rs),
+      [facets](../src/services/catalog/facets.rs) and [index terms](../src/index_projection.rs).
+      Today these read product values. Define a scoped axis selection in the
+      published Product query contract. Keep existing product predicates independent,
+      including when the same code can occur at both levels. Specify allowed IDs,
+      bounds, invalid input errors and URL round trips before changing transports.
+- [ ] **Product reads.** Match actual assignments on one visible variant. Apply OR
+      within an axis and AND across axes, alongside existing product predicates.
+      Respect the effective schema, filterability, tenant, channel, publication,
+      locale and caller visibility. Exclude detached values and unused choices.
+      Apply eligibility before totals, sort and pagination. Count distinct products
+      per facet bucket, excluding only that facet's own filter.
+- [ ] **Index and Search.** Preserve attribute/option pairs per variant through
+      [projection and invalidation](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md#11-projection-and-index).
+      Verify revision changes, replay, rebuild and removal after SKU or axis edits.
+      Compare the selected Product read path with indexed results under the
+      [Query Graph contract](../../../../DECISIONS/2026-12-03-index-query-graph.md#invariants).
+      Product owns catalog facets. Search owns ranked facets and audience checks.
+      Publish filter metadata through the existing owner ports. Never parse
+      `combination_identity` in a client or read another owner's private tables.
+- [ ] **Clients and availability.** Carry the selection through GraphQL, native,
+      REST and standalone adapters where they expose the operation. Exercise both
+      Next and Leptos catalog filters, facet counts, deep links and reset. For a
+      query requiring stock or a qualifying price, bind those checks to the same
+      variant through Inventory and Pricing. Use the [Index fixture](../../rustok-index/docs/implementation-plan.md#one-product-one-matching-variant)
+      for the proposed combined query. Verify provider errors separately from zero
+      matches. The fixture does not establish a public price sort or stock filter.
+
+Use these cases across owner tests, transports, search and clients. A shirt has
+Red/M and Blue/L. Its axes also permit Green, but no variant uses it.
+
+| Request or change | Expected result |
+| --- | --- |
+| Red + L | No match, even though both values occur on the product |
+| Red + M | One product. After choosing Red, the Size facet counts M once and L zero times |
+| Red or Blue, no size | One product across all pages, even when two variants match |
+| Green, hidden variant or detached value | No match and no contribution to counts |
+| Red/M sells out, Blue/L stays stocked | Red/M still exists. A Red/M query requiring stock excludes the shirt |
+| Reassign Blue/L to Blue/M and replay the update twice | Blue/L disappears, Blue/M counts once, variant UUID unchanged |
+
+### 2. Remove duplicate entry at publication
+
+- [ ] Trace [required values](../src/services/catalog_schema_service/values.rs)
+      and [schema changes](../src/services/catalog_schema_service/policy.rs).
+      `scope = both` currently permits independent values and ordinary requiredness
+      checks both levels. Distinguish that rule from `variant_axis_policy = required`
+      and the editor's default hint. Use variant scope for axis-only data.
+- [ ] Derive displayed choices from actual eligible variants. Publishing a multicolor
+      shirt must not require a fictitious product color solely to enable filtering.
+      Keep genuine product facts independent. Identify existing required `both`
+      bindings and conflicting values before changing semantics or migrating data.
+      Test create, publish, active edits, category moves, schema changes and axis
+      removal. Verify ordinary variant patches cannot overwrite configured axes.
+
+### 3. Simplify the two web editors
+
+- [ ] In Next and Leptos, let the merchant add an option in the product editor,
+      choose an eligible attribute, restrict its values and pick actual combinations.
+      Reuse authorized dictionary commands for missing values. Explain missing
+      category, policy and permission constraints without silently editing a shared
+      schema. Show the impact of shared edits within the caller's permissions.
+- [ ] Exercise both mounted editors with localized labels and keyboard navigation.
+      Verify sparse creation, stale previews, collision diagnostics, exact retry
+      after a lost response and preservation of unsaved input. Removing Color from
+      Red/M and Blue/M must report the collision without losing either variant,
+      its prices, inventory links or images.
+
+### 4. Bring mobile selection to parity
+
+- [ ] Extend the [Flutter catalog](../../../../rustok_mobile/packages/rustok_catalog_mobile/README.md)
+      repository, host GraphQL selection and detail screen beyond the current list
+      of variants. Reuse the web buyer cases for partial choices, missing combinations,
+      unavailable stock, localized labels, compatible images and the default variant.
+      Test that changing a choice invalidates the prior quote and Cart receives only
+      the selected variant UUID. Cover repository, widget and mounted host behavior.
+
+### 5. Decide when an option should be private to a product
+
+- [ ] Compare a merchant's one-off choice with an existing allowed subset and
+      category binding. If true isolation is needed, specify ownership, visibility,
+      permissions, localization, reuse, archival and cleanup within the single
+      dictionary. Test that editing product A cannot change product B or expose
+      private choices in global discovery. Preserve existing order references.
+
+### 6. Measure capacity before increasing limits
+
+- [ ] Distinguish the owner limits (32 axes, 256 choices per axis, 256 variants)
+      from the [editor limits](variant-combinations.md#bounds-and-local-filters).
+      Test 255, 256 and 257 variants. Compare 20 colors × 10 sizes × 3 materials
+      with a sparse selection and with demand for all 600 variants. Record read
+      sizes, latency and reconfiguration lock time. Check creation, preview,
+      receipts, index replay, buyer selection and quote limits together.
+      Never treat a partial page as complete membership or truncate a request.
+
+### 7. Evaluate numeric choices and units
+
+- [ ] Today axes require an active `select` attribute with variant or both scope.
+      Compare predefined options against a real measurement use case requiring
+      numeric ordering or conversion. If needed, define exact precision, units,
+      equality, localized display and stable option identity before changing storage.
+      Test equivalent units (1 L and 1000 mL), invalid conversions and duplicate
+      combinations. Keep free-form personalization and paid services outside SKU axes.
+
+### Verification for each step
+
+Run focused tests through the affected owner and consumer entry points. For Product
+Rust changes start with `cargo check -p rustok-product` and
+`cargo test -p rustok-product --lib`, then exercise changed packages individually.
+Use PostgreSQL for storage, concurrency and replay cases. Share expected examples
+between Next and Leptos and verify mounted behavior for UI changes. Run Flutter
+tests in the affected package and host for step 4. Record unexecuted checks explicitly.
+Source guards alone cannot close a behavior or deployment requirement.
+
+## Earlier implementation and verification
 
 ### Downstream owner continuation (2026-10-30; step 8 in progress)
 
@@ -378,9 +519,9 @@ No tests, Rust compilation/macro expansion, database or mounted-client checks we
    including retained filters, duplicate membership and unpriced create/retry. Existing standalone
    deletion is not newly certified as stock-safe; no such action is exposed by the newly mounted
    Leptos section.
-5. Ship the structured storefront axis/actual-SKU contract and Next/Leptos selectors,
-   missing-versus-unavailable behavior, authoritative Pricing, links, accessibility and
-   localization. Storefront packages have not been cut over in this continuation.
+5. Verify the later [storefront buyer implementation](#buyer-source-implementation-and-handoff-2026-10-30)
+   in both mounted clients, including missing versus unavailable combinations,
+   authoritative Pricing, links, accessibility and localization.
 6. Verify Pricing/Inventory/Channel/Index/Cart/Order/Media/Fulfillment effects with real receipts,
    outbox/projection replay and stable Variant links; no end-to-end cross-owner completion claim.
 7. Verify localized axes/SKU recovery controls and browser storage/History/scope/late-response

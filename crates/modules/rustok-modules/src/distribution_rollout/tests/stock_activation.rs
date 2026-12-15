@@ -743,6 +743,8 @@ impl StockActivation {
             let config = self.target.join("recovery-boot-config.json");
             let worker_delivery = self.target.join("recovery-worker-delivery.json");
             let readiness = self.target.join("recovery-readiness.json");
+            let traffic_delivery = self.target.join("recovery-traffic-delivery.json");
+            let exercise_traffic = std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_LOCAL_TRAFFIC").is_some();
             let exercise_workers = std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_WORKERS").is_some();
             let smtp_config = recovery_smtp_fixture(fixture);
             assert!(smtp_config.is_none() || exercise_workers, "SMTP readiness requires the worker phase");
@@ -761,6 +763,11 @@ impl StockActivation {
             if exercise_workers {
                 settings["worker_handoff_file"] = json!(worker_delivery);
                 settings["readiness_file"] = json!(readiness);
+            }
+            if exercise_traffic {
+                assert!(exercise_workers && smtp_config.is_some()
+                    && std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_TRAFFIC").is_some());
+                settings["traffic_handoff_file"] = json!(traffic_delivery);
             }
             std::fs::write(&config, settings.to_string()).unwrap();
             let mut agent = Command::new(agent).env_clear()
@@ -911,6 +918,15 @@ impl StockActivation {
                 assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
                 assert_eq!(rustok_core::migrations::observe_postgres_migration_journal(db).await.unwrap(), journal);
                 println!("PASS: retained Content PID consumed Recovery worker admission once and reported {:?} diagnostics; business routes returned 503; journal and rollout unchanged", observation.status);
+                if std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_TRAFFIC").is_some() {
+                    let grant = self.verify_recovery_traffic_cli(db, fixture, operator, &readiness, &observation).await;
+                    if exercise_traffic {
+                        self.verify_recovery_traffic_window(db, fixture, &traffic_delivery, &grant).await;
+                    }
+                    assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
+                    assert_eq!(rustok_core::migrations::observe_postgres_migration_journal(db).await.unwrap(), journal);
+                }
+
             }
             let killed = Command::new("/bin/kill").args(["-TERM", &agent.id().unwrap().to_string()]).status().await.unwrap();
             assert!(killed.success());
@@ -919,6 +935,156 @@ impl StockActivation {
             assert!(TcpStream::connect(("127.0.0.1", fixture.port)).await.is_err());
             println!("PASS: agent booted and acknowledged the exact retained Content PID with no listener, workers or cutover before worker delivery");
         }
+    }
+
+    async fn verify_recovery_traffic_cli(
+        &self,
+        db: &DatabaseConnection,
+        fixture: &SuccessorBootFixture,
+        operator: &ModuleCommandContext,
+        readiness: &Path,
+        observation: &crate::ModuleStaticNativeReadinessObservation,
+    ) -> crate::ModuleStaticNativeTrafficHandoff {
+        assert_eq!(observation.status, ModuleStaticNativeReadinessStatus::Ok);
+        let mut degraded = observation.clone();
+        degraded.status = ModuleStaticNativeReadinessStatus::Degraded;
+        let degraded_file = self.target.join("recovery-traffic-degraded.json");
+        std::fs::write(&degraded_file, serde_json::to_vec(&degraded).unwrap()).unwrap();
+        let mut stale = observation.clone();
+        stale.checked_at -= chrono::Duration::seconds(21);
+        let stale_file = self.target.join("recovery-traffic-stale.json");
+        std::fs::write(&stale_file, serde_json::to_vec(&stale).unwrap()).unwrap();
+
+        let config = self.target.join("recovery-traffic-config.json");
+        let attestation = self.target.join("recovery-traffic-attestation.json");
+        let signer = SigningKey::from_bytes(&[105; 32]);
+        let signer_key = public_key(&signer);
+        let placement = &self.launch["payload"]["placement"];
+        let target = &self.launch["payload"]["target"];
+        let operations = &self.launch["payload"]["operations_release_id"];
+        let configure = |observation_file: &Path| {
+            std::fs::write(&config, json!({
+                "controller_endpoint": self.controller_endpoint, "tools": self.tools,
+                "placement": placement, "target": target,
+                "observation_file": observation_file, "traffic_file": attestation,
+            }).to_string()).unwrap();
+        };
+        let command = |action: &str| {
+            let mut command = self.cli_command(action);
+            command.env("RUSTOK_INSTALL_RECOVERY_TRAFFIC_CONFIG", &config)
+                .env("RUSTOK_INSTALL_RECOVERY_TRAFFIC_SUPERVISOR_PUBLIC_KEY", &signer_key)
+                .env("RUSTOK_INSTALL_UPDATE_TRAFFIC_CONFIG", &config)
+                .env("RUSTOK_INSTALL_TRAFFIC_SUPERVISOR_PUBLIC_KEY", &signer_key);
+            command
+        };
+        for file in [&degraded_file, &stale_file] {
+            configure(file);
+            assert!(!command("recovery-traffic-plan").output().await.unwrap().status.success());
+        }
+        configure(readiness);
+        assert!(!command("update-traffic-plan").output().await.unwrap().status.success());
+        let plan: Value = cli_json(command("recovery-traffic-plan").output().await.unwrap());
+        assert_eq!(plan["observation"], json!(observation));
+        let write = |contract: &str, allow_degraded: bool| {
+            let now = Utc::now();
+            let approval = signed(json!({
+                "contract": contract, "observation": observation,
+                "traffic_plan_digest": plan["traffic_plan_digest"], "actor_id": operator.actor_id,
+                "placement": placement, "target": target, "operations_release_id": operations,
+                "allow_degraded": allow_degraded,
+                "signer_key_digest": digest(signer.verifying_key().as_bytes()),
+                "issued_at": now, "expires_at": now + chrono::Duration::seconds(9),
+            }), &signer);
+            std::fs::write(&attestation, approval.to_string()).unwrap();
+        };
+        let row = || Statement::from_sql_and_values(DbBackend::Postgres,
+            "SELECT idempotency_key, consumed_at FROM module_static_native_traffic_authorizations WHERE rollout_id = $1",
+            [observation.boot.rollout_id.into()]);
+        write("rustok.core_update_traffic", false);
+        assert!(!command("recovery-traffic").output().await.unwrap().status.success());
+        write("rustok.core_recovery_traffic", true);
+        assert!(!command("recovery-traffic").output().await.unwrap().status.success());
+        write("rustok.core_recovery_traffic", false);
+        assert!(!command("update-traffic").output().await.unwrap().status.success());
+        assert!(db.query_one_raw(row()).await.unwrap().is_none());
+
+        let grant: crate::ModuleStaticNativeTrafficHandoff =
+            cli_json(command("recovery-traffic").output().await.unwrap());
+        assert_eq!(&grant.observation, observation);
+        assert_eq!(grant, cli_json(command("recovery-traffic").output().await.unwrap()));
+        let update = crate::consume_native_traffic(db, &crate::ModuleStaticNativeTrafficCommand {
+            boot: observation.boot.clone(), worker_admission_key: observation.worker_admission_key,
+            decision_key: grant.decision_key, attestation_digest: grant.attestation_digest.clone(),
+            loopback_port: observation.loopback_port,
+        }).await;
+        assert!(update.is_err());
+        let stored = db.query_one_raw(row()).await.unwrap().unwrap();
+        assert_eq!(stored.try_get::<uuid::Uuid>("", "idempotency_key").unwrap(), grant.decision_key);
+        assert!(stored.try_get::<Option<chrono::DateTime<Utc>>>("", "consumed_at").unwrap().is_none());
+
+        let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
+        let response = http.post(format!("http://127.0.0.1:{}/api/graphql", fixture.port))
+            .json(&json!({})).send().await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        println!("PASS: separate Recovery traffic grant recorded for the healthy retained PID, expired and degraded samples denied, Update refused, routes still closed");
+        grant
+    }
+
+    async fn verify_recovery_traffic_window(
+        &self,
+        db: &DatabaseConnection,
+        fixture: &SuccessorBootFixture,
+        delivery: &Path,
+        grant: &crate::ModuleStaticNativeTrafficHandoff,
+    ) {
+        let temp = delivery.with_extension("tmp");
+        std::fs::write(&temp, serde_json::to_vec(grant).unwrap()).unwrap();
+        std::fs::rename(temp, delivery).unwrap();
+
+        let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
+        let base = format!("http://127.0.0.1:{}", fixture.port);
+        let normal_health = format!("{base}/health");
+        tokio::time::timeout(Duration::from_secs(6), async {
+            loop {
+                if let Ok(reply) = http.get(&normal_health).send().await
+                    && reply.status().is_success()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }).await.unwrap();
+        assert!(Utc::now() < grant.expires_at);
+        // Use existing persisted credentials through the real business routes,
+        // not just readiness or a programmatic admission flag.
+        release_migration::verify_account(fixture, fixture.port).await;
+        let row = db.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "SELECT consumed_at FROM module_static_native_traffic_authorizations WHERE rollout_id = $1 AND idempotency_key = $2",
+            [grant.observation.boot.rollout_id.into(), grant.decision_key.into()],
+        )).await.unwrap().unwrap();
+        let consumed_at = row.try_get::<Option<chrono::DateTime<Utc>>>("", "consumed_at").unwrap().unwrap();
+        assert!(consumed_at < grant.expires_at);
+        let command = crate::ModuleStaticNativeTrafficCommand {
+            boot: grant.observation.boot.clone(),
+            worker_admission_key: grant.observation.worker_admission_key,
+            decision_key: grant.decision_key,
+            attestation_digest: grant.attestation_digest.clone(),
+            loopback_port: grant.observation.loopback_port,
+        };
+        assert!(crate::consume_native_recovery_traffic(db, &command).await.is_err());
+
+        if let Ok(remaining) = (grant.expires_at - Utc::now()).to_std() {
+            tokio::time::sleep(remaining).await;
+        }
+        assert_eq!(http.get(&normal_health).send().await.unwrap().status(),
+            reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        let gql = http.post(format!("{base}/api/graphql")).json(&json!({})).send().await.unwrap();
+        assert_eq!(gql.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        let diagnostic = http.get(format!("{base}/health/ready")).send().await.unwrap();
+        assert_eq!(diagnostic.json::<Value>().await.unwrap(), json!({"status": "ok"}));
+        assert!(crate::revalidate_native_recovery_traffic(db, &command).await.is_err());
+        assert!(PathBuf::from(format!("/proc/{}", grant.observation.boot.process_id)).is_dir());
+        println!("PASS: exact retained Content PID consumed one loopback traffic grant, served existing accounts, and closed business routes by expiry while diagnostics stayed ok");
     }
 
     pub(super) async fn activate(

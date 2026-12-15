@@ -25,6 +25,7 @@ use crate::{
 };
 
 pub const CORE_UPDATE_TRAFFIC_CONTRACT: &str = "rustok.core_update_traffic";
+pub const CORE_RECOVERY_TRAFFIC_CONTRACT: &str = "rustok.core_recovery_traffic";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,12 +107,36 @@ impl CoreUpdateTrafficHost<'_> {
         url: &str,
         observation: &ModuleStaticNativeReadinessObservation,
     ) -> Result<CoreUpdateTrafficPlanView, InstallExecutionError> {
-        let (db, _) = self.connect(url).await?;
-        let plan = ModuleControlPlane::new(db)
-            .static_distribution_rollout(TrafficAuthority(None), ())
-            .inspect_native_traffic_plan(observation)
-            .await
-            .map_err(|cause| error(format!("native traffic plan unavailable: {cause}")))?;
+        self.inspect_for(url, observation, false).await
+    }
+
+    pub async fn inspect_recovery(
+        self,
+        url: &str,
+        observation: &ModuleStaticNativeReadinessObservation,
+    ) -> Result<CoreUpdateTrafficPlanView, InstallExecutionError> {
+        self.inspect_for(url, observation, true).await
+    }
+
+    async fn inspect_for(
+        self,
+        url: &str,
+        observation: &ModuleStaticNativeReadinessObservation,
+        recovery: bool,
+    ) -> Result<CoreUpdateTrafficPlanView, InstallExecutionError> {
+        let (db, _) = if recovery {
+            self.connect_live_update(url).await?
+        } else {
+            self.connect(url).await?
+        };
+        let owner = ModuleControlPlane::new(db)
+            .static_distribution_rollout(TrafficAuthority(None, recovery), ());
+        let plan = if recovery {
+            owner.inspect_native_recovery_traffic_plan(observation).await
+        } else {
+            owner.inspect_native_traffic_plan(observation).await
+        }
+        .map_err(|cause| error(format!("native traffic plan unavailable: {cause}")))?;
         Ok(CoreUpdateTrafficPlanView {
             observation: plan.readiness,
             traffic_plan_digest: plan.plan_digest,
@@ -124,11 +149,18 @@ impl CoreUpdateTraffic {
         &self,
         key: &str,
         now: DateTime<Utc>,
+        recovery: bool,
     ) -> Result<String, InstallExecutionError> {
         let p = &self.payload;
+        let (contract, description) = if recovery {
+            (CORE_RECOVERY_TRAFFIC_CONTRACT, "Recovery traffic")
+        } else {
+            (CORE_UPDATE_TRAFFIC_CONTRACT, "update traffic")
+        };
         let (signer, digest) =
-            verify_core_supervisor_evidence(p, key, &self.signature, "update traffic")?;
-        if p.contract != CORE_UPDATE_TRAFFIC_CONTRACT
+            verify_core_supervisor_evidence(p, key, &self.signature, description)?;
+        if p.contract != contract
+            || (recovery && p.allow_degraded)
             || signer != p.signer_key_digest
             || p.actor_id.is_nil()
             || p.operations_release_id.is_nil()
@@ -157,8 +189,27 @@ impl CoreUpdateTraffic {
         url: &str,
         key: &str,
     ) -> Result<ModuleStaticNativeTrafficHandoff, InstallExecutionError> {
+        self.authorize_for(host, url, key, false).await
+    }
+
+    pub async fn authorize_recovery(
+        &self,
+        host: CoreUpdateTrafficHost<'_>,
+        url: &str,
+        key: &str,
+    ) -> Result<ModuleStaticNativeTrafficHandoff, InstallExecutionError> {
+        self.authorize_for(host, url, key, true).await
+    }
+
+    async fn authorize_for(
+        &self,
+        host: CoreUpdateTrafficHost<'_>,
+        url: &str,
+        key: &str,
+        recovery: bool,
+    ) -> Result<ModuleStaticNativeTrafficHandoff, InstallExecutionError> {
         let p = &self.payload;
-        let digest = self.verified_digest(key, Utc::now())?;
+        let digest = self.verified_digest(key, Utc::now(), recovery)?;
         if &p.target != host.target
             || &p.placement != host.placement
             || p.operations_release_id != host.tools.release.payload.release_id
@@ -167,11 +218,16 @@ impl CoreUpdateTraffic {
                 "signed traffic approval differs from the provisioned target",
             ));
         }
-        let (db, tools_until) = host.connect(url).await?;
+        let (db, tools_until) = if recovery {
+            host.connect_live_update(url).await?
+        } else {
+            host.connect(url).await?
+        };
+        let purpose = if recovery { "recovery" } else { "update" };
         let id = p.observation.boot.rollout_id;
         let decision_key = Uuid::new_v5(
             &Uuid::NAMESPACE_OID,
-            format!("rustok.native.update.traffic:{digest}").as_bytes(),
+            format!("rustok.native.{purpose}.traffic:{digest}").as_bytes(),
         );
         let command = ModuleStaticNativeTrafficAuthorizationCommand {
             expected_plan_digest: p.traffic_plan_digest.clone(),
@@ -181,16 +237,19 @@ impl CoreUpdateTraffic {
             context: ModuleCommandContext {
                 actor_id: p.actor_id,
                 tenant_id: None,
-                trace_id: format!("native-update-traffic:{id}"),
+                trace_id: format!("native-{purpose}-traffic:{id}"),
                 correlation_id: id,
                 idempotency_key: decision_key,
             },
         };
-        ModuleControlPlane::new(db)
-            .static_distribution_rollout(TrafficAuthority(Some(command.clone())), ())
-            .authorize_native_traffic(command.clone())
-            .await
-            .map_err(|cause| error(format!("native loopback traffic denied: {cause}")))?;
+        let owner = ModuleControlPlane::new(db)
+            .static_distribution_rollout(TrafficAuthority(Some(command.clone()), recovery), ());
+        if recovery {
+            owner.authorize_native_recovery_traffic(command.clone()).await
+        } else {
+            owner.authorize_native_traffic(command.clone()).await
+        }
+        .map_err(|cause| error(format!("native loopback traffic denied: {cause}")))?;
         Ok(ModuleStaticNativeTrafficHandoff {
             observation: command.readiness,
             decision_key,
@@ -200,7 +259,7 @@ impl CoreUpdateTraffic {
     }
 }
 
-struct TrafficAuthority(Option<ModuleStaticNativeTrafficAuthorizationCommand>);
+struct TrafficAuthority(Option<ModuleStaticNativeTrafficAuthorizationCommand>, bool);
 
 fn denied() -> ModuleStaticDistributionRolloutError {
     ModuleStaticDistributionRolloutError::AuthorizationDenied(
@@ -215,7 +274,19 @@ impl ModuleStaticDistributionRolloutAuthorizer for TrafficAuthority {
         _: &DatabaseTransaction,
         command: &ModuleStaticNativeTrafficAuthorizationCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        if self.0.as_ref() == Some(command) && Utc::now() < command.expires_at {
+        if !self.1 && self.0.as_ref() == Some(command) && Utc::now() < command.expires_at {
+            Ok(())
+        } else {
+            Err(denied())
+        }
+    }
+
+    async fn authorize_native_recovery_traffic_intent(
+        &self,
+        _: &DatabaseTransaction,
+        command: &ModuleStaticNativeTrafficAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        if self.1 && self.0.as_ref() == Some(command) && Utc::now() < command.expires_at {
             Ok(())
         } else {
             Err(denied())
@@ -313,20 +384,30 @@ mod tests {
                 signature: STANDARD.encode(signer.sign(&bytes).to_bytes()),
             }
         };
+        assert!(sign(payload.clone()).verified_digest(&key, now, true).is_err());
+        let mut recovery = payload.clone();
+        recovery.contract = CORE_RECOVERY_TRAFFIC_CONTRACT.into();
+        assert!(sign(recovery.clone()).verified_digest(&key, now, true).is_ok());
+        assert!(sign(recovery.clone()).verified_digest(&key, now, false).is_err());
+        recovery.allow_degraded = true;
+        assert!(sign(recovery.clone()).verified_digest(&key, now, true).is_err());
+        recovery.allow_degraded = false;
+        recovery.observation.status = ModuleStaticNativeReadinessStatus::Degraded;
+        assert!(sign(recovery).verified_digest(&key, now, true).is_err());
         let mut signed = sign(payload.clone());
-        assert!(signed.verified_digest(&key, now).is_ok());
+        assert!(signed.verified_digest(&key, now, false).is_ok());
         signed.payload.observation.loopback_port += 1;
-        assert!(signed.verified_digest(&key, now).is_err());
+        assert!(signed.verified_digest(&key, now, false).is_err());
         payload.observation.status = ModuleStaticNativeReadinessStatus::Degraded;
-        assert!(sign(payload.clone()).verified_digest(&key, now).is_err());
+        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_err());
         payload.allow_degraded = true;
-        assert!(sign(payload.clone()).verified_digest(&key, now).is_ok());
+        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_ok());
         payload.expires_at = now + chrono::Duration::seconds(11);
-        assert!(sign(payload.clone()).verified_digest(&key, now).is_err());
+        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_err());
         payload.expires_at = now;
-        assert!(sign(payload.clone()).verified_digest(&key, now).is_err());
+        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_err());
         payload.expires_at = now + chrono::Duration::seconds(5);
         payload.contract = crate::CORE_UPDATE_WORKERS_CONTRACT.into();
-        assert!(sign(payload).verified_digest(&key, now).is_err());
+        assert!(sign(payload).verified_digest(&key, now, false).is_err());
     }
 }

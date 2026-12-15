@@ -297,11 +297,12 @@ pub(super) async fn load_consumed_native_worker(
     tx: &DatabaseTransaction,
     boot: &ModuleStaticNativeLaunchBootReceipt,
     admission_key: Uuid,
+    recovery: bool,
 ) -> Result<
     (ModuleStaticNativeWorkerPlan, DateTime<Utc>, DateTime<Utc>),
     ModuleStaticDistributionRolloutError,
 > {
-    let (plan, launch_expiry) = load_worker_plan(tx, boot, false).await?;
+    let (plan, launch_expiry) = load_worker_plan(tx, boot, recovery).await?;
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     let receipt = tx
         .query_one_raw(Statement::from_sql_and_values(

@@ -54,7 +54,7 @@ pub use update_workers::{
 };
 
 pub use update_traffic::{
-    CORE_UPDATE_TRAFFIC_CONTRACT, CoreUpdateTraffic, CoreUpdateTrafficHost,
+    CORE_RECOVERY_TRAFFIC_CONTRACT, CORE_UPDATE_TRAFFIC_CONTRACT, CoreUpdateTraffic, CoreUpdateTrafficHost,
     CoreUpdateTrafficPayload, CoreUpdateTrafficPlanView,
 };
 

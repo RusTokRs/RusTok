@@ -31,7 +31,8 @@ pub use native_traffic::{
     ModuleStaticNativeReadinessObservation, ModuleStaticNativeReadinessStatus,
     ModuleStaticNativeTrafficAuthorizationCommand, ModuleStaticNativeTrafficPlan,
     ModuleStaticNativeTrafficCommand, ModuleStaticNativeTrafficHandoff, ModuleStaticNativeTrafficWindow,
-    consume_native_traffic, revalidate_native_traffic,
+    consume_native_recovery_traffic, consume_native_traffic, revalidate_native_recovery_traffic,
+    revalidate_native_traffic,
 };
 pub use native_workers::{
     ModuleStaticNativeWorkerAuthorizationCommand, ModuleStaticNativeWorkerConsumeCommand,
@@ -437,6 +438,17 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native traffic requires separate operator approval and attested readiness".into(),
+        ))
+    }
+
+    /// Default-deny authority for a separate, fully healthy Recovery window.
+    async fn authorize_native_recovery_traffic_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeTrafficAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery traffic requires an independent operator approval".into(),
         ))
     }
 

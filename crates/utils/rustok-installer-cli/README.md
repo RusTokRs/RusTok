@@ -346,8 +346,8 @@ Recovery-specific private frame. The host consumes the matching owner grant
 once, revalidates the signed launch and database, and starts with migrations
 off. The agent measures the exact loopback listener and writes one redacted
 diagnostic observation to `readiness_file`. Only `GET /health/ready` and
-`GET /health/live` are open; there is no Recovery traffic or ingress
-admission in this mode. The process is drained on shutdown or by the end of
+`GET /health/live` are open until the separate traffic handoff described
+below. Ingress is not admitted. The process is drained on shutdown or by the end of
 its original launch window. The retained binary must support the Recovery
 worker frame as well as Recovery boot.
 
@@ -362,6 +362,37 @@ disposable TLS relay in `scripts/verify/verify-digital-keys-pilot.py`).
 Only the Recovery child uses that SMTP configuration. The fixture expects
 `Ok` after the live probe and checks that the actual GraphQL and login routes
 still return HTTP 503.
+
+`install recovery-traffic-plan` inspects the fresh `Ok` observation for the
+exact retained PID, port and consumed worker grant. `install recovery-traffic`
+records an independently signed, at-most-ten-second loopback decision under
+`rustok.core_recovery_traffic`. Use the same fields as the Update traffic
+config, but provision `RUSTOK_INSTALL_RECOVERY_TRAFFIC_CONFIG` and
+`RUSTOK_INSTALL_RECOVERY_TRAFFIC_SUPERVISOR_PUBLIC_KEY` independently.
+`allow_degraded` must be false. Update cannot inspect or consume this grant;
+an exact retry cannot renew it. Authorization alone opens no routes,
+publishes no ingress, and changes no observed release.
+
+To exercise the exact process, configure a distinct fresh absolute
+`traffic_handoff_file` alongside the worker and readiness files in
+`native_recovery_boot`. Deliver the response from `install recovery-traffic`
+atomically at that path. The agent sends the matching observation's grant
+only to its retained child using a Recovery-specific frame. The host
+consumes it once and opens business requests only on its existing loopback
+listener. It closes those routes for new requests at its monotonic deadline
+or on owner validation loss, leaving diagnostics available until the
+launch window closes. No Update frame, serving renewal or ingress admission
+is supported on the Recovery pipe.
+
+Set `RUSTOK_NATIVE_STOCK_RECOVERY_TRAFFIC=1` alongside the healthy SMTP
+worker fixture to exercise this stage. On the 826-entry Content journal,
+the stock CLI refused a stale or degraded sample, a cross-channel Update
+approval, and the degraded override. The exact grant was durably recorded
+and replayed without extending its window. GraphQL returned 503, and the
+journal and observed rollout were unchanged. Also set
+`RUSTOK_NATIVE_STOCK_RECOVERY_LOCAL_TRAFFIC=1` with a retained binary that
+supports the Recovery traffic frame to exercise local consumption, real
+account access, expiry, and rejected replay.
 
 ## Commands
 

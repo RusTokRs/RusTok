@@ -387,13 +387,33 @@ impl ManagedSuccessorBoot {
         }
     }
 
+    async fn probe_local_traffic(&mut self, requires_ok: bool) -> Result<(), String> {
+        let socket = exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
+        let probe = observe_ingress_http(&self.http, self.loopback_port).await?;
+        if exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await? != socket {
+            return Err("successor changed its exact socket during the loopback traffic probes".into());
+        }
+        if requires_ok && probe.2 == ModuleStaticNativeReadinessStatus::Degraded {
+            return Err("successor became degraded after its loopback approval".into());
+        }
+        Ok(())
+    }
+
     /// Delivers a pre-authorized one-use decision to the exact child. The
     /// acknowledgement is local only, not evidence of published ingress.
     pub async fn confirm_local_traffic(
         &mut self,
         command: ModuleStaticNativeTrafficCommand,
     ) -> Result<(), String> {
-        if self.recovery
+        self.confirm_local_traffic_for(command, false).await
+    }
+
+    async fn confirm_local_traffic_for(
+        &mut self,
+        command: ModuleStaticNativeTrafficCommand,
+        recovery: bool,
+    ) -> Result<(), String> {
+        if self.recovery != recovery
             || self.traffic_attempted
             || command.boot != self.receipt
             || Some(command.worker_admission_key) != self.admitted_worker_key
@@ -409,9 +429,9 @@ impl ManagedSuccessorBoot {
             decision_key: command.decision_key,
             attestation_digest: command.attestation_digest,
             loopback_port: command.loopback_port,
-        }
-        .encode()
-        .map_err(|_| "invalid successor traffic frame")?;
+        };
+        let frame = if recovery { frame.encode_recovery() } else { frame.encode() }
+            .map_err(|_| "invalid successor traffic frame")?;
         let stdin = self
             .child
             .stdin
@@ -455,7 +475,7 @@ impl ManagedSuccessorBoot {
         &mut self,
         lease: &ModuleStaticNativeServingLease,
     ) -> Result<(), String> {
-        if self.serving_attempted
+        if self.recovery || self.serving_attempted
             || self.admitted_traffic_key != Some(lease.bridge.traffic_decision_key)
             || self.admitted_worker_key != Some(lease.bridge.worker_admission_key)
             || lease.bridge.boot != self.receipt
@@ -986,17 +1006,7 @@ impl ManagedSuccessorBoot {
                 _ = &mut shutdown => return self.drain().await,
                 result = timeout_at(end, async {
                     self.confirm_local_traffic(command.clone()).await?;
-                    let socket = exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
-                    let probe = observe_ingress_http(&self.http, self.loopback_port).await?;
-                    if exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await? != socket {
-                        return Err("successor changed its exact socket during the loopback traffic probes".into());
-                    }
-                    if observation.status == ModuleStaticNativeReadinessStatus::Ok
-                        && probe.2 == ModuleStaticNativeReadinessStatus::Degraded
-                    {
-                        return Err("successor became degraded after its loopback approval".into());
-                    }
-                    Ok::<(), String>(())
+                    self.probe_local_traffic(observation.status == ModuleStaticNativeReadinessStatus::Ok).await
                 }) => result,
             };
             match result {
@@ -1139,14 +1149,17 @@ impl ManagedSuccessorBoot {
     }
 
     /// Consume a separately signed worker decision and measure diagnostics
-    /// without traffic or ingress. Keep ownership of the exact child until
-    /// explicit shutdown or the end of its original launch window.
+    /// with no ingress or renewable serving. An optional independent local
+    /// traffic decision applies only to the exact healthy retained child.
     pub async fn supervise_recovery_workers<F, G>(
         mut self,
         delivery: impl std::future::Future<
             Output = Result<rustok_runtime::NativeUpdateWorkerHandoff, String>,
         >,
         record: F,
+        traffic_delivery: impl std::future::Future<
+            Output = Result<Option<ModuleStaticNativeTrafficHandoff>, String>,
+        >,
         shutdown: impl std::future::Future<Output = ()>,
         deadline: Instant,
     ) -> Result<(), String>
@@ -1198,12 +1211,49 @@ impl ManagedSuccessorBoot {
             biased;
             _ = &mut shutdown => return self.drain().await,
             reason = watch_successor_exit(&mut self.child) => return Err(reason),
-            result = timeout_at(ready_until, record(observation)) => result,
+            result = timeout_at(ready_until, record(observation.clone())) => result,
         };
         match recorded {
             Ok(Ok(())) => {}
             Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
             Err(_) => return self.drain_after_successor_failure("Recovery diagnostic record timed out".into()).await,
+        }
+        let sample_window = deadline.min(Instant::now() + Duration::from_secs(
+            ModuleStaticNativeReadinessObservation::MAX_AGE_SECONDS as u64,
+        ));
+        let traffic = tokio::select! {
+            biased;
+            _ = &mut shutdown => return self.drain().await,
+            reason = watch_successor_exit(&mut self.child) => return Err(reason),
+            result = timeout_at(sample_window, traffic_delivery) => match result {
+                Ok(Ok(handoff)) => handoff,
+                Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
+                Err(_) => return self.drain_after_successor_failure("Recovery loopback handoff timed out".into()).await,
+            }
+        };
+        if let Some(handoff) = traffic {
+            if observation.status != ModuleStaticNativeReadinessStatus::Ok {
+                return self.drain_after_successor_failure("Recovery traffic needs healthy diagnostics".into()).await;
+            }
+            let sent = Instant::now();
+            let (command, budget) = match traffic_handoff_command(&observation, handoff, chrono::Utc::now()) {
+                Ok(value) => value,
+                Err(error) => return self.drain_after_successor_failure(error).await,
+            };
+            let admitted = tokio::select! {
+                biased;
+                _ = &mut shutdown => return self.drain().await,
+                result = timeout_at(deadline.min(sent + budget), async {
+                    self.confirm_local_traffic_for(command, true).await?;
+                    self.probe_local_traffic(true).await
+                }) => result,
+            };
+            match admitted {
+                Ok(Ok(())) => tracing::info!(rollout_id = %self.receipt.rollout_id, pid = self.receipt.process_id,
+                    "temporary Recovery loopback traffic verified; ingress remains closed"),
+                Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
+                Err(_) => return self.drain_after_successor_failure("Recovery loopback window elapsed before verification".into()).await,
+            }
         }
         tokio::select! {
             biased;

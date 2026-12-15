@@ -257,6 +257,7 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
         boot_receipt_file: PathBuf,
         worker_handoff_file: Option<PathBuf>,
         readiness_file: Option<PathBuf>,
+        traffic_handoff_file: Option<PathBuf>,
         operations_release_id: uuid::Uuid,
         loopback_port: u16,
         environment: BTreeMap<String, String>,
@@ -288,6 +289,17 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
                 }) => Some((delivery, readiness)),
         _ => return Err("Recovery workers need distinct fresh absolute handoff and readiness paths".into()),
     };
+
+    if let Some(traffic) = &config.traffic_handoff_file {
+        if !workers.is_some_and(|(delivery, readiness)| {
+            traffic.is_absolute() && traffic != delivery && traffic != readiness
+                && !paths.contains(&traffic)
+                && traffic.parent().is_some_and(std::path::Path::is_dir)
+                && matches!(std::fs::symlink_metadata(traffic), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        }) {
+            return Err("Recovery traffic requires its own fresh absolute handoff path and configured workers".into());
+        }
+    }
 
     let stopped: ModuleStaticNativePredecessorDrainReceipt = read_local_handoff(&config.stopped_receipt_file)
         .await?.ok_or("confirmed Recovery exit receipt is missing")?;
@@ -339,6 +351,15 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
                 }
             },
             |observation| publish_local_record(readiness, observation),
+            async {
+                let Some(path) = &config.traffic_handoff_file else { return Ok(None); };
+                loop {
+                    if let Some(handoff) = read_local_handoff(path).await? {
+                        return Ok(Some(handoff));
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            },
             shutdown,
             deadline,
         ).await?;
