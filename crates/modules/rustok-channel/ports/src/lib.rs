@@ -50,6 +50,9 @@ pub use write_reference::ChannelIdentity;
 #[cfg(feature = "embedded-write")]
 pub use write_reference::{ChannelWriteReferenceError, ChannelWriteReferencePort};
 
+#[cfg(feature = "postgres-projection")]
+pub mod postgres_projection;
+
 #[cfg(any(feature = "grpc-client", feature = "grpc-server"))]
 pub mod grpc;
 

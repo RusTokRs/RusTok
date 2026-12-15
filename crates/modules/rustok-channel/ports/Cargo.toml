@@ -10,6 +10,7 @@ description = "Channel owner ports and optional gRPC adapters for RusToK"
 
 [features]
 default = []
+postgres-projection = []
 embedded-read = ["dep:sea-orm", "dep:thiserror"]
 embedded-write = ["dep:sea-orm", "dep:thiserror"]
 grpc-client = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vendored", "dep:tonic-prost-build", "dep:tokio"]

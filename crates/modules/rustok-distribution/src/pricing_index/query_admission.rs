@@ -1,4 +1,4 @@
-use rustok_channel::index_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
+use rustok_channel_ports::postgres_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
 use rustok_index::{PostgresIndexQueryAdmissionCatalog, PostgresQueryEntityAdmission, SchemaRef};
 use rustok_pricing::index_projection::POSTGRES_BASE_PRICE_REVISIONS;
 use rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES;

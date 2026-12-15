@@ -94,3 +94,14 @@ identities. A foreign, missing or contradictory reference fails instead of
 falling back to an unscoped result. This is not storefront channel admission;
 public access must be checked separately. Clients of the default ports do not
 pull in SeaORM for this embedded boundary.
+
+## Embedded PostgreSQL projections
+
+The `postgres-projection` feature exposes static Channel-owned SQL relations.
+`POSTGRES_ACTIVE_CHANNEL_SELECTORS` projects tenant, ID and slug for active
+channels. `POSTGRES_CHANNEL_SELECTORS` also includes inactive rows and exposes
+their activity flag. Compose them in the caller's native PostgreSQL statement
+to keep a single snapshot and allow row locks on the actual Channel owner.
+Both relations refuse a same-named table outside the selected native schema,
+including a temporary shadow. These relations take no raw caller input and
+are not a substitute for module admission.

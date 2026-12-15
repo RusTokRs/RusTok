@@ -136,9 +136,30 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         Err(BasePriceBaselineError::NotCurrent)
     ));
     shadow.rollback().await?;
+    // Seed a matching row in a shadow table. Rejecting this query must
+    // depend on Channel's native-schema witness, not on an empty shadow.
+    let shadow = database.work.begin().await?;
+    shadow
+        .execute_unprepared(&format!(
+            r#"CREATE TEMP TABLE channels AS
+           SELECT * FROM "{}".channels WHERE id = '{}'"#,
+            database.schema_name, CHANNEL_A_ID,
+        ))
+        .await?;
+    assert!(matches!(
+        provision_base_price_baselines(&shadow, &unpriced).await,
+        Err(BasePriceBaselineError::NotCurrent)
+    ));
+    shadow.rollback().await?;
+
     let fence = database.work.begin().await?;
     assert_eq!(provision_base_price_baselines(&fence, &unpriced).await?, 3);
     assert_eq!(provision_base_price_baselines(&fence, &unpriced).await?, 0);
+    assert_owner_write_blocked(
+        database,
+        &format!("SELECT id FROM channels WHERE id = '{CHANNEL_A_ID}' FOR UPDATE"),
+    )
+    .await?;
     let first_price = Uuid::from_u128(705);
     assert_owner_write_blocked(
         database,

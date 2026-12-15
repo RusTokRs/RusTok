@@ -1,4 +1,4 @@
-use rustok_channel::index_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
+use rustok_channel_ports::postgres_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
 use rustok_index::{
     IndexStorageIdentityError, LinkedEntityKey, MutationDelivery, MutationStorageError,
     PostgresMutationStore, SchemaRegistry, lock_index_storage_identity,
