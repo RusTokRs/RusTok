@@ -141,6 +141,20 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
         Err(crate::category_image_admin::category_image_unavailable())
     }
 
+    /// Reads the canonical Product Category parent map in the caller's transaction.
+    /// Every requested identity must be a live Product-scoped Taxonomy Category;
+    /// missing/foreign placements are errors, never fabricated roots.
+    async fn load_product_category_parents_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, Option<Uuid>>, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category hierarchy requires an active transaction-bound Taxonomy read capability".to_owned(),
+        ).into())
+    }
+
     /// Resolves tag names inside an aggregate transaction that may have uncommitted writes.
     async fn resolve_term_names_in_tx(
         &self,

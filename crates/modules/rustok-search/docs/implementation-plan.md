@@ -56,12 +56,18 @@ labels. Both owner reads reuse the same actual-axis implementation. Direct
 memberships combine the canonical primary category and explicit navigation/
 collection assignments, deduplicate, require same tenant and live active
 structural/collection categories, and ignore primary mirrors and virtual
-assignments. Ancestor expansion, virtual-rule evaluation, category/channel
-policy parity and related-owner invalidation are not established by this read.
+assignments. The new `category_ids` also contains active, live structural/
+collection ancestors returned by the strict transaction-bound Taxonomy owner
+read; inactive, deleted and virtual ancestors are omitted. The shared 16-edge
+Taxonomy depth bound and 10,000-identity bound fail closed, and cycles or missing
+parent proofs are rejected. Virtual-rule evaluation, category/channel policy
+parity and related-owner invalidation remain open.
 A SQLite regression definition covers duplicate, inactive, deleted, virtual,
-foreign and stale primary-mirror assignments; unrun. Cargo/rustc unavailable.
-Root attribute terms/sort keys, selected Pricing/Inventory facts, per-SKU
-channel overlays, document paging, driver ownership transfer and retired
+foreign and stale primary-mirror assignments; the Product category-ancestor
+source regressions additionally cover shared parents, inactive/virtual ancestor
+omission, missing proof, cycles and depth bounds. Unrun. Root attribute
+terms/sort keys, selected Pricing/Inventory facts, per-SKU channel visibility
+beyond stock/backorder, document paging, driver ownership transfer and retired
 Index SQL removal remain open. No serving route or document writer changed.
 
 Owner root attribute continuation (2026-12-15): the document input now
@@ -121,8 +127,10 @@ covers negative, zero, positive and missing stock under restrictive and
 continue policies; uncompiled/unrun. This is owner input only: no Search
 document writer, query/facet switch, event refresh or legacy Index retirement.
 
-- [ ] Record the source of each supported category membership, including
-      Taxonomy changes. Product resolves schema and channel overrides,
+- [ ] Complete related-owner invalidation for Taxonomy category moves,
+      activation/deletion and Product membership changes. Product now reads
+      direct plus active ancestor category IDs, but event fanout must refresh all
+      affected documents. Product resolves schema and channel overrides,
       explicit false flags, localized values and typed numeric sort keys.
       Keep global and channel-specific values distinct. Publish only facts
       authorized for the public corpus.

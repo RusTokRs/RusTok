@@ -362,11 +362,15 @@ Product validates and stores rules at category creation. The storefront category
 Product owns the exact-locale document facts that will feed its Search source.
 `project_search_document_facts_in` currently reads Product, Variant,
 Taxonomy, Pricing and Inventory facts in the caller-owned PostgreSQL snapshot.
-Its per-SKU availability mirrors the storefront admission rule: positive
-public-channel stock or the Product-owned `continue` backorder policy. Search
-facts distinguish missing stock proof, positive stock, backorder permission
-and orderability without persisting raw inventory counts. Channel-selected
-base prices remain base prices, not customer/region/quantity-tier quotes.
+Its `category_ids` contain direct canonical memberships plus active,
+live structural/collection ancestors resolved through the transaction-bound
+Product Taxonomy port. Inactive, deleted and virtual ancestors are not indexed;
+virtual-rule evaluation remains unsupported. Its per-SKU availability mirrors
+the storefront admission rule: positive public-channel stock or the Product-owned
+`continue` backorder policy. Search facts distinguish missing stock proof,
+positive stock, backorder permission and orderability without persisting raw
+inventory counts. Channel-selected base prices remain base prices, not
+customer/region/quantity-tier quotes.
 
 This read is not yet registered as a `SearchProjectionSource` and does
 not write through `SearchProjectionDriver`. Search continues to use its

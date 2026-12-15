@@ -6,6 +6,7 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
 };
 use uuid::Uuid;
+use rustok_taxonomy_ports::MAX_PRODUCT_CATEGORY_PARENT_IDS;
 
 use crate::{
     TaxonomyCategoryMediaId, TaxonomyError, TaxonomyResult, TaxonomyScopeType, TaxonomyTermKind,
@@ -152,6 +153,33 @@ impl TaxonomyOwnerCategoryReader {
             map.entry(id).or_insert(None);
         }
         Ok(map)
+    }
+
+    /// Strict Product Category parent projection for a same-transaction Search read.
+    /// This additionally verifies the Product canonical key on every requested
+    /// category and every parent before returning the hierarchy.
+    pub async fn load_product_category_parents_in_strict<C: ConnectionTrait>(
+        connection: &C,
+        tenant_id: Uuid,
+        term_ids: &[Uuid],
+    ) -> TaxonomyResult<HashMap<Uuid, Option<Uuid>>> {
+        if tenant_id.is_nil()
+            || term_ids.len() > MAX_PRODUCT_CATEGORY_PARENT_IDS
+            || term_ids.iter().any(Uuid::is_nil)
+        {
+            return Err(TaxonomyError::validation(
+                "Invalid Product category parent read scope",
+            ));
+        }
+        Self::load_module_category_parents_in_strict_before(
+            connection,
+            tenant_id,
+            "product",
+            term_ids,
+            None,
+            true,
+        )
+        .await
     }
 
     /// Strict module Category parent projection for a consumer membership set.

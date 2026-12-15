@@ -234,12 +234,18 @@ labels. Both owner reads reuse the same actual-axis implementation. Direct
 memberships combine the canonical primary category and explicit navigation/
 collection assignments, deduplicate, require same tenant and live active
 structural/collection categories, and ignore primary mirrors and virtual
-assignments. Ancestor expansion, virtual-rule evaluation, category/channel
-policy parity and related-owner invalidation are not established by this read.
+assignments. The new `category_ids` also contains active, live structural/
+collection ancestors returned by the strict transaction-bound Taxonomy owner
+read; inactive, deleted and virtual ancestors are omitted. The shared 16-edge
+Taxonomy depth bound and 10,000-identity bound fail closed, and cycles or missing
+parent proofs are rejected. Virtual-rule evaluation, category/channel policy
+parity and related-owner invalidation remain open.
 A SQLite regression definition covers duplicate, inactive, deleted, virtual,
-foreign and stale primary-mirror assignments; unrun. Cargo/rustc unavailable.
-Root attribute terms/sort keys, selected Pricing/Inventory facts, per-SKU channel visibility beyond stock/backorder, document paging,
-driver ownership transfer and retired Index SQL removal remain open. No serving route or document writer changed.
+foreign and stale primary-mirror assignments; the new category-ancestor source
+regressions cover shared parents, inactive/virtual ancestor omission, missing
+proof, cycles and depth bounds. Unrun. Root attribute terms/sort keys, selected
+Pricing/Inventory facts, per-SKU channel visibility beyond stock/backorder,
+document paging, driver ownership transfer and retired Index SQL removal remain open. No serving route or document writer changed.
 
 #### Step 1 — Search owner-read graph admission (2026-12-15)
 

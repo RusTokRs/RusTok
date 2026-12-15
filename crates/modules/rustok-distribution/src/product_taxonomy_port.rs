@@ -209,6 +209,21 @@ impl TaxonomyTermNamesReadPort for TaxonomyProductTaxonomyPortAdapter {
 
 #[async_trait]
 impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
+    async fn load_product_category_parents_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, Option<Uuid>>, CommerceError> {
+        TaxonomyOwnerCategoryReader::load_product_category_parents_in_strict(
+            txn,
+            tenant_id,
+            category_ids,
+        )
+        .await
+        .map_err(map_taxonomy_read_error)
+    }
+
     async fn read_category_image(
         &self,
         scope: CategoryImageScope,

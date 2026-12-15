@@ -377,7 +377,9 @@ impl super::CatalogService {
         use crate::index_channel_visibility::{
             ProductChannelVisibility, canonical_channel_slug, decode_product_visibility,
         };
-        use crate::search_consistency::load_search_direct_category_ids;
+        use crate::search_consistency::{
+            load_search_category_ids_in, load_search_direct_category_ids,
+        };
 
         if tenant_id.is_nil() || product_id.is_nil() {
             return Err(CommerceError::Validation("Invalid Search Product identity".into()));
@@ -421,10 +423,20 @@ impl super::CatalogService {
             txn, &product, &locale, &fallback_locale, channel.as_deref(),
         ).await?;
         let direct_category_ids = load_search_direct_category_ids(txn, tenant_id, product_id).await?;
-        if self.category_parents_port.is_some() || (product.primary_category_id.is_some() && self.taxonomy_port.is_none()) {
-            return Err(CoreError::External("Search root attributes require transaction-bound Taxonomy".into()).into());
+        let needs_taxonomy = product.primary_category_id.is_some() || !direct_category_ids.is_empty();
+        if self.category_parents_port.is_some() || (needs_taxonomy && self.taxonomy_port.is_none()) {
+            return Err(CoreError::External(
+                "Search category hierarchy and root attributes require transaction-bound Taxonomy".into(),
+            ).into());
         }
         let taxonomy = self.taxonomy();
+        let category_ids = load_search_category_ids_in(
+            txn,
+            taxonomy.as_ref(),
+            tenant_id,
+            &direct_category_ids,
+        )
+        .await?;
         let root_attributes = super::storefront_attributes::load_search_root_attributes_in(
             txn, taxonomy.as_ref(), tenant_id, product_id, product.primary_category_id.is_some(),
             &locale, &fallback_locale,
@@ -444,6 +456,7 @@ impl super::CatalogService {
         Ok(Some(crate::ProductSearchDocumentFacts {
             axes,
             direct_category_ids,
+            category_ids,
             root_attributes,
             variant_commerce,
             allowed_channel_slugs,

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use async_trait::async_trait;
 use rustok_core::{Error, Result};
@@ -6,8 +6,12 @@ use rustok_search_ports::embedded::{
     SearchConsistencyEntry, SearchConsistencyKey, SearchConsistencyReadPort,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, FromQueryResult, Statement};
+use rustok_taxonomy_ports::{
+    MAX_PRODUCT_CATEGORY_PARENT_IDS, MAX_TAXONOMY_CATEGORY_DEPTH,
+};
 use uuid::Uuid;
 
+use crate::ports::ProductTaxonomyPort;
 use crate::{CommerceError, CommerceResult, VariantAxisValueResponse};
 
 /// Product-owned localized source inputs, not yet a document-storage or
@@ -32,14 +36,15 @@ pub struct ProductSearchVariantAxisFacts {
 }
 
 /// Exact-locale public Product document inputs, from one caller-owned snapshot.
-/// Direct category memberships are not hierarchy expansion or virtual-rule
-/// evaluation. Channel-selected base prices and per-SKU availability flags are
-/// attached by exact Variant; they are not personalized quotes or stock
-/// reservations and do not replace Cart/checkout admission.
+/// `direct_category_ids` are canonical Product assignments; `category_ids` adds
+/// active structural/collection ancestors proven by Taxonomy. Virtual-rule
+/// evaluation remains separate. Channel-selected base prices and per-SKU
+/// availability flags are not personalized quotes or stock reservations.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProductSearchDocumentFacts {
     pub axes: ProductSearchAxisFacts,
     pub direct_category_ids: Vec<Uuid>,
+    pub category_ids: Vec<Uuid>,
     pub root_attributes: Vec<ProductSearchRootAttributeFacts>,
     pub variant_commerce: Vec<ProductSearchVariantCommerceFacts>,
     pub allowed_channel_slugs: Vec<String>,
@@ -106,6 +111,14 @@ struct SearchDirectCategoryRow {
     id: Uuid,
 }
 
+#[derive(FromQueryResult)]
+struct SearchCategoryAncestorRow {
+    id: Uuid,
+    kind: String,
+    is_active: bool,
+    is_live: bool,
+}
+
 /// Product owns the primary category and explicit additional navigation/collection
 /// assignments. The primary mirror and virtual materializations are not independent
 /// membership authorities. This operation deliberately does not infer ancestors.
@@ -143,6 +156,196 @@ pub(crate) async fn load_search_direct_category_ids<C: ConnectionTrait>(
         ));
     }
     Ok(rows.into_iter().map(|row| row.id).collect())
+}
+
+/// Resolve direct Product memberships and all public structural/collection ancestors
+/// from Taxonomy in the same caller-owned transaction. Product's category rows are
+/// consulted only for the Product-owned active/deleted/kind admission flags.
+pub(crate) async fn load_search_category_ids_in(
+    txn: &DatabaseTransaction,
+    taxonomy: &dyn ProductTaxonomyPort,
+    tenant_id: Uuid,
+    direct_category_ids: &[Uuid],
+) -> CommerceResult<Vec<Uuid>> {
+    if tenant_id.is_nil()
+        || direct_category_ids.len() > MAX_PRODUCT_CATEGORY_PARENT_IDS
+        || direct_category_ids.iter().any(Uuid::is_nil)
+    {
+        return Err(CommerceError::Validation(
+            "Invalid Search category hierarchy scope".into(),
+        ));
+    }
+    let direct = direct_category_ids.iter().copied().collect::<BTreeSet<_>>();
+    if direct.len() != direct_category_ids.len() {
+        return Err(CommerceError::Validation(
+            "Duplicate Search direct category identity".into(),
+        ));
+    }
+    if direct.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut requested = direct.clone();
+    let mut frontier = direct.iter().copied().collect::<Vec<_>>();
+    let mut parents_by_id = HashMap::new();
+    for depth in 0..=MAX_TAXONOMY_CATEGORY_DEPTH {
+        if frontier.is_empty() {
+            break;
+        }
+        let parents = taxonomy
+            .load_product_category_parents_in_tx(txn, tenant_id, &frontier)
+            .await?;
+        if parents.len() != frontier.len()
+            || frontier.iter().any(|id| !parents.contains_key(id))
+        {
+            return Err(CommerceError::Validation(
+                "Taxonomy returned incomplete Search category parent proof".into(),
+            ));
+        }
+
+        let mut next = BTreeSet::new();
+        for category_id in frontier {
+            let parent_id = parents.get(&category_id).copied().flatten();
+            if let Some(parent_id) = parent_id {
+                if parent_id.is_nil() || depth == MAX_TAXONOMY_CATEGORY_DEPTH {
+                    return Err(CommerceError::Validation(
+                        "Search category hierarchy is invalid or exceeds its depth bound".into(),
+                    ));
+                }
+                if requested.insert(parent_id) {
+                    if requested.len() > MAX_PRODUCT_CATEGORY_PARENT_IDS {
+                        return Err(CommerceError::Validation(
+                            "Search category hierarchy exceeds its identity bound".into(),
+                        ));
+                    }
+                    next.insert(parent_id);
+                }
+            }
+            parents_by_id.insert(category_id, parent_id);
+        }
+        frontier = next.into_iter().collect();
+    }
+    if !frontier.is_empty()
+        || parents_by_id.len() != requested.len()
+        || requested.iter().any(|id| !parents_by_id.contains_key(id))
+    {
+        return Err(CommerceError::Validation(
+            "Taxonomy Search category hierarchy proof is incomplete".into(),
+        ));
+    }
+
+    let ancestor_ids = requested
+        .difference(&direct)
+        .copied()
+        .collect::<Vec<_>>();
+    let mut eligible_ancestors = HashSet::new();
+    if !ancestor_ids.is_empty() {
+        let placeholders = (0..ancestor_ids.len())
+            .map(|index| format!("${}", index + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT id, kind::text AS kind, is_active, (deleted_at IS NULL) AS is_live
+             FROM catalog_categories
+             WHERE tenant_id = $1 AND id IN ({placeholders})
+             ORDER BY id"
+        );
+        let mut values: Vec<sea_orm::Value> = Vec::with_capacity(ancestor_ids.len() + 1);
+        values.push(tenant_id.into());
+        values.extend(ancestor_ids.iter().copied().map(Into::into));
+        let rows = SearchCategoryAncestorRow::find_by_statement(
+            Statement::from_sql_and_values(DbBackend::Postgres, sql, values),
+        )
+        .all(txn)
+        .await?;
+        if rows.len() != ancestor_ids.len() {
+            return Err(CommerceError::Validation(
+                "Product category ancestor mirror is incomplete".into(),
+            ));
+        }
+        let expected = ancestor_ids.iter().copied().collect::<HashSet<_>>();
+        let mut observed = HashSet::new();
+        for row in rows {
+            if row.id.is_nil() || !expected.contains(&row.id) || !observed.insert(row.id) {
+                return Err(CommerceError::Validation(
+                    "Product category ancestor mirror contains invalid identities".into(),
+                ));
+            }
+            if !matches!(row.kind.as_str(), "structural" | "collection" | "virtual") {
+                return Err(CommerceError::Validation(
+                    "Product category ancestor has an unknown category kind".into(),
+                ));
+            }
+            if row.is_live && row.is_active && matches!(row.kind.as_str(), "structural" | "collection") {
+                eligible_ancestors.insert(row.id);
+            }
+        }
+        if observed != expected {
+            return Err(CommerceError::Validation(
+                "Product category ancestor mirror did not cover Taxonomy identities".into(),
+            ));
+        }
+    }
+
+    assemble_search_category_membership_ids(
+        direct_category_ids,
+        &parents_by_id,
+        &eligible_ancestors,
+    )
+}
+
+fn assemble_search_category_membership_ids(
+    direct_category_ids: &[Uuid],
+    parents_by_id: &HashMap<Uuid, Option<Uuid>>,
+    eligible_ancestors: &HashSet<Uuid>,
+) -> CommerceResult<Vec<Uuid>> {
+    let mut result = BTreeSet::new();
+    let mut direct_seen = HashSet::new();
+    for direct_id in direct_category_ids {
+        if direct_id.is_nil() || !direct_seen.insert(*direct_id) {
+            return Err(CommerceError::Validation(
+                "Search category memberships contain invalid or duplicate direct identities".into(),
+            ));
+        }
+        result.insert(*direct_id);
+        let mut current = *direct_id;
+        let mut path = HashSet::new();
+        for depth in 0..=MAX_TAXONOMY_CATEGORY_DEPTH {
+            if !path.insert(current) {
+                return Err(CommerceError::Validation(
+                    "Search category hierarchy contains a cycle".into(),
+                ));
+            }
+            let parent_id = parents_by_id.get(&current).ok_or_else(|| {
+                CommerceError::Validation(
+                    "Search category hierarchy is missing parent proof".into(),
+                )
+            })?;
+            let Some(parent_id) = parent_id else {
+                break;
+            };
+            if parent_id.is_nil() || path.contains(parent_id) {
+                return Err(CommerceError::Validation(
+                    "Search category hierarchy contains an invalid parent or cycle".into(),
+                ));
+            }
+            if depth == MAX_TAXONOMY_CATEGORY_DEPTH {
+                return Err(CommerceError::Validation(
+                    "Search category hierarchy exceeds its depth bound".into(),
+                ));
+            }
+            if eligible_ancestors.contains(parent_id) {
+                result.insert(*parent_id);
+            }
+            current = *parent_id;
+        }
+    }
+    if result.len() > MAX_PRODUCT_CATEGORY_PARENT_IDS {
+        return Err(CommerceError::Validation(
+            "Search category membership projection exceeds its identity bound".into(),
+        ));
+    }
+    Ok(result.into_iter().collect())
 }
 
 /// Check complete canonical membership before reducing to the filterable
@@ -247,6 +450,88 @@ mod axis_facts_tests {
         assert!(validate_search_variant_cardinality(0, 1).is_ok());
         assert!(validate_search_variant_cardinality(2, 1).is_ok());
         assert!(validate_search_variant_cardinality(2, 3).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod search_category_membership_tests {
+    use super::*;
+
+    fn id(value: u128) -> Uuid {
+        Uuid::from_u128(value)
+    }
+
+    #[test]
+    fn expands_active_ancestors_and_deduplicates_shared_parents() {
+        let direct = [id(1), id(2)];
+        let parents = HashMap::from([
+            (id(1), Some(id(3))),
+            (id(2), Some(id(3))),
+            (id(3), Some(id(4))),
+            (id(4), None),
+        ]);
+        let eligible = HashSet::from([id(3), id(4)]);
+        assert_eq!(
+            assemble_search_category_membership_ids(&direct, &parents, &eligible).unwrap(),
+            vec![id(1), id(2), id(3), id(4)],
+        );
+    }
+
+    #[test]
+    fn retains_direct_collection_but_omits_inactive_or_virtual_ancestors() {
+        let direct = [id(1)];
+        let parents = HashMap::from([
+            (id(1), Some(id(2))),
+            (id(2), Some(id(3))),
+            (id(3), Some(id(4))),
+            (id(4), None),
+        ]);
+        let eligible = HashSet::from([id(4)]);
+        assert_eq!(
+            assemble_search_category_membership_ids(&direct, &parents, &eligible).unwrap(),
+            vec![id(1), id(4)],
+        );
+    }
+
+    #[test]
+    fn rejects_missing_parent_proof_and_cycles() {
+        let direct = [id(1)];
+        let missing = HashMap::from([(id(1), Some(id(2)))]);
+        assert!(assemble_search_category_membership_ids(&direct, &missing, &HashSet::new()).is_err());
+
+        let cycle = HashMap::from([
+            (id(1), Some(id(2))),
+            (id(2), Some(id(1))),
+        ]);
+        assert!(assemble_search_category_membership_ids(&direct, &cycle, &HashSet::from([id(2)])).is_err());
+    }
+
+    #[test]
+    fn rejects_paths_beyond_the_taxonomy_depth_bound() {
+        let mut parents = HashMap::new();
+        for value in 1..=(MAX_TAXONOMY_CATEGORY_DEPTH as u128 + 1) {
+            parents.insert(id(value), Some(id(value + 1)));
+        }
+        parents.insert(id(MAX_TAXONOMY_CATEGORY_DEPTH as u128 + 2), None);
+        let eligible = (2..=(MAX_TAXONOMY_CATEGORY_DEPTH as u128 + 2))
+            .map(id)
+            .collect::<HashSet<_>>();
+        assert!(assemble_search_category_membership_ids(&[id(1)], &parents, &eligible).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_and_nil_direct_memberships() {
+        let parents = HashMap::from([(id(1), None)]);
+        assert!(assemble_search_category_membership_ids(
+            &[id(1), id(1)],
+            &parents,
+            &HashSet::new(),
+        ).is_err());
+        assert!(assemble_search_category_membership_ids(
+            &[Uuid::nil()],
+            &HashMap::new(),
+            &HashSet::new(),
+        ).is_err());
     }
 }
 
