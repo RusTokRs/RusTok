@@ -105,3 +105,14 @@ PostgreSQL contention and mounted Forum/SEO/Search/native paths remain acceptanc
 checks. The adapter is shared-database/in-process only; it supplies no remote
 provider or distributed transaction protocol. Track this follow-up in Forum's
 [implementation plan](../rustok-forum/docs/implementation-plan.md).
+
+### Category SEO route resolution
+
+The generic Category SEO provider uses the canonical Taxonomy route-key registry for
+localized slugs and historical aliases. It claims only the existing `/categories/`
+and `/category/` route families, and resolves requested, tenant-default and platform
+fallback locales in order. The generic route has no module scope in its path: if
+more than one scope owns the same key at the selected locale, resolution refuses
+rather than choosing a category or falling through to another locale. This does not
+establish a public route family per module, HTTP redirect behavior, sitemap admission,
+or hard-delete tombstone policy. Those remain pending; source regressions are unrun.

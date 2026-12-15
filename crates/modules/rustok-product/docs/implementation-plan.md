@@ -127,6 +127,16 @@ Do not change UI code; record any client-only defect separately for maintainer r
   cross-tenant and cross-actor denial and cover read-only actor denial; unrun. Native
   exposure, UI, PostgreSQL execution, redirect policy and downstream deletion fanout
   remain unverified or pending.
+- Category SEO route audit: the Taxonomy provider previously selected a translation
+  by tenant and slug without locale/scope discrimination, ignored historical aliases
+  and could claim unrelated single-segment routes. The provider now uses the canonical
+  route-key registry, restricts matching to its existing category paths, follows locale
+  precedence and refuses ambiguous cross-scope matches. Added unrun source regressions
+  for path ownership, locale fallback, alias and tenant/scope collision. This resolves
+  target identity, not HTTP alias redirects. Product localized SEO fields are still
+  absent from the generic Taxonomy fallback, category OG images are not projected, and
+  sitemap admission, URL-family disambiguation, explicit SEO override cleanup and
+  post-delete redirect/tombstone policy remain open. No client changes.
 - Next backend slice: establish Product-authorized category mutation admission,
   exact current owner revision, descendant/schema impact under the existing tenant
   fence, dependent membership/deletion refusal, SEO and Media cleanup, and selected

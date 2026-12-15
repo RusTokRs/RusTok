@@ -251,7 +251,7 @@ fn normalize_module_scope(module_slug: &str) -> TaxonomyResult<String> {
     Ok(value)
 }
 
-fn resolve_locale_candidates(locale: &str, fallback_locale: Option<&str>) -> Vec<String> {
+pub(crate) fn resolve_locale_candidates(locale: &str, fallback_locale: Option<&str>) -> Vec<String> {
     let mut candidates = vec![locale.to_string()];
     if let Some(fallback_locale) = fallback_locale
         && fallback_locale != locale

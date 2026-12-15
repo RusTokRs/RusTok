@@ -14,7 +14,9 @@ use rustok_seo_targets::{
 
 use crate::TaxonomyScopeType;
 use crate::dto::TaxonomyTermKind;
-use crate::entities::{taxonomy_term, taxonomy_term_translation};
+use crate::entities::{taxonomy_term, taxonomy_term_route_key, taxonomy_term_translation};
+use crate::module_term_lookup::resolve_locale_candidates;
+use crate::normalize_term_locale;
 use crate::owner_category_read::TaxonomyOwnerCategoryReader;
 
 #[derive(Clone, Default)]
@@ -149,41 +151,21 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetRouteResolveRequest<'_>,
     ) -> AnyResult<Option<SeoRouteMatchRecord>> {
-        let route = request.route.trim();
-        let path = route
-            .split_once('?')
-            .map_or(route, |(p, _)| p)
-            .split_once('#')
-            .map_or(route, |(p, _)| p);
-        let slug = path
-            .strip_prefix("/categories/")
-            .or_else(|| path.strip_prefix("/category/"))
-            .or_else(|| path.strip_prefix("categories/"))
-            .or_else(|| path.strip_prefix("category/"))
-            .unwrap_or(path)
-            .trim_matches('/');
-
-        if slug.is_empty() {
+        let Some(slug) = category_route_slug(request.route) else {
             return Ok(None);
-        }
-
-        let matched = taxonomy_term_translation::Entity::find()
-            .filter(taxonomy_term_translation::Column::TenantId.eq(request.tenant_id))
-            .filter(taxonomy_term_translation::Column::Slug.eq(slug))
-            .inner_join(taxonomy_term::Entity)
-            .filter(taxonomy_term::Column::Kind.eq(TaxonomyTermKind::Category))
-            .one(&runtime.db)
-            .await
-            .map_err(SeoTargetError::provider)?;
-
-        if let Some(translation) = matched {
-            return Ok(Some(SeoRouteMatchRecord {
-                target_kind: self.slug(),
-                target_id: translation.term_id,
-            }));
-        }
-
-        Ok(None)
+        };
+        let matched = resolve_category_seo_route(
+            &runtime.db,
+            request.tenant_id,
+            request.locale,
+            request.default_locale,
+            slug,
+        )
+        .await?;
+        Ok(matched.map(|target_id| SeoRouteMatchRecord {
+            target_kind: self.slug(),
+            target_id,
+        }))
     }
 
     async fn list_bulk_summaries_page(
@@ -344,5 +326,109 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         }
 
         Ok(candidates)
+    }
+}
+
+/// Only claim this provider's existing Category path family, not arbitrary
+/// one-segment storefront routes. Query strings and fragments are not route keys.
+fn category_route_slug(route: &str) -> Option<&str> {
+    let path = route.trim().split(['?', '#']).next()?;
+    let path = path.strip_prefix('/').unwrap_or(path);
+    let slug = path
+        .strip_prefix("categories/")
+        .or_else(|| path.strip_prefix("category/"))?
+        .trim_end_matches('/');
+    (!slug.is_empty() && !slug.contains('/')).then_some(slug)
+}
+
+/// The generic Category URL has no module-scope discriminator. Resolve within
+/// each locale in priority order and refuse ambiguous ownership instead of
+/// selecting a random category or falling through to another locale.
+async fn resolve_category_seo_route(
+    db: &sea_orm::DatabaseConnection,
+    tenant_id: Uuid,
+    locale: &str,
+    default_locale: &str,
+    slug: &str,
+) -> AnyResult<Option<Uuid>> {
+    let locale = normalize_term_locale(locale)
+        .ok_or_else(|| SeoTargetError::provider("invalid Category SEO route locale"))?;
+    let default_locale = normalize_term_locale(default_locale)
+        .ok_or_else(|| SeoTargetError::provider("invalid Category SEO default locale"))?;
+    for candidate in resolve_locale_candidates(&locale, Some(&default_locale)) {
+        let rows = taxonomy_term_route_key::Entity::find()
+            .filter(taxonomy_term_route_key::Column::TenantId.eq(tenant_id))
+            .filter(taxonomy_term_route_key::Column::Kind.eq(TaxonomyTermKind::Category))
+            .filter(taxonomy_term_route_key::Column::Locale.eq(candidate))
+            .filter(taxonomy_term_route_key::Column::RouteKey.eq(slug))
+            .limit(2)
+            .all(db)
+            .await
+            .map_err(SeoTargetError::provider)?;
+        match rows.as_slice() {
+            [] => continue,
+            [row] => return Ok(Some(row.term_id)),
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod category_route_tests {
+    use super::*;
+
+    #[test]
+    fn route_parser_claims_only_category_paths() {
+        for path in ["/categories/shoes", "category/shoes/", "/categories/shoes?q=1#top", "/categories/shoes#top"] {
+            assert_eq!(category_route_slug(path), Some("shoes"));
+        }
+        for path in ["shoes", "/shoes", "/products/shoes", "/categories/", "/categories/a/b", "/"] {
+            assert_eq!(category_route_slug(path), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn registry_resolution_is_locale_and_tenant_scoped_and_refuses_scope_collision() {
+        use rustok_core::MigrationSource;
+        use rustok_test_utils::db::setup_test_db;
+        use sea_orm::TransactionTrait;
+        use sea_orm_migration::prelude::SchemaManager;
+
+        let db = setup_test_db().await;
+        let manager = SchemaManager::new(&db);
+        for migration in crate::TaxonomyModule.migrations() {
+            migration.up(&manager).await.expect("taxonomy migration");
+        }
+        let tenant = Uuid::new_v4();
+        let en = Uuid::new_v4();
+        let fr = Uuid::new_v4();
+        let txn = db.begin().await.expect("transaction");
+        for (id, scope, locale, key, aliases, position) in [
+            (en, "product", "en", "english", vec!["old-shoes".to_string()], 0),
+            (fr, "product", "fr", "french", vec![], 1),
+        ] {
+            crate::sync_module_category_in_tx(&txn, tenant, crate::SyncModuleCategoryInput {
+                category_id: id, module_scope: scope.to_string(), canonical_key: key.to_string(),
+                locale: locale.to_string(), name: key.to_string(), slug: "shoes".to_string(),
+                aliases, description: None, parent_id: None, position, icon_key: None, color: None,
+            }).await.expect("category sync");
+        }
+        txn.commit().await.expect("commit");
+        assert_eq!(resolve_category_seo_route(&db, tenant, "fr", "en", "shoes").await.unwrap(), Some(fr));
+        assert_eq!(resolve_category_seo_route(&db, tenant, "de", "en", "shoes").await.unwrap(), Some(en));
+        assert_eq!(resolve_category_seo_route(&db, tenant, "en", "en", "old-shoes").await.unwrap(), Some(en));
+        assert_eq!(resolve_category_seo_route(&db, Uuid::new_v4(), "en", "en", "shoes").await.unwrap(), None);
+
+        let txn = db.begin().await.expect("transaction");
+        crate::sync_module_category_in_tx(&txn, tenant, crate::SyncModuleCategoryInput {
+            category_id: Uuid::new_v4(), module_scope: "blog".to_string(),
+            canonical_key: "blog-shoes".to_string(), locale: "en".to_string(),
+            name: "Blog shoes".to_string(), slug: "shoes".to_string(), aliases: vec![],
+            description: None, parent_id: None, position: 0, icon_key: None, color: None,
+        }).await.expect("second scope category");
+        txn.commit().await.expect("commit");
+        assert_eq!(resolve_category_seo_route(&db, tenant, "en", "fr", "shoes").await.unwrap(), None);
+        assert_eq!(resolve_category_seo_route(&db, tenant, "fr", "en", "shoes").await.unwrap(), Some(fr));
     }
 }
