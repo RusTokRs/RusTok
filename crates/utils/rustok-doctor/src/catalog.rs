@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -326,32 +327,32 @@ fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
     Ok(report)
 }
 
-#[expect(
-    clippy::print_stdout,
-    reason = "The catalog command writes its coverage report to stdout"
-)]
-pub(crate) fn run(root: &Path, json: bool) -> Result<i32, String> {
+pub(crate) fn run(root: &Path, json: bool, stdout: &mut impl Write) -> Result<i32, String> {
     let path = root.join(CATALOG);
     let markdown =
         fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let report = coverage(&markdown)?;
     if json {
-        println!(
+        writeln!(
+            stdout,
             "{}",
             serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
-        );
+        )
+        .map_err(crate::report::output_error)?;
     } else {
-        println!(
+        writeln!(
+            stdout,
             "{} source rules, {} compiler rules, {} patterns for owner review",
             report.source_rules, report.compiler_rules, report.owner_review
-        );
+        )
+        .map_err(crate::report::output_error)?;
         for (id, coverage) in report.patterns {
             let label = match coverage {
                 Coverage::Source => "source",
                 Coverage::Compiler => "compiler",
                 Coverage::OwnerReview => "owner review",
             };
-            println!("{id}  {label}");
+            writeln!(stdout, "{id}  {label}").map_err(crate::report::output_error)?;
         }
     }
     Ok(0)

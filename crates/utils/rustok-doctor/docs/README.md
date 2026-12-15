@@ -330,4 +330,7 @@ output redirected to a file outside the scanned tree. On Linux with GNU time,
 `/usr/bin/time -v` also reports peak resident memory; record the commit, machine,
 worker count, selected files and build profile when comparing results. JSON
 reports serialize directly to buffered stdout; object key ordering is not
-part of the report contract.
+part of the report contract. All CLI stdout modes propagate write and flush
+failures as operational exit code 2, including help, coverage, hotspots and
+GitHub annotations. Failure to write the error to stderr does not change that
+exit code.

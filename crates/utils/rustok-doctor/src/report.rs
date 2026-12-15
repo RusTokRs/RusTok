@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::{Confidence, Evidence, Finding, Severity};
@@ -105,10 +106,6 @@ fn scorecard(findings: &[Finding]) -> Vec<(&str, [usize; 5])> {
     result
 }
 
-#[expect(
-    clippy::print_stdout,
-    reason = "The CLI writes its human-readable report to stdout"
-)]
 pub(crate) fn print(
     findings: &[Finding],
     count: usize,
@@ -116,63 +113,70 @@ pub(crate) fn print(
     summary_only: bool,
     suggestions: bool,
     score: bool,
-) {
-    println!("======================================================================");
-    println!(" RusToK Domain Hygiene & Anti-Slop Scanner");
-    println!(" Canonical Reference: docs/standards/logic-hygiene-patterns.md");
-    println!(" Target: {target}");
-    println!("======================================================================");
-    println!(
+    stdout: &mut impl Write,
+) -> io::Result<()> {
+    writeln!(stdout, "======================================================================")?;
+    writeln!(stdout, " RusToK Domain Hygiene & Anti-Slop Scanner")?;
+    writeln!(stdout, " Canonical Reference: docs/standards/logic-hygiene-patterns.md")?;
+    writeln!(stdout, " Target: {target}")?;
+    writeln!(stdout, "======================================================================")?;
+    writeln!(
+        stdout,
         "Scanned {count} Rust file(s). Found {} finding(s).\n",
         findings.len()
-    );
+    )?;
     if findings.is_empty() {
-        println!("No findings for the selected rules and source files.");
-        return;
+        writeln!(stdout, "No findings for the selected rules and source files.")?;
+        return Ok(());
     }
     if summary_only || score || count > 30 {
-        println!("\nPLATFORM HYGIENE SCORECARD (BY MODULE)");
-        println!(
+        writeln!(stdout, "\nPLATFORM HYGIENE SCORECARD (BY MODULE)")?;
+        writeln!(
+            stdout,
             "{:<34} | {:>4} | {:>4} | {:>4} | {:>15} | Heuristic",
             "Module / Component", "P0", "P1", "P2", "High confidence"
-        );
+        )?;
         for (name, values) in scorecard(findings) {
-            println!(
+            writeln!(
+                stdout,
                 "{name:<34} | {:>4} | {:>4} | {:>4} | {:>15} | {}",
                 values[0], values[1], values[2], values[3], values[4]
-            );
+            )?;
         }
     }
     if summary_only {
-        return;
+        return Ok(());
     }
     for ((pattern, impact, name), items) in groups(findings) {
-        println!(
+        writeln!(
+            stdout,
             "=== [{}] {pattern}: {} ({} occurrence(s)) ===",
             severity(impact),
             name,
             items.len()
-        );
+        )?;
         for finding in items.iter().take(10) {
             let column = column(finding).map_or_else(String::new, |value| format!(":{value}"));
-            println!(
+            writeln!(
+                stdout,
                 "  {}:{}{column} [{}] ({})",
                 finding.file,
                 finding.line,
                 confidence(finding.confidence),
                 finding.evidence.label(),
-            );
-            println!("    Line:    {}", finding.content);
-            println!("    Fix:     {}", finding.message);
+            )?;
+            writeln!(stdout, "    Line:    {}", finding.content)?;
+            writeln!(stdout, "    Fix:     {}", finding.message)?;
             if suggestions && let Some(fix) = &finding.suggested_fix {
-                println!("    Suggest: {fix}");
+                writeln!(stdout, "    Suggest: {fix}")?;
             }
-            println!();
+            writeln!(stdout)?;
         }
         if items.len() > 10 {
-            println!("  ... and {} more occurrences omitted.\n", items.len() - 10);
+            writeln!(stdout, "  ... and {} more occurrences omitted.\n", items.len() - 10)?;
         }
     }
+    Ok(())
 }
 
 pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
@@ -394,11 +398,11 @@ pub(crate) fn patch(
     Ok(patch)
 }
 
-#[expect(
-    clippy::print_stdout,
-    reason = "GitHub Actions reads annotation commands from stdout"
-)]
-pub(crate) fn annotations(findings: &[Finding], suggestions: bool) {
+pub(crate) fn annotations(
+    findings: &[Finding],
+    suggestions: bool,
+    stdout: &mut impl Write,
+) -> io::Result<()> {
     for finding in findings {
         let level =
             if finding.confidence == Confidence::High && finding.severity == Severity::Critical {
@@ -425,15 +429,21 @@ pub(crate) fn annotations(findings: &[Finding], suggestions: bool) {
             .replace(':', "%3A")
             .replace(',', "%2C");
         let column = column(finding).map_or_else(String::new, |value| format!(",col={value}"));
-        println!(
+        writeln!(
+            stdout,
             "::{level} file={},line={}{column},title={}::[{}] {message} ({})",
             file,
             finding.line,
             finding.pattern_id,
             confidence(finding.confidence),
             finding.evidence.label(),
-        );
+        )?;
     }
+    Ok(())
+}
+
+pub(crate) fn output_error(error: impl std::fmt::Display) -> String {
+    format!("cannot write stdout: {error}")
 }
 
 pub(crate) fn write(root: &Path, path: &Path, content: &str) -> Result<(), String> {

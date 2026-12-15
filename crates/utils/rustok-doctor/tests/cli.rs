@@ -61,6 +61,51 @@ fn write_cargo_capture(path: &Path, messages: &[Value], success: Option<bool>) {
     fs::write(path, lines.join("\n")).unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn stdout_failures_return_operational_error_in_every_output_mode() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("source.rs"), "include!(\"local.rs\");\n").unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let cases: &[(&Path, &[&str])] = &[
+        (root, &["--help"]),
+        (root, &["hygiene", "--path", "source.rs"]),
+        (root, &["hygiene", "--path", "source.rs", "--json"]),
+        (root, &["hygiene", "--path", "source.rs", "--github-annotations"]),
+        (root, &["hotspots", "--path", "source.rs"]),
+        (root, &["hotspots", "--path", "source.rs", "--json"]),
+        (&repo, &["coverage"]),
+        (&repo, &["coverage", "--json"]),
+        (&repo, &["coverage", "--help"]),
+    ];
+    for (cwd, args) in cases {
+        let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_rustok-doctor"))
+            .current_dir(cwd)
+            .args(*args)
+            .stdout(full)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("cannot write stdout"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stderr_failure_does_not_panic_while_reporting_an_error() {
+    let dir = TempDir::new().unwrap();
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rustok-doctor"))
+        .current_dir(dir.path())
+        .arg("--invalid-option")
+        .stderr(full)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
 #[test]
 fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");

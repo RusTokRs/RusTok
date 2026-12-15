@@ -37,22 +37,24 @@ struct Options {
     cargo_diagnostics: Option<PathBuf>,
 }
 
-#[expect(clippy::print_stdout, reason = "The command help is written to stdout")]
-fn usage() {
-    println!("Usage: cargo xtask doctor coverage [--json]");
-    println!(
+fn usage(stdout: &mut impl Write) -> std::io::Result<()> {
+    writeln!(stdout, "Usage: cargo xtask doctor coverage [--json]")?;
+    writeln!(
+        stdout,
         "Usage: cargo xtask doctor hotspots [--crate NAME | --path PATH | --all-modules | --all | --staged | --changed | --diff REF] [--top N] [--json]"
-    );
-    println!(
+    )?;
+    writeln!(
+        stdout,
         "Usage: cargo xtask doctor hygiene [--crate NAME | --path PATH | --all-modules | --all | --staged | --changed | --diff REF]"
-    );
-    println!("  [--severity P0|P1|P2] [--confidence high|heuristic] [--strict | --fail-on P0|P1|P2] [--ignore-rule IDS]");
-    println!("  [--json] [--summary-only] [--suggest-fixes] [--csv FILE]");
-    println!("  [--markdown-report FILE] [--patch FILE] [--github-annotations] [--threads N]");
-    println!("  [--cargo-diagnostics FILE] [--only-new with --diff REF or --changed]");
+    )?;
+    writeln!(stdout, "  [--severity P0|P1|P2] [--confidence high|heuristic] [--strict | --fail-on P0|P1|P2] [--ignore-rule IDS]")?;
+    writeln!(stdout, "  [--json] [--summary-only] [--suggest-fixes] [--csv FILE]")?;
+    writeln!(stdout, "  [--markdown-report FILE] [--patch FILE] [--github-annotations] [--threads N]")?;
+    writeln!(stdout, "  [--cargo-diagnostics FILE] [--only-new with --diff REF or --changed]")?;
+    Ok(())
 }
 
-fn parse(args: &[String]) -> Result<Option<Options>, String> {
+fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, String> {
     let mut options = Options::default();
     let mut seen = BTreeSet::new();
     let mut args = args.iter();
@@ -74,7 +76,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                 options.hotspots = argument == "hotspots";
             }
             "--help" | "-h" => {
-                usage();
+                usage(stdout).map_err(report::output_error)?;
                 return Ok(None);
             }
             "--crate" => options.crate_names = Some(value()?),
@@ -601,11 +603,7 @@ fn validate_outputs(
     Ok(())
 }
 
-#[expect(
-    clippy::print_stdout,
-    reason = "The CLI emits JSON and build status on stdout"
-)]
-fn execute(options: Options) -> Result<i32, String> {
+fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     let root = root()?;
     let baseline = options
         .only_new
@@ -628,6 +626,7 @@ fn execute(options: Options) -> Result<i32, String> {
             &description,
             options.top.unwrap_or(20),
             options.json,
+            stdout,
         );
     }
     validate_outputs(&root, &targets, &options)?;
@@ -736,18 +735,16 @@ fn execute(options: Options) -> Result<i32, String> {
             target: &description,
             total_findings: findings.len(),
         };
-        let mut stdout = BufWriter::new(std::io::stdout().lock());
-        serde_json::to_writer_pretty(&mut stdout, &payload)
-            .map_err(|error| error.to_string())?;
-        stdout.write_all(b"\n").map_err(|error| error.to_string())?;
-        stdout.flush().map_err(|error| error.to_string())?;
+        serde_json::to_writer_pretty(&mut *stdout, &payload)
+            .map_err(report::output_error)?;
+        stdout.write_all(b"\n").map_err(report::output_error)?;
         return Ok(exit);
     }
     if let Some(success) = build_succeeded {
-        println!("{}", report::build_status(success));
+        writeln!(stdout, "{}", report::build_status(success)).map_err(report::output_error)?;
     }
     for line in report::ast_status(&ast_failures) {
-        println!("{line}");
+        writeln!(stdout, "{line}").map_err(report::output_error)?;
     }
     report::print(
         &findings,
@@ -756,40 +753,48 @@ fn execute(options: Options) -> Result<i32, String> {
         options.summary_only,
         options.suggest_fixes,
         options.all || options.all_modules,
-    );
+        stdout,
+    )
+    .map_err(report::output_error)?;
     if options.annotations {
-        report::annotations(&findings, options.suggest_fixes);
+        report::annotations(&findings, options.suggest_fixes, stdout)
+            .map_err(report::output_error)?;
     }
     Ok(exit)
 }
 
-/// Run the doctor CLI and return the diagnostic or operational exit code.
-#[expect(
-    clippy::print_stderr,
-    reason = "CLI errors go to stderr so stdout remains usable"
-)]
-pub fn run(args: &[String]) -> i32 {
-    let result = if let [command, rest @ ..] = args
+fn run_command(args: &[String], stdout: &mut impl Write) -> Result<i32, String> {
+    if let [command, rest @ ..] = args
         && command == "coverage"
     {
         match rest {
-            [] => root().and_then(|root| crate::catalog::run(&root, false)),
+            [] => root().and_then(|root| crate::catalog::run(&root, false, stdout)),
             [option] if option == "--json" => {
-                root().and_then(|root| crate::catalog::run(&root, true))
+                root().and_then(|root| crate::catalog::run(&root, true, stdout))
             }
             [option] if matches!(option.as_str(), "--help" | "-h") => {
-                usage();
+                usage(stdout).map_err(report::output_error)?;
                 Ok(0)
             }
             _ => Err("coverage accepts only --json".to_owned()),
         }
     } else {
-        parse(args).and_then(|options| options.map_or(Ok(0), execute))
-    };
+        parse(args, stdout)?.map_or(Ok(0), |options| execute(options, stdout))
+    }
+}
+
+/// Run the doctor CLI and return the diagnostic or operational exit code.
+pub fn run(args: &[String]) -> i32 {
+    let mut stdout = BufWriter::new(std::io::stdout().lock());
+    let result = run_command(args, &mut stdout).and_then(|code| {
+        stdout.flush().map_err(report::output_error)?;
+        Ok(code)
+    });
     match result {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("[ERROR] {error}");
+            // A failed stderr cannot report its own failure; preserve exit code 2.
+            let _stderr_result = writeln!(std::io::stderr().lock(), "[ERROR] {error}");
             2
         }
     }
