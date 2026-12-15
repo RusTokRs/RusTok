@@ -34,8 +34,11 @@ target work and evidence, not functionality that already exists.
 - D02.3 implementation slice: loop/while/while-let/for, labeled blocks,
   break/continue, literal conditions, backedges and iterator alternatives;
   five regression fixtures added (not executed).
-- Next task: D02.4 reachability, predecessor/successor queries and bounded
-  path/dominance queries. Opaque expressions remain conservative; verification pending.
+- D02.4 implementation slice: forward/reverse adjacency, budgeted reachability
+  and focused structural dominance queries; four regression fixtures added
+  (not executed). Existing CFG tests now use the common traversal.
+- Next task: D02.5 final CFG source review and regression evidence, then D03.
+  No verified phase closure or production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -786,6 +789,17 @@ infinite execution. Iterator effects remain unknown, not pure. Deferred bodies
 are not traversed. Explicit scope/definition mapping for the solver and aggregate
 CFG accounting remain open. Five regression fixtures added; not executed.
 
+D02.4 adds reverse adjacency alongside existing successors; the edge limit
+bounds logical edges, each stored in both directions. Reachability marks
+nodes on enqueue and includes opaque/unknown-exit and cfg alternatives.
+Focused dominance excludes a candidate and checks whether a reachable use
+can still be reached from entry; unreachable uses are not vacuously dominated.
+This establishes structural domination only, not a guard result or a fact
+preserved through mutation. Queries share an initial 500,000-unit root budget
+(charging vector initialization, node visits and edge inspections), fail
+explicitly on exhaustion and return no partial proof. Aggregate file budget
+integration and actual verification remain pending. No dense dominator matrix.
+
 ### D03 — Shared data-flow facts and transfer engine
 
 - [ ] D03.1 — Implement def-use/use-def links and reaching definitions over
@@ -1028,7 +1042,8 @@ be grounded in actual command output.
 | D02.1 | Initial implementation slice; verification pending | Input main f8422522157968c58d2d266387049cc73a259bf7. Dense root-local graph IDs, bounded adjacency, source spans/borrowed AST, straight-line lowering and explicit cfg bypass; unsupported flow has unknown exit. Four fixtures; no runtime checks. |
 | D02.2 | Implementation slice; verification pending | Input main 3c1ecd27da036901ded6e13d89178b85f302280f. Explicit conditional/guard/pattern/return/residual paths and detached continuations; five fixtures. No type-based exhaustiveness or nested opaque expression semantics. |
 | D02.3 | Implementation slice; verification pending | Input main 00bc112b2ad34d2917d1b944d6efc874b8fc8306. Loop/iterator paths, labeled targets, detached control transfers and conservative opaque transfers; five fixtures. No compiler evidence. |
-| D02.4 | Next implementation task | Bounded reachability and predecessor/successor/path queries. |
+| D02.4 | Implementation slice; verification pending | Input main 0f72cb29f4d901f35874734b7ee32223f6e63b39. Reverse adjacency, bounded may-reach and non-vacuous structural domination, including opaque/cfg paths. Four fixtures; no compiler evidence. |
+| D02.5 | Next implementation task | Review lowering/query invariants and available regression evidence before D03. |
 | D03–D09 redesign | Not started | Follow ordered tasks above; D01/D02 execution evidence remains pending. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.

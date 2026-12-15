@@ -65,6 +65,7 @@ struct Node<'ast> {
     kind: NodeKind<'ast>,
     origin: Option<Span>,
     successors: Vec<Edge>,
+    predecessors: Vec<Edge>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +74,7 @@ enum GraphError {
     Edges,
     Nesting,
     InvalidNode,
+    QueryWork,
 }
 
 #[derive(Clone, Copy)]
@@ -107,8 +109,8 @@ impl<'ast> Graph<'ast> {
         }
         Ok(Self {
             nodes: vec![
-                Node { kind: NodeKind::Entry, origin: None, successors: Vec::new() },
-                Node { kind: NodeKind::Exit, origin: None, successors: Vec::new() },
+                Node { kind: NodeKind::Entry, origin: None, successors: Vec::new(), predecessors: Vec::new() },
+                Node { kind: NodeKind::Exit, origin: None, successors: Vec::new(), predecessors: Vec::new() },
             ],
             entry: NodeId(0),
             exit: NodeId(1),
@@ -122,7 +124,7 @@ impl<'ast> Graph<'ast> {
             return Err(GraphError::Nodes);
         }
         let id = NodeId(self.nodes.len());
-        self.nodes.push(Node { kind, origin, successors: Vec::new() });
+        self.nodes.push(Node { kind, origin, successors: Vec::new(), predecessors: Vec::new() });
         Ok(id)
     }
 
@@ -134,12 +136,113 @@ impl<'ast> Graph<'ast> {
             return Err(GraphError::Edges);
         }
         self.nodes[from.0].successors.push(Edge { target: to, kind });
+        self.nodes[to.0].predecessors.push(Edge { target: from, kind });
         self.edge_count += 1;
         Ok(())
     }
 
     fn node(&self, id: NodeId) -> Option<&Node<'ast>> {
         self.nodes.get(id.0)
+    }
+
+    fn successors(&self, id: NodeId) -> Result<&[Edge], GraphError> {
+        self.node(id).map(|node| node.successors.as_slice()).ok_or(GraphError::InvalidNode)
+    }
+
+    /// In the reverse adjacency list Edge::target is the predecessor.
+    fn predecessors(&self, id: NodeId) -> Result<&[Edge], GraphError> {
+        self.node(id).map(|node| node.predecessors.as_slice()).ok_or(GraphError::InvalidNode)
+    }
+
+    /// Walk the modeled may-paths, including unknown exits. Nodes are marked
+    /// when queued, so cycles and fan-in never inflate the pending stack.
+    /// The caller owns a shared budget across related queries.
+    fn reachable(
+        &self,
+        start: NodeId,
+        omitted: Option<NodeId>,
+        work: &mut QueryBudget,
+    ) -> Result<Vec<bool>, GraphError> {
+        if self.node(start).is_none() || omitted.is_some_and(|id| self.node(id).is_none()) {
+            return Err(GraphError::InvalidNode);
+        }
+        // Account for initialization as well as traversal. No uncharged
+        // O(N) allocation for every query on an exhausted budget.
+        work.charge(self.nodes.len())?;
+        let mut reached = vec![false; self.nodes.len()];
+        if omitted == Some(start) {
+            return Ok(reached);
+        }
+        let mut pending = vec![start];
+        reached[start.0] = true;
+        while let Some(id) = pending.pop() {
+            work.charge(1)?;
+            for edge in self.successors(id)? {
+                work.charge(1)?;
+                if omitted == Some(edge.target) || reached[edge.target.0] {
+                    continue;
+                }
+                reached[edge.target.0] = true;
+                pending.push(edge.target);
+            }
+        }
+        Ok(reached)
+    }
+
+    /// Is there a modeled path, not necessarily a feasible runtime path?
+    fn may_reach(&self, from: NodeId, to: NodeId, work: &mut QueryBudget) -> Result<bool, GraphError> {
+        if self.node(to).is_none() {
+            return Err(GraphError::InvalidNode);
+        }
+        Ok(self.reachable(from, None, work)?[to.0])
+    }
+
+    /// Structural domination only: every modeled entry-to-use path visits
+    /// candidate. An unreachable use is never vacuously dominated. This does
+    /// not establish a guard outcome or preserved value across opaque effects.
+    /// No dense all-pairs dominator matrix: one bounded exclusion walk is
+    /// enough for a focused candidate/use query.
+    fn dominates(&self, candidate: NodeId, usage: NodeId, work: &mut QueryBudget) -> Result<bool, GraphError> {
+        if self.node(candidate).is_none() || self.node(usage).is_none() {
+            return Err(GraphError::InvalidNode);
+        }
+        let reached = self.reachable(self.entry, None, work)?;
+        if !reached[usage.0] || !reached[candidate.0] {
+            return Ok(false);
+        }
+        if candidate == usage || candidate == self.entry {
+            return Ok(true);
+        }
+        Ok(!self.reachable(self.entry, Some(candidate), work)?[usage.0])
+    }
+}
+
+/// Initial query budget, independent of graph construction limits.
+/// Share one instance across a root's queries, not one per candidate.
+const MAX_QUERY_WORK: usize = 500_000;
+
+struct QueryBudget {
+    remaining: usize,
+}
+
+impl Default for QueryBudget {
+    fn default() -> Self {
+        Self { remaining: MAX_QUERY_WORK }
+    }
+}
+
+impl QueryBudget {
+    fn charge(&mut self, units: usize) -> Result<(), GraphError> {
+        match self.remaining.checked_sub(units) {
+            Some(remaining) => {
+                self.remaining = remaining;
+                Ok(())
+            }
+            None => {
+                self.remaining = 0;
+                Err(GraphError::QueryWork)
+            }
+        }
     }
 }
 
@@ -643,15 +746,7 @@ mod tests {
     }
 
     fn reachable_from(graph: &Graph<'_>, start: NodeId) -> Vec<bool> {
-        let mut reached = vec![false; graph.nodes.len()];
-        let mut pending = vec![start];
-        while let Some(id) = pending.pop() {
-            if std::mem::replace(&mut reached[id.0], true) {
-                continue;
-            }
-            pending.extend(graph.nodes[id.0].successors.iter().map(|edge| edge.target));
-        }
-        reached
+        graph.reachable(start, None, &mut QueryBudget::default()).expect("bounded fixture walk")
     }
 
     fn evaluation(graph: &Graph<'_>, name: &str) -> NodeId {
@@ -816,6 +911,78 @@ mod tests {
         let reached = reachable_from(&graph, graph.entry);
         assert!(reached[evaluation(&graph, "body").0]);
         assert!(reached[evaluation(&graph, "after").0]);
+    }
+
+    #[test]
+    fn reverse_edges_preserve_kind_and_include_detached_predecessors() {
+        let source = block("{ if flag { return left; } else { right; } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let mut reverse_count = 0;
+        for (index, node) in graph.nodes.iter().enumerate() {
+            let from = NodeId(index);
+            for edge in graph.successors(from).unwrap() {
+                assert!(graph.predecessors(edge.target).unwrap().contains(&Edge {
+                    target: from, kind: edge.kind,
+                }));
+            }
+            reverse_count += node.predecessors.len();
+        }
+        assert_eq!(reverse_count, graph.edge_count);
+        assert_eq!(graph.predecessors(NodeId(usize::MAX)), Err(GraphError::InvalidNode));
+        assert_eq!(graph.successors(NodeId(usize::MAX)), Err(GraphError::InvalidNode));
+    }
+
+    #[test]
+    fn domination_requires_all_entry_paths_and_a_reachable_use() {
+        let source = block("{ if flag { return reject; } guard; if other { branch; } sink; return; dead; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let mut budget = QueryBudget::default();
+        let guard = evaluation(&graph, "guard");
+        let branch = evaluation(&graph, "branch");
+        let sink = evaluation(&graph, "sink");
+        let dead = evaluation(&graph, "dead");
+        assert_eq!(graph.dominates(guard, sink, &mut budget), Ok(true));
+        assert_eq!(graph.dominates(branch, sink, &mut budget), Ok(false));
+        assert_eq!(graph.dominates(sink, sink, &mut budget), Ok(true));
+        assert_eq!(graph.dominates(graph.entry, sink, &mut budget), Ok(true));
+        assert_eq!(graph.dominates(graph.entry, dead, &mut budget), Ok(false));
+        assert_eq!(graph.dominates(dead, dead, &mut budget), Ok(false));
+        assert_eq!(graph.may_reach(graph.entry, dead, &mut budget), Ok(false));
+    }
+
+    #[test]
+    fn cfg_bypass_and_opaque_loop_edges_are_not_discarded() {
+        let source = block("{ #[cfg(feature = \"extra\")] guard; loop { unknown!(); checked; break; } sink; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let mut budget = QueryBudget::default();
+        let guard = evaluation(&graph, "guard");
+        let checked = evaluation(&graph, "checked");
+        let sink = evaluation(&graph, "sink");
+        assert_eq!(graph.dominates(guard, sink, &mut budget), Ok(false));
+        assert_eq!(graph.dominates(checked, sink, &mut budget), Ok(false));
+        assert_eq!(graph.may_reach(graph.entry, sink, &mut budget), Ok(true));
+    }
+
+    #[test]
+    fn query_budget_accounts_for_initialization_and_cycles_without_partial_answers() {
+        let source = block("{ loop { if flag { break; } body; } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let mut budget = QueryBudget { remaining: graph.nodes.len() - 1 };
+        assert!(matches!(graph.reachable(graph.entry, None, &mut budget), Err(GraphError::QueryWork)));
+        assert_eq!(budget.remaining, 0);
+        let mut budget = QueryBudget { remaining: graph.nodes.len() };
+        assert_eq!(graph.may_reach(graph.entry, graph.exit, &mut budget), Err(GraphError::QueryWork));
+        assert_eq!(budget.remaining, 0);
+        let mut budget = QueryBudget::default();
+        let reached = graph.reachable(graph.entry, None, &mut budget).unwrap();
+        let visited = reached.iter().filter(|&&value| value).count();
+        let edges: usize = graph.nodes.iter().zip(&reached)
+            .filter(|(_, reached)| **reached).map(|(node, _)| node.successors.len()).sum();
+        assert_eq!(MAX_QUERY_WORK - budget.remaining, graph.nodes.len() + visited + edges);
+        assert!(reached[graph.exit.0]);
+        let mut budget = QueryBudget { remaining: 0 };
+        assert_eq!(graph.dominates(graph.entry, graph.exit, &mut budget), Err(GraphError::QueryWork));
+        assert_eq!(graph.may_reach(graph.entry, NodeId(usize::MAX), &mut budget), Err(GraphError::InvalidNode));
     }
 
     #[test]
