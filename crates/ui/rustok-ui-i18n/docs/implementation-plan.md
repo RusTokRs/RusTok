@@ -1139,3 +1139,12 @@ read. The shared bounded numeric contract ignores authored trailing zeroes
 and admits at most three meaningful fractional digits. No retained input-keyed
 cache or dependency is added. Static validation and runtime failure paths
 reuse existing display-only number contracts. Shared tests pending execution.
+
+### Localized list display
+
+LIST uses the already locked ICU4X list formatter through an explicit
+workspace dependency. A bounded variadic string argument contract avoids
+custom list carriers in Fluent. All three list kinds and widths are exposed;
+static admission and runtime validation reject unsupported options and
+numeric operands. Shared vectors cover empty, singleton and contextual
+Spanish conjunctions. Runtime verification remains pending.

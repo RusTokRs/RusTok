@@ -563,6 +563,7 @@ pub(crate) fn is_display_number_selector(selector: &ast::InlineExpression<&str>)
             | crate::bundle::PERCENT_FUNCTION
             | crate::bundle::UNIT_FUNCTION
             | crate::bundle::RELATIVE_TIME_FUNCTION
+            | crate::bundle::LIST_FUNCTION
     )
         || (id.name == crate::bundle::NUMBER_FUNCTION
             && arguments.named.iter().any(|argument| {

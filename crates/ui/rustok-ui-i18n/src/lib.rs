@@ -22,6 +22,7 @@ mod dimension;
 pub mod error;
 mod formatting;
 mod lazy;
+mod list;
 pub mod locale;
 #[macro_use]
 pub mod macros;

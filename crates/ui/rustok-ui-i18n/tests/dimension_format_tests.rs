@@ -1196,3 +1196,72 @@ fn relative_time_rejects_invalid_options_and_selectors() {
         ));
     }
 }
+
+#[test]
+fn list_display_handles_empty_single_and_localized_conjunctions() {
+    const SOURCE: &str = r#"
+empty = { LIST() }
+single = { LIST($a) }
+and = { LIST($a, $b, $c) }
+or = { LIST($a, $b, type: "disjunction") }
+unit = { LIST($a, $b, type: "unit", style: "short") }
+short = { LIST($a, $b, style: "short") }
+narrow = { LIST($a, $b, style: "narrow") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE), ("es", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(a = "A", b = "B", c = "C");
+    for (key, expected) in [
+        ("empty", ""),
+        ("single", "A"),
+        ("and", "A, B, and C"),
+        ("or", "A or B"),
+        ("unit", "A, B"),
+        ("short", "A & B"),
+        ("narrow", "A, B"),
+    ] {
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(
+                result.unwrap().replace(['\u{2068}', '\u{2069}'], ""),
+                expected,
+                "{key}"
+            );
+        }
+    }
+    let args = fluent_args!(a = "España", b = "Italia");
+    assert_eq!(
+        prepared
+            .try_format(Some("es"), "short", Some(&args))
+            .unwrap()
+            .replace(['\u{2068}', '\u{2069}'], ""),
+        "España e Italia"
+    );
+}
+
+#[test]
+fn list_admission_rejects_non_text_and_invalid_options() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        r#"value = { LIST(1) }"#,
+        r#"value = { LIST("a", type: "invalid") }"#,
+        r#"value = { LIST("a", style: "invalid") }"#,
+        r#"value = { LIST(NUMBER($n)) }"#,
+        r#"value = { NUMBER(LIST("1")) }"#,
+        "value = { LIST(\"a\") ->\n   *[other] other\n}\n",
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en-US", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en-US", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+    }
+}

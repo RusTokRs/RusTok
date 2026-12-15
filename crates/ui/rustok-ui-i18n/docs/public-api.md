@@ -382,3 +382,12 @@ ECMA-402 relative-time units and three widths are supported. `numeric` accepts
 always/auto. Safe numeric operands with at most three meaningful fractional
 digits are admitted; authored scale is ignored, strings and selectors are
 rejected. ICU4X owns locale-specific phrases and plural patterns.
+
+### List display
+
+Use `LIST($first, $second, type: "conjunction", style: "long")`.
+The bounded variadic string contract admits zero to 32 items and at most
+16 KiB of total UTF-8 item text. Options are literal strings; types are
+conjunction/disjunction/unit and styles long/short/narrow. Defaults are
+conjunction and long. It uses the existing display-function error channel;
+no numeric selector or implicit array coercion is supported.

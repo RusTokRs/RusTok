@@ -501,3 +501,12 @@ narrow. Numeric: always (default), auto. The portable numeric operand is a
 safe Fluent number with at most three meaningful fractional digits; string
 inputs are rejected and authored trailing zeroes are not significant. No host
 clock or automatic unit selection is used. The result is display-only.
+
+### Localized lists in Fluent
+
+`LIST($first, $second, type: "conjunction", style: "long")` joins 0–32
+string arguments (up to 16 KiB of item text in total) through ICU4X list data.
+Types: conjunction (default), disjunction, unit. Styles: long (default), short,
+narrow. Numeric operands, direct nested built-ins and direct selectors are
+rejected. Use preformatted string variables for list items; no delimiter
+splitting or implicit array coercion is performed.
