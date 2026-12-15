@@ -109,6 +109,9 @@ endpoint URLs and provider error text. `rustok-modules` owns the catalog port;
 
 - HTTP preferences and defaults enforce runtime locale admission, including
   ranked Accept-Language selection. Invalid locale identities never compare equal.
+- Repeated Accept-Language fields share the parser's aggregate byte and range
+  bounds. The host receives ranked runtime preferences without re-parsing and
+  admits them against one tenant policy snapshot before using the default.
 - Shared display selection excludes malformed locale identities and storage-only
   `und`, preserves ordered locale fallback and normalizes each scanned row once.
   Storage inventory and repair remain separate from display admission.

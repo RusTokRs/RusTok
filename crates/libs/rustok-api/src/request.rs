@@ -1,4 +1,4 @@
-use crate::{PLATFORM_FALLBACK_LOCALE, RuntimeLocale, extract_locale_tag_from_header};
+use crate::{PLATFORM_FALLBACK_LOCALE, RuntimeLocale, locale::runtime_locales_from_accept_language};
 use axum::{
     extract::FromRequestParts,
     http::{HeaderMap, StatusCode, header, request::Parts},
@@ -284,23 +284,45 @@ pub fn resolve_request_locale(
     parts: &Parts,
     tenant_default_locale: Option<&str>,
 ) -> ResolvedRequestLocale {
-    let requested_locale = extract_requested_locale(parts);
+    resolve_request_locale_with_preferences(parts, tenant_default_locale).0
+}
+
+/// Preserve ranked browser preferences until the host can apply tenant policy.
+/// Explicit query/header/cookie choices retain their precedence and supply
+/// a single preference; browser ranges are considered only otherwise.
+pub fn resolve_request_locale_with_preferences(
+    parts: &Parts,
+    tenant_default_locale: Option<&str>,
+) -> (ResolvedRequestLocale, Vec<String>) {
+    let preferences = extract_requested_locales(parts);
+    let requested_locale = preferences.first().cloned();
     let effective_locale = requested_locale
         .clone()
         .or_else(|| tenant_default_locale.and_then(normalize_runtime_locale))
         .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string());
 
-    ResolvedRequestLocale {
-        requested_locale,
-        effective_locale,
-    }
+    (
+        ResolvedRequestLocale {
+            requested_locale,
+            effective_locale,
+        },
+        preferences,
+    )
 }
 
 pub fn extract_requested_locale(parts: &Parts) -> Option<String> {
-    extract_locale_from_query(parts)
+    extract_requested_locales(parts).into_iter().next()
+}
+
+fn extract_requested_locales(parts: &Parts) -> Vec<String> {
+    if let Some(explicit) = extract_locale_from_query(parts)
         .or_else(|| extract_locale_from_medusa_header(&parts.headers))
         .or_else(|| extract_locale_from_cookie(&parts.headers))
-        .or_else(|| extract_locale_from_accept_language(&parts.headers))
+    {
+        return vec![explicit];
+    }
+
+    extract_locales_from_accept_language(&parts.headers)
 }
 
 fn normalize_runtime_locale(raw: &str) -> Option<String> {
@@ -343,11 +365,25 @@ fn extract_locale_from_medusa_header(headers: &HeaderMap) -> Option<String> {
         .and_then(normalize_runtime_locale)
 }
 
-fn extract_locale_from_accept_language(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get(header::ACCEPT_LANGUAGE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| extract_locale_tag_from_header(Some(value)))
+fn extract_locales_from_accept_language(headers: &HeaderMap) -> Vec<String> {
+    // Repeated HTTP list fields share one aggregate parser budget.
+    let mut combined = String::new();
+    for (index, value) in headers.get_all(header::ACCEPT_LANGUAGE).iter().enumerate() {
+        let Ok(value) = value.to_str() else {
+            return Vec::new();
+        };
+        let separator = usize::from(index != 0);
+        if combined.len().saturating_add(separator).saturating_add(value.len())
+            > rustok_ui_i18n::MAX_ACCEPT_LANGUAGE_LEN
+        {
+            return Vec::new();
+        }
+        if index != 0 {
+            combined.push(',');
+        }
+        combined.push_str(value);
+    }
+    runtime_locales_from_accept_language(&combined)
 }
 
 #[cfg(test)]
@@ -601,6 +637,48 @@ mod tests {
         let (parts, _) = request.into_parts();
 
         assert_eq!(extract_requested_locale(&parts).as_deref(), Some("ru-RU"));
+    }
+
+    #[test]
+    fn repeated_accept_language_fields_share_rank_and_bounds() {
+        let request = Request::builder()
+            .header("Accept-Language", "de;q=0.3, fr;q=0.7")
+            .header("Accept-Language", "ru, es;q=0.7, en;q=0")
+            .body(())
+            .expect("request");
+        let (parts, _) = request.into_parts();
+        let (resolved, preferences) = resolve_request_locale_with_preferences(&parts, Some("en"));
+        assert_eq!(resolved.requested_locale.as_deref(), Some("ru"));
+        assert_eq!(preferences, ["ru", "fr", "es", "de"]);
+
+        let mut request = Request::builder().body(()).expect("request");
+        let large = "a".repeat(rustok_ui_i18n::MAX_ACCEPT_LANGUAGE_LEN);
+        request.headers_mut().append(header::ACCEPT_LANGUAGE, large.parse().unwrap());
+        request.headers_mut().append(header::ACCEPT_LANGUAGE, "ru".parse().unwrap());
+        let (parts, _) = request.into_parts();
+        let (resolved, preferences) = resolve_request_locale_with_preferences(&parts, Some("en"));
+        assert!(preferences.is_empty());
+        assert_eq!(resolved.effective_locale, "en");
+
+        let ranges = vec!["fr"; 33].join(",");
+        let request = Request::builder()
+            .header("Accept-Language", ranges.as_str())
+            .header("Accept-Language", ranges.as_str())
+            .body(())
+            .expect("request");
+        let (parts, _) = request.into_parts();
+        assert!(resolve_request_locale_with_preferences(&parts, None).1.is_empty());
+    }
+
+    #[test]
+    fn explicit_locale_does_not_become_a_browser_preference_list() {
+        let request = Request::builder()
+            .uri("/?locale=fr")
+            .header("Accept-Language", "ru, en;q=0.5")
+            .body(())
+            .expect("request");
+        let (parts, _) = request.into_parts();
+        assert_eq!(resolve_request_locale_with_preferences(&parts, None).1, ["fr"]);
     }
 
     #[test]

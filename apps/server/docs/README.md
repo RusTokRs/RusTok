@@ -5,6 +5,7 @@ request and Channel context. The legacy system-message language enum is only
 a rendering projection and cannot reject a valid runtime locale. Tenant
 locale fallback uses the shared script-aware and regional-parent chain.
 Mounted verification remains pending.
+Repeated HTTP Accept-Language fields share one byte/range budget and one quality order. Explicit query/header/cookie choices remain single preferences; otherwise the host tries ranked browser preferences against one tenant policy snapshot before using the site default.
 
 ## Native Cart dependency admission
 

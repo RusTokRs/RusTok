@@ -5,9 +5,14 @@ use thiserror::Error;
 
 /// Select the highest-quality runtime-admissible locale using the shared HTTP parser.
 pub fn extract_locale_tag_from_header(header: Option<&str>) -> Option<String> {
-    rustok_ui_i18n::accept_language_catalog_locales(header?)
+    runtime_locales_from_accept_language(header?).into_iter().next()
+}
+
+pub(crate) fn runtime_locales_from_accept_language(header: &str) -> Vec<String> {
+    rustok_ui_i18n::accept_language_catalog_locales(header)
         .into_iter()
-        .find_map(|locale| RuntimeLocale::new(locale).ok().map(RuntimeLocale::into_inner))
+        .filter_map(|locale| RuntimeLocale::new(locale).ok().map(RuntimeLocale::into_inner))
+        .collect()
 }
 
 mod selection;
