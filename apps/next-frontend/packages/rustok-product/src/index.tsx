@@ -80,7 +80,7 @@ export {
 } from "./api/products";
 
 export { parseBrandDirectorySearch } from "./catalog/brand-directory-search";
-export { normalizeCatalogSort, parseCatalogView, parseCatalogPage, parseCatalogTagId, parseCatalogBrandId, catalogNavigationParams } from "./catalog/pagination";
+export { normalizeCatalogSort, parseCatalogView, parseCatalogPage, parseCatalogPageSize, parseCatalogTagId, parseCatalogBrandId, catalogNavigationParams } from "./catalog/pagination";
 
 export { CatalogSection } from "./components/catalog-section";
 export { ShopLanding } from "./components/shop-landing";

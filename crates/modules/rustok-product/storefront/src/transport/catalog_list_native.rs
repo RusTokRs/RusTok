@@ -109,7 +109,7 @@ async fn storefront_catalog_list_native(
         }
 
         let per_page = per_page.unwrap_or(crate::core::CATALOG_PER_PAGE);
-        if per_page != crate::core::CATALOG_PER_PAGE && !crate::core::is_shop_preview_limit(per_page) {
+        if !crate::core::catalog_accepts_page_size(per_page) && !crate::core::is_shop_preview_limit(per_page) {
             return Err(ServerFnError::new("Unsupported storefront catalog page size"));
         }
         let scope =

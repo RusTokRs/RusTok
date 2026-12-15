@@ -991,6 +991,23 @@ fn catalog_facet_to_grid(facet: &ProductCatalogFacet) -> GridFacet {
 // Keep page numbers representable by the storefront GraphQL Int input on both transports.
 const MAX_CATALOG_PAGE: u64 = i32::MAX as u64;
 pub const CATALOG_PER_PAGE: u64 = 12;
+pub(crate) const CATALOG_PAGE_SIZES: [u64; 3] = [CATALOG_PER_PAGE, 24, 48];
+
+pub(crate) fn catalog_page_size(raw: Option<&str>) -> Option<u64> {
+    match raw {
+        Some("24") => Some(24),
+        Some("48") => Some(48),
+        _ => None,
+    }
+}
+
+pub(crate) fn catalog_page_size_field(size: Option<u64>) -> (&'static str, Option<String>) {
+    ("per_page", size.filter(|size| matches!(*size, 24 | 48)).map(|size| size.to_string()))
+}
+
+pub(crate) fn catalog_accepts_page_size(size: u64) -> bool {
+    CATALOG_PAGE_SIZES.contains(&size)
+}
 pub(crate) const SHOP_PREVIEW_LIMIT: u64 = 8;
 pub(crate) fn is_shop_preview_limit(limit: u64) -> bool {
     matches!(limit, 4 | SHOP_PREVIEW_LIMIT | 12)
@@ -1015,7 +1032,7 @@ pub(crate) fn catalog_view_href(route: &UiRouteContext, base: &str, list: bool) 
     let mut discovery = route.clone();
     discovery.query.retain(|key, _| matches!(key.as_str(),
         "search" | "category_id" | "tag_id" | "brand_id" | "brand_search" |
-        "attribute_filters" | "currency" | "min_price" | "max_price" | "sort_by" | "sort_direction"));
+        "attribute_filters" | "currency" | "min_price" | "max_price" | "sort_by" | "sort_direction" | "per_page"));
     if list { discovery.query.insert("view".into(), "list".into()); }
     catalog_page_href(&discovery, base, parse_catalog_page(route.query_value("page")))
 }
@@ -1028,9 +1045,15 @@ pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> Strin
     if tag_id.is_some() || brand_id.is_some() || route.query_value("min_price").is_some() || route.query_value("max_price").is_some() {
         // A tag-scoped catalog visit is discovery state, not a buyer handoff.
         params.retain(|key, _| matches!(key.as_str(),
-            "search" | "category_id" | "tag_id" | "brand_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency" | "view" | "brand_search" | "min_price" | "max_price"));
+            "search" | "category_id" | "tag_id" | "brand_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency" | "view" | "brand_search" | "min_price" | "max_price" | "per_page"));
         if let Some(id) = tag_id { params.insert("tag_id".to_owned(), id.to_string()); }
         if let Some(id) = brand_id { params.insert("brand_id".to_owned(), id.to_string()); }
+    }
+    let (key, size) = catalog_page_size_field(catalog_page_size(route.query_value("per_page")));
+    if let Some(size) = size {
+        params.insert(key.to_owned(), size);
+    } else {
+        params.remove(key);
     }
     if page <= 1 {
         params.remove("page");
@@ -1354,6 +1377,7 @@ fn catalog_discovery_fields(controls: &CatalogListInput, filters: &[String]) -> 
         ("sort_direction", controls.sort_direction.clone()),
         ("attribute_filters", (!serialized.is_empty()).then_some(serialized)),
         ("currency", controls.currency_code.clone()),
+        catalog_page_size_field(controls.per_page),
     ]
 }
 
@@ -2064,6 +2088,7 @@ mod tests {
             min_price: None,
             max_price: None,
             probe_price_filter: false,
+            per_page: None,
             sort_by: Some("created_at".into()),
             sort_direction: Some("asc".into()),
             attribute_filters: [" Color = red ", "color=red", "color=Red", "size=m", "stale=x"]
@@ -2115,6 +2140,37 @@ mod tests {
             format!("{base}?currency=EUR&min_price=1.25&page=3&search=boots&view=list"));
         assert_eq!(catalog_view_href(&route, base, false),
             format!("{base}?currency=EUR&min_price=1.25&page=3&search=boots"));
+    }
+
+    #[test]
+    fn catalog_size_is_exact_and_a_size_change_drops_page_only() {
+        for invalid in [None, Some("12"), Some("0"), Some("24,48"), Some(" 24"), Some("024"), Some("49")] {
+            assert_eq!(catalog_page_size(invalid), None);
+        }
+        assert_eq!(catalog_page_size(Some("24")), Some(24));
+        assert_eq!(catalog_page_size(Some("48")), Some(48));
+        let route = UiRouteContext {
+            query: [("per_page".into(), "48".into()), ("page".into(), "3".into())]
+                .into_iter().collect(),
+            ..Default::default()
+        };
+        let base = "/en/modules/products";
+        let mut controls = crate::catalog_controls::build_catalog_list_input(
+            Some("boots".into()), None, None, None, None,
+        );
+        controls.per_page = catalog_page_size(route.query_value("per_page"));
+        let mut fields = catalog_navigation_fields(&route, &controls);
+        let mut card_fields = fields.clone();
+        card_fields.push(catalog_navigation_page(3));
+        assert_eq!(apply_ui_query_pairs("/en/modules/products?product_id=verified", &card_fields),
+            format!("{base}?product_id=verified&search=boots&per_page=48&page=3"));
+        let choice = catalog_page_size_field(Some(CATALOG_PER_PAGE));
+        fields.push(choice);
+        assert_eq!(apply_ui_query_pairs(base, &fields), format!("{base}?search=boots"));
+        assert_eq!(catalog_view_href(&route, base, true),
+            format!("{base}?page=3&per_page=48&view=list"));
+        assert_eq!(catalog_list_retry_href(base, &controls, 3),
+            format!("{base}?search=boots&per_page=48&page=3"));
     }
 
     #[test]
@@ -2182,6 +2238,7 @@ mod tests {
             min_price: None,
             max_price: None,
             probe_price_filter: false,
+            per_page: None,
             sort_by: Some("created_at".to_string()),
             sort_direction: Some("asc".to_string()),
             attribute_filters: filters.iter().map(|value| (*value).to_string()).collect(),

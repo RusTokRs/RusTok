@@ -280,6 +280,10 @@ export type AppMessageKey =
   | 'Catalog.pageNavigation'
   | 'Catalog-pageNumber'
   | 'Catalog.pageNumber'
+  | 'Catalog-pageSize'
+  | 'Catalog.pageSize'
+  | 'Catalog-pageSizeOption'
+  | 'Catalog.pageSizeOption'
   | 'Catalog-pageStatus'
   | 'Catalog.pageStatus'
   | 'Catalog-previousPage'
@@ -1472,6 +1476,10 @@ export interface AppMessageArgs {
   'Catalog.pageNavigation'?: Record<string, never>;
   'Catalog-pageNumber': { 'page': string | number | Date };
   'Catalog.pageNumber': { 'page': string | number | Date };
+  'Catalog-pageSize'?: Record<string, never>;
+  'Catalog.pageSize'?: Record<string, never>;
+  'Catalog-pageSizeOption': { 'size': string | number | Date };
+  'Catalog.pageSizeOption': { 'size': string | number | Date };
   'Catalog-pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog.pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog-previousPage'?: Record<string, never>;
@@ -2665,6 +2673,10 @@ export interface AppMessages {
   'Catalog.pageNavigation': Record<string, never>;
   'Catalog-pageNumber': { 'page': string | number | Date };
   'Catalog.pageNumber': { 'page': string | number | Date };
+  'Catalog-pageSize': Record<string, never>;
+  'Catalog.pageSize': Record<string, never>;
+  'Catalog-pageSizeOption': { 'size': string | number | Date };
+  'Catalog.pageSizeOption': { 'size': string | number | Date };
   'Catalog-pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog.pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog-previousPage': Record<string, never>;

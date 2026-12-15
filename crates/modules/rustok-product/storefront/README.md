@@ -26,7 +26,8 @@ wires Cart SSR and the optional buyer assets explicitly.
   other modules are not intercepted. The toolbar switches Grid/List using
   `view=list` as presentation state. It retains the current page and scope
   and does not send the layout to the Product or Pricing owner. Embedded
-  previews remain grids. Catalog pagination numbers are bounded and appear
+  previews remain grids. The standalone catalog shows 12 (default), 24, or
+  48 products per page. Size changes start at page one while retaining filters. Catalog pagination numbers are bounded and appear
   only when the owner total, current slice and next-page flag agree. Otherwise
   available previous/next links or the empty-page recovery remain. Page links
   target the start of the results natively; the catalog enhancement focuses

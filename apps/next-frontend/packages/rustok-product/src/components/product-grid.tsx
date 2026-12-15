@@ -21,6 +21,9 @@ import type {
 } from "../api/types";
 import {
   catalogPageHref,
+  catalogPageSizeHref,
+  catalogPageSizes,
+  parseCatalogPageSize,
   catalogViewHref,
   type CatalogViewMode,
   catalogPageTargets,
@@ -111,6 +114,7 @@ export async function ProductGrid({
   const totalPages = Math.max(1, Math.ceil(total / perPage));
 
   const numbered = pagination?.standalone === true;
+  const requestedSize = numbered ? parseCatalogPageSize(pagination?.query.per_page) : undefined;
   const PagerLink = numbered ? CatalogPageLink : Link;
   const resultsHref = pagination?.standalone
     ? catalogPageHref(pagination.path, pagination.query, currentPage)
@@ -130,6 +134,7 @@ export async function ProductGrid({
   const recoveryContext = {
     categoryId: currentCategory,
     view,
+    perPage: requestedSize,
     brandSearch,
     tagId: currentTag,
     brandId: currentBrand,
@@ -166,6 +171,7 @@ export async function ProductGrid({
           locale={locale}
           currentSearch={currentSearch}
           view={view}
+          perPage={requestedSize}
           brandSearch={brandSearch}
           currentCategory={currentCategory}
           currentTag={currentTag}
@@ -279,6 +285,27 @@ export async function ProductGrid({
                 </Button>
               ))}
             </nav>
+            {pagination.standalone && (
+              <nav aria-label={t("pageSize")} className="flex flex-wrap items-center gap-1">
+                <span aria-hidden="true" className="me-1 text-sm text-muted-foreground">{t("pageSize")}</span>
+                {catalogPageSizes.map((size) => requestedSize === size ? (
+                  <span key={size} aria-current="true" className={buttonVariants({ variant: "secondary", size: "sm" })}>
+                    <span className="sr-only">{t("pageSizeOption", { size: formattedPage.format(size) })}</span>
+                    <span aria-hidden="true">{formattedPage.format(size)}</span>
+                  </span>
+                ) : (
+                  <Button key={size} asChild variant="outline" size="sm">
+                    <Link
+                      aria-label={t("pageSizeOption", { size: formattedPage.format(size) })}
+                      href={catalogPageSizeHref(pagination.path, pagination.query, size)}
+                      prefetch={false}
+                    >
+                      {formattedPage.format(size)}
+                    </Link>
+                  </Button>
+                ))}
+              </nav>
+            )}
             <details key={activeSort.label} className="ms-auto min-w-0 text-sm">
               <summary className="cursor-pointer rounded px-2 py-1 font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
                 {t("sortBy")}: {t(activeSort.label)}

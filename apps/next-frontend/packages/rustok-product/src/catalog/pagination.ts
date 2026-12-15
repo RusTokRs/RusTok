@@ -58,6 +58,23 @@ export const catalogSortOptions = [
   { by: "created_at", direction: "asc", label: "sortCreatedOldest" },
 ] as const;
 
+// Keep the largest option within Product's MAX_PUBLISHED_PRODUCTS_PER_PAGE.
+export const catalogPageSizes = [12, 24, 48] as const;
+export type CatalogPageSize = (typeof catalogPageSizes)[number];
+
+export function parseCatalogPageSize(value: unknown): CatalogPageSize {
+  return value === "24" ? 24 : value === "48" ? 48 : catalogPageSizes[0];
+}
+
+/** First page in the new size; keep the rest of the admitted catalog scope. */
+export function catalogPageSizeHref(path: string, query: CatalogQuery | URLSearchParams, size: CatalogPageSize): string {
+  const params = storefrontCatalogContext(query);
+  params.delete("page");
+  if (size === catalogPageSizes[0]) params.delete("per_page");
+  else params.set("per_page", String(size));
+  return catalogHref(path, params);
+}
+
 export type CatalogViewMode = "grid" | "list";
 
 /** Grid is canonical when view is absent, unsupported, or repeated. */
@@ -75,6 +92,7 @@ export function catalogViewHref(path: string, query: CatalogQuery | URLSearchPar
     const values = source.getAll(key);
     if (values.length === 1) params.set(key, values[0]);
   }
+  preserveCatalogPageSize(source, params);
   if (view === "list") params.set("view", view);
   return catalogPageHref(path, params, page);
 }
@@ -95,6 +113,12 @@ function catalogQueryParams(query: CatalogQuery | URLSearchParams): URLSearchPar
 function catalogHref(path: string, params: URLSearchParams): string {
   const query = params.toString();
   return query ? `${path}?${query}` : path;
+}
+
+function preserveCatalogPageSize(source: URLSearchParams, target: URLSearchParams) {
+  const sizes = source.getAll("per_page");
+  const size = parseCatalogPageSize(sizes.length === 1 ? sizes[0] : undefined);
+  if (size !== catalogPageSizes[0]) target.set("per_page", String(size));
 }
 
 /** Keep only discovery and presentation state. Product, SKU, cart, and quote selectors never enter it. */
@@ -131,6 +155,7 @@ export function storefrontCatalogContext(query: CatalogQuery | URLSearchParams):
   if (brandSearch) result.set("brand_search", brandSearch);
   const views = source.getAll("view");
   if (views.length === 1 && parseCatalogView(views[0]) === "list") result.set("view", "list");
+  preserveCatalogPageSize(source, result);
   const pages = source.getAll("page");
   const page = parseCatalogPage(pages.length === 1 ? pages[0] : undefined);
   if (page > 1) result.set("page", String(page));
@@ -179,6 +204,7 @@ export function catalogPageHref(path: string, query: CatalogQuery | URLSearchPar
 export interface CatalogRecoveryContext extends CatalogPriceRange {
   categoryId: string;
   view?: CatalogViewMode;
+  perPage?: CatalogPageSize;
   brandSearch?: string;
   tagId?: string;
   brandId?: string;
@@ -197,6 +223,7 @@ function catalogRecoveryParams(context: CatalogRecoveryContext, search?: string)
   return storefrontCatalogContext({
     search,
     view: context.view,
+    per_page: context.perPage === undefined ? undefined : String(context.perPage),
     brand_search: context.brandSearch,
     category_id: categoryId,
     tag_id: context.tagId,

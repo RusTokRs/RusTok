@@ -24,7 +24,7 @@ import {
 } from "./api/products.ts";
 import {
   catalogAppliedAttributesHref, catalogPageHref, catalogPageTargets, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
-  catalogViewHref, normalizeCatalogSort, parseCatalogPage, parseCatalogView, recoverEmptyCatalogHref,
+  catalogPageSizeHref, catalogViewHref, normalizeCatalogSort, parseCatalogPage, parseCatalogPageSize, parseCatalogView, recoverEmptyCatalogHref,
   resetCatalogFilters, standaloneCatalogCardQuery, standaloneCatalogPageTargets, storefrontCatalogReturnHref, verifiedCatalogLastPage,
 } from "./catalog/pagination.ts";
 import {
@@ -57,6 +57,33 @@ test("catalog layout keeps discovery and page without carrying buyer state", () 
   const back = new URL(storefrontCatalogReturnHref("ru", url.search), url);
   assert.equal(back.searchParams.get("view"), "list");
   assert.equal(back.searchParams.get("brand_search"), "Acme");
+});
+
+test("standalone page size resets only the page and round-trips with catalog controls", () => {
+  for (const invalid of [undefined, "12", "024", " 24", "49", "100", ["24", "24"]]) {
+    assert.equal(parseCatalogPageSize(invalid), 12);
+  }
+  assert.equal(parseCatalogPageSize("24"), 24);
+  assert.equal(parseCatalogPageSize("48"), 48);
+  const path = "/ru/products";
+  const origin = "https://shop.example";
+  const query = {
+    search: "winter", brand_search: "Acme", view: "list", sort_by: "created_at",
+    currency: "EUR", min_price: "1.5", attribute_filters: "color=red", page: "4",
+    per_page: ["24", "48"], cart_id: "private",
+  };
+  const changed = new URL(catalogPageSizeHref(path, query, 48), origin);
+  assert.deepEqual(Object.fromEntries(changed.searchParams), {
+    search: "winter", brand_search: "Acme", view: "list", sort_by: "created_at",
+    currency: "EUR", min_price: "1.5", attribute_filters: "color=red", per_page: "48",
+  });
+  assert.equal(new URL(catalogPageSizeHref(path, changed.searchParams, 12), origin).searchParams.has("per_page"), false);
+  assert.equal(new URL(catalogViewHref(path, changed.searchParams, 2, "grid"), origin).searchParams.get("per_page"), "48");
+  assert.equal(new URL(resetCatalogFilters(path, changed.searchParams), origin).searchParams.get("per_page"), "48");
+  const card = storefrontProductHref("ru", "cup", "aaaaaaaa-1111-4444-abcd-111111111111", "EUR", Object.fromEntries(changed.searchParams));
+  const back = new URL(storefrontCatalogReturnHref("ru", new URL(card, origin).search), origin);
+  assert.equal(back.searchParams.get("per_page"), "48");
+  assert.equal(new URL(storefrontCatalogReturnHref("ru", "?per_page=24&per_page=24"), origin).searchParams.has("per_page"), false);
 });
 
 test("catalog retry preserves the requested bounded page and normalized controls", () => {

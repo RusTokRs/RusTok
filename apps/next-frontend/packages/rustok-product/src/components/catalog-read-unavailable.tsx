@@ -8,7 +8,7 @@ import { forLocale } from "@rustok/next-fluent/server";
 import { Button } from "@/shared/ui/base/button";
 import Link from "@/shared/locale/shopper-navigation";
 import { parseAttributeFilter, serializeAttributeFilters } from "../catalog/facets";
-import { catalogAppliedAttributesHref, type CatalogViewMode } from "../catalog/pagination";
+import { catalogAppliedAttributesHref, type CatalogPageSize, type CatalogViewMode } from "../catalog/pagination";
 
 interface CatalogReadUnavailableProps {
   locale: string;
@@ -18,6 +18,7 @@ interface CatalogReadUnavailableProps {
   controls: {
     search?: string;
     view?: CatalogViewMode;
+    perPage?: CatalogPageSize;
     brandSearch?: string;
     categoryId?: string;
     tagId?: string;
@@ -39,6 +40,7 @@ export async function CatalogReadUnavailable({ locale, path, page, controls, pri
   const state = {
     categoryId: controls.categoryId ?? "",
     view: controls.view,
+    perPage: controls.perPage,
     brandSearch: controls.brandSearch,
     tagId: controls.tagId,
     brandId: controls.brandId,

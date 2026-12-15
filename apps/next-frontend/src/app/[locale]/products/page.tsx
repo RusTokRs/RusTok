@@ -32,6 +32,7 @@ import {
   normalizeCatalogSort,
   parseAttributeFilters,
   parseCatalogPage,
+  parseCatalogPageSize,
   parseCatalogView,
   parseBrandDirectorySearch,
   parseCatalogTagId,
@@ -88,7 +89,7 @@ export default async function ProductsCatalogPage({
   const page = parseCatalogPage(query.page);
   const view = parseCatalogView(query.view);
   const brandSearch = parseBrandDirectorySearch(query.brand_search);
-  const perPage = 12;
+  const perPage = parseCatalogPageSize(query.per_page);
   const rawCurrency = typeof query.currency === "string" ? query.currency.trim() : undefined;
   const currencyCode = rawCurrency && /^[A-Za-z]{3}$/.test(rawCurrency)
     ? rawCurrency.toUpperCase() : undefined;
@@ -121,7 +122,7 @@ export default async function ProductsCatalogPage({
   const catalogText = await getTranslations("Catalog");
   const catalogPath = localizedPath(locale, "/products");
   const catalogQuery = catalogNavigationParams({
-    categoryId: categoryId ?? "", tagId, brandId, currencyCode, sortBy, sortDirection, view, brandSearch, ...range,
+    categoryId: categoryId ?? "", tagId, brandId, currencyCode, sortBy, sortDirection, view, brandSearch, perPage, ...range,
   }, serializeAttributeFilters(attributeFilters), search);
   const brandDirectoryControls = new URLSearchParams(catalogQuery);
   if (page > 1) brandDirectoryControls.set("page", String(page));
@@ -214,7 +215,7 @@ export default async function ProductsCatalogPage({
             />
           </>
         ) : (
-          <CatalogReadUnavailable locale={locale} path={retryPath} page={page} controls={{ ...filter, view, brandSearch }} priceError={priceError} />
+          <CatalogReadUnavailable locale={locale} path={retryPath} page={page} controls={{ ...filter, view, brandSearch, perPage }} priceError={priceError} />
         )}
       </div>
     </main>

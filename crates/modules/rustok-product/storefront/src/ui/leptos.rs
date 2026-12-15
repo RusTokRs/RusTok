@@ -52,6 +52,8 @@ pub fn ProductView() -> impl IntoView {
         read_route_query_value(&route_context, "attribute_filters"),
     )
     .with_currency_code(read_route_query_value(&route_context, "currency"));
+    catalog_input.per_page = crate::core::catalog_page_size(route_context.query_value("per_page"));
+    let per_page_field = crate::core::catalog_page_size_field(catalog_input.per_page).1;
     let tag_id = match crate::catalog_controls::parse_catalog_tag_id(route_context.query_value("tag_id")) {
         Ok(tag_id) => tag_id,
         Err(_) => {
@@ -132,7 +134,7 @@ pub fn ProductView() -> impl IntoView {
     let list_view = crate::core::catalog_list_view(&route_context);
     let brand_search = crate::core::catalog_brand_search(route_context.query_value("brand_search"));
     let brand_base = facet_route_base.clone();
-    let facet_route_base = apply_ui_query_pairs(&facet_route_base, &[("brand_search", brand_search.clone()), ("view", list_view.then(|| "list".to_owned()))]);
+    let facet_route_base = apply_ui_query_pairs(&facet_route_base, &[("brand_search", brand_search.clone()), ("view", list_view.then(|| "list".to_owned())), ("per_page", per_page_field.clone())]);
     let page = parse_catalog_page(route_context.query_value("page"));
     let catalog_only = route_input.product_id.is_none() && route_input.handle.is_none();
     let catalog_return_href = StoredValue::new((!catalog_only).then(|| {
@@ -441,6 +443,7 @@ pub fn ProductView() -> impl IntoView {
                         {sidebar_min_price.map(|value| view! { <input type="hidden" name="min_price" value=value /> })}
                         {sidebar_max_price.map(|value| view! { <input type="hidden" name="max_price" value=value /> })}
                         {list_view.then(|| view! { <input type="hidden" name="view" value="list" /> })}
+                        {per_page_field.map(|size| view! { <input type="hidden" name="per_page" value=size /> })}
                         {brand_search.map(|value| view! { <input type="hidden" name="brand_search" value=value /> })}
                         {current_brand_id.map(|value| view! { <input type="hidden" name="brand_id" value=value /> })}
                         {current_tag_id.map(|value| view! { <input type="hidden" name="tag_id" value=value /> })}
@@ -512,7 +515,7 @@ pub fn ProductView() -> impl IntoView {
                                 match resource.await {
                                     Ok(data) => view! {
                                         <CatalogRail catalog=data.products controls=results_controls.get_value()
-                                            catalog_options=catalog_options_resource catalog_facets=catalog_facets_resource />
+                                            standalone=catalog_only catalog_options=catalog_options_resource catalog_facets=catalog_facets_resource />
                                     }.into_any(),
                                     Err(err) => if let Some((href, label, remove_brand)) = catalog_retry.get_value() {
                                         view! {
@@ -1512,6 +1515,7 @@ fn CatalogSortMenu(route_context: UiRouteContext, catalog_base: String) -> impl 
 fn CatalogRail(
     catalog: ProductList,
     controls: crate::catalog_controls::CatalogListInput,
+    standalone: bool,
     catalog_options: Resource<transport::TransportResult<crate::model::ProductCatalogSearchOptions>>,
     catalog_facets: Resource<Option<transport::TransportResult<Vec<crate::model::ProductCatalogFacet>>>>,
 ) -> impl IntoView {
@@ -1590,6 +1594,8 @@ fn CatalogRail(
             </a>
         }
     });
+    let controls_page_size = standalone
+        .then(|| controls.per_page.unwrap_or(crate::core::CATALOG_PER_PAGE));
     let active_filters = if controls.attribute_filters.is_empty() {
         None
     } else {
@@ -1620,6 +1626,35 @@ fn CatalogRail(
         })
     };
 
+    let page_size = controls_page_size.map(|size| {
+        let label = t(locale.as_deref(), "product-list-per-page", "Products per page");
+        view! {
+            <nav aria-label=label.clone() class="flex flex-wrap items-center gap-1">
+                <span class="text-sm text-muted-foreground">{label}":"</span>
+                {crate::core::CATALOG_PAGE_SIZES.into_iter().map(|choice| {
+                    let option_label = crate::i18n::format(
+                        locale.as_deref(), "product-list-per-page-option",
+                        Some(&rustok_ui_i18n::fluent_args!("size" => choice.to_string())),
+                        &format!("{choice} products per page"),
+                    );
+                    if choice == size {
+                        return view! {
+                            <span aria-current="true" class=button_classes(ButtonVariant::Secondary, Size::Sm, None)>
+                                <span class="sr-only">{option_label}</span><span aria-hidden="true">{choice}</span>
+                            </span>
+                        }.into_any();
+                    }
+                    let mut fields = navigation_fields.clone();
+                    fields.push(crate::core::catalog_page_size_field(Some(choice)));
+                    let href = apply_ui_query_pairs(&module_route_base, &fields);
+                    view! {
+                        <a data-product-catalog-link="" href=href aria-label=option_label
+                            class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{choice}</a>
+                    }.into_any()
+                }).collect_view()}
+            </nav>
+        }
+    });
     let results_title = view_model.title;
     let total_label = view_model.total_label;
     let toolbar = view! {
@@ -1630,6 +1665,7 @@ fn CatalogRail(
             </div>
             <div class="ms-auto flex min-w-0 flex-wrap items-start gap-2">
                 <CatalogSortMenu route_context=route_context.clone() catalog_base=module_route_base.clone() />
+                {page_size}
                 <nav aria-label=layout_label class="flex flex-wrap gap-1">
                     <a data-product-catalog-link="" href=grid_href aria-current=(!list_view).then_some("true")
                         class=button_classes(if list_view { ButtonVariant::Outline } else { ButtonVariant::Secondary }, Size::Sm, None)>{grid_label}</a>

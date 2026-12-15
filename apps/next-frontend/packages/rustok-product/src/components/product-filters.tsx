@@ -33,13 +33,14 @@ import {
   parseAttributeFilters,
   serializeAttributeFilters,
 } from "../catalog/facets";
-import { catalogNavigationParams, resetCatalogFilters, type CatalogViewMode } from "../catalog/pagination";
+import { catalogNavigationParams, resetCatalogFilters, type CatalogPageSize, type CatalogViewMode } from "../catalog/pagination";
 
 interface ProductFiltersProps {
   categoryOptions: ProductCatalogSearchOption[];
   locale: string;
   currentSearch?: string;
   view?: CatalogViewMode;
+  perPage?: CatalogPageSize;
   brandSearch?: string;
   currentCategory?: string;
   currentTag?: string;
@@ -62,6 +63,7 @@ export function ProductFilters({
   locale,
   currentSearch = "",
   view,
+  perPage,
   brandSearch,
   currentCategory = "",
   currentTag,
@@ -95,6 +97,7 @@ export function ProductFilters({
     {
       search: currentSearch,
       view,
+      perPage,
       brandSearch,
       categoryId: currentCategory,
       tagId: currentTag,
@@ -110,7 +113,7 @@ export function ProductFilters({
   );
 
   const appliedParams = () => catalogNavigationParams({
-    categoryId: currentCategory, view, brandSearch, tagId: currentTag, brandId: currentBrand, minPrice, maxPrice, currencyCode,
+    categoryId: currentCategory, view, perPage, brandSearch, tagId: currentTag, brandId: currentBrand, minPrice, maxPrice, currencyCode,
     sortBy: currentSortBy, sortDirection: currentSortDirection,
   }, serializeAttributeFilters(currentAttributeFilters), currentSearch);
   const updateParam = (key: string, value: string) => {
