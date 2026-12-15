@@ -295,6 +295,13 @@ target work and evidence, not functionality that already exists.
   RBAC permission authorizer/policy sources to the fixed corpus (15 files);
   these are production-path review inputs, not verified positive findings.
   Input main: `d77f9483ad43f41152cb5bde6f629cb5a8531596`.
+- D04.3 public-contract verification slice: add an end-to-end CLI regression
+  for migrated SQL and ignored-validation rules, covering shifted baseline
+  identity, added identical occurrences, original lexical/AST provenance,
+  JSON/CSV/Markdown and strict exit status. Authored, unrun. Existing CI
+  Doctor job already runs the crate test suite; the explicitly ignored
+  corpus runner still requires a separate invocation. No new workflow or
+  scheduled checks introduced. Input main: `b8aa0b361dca0a32ebcdd738faae5dd6a47d7791`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -303,7 +310,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 final diagnostic-coordinate reconciliation (see above).
+- Latest implementation slice: D04.3 public-contract verification (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
