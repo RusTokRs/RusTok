@@ -486,12 +486,15 @@ fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
         )
     }
 
-    let mut counts = BTreeMap::<_, BTreeMap<&str, usize>>::new();
+    // Keep the diagnostic cause separate from the source text, without copying either.
+    let mut counts = BTreeMap::<_, BTreeMap<&str, BTreeMap<&str, usize>>>::new();
     for finding in previous {
         *counts
             .entry(kind(finding))
             .or_default()
-            .entry(&finding.content)
+            .entry(finding.content.as_str())
+            .or_default()
+            .entry(finding.message.as_str())
             .or_default() += 1;
     }
     let before = findings.len();
@@ -499,6 +502,7 @@ fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
         let Some(count) = counts
             .get_mut(&kind(finding))
             .and_then(|sources| sources.get_mut(finding.content.as_str()))
+            .and_then(|messages| messages.get_mut(finding.message.as_str()))
             .filter(|count| **count > 0)
         else {
             return true;

@@ -1721,7 +1721,6 @@ fn check_rules(
                             "Move '{dev_crate}' to [dependencies] (with optional feature gating if needed) or gate the usage behind #[cfg(test)]."
                         ),
                     );
-                    break;
                 }
             }
         }

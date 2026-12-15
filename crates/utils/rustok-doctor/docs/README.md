@@ -54,7 +54,9 @@ toward the baseline's existing-findings total. Patch source snapshots are kept
 only for files with selected findings that have remediation suggestions.
 
 Each baseline occurrence offsets one finding with the same rule, diagnostic
-name, displayed source text, severity, and confidence in the corresponding file.
+name, displayed source text, diagnostic message, severity, and confidence in the
+corresponding file. Distinct diagnostic causes on the same source line do not
+cancel each other, including when a manifest changes or a file moves between crates.
 Line number shifts preserve matches. Identical repeated occurrences are
 interchangeable for this comparison. With `--json`, `baseline.commit` identifies
 the exact comparison commit and `baseline.existing_findings` counts the matches

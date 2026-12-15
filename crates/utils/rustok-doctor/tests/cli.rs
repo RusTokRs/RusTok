@@ -1181,6 +1181,57 @@ fn only_new_follows_renames_and_uses_the_base_manifest() {
 }
 
 #[test]
+fn only_new_preserves_distinct_dependency_causes_on_unchanged_or_renamed_lines() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    for owner in ["first", "second"] {
+        fs::create_dir_all(root.join(owner).join("src")).unwrap();
+    }
+    let alpha_dev = "[dependencies]\nbeta = '1'\n[dev-dependencies]\nalpha = '1'\n";
+    let beta_dev = "[dependencies]\nalpha = '1'\n[dev-dependencies]\nbeta = '1'\n";
+    let both_dev = "[dev-dependencies]\nalpha = '1'\nbeta = '1'\n";
+    let manifest = root.join("first/Cargo.toml");
+    fs::write(&manifest, alpha_dev).unwrap();
+    fs::write(root.join("second/Cargo.toml"), beta_dev).unwrap();
+    fs::write(
+        root.join("first/src/lib.rs"),
+        "use alpha::A; use beta::B;\ninclude!(\"existing.rs\");\n",
+    )
+    .unwrap();
+    git(root, &["add", "."]);
+    git(root, &[
+        "-c", "user.name=Doctor Test", "-c", "user.email=doctor@example.invalid",
+        "commit", "-qm", "baseline",
+    ]);
+
+    let check = |expected_existing, expected_file: &str| {
+        let output = doctor(root, &["--diff", "HEAD", "--only-new", "--strict", "--json"]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["baseline"]["existing_findings"], expected_existing);
+        assert_eq!(report["total_findings"], 1);
+        let finding = &report["findings"][0];
+        assert_eq!(finding["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+        assert_eq!(finding["file"], expected_file);
+        assert!(finding["message"].as_str().unwrap().contains("'beta'"));
+    };
+
+    // A different cause on the same line must not match the old finding.
+    fs::write(&manifest, beta_dev).unwrap();
+    check(1, "first/src/lib.rs");
+
+    // Both causes must be emitted, even when the first one already existed.
+    fs::write(&manifest, both_dev).unwrap();
+    check(2, "first/src/lib.rs");
+
+    // Moving unchanged source to a crate with another manifest changes the cause.
+    fs::write(&manifest, alpha_dev).unwrap();
+    git(root, &["mv", "first/src/lib.rs", "second/src/lib.rs"]);
+    check(1, "second/src/lib.rs");
+}
+
+#[test]
 fn only_new_requires_a_git_base_and_rejects_unpaired_compiler_diagnostics() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
