@@ -980,3 +980,32 @@ fn fluent_datetime_rejects_even_unambiguous_civil_literals_with_zone() {
         assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
     }
 }
+
+#[test]
+fn datetime_default_style_is_implicit_medium_and_zone_is_utc() {
+    const SOURCE: &str = r#"
+default = { DATETIME($date) }
+medium = { DATETIME($date, dateStyle: "medium") }
+zone = { DATETIME($date, timeZone: "UTC") }
+nested = { DATETIME(DATETIME($date), timeStyle: "medium", hourCycle: "h23") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-GB", SOURCE)];
+    let eager = UiMessages::new("en-GB", BUNDLES);
+    let lazy = LazyUiMessages::new("en-GB", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(date = "2025-01-01T00:15:00+01:00");
+    for (key, expected) in [
+        ("default", "31 Dec 2024"),
+        ("medium", "31 Dec 2024"),
+        ("zone", "31 Dec 2024"),
+        ("nested", "23:15:00"),
+    ] {
+        for result in [
+            eager.try_format(Some("en-GB"), key, Some(&args)),
+            lazy.try_format(Some("en-GB"), key, Some(&args)),
+            prepared.try_format(Some("en-GB"), key, Some(&args)),
+        ] {
+            assert_eq!(strip_isolates(&result.unwrap()), expected, "{key}");
+        }
+    }
+}

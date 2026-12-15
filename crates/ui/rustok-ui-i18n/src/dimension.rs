@@ -68,6 +68,7 @@ impl UiPercentFormatter {
     ) -> String {
         // The input boundary is at most 256 bytes, far below the fixed_decimal
         // i16 magnitude limit even after the two-place shift.
+        let original_sign = decimal.sign;
         decimal.multiply_pow10(2);
         decimal.trim_start();
         // A maximum is a precision ceiling, not a request to discard
@@ -84,6 +85,9 @@ impl UiPercentFormatter {
         .max(minimum_fraction.unwrap_or(0));
         let actual_scale = -(*decimal.magnitude_range().start()).min(0);
         decimal.pad_end(-actual_scale.max(scale_floor));
+        // Match NUMBER and Intl signDisplay:auto even when a negative ratio
+        // rounds to zero after scaling; no change to the selected precision.
+        decimal.sign = original_sign;
         self.formatter.format(&decimal).to_string()
     }
 }

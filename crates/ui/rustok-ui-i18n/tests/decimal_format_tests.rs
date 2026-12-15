@@ -1229,3 +1229,38 @@ nested-padding = { NUMBER(NUMBER($n, minimumIntegerDigits: 4, useGrouping: 0), m
         }
     }
 }
+
+#[test]
+fn number_defaults_preserve_visible_precision_instead_of_rounding_to_three_digits() {
+    const SOURCE: &str = r#"
+plain = { NUMBER($n) }
+floor = { NUMBER($n, minimumFractionDigits: 2) }
+literal = { NUMBER(1.2300) }
+nested = { NUMBER(NUMBER($n, minimumFractionDigits: 4)) }
+category = { NUMBER(1.0000) ->
+    [one] one
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, n, expected) in [
+        ("plain", 1.23456789, "1.23456789"),
+        ("plain", 1e-19, "0.0000000000000000001"),
+        ("floor", 1.23456789, "1.23456789"),
+        ("literal", 0.0, "1.2300"),
+        ("nested", 1.0, "1.0000"),
+        ("category", 0.0, "other"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}");
+        }
+    }
+}

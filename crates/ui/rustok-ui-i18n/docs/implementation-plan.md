@@ -901,3 +901,26 @@ The common regression vectors cover spring gaps, fall overlaps with both
 offsets, civil values without a zone, leap/century boundaries, and year rollover.
 Default date style and other ECMA-402 options remain separate parity work.
 Scoped verification remains pending.
+
+### Formatter defaults: portable subset and remaining policy differences
+
+Decimal NUMBER preserves the admitted visible fraction (up to 19 digits)
+unless an explicit precision ceiling or significant-digit mode changes it.
+Do not substitute Intl's ordinary three-fraction-digit default. Rust PERCENT
+also preserves the original sign after scaling and rounding, including zero.
+The default regression vectors distinguish native defaults from portable
+explicit options rather than pretending all defaults already match.
+
+| Function | Rust default | Next default | Portable usage today |
+| --- | --- | --- | --- |
+| NUMBER | Preserve visible fraction and grouping | Preserve visible fraction and grouping | NUMBER with explicit precision if rounding is needed |
+| DATETIME | Medium date; UTC | Native numeric date; configured zone or UTC | Explicit dateStyle and zone for instants; civil dates without zone |
+| CURRENCY | Exact supplied scale; explicit currency | Currency minor-unit precision; USD if omitted | Explicit uppercase code and domain-scaled string; Next explicit matching precision |
+| PERCENT | Exact scaled ratio; no rounding | Intl integer percent | Explicit matching minimum/maximum fraction digits when rounding is intended |
+
+Keep the money domain's exact scale and separate numeric selectors. Do not
+change the existing Rust defaults to simulate Intl's implicit money rounding.
+Next runtime changes require its repository-prescribed build and dist check,
+which are unavailable in this session. Matching vectors and separate
+default-policy regressions are authored, not executed. Default date style,
+currency admission and percent defaults still need Next implementation work.

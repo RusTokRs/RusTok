@@ -530,3 +530,52 @@ fn direct_display_functions_reject_invalid_catalog_options_and_selectors() {
         assert!(matches!(extract_locale_entry_schemas("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
     }
 }
+
+#[test]
+fn percent_default_scale_and_signed_zero_are_preserved() {
+    const SOURCE: &str = r#"
+plain = { PERCENT($ratio) }
+floor = { PERCENT($ratio, minimumFractionDigits: 2) }
+fixed = { PERCENT($ratio, minimumFractionDigits: 2, maximumFractionDigits: 2) }
+whole = { PERCENT($ratio, maximumFractionDigits: 0) }
+money = { CURRENCY($amount, currency: "USD") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, ratio, expected) in [
+        ("plain", "0.1250", "12.50%"),
+        ("plain", "0.125678", "12.5678%"),
+        ("floor", "0.125678", "12.5678%"),
+        ("plain", "-0.0000", "-0.00%"),
+        ("fixed", "-0.00004", "-0.00%"),
+        ("fixed", "0.00004", "0.00%"),
+        ("fixed", "-0.00005", "-0.01%"),
+        ("whole", "-0.004", "-0%"),
+        ("whole", "-0.005", "-1%"),
+    ] {
+        let args = fluent_args!(ratio = ratio);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}: {ratio}");
+        }
+    }
+    for (amount, expected) in [
+        ("12", "$12"),
+        ("12.3456", "$12.3456"),
+        ("9007199254740993.2500", "$9,007,199,254,740,993.2500"),
+    ] {
+        let args = fluent_args!(amount = amount);
+        for result in [
+            eager.try_format(Some("en-US"), "money", Some(&args)),
+            lazy.try_format(Some("en-US"), "money", Some(&args)),
+            prepared.try_format(Some("en-US"), "money", Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected);
+        }
+    }
+}
