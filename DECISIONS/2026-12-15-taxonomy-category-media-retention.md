@@ -144,3 +144,9 @@ migration or exposed by the existing editor. The storage checks do not prove
 Media ownership, cross-row uniqueness, ABA fencing or retention. Rollback refuses
 to drop populated slots. Do not populate them outside the coordinated writer and
 retention cutover. The proposal remains unaccepted; enforcement is not enabled.
+
+The staged confirmed-retain port and Distribution adapter now exist. The adapter
+uses one supplied Media read/write pair, assignment-scoped command identity and
+exact current lookup after receipt validation. It is not registered or called by
+existing writers. Host authority pairing and authorization, local slot commit,
+committed-detachment delivery and backfill remain required before activation.

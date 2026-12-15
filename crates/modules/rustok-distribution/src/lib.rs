@@ -53,6 +53,10 @@ pub mod product_index;
 mod product_scope;
 #[cfg(feature = "mod-product")]
 mod product_taxonomy_port;
+#[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+mod taxonomy_category_media_retention;
+#[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+pub use taxonomy_category_media_retention::TaxonomyCategoryMediaRetentionAdapter;
 
 use rustok_auth::AuthModule;
 use rustok_cache::CacheModule;

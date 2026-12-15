@@ -93,3 +93,12 @@ values. Both features and both registry entries are necessary. Missing policy
 or settings ports yield no reader. A previous pair entry or unresolved tenant
 row blocks enrichment until a reviewed transition. No pair feature, module,
 worker or independent settings writer is registered.
+
+## Staged Category Media retention adapter
+
+With `mod-taxonomy` and `mod-media`, `TaxonomyCategoryMediaRetentionAdapter::new`
+accepts one selected `MediaAssetPorts` pair and implements Taxonomy's confirmed
+retain contract. It checks exact tenant/asset/assignment/owner identity on the
+retain response and a fresh lookup. It is not registered automatically; the host
+must prove paired public-delivery and retention authority and owner namespace
+admission before activation. No release or presentation mutation is implemented.

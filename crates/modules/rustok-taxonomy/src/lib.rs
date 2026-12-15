@@ -62,7 +62,8 @@ pub use category_hierarchy::{MAX_TAXONOMY_CATEGORY_DEPTH, lock_category_hierarch
 #[cfg(feature = "server")]
 pub use category_presentation::{
     PreparedModuleCategoryImage, TAXONOMY_CATEGORY_ICON_KEY_MAX_BYTES,
-    TaxonomyCategoryMediaReferenceValidator, apply_prepared_module_category_image_in_tx,
+    TaxonomyCategoryMediaReferenceValidator, TaxonomyCategoryMediaRetentionPort,
+    apply_prepared_module_category_image_in_tx,
     normalize_taxonomy_category_color, normalize_taxonomy_category_icon_key,
 };
 #[cfg(feature = "server")]

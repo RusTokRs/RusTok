@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::Utc;
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, PortContext, PortError, Resource};
 use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
@@ -33,6 +33,20 @@ pub trait TaxonomyCategoryMediaReferenceValidator: Send + Sync {
         tenant_id: Uuid,
         media_id: TaxonomyCategoryMediaId,
     ) -> TaxonomyResult<()>;
+}
+
+/// Retain and confirm a new, owner-allocated Category slot assignment through
+/// the selected Media authority. The caller owns authorization, a fresh UUID
+/// per assignment, and local CAS. A successful call is not a committed slot.
+/// No release operation is exposed before committed-detachment delivery exists.
+#[async_trait]
+pub trait TaxonomyCategoryMediaRetentionPort: Send + Sync {
+    async fn retain_confirmed(
+        &self,
+        context: PortContext,
+        media_id: TaxonomyCategoryMediaId,
+        assignment_id: Uuid,
+    ) -> Result<(), PortError>;
 }
 
 /// Bound Taxonomy authorization and Media validation. Only the owner can

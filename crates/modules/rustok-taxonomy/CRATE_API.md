@@ -95,3 +95,10 @@
   persistence entities or creating a Taxonomy -> Forum dependency. Its real-owner
   transaction/rollback tests and the strict-reader missing-placement regression
   are authored but unexecuted until a Rust-enabled environment runs them.
+
+## Staged Category Media retention
+
+`TaxonomyCategoryMediaRetentionPort::retain_confirmed` is the narrow owner-side
+contract for an already authorized, newly allocated slot identity. A success
+requires current exact hold confirmation. It is not a local presentation commit,
+public delivery guarantee or release authorization. No active writer uses it yet.
