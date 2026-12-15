@@ -601,7 +601,9 @@ fn insert_schema_node(
 /// strategy. Units are not measured heap bytes. The budget is independent of reference-chain depth.
 pub const MAX_SCHEMA_EXPANSION_UNITS: usize = 16 * 1024 * 1024;
 
-/// Aggregate retained variable-schema budget for a strict multi-locale catalog.
+/// Aggregate retained public schema budget for a strict multi-locale catalog.
+/// This accounts for entries, values, attributes and variable names, including
+/// schemas with no caller variables. Units are not measured heap bytes.
 pub(crate) const MAX_CATALOG_SCHEMA_UNITS: usize = 64 * 1024 * 1024;
 
 pub(crate) fn charge_retained_catalog_schema(
@@ -609,16 +611,23 @@ pub(crate) fn charge_retained_catalog_schema(
     remaining: &mut usize,
     schemas: &LocaleSchema,
 ) -> Result<(), BundleBuildError> {
-    for entry in schemas.values() {
-        for schema in entry.value.iter().chain(entry.attributes.values()) {
+    let mut charge = |cost: usize| -> Result<(), BundleBuildError> {
+        *remaining = remaining.checked_sub(cost).ok_or_else(|| {
+            BundleBuildError::SchemaExpansionLimit {
+                locale: locale.to_string(),
+                max_units: MAX_CATALOG_SCHEMA_UNITS,
+            }
+        })?;
+        Ok(())
+    };
+    for (message, entry) in schemas {
+        charge(64usize.saturating_add(message.len()))?;
+        for (name_len, schema) in entry.value.iter().map(|value| (0, value)).chain(
+            entry.attributes.iter().map(|(name, schema)| (name.len(), schema)),
+        ) {
+            charge(64usize.saturating_add(name_len))?;
             for variable in &schema.variables {
-                let cost = 64usize.saturating_add(variable.len());
-                *remaining = remaining.checked_sub(cost).ok_or_else(|| {
-                    BundleBuildError::SchemaExpansionLimit {
-                        locale: locale.to_string(),
-                        max_units: MAX_CATALOG_SCHEMA_UNITS,
-                    }
-                })?;
+                charge(64usize.saturating_add(variable.len()))?;
             }
         }
     }
@@ -1883,7 +1892,9 @@ mod retained_schema_budget_tests {
                 attributes: BTreeMap::from([(String::from("label"), schema)]),
             },
         )]);
-        let mut remaining = 4 * (64 + 4);
+        let per_locale = (64 + "message".len()) + 64 + (64 + "label".len())
+            + 2 * (64 + "name".len());
+        let mut remaining = 2 * per_locale;
         charge_retained_catalog_schema("en", &mut remaining, &entries).unwrap();
         charge_retained_catalog_schema("fr", &mut remaining, &entries).unwrap();
         assert_eq!(remaining, 0);
@@ -1893,4 +1904,32 @@ mod retained_schema_budget_tests {
                 if locale == "de" && max_units == MAX_CATALOG_SCHEMA_UNITS
         ));
     }
+    #[test]
+    fn retained_budget_counts_empty_values_and_attribute_only_entries() {
+        let empty = MessageSchema { variables: BTreeSet::new() };
+        let entries = BTreeMap::from([
+            (
+                String::from("plain"),
+                MessageEntrySchema { value: Some(empty.clone()), attributes: BTreeMap::new() },
+            ),
+            (
+                String::from("field"),
+                MessageEntrySchema {
+                    value: None,
+                    attributes: BTreeMap::from([(String::from("hint"), empty)]),
+                },
+            ),
+        ]);
+        let cost = (64 + 5) + 64 + (64 + 5) + (64 + 4);
+        let mut remaining = cost;
+        charge_retained_catalog_schema("en", &mut remaining, &entries).unwrap();
+        assert_eq!(remaining, 0);
+        let mut remaining = cost - 1;
+        assert!(matches!(
+            charge_retained_catalog_schema("en", &mut remaining, &entries),
+            Err(BundleBuildError::SchemaExpansionLimit { locale, max_units })
+                if locale == "en" && max_units == MAX_CATALOG_SCHEMA_UNITS
+        ));
+    }
+
 }

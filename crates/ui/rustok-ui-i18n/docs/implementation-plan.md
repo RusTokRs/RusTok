@@ -798,3 +798,13 @@ value and attribute variable sets across locales against a 64 Mi-unit budget.
 This supplements the independent per-resource expansion budget without adding
 new error variants or changing lazy/lenient admission. Units are a retention
 proxy, not an exact heap measurement. Verification pending.
+
+### Retained schema structure accounting
+
+The aggregate strict-catalog schema budget now charges public message owners,
+value and attribute patterns, and each retained caller variable. Previously a
+large collection of variable-free entries consumed no aggregate schema units.
+The 64 Mi-unit limit, error variant and per-resource variable expansion
+accounting remain unchanged. The structural charge is logical, not a measured
+allocation size; lenient and lazy runtime loading still do not retain a global
+schema map.

@@ -350,8 +350,10 @@ sets are not materialized or charged as public caller schemas. Exceeding the bud
 `BundleBuildError::SchemaExpansionLimit`; it is not a measured memory cap or
 a limit on reference depth, catalog count, or raw FTL source size. Strict
 multi-locale validation and construction also share a 67,108,864-unit budget
-for retained public variable sets across all locale schemas, with the same
-64-plus-name-length accounting. The per-resource expansion budget remains
+for retained public entries, value/attribute patterns and variable sets across all
+locale schemas. Each entry, pattern and variable costs 64 logical units plus
+its retained identifier length (a value pattern has no separate identifier).
+Empty variable sets therefore cannot bypass the aggregate budget. The per-resource expansion budget remains
 independent; lazy and lenient construction do not retain all locale schemas.
 
 The patched Fluent resolver reports failed registered functions as
