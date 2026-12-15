@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "crates/ui/rustok-ui-i18n/**"
+      - "crates/utils/fluent-bundle-vendored/**"
       - "crates/libs/rustok-api/**"
       - "crates/libs/rustok-core/src/i18n.rs"
       - "crates/libs/rustok-core/src/field_schema.rs"
@@ -68,6 +69,7 @@ on:
   pull_request:
     paths:
       - "crates/ui/rustok-ui-i18n/**"
+      - "crates/utils/fluent-bundle-vendored/**"
       - "crates/libs/rustok-api/**"
       - "crates/libs/rustok-core/src/i18n.rs"
       - "crates/libs/rustok-core/src/field_schema.rs"
