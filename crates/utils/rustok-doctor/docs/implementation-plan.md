@@ -17,8 +17,11 @@ target work and evidence, not functionality that already exists.
 - D01.2 implementation slice: syntactic value/read-or-move, direct write,
   compound read/write, borrow and projected-place occurrences plus direct
   local transfer candidates are recorded; focused tests added, not executed.
-- Next task: D01.3 nested execution-root discovery/captures; D01.4 shared
-  cfg/span integration remains open. D01.1–D01.2 verification is pending;
+- D01.3 implementation slice: independent root discovery, conservative
+  capture provenance and aggregate traversal/pattern budgets implemented;
+  four focused fixtures added (not executed).
+- Next task: D01.4 shared cfg/span integration, including test-only exclusions
+  and conditional context propagation. D01.1–D01.3 verification pending;
   no production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
@@ -691,6 +694,15 @@ places are opaque effects. Future CFG/solver work owns mutation invalidation
 and fact propagation, not this traversal. D01.1 is not checked
 off until its acceptance tests can be verified.
 
+D01.3 adds a bounded file discovery pass in deterministic preorder, with
+separate binding tables for functions, methods, closures, async blocks,
+const/static initializers and inline consts. Closure/async unresolved names
+have unknown external provenance, not parent IDs. Discovery and all root
+analyses charge one file budget, including pattern nodes; exhausted roots
+return errors rather than partial binding tables. Type-level/pattern const
+expressions and macro expansion are outside this supported subset. The
+shared cfg contract and production status integration are still pending.
+
 ### D02 — Control-flow graph and reachability
 
 - [ ] D02.1 — Lower supported statements and expressions into a small internal
@@ -947,7 +959,8 @@ be grounded in actual command output.
 | D00.4 | Contract recorded | Supported semantics, initial resource ceilings, uncertainty, evidence and migration regressions specified; no code shipped. |
 | D01.1 | Implementation slice integrated; verification pending | Input main 8eff8026728a59bab92554dcf41681b54f9ba152. Single-root Syn traversal and conservative refutable/conditional pattern resolution added to binding table; fixtures cover evaluation order and scope isolation. No production cutover; Rust checks remain blocked. |
 | D01.2 | Implementation slice integrated; verification pending | Direct local access and transfer candidates recorded; three focused fixtures. Copy/move and alias semantics unresolved; opaque effects preserved. |
-| D01.3 | Next dependency-ready task | Discover independent roots and model captures conservatively; enforce aggregate budgets. |
+| D01.3 | Implementation slice integrated; verification pending | Input main a02072b47e593671d1dbe9cd2338407675c8bc2a. File-root discovery, root-local bindings, unknown capture provenance, bounded aggregate traversal and pattern accounting; four fixtures. Type/pattern const expressions and macro expansions remain outside discovery; shared cfg handling D01.4. |
+| D01.4 | Next dependency-ready task | Integrate shared cfg/test-only barriers and validated original-source spans. |
 | D02–D09 redesign | Not started | Follow ordered tasks above and update this checkpoint as slices land. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.

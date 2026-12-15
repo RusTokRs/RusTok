@@ -2,7 +2,7 @@
 //!
 //! This resolves local path occurrences, syntactic access modes and direct
 //! transfer candidates, not resolved types, ownership or CFG reachability.
-//! Nested execution roots are intentionally not walked here.
+//! Nested execution roots are discovered separately and never inherit local IDs.
 
 use proc_macro2::{Ident, Span};
 use syn::{Attribute, BinOp, Block, Expr, FnArg, Pat, Signature, Stmt, spanned::Spanned, visit::{self, Visit}};
@@ -10,6 +10,7 @@ use syn::{Attribute, BinOp, Block, Expr, FnArg, Pat, Signature, Stmt, spanned::S
 use super::bindings::{BindingId, Bindings, Limit, Limits, Resolution};
 
 const MAX_TRAVERSAL_NODES: usize = 8_192;
+const MAX_FILE_WORK: usize = 500_000;
 
 /// A value use may copy or move; without type information neither is proven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +54,7 @@ struct Root {
     remaining: usize,
     depth: usize,
     nesting: usize,
+    external: bool,
     failure: Option<Limit>,
 }
 
@@ -113,31 +115,36 @@ impl Root {
             remaining: nodes,
             depth: 0,
             nesting: limits.nesting,
+            external: false,
             failure: None,
         }
     }
 
     fn function(sig: &Signature, block: &Block, limits: Limits) -> Result<Self, Limit> {
         let mut root = Self::new(limits, MAX_TRAVERSAL_NODES);
+        root.parameters(sig);
+        root.visit_block(block);
+        match root.failure {
+            Some(limit) => Err(limit),
+            None => Ok(root),
+        }
+    }
+
+    fn parameters(&mut self, sig: &Signature) {
         for argument in &sig.inputs {
-            if !root.charge() {
+            if !self.charge() {
                 break;
             }
             match argument {
                 FnArg::Receiver(receiver) => {
                     let name = Ident::new("self", receiver.span());
-                    let result = root.bindings.declare_ident(&name, conditional(&receiver.attrs));
-                    root.record(result);
+                    let result = self.bindings.declare_ident(&name, conditional(&receiver.attrs));
+                    self.record(result);
                 }
                 FnArg::Typed(argument) => {
-                    root.declare(&argument.pat, conditional(&argument.attrs), false);
+                    self.declare(&argument.pat, conditional(&argument.attrs), false);
                 }
             }
-        }
-        root.visit_block(block);
-        match root.failure {
-            Some(limit) => Err(limit),
-            None => Ok(root),
         }
     }
 
@@ -189,11 +196,7 @@ impl Root {
         if self.failure.is_some() {
             return;
         }
-        let result = if refutable {
-            self.bindings.declare_refutable(pattern, optional)
-        } else {
-            self.bindings.declare_pattern(pattern, optional)
-        };
+        let result = self.bindings.declare_bounded(pattern, optional, refutable, &mut self.remaining);
         self.record(result);
     }
 
@@ -208,6 +211,13 @@ impl Root {
             path.path.get_ident().map_or(Resolution::Unknown, |name| self.bindings.resolve(name))
         } else {
             Resolution::Unknown
+        };
+        let resolution = if self.external && resolution == Resolution::Unbound {
+            // Could be a capture, item, or unresolved name. Never reuse a
+            // parent root's BindingId or assert a capture without resolution.
+            Resolution::Unknown
+        } else {
+            resolution
         };
         self.uses.push(Occurrence { origin: path.span(), resolution, access });
     }
@@ -393,7 +403,7 @@ impl<'ast> Visit<'ast> for Root {
                 };
                 this.place(&value.expr, access);
             }
-            Expr::Closure(_) | Expr::Async(_) => this.opaque(expression.span()),
+            Expr::Closure(_) | Expr::Async(_) | Expr::Const(_) => this.opaque(expression.span()),
             Expr::Macro(_) | Expr::Let(_) => this.opaque(expression.span()),
             // Reuse Syn child traversal only for supported expression shapes.
             // Types, item paths and patterns are deliberately not traversed.
@@ -422,6 +432,231 @@ impl<'ast> Visit<'ast> for Root {
     fn visit_type(&mut self, _: &'ast syn::Type) {}
     fn visit_path(&mut self, _: &'ast syn::Path) {}
     fn visit_attribute(&mut self, _: &'ast Attribute) {}
+}
+
+/// A root index is stable within this file, not across source revisions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RootKind {
+    Function,
+    Method,
+    Closure,
+    Async,
+    Const,
+    Static,
+    InlineConst,
+}
+
+#[derive(Clone, Copy)]
+enum Body<'ast> {
+    Function(&'ast Signature, &'ast Block),
+    Closure(&'ast syn::ExprClosure),
+    Block(&'ast Block),
+    Expression(&'ast Expr),
+}
+
+struct Spec<'ast> {
+    kind: RootKind,
+    origin: Span,
+    parent: Option<usize>,
+    body: Body<'ast>,
+}
+
+struct Discovery<'ast> {
+    roots: Vec<Spec<'ast>>,
+    parent: Option<usize>,
+    remaining: usize,
+    depth: usize,
+    nesting: usize,
+    failure: Option<Limit>,
+}
+
+impl<'ast> Discovery<'ast> {
+    fn nested(&mut self, run: impl FnOnce(&mut Self)) {
+        if self.failure.is_some() {
+            return;
+        }
+        let Some(remaining) = self.remaining.checked_sub(1) else {
+            self.failure = Some(Limit::FileWork);
+            return;
+        };
+        self.remaining = remaining;
+        if self.depth >= self.nesting {
+            self.failure = Some(Limit::Nesting);
+            return;
+        }
+        self.depth += 1;
+        run(self);
+        self.depth -= 1;
+    }
+
+    fn root(&mut self, kind: RootKind, origin: Span, body: Body<'ast>) {
+        self.nested(|this| {
+            let previous = this.parent;
+            let index = this.roots.len();
+            this.roots.push(Spec { kind, origin, parent: previous, body });
+            this.parent = Some(index);
+            match body {
+                Body::Function(_, block) | Body::Block(block) => this.visit_block(block),
+                Body::Closure(closure) => this.visit_expr(&closure.body),
+                Body::Expression(expression) => this.visit_expr(expression),
+            }
+            this.parent = previous;
+        });
+    }
+}
+
+impl<'ast> Visit<'ast> for Discovery<'ast> {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        self.nested(|this| match item {
+            syn::Item::Fn(value) => this.root(RootKind::Function, value.span(),
+                Body::Function(&value.sig, &value.block)),
+            syn::Item::Const(value) => this.root(RootKind::Const, value.span(),
+                Body::Expression(&value.expr)),
+            syn::Item::Static(value) => this.root(RootKind::Static, value.span(),
+                Body::Expression(&value.expr)),
+            syn::Item::Mod(value) => {
+                if let Some((_, items)) = &value.content {
+                    for item in items {
+                        if this.failure.is_some() { break; }
+                        this.visit_item(item);
+                    }
+                }
+            }
+            syn::Item::Impl(value) => {
+                for item in &value.items {
+                    if this.failure.is_some() { break; }
+                    this.nested(|this| match item {
+                        syn::ImplItem::Fn(value) => this.root(RootKind::Method, value.span(),
+                            Body::Function(&value.sig, &value.block)),
+                        syn::ImplItem::Const(value) => this.root(RootKind::Const, value.span(),
+                            Body::Expression(&value.expr)),
+                        _ => {}
+                    });
+                }
+            }
+            syn::Item::Trait(value) => {
+                for item in &value.items {
+                    if this.failure.is_some() { break; }
+                    this.nested(|this| match item {
+                        syn::TraitItem::Fn(value) => {
+                            if let Some(block) = &value.default {
+                                this.root(RootKind::Method, value.span(),
+                                    Body::Function(&value.sig, block));
+                            }
+                        }
+                        syn::TraitItem::Const(value) => {
+                            if let Some((_, expression)) = &value.default {
+                                this.root(RootKind::Const, value.span(),
+                                    Body::Expression(expression));
+                            }
+                        }
+                        _ => {}
+                    });
+                }
+            }
+            _ => {}
+        });
+    }
+
+    fn visit_block(&mut self, block: &'ast Block) {
+        self.nested(|this| {
+            for statement in &block.stmts {
+                if this.failure.is_some() { break; }
+                this.nested(|this| visit::visit_stmt(this, statement));
+            }
+        });
+    }
+
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        self.nested(|this| match expression {
+            Expr::Closure(value) => this.root(RootKind::Closure, value.span(), Body::Closure(value)),
+            Expr::Async(value) => this.root(RootKind::Async, value.span(), Body::Block(&value.block)),
+            Expr::Const(value) => this.root(RootKind::InlineConst, value.span(), Body::Block(&value.block)),
+            _ => visit::visit_expr(this, expression),
+        });
+    }
+
+    // Macro tokens, type-level expressions and patterns are outside the
+    // supported execution-root model.
+    fn visit_pat(&mut self, _: &'ast Pat) {}
+    fn visit_type(&mut self, _: &'ast syn::Type) {}
+    fn visit_path(&mut self, _: &'ast syn::Path) {}
+    fn visit_attribute(&mut self, _: &'ast Attribute) {}
+    fn visit_macro(&mut self, _: &'ast syn::Macro) {}
+}
+
+struct AnalyzedRoot {
+    kind: RootKind,
+    origin: Span,
+    parent: Option<usize>,
+    result: Result<Root, Limit>,
+}
+
+struct FileAnalysis {
+    roots: Vec<AnalyzedRoot>,
+    /// Discovery or aggregate exhaustion can leave further roots unexamined.
+    incomplete: Option<Limit>,
+}
+
+impl FileAnalysis {
+    fn analyze(file: &syn::File, limits: Limits) -> Self {
+        Self::bounded(file, limits, MAX_FILE_WORK)
+    }
+
+    fn bounded(file: &syn::File, limits: Limits, work: usize) -> Self {
+        let mut discovery = Discovery {
+            roots: Vec::new(),
+            parent: None,
+            remaining: work,
+            depth: 0,
+            nesting: limits.nesting,
+            failure: None,
+        };
+        for item in &file.items {
+            if discovery.failure.is_some() { break; }
+            discovery.visit_item(item);
+        }
+        let mut remaining = discovery.remaining;
+        let mut result = Self { roots: Vec::new(), incomplete: discovery.failure };
+        for spec in discovery.roots {
+            if remaining == 0 {
+                result.incomplete = Some(Limit::FileWork);
+                break;
+            }
+            let allowance = remaining.min(MAX_TRAVERSAL_NODES);
+            let mut root = Root::new(limits, allowance);
+            root.external = matches!(spec.kind, RootKind::Closure | RootKind::Async);
+            match spec.body {
+                Body::Function(sig, block) => {
+                    root.parameters(sig);
+                    root.visit_block(block);
+                }
+                Body::Closure(closure) => {
+                    for parameter in &closure.inputs {
+                        if !root.charge() { break; }
+                        root.declare(parameter, false, false);
+                    }
+                    root.visit_expr(&closure.body);
+                }
+                Body::Block(block) => root.visit_block(block),
+                Body::Expression(expression) => root.visit_expr(expression),
+            }
+            remaining -= allowance - root.remaining;
+            let analysis = match root.failure {
+                Some(Limit::TraversalNodes) if allowance < MAX_TRAVERSAL_NODES => {
+                    result.incomplete = Some(Limit::FileWork);
+                    Err(Limit::FileWork)
+                }
+                Some(limit) => Err(limit),
+                None => Ok(root),
+            };
+            result.roots.push(AnalyzedRoot {
+                kind: spec.kind, origin: spec.origin, parent: spec.parent, result: analysis,
+            });
+            if result.incomplete == Some(Limit::FileWork) { break; }
+        }
+        result
+    }
 }
 
 #[cfg(test)]
@@ -598,6 +833,81 @@ mod tests {
         assert_ne!(root.transfers[1].source, root.transfers[1].destination);
         assert_eq!(root.uses.iter().find(|usage| usage.origin.start().line == 4)
             .unwrap().resolution, Resolution::Unknown);
+    }
+
+    #[test]
+    fn file_roots_isolate_captures_and_nested_declarations() {
+        let file = syn::parse_file(r#"fn outer(value: u8) {
+    let closure = |local: u8| { observe(value); observe(local); };
+    let future = async { observe(value); let local = 1; observe(local); };
+    fn nested(value: u8) { observe(value); }
+    const C: u8 = { let value = 1; value };
+    static S: u8 = 1;
+    let inline = const { let value = 2; value };
+    observe(value);
+}
+struct Object;
+impl Object {
+    fn method(&self) { observe(self); }
+    const C: u8 = 1;
+}
+trait Contract {
+    fn default(&self) { observe(self); }
+    const C: u8 = 1;
+}"#).unwrap();
+        let file = FileAnalysis::analyze(&file, Limits::default());
+        assert_eq!(file.incomplete, None);
+        let kinds: Vec<_> = file.roots.iter().map(|root| root.kind).collect();
+        assert_eq!(kinds, [RootKind::Function, RootKind::Closure, RootKind::Async,
+            RootKind::Function, RootKind::Const, RootKind::Static, RootKind::InlineConst,
+            RootKind::Method, RootKind::Const, RootKind::Method, RootKind::Const]);
+        assert_eq!(file.roots[0].parent, None);
+        assert!(file.roots[1..7].iter().all(|root| root.parent == Some(0)));
+        assert!(file.roots[7..].iter().all(|root| root.parent.is_none()));
+        let outer = file.roots[0].result.as_ref().unwrap();
+        assert_eq!(declaration_lines(outer, 8), [None, Some(1)]);
+        let closure = file.roots[1].result.as_ref().unwrap();
+        assert_eq!(closure.uses[1].resolution, Resolution::Unknown);
+        assert_eq!(declaration_lines(closure, 2), [None, None, None, Some(2)]);
+        let nested = file.roots[3].result.as_ref().unwrap();
+        assert_eq!(declaration_lines(nested, 4), [None, Some(4)]);
+        assert_eq!(file.roots[6].origin.start().line, 7);
+    }
+
+    #[test]
+    fn nested_deferred_roots_are_discovered_once_in_preorder() {
+        let file = syn::parse_file("fn run() { let f = || async { let g = || 1; }; }").unwrap();
+        let analysis = FileAnalysis::analyze(&file, Limits::default());
+        assert_eq!(analysis.incomplete, None);
+        assert_eq!(analysis.roots.iter().map(|root| (root.kind, root.parent)).collect::<Vec<_>>(),
+            [(RootKind::Function, None), (RootKind::Closure, Some(0)),
+             (RootKind::Async, Some(1)), (RootKind::Closure, Some(2))]);
+    }
+
+    #[test]
+    fn aggregate_budget_preserves_completed_roots_and_marks_incomplete_work() {
+        let file = syn::parse_file("fn first() {} fn second() { let (a, b, c) = (1, 2, 3); }").unwrap();
+        let mut discovery = Discovery {
+            roots: Vec::new(), parent: None, remaining: 1000, depth: 0,
+            nesting: Limits::default().nesting, failure: None,
+        };
+        for item in &file.items { discovery.visit_item(item); }
+        assert_eq!(discovery.failure, None);
+        let work = 1000 - discovery.remaining + 3;
+        let analysis = FileAnalysis::bounded(&file, Limits::default(), work);
+        assert_eq!(analysis.incomplete, Some(Limit::FileWork));
+        assert_eq!(analysis.roots.len(), 2);
+        assert!(analysis.roots[0].result.is_ok());
+        assert!(matches!(&analysis.roots[1].result, Err(Limit::FileWork)));
+    }
+
+    #[test]
+    fn pattern_work_consumes_the_same_root_budget() {
+        let item: syn::ItemFn = syn::parse_str("fn run((a, b): (u8, u8)) {}").unwrap();
+        let mut root = Root::new(Limits::default(), 3);
+        root.parameters(&item.sig);
+        assert_eq!(root.failure, Some(Limit::TraversalNodes));
+        assert_eq!(root.remaining, 0);
     }
 
     #[test]

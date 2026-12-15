@@ -34,6 +34,7 @@ pub(super) enum Limit {
     Nesting,
     PatternNodes,
     TraversalNodes,
+    FileWork,
 }
 
 #[derive(Clone, Copy)]
@@ -136,27 +137,33 @@ impl Bindings {
     /// continuation of a refutable declaration. A conditional shadow is
     /// unknown rather than an unconditional reference to either binding.
     pub(super) fn declare_pattern(&mut self, pattern: &Pat, conditional: bool) -> Result<(), Limit> {
-        let mut budget = self.limits.pattern_nodes;
-        match pattern_names(pattern, self.limits.nesting, &mut budget)? {
-            Some(names) => self.declare_names(names, conditional, false),
-            None => {
-                self.opaque_declaration();
-                Ok(())
-            }
-        }
+        let mut remaining = self.limits.pattern_nodes;
+        self.declare_bounded(pattern, conditional, false, &mut remaining)
     }
 
-    /// In a refutable pattern, an unadorned identifier can resolve to a
-    /// constant or unit variant. Only explicit binding syntax establishes
-    /// local identity without item resolution.
-    pub(super) fn declare_refutable(&mut self, pattern: &Pat, conditional: bool) -> Result<(), Limit> {
-        let mut budget = self.limits.pattern_nodes;
-        match pattern_names(pattern, self.limits.nesting, &mut budget)? {
-            Some(names) => self.declare_names(names, conditional, true),
-            None => {
+    /// Refutable bare identifiers may denote constants or unit variants.
+    /// Charge examined pattern nodes to the root budget, including failures.
+    pub(super) fn declare_bounded(
+        &mut self,
+        pattern: &Pat,
+        conditional: bool,
+        refutable: bool,
+        remaining: &mut usize,
+    ) -> Result<(), Limit> {
+        let allowance = self.limits.pattern_nodes.min(*remaining);
+        let mut budget = allowance;
+        let names = pattern_names(pattern, self.limits.nesting, &mut budget);
+        *remaining -= allowance - budget;
+        match names {
+            Ok(Some(names)) => self.declare_names(names, conditional, refutable),
+            Ok(None) => {
                 self.opaque_declaration();
                 Ok(())
             }
+            Err(Limit::PatternNodes) if allowance < self.limits.pattern_nodes => {
+                Err(Limit::TraversalNodes)
+            }
+            Err(limit) => Err(limit),
         }
     }
 
