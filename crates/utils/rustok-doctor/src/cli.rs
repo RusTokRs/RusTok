@@ -388,73 +388,85 @@ fn scan(
         let manifests_ref = &manifests;
         let baseline_manifests_ref = &baseline_manifests;
         let empty_ref = &empty_crates;
-        let handles: Vec<_> = targets
-            .chunks(chunk_size)
-            .map(|chunk| {
-                std::thread::Builder::new()
-                    .spawn_scoped(scope, move || {
-                        chunk
-                            .iter()
-                            .map(|target| {
-                                let (previous, baseline_error) = if let Some(previous) =
-                                    baseline.and_then(|base| base.previous.get(&target.path))
-                                {
-                                    let source = discovery::read(root, previous)?;
-                                    let dev_only = dev_only_crates_for_target(
-                                        &previous.path,
-                                        baseline_manifests_ref,
-                                    )
+        let mut handles = Vec::new();
+        let mut failure = None;
+        for chunk in targets.chunks(chunk_size) {
+            let worker = std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    chunk
+                        .iter()
+                        .map(|target| {
+                            let (previous, baseline_error) = if let Some(previous) =
+                                baseline.and_then(|base| base.previous.get(&target.path))
+                            {
+                                let source = discovery::read(root, previous)?;
+                                let dev_only = dev_only_crates_for_target(
+                                    &previous.path,
+                                    baseline_manifests_ref,
+                                )
+                                .unwrap_or(empty_ref);
+                                let (findings, error) =
+                                    scan_crate_source_with_status(&previous.path, &source, dev_only);
+                                let failure = error.map(|message| report::AstParseFailure {
+                                    file: crate::source::report_path(&previous.path),
+                                    baseline: true,
+                                    message,
+                                });
+                                (findings, failure)
+                            } else {
+                                (Vec::new(), None)
+                            };
+                            let source = discovery::read(root, target)?;
+                            let dev_only =
+                                dev_only_crates_for_target(&target.path, manifests_ref)
                                     .unwrap_or(empty_ref);
-                                    let (findings, error) =
-                                        scan_crate_source_with_status(&previous.path, &source, dev_only);
-                                    let failure = error.map(|message| report::AstParseFailure {
-                                        file: crate::source::report_path(&previous.path),
-                                        baseline: true,
-                                        message,
-                                    });
-                                    (findings, failure)
-                                } else {
-                                    (Vec::new(), None)
-                                };
-                                let source = discovery::read(root, target)?;
-                                let dev_only =
-                                    dev_only_crates_for_target(&target.path, manifests_ref)
-                                        .unwrap_or(empty_ref);
-                                let (mut findings, ast_error) =
-                                    scan_crate_source_with_status(&target.path, &source, dev_only);
-                                if let Some(diagnostics) = cargo_diagnostics {
-                                    findings.extend(diagnostics.findings(&target.path, &source)?);
-                                }
-                                let existing_findings = remove_existing(&mut findings, &previous);
-                                findings.retain(|finding| selected_finding(options, finding));
-                                if findings.len() < findings.capacity() / 2 || findings.is_empty() {
-                                    findings.shrink_to_fit();
-                                }
-                                let source = (options.patch.is_some()
-                                    && findings.iter().any(|finding| finding.suggested_fix.is_some()))
-                                    .then_some(source);
-                                Ok(ScannedFile {
-                                    findings,
-                                    source,
-                                    ast_error,
-                                    baseline_error,
-                                    existing_findings,
-                                })
+                            let (mut findings, ast_error) =
+                                scan_crate_source_with_status(&target.path, &source, dev_only);
+                            if let Some(diagnostics) = cargo_diagnostics {
+                                findings.extend(diagnostics.findings(&target.path, &source)?);
+                            }
+                            let existing_findings = remove_existing(&mut findings, &previous);
+                            findings.retain(|finding| selected_finding(options, finding));
+                            if findings.len() < findings.capacity() / 2 || findings.is_empty() {
+                                findings.shrink_to_fit();
+                            }
+                            let source = (options.patch.is_some()
+                                && findings.iter().any(|finding| finding.suggested_fix.is_some()))
+                                .then_some(source);
+                            Ok(ScannedFile {
+                                findings,
+                                source,
+                                ast_error,
+                                baseline_error,
+                                existing_findings,
                             })
-                            .collect::<Result<Vec<_>, String>>()
-                    })
-                    .map_err(|error| format!("cannot start scanner worker: {error}"))
-            })
-            .collect::<Result<_, _>>()?;
-        let mut output = Vec::new();
-        for handle in handles {
-            output.extend(
-                handle
-                    .join()
-                    .map_err(|_| "scanner worker failed".to_owned())??,
-            );
+                        })
+                        .collect::<Result<Vec<_>, String>>()
+                });
+            match worker {
+                Ok(handle) => handles.push(handle),
+                Err(error) => {
+                    failure = Some(format!("cannot start scanner worker: {error}"));
+                    break;
+                }
+            }
         }
-        Ok(output)
+        let mut output = Vec::new();
+        // Join every started worker even after an earlier failure. Leaving a
+        // panicking worker to scope's implicit join would panic the CLI.
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(items)) if failure.is_none() => output.extend(items),
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => {
+                    failure.get_or_insert(error);
+                }
+                Err(_) => {
+                    failure.get_or_insert_with(|| "scanner worker failed".to_owned());
+                }
+            }
+        }
+        failure.map_or(Ok(output), Err)
     })
 }
 
@@ -542,7 +554,32 @@ fn validate_outputs(
         .into_iter()
         .flatten()
     {
-        let identity = output_identity(&root.join(path))?;
+        let destination = root.join(path);
+        match fs::symlink_metadata(&destination) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() && !destination.exists() {
+                    return Err(format!("output path is a dangling symlink: {}", path.display()));
+                }
+                let resolved = fs::metadata(&destination)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                if !resolved.is_file() {
+                    return Err(format!("output path is not a regular file: {}", path.display()));
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    // Canonical paths do not distinguish hard-linked aliases.
+                    // Refuse multiply linked destinations rather than truncate
+                    // another name for a scanned or unrelated file.
+                    if resolved.nlink() > 1 {
+                        return Err(format!("output path has multiple hard links: {}", path.display()));
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        }
+        let identity = output_identity(&destination)?;
         if sources.contains(&identity) || !outputs.insert(identity) {
             return Err(format!(
                 "output path conflicts with another output, scanned source, or Cargo diagnostics input: {}",

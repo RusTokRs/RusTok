@@ -70,16 +70,13 @@ fn groups(findings: &[Finding]) -> BTreeMap<GroupKey<'_>, Vec<&Finding>> {
 }
 
 fn module(path: &str) -> &str {
-    let parts: Vec<_> = path.split('/').collect();
-    parts
-        .windows(2)
-        .find(|pair| {
-            matches!(
-                pair[0],
-                "modules" | "libs" | "workers" | "apps" | "ui" | "tools" | "utils"
-            )
-        })
-        .map_or("root", |pair| pair[1])
+    let mut parts = path.split('/');
+    while let Some(part) = parts.next() {
+        if matches!(part, "modules" | "libs" | "workers" | "apps" | "ui" | "tools" | "utils") {
+            return parts.next().unwrap_or("root");
+        }
+    }
+    "root"
 }
 
 fn scorecard(findings: &[Finding]) -> Vec<(&str, [usize; 5])> {
@@ -216,6 +213,16 @@ pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
         .map_err(|error| error.to_string())
 }
 
+// Keep table separators and inline-code delimiters structural, even when
+// paths, compiler diagnostics or source snippets contain those characters.
+fn markdown_cell(value: &str) -> String {
+    value.replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace('`', "'")
+        .replace('\r', "\\r")
+        .replace('\n', "\\n")
+}
+
 pub(crate) fn markdown(
     findings: &[Finding],
     scanned: usize,
@@ -239,7 +246,7 @@ pub(crate) fn markdown(
         lines.push(String::new());
     }
     lines.extend([
-        format!("- **Target:** `{target}`"),
+        format!("- **Target:** `{}`", markdown_cell(target)),
         format!("- **Files Scanned:** {scanned}"),
         format!(
             "- **Findings:** {} ({high} high confidence, {} heuristic)",
@@ -254,8 +261,8 @@ pub(crate) fn markdown(
     ]);
     for (name, values) in scorecard(findings) {
         lines.push(format!(
-            "| `{name}` | {} | {} | {} | {} | {} |",
-            values[0], values[1], values[2], values[3], values[4]
+            "| `{}` | {} | {} | {} | {} | {} |",
+            markdown_cell(name), values[0], values[1], values[2], values[3], values[4]
         ));
     }
     lines.extend([
@@ -276,23 +283,18 @@ pub(crate) fn markdown(
             "|---|---|---|---|---|---|---|".to_owned(),
         ]);
         for finding in &items {
-            let snippet = finding.content.replace('|', "\\|").replace('`', "'");
-            let snippet: String = snippet.chars().take(60).collect();
-            let fix = finding
-                .suggested_fix
-                .as_deref()
-                .unwrap_or(&finding.message)
-                .replace('|', "\\|")
-                .replace('`', "'");
+            let snippet: String = finding.content.chars().take(60).collect();
+            let snippet = markdown_cell(snippet.trim());
+            let fix = markdown_cell(finding.suggested_fix.as_deref().unwrap_or(&finding.message));
             lines.push(format!(
                 "| `{}:{}` | {} | {} | {} | `{}` | `{}` | {} |",
-                finding.file,
+                markdown_cell(&finding.file),
                 finding.line,
                 finding.line,
                 column(finding).map_or_else(String::new, |value| value.to_string()),
                 confidence(finding.confidence),
-                finding.evidence.label(),
-                snippet.trim(),
+                markdown_cell(&finding.evidence.label()),
+                snippet,
                 fix
             ));
         }

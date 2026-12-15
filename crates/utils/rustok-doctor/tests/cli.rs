@@ -1546,3 +1546,39 @@ fn benchmark_parallel_hygiene() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn report_outputs_reject_hard_links_and_dangling_symlinks_before_writing() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let original = b"include!(\"local.rs\");\n";
+    fs::write(root.join("source.rs"), original).unwrap();
+    fs::hard_link(root.join("source.rs"), root.join("alias.csv")).unwrap();
+    let output = doctor(root, &["--path", "source.rs", "--csv", "alias.csv"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(fs::read(root.join("source.rs")).unwrap(), original);
+
+    std::os::unix::fs::symlink(root.join("missing"), root.join("dangling.md")).unwrap();
+    let output = doctor(root, &["--path", "source.rs", "--csv", "clean.csv",
+        "--markdown-report", "dangling.md"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!root.join("clean.csv").exists());
+    assert!(!root.join("missing").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_escapes_unusual_source_paths() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let name = "pipe|tick`\nline.rs";
+    fs::write(root.join(name), "include!(\"local.rs\");\n").unwrap();
+    let output = doctor(root, &["--path", name, "--json", "--markdown-report", "out.md"]);
+    assert!(output.status.success(), "{output:?}");
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["findings"][0]["file"], name);
+    let markdown = fs::read_to_string(root.join("out.md")).unwrap();
+    assert!(markdown.contains("`pipe\\|tick'\\nline.rs:1`"));
+    assert!(!markdown.contains(name));
+}
