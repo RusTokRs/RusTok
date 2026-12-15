@@ -24,7 +24,7 @@
 - Provide GraphQL helper types and error helpers shared across modules.
 - The host-composed GraphQL read authority handle revalidates fresh protected
   reads; missing provider denies. It does not replace owner permission policy.
-- Provide request-level locale and tenant resolution and shared selection of localized owner values.
+- Provide request-level locale and tenant resolution and shared selection of localized owner values. Display selection excludes malformed locale identities and storage-only `und`; storage inventory remains separate.
 - Provide `HostRuntimeContext` for server-side Leptos/native adapters that need host-owned runtime handles without importing a host-wide application context.
 - Provide the tenant-wide Search publication binding under the `runtime` feature.
   Native record owners contribute a visibility port and a factory that receives
