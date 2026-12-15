@@ -274,8 +274,11 @@ and are **not** implemented by the current runtime:
   The direct FTL functions `CURRENCY($amount, currency: "USD")` and
   `PERCENT($ratio, maximumFractionDigits: 2)` share the same options, validation and
   cached display formatters. They do not accept a `style` override.
-  Direct use of either style or display function as a Fluent selector is rejected. Both use locale-default
-  grouping (`useGrouping: "true"` or `1`; disabling grouping is unsupported);
+  Direct use of either style or display function as a Fluent selector is rejected.
+  Percent supports locale-default or disabled grouping (`useGrouping: "false"`
+  or `0`); currency retains locale-default grouping only.
+  Both dimension styles accept `signDisplay` auto/always/never/exceptZero/negative,
+  applied after any percent rounding; decimal NUMBER sign options remain unsupported.
   currency display supports `symbol`, `narrowSymbol` and `name` through
   ICU4X's native currency formatters, without rounding. Name formatting uses
   plural-sensitive data and fails if the requested currency name is unavailable.

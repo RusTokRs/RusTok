@@ -1109,3 +1109,15 @@ cache; unavailable names fail explicitly. Code display remains a Next-only
 option because the pinned ICU4X currency width API does not expose it.
 Shared regression vectors cover symbol width, singular/plural names and
 amounts beyond binary64 exact integer range. Compilation and tests pending.
+
+### Dimension grouping and signs
+
+Percent now uses ICU4X's configurable decimal formatter for grouping and
+its signed percent pattern for explicit plus. Both dimension styles apply
+fixed_decimal's sign display strategy after precision normalization without
+changing exact currency scale. Fixed cache slots separate grouping modes;
+no input-driven cache keys are introduced. Currency grouping and accounting
+patterns are not exposed by the pinned formatter API. Decimal NUMBER must
+retain numeric selector identity; arbitrary sign metadata remains pending.
+Shared regression vectors exercise rounded negative zero and grouping.
+Compilation and full runtime verification remain pending.

@@ -281,8 +281,14 @@ applies after scaling. The maximum clamps the scaled input's visible fractional
 scale without stripping in-range trailing zeroes; the minimum is a padding floor.
 Signed zero is accepted for precision options that permit zero. Percent retains the
 negative sign when a negative ratio rounds to zero after scaling.
-Both use the source catalog locale and locale-default grouping,
-return strings and must not be direct selectors. Use a separate numeric argument
+Both use the source catalog locale. Percent accepts `useGrouping: "false"`
+or numeric 0 to disable grouping, including through the direct Rust constructor
+`UiPercentFormatter::new_with_grouping`. Currency retains default grouping.
+Both dimension styles support `signDisplay` auto/always/never/exceptZero/negative.
+Signs are applied to the exact decimal after percent rounding; negative zero
+is hidden by negative and exceptZero. Decimal NUMBER sign options and
+accounting patterns remain unsupported.
+Both return strings and must not be direct selectors. Use a separate numeric argument
 for plural selection. For a runtime-selected currency use the explicit Rust formatter.
 
 ### Shared admission boundaries

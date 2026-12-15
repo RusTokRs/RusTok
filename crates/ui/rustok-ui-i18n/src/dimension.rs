@@ -15,17 +15,20 @@
 
 use std::sync::OnceLock;
 
+use fixed_decimal::{Sign, SignDisplay};
 use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_decimal::DecimalFormatter;
 use icu_decimal::input::Decimal;
+use icu_decimal::options::{DecimalFormatterOptions, GroupingStrategy};
 use icu_experimental::dimension::currency::{
     CurrencyCode,
     formatter::{CurrencyFormatter, CurrencyFormatterPreferences},
     long_formatter::LongCurrencyFormatter,
     options::Width,
 };
-use icu_experimental::dimension::percent::formatter::PercentFormatter;
+use icu_experimental::dimension::percent::formatter::{PercentFormatter, PercentFormatterPreferences};
+use icu_experimental::dimension::percent::options::Display;
 use icu_locale::Locale;
 
 use crate::decimal::{
@@ -48,21 +51,51 @@ fn display_locale(locale: &str) -> Result<Locale, DecimalFormatError> {
 /// fractional scale after shifting by two decimal places is preserved.
 pub struct UiPercentFormatter {
     formatter: PercentFormatter<DecimalFormatter>,
+    explicit_sign: PercentFormatter<DecimalFormatter>,
 }
 
 impl UiPercentFormatter {
     /// Construct a formatter with locale-default grouping and percent patterns.
     pub fn new(locale: &str) -> Result<Self, DecimalFormatError> {
+        Self::new_with_grouping(locale, true)
+    }
+
+    /// Construct a formatter with an explicit grouping policy.
+    pub fn new_with_grouping(
+        locale: &str,
+        use_grouping: bool,
+    ) -> Result<Self, DecimalFormatError> {
         let locale = display_locale(locale)?;
-        let formatter = PercentFormatter::try_new((&locale).into(), Default::default())
-            .map_err(|_| DecimalFormatError::FormatterUnavailable)?;
-        Ok(Self { formatter })
+        let prefs: PercentFormatterPreferences = (&locale).into();
+        let mut options = DecimalFormatterOptions::default();
+        options.grouping_strategy = Some(if use_grouping {
+            GroupingStrategy::Auto
+        } else {
+            GroupingStrategy::Never
+        });
+        let decimal = || {
+            DecimalFormatter::try_new((&prefs).into(), options)
+                .map_err(|_| DecimalFormatError::FormatterUnavailable)
+        };
+        let formatter =
+            PercentFormatter::try_new_with_decimal_formatter(prefs, decimal()?, Default::default())
+                .map_err(|_| DecimalFormatError::FormatterUnavailable)?;
+        let explicit_sign = PercentFormatter::try_new_with_decimal_formatter(
+            prefs,
+            decimal()?,
+            Display::ExplicitSign.into(),
+        )
+        .map_err(|_| DecimalFormatError::FormatterUnavailable)?;
+        Ok(Self {
+            formatter,
+            explicit_sign,
+        })
     }
 
     /// Formats a bounded exact ratio with a locale-specific percent pattern.
     pub fn format(&self, ratio: &str) -> Result<String, DecimalFormatError> {
         let decimal = parse_exact_decimal(ratio)?;
-        Ok(self.format_ratio(decimal, None, None))
+        Ok(self.format_ratio(decimal, None, None, SignDisplay::Auto))
     }
 
     fn format_ratio(
@@ -70,6 +103,7 @@ impl UiPercentFormatter {
         mut decimal: Decimal,
         minimum_fraction: Option<i16>,
         maximum_fraction: Option<i16>,
+        sign_display: SignDisplay,
     ) -> String {
         // The input boundary is at most 256 bytes, far below the fixed_decimal
         // i16 magnitude limit even after the two-place shift.
@@ -93,7 +127,15 @@ impl UiPercentFormatter {
         // Match NUMBER and Intl signDisplay:auto even when a negative ratio
         // rounds to zero after scaling; no change to the selected precision.
         decimal.sign = original_sign;
-        self.formatter.format(&decimal).to_string()
+        decimal.apply_sign_display(sign_display);
+        // ICU's percent formatter places an explicit plus via its localized
+        // signed pattern. Strip the decimal's plus to avoid a duplicate sign.
+        if decimal.sign == Sign::Positive {
+            decimal.sign = Sign::None;
+            self.explicit_sign.format(&decimal).to_string()
+        } else {
+            self.formatter.format(&decimal).to_string()
+        }
     }
 }
 
@@ -201,8 +243,10 @@ enum DimensionOptions {
     Percent {
         minimum_fraction: Option<i16>,
         maximum_fraction: Option<i16>,
+        grouping: bool,
+        sign_display: SignDisplay,
     },
-    Currency(CurrencyCode, UiCurrencyDisplay),
+    Currency(CurrencyCode, UiCurrencyDisplay, SignDisplay),
 }
 
 pub(crate) fn dimension_style(named: &FluentArgs<'_>) -> bool {
@@ -223,6 +267,8 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
     };
     let mut currency = None;
     let mut currency_display = UiCurrencyDisplay::Symbol;
+    let mut grouping = true;
+    let mut sign_display = SignDisplay::Auto;
     let mut minimum_fraction = None;
     let mut maximum_fraction = None;
 
@@ -230,9 +276,25 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
         match (style, key, value) {
             (_, "style", FluentValue::String(_)) => {}
             (_, "useGrouping", FluentValue::String(value)) if value.as_ref() == "true" => {}
-            // Dimension formatting has locale-default grouping only. Accept
-            // the same numeric true spelling as decimal NUMBER, not false.
             (_, "useGrouping", value) if bounded_integer(value, 1, 1).is_some() => {}
+            ("percent", "useGrouping", FluentValue::String(value))
+                if value.as_ref() == "false" =>
+            {
+                grouping = false;
+            }
+            ("percent", "useGrouping", value) if bounded_integer(value, 0, 0).is_some() => {
+                grouping = false;
+            }
+            (_, "signDisplay", FluentValue::String(value)) => {
+                sign_display = match value.as_ref() {
+                    "auto" => SignDisplay::Auto,
+                    "always" => SignDisplay::Always,
+                    "never" => SignDisplay::Never,
+                    "exceptZero" => SignDisplay::ExceptZero,
+                    "negative" => SignDisplay::Negative,
+                    _ => return None,
+                };
+            }
             ("currency", "currency", FluentValue::String(value)) => {
                 currency = Some(parse_currency_code(value).ok()?);
             }
@@ -259,7 +321,11 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
     }
 
     match style {
-        "currency" => Some(DimensionOptions::Currency(currency?, currency_display)),
+        "currency" => Some(DimensionOptions::Currency(
+            currency?,
+            currency_display,
+            sign_display,
+        )),
         "percent"
             if minimum_fraction
                 .zip(maximum_fraction)
@@ -268,6 +334,8 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
             Some(DimensionOptions::Percent {
                 minimum_fraction,
                 maximum_fraction,
+                grouping,
+                sign_display,
             })
         }
         _ => None,
@@ -338,7 +406,7 @@ pub(crate) fn is_display_number_selector(selector: &ast::InlineExpression<&str>)
 /// request-controlled currency nor an amount becomes a cache key.
 pub(crate) struct DimensionCache {
     locale: String,
-    percent: OnceLock<Result<UiPercentFormatter, DecimalFormatError>>,
+    percent: [OnceLock<Result<UiPercentFormatter, DecimalFormatError>>; 2],
     currency: [OnceLock<Result<UiCurrencyFormatter, DecimalFormatError>>; 3],
 }
 
@@ -346,7 +414,7 @@ impl DimensionCache {
     pub(crate) fn new(locale: &str) -> Self {
         Self {
             locale: locale.to_string(),
-            percent: OnceLock::new(),
+            percent: std::array::from_fn(|_| OnceLock::new()),
             currency: std::array::from_fn(|_| OnceLock::new()),
         }
     }
@@ -365,15 +433,21 @@ impl DimensionCache {
                 DimensionOptions::Percent {
                     minimum_fraction,
                     maximum_fraction,
+                    grouping,
+                    sign_display,
                 } => {
-                    let formatter = self
-                        .percent
-                        .get_or_init(|| UiPercentFormatter::new(&self.locale))
+                    let formatter = self.percent[usize::from(grouping)]
+                        .get_or_init(|| UiPercentFormatter::new_with_grouping(&self.locale, grouping))
                         .as_ref()
                         .ok()?;
-                    Some(formatter.format_ratio(decimal, minimum_fraction, maximum_fraction))
+                    Some(formatter.format_ratio(
+                        decimal,
+                        minimum_fraction,
+                        maximum_fraction,
+                        sign_display,
+                    ))
                 }
-                DimensionOptions::Currency(currency, display) => {
+                DimensionOptions::Currency(currency, display, sign_display) => {
                     let index = match display {
                         UiCurrencyDisplay::Symbol => 0,
                         UiCurrencyDisplay::NarrowSymbol => 1,
@@ -385,6 +459,7 @@ impl DimensionCache {
                         })
                         .as_ref()
                         .ok()?;
+                    let decimal = decimal.with_sign_display(sign_display);
                     formatter.format_amount(decimal, &currency).ok()
                 }
             }

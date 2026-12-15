@@ -206,7 +206,7 @@ fn dimension_number_rejects_lossy_money_options_and_direct_selectors() {
         "value = { NUMBER($n, style: \"currency\", currency: \"USD\", maximumFractionDigits: 2) }\n",
         "value = { NUMBER($n, style: \"currency\", currency: \"USD\", currencyDisplay: \"invalid\") }\n",
         "value = { NUMBER($n, style: \"percent\", currency: \"USD\") }\n",
-        "value = { NUMBER($n, style: \"percent\", useGrouping: \"false\") }\n",
+        "value = { NUMBER($n, style: \"percent\", useGrouping: \"invalid\") }\n",
         "value = { NUMBER($n, style: \"percent\", minimumFractionDigits: 3, maximumFractionDigits: 2) }\n",
         "value = { NUMBER(\"NaN\", style: \"percent\") }\n",
         "value = { NUMBER($n, style: \"percent\") ->\n    [one] one\n   *[other] other\n}\n",
@@ -407,6 +407,9 @@ rounded = { NUMBER($ratio, style: "percent", maximumFractionDigits: 2, useGroupi
 
     for style in ["\"percent\"", "\"currency\", currency: \"USD\""] {
         for flag in ["0", "-0", "2", "0.5", "\"false\"", "\"1\""] {
+            if style == "\"percent\"" && matches!(flag, "0" | "-0" | "\"false\"") {
+                continue;
+            }
             let source = format!("value = {{ NUMBER($n, style: {style}, useGrouping: {flag}) }}\n");
             assert!(
                 matches!(
@@ -1011,6 +1014,50 @@ alias = { NUMBER($amount, style: "currency", currency: "USD", currencyDisplay: "
                 expected,
                 "{key}"
             );
+        }
+    }
+}
+
+#[test]
+fn dimension_signs_and_percent_grouping_share_portable_vectors() {
+    const SOURCE: &str = r#"
+auto = { PERCENT($n, maximumFractionDigits: 2, signDisplay: "auto") }
+always = { PERCENT($n, maximumFractionDigits: 2, signDisplay: "always") }
+never = { PERCENT($n, maximumFractionDigits: 2, signDisplay: "never") }
+except-zero = { PERCENT($n, maximumFractionDigits: 2, signDisplay: "exceptZero") }
+negative = { PERCENT($n, maximumFractionDigits: 2, signDisplay: "negative") }
+ungrouped = { NUMBER($n, style: "percent", useGrouping: 0) }
+grouped = { PERCENT($n, useGrouping: "true") }
+money-always = { CURRENCY($n, currency: "USD", signDisplay: "always") }
+money-never = { NUMBER($n, style: "currency", currency: "USD", signDisplay: "never") }
+money-negative = { CURRENCY($n, currency: "USD", signDisplay: "negative") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, value, expected) in [
+        ("auto", "-0.00001", "-0.00%"),
+        ("always", "0.1250", "+12.50%"),
+        ("always", "-0.00001", "-0.00%"),
+        ("never", "-0.1250", "12.50%"),
+        ("except-zero", "-0.00001", "0.00%"),
+        ("except-zero", "0.1250", "+12.50%"),
+        ("negative", "-0.00001", "0.00%"),
+        ("negative", "-0.1250", "-12.50%"),
+        ("ungrouped", "12345.1250", "1234512.50%"),
+        ("grouped", "12345.1250", "1,234,512.50%"),
+        ("money-always", "12.3400", "+$12.3400"),
+        ("money-never", "-12.3400", "$12.3400"),
+        ("money-negative", "-0.00", "$0.00"),
+    ] {
+        let args = fluent_args!(n = value);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}: {value}");
         }
     }
 }
