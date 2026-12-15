@@ -9,7 +9,8 @@ use rustok_channel_ports::{
     ChannelSelection, normalize_channel_selection_slug,
 };
 use rustok_channel_ports::{
-    ChannelIdentity, ChannelWriteReferenceError, ChannelWriteReferencePort,
+    ChannelIdentity, ChannelReferenceConnection, ChannelReferenceReadError,
+    ChannelReferenceReadPort, ChannelWriteReferenceError, ChannelWriteReferencePort,
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
@@ -316,6 +317,55 @@ impl ActiveChannelSelectionPort for crate::ChannelService {
             id,
             slug: canonical_slug,
         })
+    }
+}
+
+/// Embedded Channel reference reader using the caller's exact storage view.
+pub fn in_process_channel_reference_read_port() -> std::sync::Arc<dyn ChannelReferenceReadPort> {
+    std::sync::Arc::new(EmbeddedChannelReferenceRead)
+}
+
+struct EmbeddedChannelReferenceRead;
+
+#[async_trait]
+impl ChannelReferenceReadPort for EmbeddedChannelReferenceRead {
+    async fn read_channel_reference(
+        &self,
+        connection: ChannelReferenceConnection<'_>,
+        tenant_id: Uuid,
+        selector: ChannelSelection,
+    ) -> Result<ChannelIdentity, ChannelReferenceReadError> {
+        use crate::{ChannelError, ChannelService};
+
+        let (id, slug) = match &selector {
+            ChannelSelection::Id(id) => (Some(*id), None),
+            ChannelSelection::Slug(slug) => (None, Some(slug.as_str())),
+            ChannelSelection::IdAndSlug { id, slug } => (Some(*id), Some(slug.as_str())),
+        };
+        if slug.is_some_and(|slug| slug.trim().is_empty()) {
+            return Err(ChannelReferenceReadError::InvalidReference(
+                "Channel reference requires a non-empty slug".into(),
+            ));
+        }
+        let result = match connection {
+            ChannelReferenceConnection::Connection(conn) => {
+                ChannelService::resolve_channel_identity_in_conn(conn, tenant_id, id, slug).await
+            }
+            ChannelReferenceConnection::Transaction(txn) => {
+                ChannelService::resolve_channel_identity_in_conn(txn, tenant_id, id, slug).await
+            }
+        };
+        result
+            .map_err(|error| match error {
+                ChannelError::Database(error) => ChannelReferenceReadError::Storage(error),
+                ChannelError::Validation(message) => {
+                    ChannelReferenceReadError::InvalidReference(message)
+                }
+                other => ChannelReferenceReadError::InvalidReference(other.to_string()),
+            })?
+            .ok_or_else(|| {
+                ChannelReferenceReadError::InvalidReference("Channel reference is missing".into())
+            })
     }
 }
 

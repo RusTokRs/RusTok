@@ -84,3 +84,13 @@ attempting to recover locally inside the failed transaction is not supported.
 This port is co-located and uses the optional SeaORM transaction type. It
 does not advertise a remote adapter. Read-only consumers do not need the
 `embedded-write` feature.
+
+## Embedded reference reads
+
+Enable `embedded-read` for `ChannelReferenceReadPort`. It resolves a stored
+ID, slug or pair in the caller's existing database connection or transaction,
+without taking the write-reference lock. Inactive channels still have valid
+identities. A foreign, missing or contradictory reference fails instead of
+falling back to an unscoped result. This is not storefront channel admission;
+public access must be checked separately. Clients of the default ports do not
+pull in SeaORM for this embedded boundary.

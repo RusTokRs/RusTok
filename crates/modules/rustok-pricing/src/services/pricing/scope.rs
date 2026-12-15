@@ -5,9 +5,10 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use rustok_channel::{ChannelError, ChannelService};
 use rustok_channel_ports::{
-    ChannelIdentity, ChannelSelection, ChannelWriteReferenceError, ChannelWriteReferencePort,
+    ChannelIdentity, ChannelReferenceConnection, ChannelReferenceReadError,
+    ChannelReferenceReadPort, ChannelSelection, ChannelWriteReferenceError,
+    ChannelWriteReferencePort,
 };
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
 use rustok_core::error::{ErrorKind, RichError};
@@ -30,22 +31,44 @@ pub(crate) async fn resolve_channel_scope_in_tx(
         .map(|channel| channel.map(|model| (model.id, model.slug)))
 }
 
-/// Resolve both aliases once, without losing the authoritative current slug.
-pub(crate) async fn resolve_channel_identity<C: ConnectionTrait>(
-    conn: &C,
+/// Resolve persisted aliases on the caller's storage view without taking a write lock.
+pub(crate) async fn resolve_channel_identity(
+    owner: &dyn ChannelReferenceReadPort,
+    conn: ChannelReferenceConnection<'_>,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,
     channel_slug: Option<&str>,
 ) -> CommerceResult<Option<ChannelIdentity>> {
-    let normalized_slug = normalize_channel_slug(channel_slug);
-    ChannelService::resolve_channel_identity_in_conn(
-        conn,
-        tenant_id,
-        channel_id,
-        normalized_slug.as_deref(),
-    )
-    .await
-    .map_err(map_channel_error)
+    if tenant_id.is_nil() || channel_id.is_some_and(|id| id.is_nil()) {
+        return Err(CommerceError::Validation(
+            "Channel reference scope requires non-nil tenant and channel IDs".into(),
+        ));
+    }
+    let slug = normalize_channel_slug(channel_slug);
+    let selector = match (channel_id, slug.clone()) {
+        (Some(id), Some(slug)) => ChannelSelection::IdAndSlug { id, slug },
+        (Some(id), None) => ChannelSelection::Id(id),
+        (None, Some(slug)) => ChannelSelection::Slug(slug),
+        (None, None) => return Ok(None),
+    };
+    let identity = owner
+        .read_channel_reference(conn, tenant_id, selector)
+        .await
+        .map_err(|error| match error {
+            ChannelReferenceReadError::InvalidReference(message) => {
+                CommerceError::Validation(message)
+            }
+            ChannelReferenceReadError::Storage(error) => CommerceError::Database(error),
+        })?;
+    if !channel_identity_matches(&identity, channel_id, slug.as_deref()) {
+        return Err(RichError::new(
+            ErrorKind::Internal,
+            "Channel reader returned an inconsistent identity",
+        )
+        .with_error_code("PRICING_CHANNEL_READ_REFERENCE_INVALID")
+        .into());
+    }
+    Ok(Some(identity))
 }
 
 /// Keep the owner identity alive until the Pricing write commits.
@@ -82,11 +105,7 @@ pub(crate) async fn resolve_channel_identity_for_write(
             }
             ChannelWriteReferenceError::Storage(error) => CommerceError::Database(error),
         })?;
-    if identity.id.is_nil()
-        || channel_id.is_some_and(|id| id != identity.id)
-        || normalize_channel_slug(Some(&identity.slug))
-            .is_none_or(|actual| slug.as_ref().is_some_and(|expected| expected != &actual))
-    {
+    if !channel_identity_matches(&identity, channel_id, slug.as_deref()) {
         return Err(RichError::new(
             ErrorKind::Internal,
             "Channel write reference returned an inconsistent identity",
@@ -97,15 +116,15 @@ pub(crate) async fn resolve_channel_identity_for_write(
     Ok(Some(identity))
 }
 
-fn map_channel_error(error: ChannelError) -> CommerceError {
-    match error {
-        ChannelError::Validation(message) => CommerceError::Validation(message),
-        ChannelError::Conflict(message) => RichError::new(ErrorKind::Conflict, message)
-            .with_error_code("PRICING_CHANNEL_WRITE_CONFLICT")
-            .into(),
-        ChannelError::Database(db_error) => CommerceError::Database(db_error),
-        other => CommerceError::Validation(other.to_string()),
-    }
+fn channel_identity_matches(
+    identity: &ChannelIdentity,
+    channel_id: Option<Uuid>,
+    channel_slug: Option<&str>,
+) -> bool {
+    !identity.id.is_nil()
+        && channel_id.is_none_or(|id| id == identity.id)
+        && normalize_channel_slug(Some(&identity.slug))
+            .is_some_and(|actual| channel_slug.is_none_or(|expected| expected == actual))
 }
 
 pub(crate) async fn validate_channel_scope_in_tx(

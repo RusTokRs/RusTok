@@ -3077,7 +3077,7 @@ impl ChannelService {
 
     /// Resolves a tenant-scoped channel identity (`id`, `slug`) on any database connection
     /// or transaction without exposing `channel` entities to external modules.
-    pub async fn resolve_channel_identity_in_conn<C: ConnectionTrait>(
+    pub(crate) async fn resolve_channel_identity_in_conn<C: ConnectionTrait>(
         conn: &C,
         tenant_id: Uuid,
         channel_id: Option<Uuid>,

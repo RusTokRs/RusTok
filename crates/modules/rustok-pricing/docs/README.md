@@ -249,6 +249,12 @@ and writer semantics. The focused PostgreSQL test exercises the public port
 under a competing delete or exclusive lock. The Pricing regression proves
 that Channel participation and the list scope commit or roll back together.
 
+Discount previews and the Product list-price projection resolve existing
+Channel references through the embedded `ChannelReferenceReadPort`. The
+owner uses the supplied connection or transaction, including uncommitted
+state visible to the caller. These reads do not lock Channel, and do not
+treat an inactive reference as public admission.
+
 Direct embedded Pricing base-price authoring advances the Product-owned Variant
 predecessor using its co-located transaction seam; the exact PriceUpdated envelope
 causes the corresponding Variant Index refresh. Batch writes advance once after

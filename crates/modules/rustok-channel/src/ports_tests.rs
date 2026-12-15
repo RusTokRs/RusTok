@@ -991,3 +991,75 @@ async fn active_selection_port_reads_only_active_identity_and_rejects_mismatched
         PortErrorKind::Forbidden,
     );
 }
+
+#[tokio::test]
+async fn embedded_reference_reader_uses_caller_snapshot_and_keeps_inactive_references() {
+    use rustok_channel_ports::{ChannelReferenceConnection, ChannelReferenceReadError};
+    use sea_orm::{ConnectionTrait, Statement, TransactionTrait};
+
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    db.execute_unprepared("CREATE TABLE channels (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, slug TEXT NOT NULL, is_active BOOLEAN NOT NULL)")
+        .await
+        .unwrap();
+    let tenant = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    let txn = db.begin().await.unwrap();
+    txn.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO channels (id, tenant_id, slug, is_active) VALUES (?, ?, 'retired', false)",
+        [id.into(), tenant.into()],
+    ))
+    .await
+    .unwrap();
+    let reader = in_process_channel_reference_read_port();
+    let view = ChannelReferenceConnection::Transaction(&txn);
+    for selector in [
+        ChannelSelection::Id(id),
+        ChannelSelection::Slug(" RETIRED ".into()),
+        ChannelSelection::IdAndSlug {
+            id,
+            slug: "retired".into(),
+        },
+    ] {
+        let row = reader
+            .read_channel_reference(view, tenant, selector)
+            .await
+            .unwrap();
+        assert_eq!(
+            row,
+            ChannelIdentity {
+                id,
+                slug: "retired".into()
+            }
+        );
+    }
+    for (tenant_id, selector) in [
+        (Uuid::new_v4(), ChannelSelection::Id(id)),
+        (
+            tenant,
+            ChannelSelection::IdAndSlug {
+                id,
+                slug: "other".into(),
+            },
+        ),
+        (tenant, ChannelSelection::Slug(" ".into())),
+    ] {
+        assert!(matches!(
+            reader
+                .read_channel_reference(view, tenant_id, selector)
+                .await,
+            Err(ChannelReferenceReadError::InvalidReference(_))
+        ));
+    }
+    txn.rollback().await.unwrap();
+    assert!(matches!(
+        reader
+            .read_channel_reference(
+                ChannelReferenceConnection::Connection(&db),
+                tenant,
+                ChannelSelection::Id(id)
+            )
+            .await,
+        Err(ChannelReferenceReadError::InvalidReference(_))
+    ));
+}
