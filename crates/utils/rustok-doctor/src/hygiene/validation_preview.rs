@@ -1397,6 +1397,7 @@ fn operation_target(expr: &Expr) -> Option<&Expr> {
     let GuardSink::Receiver(receiver) = sink_receiver(expr)? else { return None; };
     Some(receiver)
 }
+
 #[derive(Default)]
 struct LegacyPairKeys {
     replacements: BTreeSet<(usize, usize, usize, usize)>,
@@ -1444,11 +1445,13 @@ fn legacy_pair_keys(file: &syn::File, map: &SourceMap) -> LegacyPairKeys {
         }
     }
 
-    let mut collector = Collector { map, pairs: LegacyPairKeys::default() };
+    let mut collector = Collector {
+        map,
+        pairs: LegacyPairKeys::default(),
+    };
     collector.visit_file(file);
     collector.pairs
 }
-
 
 fn preview(original: &str) -> Result<Preview, syn::Error> {
     let file = syn::parse_file(original)?;
@@ -1543,8 +1546,12 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 return;
             };
             if rule_id == RUST_STALE_VALIDATION.id()
-                && !legacy_pairs.stale.iter().any(|(legacy_guard, legacy_operation)|
-                    range_contains(legacy_guard, &guard) && range_contains(legacy_operation, &operation))
+                && !legacy_pairs.stale.iter().any(
+                    |(legacy_guard, legacy_operation)| {
+                        range_contains(legacy_guard, &guard)
+                            && range_contains(legacy_operation, &operation)
+                    },
+                )
             {
                 return;
             }
@@ -1748,9 +1755,18 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
 #[cfg(test)]
 fn assert_rule_parity(parity: &super::parity_preview::Parity, rule: &str) {
     assert!(!parity.incomplete, "{parity:?}");
-    assert!(parity.legacy_only.iter().all(|(id, _)| *id != rule), "{parity:?}");
-    assert!(parity.preview_only.iter().all(|(id, _)| *id != rule), "{parity:?}");
-    assert!(parity.multiple_evidence.iter().all(|((id, _), _)| *id != rule), "{parity:?}");
+    assert!(
+        parity.legacy_only.iter().all(|(id, _)| *id != rule),
+        "{parity:?}"
+    );
+    assert!(
+        parity.preview_only.iter().all(|(id, _)| *id != rule),
+        "{parity:?}"
+    );
+    assert!(
+        parity.multiple_evidence.iter().all(|((id, _), _)| *id != rule),
+        "{parity:?}"
+    );
 }
 
 #[test]
