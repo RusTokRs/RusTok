@@ -706,7 +706,8 @@ fn lock_order_edges(block: &Block) -> Vec<LockEdge> {
 
 fn binding_name(pattern: &Pat) -> Option<String> {
     match pattern {
-        Pat::Ident(binding) => Some(binding.ident.to_string()),
+        Pat::Ident(binding) if binding.attrs.is_empty() && binding.by_ref.is_none()
+            && binding.subpat.is_none() => Some(binding.ident.to_string()),
         Pat::Type(typed) => binding_name(&typed.pat),
         Pat::Paren(paren) => binding_name(&paren.pat),
         _ => None,
@@ -714,30 +715,31 @@ fn binding_name(pattern: &Pat) -> Option<String> {
 }
 
 fn lock_target(expression: &Expr) -> Option<String> {
+    if rust_patterns::conditional_expression(expression) {
+        return None;
+    }
     match expression {
         Expr::Await(awaited) => lock_target(&awaited.base),
         Expr::Try(tried) => lock_target(&tried.expr),
         Expr::Paren(paren) => lock_target(&paren.expr),
         Expr::Group(group) => lock_target(&group.expr),
-        Expr::Block(block) => {
-            block
-                .block
-                .stmts
-                .iter()
-                .rev()
-                .find_map(|statement| match statement {
-                    Stmt::Expr(expression, None) => lock_target(expression),
-                    _ => None,
-                })
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+            let [statement @ Stmt::Expr(expression, None)] = block.block.stmts.as_slice() else {
+                return None;
+            };
+            if conditional_statement(statement) {
+                return None;
+            }
+            lock_target(expression)
         }
-        Expr::MethodCall(call) => {
+        Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none() => {
             let method = call.method.to_string();
-            if is_lock_method(&method) {
+            if is_lock_method(&method) && call.args.is_empty() {
                 self_field_path(&call.receiver)
-            } else if matches!(
-                method.as_str(),
-                "unwrap" | "expect" | "unwrap_or_else" | "map_err" | "ok_or_else"
-            ) {
+            } else if (method == "unwrap" && call.args.is_empty())
+                || (method == "expect" && call.args.len() == 1
+                    && matches!(call.args.first(), Some(Expr::Lit(lit)) if matches!(&lit.lit, syn::Lit::Str(_))))
+            {
                 lock_target(&call.receiver)
             } else {
                 None
@@ -778,10 +780,11 @@ fn self_field_path(expression: &Expr) -> Option<String> {
         Expr::Group(group) => self_field_path(&group.expr),
         Expr::Reference(reference) => self_field_path(&reference.expr),
         Expr::MethodCall(call)
-            if matches!(
-                call.method.to_string().as_str(),
-                "clone" | "as_ref" | "as_mut" | "borrow" | "deref"
-            ) =>
+            if call.attrs.is_empty() && call.args.is_empty() && call.turbofish.is_none()
+                && matches!(
+                    call.method.to_string().as_str(),
+                    "clone" | "as_ref" | "as_mut" | "borrow" | "deref"
+                ) =>
         {
             self_field_path(&call.receiver)
         }

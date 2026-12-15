@@ -3262,3 +3262,68 @@ fn sql_interpolation_preserves_outer_assignments_and_scans_all_calls_on_a_line()
         .map(|f| f.line).collect();
     assert_eq!(lines, [4, 8, 14, 16, 17]);
 }
+
+#[test]
+fn transactional_publications_respect_deferred_execution_scopes() {
+    let source = r#"async fn write(txn: &DatabaseTransaction) {
+    event_bus.publish(event()).await;
+    let later = || event_bus.publish(event());
+    let future = async { event_bus.publish(event()).await; };
+    async fn nested() { event_bus.publish(event()).await; }
+}
+async fn announce() {
+    let later = || db.begin();
+    event_bus.publish(event()).await;
+}
+async fn independent() {
+    let future = async {
+        let txn = db.begin().await;
+        event_publisher.publish(event()).await;
+    };
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-OUTBOX-DETACHED")
+        .map(|f| { assert_eq!(f.evidence, rustok_doctor::Evidence::Ast); f.line }).collect();
+    assert_eq!(lines, [2, 14]);
+    let method = "impl Service { async fn write(&self, tx: &DatabaseTransaction) { self.event_bus.publish(event()).await; } }";
+    assert!(rustok_doctor::scan_source(Path::new("src/service.rs"), method)
+        .iter().any(|f| f.pattern_id == "P-OUTBOX-DETACHED"));
+}
+
+#[test]
+fn lock_order_requires_direct_lock_shaped_acquisition() {
+    let source = r#"impl Store {
+    fn first(&self) {
+        let a = self.a.lock();
+        let b = self.b.lock();
+    }
+    fn unrelated_read(&self) {
+        let b = self.b.read(buffer);
+        let a = self.a.lock();
+    }
+    fn fallback(&self) {
+        let b = self.b.lock().unwrap_or_else(|_| other());
+        let a = self.a.lock();
+    }
+    fn real_reverse(&self) {
+        let b = self.b.lock().expect("lock");
+        let a = self.a.lock();
+    }
+}
+async fn read_file() {
+    let count = file.read(buffer)?;
+    remote().await;
+}
+async fn release() {
+    let guard = mutex.lock()?;
+    core::mem::drop(guard);
+    remote().await;
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/store.rs"), source);
+    let cycles: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RUST-LOCK-ORDER-CYCLE")
+        .map(|f| f.line).collect();
+    assert_eq!(cycles, [16]);
+    assert!(findings.iter().all(|f| f.pattern_id != "P-SYNC-LOCK-AWAIT"));
+}

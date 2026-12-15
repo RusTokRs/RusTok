@@ -141,8 +141,11 @@ The AST pass checks thiserror source-field selection within each struct or enum 
 calls in bare or Tokio-qualified select! branch futures (requiring call syntax, excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync
 impls, panic-capable operations in non-unwinding extern functions, and reversed
-self-field lock acquisition order across methods in one impl. The lock-order
-check only models direct top-level local guard bindings and explicit
+self-field lock acquisition order across methods in one impl.
+
+Transaction/outbox review uses AST execution scopes in parsed production code: a named transaction parameter or direct begin call and a direct event_bus/event_publisher (including self fields) publish must occur in the same function, closure or async body. Deferred bodies do not inherit transaction evidence. This is a local candidate, not transaction-lifetime or event-ownership analysis; lexical fallback remains for excluded or failed AST scans. Sync-lock-across-await lexical acquisition requires a zero-argument lock/read/write call, and recognizes core::mem::drop at the same depth.
+
+The lock-order check only models direct top-level local guard bindings and explicit
 drop(guard); it does not prove lock types or overlapping lifetimes. It indexes
 opposite directed edges from earlier methods instead of comparing every
 method pair. Conditional statements and ambiguous binding shadowing stop the

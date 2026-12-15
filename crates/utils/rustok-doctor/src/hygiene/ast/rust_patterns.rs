@@ -29,6 +29,14 @@ struct RustPatternVisitor<'a> {
     source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
     async_context: bool,
+    transaction: TransactionEvidence,
+}
+
+#[derive(Default)]
+struct TransactionEvidence {
+    active: bool,
+    transaction: bool,
+    publications: Vec<usize>,
 }
 
 
@@ -82,7 +90,7 @@ pub(super) fn conditional_attributes(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
 }
 
-fn conditional_expression(mut expr: &Expr) -> bool {
+pub(super) fn conditional_expression(mut expr: &Expr) -> bool {
     loop {
         if conditional_attributes(expression_attributes(expr)) {
             return true;
@@ -133,6 +141,17 @@ impl RustPatternVisitor<'_> {
             message: message.into(),
             suggested_fix: suggested_fix.into(),
         });
+    }
+
+    fn finish_transaction_scope(&mut self, outer: TransactionEvidence) {
+        let scope = std::mem::replace(&mut self.transaction, outer);
+        if scope.transaction {
+            for line in scope.publications {
+                self.add(line, OUTBOX_DETACHED, "Transactional Outbox Decoupling", Severity::High,
+                    "Direct publication in a function with transaction evidence. Verify which mutation the event represents.",
+                    "Write events for the mutation through the owner outbox in the same transaction.");
+            }
+        }
     }
 
     fn check_boolean_arguments(&mut self, args: &Punctuated<Expr, Token![,]>) {
@@ -627,7 +646,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 }
             }
         }
+        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
+            active: true,
+            transaction: item.sig.inputs.iter().any(|argument|
+                matches!(argument, FnArg::Typed(argument) if transaction_type(&argument.ty))),
+            publications: Vec::new(),
+        });
         visit::visit_item_fn(self, item);
+        self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
     }
@@ -656,7 +682,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 self.report_ignored_argument_success(item.sig.ident.span().start().line);
             }
         }
+        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
+            active: true,
+            transaction: item.sig.inputs.iter().any(|argument|
+                matches!(argument, FnArg::Typed(argument) if transaction_type(&argument.ty))),
+            publications: Vec::new(),
+        });
         visit::visit_impl_item_fn(self, item);
+        self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
     }
@@ -759,13 +792,17 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
         if !is_test_item(&item.attrs) {
+            let outer = std::mem::take(&mut self.transaction);
             visit::visit_item_static(self, item);
+            self.transaction = outer;
         }
     }
 
     fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
         if !is_test_item(&item.attrs) {
+            let outer = std::mem::take(&mut self.transaction);
             visit::visit_item_const(self, item);
+            self.transaction = outer;
         }
     }
 
@@ -1006,7 +1043,13 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         let async_context = self.async_context;
         self.loop_depth = 0;
         self.async_context = item.asyncness.is_some();
+        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
+            active: true,
+            transaction: false,
+            publications: Vec::new(),
+        });
         visit::visit_expr_closure(self, item);
+        self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
     }
@@ -1019,7 +1062,13 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         let async_context = self.async_context;
         self.loop_depth = 0;
         self.async_context = true;
+        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
+            active: true,
+            transaction: false,
+            publications: Vec::new(),
+        });
         visit::visit_expr_async(self, item);
+        self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
     }
@@ -1035,7 +1084,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if let Some(block) = &item.default {
             self.check_async_mutex(&item.sig, block);
         }
+        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
+            active: true,
+            transaction: item.sig.inputs.iter().any(|argument|
+                matches!(argument, FnArg::Typed(argument) if transaction_type(&argument.ty))),
+            publications: Vec::new(),
+        });
         visit::visit_trait_item_fn(self, item);
+        self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
     }
@@ -1147,6 +1203,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         self.check_logic_method(item);
         let method = item.method.to_string();
+        if self.transaction.active && item.attrs.is_empty() && item.turbofish.is_none() {
+            if (method == "begin" && item.args.is_empty())
+                || (method == "begin_with_config" && item.args.len() == 2)
+            {
+                self.transaction.transaction = true;
+            }
+            if method == "publish" && publication_receiver(&item.receiver) {
+                self.transaction.publications.push(item.span().start().line);
+            }
+        }
         if self.loop_depth > 0 && slice_membership(item) {
             self.add(
                 item.span().start().line,
@@ -3074,6 +3140,28 @@ fn tail_inspection(block: &syn::Block) -> Option<&ExprMethodCall> {
         return None;
     };
     scalar_inspection(call).then_some(call)
+}
+
+fn publication_receiver(expr: &Expr) -> bool {
+    let name = match strip_parens(expr) {
+        Expr::Field(field) if field.attrs.is_empty()
+            && local_path_name(&field.base).is_some_and(|name| name == "self") =>
+            match &field.member {
+                Member::Named(name) => Some(name),
+                Member::Unnamed(_) => None,
+            },
+        _ => local_path_name(expr),
+    };
+    name.is_some_and(|name| name == "event_bus" || name == "event_publisher")
+}
+
+fn transaction_type(ty: &Type) -> bool {
+    match ty {
+        Type::Reference(reference) => transaction_type(&reference.elem),
+        Type::Path(path) if path.qself.is_none() => path_matches(&path.path,
+            &["DatabaseTransaction", "sea_orm::DatabaseTransaction", "sea_orm::database::DatabaseTransaction"]),
+        _ => false,
+    }
 }
 
 fn tokio_mutex_type(ty: &Type) -> bool {

@@ -555,7 +555,11 @@ pub(crate) fn scan_crate_source_with_status(
         .collect::<Vec<_>>()
         .join("\n");
     let reactive = reactive_boundaries(&syntax);
-    let publications = transactional_publications(&syntax);
+    let publications = if parsed.is_none() || scan.vendored || scan.build_file {
+        transactional_publications(&syntax)
+    } else {
+        Vec::new()
+    };
     let has_unprepared_sql = syntax.contains("execute_unprepared");
     let has_bounded_facts = re!(r"\b\w+_(?:present|length|len|non_nil|kind)\s*=").is_match(&syntax)
         || re!(r"(?s)\btracing\s*::\s*(?:trace|debug|info|warn|error)!\s*\([^;]*\b\w+_(?:present|length|len|non_nil|kind)\b")
@@ -867,14 +871,14 @@ pub(crate) fn scan_crate_source_with_status(
                     "Use tokio::process::Command or execute inside tokio::task::spawn_blocking.",
                 );
             }
-            if let Some(captures) = re!(r"\blet\s+(?:mut\s+)?([a-zA-Z_]\w*)\s*=\s*([^;\n]+?\.(?:lock|read|write)\s*\([^;\n]*\))").captures(code_part) {
+            if let Some(captures) = re!(r"\blet\s+(?:mut\s+)?([a-zA-Z_]\w*)\s*=\s*([^;\n]+?\.(?:lock|read|write)\s*\(\s*\))").captures(code_part) {
                 let acquisition = scan.lines[index..(index + 6).min(scan.lines.len())].iter().map(|line| line.syntax.trim()).collect::<Vec<_>>().join(" ");
                 if !code_part.contains("tokio::sync") && !acquisition.split(';').next().unwrap_or("").contains(".await") {
                     guards.insert(captures[1].to_owned(), (line_number, depth));
                 }
             }
             if let Some(captures) =
-                re!(r"^(?:std::mem::)?drop\s*\(\s*([A-Za-z_]\w*)\s*\)\s*;").captures(code_part)
+                re!(r"^(?:(?:std|core)::mem::)?drop\s*\(\s*([A-Za-z_]\w*)\s*\)\s*;").captures(code_part)
                 && guards
                     .get(&captures[1])
                     .is_some_and(|guard| guard.1 == depth)
