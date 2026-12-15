@@ -11,7 +11,7 @@
 use std::fmt;
 
 use fixed_decimal::{SignedRoundingMode, UnsignedRoundingMode};
-use fluent_bundle::types::{FluentNumber, FluentNumberStyle};
+use fluent_bundle::types::{FluentNumber, FluentNumberCurrencyDisplayStyle, FluentNumberStyle};
 use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_decimal::DecimalFormatter;
@@ -157,6 +157,7 @@ pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
         || number.value.abs() >= FLUENT_INTEGER_LIMIT
         || options.style != FluentNumberStyle::Decimal
         || options.currency.is_some()
+        || options.currency_display != FluentNumberCurrencyDisplayStyle::Symbol
         || options.maximum_fraction_digits.is_some()
         || options.minimum_significant_digits.is_some()
         || options.maximum_significant_digits.is_some()

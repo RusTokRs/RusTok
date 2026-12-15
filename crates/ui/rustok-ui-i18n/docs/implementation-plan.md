@@ -1003,3 +1003,20 @@ precision contract. This deliberately rejects numeric ratios outside the
 safe ECMAScript integer range; callers needing larger exact values must
 pass decimal strings. Regression cases distinguish input admission from
 large, exact scaled display output. Verification remains pending.
+
+### External numeric metadata and shared plural categories
+
+Next source commit `e37594b021144ccf3e0468f5a9071a4d0477d967` rejects
+unsupported inherited numeric options and prevents display helpers from
+silently ignoring pending rounding on external FluentNumber operands.
+Rust's checked decimal domain now also rejects non-default currency display
+metadata. Next still supports explicit inherited rounding on NUMBER itself;
+Rust requires caller-owned numbers to be normalized first. This difference
+is retained rather than claiming identical external wrapper APIs.
+
+The shared cardinal corpus now includes Russian and Arabic rounded and
+scaled operands in addition to English, Slovenian, Latvian, Welsh, Polish,
+and regional Portuguese. Ten new vectors cover zero, one, two, few, many
+and other categories after numeric normalization. These are pinned expected
+results, not proof of identical ICU4X/Intl CLDR data across all locales.
+Build, generated output and regression verification remain outstanding.

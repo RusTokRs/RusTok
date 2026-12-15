@@ -1264,3 +1264,74 @@ category = { NUMBER(1.0000) ->
         }
     }
 }
+
+#[test]
+fn external_numeric_metadata_rejects_currency_display_in_decimal_domain() {
+    use fluent_bundle::types::{FluentNumber, FluentNumberCurrencyDisplayStyle, FluentNumberOptions};
+    let number = FluentNumber::new(
+        0.125,
+        FluentNumberOptions {
+            currency_display: FluentNumberCurrencyDisplayStyle::Code,
+            ..Default::default()
+        },
+    );
+    assert!(try_fluent_args!(n = number.clone()).is_err());
+    let mut args = FluentArgs::new();
+    args.set("n", number);
+    const SOURCE: &str = r#"
+number = { NUMBER($n) }
+percent = { PERCENT($n) }
+"#;
+    let messages = UiMessages::new("en-US", &[("en-US", SOURCE)]);
+    for key in ["number", "percent"] {
+        assert!(messages.try_format(Some("en-US"), key, Some(&args)).is_err());
+        assert_eq!(messages.format(Some("en-US"), key, Some(&args), "fallback"), "fallback");
+    }
+}
+
+#[test]
+fn rounded_cardinal_categories_agree_across_russian_and_arabic_shared_vectors() {
+    const SOURCE: &str = r#"
+rounded = { NUMBER($n, maximumFractionDigits: 0) ->
+    [zero] zero
+    [one] one
+    [two] two
+    [few] few
+    [many] many
+   *[other] other
+}
+scaled = { NUMBER($n, minimumFractionDigits: 2) ->
+    [zero] zero
+    [one] one
+    [two] two
+    [few] few
+    [many] many
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("ru", SOURCE), ("ar", SOURCE)];
+    let eager = UiMessages::new("ru", BUNDLES);
+    let lazy = LazyUiMessages::new("ru", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (locale, key, n, expected) in [
+        ("ru", "rounded", 1.49, "one"),
+        ("ru", "rounded", 1.5, "few"),
+        ("ru", "rounded", 4.5, "many"),
+        ("ru", "rounded", -21.4, "one"),
+        ("ru", "scaled", 1.0, "other"),
+        ("ar", "rounded", 0.49, "zero"),
+        ("ar", "rounded", 1.5, "two"),
+        ("ar", "rounded", 2.5, "few"),
+        ("ar", "rounded", 10.5, "many"),
+        ("ar", "scaled", 1.25, "other"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some(locale), key, Some(&args)),
+            lazy.try_format(Some(locale), key, Some(&args)),
+            prepared.try_format(Some(locale), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{locale} {key} {n}");
+        }
+    }
+}
