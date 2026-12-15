@@ -571,3 +571,9 @@ and Fluent DATETIME admission/runtime, matching Intl identifier comparison. The
 bounded bundled chrono-tz database remains the authority; invalid zones and DST
 ambiguities remain typed failures. Direct and catalog regressions were added.
 Scoped Rust verification is pending maintainer execution.
+
+The strict temporal input follow-up reuses the zoned ISO parser for unzoned
+DATETIME strings: offset-bearing values are displayed in UTC, offset-free
+wall times retain their fields, and fractional seconds share the same bounded
+grammar. Catalog admission and runtime use the same resolver. The Rust tests
+are pending execution.

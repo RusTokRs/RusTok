@@ -253,8 +253,9 @@ and are **not** implemented by the current runtime:
   Fluent `DATETIME` support ISO dates, ISO wall times (optionally UTC Z), and UTC Unix
   milliseconds (integral numeric literals such as `0.0` are also accepted), with date styles
   short/medium/long/full and time styles short/medium.
-  No options means medium date. Without a zone the existing ISO wall-time/UTC
-  behavior is unchanged. An explicit IANA `timeZone` or Rust
+  No options means medium date. Without a zone, offset-free wall times retain
+  their fields and offset-bearing timestamps are converted to UTC, like Unix
+  milliseconds. Both paths accept 1–9 fractional digits. An explicit IANA `timeZone` or Rust
   `format_in_time_zone` / `format_unix_millis_in_time_zone` uses bundled chrono-tz
   rules, including DST and historical offsets. IANA identifiers are ASCII case-insensitive.
   Zoned strings accept Z, ±HH:MM and

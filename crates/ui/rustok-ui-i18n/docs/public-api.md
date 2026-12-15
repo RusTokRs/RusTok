@@ -184,7 +184,8 @@ for Fluent plural selection. The formatter does not select a host locale or own 
 
 `UiDateTimeFormatter::new(locale, date_style, time_style)` accepts at least one `UiDateStyle`
 (short, medium, long, full) or `UiTimeStyle` (short, medium). `format` accepts bounded ISO dates
-and wall times; `format_unix_millis` displays UTC instants. `DateTimeFormatError` carries no raw
+and wall times, plus offset-bearing timestamps converted to UTC. Both datetime paths accept
+1–9 fractional digits. `format_unix_millis` displays UTC instants. `DateTimeFormatError` carries no raw
 input. Fluent `DATETIME($date, dateStyle: "long", timeStyle: "short")` uses the source catalog
 locale, with numeric values interpreted as UTC milliseconds. No machine time-zone inference.
 

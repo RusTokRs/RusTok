@@ -164,14 +164,14 @@ impl UiDateTimeFormatter {
         Ok(Self { formatter })
     }
 
-    /// Format an ISO date (`YYYY-MM-DD`) or wall time
-    /// (`YYYY-MM-DDTHH:MM:SS`, optionally followed by `Z`).
+    /// Format an ISO date, an offset-free wall time, or an explicit instant.
     ///
-    /// Years 1–9999 are supported. Offsets, fractional seconds, leap seconds
-    /// and ambiguous date spellings are rejected. A trailing Z declares UTC;
-    /// the value is displayed without converting to another time zone.
+    /// Years 1–9999 are supported. Date/time strings use the same strict
+    /// grammar as the zoned API, including optional 1–9 fractional digits.
+    /// Offset-bearing timestamps are displayed in UTC, like Unix milliseconds;
+    /// offset-free wall times retain their fields. No host zone is inferred.
     pub fn format(&self, value: &str) -> Result<String, DateTimeFormatError> {
-        let (date, time) = parse_iso(value)?;
+        let (date, time) = resolve_unzoned_datetime(value)?;
         self.format_parts(date, time)
     }
 
@@ -401,6 +401,20 @@ fn resolve_zoned_datetime(value: &str, zone: Tz) -> Result<NaiveDateTime, DateTi
     convert_instant(instant.with_timezone(&Utc), zone)
 }
 
+fn resolve_unzoned_datetime(
+    value: &str,
+) -> Result<(NaiveDate, Option<NaiveDateTime>), DateTimeFormatError> {
+    if value.len() == 10 {
+        let (date, _) = parse_iso(value)?;
+        if !(1..=9999).contains(&date.year()) {
+            return Err(DateTimeFormatError::InvalidDateTime);
+        }
+        return Ok((date, None));
+    }
+    let datetime = resolve_zoned_datetime(value, chrono_tz::UTC)?;
+    Ok((datetime.date(), Some(datetime)))
+}
+
 struct DateTimeOptions {
     date: Option<UiDateStyle>,
     time: Option<UiTimeStyle>,
@@ -538,9 +552,8 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
             let value = unescape_unicode_to_string(value);
             match options.zone {
                 Some(zone) => resolve_zoned_datetime(&value, zone).is_ok(),
-                None => parse_iso(&value).is_ok_and(|(date, time)| {
-                    (1..=9999).contains(&date.year()) && (options.time.is_none() || time.is_some())
-                }),
+                None => resolve_unzoned_datetime(&value)
+                    .is_ok_and(|(_, time)| options.time.is_none() || time.is_some()),
             }
         }
         Some(ast::InlineExpression::NumberLiteral { value }) => {

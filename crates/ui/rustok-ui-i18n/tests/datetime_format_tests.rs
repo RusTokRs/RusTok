@@ -55,8 +55,10 @@ fn invalid_dates_and_missing_fields_have_typed_failures() {
         "2025-02-29",
         "2025-01-01T24:00:00",
         "2025-01-01T23:59:60",
-        "2025-01-01T01:02:03+01:00",
-        "2025-01-01T01:02:03.123Z",
+        "2025-01-01T01:02:03-00:00",
+        "2025-01-01T01:02:03.1234567890Z",
+        "0001-01-01T00:00:00+01:00",
+        "9999-12-31T23:59:59-01:00",
         "2025-1-1",
         "2025-01-01 ",
         "2025-01-01Z",
@@ -483,4 +485,54 @@ value = { DATETIME("2025-01-01T00:00:00\u005a", timeZone: "Asia/\u0054okyo", tim
         prepared.try_format(Some("en"), "value", None).unwrap(),
         expected
     );
+}
+
+#[test]
+fn unzoned_datetime_uses_the_same_strict_instant_parser_as_explicit_utc() {
+    let formatter = UiDateTimeFormatter::new(
+        "en-GB-u-hc-h23",
+        Some(UiDateStyle::Long),
+        Some(UiTimeStyle::Medium),
+    )
+    .unwrap();
+    for (value, equivalent) in [
+        ("2025-01-01T00:15:00+01:00", "2024-12-31T23:15:00Z"),
+        ("2024-12-31T23:15:00-01:00", "2025-01-01T00:15:00Z"),
+        ("2025-01-01T00:00:00.123456789Z", "2025-01-01T00:00:00Z"),
+        ("2025-01-01T00:00:00.123", "2025-01-01T00:00:00Z"),
+    ] {
+        assert_eq!(formatter.format(value).unwrap(), formatter.format(equivalent).unwrap());
+        assert_eq!(
+            formatter.format(value).unwrap(),
+            formatter.format_in_time_zone(value, "UTC").unwrap()
+        );
+    }
+
+    const SOURCE: &str = r#"
+literal = { DATETIME("2025-01-01T00:15:00+01:00", dateStyle: "long", timeStyle: "medium") }
+runtime = { DATETIME($instant, dateStyle: "long", timeStyle: "medium") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-GB", SOURCE)];
+    let eager = UiMessages::new("en-GB", BUNDLES);
+    let lazy = LazyUiMessages::new("en-GB", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let expected = UiDateTimeFormatter::new(
+        "en-GB",
+        Some(UiDateStyle::Long),
+        Some(UiTimeStyle::Medium),
+    )
+    .unwrap()
+    .format("2024-12-31T23:15:00Z")
+    .unwrap();
+    let args = fluent_args!(instant = "2025-01-01T00:15:00+01:00");
+    for result in [
+        eager.try_format(Some("en-GB"), "literal", None),
+        lazy.try_format(Some("en-GB"), "literal", None),
+        prepared.try_format(Some("en-GB"), "literal", None),
+        eager.try_format(Some("en-GB"), "runtime", Some(&args)),
+        lazy.try_format(Some("en-GB"), "runtime", Some(&args)),
+        prepared.try_format(Some("en-GB"), "runtime", Some(&args)),
+    ] {
+        assert_eq!(strip_isolates(&result.unwrap()), expected);
+    }
 }
