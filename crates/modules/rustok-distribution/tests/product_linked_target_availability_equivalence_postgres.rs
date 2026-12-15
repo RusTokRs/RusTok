@@ -355,6 +355,79 @@ async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
     }
     assert_eq!(live_variant_revision(&database.writer, VARIANT_A_ID).await?, before);
 
+    // Reassign the existing Blue SKU from Large to Small without changing
+    // its identity. The old materialized tuple must immediately cease to
+    // qualify, even before replay delivers the new revision.
+    let blue_large = ProductVariantAxisSelection::try_from(vec![pair(color, blue), pair(size, large)])?;
+    let blue_small = ProductVariantAxisSelection::try_from(vec![pair(color, blue), pair(size, small)])?;
+    let old = load_axis_variant_delivery(&runtime, EXTRA_VARIANT_ID).await?;
+    let old_revision = old.mutation().source_version();
+    reassign_fixture_axis_option(&database.writer, Uuid::from_u128(508), large, small).await?;
+    let current = load_axis_variant_delivery(&runtime, EXTRA_VARIANT_ID).await?;
+    let current_revision = current.mutation().source_version();
+    assert!(current_revision > old_revision);
+    for selection in [blue_large.clone(), blue_small.clone()] {
+        assert_ids_ordered(execute_axis_query_in_snapshot(
+            &port, catalog.clone(), base_product_query()?, selection, None,
+        ).await?, &[], 0);
+    }
+    assert_ids_ordered(execute_axis_query_in_snapshot(
+        &port, catalog.clone(), base_product_query()?, red_small.clone(), None,
+    ).await?, &[PRODUCT_A_ID], 1);
+
+    assert_eq!(
+        runtime.mutations.apply(runtime.schemas.registry(), &current).await?,
+        MutationApplyOutcome::Applied { source_version: current_revision },
+    );
+    assert_eq!(
+        runtime.mutations.apply(runtime.schemas.registry(), &current).await?,
+        MutationApplyOutcome::Duplicate { source_version: current_revision },
+    );
+    // A retry of the already delivered old event cannot restore Large.
+    assert_eq!(
+        runtime.mutations.apply(runtime.schemas.registry(), &old).await?,
+        MutationApplyOutcome::Duplicate { source_version: old_revision },
+    );
+    assert_ids_ordered(execute_axis_query_in_snapshot(
+        &port, catalog.clone(), base_product_query()?, blue_large.clone(), None,
+    ).await?, &[], 0);
+    assert_ids_ordered(execute_axis_query_in_snapshot(
+        &port, catalog.clone(), base_product_query()?, blue_small.clone(), None,
+    ).await?, &[PRODUCT_A_ID], 1);
+    let small_only = ProductVariantAxisSelection::try_from(vec![pair(size, small)])?;
+    // Both SKUs now match Small; root count and identity must still be one.
+    assert_ids_ordered(execute_axis_query_in_snapshot(
+        &port, catalog.clone(), base_product_query()?, small_only, None,
+    ).await?, &[PRODUCT_A_ID], 1);
+
+    // Capture a different, undelivered revision, then restore the Small
+    // assignment and deliver the newest revision first. This exercises actual
+    // out-of-order source delivery, not just inbox deduplication.
+    reassign_fixture_axis_option(&database.writer, Uuid::from_u128(508), small, large).await?;
+    let delayed = load_axis_variant_delivery(&runtime, EXTRA_VARIANT_ID).await?;
+    let delayed_revision = delayed.mutation().source_version();
+    reassign_fixture_axis_option(&database.writer, Uuid::from_u128(508), large, small).await?;
+    let restored = load_axis_variant_delivery(&runtime, EXTRA_VARIANT_ID).await?;
+    let restored_revision = restored.mutation().source_version();
+    assert!(current_revision < delayed_revision && delayed_revision < restored_revision);
+    assert_eq!(
+        runtime.mutations.apply(runtime.schemas.registry(), &restored).await?,
+        MutationApplyOutcome::Applied { source_version: restored_revision },
+    );
+    assert_eq!(
+        runtime.mutations.apply(runtime.schemas.registry(), &delayed).await?,
+        MutationApplyOutcome::StaleIgnored {
+            incoming_source_version: delayed_revision,
+            current_source_version: restored_revision,
+        },
+    );
+    assert_ids_ordered(execute_axis_query_in_snapshot(
+        &port, catalog.clone(), base_product_query()?, blue_large, None,
+    ).await?, &[], 0);
+    assert_ids_ordered(execute_axis_query_in_snapshot(
+        &port, catalog.clone(), base_product_query()?, blue_small, None,
+    ).await?, &[PRODUCT_A_ID], 1);
+
     // A selection that exceeds the entire Query Graph complexity budget must
     // fail admission rather than be silently truncated to a smaller selection.
     let oversized = ProductVariantAxisSelection::try_from(
@@ -365,6 +438,34 @@ async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
     let mut query = base_product_query()?;
     query.filter = variant_axis_scope(&oversized)?;
     assert!(matches!(query.validate_shape(), Err(rustok_index::DomainError::FilterTooComplex)));
+    Ok(())
+}
+
+async fn load_axis_variant_delivery(
+    runtime: &Runtime,
+    variant_id: Uuid,
+) -> TestResult<MutationDelivery> {
+    let mut mutations = runtime.sources.load(IndexSourceLoadRequest::new(vec![variant_key(variant_id)?])?)
+        .await?.into_mutations();
+    assert_eq!(mutations.len(), 1);
+    let mutation = mutations.remove(0);
+    assert_eq!(mutation.key().entity_id, variant_id);
+    assert!(matches!(&mutation, IndexMutation::Upsert { .. }));
+    Ok(MutationDelivery::from_event(PRODUCT_VARIANT_SOURCE, mutation)?)
+}
+
+async fn reassign_fixture_axis_option(
+    writer: &DatabaseConnection,
+    value_id: Uuid,
+    previous: Uuid,
+    next: Uuid,
+) -> TestResult<()> {
+    let changed = writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE product_variant_attribute_value_options SET option_id = $4 WHERE tenant_id = $1 AND value_id = $2 AND option_id = $3",
+        [TENANT_ID.into(), value_id.into(), previous.into(), next.into()],
+    )).await?;
+    assert_eq!(changed.rows_affected(), 1);
     Ok(())
 }
 

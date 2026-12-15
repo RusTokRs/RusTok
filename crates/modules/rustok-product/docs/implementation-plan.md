@@ -317,6 +317,21 @@ work.
   budget is unchanged pending measured full-budget parity. Cargo check and
   focused PostgreSQL test could not start (Cargo missing, exit 127); no
   execution, performance or convergence claim.
+- Axis replay ordering continuation (2026-12-15): the PostgreSQL fixture
+  now changes the Blue/Large Variant to Blue/Small under the same UUID, checks
+  withdrawal of the stale projection before delivery, applies the current
+  owner replay mutation twice, retries the original already-delivered event,
+  and verifies that two matching SKUs still yield one Product. It also
+  captures an undelivered intermediate Large revision, delivers a newer Small
+  revision first, then expects the intermediate delivery to be stale-ignored.
+  The fixture writes owner EAV directly to exercise storage clocks and replay;
+  it does not prove merchant command/outbox delivery or rebuild convergence.
+  Index's existing scalar `In` is not list intersection; reusing it for
+  `axis_terms` would violate the typed query contract. The generic 128-node
+  budget and explicit oversize refusal remain unchanged until a measured
+  compact list-membership contract or budget change is justified.
+  Actual `cargo check -p rustok-distribution` and focused integration test
+  both failed to start (exit 127; Cargo missing). No runtime evidence.
 - Next: verify effective category admission from the existing schema resolver,
   verify selected channel/Variant visibility and the owner list with real
   PostgreSQL fixtures, then connect scope-specific facet operations before totals,
