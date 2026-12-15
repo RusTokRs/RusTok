@@ -157,13 +157,19 @@ async fn load_snapshot(
     input: &SetVariantAxesInput,
     additional_attribute_ids: &[Uuid],
 ) -> CommerceResult<AxisSnapshot> {
-    let variants = entities::product_variant::Entity::find()
+    // Product admission serializes membership and tuple writers; Pricing and Inventory
+    // also lock Variant rows directly. Capture business predecessors under the same
+    // child locks, in UUID order, before comparing the approved token.
+    let query = entities::product_variant::Entity::find()
         .filter(entities::product_variant::Column::TenantId.eq(tenant_id))
         .filter(entities::product_variant::Column::ProductId.eq(product.id))
         .order_by_asc(entities::product_variant::Column::Id)
-        .limit((MAX_VARIANT_AXIS_RECONFIGURATION_VARIANTS + 1) as u64)
-        .all(txn)
-        .await?;
+        .limit((MAX_VARIANT_AXIS_RECONFIGURATION_VARIANTS + 1) as u64);
+    let query = match txn.get_database_backend() {
+        DatabaseBackend::Postgres | DatabaseBackend::MySql => query.lock_exclusive(),
+        _ => query,
+    };
+    let variants = query.all(txn).await?;
     if variants.is_empty() {
         return Err(CommerceError::NoVariants);
     }
@@ -342,10 +348,17 @@ fn plan(snapshot: &AxisSnapshot, input: &SetVariantAxesInput) -> CommerceResult<
     let membership = snapshot
         .variants
         .iter()
-        .map(|variant| (variant.id, &variant.sku, &variant.combination_identity))
+        .map(|variant| (
+            variant.id,
+            variant.revision,
+            &variant.sku,
+            &variant.combination_identity,
+        ))
         .collect::<Vec<_>>();
-    // Include the entire proposal, not only the old state. A token cannot approve later tuple
-    // edits. Serialization of expected_state is intentionally excluded.
+    // A state-only tuple fingerprint admits A -> B -> A. Include the existing Variant
+    // business predecessor, not its independent Index watermark or Inventory quantity.
+    // Catalog base-price edits also advance this predecessor and conservatively stale a plan.
+    // Include the entire proposal; expected_state is deliberately excluded.
     let bytes = serde_json::to_vec(&(
         "product.variant-axes.preview.v1",
         snapshot.product.tenant_id,
@@ -1266,7 +1279,7 @@ mod tests {
     }
 
     #[test]
-    fn token_binds_exact_proposal_membership_and_relevant_eav_not_stock() {
+    fn token_binds_exact_proposal_membership_business_revision_and_relevant_eav_not_stock() {
         let mut snapshot = snapshot();
         let mut proposal = input();
         let token = plan(&snapshot, &proposal).unwrap().preview.state_token;
@@ -1281,6 +1294,20 @@ mod tests {
             token
         );
         let mut changed = snapshot.clone();
+        changed.variants[0].index_revision += 1;
+        assert_eq!(
+            plan(&changed, &proposal).unwrap().preview.state_token,
+            token,
+            "an Index-only watermark is not a business predecessor"
+        );
+        changed = snapshot.clone();
+        changed.variants[0].revision += 2;
+        assert_ne!(
+            plan(&changed, &proposal).unwrap().preview.state_token,
+            token,
+            "A -> B -> A with retained EAV IDs and the original tuple still stales the preview"
+        );
+        changed = snapshot.clone();
         changed.variants[0].sku = Some("renamed".into());
         assert_ne!(
             plan(&changed, &proposal).unwrap().preview.state_token,
