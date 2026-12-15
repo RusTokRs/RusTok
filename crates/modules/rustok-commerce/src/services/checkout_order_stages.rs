@@ -135,6 +135,17 @@ impl CheckoutOrderStageExecutor {
         }
     }
 
+    pub(crate) fn with_stored_channel_admission(
+        mut self,
+        owner: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+    ) -> Self {
+        self.inventory_executor = self
+            .inventory_executor
+            .with_stored_channel_admission(owner.clone());
+        self.order_creation = self.order_creation.with_stored_channel_admission(owner);
+        self
+    }
+
     pub fn with_order_identity_port(
         mut self,
         order_identity_port: Arc<dyn rustok_order::CheckoutOrderIdentityPort>,

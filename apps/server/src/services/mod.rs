@@ -191,6 +191,9 @@ pub mod module_event_dispatcher {
 
         if registry.contains("channel") {
             extensions.get_or_insert_with(|| {
+                rustok_channel::in_process_stored_channel_admission_port(db.clone())
+            });
+            extensions.get_or_insert_with(|| {
                 rustok_channel::in_process_public_module_read_port(db.clone())
             });
             extensions.get_or_insert_with(|| {

@@ -1085,12 +1085,42 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     channel.tenant_id = tenant_id;
     let channel_id = channel.id;
     seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
-    let app = commerce_transport_router_with_context(
-        test_app_context(db.clone()),
-        tenant,
-        None,
-        Some(channel),
-    );
+    struct SelectedChannel {
+        owner: Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>,
+        calls: Mutex<
+            Vec<(
+                rustok_api::PortContext,
+                rustok_channel_ports::ChannelSelection,
+            )>,
+        >,
+    }
+
+    #[async_trait::async_trait]
+    impl rustok_channel_ports::StoredChannelAdmissionPort for SelectedChannel {
+        async fn read_stored_channel_admission(
+            &self,
+            context: rustok_api::PortContext,
+            selector: rustok_channel_ports::ChannelSelection,
+            required_modules: &[&str],
+        ) -> Result<rustok_channel_ports::StoredChannelAdmission, rustok_api::PortError> {
+            assert_eq!(required_modules, ["commerce", "cart"]);
+            self.calls
+                .lock()
+                .unwrap()
+                .push((context.clone(), selector.clone()));
+            self.owner
+                .read_stored_channel_admission(context, selector, required_modules)
+                .await
+        }
+    }
+
+    let selected = Arc::new(SelectedChannel {
+        owner: rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+        calls: Mutex::new(Vec::new()),
+    });
+    let mut runtime = test_app_context(db.clone());
+    runtime.stored_channel_admission = Some(selected.clone());
+    let app = commerce_transport_router_with_context(runtime, tenant, None, Some(channel));
 
     let create_cart_response = app
         .clone()
@@ -1235,6 +1265,21 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
         .expect("complete checkout response should be JSON");
     assert_eq!(completed["order"]["channel_id"], json!(channel_id));
     assert_eq!(completed["order"]["channel_slug"], json!("marketplace-eu"));
+    let calls = selected.calls.lock().unwrap();
+    assert_eq!(
+        calls.len(),
+        3,
+        "plan, new reservation, and new order must use the selected provider"
+    );
+    for (context, selector) in calls.iter() {
+        assert_eq!(context.tenant_id, tenant_id.to_string());
+        assert_eq!(context.channel.as_deref(), Some("marketplace-eu"));
+        assert!(matches!(
+            selector,
+            rustok_channel_ports::ChannelSelection::IdAndSlug { id, slug }
+                if *id == channel_id && slug == "marketplace-eu"
+        ));
+    }
 }
 
 #[tokio::test]

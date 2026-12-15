@@ -292,13 +292,15 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         rustok_region::in_process_region_read_port(runtime.db_clone()),
         inventory_availability,
         product_catalog_read_runtime.read_port(),
-    );
+    )
+    .with_stored_channel_admission(runtime.stored_channel_admission());
     let pipeline = crate::CheckoutStagePipeline::new(
         runtime.db_clone(),
         event_bus.clone(),
         reservation_port.clone(),
         atomic_cart.port.clone(),
-    );
+    )
+    .with_stored_channel_admission(runtime.stored_channel_admission());
     #[cfg(feature = "marketplace-financial")]
     let pipeline = {
         // Marketplace checkout receives typed owner capabilities. Concrete allocation, commission,

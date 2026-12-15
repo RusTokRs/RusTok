@@ -285,7 +285,8 @@ async fn storefront_order_complete_checkout_native(
                 ServerFnError::new("Checkout service is temporarily unavailable")
             })?;
         let runtime = StorefrontCheckoutRuntime::new(runtime_ctx.db_clone(), event_bus)
-            .with_product_catalog_read_runtime(product_catalog_read_runtime.clone());
+            .with_product_catalog_read_runtime(product_catalog_read_runtime.clone())
+            .with_host_stored_channel_admission(Some(&runtime_ctx));
         let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
             .await
             .map_err(|error| native_context_error("extract_request_context", error))?;

@@ -221,6 +221,15 @@ pub(crate) async fn resolve_cart_channel(
     context: &PortContext,
     cart: &rustok_cart::CartResponse,
 ) -> Result<Option<String>, PortError> {
+    let owner = rustok_channel::in_process_stored_channel_admission_port(db.clone());
+    resolve_cart_channel_with_port(Some(owner.as_ref()), context, cart).await
+}
+
+pub(crate) async fn resolve_cart_channel_with_port(
+    owner: Option<&dyn StoredChannelAdmissionPort>,
+    context: &PortContext,
+    cart: &rustok_cart::CartResponse,
+) -> Result<Option<String>, PortError> {
     context.require_policy(rustok_api::PortCallPolicy::read())?;
     if cart.id.is_nil()
         || cart.tenant_id.is_nil()
@@ -231,25 +240,20 @@ pub(crate) async fn resolve_cart_channel(
             "Cart identity does not match the checkout scope; inspect the cart before retrying",
         ));
     }
-    resolve_saved_checkout_channel(db, context, cart.channel_id, cart.channel_slug.as_deref())
-        .await
+    resolve_saved_checkout_channel_with_port(
+        owner,
+        context,
+        cart.channel_id,
+        cart.channel_slug.as_deref(),
+    )
+    .await
 }
 
 /// Verify a saved checkout selector without borrowing a page/default channel.
 /// The active identity and explicit module denials come from one Channel owner
 /// snapshot. This is admission at read time, not a lock across owner transactions.
-pub(crate) async fn resolve_saved_checkout_channel(
-    db: &DatabaseConnection,
-    context: &PortContext,
-    channel_id: Option<Uuid>,
-    channel_slug: Option<&str>,
-) -> Result<Option<String>, PortError> {
-    let owner = rustok_channel::in_process_stored_channel_admission_port(db.clone());
-    resolve_saved_checkout_channel_with_port(owner.as_ref(), context, channel_id, channel_slug).await
-}
-
-async fn resolve_saved_checkout_channel_with_port(
-    owner: &dyn StoredChannelAdmissionPort,
+pub(crate) async fn resolve_saved_checkout_channel_with_port(
+    owner: Option<&dyn StoredChannelAdmissionPort>,
     context: &PortContext,
     channel_id: Option<Uuid>,
     channel_slug: Option<&str>,
@@ -273,6 +277,12 @@ async fn resolve_saved_checkout_channel_with_port(
             return Ok(None);
         }
     };
+    let owner = owner.ok_or_else(|| {
+        PortError::unavailable(
+            "commerce.checkout_channel_provider_unavailable",
+            "Saved checkout channel verification is temporarily unavailable",
+        )
+    })?;
     let mut read_context = context.clone().with_claim(CHANNEL_STORED_ADMISSION_CLAIM);
     read_context.actor = PortActor::service("commerce");
     read_context.channel = channel_slug.map(str::to_owned);
@@ -298,6 +308,34 @@ mod tests {
         extract_allowed_channel_slugs, is_allowlist_visible_for_public_channel,
         is_metadata_visible_for_public_channel, normalize_public_channel_slug,
     };
+
+    #[tokio::test]
+    async fn absent_stored_channel_provider_only_allows_unscoped_checkout() {
+        let tenant = uuid::Uuid::new_v4();
+        let context = rustok_api::PortContext::new(
+            tenant.to_string(),
+            rustok_api::PortActor::service("checkout-test"),
+            "en",
+            "saved-checkout-channel",
+        )
+        .with_deadline(std::time::Duration::from_secs(2));
+        let error = super::resolve_saved_checkout_channel_with_port(
+            None,
+            &context,
+            Some(uuid::Uuid::new_v4()),
+            Some("saved"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, "commerce.checkout_channel_provider_unavailable");
+        assert!(error.retryable);
+        assert_eq!(
+            super::resolve_saved_checkout_channel_with_port(None, &context, None, None)
+                .await
+                .unwrap(),
+            None
+        );
+    }
 
     #[tokio::test]
     async fn buyer_admission_checks_both_owners_and_the_selected_channel() {
@@ -610,13 +648,35 @@ mod tests {
             Some("web")
         );
 
-        for (id, slug) in [(Some(channel), None), (None, Some("web")), (Some(channel), Some(" WEB "))] {
-            assert_eq!(super::resolve_saved_checkout_channel(&db, &context, id, slug)
-                .await.unwrap().as_deref(), Some("web"));
+        let owner = rustok_channel::in_process_stored_channel_admission_port(db.clone());
+        for (id, slug) in [
+            (Some(channel), None),
+            (None, Some("web")),
+            (Some(channel), Some(" WEB ")),
+        ] {
+            assert_eq!(
+                super::resolve_saved_checkout_channel_with_port(
+                    Some(owner.as_ref()),
+                    &context,
+                    id,
+                    slug
+                )
+                .await
+                .unwrap()
+                .as_deref(),
+                Some("web")
+            );
         }
         assert_eq!(
-            super::resolve_saved_checkout_channel(&db, &context, Some(channel), Some("other"))
-                .await.unwrap_err().code,
+            super::resolve_saved_checkout_channel_with_port(
+                Some(owner.as_ref()),
+                &context,
+                Some(channel),
+                Some("other")
+            )
+            .await
+            .unwrap_err()
+            .code,
             "channel.selector_mismatch",
         );
 
@@ -624,8 +684,15 @@ mod tests {
             Uuid::new_v4().to_string(), rustok_api::PortActor::service("commerce"), "en", "foreign",
         ).with_deadline(std::time::Duration::from_secs(2));
         assert_eq!(
-            super::resolve_saved_checkout_channel(&db, &foreign_context, Some(channel), None)
-                .await.unwrap_err().code,
+            super::resolve_saved_checkout_channel_with_port(
+                Some(owner.as_ref()),
+                &foreign_context,
+                Some(channel),
+                None
+            )
+            .await
+            .unwrap_err()
+            .code,
             "channel.not_found",
         );
         let port = rustok_channel::in_process_stored_channel_admission_port(db.clone());
@@ -691,9 +758,14 @@ mod tests {
             "channel.not_found"
         );
         assert_eq!(
-            super::resolve_saved_checkout_channel(&db, &context, None, None)
-                .await
-                .unwrap(),
+            super::resolve_saved_checkout_channel_with_port(
+                Some(owner.as_ref()),
+                &context,
+                None,
+                None
+            )
+            .await
+            .unwrap(),
             None
         );
     }

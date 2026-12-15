@@ -59,7 +59,7 @@ pub type CheckoutInventoryExecutionResult<T> = Result<T, CheckoutInventoryExecut
 
 #[derive(Clone)]
 pub struct CheckoutInventoryReservationExecutor {
-    db: sea_orm::DatabaseConnection,
+    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
     reservation_journal: CheckoutInventoryReservationJournal,
     operation_journal: CheckoutOperationJournal,
     reservation_port: Arc<dyn InventoryReservationIdentityPort>,
@@ -74,13 +74,23 @@ impl CheckoutInventoryReservationExecutor {
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
     ) -> Self {
         Self {
-            db: db.clone(),
+            stored_channel_admission: Some(
+                rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+            ),
             reservation_journal: CheckoutInventoryReservationJournal::new(db.clone()),
             operation_journal: CheckoutOperationJournal::new(db, event_bus),
             reservation_port,
             port_deadline: Duration::from_secs(DEFAULT_INVENTORY_PORT_DEADLINE_SECONDS),
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
         }
+    }
+
+    pub(crate) fn with_stored_channel_admission(
+        mut self,
+        owner: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+    ) -> Self {
+        self.stored_channel_admission = owner;
+        self
     }
 
     pub fn with_port_deadline(mut self, port_deadline: Duration) -> Self {
@@ -165,8 +175,8 @@ impl CheckoutInventoryReservationExecutor {
                 deadline: self.port_deadline,
                 action: "reserve",
             });
-            let resolved_channel = crate::storefront_channel::resolve_cart_channel(
-                &self.db,
+            let resolved_channel = crate::storefront_channel::resolve_cart_channel_with_port(
+                self.stored_channel_admission.as_deref(),
                 &port_context,
                 &snapshot.cart,
             )

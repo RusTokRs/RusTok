@@ -53,6 +53,7 @@ const INVENTORY_AVAILABILITY_OPERATION: &str = "check_availability";
 
 pub struct CheckoutPlanBuilder {
     db: DatabaseConnection,
+    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
     inventory_availability_port: Arc<dyn InventoryReservationPort>,
     product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
     marketplace_snapshot_read_port: Arc<dyn MarketplaceCartSnapshotReadPort>,
@@ -69,6 +70,9 @@ impl CheckoutPlanBuilder {
     ) -> Self {
         Self {
             db: db.clone(),
+            stored_channel_admission: Some(
+                rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+            ),
             inventory_availability_port,
             product_catalog_read_port,
             marketplace_snapshot_read_port: in_process_marketplace_cart_snapshot_read_port(
@@ -77,6 +81,14 @@ impl CheckoutPlanBuilder {
             shipping_option_read_port: in_process_shipping_option_read_port(db.clone()),
             context_service: StoreContextService::new(db, region_read_port),
         }
+    }
+
+    pub(crate) fn with_stored_channel_admission(
+        mut self,
+        owner: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+    ) -> Self {
+        self.stored_channel_admission = owner;
+        self
     }
 
     pub fn with_marketplace_snapshot_read_port(
@@ -277,10 +289,13 @@ impl CheckoutPlanBuilder {
     ) -> CheckoutResult<Option<String>> {
         let demands = super::checkout_catalog::variant_demands(cart)?;
         let channel_context = port_context(tenant_id, actor_id, cart, None, "channel");
-        let public_channel_slug =
-            crate::storefront_channel::resolve_cart_channel(&self.db, &channel_context, cart)
-                .await
-                .map_err(|error| boundary_error("read_checkout_channel", error))?;
+        let public_channel_slug = crate::storefront_channel::resolve_cart_channel_with_port(
+            self.stored_channel_admission.as_deref(),
+            &channel_context,
+            cart,
+        )
+        .await
+        .map_err(|error| boundary_error("read_checkout_channel", error))?;
         let product_futures = demands
             .iter()
             .map(|demand| {

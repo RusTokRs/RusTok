@@ -3,6 +3,7 @@ use rustok_cart::{
     CartCheckoutSnapshotRequest, CartStorefrontReadRequest, in_process_cart_checkout_port,
     in_process_cart_storefront_port,
 };
+use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 use rustok_fulfillment::ShippingOptionReadPort;
@@ -16,6 +17,7 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct StorefrontCheckoutRuntime {
     db: DatabaseConnection,
+    stored_channel_admission: Option<Arc<dyn StoredChannelAdmissionPort>>,
     event_bus: TransactionalEventBus,
     shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
     product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
@@ -38,6 +40,9 @@ impl StorefrontCheckoutRuntime {
         let product_catalog_read_runtime =
             rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
         Self {
+            stored_channel_admission: Some(
+                rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+            ),
             db,
             event_bus,
             shipping_option_read_port,
@@ -55,6 +60,28 @@ impl StorefrontCheckoutRuntime {
 
     pub fn product_catalog_read_runtime(&self) -> rustok_product::ProductCatalogReadRuntime {
         self.product_catalog_read_runtime.clone()
+    }
+
+    /// Mounted callers use the host's selection, including an absent provider.
+    pub fn with_host_stored_channel_admission(
+        self,
+        host: Option<&rustok_api::HostRuntimeContext>,
+    ) -> Self {
+        self.with_stored_channel_admission(
+            host.and_then(|host| host.shared_get::<Arc<dyn StoredChannelAdmissionPort>>()),
+        )
+    }
+
+    pub(crate) fn with_stored_channel_admission(
+        mut self,
+        owner: Option<Arc<dyn StoredChannelAdmissionPort>>,
+    ) -> Self {
+        self.stored_channel_admission = owner;
+        self
+    }
+
+    pub(crate) fn stored_channel_admission(&self) -> Option<Arc<dyn StoredChannelAdmissionPort>> {
+        self.stored_channel_admission.clone()
     }
 
     pub fn db(&self) -> &DatabaseConnection {

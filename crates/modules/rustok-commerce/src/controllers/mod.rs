@@ -22,7 +22,10 @@ use crate::services::checkout_execution_admission_port;
 #[derive(Clone)]
 pub struct CommerceHttpRuntime {
     db: DatabaseConnection,
-    channel_public_module_read_port: Option<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>,
+    channel_public_module_read_port:
+        Option<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>,
+    stored_channel_admission:
+        Option<std::sync::Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
     event_bus: TransactionalEventBus,
     payment_provider_registry: PaymentProviderRegistry,
     fulfillment_provider_registry: FulfillmentProviderRegistry,
@@ -135,9 +138,12 @@ impl CommerceHttpRuntime {
             crate::MarketplaceFinancialRuntime::in_process(db.clone());
 
         Self {
-            channel_public_module_read_port: Some(rustok_channel::in_process_public_module_read_port(
-                db.clone(),
-            )),
+            channel_public_module_read_port: Some(
+                rustok_channel::in_process_public_module_read_port(db.clone()),
+            ),
+            stored_channel_admission: Some(
+                rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+            ),
             db,
             event_bus,
             payment_provider_registry,
@@ -463,6 +469,7 @@ impl CommerceHttpRuntime {
             ))?;
         Ok(Self {
             db: runtime.db_clone(),
+            stored_channel_admission: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>(),
             channel_public_module_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>(),
             event_bus,
             payment_provider_registry,

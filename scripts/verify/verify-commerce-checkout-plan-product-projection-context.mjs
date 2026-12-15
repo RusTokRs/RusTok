@@ -162,8 +162,12 @@ for (const [value, label] of [
     'SKU and quantity observation correlation',
   ],
   [
-    'crate::storefront_channel::resolve_cart_channel(',
+    'crate::storefront_channel::resolve_cart_channel_with_port(',
     'saved selectors resolved by the Channel owner',
+  ],
+  [
+    'self.stored_channel_admission.as_deref()',
+    'saved selectors use the selected Channel provider',
   ],
   [
     'checkout_plan_inventory_boundary_error(&inventory_context, error)',
