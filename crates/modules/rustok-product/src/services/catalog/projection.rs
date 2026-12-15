@@ -238,22 +238,13 @@ pub async fn load_variant_axis_values<C: ConnectionTrait>(
         r#"
         SELECT pvav.variant_id, pvav.attribute_id, pvao.option_id, a.code as attribute_code,
                COALESCE(paot.label, fallback_paot.label, pao.code) AS label
-        FROM product_variant_attribute_values pvav
-        JOIN product_variants pv
-          ON pv.id = pvav.variant_id AND pv.tenant_id = pvav.tenant_id
-        JOIN product_variant_axes axis
-          ON axis.tenant_id = pv.tenant_id
-         AND axis.product_id = pv.product_id
-         AND axis.attribute_id = pvav.attribute_id
-        JOIN product_variant_attribute_value_options pvao
-          ON pvao.tenant_id = pvav.tenant_id AND pvao.value_id = pvav.id
-        JOIN product_attributes a ON a.id = pvav.attribute_id AND a.tenant_id = pvav.tenant_id
-        JOIN product_attribute_options pao ON pao.id = pvao.option_id AND pao.tenant_id = pvao.tenant_id
+        {assignment_from}
         LEFT JOIN product_attribute_option_translations paot ON paot.option_id = pao.id AND paot.locale = {locale_ph}
         LEFT JOIN product_attribute_option_translations fallback_paot ON fallback_paot.option_id = pao.id AND fallback_paot.locale = {fallback_ph}
-        WHERE pvav.tenant_id = {tenant_ph} AND pvav.detached_at IS NULL AND pvav.variant_id IN ({placeholders})
+        WHERE pvav.tenant_id = {tenant_ph} AND pvav.variant_id IN ({placeholders})
         ORDER BY pvav.variant_id ASC, pvav.attribute_id ASC, pvao.option_id ASC{assignment_limit}
         "#,
+        assignment_from = crate::index_projection::PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM,
         locale_ph = sql_placeholder(backend, 2),
         fallback_ph = sql_placeholder(backend, 3),
         tenant_ph = sql_placeholder(backend, 1),
@@ -1399,15 +1390,26 @@ mod tests {
                 option_id TEXT NOT NULL,
                 PRIMARY KEY (value_id, option_id)
             );
+            CREATE TABLE product_variant_axis_values (
+                tenant_id TEXT NOT NULL,
+                axis_id TEXT NOT NULL,
+                option_id TEXT NOT NULL,
+                PRIMARY KEY (axis_id, option_id)
+            );
             CREATE TABLE product_attributes (
                 id TEXT PRIMARY KEY,
                 tenant_id TEXT NOT NULL,
-                code TEXT NOT NULL
+                code TEXT NOT NULL,
+                value_type TEXT NOT NULL DEFAULT 'select',
+                scope TEXT NOT NULL DEFAULT 'variant',
+                archived_at TEXT
             );
             CREATE TABLE product_attribute_options (
                 id TEXT PRIMARY KEY,
                 tenant_id TEXT NOT NULL,
-                code TEXT NOT NULL
+                attribute_id TEXT NOT NULL,
+                code TEXT NOT NULL,
+                archived_at TEXT
             );
             CREATE TABLE product_attribute_option_translations (
                 id TEXT PRIMARY KEY,
@@ -1473,12 +1475,20 @@ mod tests {
                 vec![color_attribute.into(), tenant_id.into(), "color".into()],
             ),
             (
-                "INSERT INTO product_attribute_options (id, tenant_id, code) VALUES (?, ?, ?)",
-                vec![medium_option.into(), tenant_id.into(), "m".into()],
+                "INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code) VALUES (?, ?, ?, ?)",
+                vec![medium_option.into(), tenant_id.into(), size_attribute.into(), "m".into()],
             ),
             (
-                "INSERT INTO product_attribute_options (id, tenant_id, code) VALUES (?, ?, ?)",
-                vec![red_option.into(), tenant_id.into(), "red".into()],
+                "INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code) VALUES (?, ?, ?, ?)",
+                vec![red_option.into(), tenant_id.into(), color_attribute.into(), "red".into()],
+            ),
+            (
+                "INSERT INTO product_variant_axis_values (tenant_id, axis_id, option_id) VALUES (?, ?, ?)",
+                vec![tenant_id.into(), size_axis.into(), medium_option.into()],
+            ),
+            (
+                "INSERT INTO product_variant_axis_values (tenant_id, axis_id, option_id) VALUES (?, ?, ?)",
+                vec![tenant_id.into(), color_axis.into(), red_option.into()],
             ),
             (
                 "INSERT INTO product_attribute_option_translations (id, option_id, locale, label) VALUES (?, ?, ?, ?)",
@@ -1714,6 +1724,48 @@ mod tests {
                     .is_some_and(|label| label == "Red" || label == "M"))),
             "labels resolve through the fallback locale"
         );
+    }
+
+    #[tokio::test]
+    async fn axis_projection_excludes_invalid_or_unused_dictionary_pairs() {
+        let db = variant_projection_db().await;
+        let (tenant_id, _product_id, variant_id) = seed_variant_projection_fixture(&db).await;
+        let backend = sea_orm::DatabaseBackend::Sqlite;
+        // A permitted but unassigned choice cannot appear in the canonical projection.
+        db.execute_raw(Statement::from_string(backend,
+            "INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code)
+             SELECT '00000000-0000-0000-0000-000000000099', tenant_id, attribute_id, 'green'
+             FROM product_attribute_options WHERE code = 'red';
+             INSERT INTO product_variant_axis_values (tenant_id, axis_id, option_id)
+             SELECT axis.tenant_id, axis.id, '00000000-0000-0000-0000-000000000099'
+             FROM product_variant_axes axis JOIN product_attributes a ON a.id = axis.attribute_id
+             WHERE a.code = 'color';".to_owned(),
+        )).await.unwrap();
+        let values = load_variant_axis_values(&db, tenant_id, &[variant_id], "en", "en", true)
+            .await.unwrap();
+        assert_eq!(values[&variant_id].len(), 2);
+        assert!(!values[&variant_id].iter().any(|value| value.label.as_deref() == Some("green")));
+
+        // Even in the portable fixture without production constraints, two
+        // simultaneous choices of a select axis must not become alternatives.
+        db.execute_raw(Statement::from_string(backend,
+            "INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id)
+             SELECT v.tenant_id, v.id, '00000000-0000-0000-0000-000000000099'
+             FROM product_variant_attribute_values v JOIN product_attributes a ON a.id = v.attribute_id
+             WHERE a.code = 'color';".to_owned(),
+        )).await.unwrap();
+        let values = load_variant_axis_values(&db, tenant_id, &[variant_id], "en", "en", true)
+            .await.unwrap();
+        assert_eq!(values[&variant_id].len(), 1);
+        assert_eq!(values[&variant_id][0].code.as_deref(), Some("size"));
+
+        // A surviving value whose option is archived is not a valid axis pair.
+        db.execute_raw(Statement::from_string(backend,
+            "UPDATE product_attribute_options SET archived_at = 'archived' WHERE code = 'm'".to_owned(),
+        )).await.unwrap();
+        let values = load_variant_axis_values(&db, tenant_id, &[variant_id], "en", "en", true)
+            .await.unwrap();
+        assert!(values.get(&variant_id).is_none_or(Vec::is_empty));
     }
 
     #[tokio::test]

@@ -7,6 +7,42 @@
 use sea_orm::{DbBackend, Statement};
 use uuid::Uuid;
 
+/// Canonical actual axis assignments, not the space of configured choices.
+///
+/// Consumers select `pv.tenant_id`, `pv.product_id`, `pv.id`, `pvav.attribute_id`
+/// and `pvao.option_id` from this relation and supply a bounded tenant/identity
+/// predicate. Dictionary aliases `a` and `pao` support owner-local presentation.
+/// Locale, filterability, category policy, visibility, price and stock admission
+/// are intentionally not baked into the canonical assignment relation.
+/// This fragment is shared by the owner reads; it does not change Index v2.
+pub const PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM: &str = r#"
+FROM product_variant_attribute_values pvav
+JOIN product_variants pv
+  ON pv.id = pvav.variant_id AND pv.tenant_id = pvav.tenant_id
+ AND pvav.detached_at IS NULL
+JOIN product_variant_axes axis
+  ON axis.tenant_id = pv.tenant_id
+ AND axis.product_id = pv.product_id
+ AND axis.attribute_id = pvav.attribute_id
+JOIN product_variant_attribute_value_options pvao
+  ON pvao.tenant_id = pvav.tenant_id AND pvao.value_id = pvav.id
+ AND NOT EXISTS (
+     SELECT 1 FROM product_variant_attribute_value_options other
+     WHERE other.tenant_id = pvao.tenant_id AND other.value_id = pvao.value_id
+       AND other.option_id <> pvao.option_id
+ )
+JOIN product_variant_axis_values allowed
+  ON allowed.tenant_id = axis.tenant_id AND allowed.axis_id = axis.id
+ AND allowed.option_id = pvao.option_id
+JOIN product_attributes a
+  ON a.id = pvav.attribute_id AND a.tenant_id = pvav.tenant_id
+ AND a.archived_at IS NULL AND a.value_type = 'select'
+ AND a.scope IN ('variant', 'both')
+JOIN product_attribute_options pao
+  ON pao.id = pvao.option_id AND pao.tenant_id = pvao.tenant_id
+ AND pao.attribute_id = pvav.attribute_id AND pao.archived_at IS NULL
+"#;
+
 pub(crate) const PRODUCT_VARIANT_ROWS_CTE: &str = r#"
 product_variant_index_union AS (
     SELECT

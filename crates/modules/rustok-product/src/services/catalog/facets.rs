@@ -1225,9 +1225,9 @@ mod tests {
             .cond_where(super::super::attribute_filters::catalog_axis_bucket_condition(
                 DbBackend::Sqlite, Uuid::from_u128(1), &selection, Uuid::from_u128(4),
             )).to_string(sea_query::SqliteQueryBuilder);
-        assert_eq!(sql.matches("v.variant_id = axis_variant.id").count(), 2);
-        assert!(sql.contains("selected.option_id = facet_selected.option_id"));
-        assert!(sql.contains("v.detached_at IS NULL"));
+        assert_eq!(sql.matches("pv.id = axis_variant.id").count(), 2);
+        assert!(sql.contains("pvao.option_id = facet_selected.option_id"));
+        assert!(sql.contains("pvav.detached_at IS NULL"));
     }
 
     #[test]

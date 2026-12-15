@@ -236,6 +236,25 @@ work.
   adapter or index admission changed. A focused source regression covers independent
   self-exclusion with the same attribute in both scopes. Cargo check and lib test failed to start
   (exit 127, Cargo missing); PostgreSQL unavailable. Source-only checkpoint.
+- Canonical assignment projection continuation (2026-12-15): the owning
+  [ADR §11b](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md#11b-canonical-axis-assignment-projection-and-version-admission)
+  now distinguishes canonical actual pairs from filter/visibility admission and
+  requires a coordinated Index schema/replay cutover. ADR committed first
+  (`92a5b9306ef66b98efc8e3f751c58acec6ee2793`). The Product-owned
+  `PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM` relation in
+  [index_projection.rs](../src/index_projection.rs) is reused by localized
+  buyer assignment projection and the correlated list/facet predicates. It
+  admits only configured, allowed, active, non-detached and unambiguous
+  assignments, never unused choices. Filterability stays at the predicate
+  boundary, not in canonical identity. A portable source regression covers
+  unused allowed options, ambiguous select values and archived options.
+  Source trace confirms axis reconfiguration touches affected Variant
+  revisions and publishes ProductUpdated through the existing refresh ledger;
+  standalone Variant events also enter that ledger. This is not replay or
+  convergence evidence. ProductVariant Index v2 still contains only the derived
+  combination string; it is deliberately unchanged. Search's clean-schema
+  migration away from retired Index tables remains open. Scoped Product,
+  Distribution and Search Cargo commands failed to start (exit 127).
 - Next: verify effective category admission from the existing schema resolver,
   verify selected channel/Variant visibility and the owner list with real
   PostgreSQL fixtures, then connect scope-specific facet operations before totals,

@@ -258,47 +258,29 @@ fn append_axis_variant_predicates(
             values.push(choice.option_id.into());
             options.push(format!("{{p{}}}", values.len()));
         }
-        let options = format!("selected.option_id IN ({})", options.join(", "));
+        let options = format!("pvao.option_id IN ({})", options.join(", "));
         append_axis_assignment_predicate(sql, &attribute, &options);
     }
     if let Some(attribute_id) = facet_attribute {
         values.push(attribute_id.into());
         let attribute = format!("{{p{}}}", values.len());
-        append_axis_assignment_predicate(sql, &attribute, "selected.option_id = facet_selected.option_id");
+        append_axis_assignment_predicate(sql, &attribute, "pvao.option_id = facet_selected.option_id");
     }
 }
 
 fn append_axis_assignment_predicate(sql: &mut String, attribute: &str, options: &str) {
-        sql.push_str(&format!(
-            " AND EXISTS (
-                SELECT 1 FROM product_variant_axes axis
-                JOIN product_variant_attribute_values v
-                  ON v.tenant_id = axis.tenant_id AND v.attribute_id = axis.attribute_id
-                 AND v.variant_id = axis_variant.id AND v.detached_at IS NULL
-                JOIN product_variant_attribute_value_options selected
-                  ON selected.tenant_id = v.tenant_id AND selected.value_id = v.id
-                JOIN product_variant_axis_values allowed
-                  ON allowed.tenant_id = axis.tenant_id AND allowed.axis_id = axis.id
-                 AND allowed.option_id = selected.option_id
-                JOIN product_attributes a
-                  ON a.tenant_id = axis.tenant_id AND a.id = axis.attribute_id
-                 AND a.archived_at IS NULL AND a.is_filterable = TRUE
-                 AND a.scope IN ('variant', 'both') AND a.value_type = 'select'
-                JOIN product_attribute_options o
-                  ON o.tenant_id = selected.tenant_id AND o.id = selected.option_id
-                 AND o.attribute_id = axis.attribute_id AND o.archived_at IS NULL
-                WHERE axis.tenant_id = axis_variant.tenant_id
-                  AND axis.product_id = axis_variant.product_id
-                  AND axis.attribute_id = {attribute}
-                  AND {options}
-                  AND NOT EXISTS (
-                    SELECT 1 FROM product_variant_attribute_value_options other
-                    WHERE other.tenant_id = selected.tenant_id
-                      AND other.value_id = selected.value_id
-                      AND other.option_id <> selected.option_id
-                  )
-             )",
-        ));
+    sql.push_str(&format!(
+        " AND EXISTS (
+            SELECT 1 {assignment_from}
+            WHERE pv.id = axis_variant.id
+              AND pv.tenant_id = axis_variant.tenant_id
+              AND pv.product_id = axis_variant.product_id
+              AND pvav.attribute_id = {attribute}
+              AND a.is_filterable = TRUE
+              AND {options}
+         )",
+        assignment_from = crate::index_projection::PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM,
+    ));
 }
 
 fn build_attribute_filter_condition(
