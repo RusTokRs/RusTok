@@ -112,3 +112,16 @@ requires the existing durable transactional Events writer. The owner commands
 still do not publish detachment events or populate assignment IDs. Remote Media
 namespace authorization, digest admission and coordinated cutover remain pending.
 The registration regression is authored, not compiled or executed.
+
+The staged owner preparation now binds a nonnegative exact presentation revision,
+tenant/category identity and both slot generations before external retention.
+It allocates independent UUIDs for changed nonempty slots, validates only
+changed images, confirms every candidate before returning the opaque preparation,
+and checks the same snapshot under the canonical Category lock. Unchanged
+protected slots keep their UUID; unchanged legacy nonempty slots require the
+explicit backfill. The legacy writer/delete guard uses the same exact detachment
+calculation. No SQL assignment write or event publication is enabled by these
+APIs; their consumers, coordinated writer, fence replacement, digest admission
+and deployment verification remain pending. Regression definitions are unrun.
+
+Preparation also binds the canonical scope/key, checks tenant context before Media access, and tests partial confirmation failure. Generic retained preparation is restricted to full-scope global Categories; scoped module preparation is separate.

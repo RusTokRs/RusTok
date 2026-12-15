@@ -183,3 +183,16 @@ enforce them before receipt replay; the standalone bearer needs explicit
 authorization. Existing deployment-wide bearer trust is unchanged. No writer,
 protected assignment, digest admission or production activation is implied.
 Regression definitions are unrun.
+
+The staged owner preparation now binds a nonnegative exact presentation revision,
+tenant/category identity and both slot generations before external retention.
+It allocates independent UUIDs for changed nonempty slots, validates only
+changed images, confirms every candidate before returning the opaque preparation,
+and checks the same snapshot under the canonical Category lock. Unchanged
+protected slots keep their UUID; unchanged legacy nonempty slots require the
+explicit backfill. The legacy writer/delete guard uses the same exact detachment
+calculation. No SQL assignment write or event publication is enabled by these
+APIs; their consumers, coordinated writer, fence replacement, digest admission
+and deployment verification remain pending. Regression definitions are unrun.
+
+Preparation also binds the canonical scope/key, checks tenant context before Media access, and tests partial confirmation failure. Generic retained preparation is restricted to full-scope global Categories; scoped module preparation is separate.

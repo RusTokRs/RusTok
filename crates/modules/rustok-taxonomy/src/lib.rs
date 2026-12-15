@@ -8,6 +8,8 @@ mod category_delete;
 #[cfg(feature = "server")]
 mod category_hierarchy;
 #[cfg(feature = "server")]
+mod category_media_assignments;
+#[cfg(feature = "server")]
 mod category_presentation;
 #[cfg(feature = "server")]
 pub mod dto;
@@ -60,10 +62,12 @@ pub use category_delete::{TaxonomyCategoryDeleteCleanupPort, delete_module_leaf_
 #[cfg(feature = "server")]
 pub use category_hierarchy::{MAX_TAXONOMY_CATEGORY_DEPTH, lock_category_hierarchy_writer_in_tx};
 #[cfg(feature = "server")]
+pub use category_media_assignments::PreparedCategoryMediaAssignments;
+#[cfg(feature = "server")]
 pub use category_presentation::{
     PreparedModuleCategoryImage, TAXONOMY_CATEGORY_ICON_KEY_MAX_BYTES,
     TaxonomyCategoryMediaReferenceValidator, TaxonomyCategoryMediaRetentionPort,
-    apply_prepared_module_category_image_in_tx,
+    apply_prepared_module_category_image_in_tx, verify_prepared_category_media_assignments_in_tx,
     normalize_taxonomy_category_color, normalize_taxonomy_category_icon_key,
 };
 #[cfg(feature = "server")]
