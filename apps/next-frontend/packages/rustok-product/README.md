@@ -55,7 +55,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   A read-only selected field is provided when clipboard access is unavailable.
 - The optional same-brand rail reads one channel-scoped catalog page for the admitted Product's
   single primary Brand attachment. The public catalog admits active brands and the rail displays
-  up to eight other published unique products. It does not use vendor text, prices, or buyer URL context.
+  up to eight other published unique products. Compact cards sit beside the purchase area on wide
+  screens and stack below it on narrower ones. An empty rail leaves the buyer at full width.
+  The rail does not use vendor text, prices, or buyer URL context.
 - Product detail breadcrumbs use clean localized Home and Catalog routes, plus the Product
   owner's primary Category only when the live catalog options supply its exact label. Missing
   taxonomy leaves the basic trail intact; the separate catalog return keeps discovery filters.

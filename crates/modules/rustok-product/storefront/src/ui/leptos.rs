@@ -587,6 +587,7 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
         &resolve_route_segment(route_context.route_segment.as_deref()),
     );
     let same_brand = std::mem::take(&mut product.same_brand);
+    let has_same_brand = !same_brand.is_empty();
     let brand_base = related_base.clone();
     let tag_base = related_base.clone();
     let related_currency = crate::core::buyer::route_input(&route_context)
@@ -667,86 +668,95 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
     view! {
         <article data-product-detail-id=product.id.clone() class="min-w-0 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6">
             <ProductBreadcrumbs label=breadcrumb_label crumbs=breadcrumbs />
-            <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-8 lg:gap-y-3">
-                <header class="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
-                    <h3 class="break-words text-2xl font-medium text-foreground">{view_model.title}</h3>
-                    {(has_primary_brand || view_model.vendor.is_some() || is_bundle || share_href.is_some()).then(|| view! {
-                        <div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                            {view_model.primary_brand_name.map(|name| view! {
-                                <span class="min-w-0 [overflow-wrap:anywhere]">
-                                    {brand_label}": "<bdi dir="auto" class="font-medium text-foreground">{name}</bdi>
-                                </span>
-                            })}
-                            {view_model.vendor.map(|vendor| view! {
-                                <bdi dir="auto" class=if has_primary_brand {
-                                    "min-w-0 break-words border-s border-border ps-2"
-                                } else { "min-w-0 break-words" }>{vendor}</bdi>
-                            })}
-                            {is_bundle.then(|| view! {
-                                <span class="rounded bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
-                                    {bundle_label}
-                                </span>
-                            })}
-                            {share_href.map(|href| view! { <ProductShare href locale=locale.clone() /> })}
-                        </div>
-                    })}
-                </header>
-                <div class="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-                    <ProductGallery images=view_model.gallery product_id=gallery_product_id selected=initial_photo locale=locale.clone() />
+            <div class=if has_same_brand {
+                "grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_14rem] xl:gap-6"
+            } else {
+                "min-w-0"
+            }>
+                <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-8 lg:gap-y-3">
+                    <header class="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
+                        <h3 class="break-words text-2xl font-medium text-foreground">{view_model.title}</h3>
+                        {(has_primary_brand || view_model.vendor.is_some() || is_bundle || share_href.is_some()).then(|| view! {
+                            <div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                                {view_model.primary_brand_name.map(|name| view! {
+                                    <span class="min-w-0 [overflow-wrap:anywhere]">
+                                        {brand_label}": "<bdi dir="auto" class="font-medium text-foreground">{name}</bdi>
+                                    </span>
+                                })}
+                                {view_model.vendor.map(|vendor| view! {
+                                    <bdi dir="auto" class=if has_primary_brand {
+                                        "min-w-0 break-words border-s border-border ps-2"
+                                    } else { "min-w-0 break-words" }>{vendor}</bdi>
+                                })}
+                                {is_bundle.then(|| view! {
+                                    <span class="rounded bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
+                                        {bundle_label}
+                                    </span>
+                                })}
+                                {share_href.map(|href| view! { <ProductShare href locale=locale.clone() /> })}
+                            </div>
+                        })}
+                    </header>
+                    <div class="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
+                        <ProductGallery images=view_model.gallery product_id=gallery_product_id selected=initial_photo locale=locale.clone() />
+                    </div>
+                    <div class="min-w-0 space-y-3 self-start border-t border-border pt-4 lg:col-start-2 lg:row-start-2">
+                        <h4 class="sr-only">{purchase_label}</h4>
+                        {match buyer {
+                            Some(snapshot) => view! { <super::buyer::ProductBuyerIsland snapshot /> }.into_any(),
+                            None => {
+                                let loc = locale.as_deref();
+                                let msg = crate::core::buyer::error_message(crate::core::buyer::BuyerError::Projection, loc);
+                                let labels = crate::core::buyer::labels(loc);
+                                let href = crate::core::buyer::reset_href(&route_context);
+                                view! {
+                                    <super::buyer::ProductAvailability
+                                        availability=Signal::derive(move || initial_availability)
+                                        locale=locale.clone()
+                                    />
+                                    <rustok_ui_leptos::Alert>{msg}</rustok_ui_leptos::Alert>
+                                    <super::buyer::ProductSku
+                                        sku=Signal::derive(move || initial_sku.clone())
+                                        locale=locale.clone()
+                                    />
+                                    <a class="text-sm underline" href=href>{labels.reset}</a>
+                                }.into_any()
+                            }
+                        }}
+                        {purchase_category.map(|(name, href)| view! {
+                            <p class="flex min-w-0 flex-wrap items-baseline gap-x-1 text-sm text-muted-foreground">
+                                <span>{category_label}":"</span>
+                                <a href=href class=button_classes(
+                                    ButtonVariant::Link, Size::Md,
+                                    Some("h-auto min-w-0 max-w-full whitespace-normal p-0 text-start underline [overflow-wrap:anywhere]"),
+                                )>
+                                    <bdi dir="auto">{name}</bdi>
+                                </a>
+                            </p>
+                        })}
+                        {(!view_model.tags.is_empty()).then(|| view! {
+                            <p class="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                                {tags_label}": "
+                                {view_model.tags.into_iter().enumerate().map(|(index, tag)| view! {
+                                    {(index > 0).then_some(", ")}
+                                    {match tag.tag_id {
+                                        Some(id) => view! {
+                                            <a href=crate::core::catalog_tag_href(&tag_base, id)
+                                                class=button_classes(ButtonVariant::Link, Size::Md,
+                                                    Some("h-auto min-w-0 max-w-full whitespace-normal p-0 text-start underline [overflow-wrap:anywhere]"))>
+                                                <bdi dir="auto">{tag.name}</bdi>
+                                            </a>
+                                        }.into_any(),
+                                        None => view! { <bdi dir="auto" class="text-foreground">{tag.name}</bdi> }.into_any(),
+                                    }}
+                                }).collect_view()}
+                            </p>
+                        })}
+                    </div>
                 </div>
-                <div class="min-w-0 space-y-3 self-start border-t border-border pt-4 lg:col-start-2 lg:row-start-2">
-                    <h4 class="sr-only">{purchase_label}</h4>
-                    {match buyer {
-                        Some(snapshot) => view! { <super::buyer::ProductBuyerIsland snapshot /> }.into_any(),
-                        None => {
-                            let loc = locale.as_deref();
-                            let msg = crate::core::buyer::error_message(crate::core::buyer::BuyerError::Projection, loc);
-                            let labels = crate::core::buyer::labels(loc);
-                            let href = crate::core::buyer::reset_href(&route_context);
-                            view! {
-                                <super::buyer::ProductAvailability
-                                    availability=Signal::derive(move || initial_availability)
-                                    locale=locale.clone()
-                                />
-                                <rustok_ui_leptos::Alert>{msg}</rustok_ui_leptos::Alert>
-                                <super::buyer::ProductSku
-                                    sku=Signal::derive(move || initial_sku.clone())
-                                    locale=locale.clone()
-                                />
-                                <a class="text-sm underline" href=href>{labels.reset}</a>
-                            }.into_any()
-                        }
-                    }}
-                    {purchase_category.map(|(name, href)| view! {
-                        <p class="flex min-w-0 flex-wrap items-baseline gap-x-1 text-sm text-muted-foreground">
-                            <span>{category_label}":"</span>
-                            <a href=href class=button_classes(
-                                ButtonVariant::Link, Size::Md,
-                                Some("h-auto min-w-0 max-w-full whitespace-normal p-0 text-start underline [overflow-wrap:anywhere]"),
-                            )>
-                                <bdi dir="auto">{name}</bdi>
-                            </a>
-                        </p>
-                    })}
-                    {(!view_model.tags.is_empty()).then(|| view! {
-                        <p class="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                            {tags_label}": "
-                            {view_model.tags.into_iter().enumerate().map(|(index, tag)| view! {
-                                {(index > 0).then_some(", ")}
-                                {match tag.tag_id {
-                                    Some(id) => view! {
-                                        <a href=crate::core::catalog_tag_href(&tag_base, id)
-                                            class=button_classes(ButtonVariant::Link, Size::Md,
-                                                Some("h-auto min-w-0 max-w-full whitespace-normal p-0 text-start underline [overflow-wrap:anywhere]"))>
-                                            <bdi dir="auto">{tag.name}</bdi>
-                                        </a>
-                                    }.into_any(),
-                                    None => view! { <bdi dir="auto" class="text-foreground">{tag.name}</bdi> }.into_any(),
-                                }}
-                            }).collect_view()}
-                        </p>
-                    })}
-                </div>
+                {has_same_brand.then(|| view! {
+                    <SameBrandRail cards=same_brand route_base=brand_base locale=locale.clone() />
+                })}
             </div>
 
             {(has_description || has_specs).then(|| view! {
@@ -788,9 +798,6 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
                 <div data-product-recommendations-seed=recommendation_seed class="space-y-6">
                     {super::recommendations::rails(related_base, locale.clone(), related_currency, recommendations)}
                 </div>
-            })}
-            {(!same_brand.is_empty()).then(|| view! {
-                <SameBrandRail cards=same_brand route_base=brand_base locale=locale.clone() />
             })}
         </article>
     }.into_any()
@@ -869,32 +876,32 @@ fn SameBrandRail(
 ) -> impl IntoView {
     let title = t(locale.as_deref(), "product.selected.sameBrand", "Same Brand");
     view! {
-        <section aria-label=title.clone() class="min-w-0 space-y-4 border-t border-border pt-6">
-            <h4 class="text-xl font-semibold text-foreground">{title}</h4>
-            <ul role="list" class="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
+        <aside aria-label=title.clone() class="min-w-0 space-y-3 rounded-lg border border-border bg-card p-3 sm:p-4">
+            <h4 class="text-base font-semibold text-foreground">{title}</h4>
+            <ul role="list" class="grid list-none gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-1">
                 {cards.into_iter().map(|card| {
                     let href = apply_ui_query_pairs(&route_base, &[("product_id", Some(card.id.to_string()))]);
                     view! {
                         <li class="min-w-0">
                             <Card class="h-full gap-0! overflow-hidden py-0!">
-                                <a href=href class="group block h-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
-                                    <div class="flex aspect-square items-center justify-center overflow-hidden bg-muted/30 p-3 sm:p-5">
+                                <a href=href class="group flex h-full items-center gap-2 rounded-xl p-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+                                    <div class="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded bg-muted/30">
                                         {if let Some(image) = card.primary_image.filter(|image| !image.url.trim().is_empty()) {
                                             view! { <img src=image.url alt=image.alt_text.unwrap_or_default() loading="lazy" class="h-full w-full object-contain" /> }.into_any()
                                         } else {
-                                            view! { <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Package class="size-10 text-muted-foreground" /> }.into_any()
+                                            view! { <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Package size=24 class="text-muted-foreground" /> }.into_any()
                                         }}
                                     </div>
-                                    <CardContent class="px-3! py-3">
-                                        <p class="break-words text-sm font-semibold text-foreground group-hover:underline">{card.title}</p>
-                                    </CardContent>
+                                    <span class="min-w-0 line-clamp-2 text-sm font-semibold text-foreground [overflow-wrap:anywhere] group-hover:underline group-focus-visible:underline">
+                                        {card.title}
+                                    </span>
                                 </a>
                             </Card>
                         </li>
                     }
                 }).collect_view()}
             </ul>
-        </section>
+        </aside>
     }
 }
 

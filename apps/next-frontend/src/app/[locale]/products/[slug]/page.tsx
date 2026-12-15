@@ -187,24 +187,20 @@ export default async function ProductDetailPage({
               <ProductCategoryMetadata category={primaryCategory} locale={locale} />
             </Suspense>
           }
+          sameBrand={
+            <Suspense fallback={null}>
+              <SameBrandProductsSection product={product} locale={locale} tenantSlug={tenantSlug} />
+            </Suspense>
+          }
           recommendations={
-            <div className="space-y-6">
-              <Suspense fallback={null}>
-                <RelatedProductsSection
-                  productId={product.id}
-                  locale={locale}
-                  tenantSlug={tenantSlug}
-                  routeCurrency={query.currency}
-                />
-              </Suspense>
-              <Suspense fallback={null}>
-                <SameBrandProductsSection
-                  product={product}
-                  locale={locale}
-                  tenantSlug={tenantSlug}
-                />
-              </Suspense>
-            </div>
+            <Suspense fallback={null}>
+              <RelatedProductsSection
+                productId={product.id}
+                locale={locale}
+                tenantSlug={tenantSlug}
+                routeCurrency={query.currency}
+              />
+            </Suspense>
           }
         />
       </div>

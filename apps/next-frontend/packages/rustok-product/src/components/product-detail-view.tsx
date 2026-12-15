@@ -31,7 +31,10 @@ import { ProductShareLink } from "./product-share-link";
 import { ProductDetailSections } from "./product-detail-sections";
 import type { StorefrontProductImage, StorefrontProductVariant } from "../api/types";
 
-export type ProductDetailViewProps = ProductBuyerPanelProps & { categoryMetadata?: ReactNode };
+export type ProductDetailViewProps = ProductBuyerPanelProps & {
+  categoryMetadata?: ReactNode;
+  sameBrand?: ReactNode;
+};
 
 function primaryBrandName({ brands: links, primaryBrand: brand }: ProductDetailViewProps["product"]): string | null {
   if (!Array.isArray(links)) return null;
@@ -384,6 +387,7 @@ export function ProductDetailView({
   product,
   locale,
   categoryMetadata,
+  sameBrand,
   ...buyerProps
 }: ProductDetailViewProps) {
   const t = useTranslations("Product");
@@ -466,62 +470,65 @@ export function ProductDetailView({
         </Link>
       )}
 
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-8">
-        <header className="min-w-0 space-y-3 lg:col-start-2 lg:row-start-1">
-          <h1 className="break-words text-2xl font-medium tracking-tight text-foreground">{title}</h1>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-            {brandName && (
-              <p className="min-w-0 break-words text-sm font-medium text-muted-foreground">
-                {t("primaryBrandLabel")} <bdi>{brandName}</bdi>
-              </p>
-            )}
-            {vendor && vendor !== brandName && (
-              <p className="min-w-0 break-words text-sm font-medium text-muted-foreground">{vendor}</p>
-            )}
-            {isBundle && (
-              <span className="rounded bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
-                {t("bundleBadge")}
-              </span>
-            )}
-            <ProductShareLink
-              key={JSON.stringify([buyerProps.path, product.id, shareVariantId])}
-              path={buyerProps.path}
-              productId={product.id}
-              variantId={shareVariantId}
+      <div className="grid min-w-0 items-start gap-5 xl:gap-6 xl:has-[>[data-product-same-brand]]:grid-cols-[minmax(0,1fr)_14rem]">
+        <div className="grid min-w-0 gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-8">
+          <header className="min-w-0 space-y-3 lg:col-start-2 lg:row-start-1">
+            <h1 className="break-words text-2xl font-medium tracking-tight text-foreground">{title}</h1>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+              {brandName && (
+                <p className="min-w-0 break-words text-sm font-medium text-muted-foreground">
+                  {t("primaryBrandLabel")} <bdi>{brandName}</bdi>
+                </p>
+              )}
+              {vendor && vendor !== brandName && (
+                <p className="min-w-0 break-words text-sm font-medium text-muted-foreground">{vendor}</p>
+              )}
+              {isBundle && (
+                <span className="rounded bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
+                  {t("bundleBadge")}
+                </span>
+              )}
+              <ProductShareLink
+                key={JSON.stringify([buyerProps.path, product.id, shareVariantId])}
+                path={buyerProps.path}
+                productId={product.id}
+                variantId={shareVariantId}
+              />
+            </div>
+          </header>
+          <div className="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
+            <ProductGallery
+              key={JSON.stringify([product.id, selectedVariant?.id, preferredImageId])}
+              images={product.images ?? []}
+              title={title}
+              preferredImageId={preferredImageId}
             />
           </div>
-        </header>
-        <div className="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-          <ProductGallery
-            key={JSON.stringify([product.id, selectedVariant?.id, preferredImageId])}
-            images={product.images ?? []}
-            title={title}
-            preferredImageId={preferredImageId}
-          />
+          <section aria-labelledby={purchaseId} className="min-w-0 space-y-3 self-start border-t border-border pt-4 lg:col-start-2 lg:row-start-2">
+            <h2 id={purchaseId} className="sr-only">{t("purchaseTitle")}</h2>
+            <ProductBuyerPanel
+              {...buyerProps}
+              product={product}
+              locale={locale}
+              onSelectedVariantChange={onSelectedVariantChange}
+            />
+            {categoryMetadata}
+            {tags.length > 0 && (
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
+                <span id={tagsLabelId} className="text-muted-foreground">{t("tagsLabel")}</span>
+                <ul aria-labelledby={tagsLabelId} className="flex min-w-0 list-none flex-wrap gap-x-2 gap-y-1">
+                  {tags.map(({ label, href }, index) => (
+                    <li key={label} className="min-w-0 [overflow-wrap:anywhere]">
+                      {href ? <Link href={href} prefetch={false} className="rounded underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><bdi>{label}</bdi></Link>
+                        : <bdi>{label}</bdi>}{index < tags.length - 1 && <span aria-hidden="true">,</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
         </div>
-        <section aria-labelledby={purchaseId} className="min-w-0 space-y-3 self-start border-t border-border pt-4 lg:col-start-2 lg:row-start-2">
-          <h2 id={purchaseId} className="sr-only">{t("purchaseTitle")}</h2>
-          <ProductBuyerPanel
-            {...buyerProps}
-            product={product}
-            locale={locale}
-            onSelectedVariantChange={onSelectedVariantChange}
-          />
-          {categoryMetadata}
-          {tags.length > 0 && (
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-              <span id={tagsLabelId} className="text-muted-foreground">{t("tagsLabel")}</span>
-              <ul aria-labelledby={tagsLabelId} className="flex min-w-0 list-none flex-wrap gap-x-2 gap-y-1">
-                {tags.map(({ label, href }, index) => (
-                  <li key={label} className="min-w-0 [overflow-wrap:anywhere]">
-                    {href ? <Link href={href} prefetch={false} className="rounded underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><bdi>{label}</bdi></Link>
-                      : <bdi>{label}</bdi>}{index < tags.length - 1 && <span aria-hidden="true">,</span>}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
+        {sameBrand}
       </div>
 
       {(hasDescription || hasSpecs) && (

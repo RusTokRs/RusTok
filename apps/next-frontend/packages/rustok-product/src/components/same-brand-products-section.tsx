@@ -78,17 +78,21 @@ export async function SameBrandProductsSection({
 
   const t = await forLocale(locale, "Product");
   return (
-    <section aria-labelledby="same-brand-products-title" className="space-y-4 border-t border-border pt-6">
-      <h2 id="same-brand-products-title" className="text-xl font-semibold text-foreground">
+    <aside
+      data-product-same-brand=""
+      aria-labelledby={`same-brand-${product.id}`}
+      className="min-w-0 space-y-3 rounded-lg border border-border bg-card p-3 sm:p-4"
+    >
+      <h2 id={`same-brand-${product.id}`} className="text-base font-semibold text-foreground">
         {t("sameBrandProducts")}
       </h2>
-      <ul className="grid list-none grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
-        {cards.map((product) => (
-          <li key={product.id} className="min-w-0">
-            <ProductCard product={product} locale={locale} showPrice={false} />
+      <ul role="list" className="grid list-none gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-1">
+        {cards.map(({ id, title, handle, primaryImage }) => (
+          <li key={id} className="min-w-0">
+            <ProductCard product={{ id, title, handle, primaryImage }} locale={locale} showPrice={false} layout="rail" />
           </li>
         ))}
       </ul>
-    </section>
+    </aside>
   );
 }
