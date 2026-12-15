@@ -1009,3 +1009,59 @@ nested = { DATETIME(DATETIME($date), timeStyle: "medium", hourCycle: "h23") }
         }
     }
 }
+
+#[test]
+fn explicit_calendars_and_numbering_systems_share_portable_vectors() {
+    const SOURCE: &str = r#"
+gregory = { DATETIME($date, dateStyle: "long", calendar: "gregory", numberingSystem: "latn") }
+buddhist = { DATETIME($date, dateStyle: "long", calendar: "buddhist", numberingSystem: "latn") }
+japanese = { DATETIME($date, dateStyle: "long", calendar: "japanese", numberingSystem: "latn") }
+islamic = { DATETIME($date, dateStyle: "long", calendar: "islamic-civil", numberingSystem: "latn") }
+latin = { DATETIME($date, timeStyle: "short", hourCycle: "h23", numberingSystem: "latn") }
+arabic = { DATETIME($date, timeStyle: "short", hourCycle: "h23", numberingSystem: "arab") }
+extended = { DATETIME($date, timeStyle: "short", hourCycle: "h23", numberingSystem: "arabext") }
+devanagari = { DATETIME($date, timeStyle: "short", hourCycle: "h23", numberingSystem: "deva") }
+nested = { DATETIME(DATETIME($date, dateStyle: "long", calendar: "buddhist", numberingSystem: "arab"), calendar: "gregory", numberingSystem: "latn") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let instant = "2025-01-15T16:09:00Z";
+    let args = fluent_args!(date = instant);
+    for requested in ["en-US", "en-US-u-ca-buddhist-hc-h12-nu-arab"] {
+        for (key, calendar, year) in [
+            ("gregory", "gregory", "2025"),
+            ("buddhist", "buddhist", "2568"),
+            ("japanese", "japanese", "7"),
+            ("islamic", "islamic-civil", "1446"),
+            ("nested", "gregory", "2025"),
+        ] {
+            let locale = format!("en-US-u-ca-{calendar}-nu-latn");
+            let expected = UiDateTimeFormatter::new(&locale, Some(UiDateStyle::Long), None)
+                .unwrap().format(instant).unwrap();
+            assert!(expected.contains(year), "{key}: {expected}");
+            for result in [
+                eager.try_format(Some(requested), key, Some(&args)),
+                lazy.try_format(Some(requested), key, Some(&args)),
+                prepared.try_format(Some(requested), key, Some(&args)),
+            ] {
+                assert_eq!(strip_isolates(&result.unwrap()), expected, "{requested}: {key}");
+            }
+        }
+        for (key, expected) in [
+            ("latin", "16:09"),
+            ("arabic", "١٦:٠٩"),
+            ("extended", "۱۶:۰۹"),
+            ("devanagari", "१६:०९"),
+        ] {
+            for result in [
+                eager.try_format(Some(requested), key, Some(&args)),
+                lazy.try_format(Some(requested), key, Some(&args)),
+                prepared.try_format(Some(requested), key, Some(&args)),
+            ] {
+                assert_eq!(strip_isolates(&result.unwrap()), expected, "{requested}: {key}");
+            }
+        }
+    }
+}

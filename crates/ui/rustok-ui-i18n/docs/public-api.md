@@ -198,6 +198,8 @@ Invalid recognized Unicode date/time preferences return `DateTimeFormatError::In
 from the direct formatter constructor; normal CLDR locale fallback remains engine-owned.
 Fluent DATETIME also accepts literal `calendar`, `hourCycle` and `numberingSystem`
 preferences, for example `DATETIME($instant, dateStyle: "long", calendar: "buddhist")`.
+For portable Rust/Next catalogs, specify these preferences explicitly: Rust catalog
+identity removes Unicode locale extensions, whereas Next bundle locales retain them.
 They override only the corresponding source-catalog preferences, not the input calendar
 or catalog language. Nested DATETIME calls inherit explicit options and the
 underlying date, wall time or instant; a new time zone converts the instant,

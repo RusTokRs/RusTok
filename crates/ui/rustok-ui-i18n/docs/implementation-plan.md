@@ -1020,3 +1020,22 @@ and regional Portuguese. Ten new vectors cover zero, one, two, few, many
 and other categories after numeric normalization. These are pinned expected
 results, not proof of identical ICU4X/Intl CLDR data across all locales.
 Build, generated output and regression verification remain outstanding.
+
+### Explicit calendar and numbering-system parity vectors
+
+Next source commit `875fdfff82a15023b6f6c0bcb5af28b26a044901` validates
+inherited DATETIME option names and presentation types before Intl
+coercion. Both repositories pin explicit Gregorian, Buddhist, Japanese
+and Islamic-civil calendar vectors, four numbering systems (latn, arab,
+arabext, deva), nested preference overrides and repeated formatting.
+
+Rust intentionally separates extension-free Fluent catalog identity from
+complete Unicode formatting locales; Next bundle locales retain Unicode
+extensions. Portable FTL therefore specifies calendar, numberingSystem
+and hourCycle explicitly rather than relying on request locale extensions.
+Calendar year markers and localized time digits are shared expectations;
+calendar punctuation and era strings are compared against each runtime's
+own formatter, not asserted byte-identical across CLDR versions.
+Next's preceding generated-output sync reached main at
+`68fa3d1f2d6071846e3f15467847eca588c98095`; the new source changes and
+regression corpus still require build and test verification.
