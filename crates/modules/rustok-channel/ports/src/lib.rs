@@ -19,6 +19,7 @@ mod active_selection;
 mod admin_options;
 #[cfg(feature = "embedded-read")]
 mod index_identity_transaction;
+mod locale_prefix;
 mod public_module;
 mod public_options;
 #[cfg(feature = "embedded-read")]
@@ -34,6 +35,8 @@ pub use active_selection::{
 pub use admin_options::{
     AdminChannelOption, CHANNEL_ADMIN_OPTIONS_READ_CLAIM, ChannelAdminOptionsReadPort,
 };
+
+pub use locale_prefix::{CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelLocalePrefixReadPort};
 
 pub use public_module::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,

@@ -139,11 +139,26 @@ pub(crate) async fn apply(
     let mode = if let Some(channel) = request.extensions()
         .get::<rustok_api::ChannelContextExtension>().map(|extension| extension.0.clone())
     {
-        match rustok_channel::ChannelService::new(runtime.db_clone())
-            .storefront_homepage_web_routing(tenant.id, &channel).await
-        {
-            Ok(routing) => routing.hide_locale_prefix.unwrap_or(global_mode),
-            Err(_) => false,
+        use rustok_api::{PortActor, PortContext};
+        use rustok_channel_ports::{
+            CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelLocalePrefixReadPort,
+        };
+
+        if let Some(port) = runtime.shared_get::<std::sync::Arc<dyn ChannelLocalePrefixReadPort>>() {
+            let context = PortContext::new(
+                tenant.id.to_string(),
+                PortActor::service("rustok-storefront.locale-urls"),
+                policy.default_locale(),
+                format!("storefront-locale-urls:{}", tenant.id),
+            )
+            .with_claim(CHANNEL_LOCALE_PREFIX_READ_CLAIM)
+            .with_deadline(std::time::Duration::from_secs(2));
+            match port.hide_locale_prefix(context, &channel).await {
+                Ok(override_mode) => override_mode.unwrap_or(global_mode),
+                Err(_) => false,
+            }
+        } else {
+            false
         }
     } else {
         global_mode

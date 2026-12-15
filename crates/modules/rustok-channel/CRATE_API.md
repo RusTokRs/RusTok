@@ -53,6 +53,8 @@
     list with live Channel bindings in one snapshot. Both storefront transports
     consume the provider selected by the host; no provider falls back to an
     implicit database service.
+  - `ChannelLocalePrefixReadPort` supplies the effective Web override to both
+    storefront consumers without exposing routing settings through the port.
 - **Cache Invalidation & Generation**:
   - `read_resolution_invalidation_generation` and `CHANNEL_RESOLUTION_INVALIDATION_SCOPE`.
 

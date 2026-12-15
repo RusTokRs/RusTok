@@ -51,6 +51,13 @@ list in one Channel snapshot. Bindings can only remove candidates, never add
 them. An unscoped request keeps the existing tenant-wide policy. The batch
 port uses the same service claim and bounded deadline as the single read.
 
+## Storefront language URLs
+
+`ChannelLocalePrefixReadPort` returns only the selected Channel or verified Web
+target's locale-prefix override. No override means the consumer may inherit the
+tenant default; a missing provider or failed read keeps the language prefix.
+The port requires the dedicated service claim and a bounded deadline.
+
 ## Public channel options
 
 `ChannelPublicOptionsReadPort` supplies the active tenant-owned directory for

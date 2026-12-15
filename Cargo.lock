@@ -17754,7 +17754,6 @@ dependencies = [
  "rustok-calendar-storefront",
  "rustok-calls-storefront",
  "rustok-cart-storefront",
- "rustok-channel",
  "rustok-channel-ports",
  "rustok-commerce-storefront",
  "rustok-content",

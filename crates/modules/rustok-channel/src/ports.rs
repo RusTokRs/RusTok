@@ -2,7 +2,8 @@ use async_trait::async_trait;
 use rustok_channel_ports::{
     ActiveChannelOption, AdminChannelOption, CHANNEL_ACTIVE_IDENTITY_READ_CLAIM,
     CHANNEL_ADMIN_OPTIONS_READ_CLAIM, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM,
-    ChannelActiveIdentityReadPort, ChannelAdminOptionsReadPort, ChannelPublicOptionsReadPort,
+    CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelActiveIdentityReadPort, ChannelAdminOptionsReadPort,
+    ChannelLocalePrefixReadPort, ChannelPublicOptionsReadPort,
 };
 use rustok_channel_ports::{
     ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
@@ -114,6 +115,48 @@ impl ChannelActiveIdentityReadPort for crate::ChannelService {
             Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// Build the owner-controlled adapter for the storefront language URL policy.
+pub fn in_process_locale_prefix_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelLocalePrefixReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelLocalePrefixReadPort for crate::ChannelService {
+    async fn hide_locale_prefix(
+        &self,
+        context: PortContext,
+        selected: &rustok_api::ChannelContext,
+    ) -> Result<Option<bool>, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::Service
+            || context.actor.id.trim().is_empty()
+            || !context.claims.iter().any(|claim| claim == CHANNEL_LOCALE_PREFIX_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.locale_prefix_forbidden",
+                "Channel locale prefix reads require the dedicated service grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        if selected.id.is_nil() || budget > std::time::Duration::from_secs(30) {
+            return Err(PortError::validation(
+                "channel.locale_prefix_request_invalid",
+                "Channel locale prefix requires a non-nil ID and a deadline within 30 seconds",
+            ));
+        }
+        let routing = bounded_channel_read(
+            budget,
+            self.storefront_homepage_web_routing(tenant_id, selected),
+            map_channel_error,
+        )
+        .await?;
+        Ok(routing.hide_locale_prefix)
     }
 }
 

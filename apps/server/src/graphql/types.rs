@@ -64,7 +64,7 @@ impl Tenant {
         )
         .with_deadline(std::time::Duration::from_secs(2));
         let policy = TenantService::new(db.clone())
-            .read_locale_policy(context)
+            .read_locale_policy(context.clone())
             .await
             .map_err(|error| {
                 tracing::warn!(code = %error.code, "Site language selection read failed");
@@ -89,12 +89,28 @@ impl Tenant {
             }
         };
         let hide_locale_prefix = if let Some(channel) = ctx.data_opt::<rustok_api::ChannelContext>() {
-            match rustok_channel::ChannelService::new(db.clone())
-                .storefront_homepage_web_routing(self.id, channel).await
-            {
-                Ok(routing) => routing.hide_locale_prefix.unwrap_or(global_hide_locale_prefix),
-                Err(_) => {
-                    tracing::warn!("Channel URL policy unavailable; keeping language prefixes");
+            use rustok_channel_ports::{
+                CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelLocalePrefixReadPort,
+            };
+            let provider = ctx
+                .data_opt::<crate::services::server_runtime_context::ServerRuntimeContext>()
+                .and_then(|runtime| {
+                    crate::services::host_runtime::host_runtime_context_from_context(runtime).ok()
+                })
+                .and_then(|host| {
+                    host.shared_get::<std::sync::Arc<dyn ChannelLocalePrefixReadPort>>()
+                });
+            let context = context.with_claim(CHANNEL_LOCALE_PREFIX_READ_CLAIM);
+            match provider {
+                Some(port) => match port.hide_locale_prefix(context, channel).await {
+                    Ok(override_mode) => override_mode.unwrap_or(global_hide_locale_prefix),
+                    Err(_) => {
+                        tracing::warn!("Channel URL policy unavailable; keeping language prefixes");
+                        false
+                    }
+                },
+                None => {
+                    tracing::warn!("Channel URL policy not configured; keeping language prefixes");
                     false
                 }
             }

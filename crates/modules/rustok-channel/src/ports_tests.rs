@@ -1085,3 +1085,94 @@ async fn embedded_reference_reader_uses_caller_snapshot_and_keeps_inactive_refer
         Err(ChannelReferenceReadError::InvalidReference(_))
     ));
 }
+
+#[tokio::test]
+async fn locale_prefix_port_reads_verified_web_override_not_cached_settings() {
+    use crate::homepage_web_routing::HomepageWebEdit;
+    use rustok_api::{ChannelContext, ChannelResolutionSource};
+    use rustok_channel_ports::CHANNEL_LOCALE_PREFIX_READ_CLAIM;
+    use sea_orm::{ConnectionTrait, Statement};
+
+    let db = setup_db_for_port_tests().await;
+    let tenant = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO tenants (id, name, slug) VALUES (?, 'Tenant', 'tenant')",
+        [tenant.into()],
+    ))
+    .await
+    .unwrap();
+    let owner = crate::ChannelService::new(db.clone());
+    let channel = owner
+        .create_channel(crate::CreateChannelInput {
+            tenant_id: tenant,
+            slug: "web".into(),
+            name: "Web".into(),
+            settings: None,
+        })
+        .await
+        .unwrap();
+    let target = owner
+        .add_target(channel.id, crate::CreateChannelTargetInput {
+            target_type: "web_domain".into(),
+            value: "store.example.test".into(),
+            is_primary: true,
+            settings: None,
+        })
+        .await
+        .unwrap();
+
+    let read = super::in_process_locale_prefix_read_port(db);
+    let context = |tenant: Uuid| {
+        PortContext::new(tenant.to_string(), PortActor::service("test-storefront"), "en", "locale-urls")
+            .with_claim(CHANNEL_LOCALE_PREFIX_READ_CLAIM)
+            .with_deadline(std::time::Duration::from_secs(2))
+    };
+    let mut selected = ChannelContext {
+        id: channel.id,
+        tenant_id: tenant,
+        slug: channel.slug,
+        name: channel.name,
+        is_active: true,
+        status: "active".into(),
+        target_type: Some("web_domain".into()),
+        target_value: Some("store.example.test".into()),
+        settings: serde_json::Value::Null,
+        resolution_source: ChannelResolutionSource::Host,
+        resolution_trace: Vec::new(),
+    };
+    assert_eq!(read.hide_locale_prefix(context(tenant), &selected).await.unwrap(), None);
+    let edit = |target_id, expected_revision, hide_locale_prefix| HomepageWebEdit {
+        target_id,
+        expected_revision,
+        locale: "en".into(),
+        segment: None,
+        hide_locale_prefix,
+        blog_segment: None,
+        forum_segment: None,
+        site_locales: vec!["en".into()],
+    };
+    let updated = owner
+        .set_homepage_web_routing(tenant, channel.id, edit(None, 0, Some(true)))
+        .await
+        .unwrap();
+    owner
+        .set_homepage_web_routing(tenant, channel.id, edit(Some(target.id), updated.revision, Some(false)))
+        .await
+        .unwrap();
+    assert_eq!(read.hide_locale_prefix(context(tenant), &selected).await.unwrap(), Some(false));
+    selected.target_value = Some("not-attached.example.test".into());
+    assert_eq!(read.hide_locale_prefix(context(tenant), &selected).await.unwrap(), Some(true));
+    assert_eq!(
+        read.hide_locale_prefix(context(Uuid::new_v4()), &selected).await.unwrap_err().kind,
+        PortErrorKind::NotFound
+    );
+    let mut denied = context(tenant);
+    denied.claims.clear();
+    assert_eq!(read.hide_locale_prefix(denied, &selected).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    owner.set_channel_active(tenant, channel.id, false).await.unwrap();
+    assert_eq!(
+        read.hide_locale_prefix(context(tenant), &selected).await.unwrap_err().kind,
+        PortErrorKind::NotFound
+    );
+}
