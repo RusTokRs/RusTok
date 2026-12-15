@@ -389,6 +389,14 @@ fn maximum_fraction_digits_clamps_inherited_scale_without_erasing_it() {
     const SOURCE: &str = r#"
 kept = { NUMBER(1.00, maximumFractionDigits: 3) }
 clamped = { NUMBER(1.000, maximumFractionDigits: 1) }
+minimum-floor = { NUMBER(1.00, minimumFractionDigits: 1) }
+minimum-extended = { NUMBER(1.0, minimumFractionDigits: 3) }
+minimum-clamped = { NUMBER(1.000, minimumFractionDigits: 0, maximumFractionDigits: 1) }
+nested-floor = { NUMBER(NUMBER($n, minimumFractionDigits: 3), minimumFractionDigits: 1) }
+minimum-plural = { NUMBER(1.00, minimumFractionDigits: 0) ->
+    [one] one
+   *[other] other
+}
 nested = { NUMBER(NUMBER($n, minimumFractionDigits: 2), maximumFractionDigits: 3) }
 plural = { NUMBER(1.00, maximumFractionDigits: 3) ->
     [one] one
@@ -403,6 +411,11 @@ plural = { NUMBER(1.00, maximumFractionDigits: 3) ->
     for (key, expected) in [
         ("kept", "1.00"),
         ("clamped", "1.0"),
+        ("minimum-floor", "1.00"),
+        ("minimum-extended", "1.000"),
+        ("minimum-clamped", "1.0"),
+        ("nested-floor", "1.000"),
+        ("minimum-plural", "other"),
         ("nested", "1.00"),
         ("plural", "other"),
     ] {

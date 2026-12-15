@@ -555,3 +555,11 @@ function/term calls, arguments, variant scans and attribute scans in a shared
 Regression sources cover numeric-only callback trees, streaming, variant and
 attribute searches, facade errors and subsequent successful resolutions.
 This policy is not a wall-clock limit; runtime verification remains open.
+
+### Fractional precision inheritance
+
+An explicit minimum fractional precision is a padding floor for decimal NUMBER,
+not an instruction to erase a literal or nested NUMBER's visible fractional
+scale. Preserve inherited scale up to the explicit maximum before normalizing
+the selector. Regression sources exercise eager, lazy and prepared lookup,
+maximum clamping and plural selection. Runtime verification remains open.

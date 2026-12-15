@@ -211,7 +211,7 @@ and are **not** implemented by the current runtime:
   minimum/maximum significant digits (1–21), and cardinal/ordinal selection.
   Explicit rounding uses half-expand and updates the selector value and visible
   fraction scale before plural selection. An explicit maximum fraction precision
-  clamps inherited literal/nested NUMBER scale instead of erasing it. Fraction and significant digit options
+  clamps inherited literal/nested NUMBER scale instead of erasing it. An explicit minimum is a padding floor and retains inherited scale within the maximum. Fraction and significant digit options
   cannot be mixed in the same call. Rounded values must remain representable by
   Fluent's bounded f64/u64 plural contract. Numeric FTL literals (including selector keys and
   function arguments) must preserve their decimal value through Fluent's f64 conversion;
