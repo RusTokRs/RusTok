@@ -22,6 +22,7 @@ pub mod embedded;
 pub trait NewsletterCampaignPort: Send + Sync {
     /// Create a new draft campaign. This operation requires a non-empty
     /// idempotency key. Retries of the same request return the original ID.
+    /// The ordered source list may contain up to 50 unique slugs.
     async fn create_campaign(
         &self,
         context: PortContext,

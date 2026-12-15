@@ -1,11 +1,12 @@
 use crate::model::CampaignStatus;
 use chrono::Utc;
-use rustok_newsletter_ports::NewsletterApiError;
+use rustok_newsletter_ports::{ContentSourceSlug, NewsletterApiError};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     TransactionTrait,
 };
+use std::collections::HashSet;
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -48,11 +49,7 @@ impl CampaignService {
             return Err(NewsletterError::validation("Tenant ID must not be nil"));
         }
         validate_campaign_input(&input.title, &input.subject)?;
-        if input.content_sources.len() > 50 {
-            return Err(NewsletterError::validation(
-                "Cannot have more than 50 content sources",
-            ));
-        }
+        Self::parse_content_sources(&input.content_sources)?;
         if input.preheader.as_ref().is_some_and(|p| p.len() > 512) {
             return Err(NewsletterError::validation(
                 "Preheader exceeds 512 characters",
@@ -144,11 +141,7 @@ impl CampaignService {
             active_model.preheader = Set(Some(preheader));
         }
         if let Some(sources) = input.content_sources {
-            if sources.len() > 50 {
-                return Err(NewsletterError::validation(
-                    "Cannot have more than 50 content sources",
-                ));
-            }
+            Self::parse_content_sources(&sources)?;
             active_model.content_sources = Set(serde_json::to_value(&sources).map_err(|e| {
                 NewsletterError::validation(format!("failed to serialize content sources: {e}"))
             })?);
@@ -163,6 +156,37 @@ impl CampaignService {
         active_model.updated_at = Set(now.into());
         self.save_in_status(tenant_id, expected_status, active_model)
             .await
+    }
+
+    /// One source-list rule for campaign writes and execution, in input order.
+    /// Availability is checked separately when the host executes a preview.
+    pub(crate) fn parse_content_sources(
+        sources: &[String],
+    ) -> NewsletterResult<Vec<ContentSourceSlug>> {
+        if sources.len() > 50 {
+            return Err(NewsletterError::validation(
+                "Cannot have more than 50 content sources",
+            ));
+        }
+        let mut seen = HashSet::with_capacity(sources.len());
+        sources
+            .iter()
+            .enumerate()
+            .map(|(index, raw)| {
+                let slug = ContentSourceSlug::new(raw).map_err(|_| {
+                    NewsletterError::validation(format!(
+                        "Invalid content source slug at position {}",
+                        index + 1,
+                    ))
+                })?;
+                if !seen.insert(raw.as_str()) {
+                    return Err(NewsletterError::validation(format!(
+                        "Content source `{slug}` is listed more than once",
+                    )));
+                }
+                Ok(slug)
+            })
+            .collect()
     }
 
     /// Schedule a draft campaign for delivery.

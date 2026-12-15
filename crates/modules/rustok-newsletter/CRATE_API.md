@@ -70,6 +70,10 @@
 
 ### Domain Invariants
 - Campaign lifecycle transitions: Only `Draft` is editable; `Draft` -> `Scheduled` -> `Sending` -> `Sent`; `Draft`/`Scheduled` -> `Cancelled`. `Sent` and `Cancelled` are terminal.
+- Campaign create/edit accepts an ordered list of up to 50 unique, valid
+  `ContentSourceSlug` values. The empty list is valid; source availability
+  is checked at preview time. Invalid saved lists fail preview before invoking
+  providers and remain editable so an operator can repair the draft.
 - Campaign updates, schedule/cancel transitions and deletions check the observed
   status and tenant at write time. A stale transition returns a conflict instead
   of writing over the newer state. Only draft and cancelled campaigns can be deleted.

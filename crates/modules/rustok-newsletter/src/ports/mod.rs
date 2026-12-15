@@ -548,18 +548,11 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                     .await
                     .map_err(map_newsletter_error)?;
 
-                let slugs: Vec<ContentSourceSlug> = campaign
-                    .content_sources
-                    .iter()
-                    .map(|s| {
-                        ContentSourceSlug::new(s).map_err(|err| PortError {
-                            kind: rustok_api::PortErrorKind::Validation,
-                            code: "newsletter.invalid_content_source_slug".to_string(),
-                            message: format!("invalid content source slug `{s}`: {err}"),
-                            retryable: false,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let slugs = CampaignService::parse_content_sources(&campaign.content_sources)
+                    .map_err(|_| PortError::invariant_violation(
+                        "newsletter.invalid_campaign_content_sources",
+                        "The campaign's saved sources are invalid; edit the campaign before previewing it",
+                    ))?;
 
                 crate::provider::fetch_for_sources(
                     &self.host, &policy, tenant_id, &slugs, &locale, storefront,
@@ -1094,9 +1087,22 @@ mod campaign_port_tests {
             ["newsletter.module_disabled"; 4],
         );
 
+        let draft_context = operator(tenant);
+        let fixture_slug = ContentSourceSlug::new("fixture").unwrap();
+        let duplicate = port
+            .create_campaign(
+                draft_context.clone(),
+                "Draft".into(),
+                "Subject".into(),
+                vec![fixture_slug.clone(), fixture_slug.clone()],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(duplicate.kind, PortErrorKind::Validation);
+
         let id = port
             .create_campaign(
-                operator(tenant),
+                draft_context,
                 "Draft".into(),
                 "Subject".into(),
                 vec![ContentSourceSlug::new("fixture").unwrap()],
@@ -1143,6 +1149,44 @@ mod campaign_port_tests {
             initializations: initializations.clone(),
         });
         let port = campaign_port_from_host(&runtime).unwrap();
+
+        {
+            use crate::{dto::UpdateCampaignInput, entities::campaign};
+            use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+            // Reproduce older invalid data without passing the now-guarded writer.
+            let row = campaign::Entity::find_by_id(id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut row: campaign::ActiveModel = row.into();
+            row.content_sources = Set(serde_json::json!(["fixture", "fixture"]));
+            row.update(&db).await.unwrap();
+            let invalid = port
+                .fetch_campaign_content(operator(tenant), id, None)
+                .await
+                .unwrap_err();
+            assert_eq!(invalid.code, "newsletter.invalid_campaign_content_sources");
+            assert_eq!(
+                initializations.load(std::sync::atomic::Ordering::Relaxed),
+                0
+            );
+            let repaired = CampaignService::new(db.clone())
+                .update(
+                    tenant,
+                    id,
+                    UpdateCampaignInput {
+                        title: None,
+                        subject: None,
+                        preheader: None,
+                        content_sources: Some(vec!["fixture".into()]),
+                        segment_id: None,
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(repaired.content_sources, ["fixture"]);
+        }
 
         let disabled_source_tenant = Uuid::new_v4();
         let disabled_campaign = port
