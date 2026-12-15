@@ -42,6 +42,7 @@ interface ProductGridProps {
   currentSearch?: string;
   currentCategory?: string;
   currentTag?: string;
+  currentBrand?: string;
   currentSortBy?: string;
   currentSortDirection?: string;
   currentAttributeFilters?: string[];
@@ -65,6 +66,7 @@ export async function ProductGrid({
   currentSearch = "",
   currentCategory = "",
   currentTag,
+  currentBrand,
   currentSortBy = "published_at",
   currentSortDirection = "desc",
   currentAttributeFilters = [],
@@ -87,6 +89,7 @@ export async function ProductGrid({
   const recoveryContext = {
     categoryId: currentCategory,
     tagId: currentTag,
+    brandId: currentBrand,
     currencyCode,
     sortBy: currentSortBy,
     sortDirection: currentSortDirection,
@@ -118,6 +121,7 @@ export async function ProductGrid({
           currentSearch={currentSearch}
           currentCategory={currentCategory}
           currentTag={currentTag}
+          currentBrand={currentBrand}
           currentSortBy={currentSortBy}
           currentSortDirection={currentSortDirection}
           currentAttributeFilters={currentAttributeFilters}
@@ -140,7 +144,7 @@ export async function ProductGrid({
             </Button>
           </div>
         )}
-        {pagination && (appliedChips.length > 0 || (showFilters && currentTag)) && (
+        {pagination && (appliedChips.length > 0 || (showFilters && (currentTag || currentBrand))) && (
           <section aria-labelledby="catalog-applied-filters" className="space-y-2 rounded-lg border border-border bg-card px-4 py-3">
             <h2 id="catalog-applied-filters" className="text-sm font-medium">{t("appliedFilters")}</h2>
             <ul className="flex min-w-0 list-none flex-wrap gap-2">
@@ -154,6 +158,21 @@ export async function ProductGrid({
                       prefetch={false}
                     >
                       {t("activeTagFilter")}
+                      <X aria-hidden="true" className="size-3.5 shrink-0" />
+                    </Link>
+                  </Button>
+                </li>
+              )}
+              {currentBrand && (
+                <li>
+                  <Button asChild variant="outline" size="sm">
+                    <Link
+                      aria-label={t("removeBrandFilter")}
+                      href={catalogAppliedAttributesHref(pagination.path, { ...recoveryContext, brandId: undefined },
+                        serializeAttributeFilters(currentAttributeFilters), appliedSearch)}
+                      prefetch={false}
+                    >
+                      {t("activeBrandFilter")}
                       <X aria-hidden="true" className="size-3.5 shrink-0" />
                     </Link>
                   </Button>

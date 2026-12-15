@@ -80,6 +80,7 @@ async fn storefront_catalog_facets_native(
             super::native_server_adapter::product_buyer_scope(PRODUCT_STOREFRONT_FACETS_OPERATION)
                 .await?;
         let requested_locale = scope.locale(locale.as_deref());
+        super::native_server_adapter::require_admitted_catalog_brand(&scope, brand_id, &requested_locale).await?;
         let public_channel_slug = scope.request.channel_slug.clone();
         let list_query = StorefrontProductListQuery::try_from_transport_with_attribute_filters(
             search,
@@ -99,6 +100,7 @@ async fn storefront_catalog_facets_native(
                     public_channel_slug.clone(),
                 ),
                 rustok_product::StorefrontCatalogFacetsRequest {
+                    brand_id,
                     locale: Some(requested_locale),
                     fallback_locale: Some(scope.tenant.default_locale.clone()),
                     public_channel_slug,
@@ -110,6 +112,9 @@ async fn storefront_catalog_facets_native(
         .await
         .map_err(super::native_server_adapter::map_product_port_error)?;
 
+        if facets.iter().any(|facet| facet.applied_brand_id != brand_id) {
+            return Err(ServerFnError::new("Product did not confirm the requested brand scope"));
+        }
         Ok(map_owner_catalog_facets(facets))
     }
     #[cfg(not(feature = "ssr"))]
@@ -119,6 +124,7 @@ async fn storefront_catalog_facets_native(
             search,
             category_id,
             tag_id,
+            brand_id,
             sort_by,
             sort_direction,
             attribute_filters,
@@ -140,6 +146,7 @@ pub async fn fetch_catalog_facets(
         controls.search,
         controls.category_id,
         controls.tag_id,
+        controls.brand_id,
         controls.sort_by,
         controls.sort_direction,
         controls.attribute_filters,

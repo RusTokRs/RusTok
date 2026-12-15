@@ -17,11 +17,12 @@
 //! ```
 
 use async_trait::async_trait;
-use rustok_api::{PortContext, PortError};
+use rustok_api::{PortActor, PortContext, PortError};
 use rustok_product::{
     AdminProductListQuery, AdminProductListQueryExt, CatalogService, CommerceError,
-    ProductTaxonomyCategorySnapshot, ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort,
-    StorefrontCatalogFacet, StorefrontProductListQuery, StorefrontProductListQueryExt,
+    ProductCatalogReadPort, ProductTaxonomyCategorySnapshot, ProductTaxonomyCategoryTranslationInput,
+    ProductTaxonomyPort, StorefrontCatalogFacet, StorefrontCatalogFacetsRequest,
+    StorefrontProductListQuery, StorefrontProductListQueryExt,
     TaxonomyConnection,
 };
 use rustok_taxonomy_ports::{ReadTaxonomyTermNamesRequest, TaxonomyTermNamesReadPort};
@@ -663,6 +664,36 @@ async fn run_storefront_population_checks() -> Result<(), Box<dyn std::error::Er
         ).await?;
         assert_eq!(facet(&tagged, "color").total_products, 1);
         assert_eq!(buckets(facet(&tagged, "color")), vec![(RED.to_string(), 1)]);
+
+        let brand = Uuid::from_u128(0x10000000_0000_0000_0000_000000000588);
+        db.execute_unprepared(&format!(
+            "INSERT INTO product_brands (id, tenant_id, product_id, brand_id, created_at)
+             SELECT md5('branded-facet:' || id::text)::uuid, tenant_id, id, '{brand}', now()
+             FROM products WHERE id IN ('{}', '{}', '{}', '{}', '{}', '{}')",
+            product(1), product(3), product(5), product(6), product(7), TENANT_B_PRODUCT,
+        )).await?;
+        let context = PortContext::new(TENANT_A.to_string(), PortActor::service("brand-facet-fixture"),
+            "en-US", Uuid::new_v4().to_string());
+        let request = StorefrontCatalogFacetsRequest {
+            brand_id: Some(brand),
+            locale: Some("en-US".into()),
+            fallback_locale: Some("en-US".into()),
+            public_channel_slug: None,
+            query: storefront_query(None, None, &["waterproof=true"]),
+            facet_codes: vec!["color".into()],
+        };
+        let owner = service(&db);
+        let scoped = owner.load_storefront_catalog_facets(context.clone(), request.clone()).await?;
+        let color = facet(&scoped, "color");
+        assert_eq!(color.applied_brand_id, Some(brand));
+        assert_eq!(color.total_products, 2);
+        assert_eq!(buckets(color), vec![(RED.to_owned(), 1), (BLUE.to_owned(), 1)]);
+
+        let query = request.query.clone().with_tag_id(Some(tag));
+        let intersected = owner.load_storefront_catalog_facets(
+            context, StorefrontCatalogFacetsRequest { query, ..request },
+        ).await?;
+        assert_eq!(buckets(facet(&intersected, "color")), vec![(RED.to_owned(), 1)]);
 
         let waterproof = facet(&facets, "waterproof");
         assert_eq!(waterproof.total_products, 3);

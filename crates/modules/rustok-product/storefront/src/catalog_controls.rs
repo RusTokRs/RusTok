@@ -18,6 +18,7 @@ pub struct CatalogListInput {
     pub search: Option<String>,
     pub category_id: Option<String>,
     pub tag_id: Option<uuid::Uuid>,
+    pub brand_id: Option<uuid::Uuid>,
     pub sort_by: Option<String>,
     pub sort_direction: Option<String>,
     pub attribute_filters: Vec<String>,
@@ -88,6 +89,7 @@ pub fn build_catalog_list_input(
         search: normalize_optional_ui_text(search),
         category_id: normalize_category_id(category_id),
         tag_id: None,
+        brand_id: None,
         sort_by: normalize_sort_by(sort_by),
         sort_direction: normalize_sort_direction(sort_direction),
         attribute_filters: normalize_attribute_filters(attribute_filters),
@@ -229,6 +231,10 @@ pub(crate) fn parse_catalog_tag_id(raw: Option<&str>) -> Result<Option<uuid::Uui
             !id.is_nil() && id.to_string().eq_ignore_ascii_case(value)
         }).ok_or(InvalidCatalogTag)
     }).transpose()
+}
+
+pub(crate) fn parse_catalog_brand_id(raw: Option<&str>) -> Result<Option<uuid::Uuid>, InvalidCatalogTag> {
+    parse_catalog_tag_id(raw)
 }
 
 fn normalize_category_id(value: Option<String>) -> Option<String> {

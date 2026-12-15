@@ -142,6 +142,9 @@ pub struct SameBrandCard {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductDetail {
+    /// Exact identity of the admitted sole active primary Brand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_brand_id: Option<uuid::Uuid>,
     /// Display name from the admitted sole active primary Brand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_brand_name: Option<String>,

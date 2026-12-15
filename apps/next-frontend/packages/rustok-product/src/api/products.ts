@@ -249,6 +249,7 @@ type CatalogFilterVariables = {
   search?: string;
   categoryId?: string;
   tagId?: string;
+  brandId?: string;
   sortBy?: string;
   sortDirection?: string;
   attributeFilters?: string[];
@@ -266,6 +267,7 @@ function toCatalogFilterVariables(
     search: filter.search?.trim() || undefined,
     categoryId: filter.categoryId?.trim() || undefined,
     tagId: filter.tagId,
+    brandId: filter.brandId,
     sortBy: filter.sortBy || undefined,
     sortDirection: filter.sortDirection || undefined,
     attributeFilters: filter.attributeFilters?.length

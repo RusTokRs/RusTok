@@ -135,6 +135,7 @@ pub(super) fn map_product_detail(value: rustok_product::dto::ProductResponse) ->
     let attributes = map_product_attributes(value.storefront_attributes);
     ProductDetail {
         primary_brand_name: None,
+        primary_brand_id: None,
         same_brand: Vec::new(),
         primary_category_id: value.primary_category_id,
         related_products: Vec::new(),
@@ -723,7 +724,7 @@ async fn read_recommendations_for_detail(
 }
 
 #[cfg(feature = "ssr")]
-async fn read_admitted_brand_for_detail(
+async fn read_admitted_storefront_brand(
     scope: &ProductBuyerScope,
     brand_id: uuid::Uuid,
     locale: &str,
@@ -763,6 +764,20 @@ async fn read_admitted_brand_for_detail(
         (brand.tenant_id == scope.tenant.id && brand.id == brand_id && brand.is_active)
             .then_some(brand)
     }).await.ok().flatten()
+}
+
+#[cfg(feature = "ssr")]
+pub(super) async fn require_admitted_catalog_brand(
+    scope: &ProductBuyerScope,
+    brand_id: Option<uuid::Uuid>,
+    locale: &str,
+) -> Result<(), ServerFnError> {
+    if let Some(id) = brand_id {
+        if id.is_nil() || read_admitted_storefront_brand(scope, id, locale).await.is_none() {
+            return Err(ServerFnError::new("Brand is not available in this storefront"));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "ssr")]
@@ -826,7 +841,7 @@ async fn read_brand_for_detail(
         return (None, Vec::new());
     }
     let Some(brand_id) = brand_id else { return (None, Vec::new()); };
-    let Some(brand) = read_admitted_brand_for_detail(scope, brand_id, locale).await else {
+    let Some(brand) = read_admitted_storefront_brand(scope, brand_id, locale).await else {
         return (None, Vec::new());
     };
     let name = include_primary_brand.then(|| {
@@ -899,6 +914,7 @@ async fn storefront_product_detail_native(
             ),
         );
         let mut detail = map_product_detail(product);
+        detail.primary_brand_id = brand_id.filter(|_| primary_brand_name.is_some());
         detail.primary_brand_name = primary_brand_name;
         detail.same_brand = same_brand;
         detail.related_products = recommendations.related;

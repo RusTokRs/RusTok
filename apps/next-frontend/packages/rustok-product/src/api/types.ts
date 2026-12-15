@@ -192,6 +192,7 @@ export type StorefrontCatalogFilter = {
   search?: string;
   categoryId?: string;
   tagId?: string;
+  brandId?: string;
   sortBy?: string;
   sortDirection?: string;
   attributeFilters?: string[];

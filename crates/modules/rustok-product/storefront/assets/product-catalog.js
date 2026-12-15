@@ -5,7 +5,7 @@ const formSelector = "form[data-product-catalog-form]";
 const linkSelector = "a[data-product-catalog-link]";
 const controlsSelector = "[data-product-catalog-controls]";
 const allowedKeys = new Set([
-    "search", "category_id", "tag_id", "attribute_filters", "sort_by", "sort_direction", "page", "currency",
+    "search", "category_id", "tag_id", "brand_id", "attribute_filters", "sort_by", "sort_direction", "page", "currency",
 ]);
 
 const route = new URL(location.href);
@@ -33,7 +33,7 @@ function decoration(root) {
 }
 
 function sameDecorationScope(a, b) {
-    return ["category_id", "tag_id", "currency"].every(
+    return ["category_id", "tag_id", "brand_id", "currency"].every(
         (key) => a.searchParams.get(key) === b.searchParams.get(key),
     );
 }

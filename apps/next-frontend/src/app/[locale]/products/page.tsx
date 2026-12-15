@@ -30,6 +30,7 @@ import {
   parseAttributeFilters,
   parseCatalogPage,
   parseCatalogTagId,
+  parseCatalogBrandId,
   catalogNavigationParams,
   serializeAttributeFilters,
   ProductGrid,
@@ -76,6 +77,8 @@ export default async function ProductsCatalogPage({
     typeof query.category_id === "string" ? query.category_id : undefined;
   const tagId = parseCatalogTagId(query.tag_id);
   if (query.tag_id !== undefined && !tagId) notFound();
+  const brandId = parseCatalogBrandId(query.brand_id);
+  if (query.brand_id !== undefined && !brandId) notFound();
   const { sortBy, sortDirection } = normalizeCatalogSort(query.sort_by, query.sort_direction);
   const page = parseCatalogPage(query.page);
   const perPage = 12;
@@ -93,6 +96,7 @@ export default async function ProductsCatalogPage({
     search,
     categoryId,
     tagId,
+    brandId,
     sortBy,
     sortDirection,
     currencyCode,
@@ -107,7 +111,7 @@ export default async function ProductsCatalogPage({
   const catalogText = await getTranslations("Catalog");
   const catalogPath = localizedPath(locale, "/products");
   const catalogQuery = catalogNavigationParams({
-    categoryId: categoryId ?? "", tagId, currencyCode, sortBy, sortDirection,
+    categoryId: categoryId ?? "", tagId, brandId, currencyCode, sortBy, sortDirection,
   }, serializeAttributeFilters(attributeFilters), search);
   const retryPath = products.status === "rejected" && await readStorefrontLocaleMode() === "shopper"
     ? cleanStorefrontHref(catalogPath, locale)
@@ -136,9 +140,10 @@ export default async function ProductsCatalogPage({
           locale={locale}
           categoryId={categoryId}
           tagId={tagId}
+          brandId={brandId}
           categoryOptions={options?.categoryOptions}
           currencyCode={currencyCode}
-          decoration={!tagId && products.status === "fulfilled" ? (
+          decoration={!tagId && !brandId && products.status === "fulfilled" ? (
             <Suspense fallback={null}>
               <PublishedCategoryLayout locale={locale} tenantSlug={tenantSlug} />
             </Suspense>
@@ -165,6 +170,7 @@ export default async function ProductsCatalogPage({
               currentSearch={search}
               currentCategory={categoryId}
               currentTag={tagId}
+              currentBrand={brandId}
               currentSortBy={sortBy}
               currentSortDirection={sortDirection}
               currentAttributeFilters={attributeFilters}

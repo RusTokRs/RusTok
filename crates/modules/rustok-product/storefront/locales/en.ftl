@@ -152,3 +152,6 @@ product-shop-browse-category = Category: { $category }
 
 product-list-ajax-updating = Updating products…
 product-list-ajax-error = Could not update the catalog. The previous results are still shown.
+product-list-brand-filter = Brand
+product-list-remove-brand = Remove brand
+product-list-invalid-brand = This brand filter is invalid.

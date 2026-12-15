@@ -114,6 +114,7 @@ impl super::CatalogService {
             list_query,
             facet_codes,
             None,
+            None,
         )
         .await
     }
@@ -126,11 +127,13 @@ impl super::CatalogService {
         public_channel_slug: Option<&str>,
         list_query: &super::StorefrontProductListQuery,
         facet_codes: &[String],
+        brand_id: Option<Uuid>,
         context: Option<&PortContext>,
     ) -> CommerceResult<Vec<StorefrontCatalogFacet>> {
         let fallback_locale = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
         super::types::validate_storefront_product_search(list_query.search.as_deref())?;
         super::tags::validate_storefront_product_tag(list_query.tag_id)?;
+        super::helpers::validate_storefront_brand(brand_id)?;
         load_catalog_facets(
             self,
             context,
@@ -145,6 +148,7 @@ impl super::CatalogService {
                 vendor: None,
                 category_id: list_query.category_id,
                 tag_id: list_query.tag_id,
+                brand_id,
                 attribute_filters: list_query.attribute_filters.as_slice(),
             },
             facet_codes,
@@ -186,6 +190,7 @@ impl super::CatalogService {
                 vendor: vendor.map(str::trim).filter(|value| !value.is_empty()),
                 category_id: list_query.category_id,
                 tag_id: None,
+                brand_id: None,
                 attribute_filters: list_query.attribute_filters.as_slice(),
             },
             facet_codes,
@@ -216,6 +221,7 @@ pub(super) struct CatalogFacetFilters<'a> {
     pub vendor: Option<&'a str>,
     pub category_id: Option<Uuid>,
     pub tag_id: Option<Uuid>,
+    pub brand_id: Option<Uuid>,
     pub attribute_filters: &'a [ProductAttributeFilter],
 }
 
@@ -377,6 +383,7 @@ async fn load_catalog_facets_in_snapshot(
         }
 
         facets.push(StorefrontCatalogFacet {
+            applied_brand_id: filters.brand_id,
             code: definition.code.clone(),
             label: labels
                 .get(&definition.id)
@@ -751,6 +758,9 @@ fn facet_products_condition(
     category_subtree: Option<&[Uuid]>,
 ) -> Condition {
     let mut condition = facet_scope_condition(backend, tenant_id, scope);
+    if let Some(brand_id) = filters.brand_id {
+        condition = condition.add(super::helpers::storefront_brand_condition(tenant_id, brand_id));
+    }
     if let Some(tag_id) = filters.tag_id {
         condition = condition.add(super::tags::storefront_product_tag_condition(tenant_id, tag_id));
     }

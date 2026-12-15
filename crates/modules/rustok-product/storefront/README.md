@@ -114,6 +114,9 @@ wires Cart SSR and the optional buyer assets explicitly.
   and neither requests a display currency nor renders prices or buyer state.
   The compact rail sits beside the purchase area on wide screens, stacks below
   it on narrower ones, and leaves no sidebar when empty.
+  The admitted primary Brand name opens the exact Brand scope. Listing and
+  attribute counts share Product membership, and Brand can be removed separately
+  even when the old selection is no longer available.
   The scoped buyer island updates the Product Relations rails after explicit currency changes:
   stale prices vanish immediately, links retain the new currency, and only
   identity-matched quotes from the live Cart/auth scope can be displayed.

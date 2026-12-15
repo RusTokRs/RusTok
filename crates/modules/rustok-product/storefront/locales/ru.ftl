@@ -151,3 +151,6 @@ product-shop-browse-category = Категория: { $category }
 
 product-list-ajax-updating = Обновляем товары…
 product-list-ajax-error = Не удалось обновить каталог. Пока показаны предыдущие результаты.
+product-list-brand-filter = Бренд
+product-list-remove-brand = Снять фильтр по бренду
+product-list-invalid-brand = Этот фильтр по бренду недействителен.

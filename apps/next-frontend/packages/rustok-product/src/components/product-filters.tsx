@@ -39,6 +39,7 @@ interface ProductFiltersProps {
   currentSearch?: string;
   currentCategory?: string;
   currentTag?: string;
+  currentBrand?: string;
   currentSortBy?: string;
   currentSortDirection?: string;
   currentAttributeFilters?: string[];
@@ -54,6 +55,7 @@ export function ProductFilters({
   currentSearch = "",
   currentCategory = "",
   currentTag,
+  currentBrand,
   currentSortBy = "published_at",
   currentSortDirection = "desc",
   currentAttributeFilters = [],
@@ -78,6 +80,7 @@ export function ProductFilters({
       search: currentSearch,
       categoryId: currentCategory,
       tagId: currentTag,
+      brandId: currentBrand,
       sortBy: currentSortBy,
       sortDirection: currentSortDirection,
       attributeFilters: currentAttributeFilters,
@@ -87,7 +90,7 @@ export function ProductFilters({
   );
 
   const appliedParams = () => catalogNavigationParams({
-    categoryId: currentCategory, tagId: currentTag, currencyCode,
+    categoryId: currentCategory, tagId: currentTag, brandId: currentBrand, currencyCode,
     sortBy: currentSortBy, sortDirection: currentSortDirection,
   }, serializeAttributeFilters(currentAttributeFilters), currentSearch);
   const updateParam = (key: string, value: string) => {
@@ -116,7 +119,7 @@ export function ProductFilters({
 
   const hasActiveFilters =
     Boolean(currentSearch) ||
-    Boolean(currentCategory) || Boolean(currentTag) ||
+    Boolean(currentCategory) || Boolean(currentTag) || Boolean(currentBrand) ||
     currentAttributeFilters.length > 0 ||
     currentSortBy !== "published_at" ||
     currentSortDirection !== "desc";

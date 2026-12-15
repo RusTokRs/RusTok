@@ -226,6 +226,8 @@ export type AppMessageKey =
   | 'Cart.unconfirmedError'
   | 'Cart-unitPrice'
   | 'Cart.unitPrice'
+  | 'Catalog-activeBrandFilter'
+  | 'Catalog.activeBrandFilter'
   | 'Catalog-activeTagFilter'
   | 'Catalog.activeTagFilter'
   | 'Catalog-allCategories'
@@ -276,6 +278,8 @@ export type AppMessageKey =
   | 'Catalog.recoverEmptyResults'
   | 'Catalog-removeAppliedFilter'
   | 'Catalog.removeAppliedFilter'
+  | 'Catalog-removeBrandFilter'
+  | 'Catalog.removeBrandFilter'
   | 'Catalog-removeTagFilter'
   | 'Catalog.removeTagFilter'
   | 'Catalog-resetFilters'
@@ -1324,6 +1328,8 @@ export interface AppMessageArgs {
   'Cart.unconfirmedError'?: Record<string, never>;
   'Cart-unitPrice'?: Record<string, never>;
   'Cart.unitPrice'?: Record<string, never>;
+  'Catalog-activeBrandFilter'?: Record<string, never>;
+  'Catalog.activeBrandFilter'?: Record<string, never>;
   'Catalog-activeTagFilter'?: Record<string, never>;
   'Catalog.activeTagFilter'?: Record<string, never>;
   'Catalog-allCategories'?: Record<string, never>;
@@ -1374,6 +1380,8 @@ export interface AppMessageArgs {
   'Catalog.recoverEmptyResults'?: Record<string, never>;
   'Catalog-removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
   'Catalog.removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog-removeBrandFilter'?: Record<string, never>;
+  'Catalog.removeBrandFilter'?: Record<string, never>;
   'Catalog-removeTagFilter'?: Record<string, never>;
   'Catalog.removeTagFilter'?: Record<string, never>;
   'Catalog-resetFilters'?: Record<string, never>;
@@ -2423,6 +2431,8 @@ export interface AppMessages {
   'Cart.unconfirmedError': Record<string, never>;
   'Cart-unitPrice': Record<string, never>;
   'Cart.unitPrice': Record<string, never>;
+  'Catalog-activeBrandFilter': Record<string, never>;
+  'Catalog.activeBrandFilter': Record<string, never>;
   'Catalog-activeTagFilter': Record<string, never>;
   'Catalog.activeTagFilter': Record<string, never>;
   'Catalog-allCategories': Record<string, never>;
@@ -2473,6 +2483,8 @@ export interface AppMessages {
   'Catalog.recoverEmptyResults': Record<string, never>;
   'Catalog-removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
   'Catalog.removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog-removeBrandFilter': Record<string, never>;
+  'Catalog.removeBrandFilter': Record<string, never>;
   'Catalog-removeTagFilter': Record<string, never>;
   'Catalog.removeTagFilter': Record<string, never>;
   'Catalog-resetFilters': Record<string, never>;

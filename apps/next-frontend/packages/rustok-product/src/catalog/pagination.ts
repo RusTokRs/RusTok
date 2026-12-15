@@ -19,12 +19,15 @@ export const newestPublishedCatalogSort = {
 const MAX_CATALOG_CONTEXT_LENGTH = 8 * 1024;
 
 /** A tag is an owner UUID, never a fuzzy label or multi-value selector. */
-export function parseCatalogTagId(value: unknown): string | undefined {
+function parseCatalogExactId(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length !== 36 ||
       !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ||
       value === "00000000-0000-0000-0000-000000000000") return undefined;
   return value.toLowerCase();
 }
+
+export const parseCatalogTagId = parseCatalogExactId;
+export const parseCatalogBrandId = parseCatalogExactId;
 
 /** Only whole ASCII decimals within the GraphQL Int range are routable. */
 export function parseCatalogPage(value: string | string[] | undefined): number {
@@ -74,14 +77,14 @@ function catalogHref(path: string, params: URLSearchParams): string {
 export function storefrontCatalogContext(query: CatalogQuery | URLSearchParams): URLSearchParams {
   const source = catalogQueryParams(query);
   const result = new URLSearchParams();
-  for (const key of ["search", "category_id", "tag_id", "sort_by", "sort_direction", "attribute_filters", "currency"]) {
+  for (const key of ["search", "category_id", "tag_id", "brand_id", "sort_by", "sort_direction", "attribute_filters", "currency"]) {
     const values = source.getAll(key);
     if (values.length !== 1) continue;
     const value = values[0].trim();
     if (!value) continue;
-    if (key === "tag_id") {
-      const tagId = parseCatalogTagId(values[0]);
-      if (tagId) result.set(key, tagId);
+    if (key === "tag_id" || key === "brand_id") {
+      const id = parseCatalogExactId(values[0]);
+      if (id) result.set(key, id);
       continue;
     }
     if (key === "search" && (value.length > 1022 || new TextEncoder().encode(value).length > 1022)) continue;
@@ -125,6 +128,7 @@ export function catalogPageHref(path: string, query: CatalogQuery, page: number)
 export interface CatalogRecoveryContext {
   categoryId: string;
   tagId?: string;
+  brandId?: string;
   currencyCode?: string;
   sortBy: string;
   sortDirection: string;
@@ -141,6 +145,7 @@ function catalogRecoveryParams(context: CatalogRecoveryContext, search?: string)
     search,
     category_id: categoryId,
     tag_id: context.tagId,
+    brand_id: context.brandId,
     currency: context.currencyCode,
     sort_by: context.sortBy,
     sort_direction: context.sortDirection,
@@ -174,7 +179,7 @@ export function catalogAppliedAttributesHref(path: string, context: CatalogRecov
 export function resetCatalogFilters(path: string, query: CatalogQuery | URLSearchParams): string {
   const params = catalogQueryParams(query);
   for (const key of [
-    "search", "category_id", "tag_id", "sort_by", "sort_direction", "attribute_filters", "page",
+    "search", "category_id", "tag_id", "brand_id", "sort_by", "sort_direction", "attribute_filters", "page",
   ]) {
     params.delete(key);
   }

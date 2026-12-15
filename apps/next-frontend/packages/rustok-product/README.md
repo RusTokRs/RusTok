@@ -63,6 +63,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   up to eight other published unique products. Compact cards sit beside the purchase area on wide
   screens and stack below it on narrower ones. An empty rail leaves the buyer at full width.
   The rail does not use vendor text, prices, or buyer URL context.
+  The admitted primary Brand name opens a clean, exact `brand_id` catalog filter.
+  The result grid and attribute counts share that scope, and removing Brand keeps
+  the other catalog controls. The filter never uses vendor text as membership.
 - Product detail breadcrumbs use clean localized Home and Catalog routes, plus the Product
   owner's primary Category only when the live catalog options supply its exact label. Missing
   taxonomy leaves the basic trail intact; the separate catalog return keeps discovery filters.

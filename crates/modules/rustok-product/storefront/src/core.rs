@@ -1009,11 +1009,14 @@ pub fn parse_catalog_page(raw: Option<&str>) -> u64 {
 
 pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> String {
     let mut params = route.query.clone();
-    if let Some(tag_id) = crate::catalog_controls::parse_catalog_tag_id(route.query_value("tag_id")).ok().flatten() {
+    let tag_id = crate::catalog_controls::parse_catalog_tag_id(route.query_value("tag_id")).ok().flatten();
+    let brand_id = crate::catalog_controls::parse_catalog_brand_id(route.query_value("brand_id")).ok().flatten();
+    if tag_id.is_some() || brand_id.is_some() {
         // A tag-scoped catalog visit is discovery state, not a buyer handoff.
         params.retain(|key, _| matches!(key.as_str(),
-            "search" | "category_id" | "tag_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency"));
-        params.insert("tag_id".to_owned(), tag_id.to_string());
+            "search" | "category_id" | "tag_id" | "brand_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency"));
+        if let Some(id) = tag_id { params.insert("tag_id".to_owned(), id.to_string()); }
+        if let Some(id) = brand_id { params.insert("brand_id".to_owned(), id.to_string()); }
     }
     if page <= 1 {
         params.remove("page");
@@ -1057,6 +1060,20 @@ pub(crate) fn clear_catalog_tag_href(catalog_base: &str, controls: &CatalogListI
     Some(build_catalog_query_with_filters(catalog_base, &cleared, filters))
 }
 
+pub(crate) fn clear_catalog_brand_href(catalog_base: &str, controls: &CatalogListInput) -> Option<String> {
+    controls.brand_id?;
+    let mut cleared = controls.clone();
+    cleared.brand_id = None;
+    cleared.category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    let filters = std::mem::take(&mut cleared.attribute_filters);
+    Some(build_catalog_query_with_filters(catalog_base, &cleared, filters))
+}
+
+pub(crate) fn catalog_brand_href(catalog_base: &str, brand_id: uuid::Uuid) -> String {
+    apply_ui_query_pairs(catalog_base, &[("brand_id", Some(brand_id.to_string()))])
+}
+
 pub(crate) fn catalog_tag_href(catalog_base: &str, tag_id: uuid::Uuid) -> String {
     apply_ui_query_pairs(catalog_base, &[("tag_id", Some(tag_id.to_string()))])
 }
@@ -1078,6 +1095,7 @@ pub(crate) fn catalog_zero_match_reset_href(
     Some(apply_ui_query_pairs(catalog_base, &[
         ("category_id", category_id),
         ("tag_id", controls.tag_id.map(|id| id.to_string())),
+        ("brand_id", controls.brand_id.map(|id| id.to_string())),
         ("currency", controls.currency_code.clone()),
         ("sort_by", controls.sort_by.clone()),
         ("sort_direction", controls.sort_direction.clone()),
@@ -1238,6 +1256,7 @@ fn build_catalog_query_with_filters(
             ("search", controls.search.clone()),
             ("category_id", controls.category_id.clone()),
             ("tag_id", controls.tag_id.map(|id| id.to_string())),
+            ("brand_id", controls.brand_id.map(|id| id.to_string())),
             ("sort_by", controls.sort_by.clone()),
             ("sort_direction", controls.sort_direction.clone()),
             (
@@ -1921,6 +1940,7 @@ mod tests {
             search: Some("boots".into()),
             category_id: Some("AAAAAAAA-1111-4444-ABCD-111111111111".into()),
             tag_id: None,
+            brand_id: None,
             sort_by: Some("created_at".into()),
             sort_direction: Some("asc".into()),
             attribute_filters: [" Color = red ", "color=red", "color=Red", "size=m", "stale=x"]
@@ -1982,6 +2002,7 @@ mod tests {
             search: Some("bag".to_string()),
             category_id: Some("category-1".to_string()),
             tag_id: None,
+            brand_id: None,
             sort_by: Some("created_at".to_string()),
             sort_direction: Some("asc".to_string()),
             attribute_filters: filters.iter().map(|value| (*value).to_string()).collect(),
@@ -2410,6 +2431,7 @@ mod tests {
     fn selected_product_view_model_is_built_without_ui_runtime() {
         let mut product = ProductDetail {
             primary_brand_name: None,
+            primary_brand_id: None,
             primary_category_id: None,
             catalog_tags: Vec::new(),
             same_brand: Vec::new(),
@@ -2559,6 +2581,7 @@ mod tests {
     fn storefront_attributes_are_dropped_when_the_owner_sent_none() {
         let mut product = ProductDetail {
             primary_brand_name: None,
+            primary_brand_id: None,
             primary_category_id: None,
             catalog_tags: Vec::new(),
             same_brand: Vec::new(),

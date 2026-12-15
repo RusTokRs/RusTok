@@ -336,6 +336,8 @@ pub struct StorefrontProductCatalogFilter {
     pub category_id: Option<Uuid>,
     /// Exact Product tag attachment, not a label or search term.
     pub tag_id: Option<Uuid>,
+    /// Exact Brand membership; shared by the result grid and attribute counts.
+    pub brand_id: Option<Uuid>,
     pub sort_by: Option<String>,
     pub sort_direction: Option<String>,
     /// Typed EAV filters, `code=value` entries; omitted means "no attribute filter".
@@ -665,6 +667,17 @@ impl ProductCatalogQuery {
             requested_locale.as_str(),
             product_catalog_correlation_id(request_context),
         );
+        let filter = filter.unwrap_or_default();
+        let brand_id = match (brand_id, filter.brand_id) {
+            (Some(argument), Some(input)) if argument != input => {
+                return Err(product_catalog_port_error(
+                    &port_context,
+                    PortError::validation("product.conflicting_brand_scope", "Conflicting Brand filters"),
+                    "storefront_product_catalog",
+                ));
+            }
+            (argument, input) => argument.or(input),
+        };
         let mut port_context = match public_channel_slug.as_deref() {
             Some(channel) => port_context.with_channel(channel),
             None => port_context,
@@ -696,7 +709,6 @@ impl ProductCatalogQuery {
         .await
         .map_err(|_| timeout())??;
 
-        let filter = filter.unwrap_or_default();
         let page = filter.page.unwrap_or(1);
         let per_page = filter.per_page.unwrap_or(12);
         let list_query = StorefrontProductListQuery::try_new_with_attribute_filters(
@@ -810,6 +822,7 @@ impl ProductCatalogQuery {
             .filter(|value| !value.is_empty())
             .map(|value| value.to_ascii_lowercase());
         let filter = filter.unwrap_or_default();
+        let brand_id = filter.brand_id;
         let list_query = StorefrontProductListQuery::try_new_with_attribute_filters(
             filter.search,
             filter.category_id,
@@ -833,6 +846,9 @@ impl ProductCatalogQuery {
             Some(channel) => port_context.with_channel(channel),
             None => port_context,
         };
+        if let Some(brand_id) = brand_id {
+            admit_storefront_catalog_brand(ctx, tenant, request_context, brand_id, &port_context).await?;
+        }
         let product_read_runtime =
             crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
                 db.clone(),
@@ -843,6 +859,7 @@ impl ProductCatalogQuery {
             .load_storefront_catalog_facets(
                 port_context.clone(),
                 StorefrontCatalogFacetsRequest {
+                    brand_id,
                     locale: Some(requested_locale),
                     fallback_locale: Some(tenant.default_locale.clone()),
                     public_channel_slug,
@@ -859,6 +876,13 @@ impl ProductCatalogQuery {
                 )
             })?;
 
+        if facets.iter().any(|facet| facet.applied_brand_id != brand_id) {
+            return Err(product_catalog_port_error(
+                &port_context,
+                PortError::unavailable("product.brand_scope_unconfirmed", "Product did not confirm the requested brand scope"),
+                "storefront_product_catalog_facets",
+            ));
+        }
         Ok(facets.into_iter().map(Into::into).collect())
     }
 

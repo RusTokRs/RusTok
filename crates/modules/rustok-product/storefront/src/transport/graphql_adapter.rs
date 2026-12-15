@@ -154,6 +154,8 @@ struct StorefrontProductsFilter {
     category_id: Option<String>,
     #[serde(rename = "tagId", skip_serializing_if = "Option::is_none")]
     tag_id: Option<uuid::Uuid>,
+    #[serde(rename = "brandId", skip_serializing_if = "Option::is_none")]
+    brand_id: Option<uuid::Uuid>,
     #[serde(rename = "sortBy")]
     sort_by: Option<String>,
     #[serde(rename = "sortDirection")]
@@ -259,6 +261,7 @@ fn catalog_facets_filter(controls: &CatalogListInput) -> StorefrontProductsFilte
         search: controls.search.clone(),
         category_id: controls.category_id.clone(),
         tag_id: controls.tag_id,
+        brand_id: controls.brand_id,
         sort_by: controls.sort_by.clone(),
         sort_direction: controls.sort_direction.clone(),
         attribute_filters: controls.attribute_filters.clone(),
@@ -299,6 +302,7 @@ pub(super) async fn fetch_products(
                 search: controls.search,
                 category_id: controls.category_id,
                 tag_id: controls.tag_id,
+                brand_id: controls.brand_id,
                 sort_by: controls.sort_by,
                 sort_direction: controls.sort_direction,
                 attribute_filters: controls.attribute_filters,
@@ -330,6 +334,7 @@ pub(super) async fn fetch_product_detail(
         response.storefront_product else { return Ok(None); };
     // Only the independently admitted public summary can supply this field.
     product.primary_brand_name = None;
+    product.primary_brand_id = None;
     if let Ok(product_id) = uuid::Uuid::parse_str(&product.id)
         && !product_id.is_nil()
         && id.is_none_or(|expected| expected == product_id)
@@ -339,6 +344,7 @@ pub(super) async fn fetch_product_detail(
         );
         if include_primary_brand {
             product.primary_brand_name = verified_graphql_brand_name(primary_id, primary_brand);
+            product.primary_brand_id = primary_id.filter(|_| product.primary_brand_name.is_some());
         }
         let brand_id = primary_id.filter(|_| !omit_same_brand);
         let recommendations_locale = locale.clone();

@@ -36,7 +36,7 @@ export type ProductDetailViewProps = ProductBuyerPanelProps & {
   sameBrand?: ReactNode;
 };
 
-function primaryBrandName({ brands: links, primaryBrand: brand }: ProductDetailViewProps["product"]): string | null {
+function admittedPrimaryBrand({ brands: links, primaryBrand: brand }: ProductDetailViewProps["product"]): { id: string; name: string } | null {
   if (!Array.isArray(links)) return null;
   const primary = links.filter((link) => link?.isPrimary === true);
   if (primary.length !== 1) return null;
@@ -45,7 +45,8 @@ function primaryBrandName({ brands: links, primaryBrand: brand }: ProductDetailV
       brandId === "00000000-0000-0000-0000-000000000000" ||
       !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(brandId) ||
       brand?.id !== brandId || typeof brand.name !== "string") return null;
-  return brand.name.trim() || null;
+  const name = brand.name.trim();
+  return name ? { id: brandId, name } : null;
 }
 
 function isOriginalImageLink(url: string): boolean {
@@ -455,7 +456,7 @@ export function ProductDetailView({
     });
   }
   const tagsLabelId = `product-tags-${product.id}`;
-  const brandName = primaryBrandName(product);
+  const primaryBrand = admittedPrimaryBrand(product);
   const catalogReturnHref = storefrontCatalogReturnHref(locale, buyerProps.initialSearch);
 
   return (
@@ -475,12 +476,17 @@ export function ProductDetailView({
           <header className="min-w-0 space-y-3 lg:col-start-2 lg:row-start-1">
             <h1 className="break-words text-2xl font-medium tracking-tight text-foreground">{title}</h1>
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-              {brandName && (
+              {primaryBrand && (
                 <p className="min-w-0 break-words text-sm font-medium text-muted-foreground">
-                  {t("primaryBrandLabel")} <bdi>{brandName}</bdi>
+                  {t("primaryBrandLabel")}{" "}
+                  <Link
+                    href={localizedPath(locale, "/products") + "?" + new URLSearchParams({ brand_id: primaryBrand.id })}
+                    prefetch={false}
+                    className="rounded text-foreground underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  ><bdi>{primaryBrand.name}</bdi></Link>
                 </p>
               )}
-              {vendor && vendor !== brandName && (
+              {vendor && vendor !== primaryBrand?.name && (
                 <p className="min-w-0 break-words text-sm font-medium text-muted-foreground">{vendor}</p>
               )}
               {isBundle && (

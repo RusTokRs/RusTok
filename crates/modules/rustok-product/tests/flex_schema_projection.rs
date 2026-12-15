@@ -764,6 +764,7 @@ SELECT gen_random_uuid(), tenant_id, id, '{attribute}', id = '{product}'
         value: "false".into(),
     });
     Ok(StorefrontCatalogFacetsRequest {
+        brand_id: None,
         locale: Some("en".into()),
         fallback_locale: Some("en".into()),
         public_channel_slug: Some("web".into()),

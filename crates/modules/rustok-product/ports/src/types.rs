@@ -48,6 +48,9 @@ pub struct FilteredPublishedProductsRequest {
 /// ignored by the owner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorefrontCatalogFacetsRequest {
+    /// Exact Product-owned Brand membership; the public consumer admits Brand scope first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand_id: Option<Uuid>,
     pub locale: Option<String>,
     pub fallback_locale: Option<String>,
     pub public_channel_slug: Option<String>,
@@ -279,6 +282,9 @@ pub struct StorefrontCatalogFacetValue {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorefrontCatalogFacet {
+    /// Confirms that this bucket set was computed with the requested Brand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_brand_id: Option<Uuid>,
     pub code: String,
     pub label: String,
     pub value_type: String,

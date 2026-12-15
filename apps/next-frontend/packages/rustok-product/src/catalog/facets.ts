@@ -67,6 +67,7 @@ export type CatalogFacetControls = {
   search?: string | null;
   categoryId?: string | null;
   tagId?: string | null;
+  brandId?: string | null;
   sortBy?: string | null;
   sortDirection?: string | null;
   attributeFilters: readonly string[];
@@ -292,6 +293,7 @@ function buildCatalogQueryWithFilters(
     ["search", controls.search],
     ["category_id", controls.categoryId],
     ["tag_id", controls.tagId],
+    ["brand_id", controls.brandId],
     ["sort_by", controls.sortBy],
     ["sort_direction", controls.sortDirection],
     [CATALOG_ATTRIBUTE_FILTERS_PARAM, serialized.length > 0 ? serialized : null],
