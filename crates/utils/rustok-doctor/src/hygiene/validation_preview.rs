@@ -15,6 +15,7 @@ use crate::{
 struct Candidate {
     rule_id: &'static str,
     guard: Range<usize>,
+    anchor: usize,
     sink: Range<usize>,
     outcome: GuardOutcome,
     uncertain: bool,
@@ -215,7 +216,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
     };
     let mut result = Preview::default();
     let incomplete = dataflow::visit_guarded_receivers(&file, guard_receiver, sink_receiver,
-        |guard, sink, outcome, uncertain, conditional| {
+        |guard, sink, outcome, uncertain, conditional, if_anchor| {
             let (rule_id, sink_span) = match sink {
                 Expr::MethodCall(call) => (CHECK_THEN_UNWRAP.id(), call.method.span()),
                 Expr::Return(_) => {
@@ -235,12 +236,21 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 result.incomplete = true;
                 return;
             };
-            result.candidates.push(Candidate { rule_id, guard, sink, outcome, uncertain, conditional });
+            let anchor = if rule_id == RUST_INVERTED_RESULT_GUARD.id() {
+                match if_anchor {
+                    Some(span) => match map.range(span) {
+                        Some(range) => range.start,
+                        None => { result.incomplete = true; return; }
+                    },
+                    None => guard.start,
+                }
+            } else { guard.start };
+            result.candidates.push(Candidate { rule_id, guard, anchor, sink, outcome, uncertain, conditional });
         });
     result.incomplete |= incomplete;
     let lifecycle_incomplete = dataflow::visit_result_lifecycle(&file, validation_result,
         |expr| returned_status(expr).or_else(|| result_status(expr)) == Some(true),
-        |source, exit, conditional| {
+        |source, exit, conditional, statement_anchor| {
             let Some(source) = map.range(source.span()) else {
                 result.incomplete = true;
                 return;
@@ -254,7 +264,13 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             };
             let rule_id = if success.is_some() { RUST_VALIDATION_BEFORE_SUCCESS.id() }
                 else { RUST_IGNORED_VALIDATION_RESULT.id() };
-            let anchor = success.as_ref().map_or(source.start, |range| range.start);
+            let anchor = match statement_anchor {
+                Some(span) => match map.range(span) {
+                    Some(range) => range.start,
+                    None => { result.incomplete = true; return; }
+                },
+                None => success.as_ref().map_or(source.start, |range| range.start),
+            };
             result.lifecycle.push(LifecycleCandidate { rule_id, source, success, anchor, conditional });
         });
     result.incomplete |= lifecycle_incomplete;
@@ -381,7 +397,7 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
         } else { excluded.insert(key); }
     };
     for candidate in preview.candidates {
-        record(candidate.rule_id, candidate.guard.start, candidate.guard, candidate.sink, candidate.conditional);
+        record(candidate.rule_id, candidate.anchor, candidate.guard, candidate.sink, candidate.conditional);
     }
     for candidate in preview.lifecycle.into_iter().chain(preview.replacements) {
         let sink = candidate.success.unwrap_or_else(|| candidate.source.clone());
@@ -1036,4 +1052,33 @@ fn g(value: Result<(), E>) -> Result<(), E> {
     assert!(result.candidates.iter().any(|candidate|
         candidate.rule_id == RUST_INVERTED_RESULT_GUARD.id()
         && &text[candidate.guard.clone()] == "value.is_err()"));
+}
+
+#[test]
+fn multiline_inverted_guard_retains_if_anchor_and_condition_evidence() {
+    let text = r#"fn f(value: Result<(), E>) -> Result<(), E> {
+    if
+        value.is_err()
+    { return Ok(()); }
+    Err(error)
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    let key = (RUST_INVERTED_RESULT_GUARD.id(), 2);
+    assert!(parity.shared.contains(&key), "{parity:?}");
+    assert!(parity.witnesses.iter().any(|witness| witness.key == key
+        && &text[witness.source.clone()] == "value.is_err()"));
+}
+
+#[test]
+fn parenthesized_discard_retains_outer_anchor_and_inner_call_evidence() {
+    let text = r#"fn f(input: Input) {
+    (
+        validate(input)
+    );
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    let key = (RUST_IGNORED_VALIDATION_RESULT.id(), 2);
+    assert!(parity.shared.contains(&key), "{parity:?}");
+    assert!(parity.witnesses.iter().any(|witness| witness.key == key
+        && &text[witness.source.clone()] == "validate(input)"));
 }

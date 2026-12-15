@@ -387,7 +387,7 @@ pub(crate) fn visit_guarded_receivers(
     file: &syn::File,
     mut guard: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     mut sink: impl for<'a> FnMut(&'a syn::Expr) -> Option<GuardSink<'a>>,
-    mut visit: impl FnMut(&syn::Expr, &syn::Expr, GuardOutcome, bool, bool),
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, GuardOutcome, bool, bool, Option<proc_macro2::Span>),
 ) -> bool {
     use super::super::EdgeKind;
     use super::NodeKind;
@@ -421,6 +421,18 @@ pub(crate) fn visit_guarded_receivers(
                 (binding, id, origins.has_unknown() || usage.optional)))
         };
 
+        // A direct if condition has a distinct statement anchor. Do not
+        // attribute short-circuit operands, while guards or other conditions
+        // to an unrelated if merely because their source ranges overlap.
+        let mut if_anchors = BTreeMap::new();
+        for node in &analysis.graph.nodes {
+            if work.charge(129).is_err() { return true; }
+            if let NodeKind::IfFalse(value) = &node.kind
+                && let Some(condition) = transparent(&value.cond, 128)
+            {
+                if_anchors.insert(std::ptr::from_ref(condition), value.if_token.span);
+            }
+        }
         let mut guards = BTreeMap::<BindingId, Vec<_>>::new();
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
             if work.charge(1).is_err() { return true; }
@@ -515,7 +527,8 @@ pub(crate) fn visit_guarded_receivers(
                 // Even exact static definition IDs cannot prove a value is
                 // unchanged across a loop, a custom predicate or a call.
                 let conditional = root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(checked)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression));
-                visit(checked, expression, outcome, uncertain || checked_uncertain || conditional, conditional);
+                visit(checked, expression, outcome, uncertain || checked_uncertain || conditional, conditional,
+                    if_anchors.get(&std::ptr::from_ref(checked)).copied());
             }
         }
     }
@@ -530,7 +543,7 @@ pub(crate) fn visit_result_lifecycle(
     file: &syn::File,
     mut select: impl FnMut(&syn::Expr) -> bool,
     mut success: impl FnMut(&syn::Expr) -> bool,
-    mut visit: impl FnMut(&syn::Expr, Option<&syn::Expr>, bool),
+    mut visit: impl FnMut(&syn::Expr, Option<&syn::Expr>, bool, Option<proc_macro2::Span>),
 ) -> bool {
     use super::NodeKind;
     use crate::dataflow::traversal::{Body, direct_pattern};
@@ -565,10 +578,10 @@ pub(crate) fn visit_result_lifecycle(
             if !solution.at(id).is_some_and(State::is_reachable) { continue; }
             match &node.kind {
                 NodeKind::Call(expression) | NodeKind::Await(expression) => {
-                    if analysis.root.discarded_expressions.contains(&std::ptr::from_ref(*expression))
+                    if let Some(&anchor) = analysis.root.discarded_expressions.get(&std::ptr::from_ref(*expression))
                         && select(expression)
                     {
-                        visit(expression, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*expression)));
+                        visit(expression, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*expression)), Some(anchor));
                     }
                     if root_tail.is_some_and(|tail| std::ptr::eq(tail, *expression))
                         && success(expression)
@@ -581,7 +594,7 @@ pub(crate) fn visit_result_lifecycle(
                     let Some(init) = local.init.as_ref().filter(|init| init.diverge.is_none()) else { continue; };
                     if !select(&init.expr) { continue; }
                     if matches!(&local.pat, syn::Pat::Wild(value) if value.attrs.is_empty()) {
-                        visit(&init.expr, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(init.expr.as_ref())));
+                        visit(&init.expr, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(init.expr.as_ref())), None);
                     } else if direct_pattern(&local.pat, 128).is_some() {
                         definitions.push((id, init.expr.as_ref()));
                     }
@@ -645,7 +658,7 @@ pub(crate) fn visit_result_lifecycle(
                 if !consumed {
                     match analysis.graph.hidden_consumer_on_route(node, exit, &reachable, &mut work) {
                         Ok(false) => visit(expression, Some(exit_expression),
-                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression))),
+                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression)), None),
                         Ok(true) => incomplete = true,
                         Err(_) => return true,
                     }

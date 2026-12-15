@@ -243,7 +243,11 @@ fn groups_keep_independent_exclusions() {
 // deltas. Missing or oversized inputs are errors rather than silent skips.
 const CORPUS: &[&str] = &[
     "apps/server/src/services/auth_lifecycle.rs",
+    "crates/libs/rustok-outbox-storage/src/consumers.rs",
+    "crates/libs/rustok-outbox-storage/src/drain.rs",
+    "crates/libs/rustok-outbox-storage/src/idempotency.rs",
     "crates/libs/rustok-outbox-storage/src/migration.rs",
+    "crates/libs/rustok-outbox-storage/src/replay_audit.rs",
     "crates/libs/rustok-outbox-storage/src/transactional.rs",
     "crates/modules/rustok-taxonomy/src/category_delete.rs",
     "crates/modules/rustok-taxonomy/src/category_presentation.rs",
@@ -256,6 +260,10 @@ const CORPUS: &[&str] = &[
 #[ignore = "explicit repository corpus review; inspect every reported delta"]
 fn compare_selected_repository_corpus() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut totals = BTreeMap::new();
+    for rule in std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES) {
+        totals.insert(rule, [0usize; 8]);
+    }
     for relative in CORPUS {
         let path = workspace.join(relative);
         let size = std::fs::metadata(&path).expect("selected corpus file").len();
@@ -264,7 +272,25 @@ fn compare_selected_repository_corpus() {
         assert!(original.len() <= 500_000, "oversized corpus file: {relative}");
         let report = compare(Path::new(relative), &original);
         println!("{relative}: {report:#?}");
+        for (rule, counts) in &mut totals {
+            for (index, keys) in [&report.shared, &report.legacy_only,
+                &report.unassessed_legacy, &report.preview_only, &report.excluded].into_iter().enumerate()
+            {
+                counts[index] += keys.iter().filter(|(id, _)| id == rule).count();
+            }
+            let sql = *rule == RAW_SQL_INTERP.id();
+            counts[5] += if sql { report.conditional_sql.len() } else {
+                report.conditional_validation.iter().filter(|(id, _)| id == rule).count()
+            };
+            counts[6] += report.multiple_evidence.iter().filter(|((id, _), _)| id == rule).count();
+            counts[7] += usize::from(report.parse_failed || if sql { report.sql_incomplete } else { report.validation_incomplete });
+        }
     }
+    println!("rule | shared | legacy-only | unassessed | preview-only | excluded | conditional | multiple keys | incomplete files");
+    for (rule, counts) in totals {
+        println!("{rule}: {counts:?}");
+    }
+    println!("Observation only: zero observed positives is not parity; review per-file evidence before any approval.");
 }
 
 #[test]

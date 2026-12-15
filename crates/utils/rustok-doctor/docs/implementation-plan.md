@@ -244,14 +244,22 @@ target work and evidence, not functionality that already exists.
   observed parity, complete coverage and no conditional or multiple
   witnesses; otherwise legacy owns the entire rule for the file. Four
   regression fixtures authored, unrun. Input main: `2f3007da4ef6a1f303526f173e4641c7ab83057b`.
-- Next implementation task: D04.3 — expand known-positive production
-  corpus, reconcile remaining anchors (including multiline if/condition
-  and parenthesized statements), and record reviewed corpus deltas.
+- D04.3 final corpus reconciliation slice: preserve direct if-token anchors
+  for inverted Result guards and outer parenthesized discarded-statement
+  anchors without replacing underlying expression evidence. Two regression
+  fixtures authored, unrun. Extend fixed corpus to twelve files with Outbox
+  consumer, drain, receipt and replay sources (including test-scope and
+  static SQL controls); known production positives are not yet measured.
+  Print a deterministic nine-rule summary alongside per-file witnesses;
+  counts are observations, not approvals. Input main: `f69ffa7f7d4e5d444ed29d581ed62044799354b1`.
+- Next implementation task: D04.3 — review actual corpus output, expand
+  representative known production positives where coverage is absent, and
+  reconcile any remaining multiline or statement-anchor deltas.
   D04.1/D04.2 scoped verification, D03 real-consumer exit evidence and
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 fallback rehearsal and replacement anchors (see above).
+- Latest implementation slice: D04.3 final corpus reconciliation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1175,12 +1183,15 @@ domain-specific logic in the engine. Resource and uncertainty behavior is tested
   preserve rule IDs and actionable evidence. Test no loss of known positives.
   Initial fixed corpus: Outbox Storage transactional source, Taxonomy
   category delete/presentation, route-key migration and Doctor logic tests
-  (test-path scope control). See `src/hygiene/parity_preview.rs` for exact
+  (test-path scope control), plus Auth lifecycle and Outbox consumers, drain,
+  idempotency and replay audit. See `src/hygiene/parity_preview.rs` for exact
   paths and size limits. Run explicitly with
   `cargo test -p rustok-doctor compare_selected_repository_corpus -- --ignored --nocapture`
   in a checkout and retain revision plus per-file output. This runner reports
   observations; a passing runner is not a parity approval. Review all
   shared/legacy-only/preview-only/unassessed keys, exclusions and multiplicity.
+  The nine-rule summary counts file-local keys, conditional and multiple
+  evidence and incomplete files; zero observed positives is not approval.
   Expand the selected corpus with representative known production positives
   before acceptance. No corpus execution or measured parity is recorded yet.
   Cutover contract (proposed, test-only rehearsal): one producer owns each
