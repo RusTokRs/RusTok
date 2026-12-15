@@ -197,6 +197,8 @@ jobs:
           echo "::error title=rustfmt diff::${escaped}"
           cat "$fmt_log"
           exit 1
+      - name: Test
+        run: cargo test -p rustok-ui-i18n --all-features
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -256,8 +258,6 @@ jobs:
         run: |
           node scripts/verify/verify-ui-tailwind-sources.mjs
           node --test scripts/verify/verify-ui-tailwind-sources.test.mjs
-      - name: Test
-        run: cargo test -p rustok-ui-i18n --all-features
       - name: Consumer integration
         run: |
           cargo test -p rustok-notifications-storefront
