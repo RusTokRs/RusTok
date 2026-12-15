@@ -10,6 +10,7 @@ use syn::Expr;
 use super::{Analysis, DefinitionId, DefinitionKind, NodeId, NodeKind, QueryBudget, UseLink};
 use crate::dataflow::{
     bindings::{BindingId, Resolution},
+    facts::Origins,
     positions::SourceMap,
     traversal::{Access, direct_pattern, transparent},
 };
@@ -37,8 +38,10 @@ enum Status {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum EvidenceError {
+pub(super) enum EvidenceError {
     InvalidIdentity,
+    RootUnavailable,
+    RootUnexamined,
     Graph(GraphError),
 }
 
@@ -46,10 +49,20 @@ impl From<GraphError> for EvidenceError {
     fn from(error: GraphError) -> Self { Self::Graph(error) }
 }
 
+/// Coverage is independent of provenance. A completed local fixpoint is
+/// not a complete file scan and syntactic candidates never establish safety.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Coverage {
+    Syntactic,
+    Completed { root: usize, optional: bool, file_incomplete: bool },
+}
+
 /// The sink is retained separately from the eight supporting sites. Unknown
 /// provenance, alternatives and omitted evidence have independent meanings.
 #[derive(Debug, PartialEq, Eq)]
-struct Evidence {
+pub(super) struct Evidence {
+    coverage: Coverage,
+    widened: bool,
     sink: usize,
     status: Status,
     sites: Vec<Site>,
@@ -74,6 +87,25 @@ impl Evidence {
     fn collect(
         analysis: &Analysis<'_>, sink: usize, work: &mut QueryBudget,
     ) -> Result<Self, EvidenceError> {
+        Self::collect_with(analysis, sink, Coverage::Syntactic, work, |_| Ok(None))
+    }
+
+    /// Only FileSolutions calls this with its own borrowed root and completed
+    /// solution. No separately supplied root index can bind a foreign solution.
+    pub(super) fn completed(
+        analysis: &Analysis<'_>, sink: usize, root: usize, optional: bool,
+        file_incomplete: bool, work: &mut QueryBudget,
+        origins_at: impl FnMut(usize) -> Result<Option<Origins>, EvidenceError>,
+    ) -> Result<Self, EvidenceError> {
+        Self::collect_with(analysis, sink, Coverage::Completed { root, optional, file_incomplete },
+            work, origins_at)
+    }
+
+    fn collect_with(
+        analysis: &Analysis<'_>, sink: usize, coverage: Coverage, work: &mut QueryBudget,
+        mut origins_at: impl FnMut(usize) -> Result<Option<Origins>, EvidenceError>,
+    ) -> Result<Self, EvidenceError> {
+        work.charge(1)?;
         let link = analysis.uses.get(sink).ok_or(EvidenceError::InvalidIdentity)?;
         let status = match link {
             UseLink::Reached { .. } => Status::Reached,
@@ -83,8 +115,9 @@ impl Evidence {
             UseLink::Write => Status::Write,
         };
         let mut result = Self {
-            sink, status, sites: Vec::new(),
-            unknown: matches!(status, Status::Unresolved | Status::Unmapped),
+            sink, status, coverage, sites: Vec::new(), widened: false,
+            unknown: matches!(status, Status::Unresolved | Status::Unmapped)
+                || matches!(coverage, Coverage::Completed { optional: true, .. }),
             alternatives: false, truncated: false,
         };
         if status != Status::Reached { return Ok(result); }
@@ -107,12 +140,46 @@ impl Evidence {
                 result.unknown = true;
                 continue;
             };
-            result.unknown |= *unknown;
+            // Reverse links describe syntactic reaching definitions. The
+            // completed solver can additionally lose value provenance via
+            // alias invalidation, unknown RHS values or widening. Never
+            // upgrade a syntactic candidate because its ID happens to match.
+            let solved = origins_at(usage)?;
+            let mut uncertain = *unknown;
             result.alternatives |= definitions.len() > 1;
-            for &id in definitions {
+            let candidates = if let Some(origins) = &solved {
+                uncertain |= origins.has_unknown();
+                match origins.candidates() {
+                    Some(ids) => {
+                        work.charge(ids.len() + definitions.len())?;
+                        uncertain |= ids.len() != definitions.len()
+                            || !ids.iter().copied().eq(definitions.iter().copied());
+                        result.alternatives |= ids.len() > 1;
+                        ids.iter().copied().collect::<Vec<_>>()
+                    }
+                    None => {
+                        // Preserve bounded *syntactic* supporting sites when
+                        // the solver widened. The widened flag prevents any
+                        // interpretation as a finite exhaustive origin set.
+                        result.widened = true;
+                        uncertain = true;
+                        work.charge(definitions.len())?;
+                        definitions.clone()
+                    }
+                }
+            } else {
+                work.charge(definitions.len())?;
+                definitions.clone()
+            };
+            result.unknown |= uncertain;
+            for id in candidates {
                 work.charge(1)?;
                 if !result.push(Site::Definition(id)) { return Ok(result); }
                 let definition = analysis.definitions.get(id.0).ok_or(EvidenceError::InvalidIdentity)?;
+                let occurrence = analysis.root.uses.get(usage).ok_or(EvidenceError::InvalidIdentity)?;
+                if occurrence.resolution != Resolution::Local(definition.binding) {
+                    return Err(EvidenceError::InvalidIdentity);
+                }
                 if let Some(source_use) = source(analysis, id, &paths, work)? {
                     if !result.push(Site::Transfer { definition: id, source_use }) {
                         return Ok(result);
@@ -121,7 +188,7 @@ impl Evidence {
                 }
                 result.unknown |= definition.kind == DefinitionKind::Uninitialized;
             }
-            if *unknown {
+            if uncertain {
                 result.invalidations(analysis, usage, &at, &reachable, work)?;
                 if result.truncated { return Ok(result); }
             }
@@ -230,6 +297,7 @@ fn source(
 ) -> Result<Option<usize>, EvidenceError> {
     let definition = analysis.definitions.get(id.0).ok_or(EvidenceError::InvalidIdentity)?;
     let node = analysis.graph.node(definition.node).ok_or(EvidenceError::InvalidIdentity)?;
+    work.charge(DEPTH)?;
     let rhs = match &node.kind {
         NodeKind::Bind(local) if definition.kind == DefinitionKind::Declaration
             && direct_pattern(&local.pat, DEPTH).is_some() =>
@@ -329,6 +397,48 @@ mod tests {
         let no = node.successors.iter().find(|edge| edge.kind == EdgeKind::False).unwrap().target;
         assert!(evidence.add_guard(&analysis, NodeId(index), yes, &mut QueryBudget::default()).unwrap());
         assert!(!evidence.add_guard(&analysis, NodeId(index), no, &mut QueryBudget::default()).unwrap());
+    }
+
+    #[test]
+    fn solver_unknown_rhs_is_not_a_known_value_proof() {
+        use super::super::{FileFlow, solver::FileSolutions};
+        let file = syn::parse_file("fn f() { let x = opaque(); x; }").unwrap();
+        let flow = FileFlow::analyze(&file);
+        let analysis = flow.roots[0].result.as_ref().unwrap();
+        let sink = last_read(analysis);
+        let syntactic = Evidence::collect(analysis, sink, &mut QueryBudget::default()).unwrap();
+        assert!(!syntactic.unknown);
+        assert_eq!(syntactic.coverage, Coverage::Syntactic);
+        let solutions = FileSolutions::<&str>::solve(&flow);
+        let completed = solutions.evidence(0, sink, &mut QueryBudget::default()).unwrap();
+        assert!(completed.unknown);
+        assert_eq!(completed.coverage, Coverage::Completed { root: 0, optional: false, file_incomplete: false });
+        assert_eq!(completed.sites.iter().filter(|site| matches!(site, Site::Definition(_))).count(), 1);
+    }
+
+    #[test]
+    fn optional_root_is_not_unconditional_coverage() {
+        use super::super::{FileFlow, solver::FileSolutions};
+        let file = syn::parse_file("#[cfg(feature = \"extra\")] fn f() { let x = true; x; }").unwrap();
+        let flow = FileFlow::analyze(&file);
+        let analysis = flow.roots[0].result.as_ref().unwrap();
+        let solutions = FileSolutions::<&str>::solve(&flow);
+        let completed = solutions.evidence(0, last_read(analysis), &mut QueryBudget::default()).unwrap();
+        assert!(completed.unknown);
+        assert_eq!(completed.coverage, Coverage::Completed { root: 0, optional: true, file_incomplete: false });
+    }
+
+    #[test]
+    fn widened_solver_origins_remain_explicit_even_with_syntactic_sites() {
+        let file = syn::parse_file("fn f() { let x = true; x; }").unwrap();
+        let analysis = function(&file);
+        let evidence = Evidence::completed(&analysis, last_read(&analysis), 0, false, true,
+            &mut QueryBudget::default(), |_| {
+                Ok(Some(Origins::from_definitions((0..33).map(DefinitionId), false)))
+            }).unwrap();
+        assert!(evidence.widened && evidence.unknown);
+        assert_eq!(evidence.coverage, Coverage::Completed { root: 0, optional: false, file_incomplete: true });
+        assert_eq!(evidence.sites, [Site::Definition(DefinitionId(0))]);
     }
 
     #[test]

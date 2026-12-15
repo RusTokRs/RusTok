@@ -3,7 +3,11 @@
 
 use std::collections::VecDeque;
 
-use super::{Analysis, Error, FileFlow, NodeId, QueryBudget, transfer::Transfers};
+use super::{
+    Analysis, Error, FileFlow, NodeId, QueryBudget, UseLink,
+    evidence::{Evidence, EvidenceError}, transfer::Transfers,
+};
+use crate::dataflow::bindings::Resolution;
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
 
 const ROOT_VISITS: usize = 65_536;
@@ -191,24 +195,28 @@ impl<P: Clone + Ord> Solution<P> {
 
 /// Aligned with the completed discovery prefix. An unavailable or failed
 /// root has no solution; file exhaustion leaves further roots unexamined.
-struct FileSolutions<P> {
+pub(super) struct FileSolutions<'flow, 'ast, P> {
+    // Keep the exact discovery/analysis owner borrowed. Root-local IDs
+    // must never be interpreted against an independently supplied graph.
+    flow: &'flow FileFlow<'ast>,
     roots: Vec<Result<Solution<P>, SolveError>>,
     incomplete: bool,
 }
 
-impl<P: Clone + Ord> FileSolutions<P> {
-    fn solve(flow: &FileFlow<'_>) -> Self {
+impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
+    pub(super) fn solve(flow: &'flow FileFlow<'ast>) -> Self {
         Self::bounded(flow, Limits::default(), &mut Budget::file())
     }
 
-    fn bounded(flow: &FileFlow<'_>, limits: Limits, file: &mut Budget) -> Self {
+    fn bounded(flow: &'flow FileFlow<'ast>, limits: Limits, file: &mut Budget) -> Self {
         Self::bounded_retained(flow, limits, file, FILE_RETAINED)
     }
 
     fn bounded_retained(
-        flow: &FileFlow<'_>, limits: Limits, file: &mut Budget, retained_limit: usize,
+        flow: &'flow FileFlow<'ast>, limits: Limits, file: &mut Budget, retained_limit: usize,
     ) -> Self {
         let mut result = Self {
+            flow,
             roots: Vec::new(),
             incomplete: flow.discovery_incomplete.is_some() || flow.flow_incomplete,
         };
@@ -244,6 +252,32 @@ impl<P: Clone + Ord> FileSolutions<P> {
             if exhausted { break; }
         }
         result
+    }
+
+    /// Request evidence only from a completed root in this exact file.
+    /// A failed root or undiscovered suffix cannot supply a partial proof.
+    pub(super) fn evidence(&self, root: usize, sink: usize, work: &mut QueryBudget) -> Result<Evidence, EvidenceError> {
+        let metadata = self.flow.roots.get(root).ok_or_else(|| {
+            if self.incomplete { EvidenceError::RootUnexamined }
+            else { EvidenceError::InvalidIdentity }
+        })?;
+        let solution = self.roots.get(root).ok_or(EvidenceError::RootUnexamined)?
+            .as_ref().map_err(|_| EvidenceError::RootUnavailable)?;
+        let analysis = metadata.result.as_ref().map_err(|_| EvidenceError::RootUnavailable)?;
+        Evidence::completed(analysis, sink, root, metadata.optional, self.incomplete, work, |usage| {
+            let link = analysis.uses.get(usage).ok_or(EvidenceError::InvalidIdentity)?;
+            if !matches!(link, UseLink::Reached { .. }) { return Ok(None); }
+            let occurrence = analysis.root.uses.get(usage).ok_or(EvidenceError::InvalidIdentity)?;
+            let Resolution::Local(binding) = occurrence.resolution else {
+                return Err(EvidenceError::InvalidIdentity);
+            };
+            let node = analysis.use_nodes.get(usage).copied().flatten()
+                .ok_or(EvidenceError::InvalidIdentity)?;
+            let state = solution.at(node).ok_or(EvidenceError::InvalidIdentity)?;
+            // A reached structural use must have a reachable solver state.
+            // Reject inconsistencies instead of falling back to a proof.
+            state.origins_for(binding).map(Some).ok_or(EvidenceError::InvalidIdentity)
+        })
     }
 }
 
@@ -355,6 +389,20 @@ mod tests {
         assert!(result.incomplete);
         assert!(result.roots[0].is_ok());
         assert!(matches!(&result.roots[1], Err(SolveError::FileRetained)));
+    }
+
+    #[test]
+    fn evidence_requires_a_completed_root_not_a_partial_fixpoint() {
+        let file = syn::parse_file("fn a() { let x = true; x; } fn b() { let y = false; y; } fn c() {}").unwrap();
+        let flow = FileFlow::analyze(&file);
+        let first = solve(flow.roots[0].result.as_ref().unwrap());
+        let solved = FileSolutions::<&str>::bounded(
+            &flow, Limits::default(), &mut Budget { visits: first.visits + 1, work: FILE_WORK },
+        );
+        assert!(solved.incomplete);
+        assert!(solved.evidence(0, 0, &mut QueryBudget::default()).is_ok());
+        assert!(matches!(solved.evidence(1, 0, &mut QueryBudget::default()), Err(EvidenceError::RootUnavailable)));
+        assert!(matches!(solved.evidence(2, 0, &mut QueryBudget::default()), Err(EvidenceError::RootUnexamined)));
     }
 
     #[test]

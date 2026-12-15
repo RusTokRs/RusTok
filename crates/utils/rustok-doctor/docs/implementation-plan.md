@@ -80,8 +80,13 @@ target work and evidence, not functionality that already exists.
   guard candidates and sink byte ranges. Eight supporting sites maximum;
   ambiguity, unknown provenance, truncation and query exhaustion are explicit.
   Six fixtures authored, unrun. Input main: `a5a7e58060ce01ebbd112db7fab7beff3cf6ab0e`.
-- Next implementation task: D03.5 review evidence against completed solver
-  facts and optional root coverage, then D03.6 regression stabilization.
+- D03.5 integration slice: file solutions borrow their exact analysis owner;
+  evidence requests require a completed root, preserve optional and incomplete
+  file coverage, and reconcile syntactic sites with bounded solver origins.
+  Widened origins remain explicit; unavailable and unexamined roots do not
+  produce evidence. Four fixtures authored, unrun. Input main: `96e658b78a73db2dc387a062a43649c1efe55985`.
+- Next implementation task: D03.6 — focused regression stabilization of
+  binding, CFG, facts, transfers, solver and evidence before D04 migration.
   No verified phase closure or production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
@@ -923,8 +928,12 @@ open, but D03 implementation can begin.
   bounded reverse walks and checked source ranges. Guards are rule-selected
   structural candidates, never semantic proofs. Alternatives, unknown
   provenance and truncation are separate; query exhaustion returns an error.
-  Six fixtures authored, unrun. Completed-solver and optional-root evidence
-  integration review remains pending.
+  File solution evidence is restricted to its own completed roots and
+  reconciles syntactic sites with solver origins at every traced use.
+  Optional root, incomplete file, widened origins and failed/unexamined
+  roots remain distinct; no safety proof is inferred from provenance.
+  Ten fixtures authored, unrun. Implementation present; verification pending.
+  Public diagnostic output and stable IDs remain unchanged.
 - [ ] D03.6 — Test lattice joins, worklist order independence, loops, kills,
   conflicting facts, unsupported effects, branch-local writes and exhaustion.
 
