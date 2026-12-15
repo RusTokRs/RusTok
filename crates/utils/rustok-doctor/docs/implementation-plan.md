@@ -122,16 +122,23 @@ target work and evidence, not functionality that already exists.
   pruning on scope exit/replacement. This is not a complete alias model or
   permission for strong updates. Five regression fixtures authored, unrun.
   Input main: `05bf5f9d84a4578268135c7ab35b77f475535c2d`.
-- Next implementation task: D04.1 — narrow clear/reset contracts and
-  improve format classification, then compare old/new producers. Unknown
-  clear retains May evidence; no strong reset from method spelling or
-  possible aliases. Compound operand order, arbitrary mutations, opaque
-  reference creation, static format replacements, optional argument coverage,
-  macro expansion, type resolution, full coverage and parity remain limited
-  or unverified. D03 real-consumer exit evidence and scoped verification remain
-  outstanding; no verified phase closure or cutover.
+- D04.1 clear/format slice: a rule-owned reset contract admits direct
+  locals explicitly annotated with absolute std/alloc String types for
+  clear(), including qualified clear(&mut local). Other clears preserve May
+  evidence; branch joins retain uncleared alternatives. The preview parses
+  format arguments with Syn and examines decoded templates, escaped braces,
+  captured names and named width/precision. Unsupported templates mark the
+  preview incomplete. Five regression fixtures authored, unrun. Input main:
+  `2db346e27b5f02753d28001b0877b1cab0492d00`.
+- Next implementation task: D04.1 — qualified static format replacements,
+  expand explicit reset/alias coverage where justified, then compare old/new
+  producers. Compound operand order, arbitrary mutations, opaque reference
+  creation, optional argument coverage, macro expansion, type resolution,
+  full coverage and parity remain limited or unverified. D03 real-consumer
+  exit evidence and scoped verification remain outstanding; no verified
+  phase closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.1 SQL alias append candidates (see above).
+- Latest implementation slice: D04.1 SQL clear/format contract (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

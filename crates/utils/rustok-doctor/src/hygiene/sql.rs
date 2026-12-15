@@ -221,10 +221,9 @@ pub(super) fn check(
 // public finding pipeline; the lexical rule remains the sole reporter.
 #[cfg(test)]
 mod flow_preview {
-    use super::dynamic_format;
-    use crate::{catalog::rule::RAW_SQL_INTERP, dataflow, source};
-    use std::{cell::Cell, ops::Range};
-    use syn::{Expr, spanned::Spanned};
+    use crate::{catalog::rule::RAW_SQL_INTERP, dataflow};
+    use std::{cell::Cell, collections::BTreeSet, ops::Range};
+    use syn::{Expr, parse::Parser, punctuated::Punctuated, spanned::Spanned};
 
     #[derive(Debug, PartialEq, Eq)]
     struct Candidate {
@@ -269,12 +268,100 @@ mod flow_preview {
         None
     }
 
+    // Parse complete AST arguments rather than splitting token text at commas.
+    // This recognizes literal arguments, named assignments, escaped braces,
+    // implicit captures and named width/precision counts. It is not macro
+    // expansion or a compiler check of format-string validity.
+    fn static_argument(expr: &Expr) -> bool {
+        match expr {
+            Expr::Lit(value) if value.attrs.is_empty() => matches!(&value.lit,
+                syn::Lit::Str(_) | syn::Lit::Bool(_) | syn::Lit::Int(_)
+                | syn::Lit::Float(_) | syn::Lit::Char(_) | syn::Lit::Byte(_)),
+            Expr::Unary(value) if value.attrs.is_empty() && matches!(&value.op, syn::UnOp::Neg(_)) =>
+                matches!(value.expr.as_ref(), Expr::Lit(lit) if lit.attrs.is_empty()
+                    && matches!(&lit.lit, syn::Lit::Int(_) | syn::Lit::Float(_))),
+            _ => false,
+        }
+    }
+
+    fn format_dynamic(mac: &syn::Macro) -> Option<bool> {
+        let args = Punctuated::<Expr, syn::Token![,]>::parse_terminated
+            .parse2(mac.tokens.clone()).ok()?;
+        let Expr::Lit(template) = args.first()? else { return None; };
+        let syn::Lit::Str(template) = &template.lit else { return None; };
+        let mut named = BTreeSet::new();
+        let mut dynamic = false;
+        for argument in args.iter().skip(1) {
+            let value = if let Expr::Assign(assignment) = argument {
+                let Expr::Path(path) = assignment.left.as_ref() else { return None; };
+                if path.qself.is_some() || !path.attrs.is_empty() || !assignment.attrs.is_empty() {
+                    return None;
+                }
+                named.insert(path.path.get_ident()?.to_string());
+                assignment.right.as_ref()
+            } else {
+                argument
+            };
+            dynamic |= !static_argument(value);
+        }
+        let name = re!(r"^[\p{XID_Start}_]\p{XID_Continue}*$");
+        let count = re!(r"([\p{XID_Start}_]\p{XID_Continue}*)\$");
+        let template = template.value();
+        let bytes = template.as_bytes();
+        let mut cursor = 0;
+        while cursor < bytes.len() {
+            match bytes[cursor] {
+                brace @ (b'{' | b'}') if bytes.get(cursor + 1) == Some(&brace) => cursor += 2,
+                b'{' => {
+                    let end = cursor + 1 + template[cursor + 1..].find('}')?;
+                    let field = &template[cursor + 1..end];
+                    if field.contains('{') { return None; }
+                    let (argument, spec) = field.split_once(':').unwrap_or((field, ""));
+                    let argument = argument.trim();
+                    if name.is_match(argument) {
+                        dynamic |= !named.contains(argument);
+                    } else if !argument.is_empty() && !argument.bytes().all(|byte| byte.is_ascii_digit()) {
+                        return None;
+                    }
+                    for capture in count.captures_iter(spec) {
+                        dynamic |= !named.contains(&capture[1]);
+                    }
+                    cursor = end + 1;
+                }
+                b'}' => return None,
+                _ => cursor += 1,
+            }
+        }
+        Some(dynamic)
+    }
+
+    fn absolute_string(path: &syn::Path, method: Option<&str>) -> bool {
+        if path.leading_colon.is_none() || path.segments.len() != 3 + usize::from(method.is_some())
+            || path.segments.iter().any(|part| !matches!(&part.arguments, syn::PathArguments::None))
+        {
+            return false;
+        }
+        let mut parts = path.segments.iter();
+        parts.next().is_some_and(|part| part.ident == "std" || part.ident == "alloc")
+            && parts.next().is_some_and(|part| part.ident == "string")
+            && parts.next().is_some_and(|part| part.ident == "String")
+            && match method {
+                Some(method) => parts.next().is_some_and(|part| part.ident == method),
+                None => true,
+            }
+    }
+
+    fn reset_pattern(pattern: &syn::Pat) -> bool {
+        let syn::Pat::Type(typed) = pattern else { return false; };
+        let syn::Type::Path(ty) = typed.ty.as_ref() else { return false; };
+        typed.attrs.is_empty() && ty.qself.is_none() && absolute_string(&ty.path, None)
+    }
+
     fn preview(original: &str) -> Result<Preview, syn::Error> {
         let file = syn::parse_file(original)?;
         let Some(map) = dataflow::SourceMap::new(original, &file) else {
             return Ok(Preview { incomplete: true, ..Preview::default() });
         };
-        let views = source::lex(original);
         let mut result = Preview::default();
         // Bound classification work across definitions and direct arguments.
         let remaining = Cell::new(500_000usize);
@@ -291,13 +378,11 @@ mod flow_preview {
                 return None;
             };
             remaining.set(left);
-            let code = &views.code[format.clone()];
-            let syntax = &views.syntax[format.clone()];
-            let Some(opening) = syntax.find(['(', '[', '{']) else {
-                incomplete.set(true);
-                return None;
-            };
-            dynamic_format(code, syntax, opening).then_some((format.start, format.end))
+            match format_dynamic(&value.mac) {
+                Some(true) => Some((format.start, format.end)),
+                Some(false) => None,
+                None => { incomplete.set(true); None }
+            }
         };
         fn select(expr: &Expr) -> Option<&Expr> {
             let Expr::MethodCall(call) = expr else { return None; };
@@ -308,19 +393,30 @@ mod flow_preview {
         }
         // Name/shape candidates only: the engine retains unknown effects,
         // and neither String identity nor overloaded AddAssign is proven.
-        fn select_append(expr: &Expr) -> Option<(&Expr, &Expr)> {
+        fn select_mutation(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
             match expr {
                 Expr::MethodCall(call) if call.attrs.is_empty()
                     && call.method == "push_str" && call.turbofish.is_none()
                     && call.args.len() == 1 =>
-                    Some((call.receiver.as_ref(), call.args.first()?)),
+                    Some((call.receiver.as_ref(), Some(call.args.first()?))),
+                Expr::MethodCall(call) if call.attrs.is_empty()
+                    && call.method == "clear" && call.turbofish.is_none() && call.args.is_empty() =>
+                    Some((call.receiver.as_ref(), None)),
+                Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
+                    let Expr::Path(path) = call.func.as_ref() else { return None; };
+                    let Expr::Reference(reference) = call.args.first()? else { return None; };
+                    (path.qself.is_none() && path.attrs.is_empty() && absolute_string(&path.path, Some("clear"))
+                        && reference.mutability.is_some() && reference.attrs.is_empty())
+                        .then_some((call.args.first()?, None))
+                }
                 Expr::Binary(binary) if binary.attrs.is_empty()
                     && matches!(binary.op, syn::BinOp::AddAssign(_)) =>
-                    Some((binary.left.as_ref(), binary.right.as_ref())),
+                    Some((binary.left.as_ref(), Some(binary.right.as_ref()))),
                 _ => None,
             }
         }
-        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(select_append), select, |expr, properties| {
+        let policy = dataflow::MutationPolicy { select: select_mutation, reset_pattern };
+        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(policy), select, |expr, properties| {
             let Expr::MethodCall(call) = expr else { return; };
             let Some(sink) = map.range(call.method.span()) else {
                 incomplete.set(true);
@@ -545,6 +641,78 @@ mod flow_preview {
         assert!(!result.incomplete);
         assert_eq!(result.candidates.len(), 1);
         assert_eq!(result.candidates[0].sink.start, text.rfind("execute_unprepared").unwrap());
+    }
+
+    #[test]
+    fn explicit_string_clear_resets_only_the_selected_local() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql: ::std::string::String = format!("SELECT {}", value);
+    let other: ::std::string::String = format!("DELETE {}", value);
+    sql.clear();
+    db.execute_unprepared(&sql);
+    db.execute_unprepared(&other);
+    sql.push_str(&format!("SELECT {}", value));
+    db.execute_unprepared(&sql);
+    ::std::string::String::clear(&mut sql);
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+        assert!(text[result.candidates[0].sink.end..].starts_with("(&other)"));
+        assert!(text[result.candidates[1].sink.end..].starts_with("(&sql)"));
+    }
+
+    #[test]
+    fn conditional_clear_keeps_uncleared_path_and_both_branches_reset() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    let mut sql: ::std::string::String = format!("SELECT {}", value);
+    if flag { sql.clear(); }
+    db.execute_unprepared(&sql);
+    if flag { sql.clear(); } else { sql.clear(); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].sink.start, text.find("execute_unprepared").unwrap());
+    }
+
+    #[test]
+    fn shadowed_type_and_reference_clear_are_not_strong_resets() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql: String = format!("SELECT {}", value);
+    sql.clear();
+    db.execute_unprepared(&sql);
+    let alias = &mut sql;
+    ::std::string::String::clear(&mut alias);
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+    }
+
+    #[test]
+    fn format_captures_and_escaped_braces_use_actual_template() {
+        let text = r##"fn f(db: Db, value: i32, width: usize, precision: usize) {
+    db.execute_unprepared(&format!("{{{value}}}"));
+    db.execute_unprepared(&format!("{:width$}", 1));
+    db.execute_unprepared(&format!("{:.precision$}", 1.0));
+    db.execute_unprepared(&format!("\u{7b}value\u{7d}"));
+    db.execute_unprepared(&format!("{0:width$}", 1, width = 4));
+    db.execute_unprepared(&format!(r#"{{value}}"#));
+    db.execute_unprepared(&format!("{:.2}", -1.5));
+}"##;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 4);
+    }
+
+    #[test]
+    fn unsupported_format_template_marks_preview_incomplete() {
+        let result = preview("fn f(db: Db) { db.execute_unprepared(&format!(concat!(\"SELECT \", \"1\"))); }").unwrap();
+        assert!(result.incomplete);
     }
 
     #[test]

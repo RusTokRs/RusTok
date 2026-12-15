@@ -253,6 +253,19 @@ impl<P: Clone + Ord> State<Literal, P> {
         Ok(())
     }
 
+    /// Clear only this consumer's positive value properties on a directly
+    /// selected local. The caller must establish the reset contract; neither
+    /// possible aliases nor a method name alone authorize this operation.
+    /// Keep uncertain origins and reference facts, and do not reset observers.
+    pub(in crate::dataflow) fn reset_properties(
+        &mut self, binding: BindingId,
+    ) -> Result<(), FactError> {
+        let Some(mut facts) = self.get(binding) else { return Ok(()); };
+        facts.weaken();
+        facts.properties.clear();
+        self.replace(binding, facts)
+    }
+
     /// Apply a mutation/escape without claiming absence of a hazard.
     /// Unknown targets widen all tracked facts; known places only affect
     /// their connected local aliases plus unknown potential observers.
