@@ -576,8 +576,9 @@ fn opposite_result_returns_reuse_rule_identity_and_predicate_polarity() {
 }"#;
     let result = preview(text).unwrap();
     assert!(!result.incomplete);
-    // Earlier guards can dominate subsequent returns; inspect the direct
-    // condition/return pairs independently of other review candidates.
+    // Only the three direct then-return pairs are relevant. Earlier
+    // guards must not produce additional witnesses for later returns.
+    assert_eq!(result.candidates.len(), 3, "{:?}", result.candidates);
     for (guard, sink) in [("value.is_err()", "return Ok(())"), ("!value.is_ok()", "return Ok(())"),
         ("value.is_ok()", "return Err(error)")] {
         assert!(result.candidates.iter().any(|candidate|
@@ -586,6 +587,31 @@ fn opposite_result_returns_reuse_rule_identity_and_predicate_polarity() {
             && &text[candidate.guard.clone()] == guard
             && &text[candidate.sink.clone()] == sink));
     }
+}
+
+#[test]
+fn unrelated_later_returns_are_not_owned_by_a_dominating_guard() {
+    let text = r#"fn f(value: Result<(), E>, flag: bool) -> Result<(), E> {
+    if value.is_err() { return Err(error); }
+    if flag { return Err(other_error); }
+    return Err(last_error);
+}
+fn g(value: Result<(), E>, flag: bool) -> Result<(), E> {
+    if value.is_ok() {
+        if flag { return Err(error); }
+    }
+    Ok(())
+}
+fn h(value: Result<(), E>) -> Result<(), E> {
+    if value.is_err() { return Ok(()); }
+    return Err(error);
+}"#;
+    let result = preview(text).unwrap();
+    let candidates: Vec<_> = result.candidates.iter()
+        .filter(|candidate| candidate.rule_id == RUST_INVERTED_RESULT_GUARD.id()).collect();
+    assert_eq!(candidates.len(), 1, "{candidates:?}");
+    assert_eq!(&text[candidates[0].sink.clone()], "return Ok(())");
+    assert_eq!(candidates[0].guard.start, text.rfind("value.is_err()").unwrap());
 }
 
 #[test]

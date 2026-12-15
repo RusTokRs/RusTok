@@ -332,6 +332,13 @@ target work and evidence, not functionality that already exists.
   Use a type-valid explicit match binding and separate migration-only from
   migration/test-path exclusion fixtures. Added two focused regressions.
   Authored, not executed. Input main: `23bc723b42b439dac079eed22510aa4df16bcc1d`.
+- D04.3 direct-return ownership reconciliation: pair Result polarity only
+  with the exact sole explicit then-return AST node of its owning direct
+  if predicate, rather than every dominated later return. Preserve
+  compound-condition receiver review and the existing origin/CFG checks.
+  Add a cross-branch and later-return regression and require exact
+  multiplicity for the existing polarity fixture. Authored, unrun;
+  prior CI cancelled and current CI queued. Input main: `f53d32cdf125ee7102803d465fd7b4bd64d1cf15`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -340,7 +347,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 guard and shadow reconciliation (see above).
+- Latest implementation slice: D04.3 direct-return ownership reconciliation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

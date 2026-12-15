@@ -438,9 +438,9 @@ pub(crate) fn visit_guarded_receivers(
                 (binding, id, origins.has_unknown() || usage.optional)))
         };
 
-        // A direct if condition has a distinct statement anchor. Do not
-        // attribute short-circuit operands, while guards or other conditions
-        // to an unrelated if merely because their source ranges overlap.
+        // Retain exact syntax ownership as well as graph dominance. A
+        // later return on the continuation is not the direct then-return
+        // of this if, even when its condition dominates that return.
         let mut if_anchors = BTreeMap::new();
         for node in &analysis.graph.nodes {
             if work.charge(1).is_err() { return true; }
@@ -449,7 +449,12 @@ pub(crate) fn visit_guarded_receivers(
                 if let Some(condition) = transparent(&value.cond, 128)
                     && guard(condition).is_some()
                 {
-                    if_anchors.insert(std::ptr::from_ref(condition), value.if_token.span);
+                    let direct_return = match value.then_branch.stmts.as_slice() {
+                        [syn::Stmt::Expr(expression @ syn::Expr::Return(ret), _)]
+                            if ret.attrs.is_empty() => Some(std::ptr::from_ref(expression)),
+                        _ => None,
+                    };
+                    if_anchors.insert(std::ptr::from_ref(condition), (value.if_token.span, direct_return));
                 }
             }
         }
@@ -460,11 +465,11 @@ pub(crate) fn visit_guarded_receivers(
             if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
             // Receiver review also includes compound-condition operands.
             // Only a direct if condition has a legacy return-rule anchor.
-            let if_anchor = if_anchors.get(&std::ptr::from_ref(*expression)).copied();
+            let owner = if_anchors.get(&std::ptr::from_ref(*expression)).copied();
             let Some(operand) = guard(expression) else { continue; };
             match receiver(operand, &mut work) {
                 Ok(Some((binding, definition, uncertain))) => {
-                    guards.entry(binding).or_default().push((NodeId(index), *expression, definition, uncertain, if_anchor));
+                    guards.entry(binding).or_default().push((NodeId(index), *expression, definition, uncertain, owner));
                 }
                 Ok(None) => incomplete = true,
                 Err(_) => return true,
@@ -499,11 +504,14 @@ pub(crate) fn visit_guarded_receivers(
                 None => Box::new(guards.iter()
                     .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry)))),
             };
-            for (binding, &(condition, checked, checked_definition, checked_uncertain, if_anchor)) in candidates {
+            for (binding, &(condition, checked, checked_definition, checked_uncertain, owner)) in candidates {
                 if work.charge(1).is_err() { return true; }
-                // Return polarity is a direct-if review, not an inference
-                // from an isolated short-circuit or loop operand.
-                if is_return && if_anchor.is_none() { continue; }
+                // Return polarity is a direct-if review. Never pair a
+                // guard with a different branch, a later return, or an
+                // isolated short-circuit operand.
+                if is_return && owner.and_then(|(_, direct)| direct)
+                    != Some(std::ptr::from_ref(expression)) { continue; }
+                let if_anchor = owner.map(|(anchor, _)| anchor);
                 // Reject unrelated branches before querying return-state
                 // origins. An exited local must not abort other roots.
                 match analysis.graph.dominates(condition, use_node, &mut work) {
