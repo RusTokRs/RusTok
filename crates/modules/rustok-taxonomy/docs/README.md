@@ -352,3 +352,20 @@ generations may still hold assets and must remain in reconciliation evidence.
 Deleted-category retirement, proof-bound hold cleanup, administrative transport,
 and production verification are still open. Rollback refuses to discard
 retirement evidence. Source regression definitions are unrun.
+
+Staged administrative cleanup accepts only an exact retired, never-committed
+journal identity, checks the permanent assignment registry and live slot
+absence, and mints an opaque Taxonomy proof for the selected Media cleanup
+port. The explicit Distribution maintenance adapter requires prior deployment
+admission of the permanent Media generation fence; ordinary port presence
+does not establish this. It uses a separate stable cleanup receipt key and
+confirms current absence after release. No database transaction crosses Media
+I/O. A failed/unknown result leaves Retired; a successful confirmation records
+the operator in the journal and inventory reports Released. Replay after a
+local unknown commit is safe under the same admitted authority. Already
+retired identities can be cleaned even if the Category is gone; retirement of
+previously unretired deleted-category attempts remains open. Released history
+is not current Media evidence after an authority change/restore and does not
+permit tenant deletion. Migration rollback refuses to discard cleanup evidence.
+No admin transport, automatic runtime activation, or old-writer cutover is
+enabled. Source regression definitions are unrun.

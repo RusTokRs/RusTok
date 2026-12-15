@@ -437,6 +437,7 @@ pub enum CategoryMediaRetainState {
     PendingStale,
     Committed,
     Retired,
+    Released,
     InvalidEvidence,
 }
 
@@ -455,6 +456,67 @@ pub struct CategoryMediaRetainAttempt {
 pub struct CategoryMediaRetainPage {
     pub attempts: Vec<CategoryMediaRetainAttempt>,
     pub next_after: Option<Uuid>,
+}
+
+/// Owner-minted proof that a candidate was retired before it ever committed.
+/// Only the Taxonomy service constructs this value; a hold scan cannot mint it.
+pub struct RetiredCategoryMediaAssignment {
+    tenant_id: Uuid,
+    assignment_id: Uuid,
+    media_id: Uuid,
+}
+
+impl RetiredCategoryMediaAssignment {
+    pub fn tenant_id(&self) -> Uuid { self.tenant_id }
+    pub fn assignment_id(&self) -> Uuid { self.assignment_id }
+    pub fn media_id(&self) -> Uuid { self.media_id }
+}
+
+/// Only a deployment-admitted Media authority with permanent generation
+/// retirement may implement this contract. Success means exact retirement
+/// and confirmed absence, not merely a historical release receipt.
+#[async_trait::async_trait]
+pub trait TaxonomyCategoryMediaCleanupPort: Send + Sync {
+    async fn release_retired_confirmed(
+        &self,
+        proof: &RetiredCategoryMediaAssignment,
+    ) -> Result<(), rustok_api::PortError>;
+}
+
+async fn retired_assignment_proof(
+    txn: &DatabaseTransaction,
+    tenant: Uuid,
+    assignment: Uuid,
+) -> TaxonomyResult<(RetiredCategoryMediaAssignment, bool)> {
+    let backend = txn.get_database_backend();
+    let row = txn.query_one_raw(Statement::from_sql_and_values(backend,
+        "SELECT media_id, committed, retired_by, released_by
+         FROM taxonomy_category_media_retain_attempts WHERE tenant_id=$1 AND assignment_id=$2",
+        vec![tenant.into(), assignment.into()],
+    )).await?.ok_or_else(|| TaxonomyError::conflict("Category Media retain attempt not found"))?;
+    let media_id: Uuid = row.try_get("", "media_id")?;
+    let retired: Option<String> = row.try_get("", "retired_by")?;
+    let released: Option<String> = row.try_get("", "released_by")?;
+    if media_id.is_nil() || row.try_get::<bool>("", "committed")?
+        || retired.as_ref().is_none_or(|actor| actor.is_empty())
+        || released.as_ref().is_some_and(|actor| actor.is_empty())
+    {
+        return Err(TaxonomyError::conflict("Category Media generation is not retired"));
+    }
+    // The append-only registry spans both slots and all owner categories,
+    // including deleted ones. Absence alone would not authorize release;
+    // the durable retired attempt also fences every canonical commit path.
+    ensure_unused_generation(txn, assignment).await?;
+    if txn.query_one_raw(Statement::from_sql_and_values(backend,
+        "SELECT 1 FROM taxonomy_category_presentations
+         WHERE tenant_id=$1 AND (image_assignment_id=$2 OR cover_assignment_id=$2) LIMIT 1",
+        vec![tenant.into(), assignment.into()],
+    )).await?.is_some() {
+        return Err(TaxonomyError::conflict("Category Media generation is still assigned"));
+    }
+    Ok((RetiredCategoryMediaAssignment {
+        tenant_id: tenant, assignment_id: assignment, media_id,
+    }, released.is_some()))
 }
 
 fn observe_attempt(
@@ -517,6 +579,71 @@ fn observe_attempt(
 }
 
 impl crate::TaxonomyService {
+    /// Release an exact never-committed retired generation. A local retirement
+    /// is monotonic, so no SQL lock is held across Media I/O. A crash before
+    /// recording success replays the same fenced Media operation.
+    pub async fn cleanup_retired_category_media_assignment(
+        &self,
+        tenant: Uuid,
+        security: &rustok_core::SecurityContext,
+        context: &PortContext,
+        assignment: Uuid,
+        media: &dyn TaxonomyCategoryMediaCleanupPort,
+    ) -> TaxonomyResult<()> {
+        use rustok_api::{Action, Resource};
+        use rustok_core::PermissionScope;
+        if security.get_scope(Resource::Taxonomy, Action::Update) != PermissionScope::All
+            || tenant.is_nil() || Uuid::parse_str(&context.tenant_id).ok() != Some(tenant)
+        {
+            return Err(TaxonomyError::forbidden("Category Media cleanup requires tenant-wide update authority"));
+        }
+        if assignment.is_nil() || context.actor.id.is_empty() || context.actor.id.len() > 256
+            || (matches!(&context.actor.kind, PortActorKind::User)
+                && Uuid::parse_str(&context.actor.id).ok().is_none_or(|id| id.is_nil()))
+        {
+            return Err(TaxonomyError::validation("Invalid Category Media cleanup identity"));
+        }
+        let operator = serde_json::to_string(&context.actor)
+            .map_err(|_| TaxonomyError::invariant("Invalid Category Media cleanup actor"))?;
+        let txn = self.database().begin().await?;
+        let (proof, already_released) = retired_assignment_proof(&txn, tenant, assignment).await?;
+        txn.commit().await?;
+        if already_released {
+            // Historical evidence only; the deployment must not switch or
+            // restore Media authority without a separate reconciliation.
+            return Ok(());
+        }
+        media.release_retired_confirmed(&proof).await.map_err(|error| {
+            TaxonomyError::internal(format!("Category Media cleanup failed: {}", error.code))
+        })?;
+
+        let txn = self.database().begin().await?;
+        if txn.get_database_backend() == DbBackend::Sqlite {
+            txn.execute_unprepared("UPDATE taxonomy_category_media_retain_attempts SET committed=committed WHERE 1=0").await?;
+        }
+        let (current, released) = retired_assignment_proof(&txn, tenant, assignment).await?;
+        if current.media_id != proof.media_id {
+            return Err(TaxonomyError::conflict("Category Media cleanup identity changed"));
+        }
+        if !released {
+            let updated = txn.execute_raw(Statement::from_sql_and_values(txn.get_database_backend(),
+                "UPDATE taxonomy_category_media_retain_attempts SET released_by=$1
+                 WHERE tenant_id=$2 AND assignment_id=$3 AND media_id=$4 AND committed=FALSE
+                   AND retired_by IS NOT NULL AND released_by IS NULL",
+                vec![operator.into(), tenant.into(), assignment.into(), proof.media_id.into()],
+            )).await?;
+            if updated.rows_affected() != 1 {
+                // Another exact cleanup may have confirmed first.
+                let (current, released) = retired_assignment_proof(&txn, tenant, assignment).await?;
+                if current.media_id != proof.media_id || !released {
+                    return Err(TaxonomyError::conflict("Category Media cleanup state changed"));
+                }
+            }
+        }
+        txn.commit().await?;
+        Ok(())
+    }
+
     /// Explicitly retire a pending intent's entire candidate group, preserving
     /// all hold evidence. The caller admits tenant/module policy and supplies
     /// trusted current operator context. This does NOT release or prove absence
@@ -642,13 +769,13 @@ impl crate::TaxonomyService {
         let backend = db.get_database_backend();
         let (sql, values) = match after {
             Some(id) => (
-                "SELECT assignment_id, term_id, media_id, presentation_revision, slot, intent, committed, retired_by
+                "SELECT assignment_id, term_id, media_id, presentation_revision, slot, intent, committed, retired_by, released_by
                  FROM taxonomy_category_media_retain_attempts WHERE tenant_id=$1 AND assignment_id>$2
                  ORDER BY assignment_id LIMIT $3",
                 vec![tenant.into(), id.into(), (i64::from(limit) + 1).into()],
             ),
             None => (
-                "SELECT assignment_id, term_id, media_id, presentation_revision, slot, intent, committed, retired_by
+                "SELECT assignment_id, term_id, media_id, presentation_revision, slot, intent, committed, retired_by, released_by
                  FROM taxonomy_category_media_retain_attempts WHERE tenant_id=$1
                  ORDER BY assignment_id LIMIT $2",
                 vec![tenant.into(), (i64::from(limit) + 1).into()],
@@ -684,6 +811,13 @@ impl crate::TaxonomyService {
             attempt.state = observe_attempt(&attempt, record.try_get("", "committed")?,
                 record.try_get::<Option<String>>("", "retired_by")?.is_some(), &intent,
                 owners.get(&attempt.category_id), presentations.get(&attempt.category_id));
+            if record.try_get::<Option<String>>("", "released_by")?.is_some() {
+                attempt.state = if attempt.state == CategoryMediaRetainState::Retired {
+                    CategoryMediaRetainState::Released
+                } else {
+                    CategoryMediaRetainState::InvalidEvidence
+                };
+            }
             attempts.push(attempt);
         }
         let next_after = if more { attempts.last().map(|a| a.assignment_id) } else { None };

@@ -16,7 +16,8 @@ use rustok_media_ports::{
     parse_tenant_id,
 };
 use rustok_taxonomy::{
-    CategoryMediaHold, CategoryMediaHoldPage, TaxonomyCategoryMediaAuditPort,
+    CategoryMediaHold, CategoryMediaHoldPage, RetiredCategoryMediaAssignment,
+    TaxonomyCategoryMediaAuditPort, TaxonomyCategoryMediaCleanupPort,
     TaxonomyCategoryMediaId, TaxonomyCategoryMediaReleaseListener, TaxonomyCategoryMediaRetentionPort,
 };
 use uuid::Uuid;
@@ -92,6 +93,14 @@ impl TaxonomyCategoryMediaRuntime {
     /// Read-only audit from the same selected Media pair. No release authority.
     pub fn audit(&self) -> Arc<dyn TaxonomyCategoryMediaAuditPort> {
         Arc::new(TaxonomyCategoryMediaRetentionAdapter::new(self.assets.clone()))
+    }
+
+    /// Explicit maintenance-only construction. The deployment owner must
+    /// have admitted the permanent Media generation fence on this exact
+    /// selected authority (including any remote provider). Never infer this
+    /// from ordinary reference port availability. Not registered by default.
+    pub fn cleanup_after_generation_fence_admission(&self) -> Arc<dyn TaxonomyCategoryMediaCleanupPort> {
+        Arc::new(CategoryMediaCleanupAdapter { media: self.assets.clone() })
     }
 
     /// The host must register this only for the same admitted authority and
@@ -210,6 +219,35 @@ impl TaxonomyCategoryMediaAuditPort for TaxonomyCategoryMediaRetentionAdapter {
             next_after: page.next_reference_id,
             has_more: page.has_more,
         })
+    }
+}
+
+struct CategoryMediaCleanupAdapter {
+    media: MediaAssetPorts,
+}
+
+#[async_trait]
+impl TaxonomyCategoryMediaCleanupPort for CategoryMediaCleanupAdapter {
+    async fn release_retired_confirmed(
+        &self, proof: &RetiredCategoryMediaAssignment,
+    ) -> Result<(), PortError> {
+        let assignment = proof.assignment_id();
+        let asset = proof.media_id();
+        // Distinct from all pre-fence detachment receipts. The service actor
+        // and key remain stable across operator retries and unknown outcomes.
+        let context = release_context(proof.tenant_id(), assignment, asset)
+            .with_idempotency_key(format!("taxonomy-category-retired-cleanup:{assignment}:{asset}"));
+        let expected = expected_reference(&context, asset, assignment)?;
+        self.media.write().release_asset_reference(
+            context.clone(), asset,
+            MediaAssetReferenceInput { owner_module: OWNER.to_owned(), reference_id: assignment },
+        ).await?;
+        let current = self.media.read().lookup_asset_references(
+            context, MediaAssetReferenceLookupRequest {
+                owner_module: OWNER.to_owned(), reference_ids: vec![assignment],
+            },
+        ).await?;
+        confirm_release(&expected, &current.references)
     }
 }
 

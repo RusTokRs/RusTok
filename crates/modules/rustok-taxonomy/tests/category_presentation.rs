@@ -1298,3 +1298,65 @@ async fn retired_retain_group_fences_old_preparation_and_replay_preserves_succes
     assert_eq!(page.attempts.iter().filter(|a| a.state == CategoryMediaRetainState::Committed).count(), 2);
     assert_eq!(page.attempts.iter().filter(|a| a.state == CategoryMediaRetainState::Retired).count(), 2);
 }
+
+struct RecordingRetiredCleanup {
+    calls: std::sync::Mutex<Vec<(Uuid, Uuid, Uuid)>>,
+}
+
+#[async_trait]
+impl rustok_taxonomy::TaxonomyCategoryMediaCleanupPort for RecordingRetiredCleanup {
+    async fn release_retired_confirmed(
+        &self, proof: &rustok_taxonomy::RetiredCategoryMediaAssignment,
+    ) -> Result<(), PortError> {
+        let mut calls = self.calls.lock().unwrap();
+        calls.push((proof.tenant_id(), proof.assignment_id(), proof.media_id()));
+        if calls.len() == 1 {
+            return Err(PortError::unavailable("media.unknown", "Unknown result"));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn retired_cleanup_requires_proof_and_replays_unknown_outcome() {
+    use rustok_taxonomy::CategoryMediaRetainState;
+    let (db, service) = setup().await;
+    let tenant = Uuid::new_v4();
+    let id = create_term(&service, tenant, TaxonomyTermKind::Category, "Cleanup").await;
+    let asset = Uuid::new_v4();
+    let validator = FakeMediaValidator::new(tenant, [asset]);
+    let retention = RecordingRetention(Default::default());
+    let cleanup = RecordingRetiredCleanup { calls: Default::default() };
+    let context = PortContext::new(tenant.to_string(), PortActor::service("cleanup-test"), "en", "first");
+    let input = SetTaxonomyCategoryPresentationInput {
+        icon_key: None, color: None, image_media_id: Some(asset.into()),
+        cover_media_id: None, expected_revision: Some(0),
+    };
+    let _old = service.prepare_retained_category_media_assignments(
+        tenant, &admin(), id, &input, context.clone(), Some(&validator), &retention,
+    ).await.unwrap();
+    let assignment = retention.0.lock().unwrap()[0].1;
+    assert!(service.cleanup_retired_category_media_assignment(
+        tenant, &admin(), &context, assignment, &cleanup,
+    ).await.is_err());
+    assert!(cleanup.calls.lock().unwrap().is_empty());
+    service.retire_category_media_retain_attempt(tenant, &admin(), &context, assignment).await.unwrap();
+    assert!(service.cleanup_retired_category_media_assignment(
+        tenant, &SecurityContext::public_read(), &context, assignment, &cleanup,
+    ).await.is_err());
+    assert!(service.cleanup_retired_category_media_assignment(
+        tenant, &admin(), &context, assignment, &cleanup,
+    ).await.is_err());
+    let page = service.list_category_media_retain_attempts(tenant, &admin(), &context, None, 50).await.unwrap();
+    assert_eq!(page.attempts[0].state, CategoryMediaRetainState::Retired);
+    let restarted = TaxonomyService::new(db);
+    restarted.cleanup_retired_category_media_assignment(
+        tenant, &admin(), &context, assignment, &cleanup,
+    ).await.unwrap();
+    restarted.cleanup_retired_category_media_assignment(
+        tenant, &admin(), &context, assignment, &cleanup,
+    ).await.unwrap();
+    assert_eq!(*cleanup.calls.lock().unwrap(), vec![(tenant, assignment, asset); 2]);
+    let page = restarted.list_category_media_retain_attempts(tenant, &admin(), &context, None, 50).await.unwrap();
+    assert_eq!(page.attempts[0].state, CategoryMediaRetainState::Released);
+}
