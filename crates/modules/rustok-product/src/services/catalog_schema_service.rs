@@ -540,6 +540,24 @@ pub struct ProductAttributeGroupRecord {
     pub code: String,
 }
 
+/// Compare the currently observed placement before changing it. Positions are
+/// zero-based destination sibling indices, not arbitrary sort weights.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MoveCatalogCategoryInput {
+    pub category_id: Uuid,
+    pub expected_parent_id: Option<Uuid>,
+    pub expected_position: i32,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogCategoryPlacementRecord {
+    pub category_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SetCategorySchemaModeInput {
     pub category_id: Uuid,

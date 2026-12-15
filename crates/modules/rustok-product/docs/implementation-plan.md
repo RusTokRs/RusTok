@@ -18,7 +18,7 @@ No compilation, tests, database or browser runs in this pass. Source presence is
 | Category create, localized name/description, slug and parent | Product schema service → transactional Taxonomy sync | Entry path inspected; further validation and integration review pending |
 | Category SEO at creation | Product category SEO storage | Blank copy omitted; unsupported nonblank writes refused before any owner write; two regression definitions unrun (`5fff2ad4c0796d53b3603aee91a20b105d7b71ec`) |
 | Category tree and ordering | Taxonomy hierarchy → Product directory | Snapshot, ordering and cycle checks inspected; mutation review pending |
-| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Missing in inspected Product workspace and schema write port; Taxonomy primitives exist; owner policy admission and destructive semantics pending |
+| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move service and receipt port added; mounted transport, exact revision and destructive semantics pending; no UI controls |
 | Category image set/replace/remove | Product admission → Taxonomy presentation → Media | Admission source inspected; owner retention, revision and delivery review pending |
 | Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Translation owner source partially inspected; direct admin operations, route metadata and sitemap review pending |
 | Product create/update/delete, publish/unpublish/archive | CatalogService, command port, receipts, events | Entry points identified; full mutation chain pending |
@@ -63,6 +63,16 @@ Do not change UI code; record any client-only defect separately for maintainer r
   other module owners retain their explicitly scoped APIs. The generic global route and
   read behavior are unchanged. Two focused source regressions cover refusal and unchanged
   owner state; not executed. This closes an alternate entry point, not Product CRUD itself.
+- Added the embedded Product category move service and receipt-backed schema command
+  port. It compares the observed current parent/position, verifies live tenant membership
+  for target/parent/affected siblings, delegates to the scoped Taxonomy move, validates
+  before/after effective SKU-axis and publish requirements under the existing exclusive
+  fence, reads back the requested placement and publishes existing category-update
+  events in the transaction. A source integration regression covers move, stale
+  placement, cycle and navigation readback. This is not a monotonic revision CAS:
+  placement ABA and destination sibling snapshot protection remain open. GraphQL/native
+  exposure, remote write profile, downstream event fanout and policy-conflict runtime
+  regression remain pending. No UI edits or tests run.
 - Next backend slice: establish Product-authorized category mutation admission,
   exact current owner revision, descendant/schema impact under the existing tenant
   fence, dependent membership/deletion refusal, SEO and Media cleanup, and selected

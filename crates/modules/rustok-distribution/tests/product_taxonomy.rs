@@ -441,6 +441,49 @@ async fn category_child_creation_is_independent_of_directory_limit() -> TestResu
 }
 
 #[tokio::test]
+async fn product_category_move_uses_owner_and_refuses_stale_or_cyclic_placement() -> TestResult<()> {
+    use rustok_product::services::MoveCatalogCategoryInput;
+    let db = setup_database().await?;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let service = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus())
+        .with_taxonomy_port(in_process_product_taxonomy_port(db.clone()));
+    let input = |slug: &str, parent_id, position| CreateCatalogCategoryInput {
+        code: slug.to_owned(),
+        slug: slug.to_owned(),
+        kind: CatalogCategoryKind::Structural,
+        parent_id,
+        position,
+        rule_config: serde_json::json!({}),
+        metadata: serde_json::json!({}),
+        translations: vec![CategoryTranslationInput {
+            locale: "en".to_owned(), name: slug.to_owned(), description: None,
+            meta_title: None, meta_description: None,
+        }],
+    };
+    let first = service.create_category(tenant_id, actor_id, input("first", None, 0)).await?;
+    let second = service.create_category(tenant_id, actor_id, input("second", None, 1)).await?;
+    let child = service.create_category(tenant_id, actor_id, input("child", Some(first.id), 0)).await?;
+    let request = MoveCatalogCategoryInput {
+        category_id: child.id, expected_parent_id: Some(first.id), expected_position: 0,
+        parent_id: Some(second.id), position: 0,
+    };
+    let moved = service.move_category(tenant_id, actor_id, request.clone()).await?;
+    assert_eq!(moved.parent_id, Some(second.id));
+    assert_eq!(service.category_placement(tenant_id, child.id).await?, moved);
+    assert!(matches!(service.move_category(tenant_id, actor_id, request).await, Err(CommerceError::Conflict(_))));
+    let cycle = MoveCatalogCategoryInput {
+        category_id: second.id, expected_parent_id: None, expected_position: 1,
+        parent_id: Some(child.id), position: 0,
+    };
+    assert!(matches!(service.move_category(tenant_id, actor_id, cycle).await, Err(CommerceError::Validation(_))));
+    assert_eq!(service.category_placement(tenant_id, second.id).await?.parent_id, None);
+    let listed = service.list_categories(tenant_id, "en").await?;
+    assert_eq!(listed.iter().find(|c| c.id == child.id).unwrap().path, "second/child");
+    Ok(())
+}
+
+#[tokio::test]
 async fn product_category_copy_preserves_taxonomy_presentation_and_routes() {
     let db = setup_test_db().await;
     let manager = SchemaManager::new(&db);

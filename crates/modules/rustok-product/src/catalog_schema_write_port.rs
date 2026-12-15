@@ -9,7 +9,8 @@ use uuid::Uuid;
 use crate::CommerceError;
 use crate::services::{
     AttributeDefinitionResult, BindCategoryAttributeInput, BindSchemaAttributeInput,
-    CatalogCategoryRecord, CreateCatalogCategoryInput, CreateCategoryAttributeGroupInput,
+    CatalogCategoryPlacementRecord, CatalogCategoryRecord, CreateCatalogCategoryInput,
+    CreateCategoryAttributeGroupInput, MoveCatalogCategoryInput,
     CreateProductAttributeInput, CreateProductAttributeOptionInput,
     CreateProductAttributeSchemaGroupInput, CreateProductAttributeSchemaInput,
     ProductAttributeGroupRecord, ProductAttributeOptionRecord, ProductAttributeRecord,
@@ -91,6 +92,17 @@ pub trait ProductCatalogSchemaWritePort: Send + Sync {
         context: PortContext,
         input: CreateCatalogCategoryInput,
     ) -> Result<CatalogCategoryRecord, PortError>;
+
+    async fn move_category(
+        &self,
+        _context: PortContext,
+        _input: MoveCatalogCategoryInput,
+    ) -> Result<CatalogCategoryPlacementRecord, PortError> {
+        Err(PortError::unavailable(
+            "product.category_move_unavailable",
+            "product category move is unavailable",
+        ))
+    }
 
     async fn create_schema(
         &self,
@@ -275,6 +287,29 @@ impl ProductCatalogSchemaWritePort for ProductCatalogSchemaService {
         let result =
             with_product_operation_receipt(lease, self.create_category(tenant_id, actor_id, input))
                 .await;
+        finish_receipted_schema_write(self, &context, operation, lease, result).await
+    }
+
+    async fn move_category(
+        &self,
+        context: PortContext,
+        input: MoveCatalogCategoryInput,
+    ) -> Result<CatalogCategoryPlacementRecord, PortError> {
+        let operation = "move_category";
+        let (tenant_id, actor_id) = schema_write_scope(&context, operation)?;
+        let request = serde_json::json!({ "actor": &context.actor, "input": &input });
+        let lease =
+            match admit_schema_operation(self, &context, tenant_id, operation, &request).await? {
+                idempotency::Admission::Run(lease) => lease,
+                idempotency::Admission::Replay(value) => {
+                    return decode_schema_receipt(&context, operation, value);
+                }
+                idempotency::Admission::ReplayError(error) => return Err(error),
+            };
+        let result = with_product_operation_receipt(
+            lease,
+            self.move_category(tenant_id, actor_id, input),
+        ).await;
         finish_receipted_schema_write(self, &context, operation, lease, result).await
     }
 

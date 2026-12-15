@@ -144,6 +144,21 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
         input: ProductTaxonomyCategoryTranslationInput,
     ) -> Result<(), CommerceError>;
 
+    /// Move a Product-owned category and return every affected sibling identity.
+    /// The caller owns the transaction and Product schema-policy admission.
+    async fn move_category_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+        _parent_id: Option<Uuid>,
+        _position: i32,
+    ) -> Result<Vec<Uuid>, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category move requires an active Taxonomy write capability".to_owned(),
+        ).into())
+    }
+
     /// Loads scoped product categories from the taxonomy provider using the supplied
     /// connection/transaction. The provider must reject missing requested owners, missing
     /// hierarchy rows for requested categories, and missing or foreign-scope Taxonomy

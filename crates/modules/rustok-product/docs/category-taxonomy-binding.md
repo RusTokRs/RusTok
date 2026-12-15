@@ -447,3 +447,15 @@ longer reads them for directory navigation or child-path construction. A Taxonom
 therefore reflected by the next Product directory read and subsequent child creation without an
 asynchronous Product path-refresh worker. Runtime reparent/read/write concurrency and snapshot
 cost still require maintainer verification.
+
+### Embedded Product category move (source only)
+
+`MoveCatalogCategoryInput` supplies the observed parent/position and requested parent/zero-based
+sibling index. `ProductCatalogSchemaService::category_placement` reads that placement;
+`ProductCatalogSchemaWritePort::move_category` provides the authorized, receipt-backed
+embedded write. The exclusive tenant schema/hierarchy fence encloses membership, Taxonomy
+sibling normalization, effective SKU-axis and publish requirement impact checks, readback,
+category update events and receipt commit. Compatibility path/level storage is not the
+navigation authority. The compare is placement-based, not a monotonic revision or full
+sibling-set CAS. Mounted transports, downstream fanout, remote capability and runtime
+verification are pending; this source slice does not add UI controls.

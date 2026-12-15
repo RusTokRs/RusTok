@@ -8,7 +8,8 @@ use super::{
     BindCategoryAttributeInput, CatalogCategoryKind, CatalogCategoryListRecord,
     CatalogCategoryListRow, CatalogCategoryRecord, CategoryTranslationInput,
     CreateCatalogCategoryInput, CreateCategoryAttributeGroupInput, ProductAttributeGroupRecord,
-    ProductCatalogSchemaService, SetCategorySchemaModeInput, ensure_attribute, ensure_schema,
+    CatalogCategoryPlacementRecord, MoveCatalogCategoryInput, ProductCatalogSchemaService,
+    SetCategorySchemaModeInput, ensure_attribute, ensure_schema,
     ensure_structural_category, insert_category_group_translation, load_category_group_id,
     parse_virtual_category_rule_v1, validate_virtual_category_rule_references,
 };
@@ -113,6 +114,85 @@ impl ProductCatalogSchemaService {
             slug: input.slug,
             path,
             kind: input.kind,
+        };
+        record_product_operation_result(&result);
+        txn.commit().await?;
+        Ok(result)
+    }
+
+    /// Read the current placement for an owner-side move request.
+    pub async fn category_placement(
+        &self,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> CommerceResult<CatalogCategoryPlacementRecord> {
+        let txn = self.db.begin().await?;
+        if txn.get_database_backend() == DatabaseBackend::Postgres {
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
+        }
+        let owner = load_live_category_owner_in(self, &txn, tenant_id, category_id).await?;
+        txn.commit().await?;
+        Ok(CatalogCategoryPlacementRecord {
+            category_id,
+            parent_id: owner.parent_id,
+            position: owner.position,
+        })
+    }
+
+    /// Move a live Product category using the Taxonomy owner transaction. Recheck
+    /// all effective schema policies before committing any hierarchy changes.
+    pub async fn move_category(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        input: MoveCatalogCategoryInput,
+    ) -> CommerceResult<CatalogCategoryPlacementRecord> {
+        if input.category_id.is_nil()
+            || input.parent_id.is_some_and(|id| id.is_nil() || id == input.category_id)
+            || input.expected_parent_id.is_some_and(|id| id.is_nil())
+            || input.position < 0
+            || input.expected_position < 0
+        {
+            return Err(CommerceError::Validation("invalid category placement".into()));
+        }
+        let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone()).await?;
+        lock_schema_for_policy_write(&txn, tenant_id).await?;
+        let current = load_live_category_owner_in(self, &txn, tenant_id, input.category_id).await?;
+        if current.parent_id != input.expected_parent_id || current.position != input.expected_position {
+            return Err(CommerceError::Conflict("category placement changed; reload before moving".into()));
+        }
+        if let Some(parent_id) = input.parent_id {
+            load_live_category_owner_in(self, &txn, tenant_id, parent_id).await?;
+        }
+
+        let taxonomy = self.taxonomy();
+        let previous = Self::schema_policy_snapshot_in(&txn, taxonomy.as_ref(), tenant_id).await?;
+        let mut affected = taxonomy.move_category_in_tx(
+            &txn, tenant_id, input.category_id, input.parent_id, input.position,
+        ).await?;
+        affected.sort_unstable();
+        if affected.windows(2).any(|pair| pair[0] == pair[1])
+            || affected.binary_search(&input.category_id).is_err()
+        {
+            return Err(super::taxonomy_projection_error("invalid category move owner result"));
+        }
+        // The owner may compact both sibling sets. Do not commit changes to
+        // Taxonomy-only/deleted Product categories via this Product command.
+        for id in &affected {
+            load_live_category_owner_in(self, &txn, tenant_id, *id).await?;
+        }
+        let saved = load_live_category_owner_in(self, &txn, tenant_id, input.category_id).await?;
+        if saved.parent_id != input.parent_id || saved.position != input.position {
+            return Err(super::taxonomy_projection_error("category move did not persist requested placement"));
+        }
+        Self::validate_schema_policy_change_in(&txn, taxonomy.as_ref(), tenant_id, previous).await?;
+        for category_id in affected {
+            txn.publish_in_tx(tenant_id, Some(actor_id), DomainEvent::CatalogCategoryUpdated { category_id }).await?;
+        }
+        let result = CatalogCategoryPlacementRecord {
+            category_id: input.category_id,
+            parent_id: saved.parent_id,
+            position: saved.position,
         };
         record_product_operation_result(&result);
         txn.commit().await?;
@@ -394,6 +474,33 @@ struct ProductCategoryTaxonomyReadRow {
 struct CategoryNavigationPath {
     path: String,
     level: i32,
+}
+
+async fn load_live_category_owner_in(
+    service: &ProductCatalogSchemaService,
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    category_id: Uuid,
+) -> CommerceResult<crate::ports::ProductTaxonomyCategorySnapshot> {
+    let row = ProductCategoryTaxonomyReadRow::find_by_statement(
+        Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            "SELECT id, code, kind FROM catalog_categories WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
+            vec![tenant_id.into(), category_id.into()],
+        ),
+    ).one(txn).await?.ok_or_else(|| CommerceError::Validation("category not found".into()))?;
+    let owners = service.taxonomy().load_scoped_categories(
+        txn.into(), tenant_id, Some(&[category_id]), PLATFORM_FALLBACK_LOCALE,
+        Some(PLATFORM_FALLBACK_LOCALE),
+    ).await?;
+    let mut owners = index_taxonomy_category_owners(&[row], owners)?;
+    let owner = owners.remove(&category_id).ok_or_else(|| {
+        super::taxonomy_projection_error("Product category is missing its Taxonomy owner projection")
+    })?;
+    if owner.position < 0 {
+        return Err(super::taxonomy_projection_error("Product category has a negative Taxonomy sibling position"));
+    }
+    Ok(owner)
 }
 
 /// Resolve only the selected parent's live Product ancestry under the caller's

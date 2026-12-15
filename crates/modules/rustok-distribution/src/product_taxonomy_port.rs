@@ -251,6 +251,21 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         Ok(())
     }
 
+    async fn move_category_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        parent_id: Option<Uuid>,
+        position: i32,
+    ) -> Result<Vec<Uuid>, CommerceError> {
+        rustok_taxonomy::move_module_category_in_tx(
+            txn, tenant_id, category_id, "product", parent_id, position,
+        ).await
+            .map(|placements| placements.into_iter().map(|placement| placement.term_id).collect())
+            .map_err(map_taxonomy_sync_error)
+    }
+
     async fn load_scoped_categories(
         &self,
         conn: TaxonomyConnection<'_>,
