@@ -156,6 +156,23 @@ Record the result of each step here, including tests actually run, remaining ris
 and the next action. Preserve the separate category review and downstream checkout
 work.
 
+#### Step 1 — Search commerce inputs (2026-12-15)
+
+Owner commerce input continuation (2026-12-15): the document read now
+uses the selected transaction-bound ProductPricingPort and ProductInventoryPort
+for the actual SKU IDs from the same Product snapshot. Unscoped base prices
+remain typed Decimal/currency pairs, with exact minor-unit validation, bounded
+per-SKU cardinality and duplicate/foreign identity rejection. Channel Inventory
+uses the selected public-channel operation, preserves signed quantity and
+distinguishes missing evidence from explicit zero. No fallback to Product's
+stored stock, no currency mixing, no absent-provider success; errors propagate.
+These are not effective channel/list prices, availability admission or sellability;
+per-SKU channel overlays and selected effective Pricing remain open. Two focused
+regression definitions cover SKU/currency correlation, signed/absent stock and
+invalid provider responses. Cargo/rustc unavailable; tests and runtime unverified.
+No new schema, dependency, adapter or active Search writer; existing query paths
+and retired Index references remain unchanged.
+
 #### Step 1 — Search root attribute inputs (2026-12-15)
 
 Owner root attribute continuation (2026-12-15): the document input now

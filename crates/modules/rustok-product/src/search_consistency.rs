@@ -32,13 +32,14 @@ pub struct ProductSearchVariantAxisFacts {
 
 /// Exact-locale public Product document inputs, from one caller-owned snapshot.
 /// Direct category memberships are not hierarchy expansion or virtual-rule
-/// evaluation. Prices, inventory and root attribute predicates remain separate
-/// owner facts and are not inferred from these inputs.
+/// evaluation. Base prices and channel inventory are attached by exact SKU;
+/// they are not a selected effective quote or a sellability decision.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProductSearchDocumentFacts {
     pub axes: ProductSearchAxisFacts,
     pub direct_category_ids: Vec<Uuid>,
     pub root_attributes: Vec<ProductSearchRootAttributeFacts>,
+    pub variant_commerce: Vec<ProductSearchVariantCommerceFacts>,
     pub allowed_channel_slugs: Vec<String>,
     pub title: String,
     pub handle: String,
@@ -49,6 +50,23 @@ pub struct ProductSearchDocumentFacts {
     pub published_at: chrono::DateTime<chrono::Utc>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Transaction-bound related-owner inputs for one actual SKU. Missing channel
+/// stock is unproven, not zero or a fallback to Product's stored quantity.
+/// Base prices are unscoped; never use them as effective channel/list prices.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProductSearchVariantCommerceFacts {
+    pub variant_id: Uuid,
+    pub base_prices: Vec<ProductSearchBasePriceFacts>,
+    pub channel_available_quantity: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProductSearchBasePriceFacts {
+    pub currency_code: String,
+    pub amount: rust_decimal::Decimal,
+    pub compare_at_amount: Option<rust_decimal::Decimal>,
 }
 
 /// Searchable/filterable/sortable root EAV facts. Option identity and the typed

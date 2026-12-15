@@ -214,8 +214,9 @@ pub mod module;
 mod search_consistency;
 #[cfg(feature = "server")]
 pub use search_consistency::{
-    ProductSearchAttributeValue, ProductSearchAxisFacts, ProductSearchDocumentFacts,
-    ProductSearchRootAttributeFacts, ProductSearchVariantAxisFacts,
+    ProductSearchAttributeValue, ProductSearchAxisFacts, ProductSearchBasePriceFacts,
+    ProductSearchDocumentFacts, ProductSearchRootAttributeFacts, ProductSearchVariantAxisFacts,
+    ProductSearchVariantCommerceFacts,
 };
 #[cfg(feature = "server")]
 pub use module::{ProductModule, ProductRuntimeSelected};

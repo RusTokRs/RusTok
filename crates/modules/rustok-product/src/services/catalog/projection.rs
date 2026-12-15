@@ -75,6 +75,56 @@ fn validate_catalog_price_snapshot_scope(
     Ok(())
 }
 
+/// Assemble only exact requested identities, keeping base prices separate by
+/// currency and retaining signed/absent Inventory evidence. Provider violations
+/// abort the document rather than publishing partially admitted facts.
+fn assemble_search_variant_commerce(
+    variant_ids: &[Uuid],
+    prices: Vec<CatalogBasePriceSnapshot>,
+    mut quantities: HashMap<Uuid, i32>,
+) -> CommerceResult<Vec<crate::ProductSearchVariantCommerceFacts>> {
+    use crate::{ProductSearchBasePriceFacts, ProductSearchVariantCommerceFacts};
+
+    if variant_ids.iter().any(Uuid::is_nil)
+        || variant_ids.iter().copied().collect::<HashSet<_>>().len() != variant_ids.len()
+    {
+        return Err(CoreError::Internal("Invalid Search commerce SKU scope".into()).into());
+    }
+    validate_catalog_price_snapshot_scope(variant_ids, &prices)?;
+    validate_inventory_snapshot_scope(variant_ids, &quantities)?;
+
+    let mut by_variant: HashMap<Uuid, Vec<ProductSearchBasePriceFacts>> = HashMap::new();
+    for price in prices {
+        let currency = &price.currency_code;
+        if currency.len() != 3 || !currency.bytes().all(|byte| byte.is_ascii_uppercase())
+            || price.amount < rust_decimal::Decimal::ZERO
+            || price.compare_at_amount.is_some_and(|amount| amount < price.amount)
+            || [Some(price.amount), price.compare_at_amount].into_iter().flatten()
+                .any(|amount| rustok_core::money::to_minor_units_exact(amount, currency).is_err())
+        {
+            return Err(CoreError::Internal("Invalid Pricing base money in Search snapshot".into()).into());
+        }
+        let entries = by_variant.entry(price.variant_id).or_default();
+        if entries.len() >= crate::dto::MAX_VARIANT_PRICE_ROWS {
+            return Err(CoreError::Internal("Search SKU base price projection exceeds its bound".into()).into());
+        }
+        entries.push(ProductSearchBasePriceFacts {
+            currency_code: price.currency_code,
+            amount: price.amount,
+            compare_at_amount: price.compare_at_amount,
+        });
+    }
+    Ok(variant_ids.iter().map(|variant_id| {
+        let mut base_prices = by_variant.remove(variant_id).unwrap_or_default();
+        base_prices.sort_by(|left, right| left.currency_code.cmp(&right.currency_code));
+        ProductSearchVariantCommerceFacts {
+            variant_id: *variant_id,
+            base_prices,
+            channel_available_quantity: quantities.remove(variant_id),
+        }
+    }).collect())
+}
+
 #[derive(FromQueryResult)]
 struct AxisRow {
     id: Uuid,
@@ -371,10 +421,21 @@ impl super::CatalogService {
             txn, taxonomy.as_ref(), tenant_id, product_id, product.primary_category_id.is_some(),
             &locale, &fallback_locale,
         ).await?;
+        let variant_ids = axes.variants.iter().map(|variant| variant.variant_id).collect::<Vec<_>>();
+        let pricing = self.pricing_port.as_ref()
+            .ok_or_else(|| CoreError::External("Search base Pricing provider is unavailable".into()))?;
+        let inventory = self.inventory_port.as_ref()
+            .ok_or_else(|| CoreError::External("Search channel Inventory provider is unavailable".into()))?;
+        let prices = pricing.load_catalog_base_prices_for_variants(txn.into(), &variant_ids).await?;
+        let quantities = inventory.load_available_inventory_by_variant_for_public_channel(
+            txn.into(), tenant_id, channel.as_deref(), &variant_ids,
+        ).await?;
+        let variant_commerce = assemble_search_variant_commerce(&variant_ids, prices, quantities)?;
         Ok(Some(crate::ProductSearchDocumentFacts {
             axes,
             direct_category_ids,
             root_attributes,
+            variant_commerce,
             allowed_channel_slugs,
             title: translation.title,
             handle: translation.handle,
@@ -1499,6 +1560,59 @@ mod tests {
         other_sku.id = Uuid::from_u128(5);
         other_sku.variant_id = second;
         assert!(validate_catalog_price_snapshot_scope(&[first, second], &[price, other_sku]).is_ok());
+    }
+
+    #[test]
+    fn search_commerce_keeps_currency_and_signed_channel_stock_per_sku() {
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        let third = Uuid::from_u128(3);
+        let price = |id, variant_id, currency: &str, amount| CatalogBasePriceSnapshot {
+            id: Uuid::from_u128(id),
+            variant_id,
+            currency_code: currency.into(),
+            amount: rust_decimal::Decimal::new(amount, 2),
+            compare_at_amount: None,
+        };
+        let result = assemble_search_variant_commerce(
+            &[first, second, third],
+            vec![price(4, first, "USD", 123), price(5, first, "EUR", 456), price(6, second, "USD", 789)],
+            HashMap::from([(first, -2), (second, 0)]),
+        ).unwrap();
+        assert_eq!(result[0].variant_id, first);
+        assert_eq!(result[0].base_prices[0].currency_code, "EUR");
+        assert_eq!(result[0].base_prices[1].amount, rust_decimal::Decimal::new(123, 2));
+        assert_eq!(result[0].channel_available_quantity, Some(-2));
+        assert_eq!(result[1].base_prices.len(), 1);
+        assert_eq!(result[1].channel_available_quantity, Some(0));
+        assert!(result[2].base_prices.is_empty());
+        assert_eq!(result[2].channel_available_quantity, None);
+    }
+
+    #[test]
+    fn search_commerce_refuses_foreign_or_invalid_owner_facts() {
+        let variant = Uuid::from_u128(1);
+        let foreign = Uuid::from_u128(2);
+        let price = CatalogBasePriceSnapshot {
+            id: Uuid::from_u128(3),
+            variant_id: variant,
+            currency_code: "USD".into(),
+            amount: rust_decimal::Decimal::ONE,
+            compare_at_amount: None,
+        };
+        assert!(assemble_search_variant_commerce(&[variant], vec![], HashMap::from([(foreign, 1)])).is_err());
+        assert!(assemble_search_variant_commerce(&[foreign], vec![price.clone()], HashMap::new()).is_err());
+        assert!(assemble_search_variant_commerce(&[variant, variant], vec![], HashMap::new()).is_err());
+        assert!(assemble_search_variant_commerce(&[variant], vec![price.clone(), price.clone()], HashMap::new()).is_err());
+        let mut invalid = price.clone();
+        invalid.currency_code = "usd".into();
+        assert!(assemble_search_variant_commerce(&[variant], vec![invalid], HashMap::new()).is_err());
+        let mut invalid = price.clone();
+        invalid.amount = rust_decimal::Decimal::new(1, 3);
+        assert!(assemble_search_variant_commerce(&[variant], vec![invalid], HashMap::new()).is_err());
+        let mut invalid = price;
+        invalid.amount = rust_decimal::Decimal::new(-1, 0);
+        assert!(assemble_search_variant_commerce(&[variant], vec![invalid], HashMap::new()).is_err());
     }
 
     #[test]
