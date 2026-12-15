@@ -494,5 +494,16 @@ A PostgreSQL repeatable-read read-only snapshot reports known Product dependenci
 Taxonomy children/image/cover references. It reports retained product assignments, cloned schema
 sources, inherited/external groups, local schema/group/binding/SEO rows and live virtual subtree
 rules. An empty list is not delete authorization: the final owner command must repeat checks under
-locks and perform host capability cleanup, including Flex, Media and route history. No destructive
-operation or mounted transport is supplied by this slice.
+locks and perform host capability cleanup, including Flex, Media and route history. The following embedded command rechecks these facts; mounted transport remains pending.
+
+### Conservative embedded leaf deletion
+
+The receipt-backed `delete_category` command compares the canonical owner revision and observed
+placement under the Product schema fence and both owner row locks. It refuses every reported
+local dependency (including SEO, schema and images), explicitly deletes the Product membership,
+then delegates canonical leaf deletion, sibling compaction and Flex cleanup to Distribution.
+The selected native adapter requires mod-flex; absent capability or installed storage fails closed.
+Taxonomy removes canonical routes and aliases as part of hard deletion and records deletion
+evidence. Product publishes category deletion and sibling updates before the receipt commits.
+Public redirect/tombstone policy, other external consumers, mounted transport and PostgreSQL
+verification remain open; no client control is added.

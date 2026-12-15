@@ -144,8 +144,79 @@ impl ProductCatalogSchemaService {
         Ok(super::CatalogCategoryDeletePreflight { category_id, dependencies })
     }
 
-    /// Reusable owner-local checks. A future delete command must call this
-    /// again under the exclusive schema fence and its owner locks.
+    /// Hard-delete an empty leaf only, with an explicit selected capability
+    /// for canonical Taxonomy and host cleanup. Never detach products or
+    /// discard schema, SEO or Media references as an implicit side effect.
+    pub async fn delete_category(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        input: super::DeleteCatalogCategoryInput,
+    ) -> CommerceResult<bool> {
+        if tenant_id.is_nil() || actor_id.is_nil() || input.category_id.is_nil()
+            || input.expected_owner_revision <= 0 || input.expected_position < 0
+            || input.expected_parent_id.is_some_and(|id| id.is_nil())
+        {
+            return Err(CommerceError::Validation("invalid category delete identity or revision".into()));
+        }
+        if self.db.get_database_backend() != DatabaseBackend::Postgres {
+            return Err(rustok_core::error::Error::External(
+                "Product category deletion requires PostgreSQL".into(),
+            ).into());
+        }
+        let txn = ProductWriteTransaction::begin_read_committed(&self.db, self.event_bus.clone()).await?;
+        lock_schema_for_policy_write(&txn, tenant_id).await?;
+        let locked = txn.query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT id FROM catalog_categories WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE",
+            vec![tenant_id.into(), input.category_id.into()],
+        )).await?;
+        if locked.is_none() {
+            return Err(CommerceError::Validation("category not found".into()));
+        }
+        self.taxonomy().lock_category_delete_owner_in_tx(
+            &txn, tenant_id, input.category_id, input.expected_owner_revision,
+        ).await?;
+        let owner = load_live_category_owner_in(self, &txn, tenant_id, input.category_id).await?;
+        if owner.parent_id != input.expected_parent_id || owner.position != input.expected_position {
+            return Err(CommerceError::Conflict("category placement changed; reload before deleting".into()));
+        }
+        let dependencies = self.category_delete_dependencies_in(&txn, tenant_id, input.category_id).await?;
+        if !dependencies.is_empty() {
+            return Err(CommerceError::Conflict("category deletion is blocked by existing dependencies".into()));
+        }
+        // Explicitly remove the Product membership first, not via Taxonomy's
+        // foreign-key cascade. Both writes and all events share this transaction.
+        let removed = txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "DELETE FROM catalog_categories WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
+            vec![tenant_id.into(), input.category_id.into()],
+        )).await?;
+        if removed.rows_affected() != 1 {
+            return Err(CommerceError::Conflict("category membership changed before deletion".into()));
+        }
+        let siblings = self.taxonomy().delete_category_in_tx(
+            &txn, tenant_id, input.category_id, input.expected_owner_revision, owner.parent_id,
+        ).await?;
+        let mut seen = HashSet::new();
+        for sibling in siblings {
+            if sibling == input.category_id || !seen.insert(sibling) {
+                return Err(super::taxonomy_projection_error("category deletion returned invalid sibling identities"));
+            }
+            load_live_category_owner_in(self, &txn, tenant_id, sibling).await?;
+            txn.publish_in_tx(tenant_id, Some(actor_id), DomainEvent::CatalogCategoryUpdated {
+                category_id: sibling,
+            }).await?;
+        }
+        txn.publish_in_tx(tenant_id, Some(actor_id), DomainEvent::CatalogCategoryDeleted {
+            category_id: input.category_id,
+        }).await?;
+        record_product_operation_result(&true);
+        txn.commit().await?;
+        Ok(true)
+    }
+
+    /// Reusable owner-local checks, repeated by the delete command under locks.
     async fn category_delete_dependencies_in(
         &self,
         txn: &DatabaseTransaction,

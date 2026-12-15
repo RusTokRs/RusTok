@@ -56,7 +56,7 @@ pub mod translation_target;
 pub use seo_targets::TaxonomyCategorySeoTargetProvider;
 
 #[cfg(feature = "server")]
-pub use category_delete::TaxonomyCategoryDeleteCleanupPort;
+pub use category_delete::{TaxonomyCategoryDeleteCleanupPort, delete_module_leaf_category_in_tx};
 #[cfg(feature = "server")]
 pub use category_hierarchy::{MAX_TAXONOMY_CATEGORY_DEPTH, lock_category_hierarchy_writer_in_tx};
 #[cfg(feature = "server")]

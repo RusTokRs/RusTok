@@ -311,4 +311,13 @@ retention, visibility and delivery path; no additional Media reference is held.
 `ProductCatalogSchemaReadPort::read_category_delete_preflight` is an advisory PostgreSQL-only
 read requiring products:manage. It returns typed known Product and Taxonomy dependency kinds,
 not a deletion permit; the final command must recheck under owner locks and coordinate external
-capability cleanup. GraphQL/Native exposure and actual deletion remain pending.
+capability cleanup. GraphQL/Native exposure remains pending; the embedded command below rechecks these facts.
+
+### Conservative category leaf deletion
+
+`ProductCatalogSchemaWritePort::delete_category` is receipt-backed and requires products:manage.
+It compares positive owner revision and observed parent/position, refuses known Product and
+Taxonomy dependencies, and uses the caller transaction to remove membership and canonical leaf,
+compact siblings and record Product/Taxonomy/Flex deletion evidence. The native adapter requires
+mod-flex and PostgreSQL storage. Route history is removed by canonical hard deletion; public
+redirect/tombstone policy, external consumers, runtime tests and mounted APIs remain pending.

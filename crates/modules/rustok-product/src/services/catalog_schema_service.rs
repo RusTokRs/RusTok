@@ -568,6 +568,15 @@ pub struct CatalogCategoryDeletePreflight {
     pub dependencies: Vec<CatalogCategoryDeleteDependency>,
 }
 
+/// Conservative hard delete of a leaf with no known Product-owned dependencies.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeleteCatalogCategoryInput {
+    pub category_id: Uuid,
+    pub expected_owner_revision: i64,
+    pub expected_parent_id: Option<Uuid>,
+    pub expected_position: i32,
+}
+
 /// Product-owned localized SEO, separate from Taxonomy copy and SEO-module overrides.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogCategorySeoCopy {

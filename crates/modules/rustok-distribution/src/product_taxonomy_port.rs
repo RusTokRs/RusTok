@@ -310,6 +310,48 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         self.read_category_copy_in_tx(txn, tenant_id, category_id, &locale).await
     }
 
+    #[cfg(feature = "mod-flex")]
+    async fn lock_category_delete_owner_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        expected_owner_revision: i64,
+    ) -> Result<(), CommerceError> {
+        rustok_taxonomy::lock_module_term_in_tx(
+            txn, tenant_id, category_id, TaxonomyTermKind::Category, "product",
+        ).await.map_err(map_taxonomy_sync_error)?;
+        let revision = rustok_taxonomy::lock_category_owner_revision_in_tx(
+            txn, tenant_id, category_id,
+        ).await.map_err(map_taxonomy_sync_error)?;
+        if revision.revision != expected_owner_revision {
+            return Err(CommerceError::Conflict("category owner changed; reload before deleting".into()));
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "mod-flex")]
+    async fn delete_category_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        expected_owner_revision: i64,
+        parent_id: Option<Uuid>,
+    ) -> Result<Vec<Uuid>, CommerceError> {
+        let siblings = TaxonomyOwnerCategoryReader::load_module_category_sibling_ids_in(
+            txn, tenant_id, "product", parent_id,
+        ).await.map_err(map_taxonomy_read_error)?;
+        if !siblings.contains(&category_id) {
+            return Err(taxonomy_projection_error("category delete sibling set is incomplete"));
+        }
+        rustok_taxonomy::delete_module_leaf_category_in_tx(
+            txn, tenant_id, category_id, "product", expected_owner_revision,
+            &ProductCategoryFlexCleanup,
+        ).await.map_err(map_taxonomy_sync_error)?;
+        Ok(siblings.into_iter().filter(|id| *id != category_id).collect())
+    }
+
     async fn category_delete_facts_in_tx(
         &self,
         txn: &DatabaseTransaction,
@@ -446,6 +488,30 @@ fn category_image_error(error: TaxonomyError) -> PortError {
             "product.category_image_invalid", "Category image or presentation revision is invalid",
         ),
         _ => category_image_unavailable(),
+    }
+}
+
+#[cfg(feature = "mod-flex")]
+struct ProductCategoryFlexCleanup;
+
+#[cfg(feature = "mod-flex")]
+#[async_trait]
+impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort for ProductCategoryFlexCleanup {
+    async fn cleanup_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> TaxonomyResult<()> {
+        // Clean installed capability data even if the tenant disabled Flex
+        // after authoring it. Missing storage must fail closed, not skip cleanup.
+        flex::delete_generic_attached_values(txn, flex::AttachedEntityRef {
+            tenant_id, entity_type: flex::TAXONOMY_CATEGORY_ENTITY_TYPE, entity_id: category_id,
+        }).await.map_err(|error| TaxonomyError::Database(sea_orm::DbErr::Custom(error.to_string())))?;
+        flex::record_flex_attached_translation_deleted_in_tx(
+            txn, tenant_id, flex::TAXONOMY_CATEGORY_ENTITY_TYPE, category_id,
+        ).await.map_err(|error| TaxonomyError::Database(sea_orm::DbErr::Custom(error.to_string())))?;
+        Ok(())
     }
 }
 

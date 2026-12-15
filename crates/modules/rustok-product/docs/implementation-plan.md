@@ -18,7 +18,7 @@ No compilation, tests, database or browser runs in this pass. Source presence is
 | Category create, localized name/description, slug and parent | Product schema service → transactional Taxonomy sync | Entry path inspected; further validation and integration review pending |
 | Category SEO at creation | Product category SEO storage | Blank copy omitted; unsupported nonblank writes refused before any owner write; two regression definitions unrun (`5fff2ad4c0796d53b3603aee91a20b105d7b71ec`) |
 | Category tree and ordering | Taxonomy hierarchy → Product directory | Snapshot, ordering and cycle checks inspected; mutation review pending |
-| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move and exact-locale copy read/write exposed through GraphQL; owner-local delete preflight added, deletion/Native transport and hierarchy revision pending; no UI controls |
+| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move and exact-locale copy read/write exposed through GraphQL; owner-local delete preflight and conservative embedded leaf delete added; mounted delete/Native transport and hierarchy revision pending; no UI controls |
 | Category image set/replace/remove | Product admission → Taxonomy presentation → Media | Admission source inspected; owner retention, revision and delivery review pending |
 | Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Exact-locale SEO read/replace/clear exposed through GraphQL and receipt-backed owner ports; Native, route metadata, overrides and sitemap review pending |
 | Product create/update/delete, publish/unpublish/archive | CatalogService, command port, receipts, events | Entry points identified; full mutation chain pending |
@@ -105,9 +105,18 @@ Do not change UI code; record any client-only defect separately for maintainer r
   primary Product and navigation/virtual assignments, external clone/group dependencies,
   local schema/attribute/SEO data, and live virtual subtree rules. Rule rows are paged and
   parsed; invalid stored rules fail closed. This is advisory only, not deletion admission:
-  the final command must repeat dependency checks under owner locks and compose Flex,
-  Media, route/history and other capability cleanup before committing. No delete mutation,
-  mounted preflight transport, or runtime verification is claimed.
+  the embedded delete command now repeats checks under owner locks and calls the scoped
+  Taxonomy leaf delete with explicit Flex cleanup; no mounted transport or runtime evidence.
+- Conservative embedded hard delete: requires PostgreSQL and the selected Distribution
+  adapter built with mod-flex (missing capability/storage fails closed); checks Product
+  row, Taxonomy owner revision and observed placement, refuses all listed dependencies,
+  deletes membership explicitly, compacts siblings, records Taxonomy and Flex Translation
+  deletion evidence, and publishes Product deletion/sibling events with the receipt in
+  one transaction. Product-owned SEO/schema rows and Media references must be cleared
+  separately. Canonical route reservations/aliases are removed by Taxonomy hard deletion;
+  public redirect/tombstone policy, other external consumers, placement ABA, PostgreSQL
+  regression and mounted delete/preflight remain open. Added unrun stale-revision
+  Taxonomy source regression. This is not yet a public deletion API.
 - Next backend slice: establish Product-authorized category mutation admission,
   exact current owner revision, descendant/schema impact under the existing tenant
   fence, dependent membership/deletion refusal, SEO and Media cleanup, and selected

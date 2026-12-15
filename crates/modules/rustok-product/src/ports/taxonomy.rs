@@ -195,6 +195,35 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
         ).into())
     }
 
+    /// Lock the exact scoped owner before checking dependencies; no deletion
+    /// is admitted by a provider without the selected cleanup capability.
+    async fn lock_category_delete_owner_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+        _expected_owner_revision: i64,
+    ) -> Result<(), CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category deletion requires an active owner cleanup capability".into(),
+        ).into())
+    }
+
+    /// Delete the canonical leaf and attached capability data in the same
+    /// transaction, returning remaining siblings for Product event publication.
+    async fn delete_category_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+        _expected_owner_revision: i64,
+        _parent_id: Option<Uuid>,
+    ) -> Result<Vec<Uuid>, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category deletion requires an active owner cleanup capability".into(),
+        ).into())
+    }
+
     /// Read direct canonical deletion dependencies in the caller's snapshot.
     async fn category_delete_facts_in_tx(
         &self,
