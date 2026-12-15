@@ -124,6 +124,7 @@ product-selected-galleryOpen = Enlarge photo
 product-selected-galleryClose = Close photo viewer
 product-selected-galleryPrevious = Previous photo
 product-selected-galleryNext = Next photo
+# plural-exempt: gallery position indicator, not a count noun.
 product-selected-galleryPosition = Photo { $index } of { $total }
 product-selected-galleryOriginal = Open original in new tab
 product-selected-galleryZoom = 2× zoom
