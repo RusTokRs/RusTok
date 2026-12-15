@@ -32,7 +32,7 @@ factory = "rustok_rbac_cli::command_provider"
 
 [fba.provider]
 registry = "contracts/rbac-fba-registry.json"
-contract_version = "rbac.permission_decision.v1"
+contract_id = "rbac.permission_decision"
 context = "rustok_api::ports::PortContext"
 error = "rustok_api::ports::PortError"
 profiles = ["admin_permission_decision"]

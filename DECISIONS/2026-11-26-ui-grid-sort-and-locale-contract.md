@@ -45,9 +45,8 @@ a sort change resets the current page.
 
 The header renders a sort control **only** when one of the following holds:
 
-- `sort_cell` is provided — the grid reorders;
-- `on_sort_change` is provided — the caller re-queries;
-- the grid is in server-side pagination mode — the caller owns the query.
+- `sort_cell` is provided in client mode — the grid reorders;
+- `on_sort_change` is provided — the caller re-queries.
 
 Otherwise the header is a plain label. A column never shows an affordance that does
 nothing, and `aria-sort` never claims an order that was not applied.
@@ -74,13 +73,15 @@ already has to allow (a nonce'd `<style>` element). `style-src-attr 'none'` stay
   `ColumnWidths` clamping. No DOM, no Leptos.
 - `rustok-grid-leptos` owns: prop surface, locale resolution, row ordering, and the
   rendering of the header/rows/pager.
+- `packages/rustok-ui-grid` provides the TypeScript equivalent for the shared React
+  table controls in `UI/next`.
 - The **host** (`apps/admin`) owns: CSP, the ambient locale, the Tailwind `@source` roots.
 - Call sites own: column definitions, `sort_cell` and, on multi-table pages, `aria_label`.
 
 ## Invariants
 
-1. A sort control implies a comparator (`sort_cell`), a caller query (`on_sort_change`), or
-   server-side pagination.
+1. A sort control implies a client comparator (`sort_cell`) or a caller query
+   callback (`on_sort_change`).
 2. `aria-sort` reflects only an order that was applied to the rendered rows.
 3. Sorting happens on the full client-side data set, never on the already-sliced page.
 4. Changing sort or filters resets the page to 1.
@@ -119,17 +120,17 @@ The three gates run in `.github/workflows/ui-i18n-verify.yml`.
 
 ## Data, transaction, and concurrency boundary
 
-This contract is presentation-only and owns no persisted state. Grid state (sort, filters,
-selection, page, widths) lives in signals owned by the page; nothing is written to storage
-by the grid. The only durable artefact is the locale the host resolved, which the adapter
-reads and never writes.
+Sort, filters, selection and page live in the grid or in state supplied by the page.
+Only the explicitly enabled column layout is written to browser storage. The host
+continues to own the effective locale.
 
 ## Context dimensions
 
 - `locale` — a tenant/admin UI locale; selects the `GridMessages` catalog.
 - `page` / `page_size` — the operator's viewport into the result set; a change of sort or
   filter resets the page to 1.
-- `column set` — visibility and width are per mount unless the page passes its own signals.
+- `column set` — the declared columns, any caller-controlled widths and any opted-in
+  browser layout determine the current order, visibility and width.
 - `CSP policy` — the host's `style-src`/`style-src-attr` directives constrain *how* geometry
   may be expressed.
 
@@ -148,9 +149,44 @@ reads and never writes.
 - No comparator and no callback → headers are labels (fail closed, never a dead control).
 - No explicit catalog and no ambient locale → catalog default `en`.
 - Unknown `sort_cell` column (returns `CellValue::Empty`) → rows keep their input order.
-- Out-of-range page request → clamped before it is reported to the caller.
+- Programmatic page changes are clamped before reporting them. A direct jump
+  outside the known total leaves the current page selected and shows an error.
 - Inline style attempted anywhere in the UI layer → gate fails the build; the browser would
   have dropped the attribute silently.
+
+## Shared table navigation, layouts and result actions
+
+The same presentation contract applies to tables mounted by the Next.js and
+Leptos admin and storefront hosts. The headless grid owns the page window and
+validation of direct page requests. Numbered controls require a known page
+count. Cursor-based navigation uses the links or actions provided by the list
+owner. The list owner still owns the query and its authority.
+
+Tables with a complete local result can offer a switch between numbered pages
+and continuous scrolling. Expanding the displayed rows preserves the scroll
+position. Returning to numbered pages uses the visible row's page. A server
+owner that offers continuous scrolling supplies the cumulative rows and owns
+the request and merge.
+
+A table may opt into browser-local layouts with an explicit storage key scoped
+to the table and, for authenticated tables, the current tenant and operator.
+The snapshot contains column order, visibility and widths. The adapter validates
+it against the columns available on the current mount and falls back to declared
+defaults when storage is unavailable. Page, sorting, filters, selection and row
+values are excluded from the layout snapshot. No server profile or migration is
+required for a browser-local layout.
+
+Sticky headers require a vertically scrollable table region. A table may also
+freeze an explicit column at either horizontal edge. These options use stylesheet
+rules and leave the host's inline-style restrictions in force. The structural
+`pinned` marker used by column ordering remains independent of visual freezing.
+
+Selecting the displayed rows and selecting all matching rows are distinct
+operator actions. In client mode the grid may select matching rows when it owns
+the complete filtered input. A server page represents only the supplied window.
+The list owner must explicitly provide an action for server-side operations over
+the full query. CSV export uses declared fields and the chosen selection scope.
+The owning module continues to enforce data visibility and mutation authority.
 
 ## Migration and cutover
 
@@ -175,9 +211,8 @@ call site and strictly narrowing for the header affordance.
 
 ## Non-goals
 
-- Virtualization, sticky headers, multi-column sort, export, and width persistence: not
-  implied by this ADR and not implemented. `GridColumnDef::pinned` remains an unimplemented
-  field; the documentation no longer claims pinned columns.
+- Virtualization, multi-column sort, and named layouts synchronized through a server
+  profile are outside this decision.
 - Client-side filtering semantics: filters are still a caller concern.
 - Migrating the remaining raw `<button>`/`<input>`/`<select>` usage in module admin crates to
   the design system — tracked separately by the UI review (§7, P2-2).

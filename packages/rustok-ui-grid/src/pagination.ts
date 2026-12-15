@@ -60,6 +60,39 @@ function normalizePositiveIndex(value: number, fallback = 1): number {
   return Math.trunc(value);
 }
 
+/** Compact numbered navigation. A null item represents a gap of at least two pages. */
+export function paginationItems(page: number, totalPages: number): (number | null)[] {
+  const last = normalizePositiveIndex(totalPages);
+  if (last <= 7) return Array.from({ length: last }, (_, index) => index + 1);
+
+  const current = Math.min(normalizePositiveIndex(page), last);
+  let start = current - 1;
+  let end = current + 1;
+  if (current <= 3) {
+    start = 2;
+    end = 4;
+  } else if (current >= last - 2) {
+    start = last - 3;
+    end = last - 1;
+  }
+
+  const items: (number | null)[] = [1];
+  if (start > 2) items.push(start === 3 ? 2 : null);
+  for (let index = start; index <= end; index++) items.push(index);
+  if (last - end > 1) items.push(last - end === 2 ? last - 1 : null);
+  items.push(last);
+  return items;
+}
+
+/** Accept a direct page request only when it names an existing one-based page. */
+export function parsePageNumber(value: string, totalPages: number): number | null {
+  const input = value.trim();
+  if (!/^\d+$/.test(input)) return null;
+  const page = Number(input);
+  return Number.isSafeInteger(totalPages) && Number.isSafeInteger(page) &&
+    page >= 1 && page <= totalPages ? page : null;
+}
+
 function normalizePageSize(pageSize: number): number {
   // A zero or missing page size is repaired to one, as in `GridPagination::new`, so a caller that
   // forgot to pass one keeps rendering instead of dividing by zero.
@@ -331,8 +364,8 @@ export function normalizePageSizeOptions(
   currentSize: number,
 ): number[] {
   const choices = (options && options.length > 0 ? options : DEFAULT_PAGE_SIZE_OPTIONS)
-    .filter((size) => Number.isFinite(size) && Math.trunc(size) > 0)
-    .map((size) => Math.trunc(size));
+    .map((size) => Math.trunc(size))
+    .filter((size) => Number.isSafeInteger(size) && size > 0);
   const current = normalizePageSize(currentSize);
   if (!choices.includes(current)) choices.push(current);
   return [...new Set(choices)].sort((left, right) => left - right);

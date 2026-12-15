@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { requirePortSurface } from './lib/rust-public-surface.mjs';
+import { rustPublicSymbols } from './lib/rust-public-surface.mjs';
 const root = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
 const json = (path) => JSON.parse(read(path));
@@ -16,34 +16,39 @@ const pkg = json('package.json');
 const lib = read('crates/modules/rustok-email/src/lib.rs');
 const cargo = read('crates/modules/rustok-email/Cargo.toml');
 const ports = read('crates/modules/rustok-email/src/ports.rs');
+const contract = read('crates/modules/rustok-email/ports/src/lib.rs');
+const contractCargo = read('crates/modules/rustok-email/ports/Cargo.toml');
 if (pkg.scripts?.['verify:email:fba'] !== 'node scripts/verify/verify-email-fba.mjs && npm run verify:foundation:fba-runtime-smoke') fail('package script verify:email:fba drift');
 if (pkg.scripts?.['verify:foundation:fba-runtime-smoke'] !== 'node scripts/verify/verify-foundation-fba-runtime-smoke.mjs') fail('package script verify:foundation:fba-runtime-smoke drift');
 if (registry.schema_version !== 1 || registry.module !== 'email' || registry.role !== 'provider' || !['in_progress', 'boundary_ready', 'transport_verified'].includes(registry.status)) fail('registry identity/status drift');
-if (registry.contract_version !== 'email.delivery.v1') fail('contract version drift');
+if (registry.contract_id !== 'email.delivery' || Object.hasOwn(registry, 'contract_version')) fail('unversioned contract identity drift');
 const [port] = registry.ports ?? [];
 if (!port || port.name !== 'EmailDeliveryPort' || !port.operations.includes('send_transactional_email')) fail('EmailDeliveryPort operation missing');
 if (port.context !== 'rustok_api::PortContext' || port.error !== 'rustok_api::PortError') fail('context/error drift');
 if (port.deadline_required !== true || port.idempotency_required !== true) fail('email delivery must keep deadline + write idempotency semantics');
-if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/email-fba-registry.json"') || !manifest.includes('contract_version = "email.delivery.v1"')) fail('manifest FBA provider drift');
-{
-  // The registry names the ports consumers import; the crate root has to publish exactly those,
-  // whichever re-export shape it uses (the wildcard is accepted, explicit lists are preferred).
-  const surface = requirePortSurface(lib, registry);
-  if (!surface.ok) fail(surface.message);
+if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/email-fba-registry.json"') || !manifest.includes('contract_id = "email.delivery"') || /^contract_version\s*=/m.test(manifest)) fail('manifest FBA provider drift');
+const symbols = new Set(rustPublicSymbols(contract).map(({ name }) => name));
+for (const { name } of registry.ports) {
+  if (!symbols.has(name)) fail(`rustok-email-ports does not publish ${name}`);
 }
-for (const marker of ['trait EmailDeliveryPort', 'impl EmailDeliveryPort for crate::EmailService', 'require_email_delivery_policy(&context)?', 'PortCallPolicy::write()', 'validate_delivery_request', 'EmailDeliveryReceipt', 'EmailProviderMode::DisabledNoop', 'PortError::invariant_violation', 'email.idempotency_required']) {
+if (/pub use[^;]*EmailDeliveryPort/.test(lib)) fail('delivery port must be imported from rustok-email-ports');
+if (/^(lettre|tera|sea-orm|rustok-core|rustok-email)\b/m.test(contractCargo)) fail('delivery contract links an implementation dependency');
+for (const marker of ['trait EmailDeliveryPort', 'PortCallPolicy::write()', 'EmailDeliveryReceipt', 'email.idempotency_required']) {
+  if (!contract.includes(marker)) fail(`contract marker missing ${marker}`);
+}
+for (const marker of ['impl EmailDeliveryPort for crate::EmailService', 'require_email_delivery_policy(&context)?', 'validate_delivery_request', 'EmailProviderMode::DisabledNoop', 'PortError::invariant_violation', 'email.idempotency_required']) {
   if (!ports.includes(marker)) fail(`ports marker missing ${marker}`);
 }
 for (const assertion of ['disabled_provider_noop_preserved', 'template_error_not_retryable']) {
   if (!JSON.stringify(registry).includes(assertion)) fail(`registry missing ${assertion}`);
 }
-if (!ports.includes('Serialize, Deserialize')) fail('FBA DTOs must be serializable');
+if (!contract.includes('Serialize, Deserialize')) fail('FBA DTOs must be serializable');
 if (!plan.includes('## FFA/FBA status block') || !plan.includes(`- FBA status: \`${registry.status}\``) || !plan.includes(registryPath) || !plan.includes('EmailDeliveryPort') || !plan.includes('email-contract-test-static-matrix.json')) fail('local plan FBA evidence drift');
 const emailRow = central.split('\n').find((line) => line.startsWith('| `email` |'));
 if (!emailRow?.includes(registryPath) || !emailRow.includes(`| \`${registry.status}\` |`)) fail('central readiness board drift');
 if (registry.status === 'transport_verified' && evidence.status !== 'runtime_verified') fail('transport_verified email requires runtime_verified evidence');
 if (evidence.schema_version !== 1 || evidence.module !== 'email' || !['targeted_contract_tests_added_uncompiled', 'runtime_verified'].includes(evidence.status)) fail('evidence identity drift');
-if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-email-fba.mjs' || evidence.contract_version !== registry.contract_version) fail('evidence source/runner/version drift');
+if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-email-fba.mjs' || evidence.contract_id !== registry.contract_id || Object.hasOwn(evidence, 'contract_version')) fail('evidence source/runner/contract identity drift');
 if (!sameSet(evidence.profiles, registry.contract_tests.profiles)) fail('evidence profile drift');
 const rc = registry.contract_tests.cases.find((entry) => entry.operation === 'send_transactional_email');
 const ec = evidence.cases.find((entry) => entry.operation === 'send_transactional_email');

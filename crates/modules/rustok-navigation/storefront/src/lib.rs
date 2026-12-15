@@ -40,4 +40,4 @@ pub use model::{
     StorefrontMenu, StorefrontMenuItem, StorefrontMenuLocation, StorefrontNavigationSnapshot,
 };
 pub use transport::{NavigationTransportError, fetch_active_menu};
-pub use ui::{NavigationHeaderMenu, NavigationSnapshotProvider, NavigationView};
+pub use ui::{NavigationHeaderMenu, NavigationMenuFallbacks, NavigationSnapshotProvider, NavigationView};

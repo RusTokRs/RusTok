@@ -68,3 +68,14 @@ test('owner choices preserve inheritance, explicit refusal and unrelated setting
   assert.deepEqual(settingsChoices(raw, [{ ...field, options: [false] }]), []);
   assert.deepEqual(settingsChoices(raw, []), []);
 });
+
+test('hidden dependencies are redacted and exact hidden values or absence restored on submission', async () => {
+  const { redactSettingsKeys, submitSettingsJson } = await import('./module-settings-json.ts');
+  const original = '{"shop":"saved","forum":9007199254740993,"visible":"old"}';
+  const hidden = ['shop', 'forum', 'absent'];
+  assert.deepEqual(JSON.parse(redactSettingsKeys(original, hidden)), { visible: 'old' });
+  const draft = '{"shop":"manually entered","absent":"manually entered","visible":"new"}';
+  assert.equal(submitSettingsJson(draft, original, hidden),
+    '{"shop":"saved","visible":"new","forum":9007199254740993}');
+  assert.throws(() => submitSettingsJson('{"visible":"new"}', '{', hidden));
+});

@@ -68,6 +68,7 @@ pub struct BuyerAxisOptionView {
     pub value: String,
     pub label: String,
     pub disabled: bool,
+    pub image_url: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuyerAxisView {
@@ -77,11 +78,16 @@ pub struct BuyerAxisView {
     pub options: Vec<BuyerAxisOptionView>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuyerPriceView {
+    pub current: String,
+    pub compare_at: Option<(String, String)>,
+    pub discount: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuyerView {
-    pub axes: Vec<BuyerAxisView>,
     pub currencies: Vec<String>,
-    pub selected_sku: Option<String>,
-    pub price: Option<String>,
+    pub price: Option<BuyerPriceView>,
     pub observed_at: Option<String>,
     pub status: String,
     pub can_purchase: bool,
@@ -213,6 +219,40 @@ pub fn selected_variant<'a>(
         .find(|variant| tuple(variant) == *values)
 }
 
+/// Both share adapters call `build_input` before selection; it validates
+/// tuple uniqueness. Incomplete axes therefore yield only a Product link.
+pub(crate) fn share_variant_id<'a>(
+    product: &'a ProductDetail,
+    values: &BTreeMap<String, String>,
+) -> Option<&'a str> {
+    selected_variant(product, values).map(|variant| variant.id.as_str())
+}
+
+pub(crate) fn public_product_share_href(
+    base: &str,
+    product_id: &str,
+    variant_id: Option<&str>,
+) -> Option<String> {
+    // Use a route shape, not the current URL or buyer quote selectors.
+    let base = base.split(['?', '#']).next()?;
+    if !base.starts_with('/') || base.starts_with("//")
+        || base.chars().any(|ch| ch == '\\' || ch.is_control())
+    {
+        return None;
+    }
+    let product_id = uuid::Uuid::parse_str(product_id).ok().filter(|id| !id.is_nil())?;
+    let variant_id = variant_id
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .filter(|id| !id.is_nil());
+    Some(rustok_ui_core::apply_ui_query_pairs(
+        base,
+        &[
+            ("product_id", Some(product_id.to_string())),
+            ("variant_id", variant_id.map(|id| id.to_string())),
+        ],
+    ))
+}
+
 pub fn build_input(
     product: &ProductDetail,
     route: &UiRouteContext,
@@ -304,6 +344,22 @@ pub fn change_currency(input: &BuyerInput, currency: String) -> BuyerInput {
     next.request.region_id = None;
     next.request.price_list_id = None;
     next
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QuantityStep {
+    Decrease,
+    Increase,
+}
+
+/// Only an explicit increase can repair malformed input. An unavailable step
+/// emits no quantity and leaves the current buyer/quote generation untouched.
+pub(crate) fn step_quantity(value: &str, step: QuantityStep) -> Option<i32> {
+    let quantity = parse_pricing_route_quantity(Some(value)).ok().flatten();
+    match step {
+        QuantityStep::Decrease => quantity.filter(|quantity| *quantity > 1)?.checked_sub(1),
+        QuantityStep::Increase => quantity.map_or(Some(1), |quantity| quantity.checked_add(1)),
+    }
 }
 
 pub fn change_quantity(input: &BuyerInput, quantity_text: String) -> BuyerInput {
@@ -459,6 +515,63 @@ pub fn observe_quote(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Availability {
+    InStock,
+    OutOfStock,
+    AvailableToOrder,
+    QuantityUnavailable,
+}
+
+impl Availability {
+    pub(crate) fn label(self, locale: Option<&str>) -> String {
+        let (key, fallback) = match self {
+            Self::InStock => ("product.buyer.availabilityInStock", "In stock"),
+            Self::OutOfStock => ("product.buyer.availabilityOutOfStock", "Out of stock"),
+            Self::AvailableToOrder => ("product.buyer.availabilityToOrder", "Available to order"),
+            Self::QuantityUnavailable => (
+                "product.buyer.availabilityQuantityUnavailable",
+                "Requested quantity unavailable",
+            ),
+        };
+        t(locale, key, fallback)
+    }
+}
+
+/// Exact article identifier, never the internal SKU UUID. Like other buyer
+/// selections, callers supply a tuple from the verified Product input.
+pub(crate) fn selected_sku<'a>(
+    product: &'a ProductDetail,
+    values: &BTreeMap<String, String>,
+) -> Option<&'a str> {
+    selected_variant(product, values)?.sku.as_deref()
+        .map(str::trim).filter(|sku| !sku.is_empty())
+}
+
+/// A display-only snapshot, independent of Pricing and the Cart purchase gate.
+pub(crate) fn selected_availability(
+    product: &ProductDetail,
+    input: &BuyerInput,
+) -> Option<Availability> {
+    let variant = selected_variant(product, &input.values)?;
+    let quantity = parse_pricing_route_quantity(Some(&input.quantity_text))
+        .ok()
+        .flatten()
+        .unwrap_or(1);
+    let physical_stock = variant.inventory_quantity;
+    let may_backorder = variant.inventory_policy == "continue";
+    let availability = if !variant.in_stock || (!may_backorder && physical_stock <= 0) {
+        Availability::OutOfStock
+    } else if quantity <= physical_stock {
+        Availability::InStock
+    } else if may_backorder {
+        Availability::AvailableToOrder
+    } else {
+        Availability::QuantityUnavailable
+    };
+    Some(availability)
+}
+
 pub fn build_view(
     product: &ProductDetail,
     input: &BuyerInput,
@@ -526,17 +639,26 @@ pub fn build_view(
         currencies.sort();
     }
     BuyerView {
-        axes: axis_views(product, &input.values),
         currencies,
-        selected_sku: variant.and_then(|variant| variant.sku.clone()),
         price: price.map(|price| {
-            super::format_product_price(
-                locale,
-                &price.currency_code,
-                &price.amount,
-                price.compare_at_amount.as_deref(),
-                price.discount_percent.as_deref(),
-            )
+            let compare_at = price.compare_at_amount.as_deref()
+                .filter(|amount| price.on_sale && !amount.trim().is_empty())
+                .map(|amount| {
+                    let amount = format!("{} {amount}", price.currency_code);
+                    let label = crate::i18n::format(
+                        locale,
+                        "product.selected.compareAt",
+                        Some(&rustok_ui_i18n::fluent_args!("value" => amount.clone())),
+                        &format!("Compare-at price: {amount}"),
+                    );
+                    (amount, label)
+                });
+            BuyerPriceView {
+                current: format!("{} {}", price.currency_code, price.amount),
+                compare_at,
+                discount: price.discount_percent.as_deref().filter(|value| price.on_sale && !value.trim().is_empty())
+                    .map(|value| format!("-{value}%")),
+            }
         }),
         observed_at: quote.and_then(|quote| quote.resolved_at.clone()),
         status: t(
@@ -556,29 +678,39 @@ pub fn axis_views(
     product: &ProductDetail,
     values: &BTreeMap<String, String>,
 ) -> Vec<BuyerAxisView> {
+    // The storefront projection already resolves authorized public delivery
+    // URLs. Look up by Product attachment identity, never by Media asset ID.
+    let gallery: BTreeMap<_, _> = product.images.iter().filter_map(|image| {
+        let attachment = image.id.as_deref()?;
+        let url = image.url.trim();
+        (!url.is_empty()).then_some((attachment, url))
+    }).collect();
     let mut axes = product.variant_axes.iter().collect::<Vec<_>>();
     axes.sort_by_key(|axis| (axis.position, &axis.attribute_id));
     axes.into_iter()
         .map(|axis| {
-            let available = product
-                .variants
-                .iter()
-                .filter(|variant| {
-                    variant.axis_values.iter().all(|value| {
-                        value.attribute_id == axis.attribute_id
-                            || values
-                                .get(&value.attribute_id)
-                                .is_none_or(|picked| picked == &value.option_id)
-                    })
+            // Presence means enabled. A missing or divergent attachment stays
+            // None even when a later compatible SKU has a photo.
+            let mut candidates = BTreeMap::<&str, Option<&str>>::new();
+            for variant in product.variants.iter().filter(|variant| {
+                variant.axis_values.iter().all(|value| {
+                    value.attribute_id == axis.attribute_id
+                        || values
+                            .get(&value.attribute_id)
+                            .is_none_or(|picked| picked == &value.option_id)
                 })
-                .flat_map(|variant| {
-                    variant
-                        .axis_values
-                        .iter()
-                        .filter(|value| value.attribute_id == axis.attribute_id)
-                        .map(|value| value.option_id.as_str())
-                })
-                .collect::<BTreeSet<_>>();
+            }) {
+                for value in variant.axis_values.iter().filter(|value| value.attribute_id == axis.attribute_id) {
+                    let attachment = variant.image_id.as_deref();
+                    candidates.entry(value.option_id.as_str())
+                        .and_modify(|current| {
+                            if *current != attachment {
+                                *current = None;
+                            }
+                        })
+                        .or_insert(attachment);
+                }
+            }
             let mut options = axis.allowed_values.iter().collect::<Vec<_>>();
             options.sort_by_key(|option| (option.position, &option.option_id));
             BuyerAxisView {
@@ -590,7 +722,13 @@ pub fn axis_views(
                     .map(|option| BuyerAxisOptionView {
                         value: option.option_id.clone(),
                         label: option.value.clone(),
-                        disabled: !available.contains(option.option_id.as_str()),
+                        disabled: !candidates.contains_key(option.option_id.as_str()),
+                        image_url: candidates
+                            .get(option.option_id.as_str())
+                            .copied()
+                            .flatten()
+                            .and_then(|id| gallery.get(id).copied())
+                            .map(str::to_owned),
                     })
                     .collect(),
             }
@@ -785,6 +923,8 @@ pub fn reset_href(route: &UiRouteContext) -> String {
 #[derive(Clone, Debug)]
 pub struct BuyerLabels {
     pub quantity: String,
+    pub decrease_quantity: String,
+    pub increase_quantity: String,
     pub currency: String,
     pub not_selected: String,
     pub sku: String,
@@ -796,6 +936,7 @@ pub struct BuyerLabels {
     pub selection_link: String,
     pub inspect_cart: String,
     pub open_cart: String,
+    pub checkout: String,
     pub reset_cart: String,
     pub observation: String,
     pub javascript: String,
@@ -806,6 +947,8 @@ pub fn labels(locale: Option<&str>) -> BuyerLabels {
     let text = |key: &str, fallback: &str| t(locale, &format!("product.buyer.{key}"), fallback);
     BuyerLabels {
         quantity: text("quantity", "Quantity"),
+        decrease_quantity: text("decreaseQuantity", "Decrease quantity"),
+        increase_quantity: text("increaseQuantity", "Increase quantity"),
         currency: text("currency", "Currency"),
         not_selected: text("notSelected", "Not selected"),
         sku: text("sku", "SKU"),
@@ -817,6 +960,7 @@ pub fn labels(locale: Option<&str>) -> BuyerLabels {
         selection_link: text("selectionLink", "Link to this selection"),
         inspect_cart: text("inspectCart", "Inspect cart"),
         open_cart: text("openCart", "Open shopping cart"),
+        checkout: text("checkout", "Checkout"),
         reset_cart: text(
             "resetCart",
             "Reset cart reference (does not delete the cart)",
@@ -857,6 +1001,72 @@ mod tests {
             "variantAxes": [axis(10,11,12), axis(20,21,22)], "variants": [variant(3,11,21), variant(4,12,22)] })).unwrap()
     }
     #[test]
+    fn axis_swatch_requires_all_compatible_skus_to_share_a_deliverable_attachment() {
+        let mut product = product();
+        let photo = |attachment, media, url: &str| crate::model::ProductImage {
+            id: Some(id(attachment)),
+            media_id: id(media),
+            url: url.to_owned(),
+            alt_text: None,
+            position: 0,
+        };
+        product.images = vec![
+            photo(90, 100, "/photo-a.webp"),
+            photo(91, 101, "/photo-b.webp"),
+            photo(92, 102, "  "),
+        ];
+        product.variants[0].image_id = Some(id(90));
+        let mut second = product.variants[0].clone();
+        second.id = id(5);
+        second.axis_values[1].option_id = id(22);
+        second.combination_identity = Some(format!("{}:{};{}:{}", id(10), id(11), id(20), id(22)));
+        product.variants.push(second);
+        let choice = |product: &ProductDetail, other: Option<u32>, option: u32| {
+            let selection = other.map(|value| BTreeMap::from([(id(20), id(value))])).unwrap_or_default();
+            axis_views(product, &selection).into_iter()
+                .find(|axis| axis.attribute_id == id(10)).unwrap().options.into_iter()
+                .find(|entry| entry.value == id(option)).unwrap()
+        };
+
+        assert_eq!(choice(&product, None, 11).image_url.as_deref(), Some("/photo-a.webp"));
+        product.variants[2].image_id = Some(id(91));
+        assert!(choice(&product, None, 11).image_url.is_none());
+        assert_eq!(choice(&product, Some(21), 11).image_url.as_deref(), Some("/photo-a.webp"));
+        assert_eq!(choice(&product, Some(22), 11).image_url.as_deref(), Some("/photo-b.webp"));
+        let disabled = choice(&product, Some(21), 12);
+        assert!(disabled.disabled && disabled.image_url.is_none());
+
+        for attachment in [None, Some(id(92)), Some(id(100))] {
+            product.variants[2].image_id = attachment;
+            let text_only = choice(&product, Some(22), 11);
+            assert!(!text_only.disabled && text_only.image_url.is_none());
+            assert!(choice(&product, None, 11).image_url.is_none());
+        }
+    }
+
+    #[test]
+    fn share_links_keep_only_portable_product_and_variant_identity() {
+        let product = product();
+        let partial = BTreeMap::from([(id(10), id(11))]);
+        assert!(share_variant_id(&product, &partial).is_none());
+        let exact = BTreeMap::from([(id(10), id(11)), (id(20), id(21))]);
+        assert_eq!(share_variant_id(&product, &exact), Some(product.variants[0].id.as_str()));
+        assert_eq!(
+            public_product_share_href(
+                "/ru/modules/products?search=boots&currency=RUB&cart_id=secret#description",
+                &id(1),
+                Some(&id(2)),
+            ),
+            Some(format!("/ru/modules/products?product_id={}&variant_id={}", id(1), id(2))),
+        );
+        assert_eq!(
+            public_product_share_href("/ru/modules/products", &id(1), Some("unknown")),
+            Some(format!("/ru/modules/products?product_id={}", id(1))),
+        );
+        assert_eq!(public_product_share_href("//outside.example", &id(1), None), None);
+    }
+
+    #[test]
     fn sparse_tuples_and_snapshot_route_identity_are_not_inferred_or_repaired() {
         let product = product();
         validate_product(&product).unwrap();
@@ -886,7 +1096,60 @@ mod tests {
     }
 
     #[test]
-    fn buyer_view_never_exposes_variant_id_as_a_missing_sku() {
+    fn quantity_steps_are_bounded_and_invalid_input_only_recovers_upward() {
+        use QuantityStep::{Decrease, Increase};
+
+        assert_eq!(step_quantity("1", Decrease), None);
+        assert_eq!(step_quantity(" 002 ", Decrease), Some(1));
+        assert_eq!(step_quantity(" 002 ", Increase), Some(3));
+        assert_eq!(step_quantity("2147483646", Increase), Some(i32::MAX));
+        assert_eq!(step_quantity("2147483647", Increase), None);
+        assert_eq!(step_quantity("2147483647", Decrease), Some(i32::MAX - 1));
+        for invalid in ["", "0", "-1", "1.5", "2x", "2147483648"] {
+            assert_eq!(step_quantity(invalid, Decrease), None);
+            assert_eq!(step_quantity(invalid, Increase), Some(1));
+        }
+    }
+
+    #[test]
+    fn availability_uses_exact_selection_and_quantity_without_a_quote() {
+        let mut product = product();
+        let route = UiRouteContext {
+            query: BTreeMap::from([("variant_id".into(), id(3))]),
+            ..Default::default()
+        };
+        let mut input = build_input(&product, &route, &route_input(&route).unwrap()).unwrap();
+        assert!(input.request.currency_code.is_none());
+        let availability = |product: &ProductDetail, input: &BuyerInput| {
+            selected_availability(product, input)
+        };
+
+        input.quantity_text = "4".into();
+        assert_eq!(availability(&product, &input), Some(Availability::InStock));
+        input.quantity_text = "5".into();
+        assert_eq!(availability(&product, &input), Some(Availability::QuantityUnavailable));
+
+        product.variants[0].inventory_policy = "continue".into();
+        assert_eq!(availability(&product, &input), Some(Availability::AvailableToOrder));
+        product.variants[0].inventory_quantity = 0;
+        assert_eq!(availability(&product, &input), Some(Availability::AvailableToOrder));
+        product.variants[0].in_stock = false;
+        assert_eq!(availability(&product, &input), Some(Availability::OutOfStock));
+
+        product.variants[0].in_stock = true;
+        product.variants[0].inventory_policy = "deny".into();
+        assert_eq!(availability(&product, &input), Some(Availability::OutOfStock));
+        product.variants[0].inventory_quantity = 1;
+        input.quantity_text = "invalid".into();
+        assert_eq!(availability(&product, &input), Some(Availability::InStock));
+        assert!(quote_request(&product, &input).is_err());
+
+        input.values.remove(&id(20));
+        assert_eq!(availability(&product, &input), None);
+    }
+
+    #[test]
+    fn selected_article_sku_is_exact_trimmed_and_never_invents_a_missing_code() {
         let mut product = product();
         let input = BuyerInput {
             values: BTreeMap::from([(id(10), id(11)), (id(20), id(21))]),
@@ -904,23 +1167,13 @@ mod tests {
             },
         };
 
-        let view = build_view(
-            &product,
-            &input,
-            BuyerQuoteCycle::default(),
-            None,
-            Some("en"),
-        );
-        assert_eq!(view.selected_sku, None);
+        assert_eq!(selected_sku(&product, &input.values), None);
+        product.variants[0].sku = Some("   ".into());
+        assert_eq!(selected_sku(&product, &input.values), None);
 
-        product.variants[0].sku = Some("SKU-003".into());
-        let view = build_view(
-            &product,
-            &input,
-            BuyerQuoteCycle::default(),
-            None,
-            Some("en"),
-        );
-        assert_eq!(view.selected_sku.as_deref(), Some("SKU-003"));
+        product.variants[0].sku = Some(" SKU-003 ".into());
+        product.variants[0].in_stock = false;
+        assert_eq!(selected_sku(&product, &input.values), Some("SKU-003"));
+        assert_eq!(selected_sku(&product, &BTreeMap::from([(id(10), id(11))])), None);
     }
 }

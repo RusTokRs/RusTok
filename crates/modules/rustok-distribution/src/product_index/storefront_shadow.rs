@@ -37,6 +37,10 @@ pub(crate) enum ProductStorefrontIndexShadowError {
         "Product Storefront title search stays on the owner until literal-search parity is proven"
     )]
     TitleSearchOwnerNative,
+    #[error("Product storefront tag membership must be resolved by the Product owner")]
+    TagFilterOwnerNative,
+    #[error("price filter must be evaluated by the selected Product and Pricing owners")]
+    PriceFilterOwnerNative,
     #[error(
         "resolved Product attribute filters do not match the owner Storefront filter identities"
     )]
@@ -95,6 +99,8 @@ pub(crate) fn build_product_storefront_index_shadow_query(
         .map_err(|_| ProductStorefrontIndexShadowError::InvalidPagination)?;
 
     reject_owner_title_search(owner.search.as_deref())?;
+    reject_owner_tag_filter(owner.tag_id)?;
+    reject_owner_price_filter(owner.price_filter.as_ref())?;
     let attribute_filters = resolved_attribute_filters_to_index(owner, resolved_attribute_filters)?;
 
     let mut filters = vec![
@@ -164,6 +170,24 @@ pub(crate) fn build_product_storefront_index_shadow_query(
             .with_localized_projection_fallback(LocalizedProjectionFallback::Null)
             .with_identity_order_direction(direction),
     )
+}
+
+pub(crate) fn reject_owner_tag_filter(
+    tag_id: Option<Uuid>,
+) -> Result<(), ProductStorefrontIndexShadowError> {
+    if tag_id.is_some() {
+        return Err(ProductStorefrontIndexShadowError::TagFilterOwnerNative);
+    }
+    Ok(())
+}
+
+pub(crate) fn reject_owner_price_filter(
+    price_filter: Option<&rustok_product::StorefrontPriceFilter>,
+) -> Result<(), ProductStorefrontIndexShadowError> {
+    if price_filter.is_some() {
+        return Err(ProductStorefrontIndexShadowError::PriceFilterOwnerNative);
+    }
+    Ok(())
 }
 
 pub(crate) fn reject_owner_title_search(

@@ -146,6 +146,8 @@ impl CargoDiagnostics {
             selected.insert(path, &target.path);
             selected.entry(canonical).or_insert(&target.path);
         }
+        // Cache resolutions of non-exact span paths across repeated diagnostics.
+        let mut aliases = BTreeMap::new();
         let mut by_file: BTreeMap<PathBuf, Vec<Observation>> = BTreeMap::new();
         let mut build_succeeded = None;
 
@@ -178,9 +180,17 @@ impl CargoDiagnostics {
                         continue;
                     };
                     for span in message.spans.into_iter().filter(|span| span.is_primary) {
-                        if let Some(target) = selected.get(&root.join(&span.file_name)) {
+                        let span_path = root.join(&span.file_name);
+                        let target = selected.get(&span_path).copied().or_else(|| {
+                            *aliases.entry(span_path.clone()).or_insert_with(|| {
+                                fs::canonicalize(&span_path)
+                                    .ok()
+                                    .and_then(|canonical| selected.get(&canonical).copied())
+                            })
+                        });
+                        if let Some(target) = target {
                             by_file
-                                .entry((*target).clone())
+                                .entry(target.clone())
                                 .or_default()
                                 .push(Observation {
                                     lint,
@@ -207,7 +217,7 @@ impl CargoDiagnostics {
             return Ok(Vec::new());
         };
         let lines: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
-        let file = path.to_string_lossy().replace('\\', "/");
+        let file = crate::source::report_path(path);
         let mut findings = BTreeMap::new();
         for Observation { lint, span, code } in observations {
             let first = span.line_start.saturating_sub(1);

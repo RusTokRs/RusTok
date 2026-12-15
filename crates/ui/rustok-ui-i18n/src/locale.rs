@@ -199,7 +199,8 @@ pub fn locale_text_direction(locale: &str) -> Option<TextDirection> {
 /// 1. Requested catalog locale from most-specific to least-specific.
 /// 2. If a request has a region but no script, CLDR likely-subtag data adds the
 ///    inferred script branch before the base language (`zh-TW` -> `zh-Hant`).
-///    Same-language CLDR regional parents precede generic language/script parents.
+///    Same-language CLDR regional parents and their equivalent script spellings
+///    precede generic language/script parents.
 /// 3. Valid extension-free default locale from most-specific to least-specific.
 /// 4. Canonical platform fallback (`"en"`).
 ///
@@ -208,7 +209,8 @@ pub fn locale_text_direction(locale: &str) -> Option<TextDirection> {
 /// hyphen at a time can manufacture an arbitrary partial-variant parent. The
 /// fallback therefore removes all variants together before region and script.
 /// Valid locale extensions are ignored for catalog selection only after the full
-/// locale has been parsed and validated.
+/// locale has been parsed and validated. An undetermined language (`und`)
+/// contributes only its exact catalog identity, without structural parents.
 pub fn locale_candidates(locale: Option<&str>, default_locale: &str) -> Vec<String> {
     let mut candidates = Vec::new();
 
@@ -245,9 +247,16 @@ fn push_locale_candidate_internal(candidates: &mut Vec<String>, locale: Option<&
 }
 
 fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIdentifier) {
+    push_langid_candidate(candidates, &langid);
+    // Without a determined language there is no language-specific catalog
+    // inheritance. Match the exact catalog identity only; the caller's
+    // configured default and platform fallback remain separate.
+    if langid.language.as_str() == "und" {
+        return;
+    }
+
     // Keep literal unknown-marker keys first, then treat Zzzz/ZZ as absent
     // for fallback inference just as the Dart locale owner does.
-    push_langid_candidate(candidates, &langid);
     let mut removed_unknown_marker = false;
     if langid
         .script
@@ -368,6 +377,10 @@ fn push_cldr_regional_parents(candidates: &mut Vec<String>, langid: &LanguageIde
             break;
         };
         push_langid_candidate(candidates, &candidate);
+        // Preserve the CLDR parent's spelling, then try its equivalent regional
+        // spelling before broader parents, without dropping conflicting scripts.
+        let regional_script = regional_script_branch(&candidate);
+        push_regional_equivalent(candidates, &candidate, regional_script.as_ref());
         visited.push(region);
         locale = parent;
         likely_script = parent_likely_script;

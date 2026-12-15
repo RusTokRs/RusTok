@@ -72,6 +72,54 @@ channel visibility, deterministic published landing artifacts and page routes.
   Existing page drafts and published artifacts are not rewritten by a starter update.
 - Enforce `pages:*` permissions in adapters and services.
 
+## Channel homepages
+
+In Pages → Homepages, select the Channel, then its shared assignments or one of its
+real delivery targets. A single channel does not need a channel picker. An
+assignment refers to a reviewed published page in the chosen language. The
+picker searches by title or slug and shows only exact-language published
+landings visible to the selected channel. It never reads editor drafts or
+renders artifact HTML. The save command independently rechecks the live
+publication and visibility; if a previously assigned page is no longer
+eligible, it can still be cleared without selecting an invalid replacement.
+Web targets
+can override it, and removing that override uses the current shared assignment in
+the same channel. Adding a target does not copy records or require a write to
+Pages; the new target sees the shared values immediately. Changes never cross
+channel boundaries. A channel with no applicable assignment keeps its normal
+built-in view. Non-web targets can inspect inheritance but this workspace does not
+promise a Page Builder renderer for them or expose web URL settings.
+
+Shop, Blog, Forum and category decoration appear only if the required modules are
+enabled in the selected channel. These assignments do not change Product,
+navigation, checkout or existing URLs. Channel owns the stored configuration and
+the revision used for updates; Pages owns the published artifact and rechecks its
+tenant, channel visibility, language and integrity on every public read.
+
+The separate Web URLs panel uses the same revision. It configures the localized
+Shop, Blog and Forum index paths and whether to display a language prefix. These
+are Web delivery settings, not content assignments. Empty target values inherit
+from that channel; a reserved section default can opt a target back into its
+native path. Changes to the index do not change article, feed, topic or category
+addresses. Mobile targets do not see or apply Web aliases.
+
+The **Product Showcase** starter contains the combined live-catalog container.
+When Commerce and Product are enabled, a draft can instead use the separate
+**Categories (Shop homepage)** and **New arrivals (Shop homepage)** blocks
+from the Commerce palette. Publish and assign the page to Shop to load current
+Product data inside the layout. A dedicated slot takes precedence over the
+old combined container; duplicates of a slot are ignored after the first,
+regardless of the configured count. In the classic inspector, set **New arrivals**
+to 4, 8 (default), or 12 products and save and publish the page. The old combined
+container remains at 8. Reviewed publish preserves inert markers, not a catalog snapshot. Existing
+drafts and publications are not rewritten, and the editor canvas does not
+fetch live storefront data.
+
+An additive Channel migration copies prior module homepage selections to the
+then-default active channel per tenant. It never replaces an existing profile
+or copies a legacy assignment to other channels. Where no channel records
+exist, legacy single-site configuration remains readable.
+
 ## Architecture
 
 ```text

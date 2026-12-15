@@ -30,27 +30,33 @@ impl FilterCommitMode {
     }
 }
 
-/// Local editing state of a text control.
-///
-/// `base` is the externally applied value at the moment editing started. While
-/// it still matches the incoming value, the user's draft wins; as soon as the
-/// outside world changes the filter (reset, restore from URL, another tab) the
-/// draft is silently dropped. This keeps the control semi-controlled *without*
-/// writing to signals during rendering.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct TextDraft {
-    base: String,
-    text: String,
-    editing: bool,
+/// A control can commit only the draft started against the current owner value.
+#[derive(Clone, Debug, PartialEq)]
+struct Draft<T> {
+    base: T,
+    value: T,
 }
 
-/// Same idea as [`TextDraft`], for the two inputs of a numeric range.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct RangeDraft {
-    base: (String, String),
-    min: String,
-    max: String,
-    editing: bool,
+impl<T: PartialEq + Clone> Draft<T> {
+    fn pending(draft: Option<&Self>, current: &T) -> Option<T> {
+        draft.filter(|draft| &draft.base == current).map(|draft| draft.value.clone())
+    }
+}
+
+type Bounds = (String, String);
+
+enum BoundInput {
+    Minimum(String),
+    Maximum(String),
+}
+
+impl BoundInput {
+    fn apply(self, (min, max): Bounds) -> Bounds {
+        match self {
+            Self::Minimum(value) => (value, max),
+            Self::Maximum(value) => (min, value),
+        }
+    }
 }
 
 fn text_of(value: &Option<FilterValue>) -> String {
@@ -94,11 +100,11 @@ pub fn GridFilterCell(
     /// Emitted with `(column_id, value)` whenever a new value is published.
     on_change: EventHandler<(String, FilterValue)>,
 ) -> Element {
-    let messages = try_consume_context::<rustok_grid::GridMessages>().unwrap_or_default();
+    let messages = crate::grid_messages();
     // Hooks are called unconditionally, before the match: the rules of hooks
     // do not allow the number of hooks to depend on the filter type.
-    let text_draft = use_signal(TextDraft::default);
-    let range_draft = use_signal(RangeDraft::default);
+    let text_draft = use_signal(|| None::<Draft<String>>);
+    let range_draft = use_signal(|| None::<Draft<Bounds>>);
 
     let title = column_title.unwrap_or_default();
     let label = |suffix: &str| {
@@ -113,24 +119,23 @@ pub fn GridFilterCell(
         GridFilterType::Text { placeholder } => {
             let external = text_of(&current_value);
             let mut draft = text_draft;
-            let displayed = {
-                let state = draft.read();
-                if state.editing && state.base == external {
-                    state.text.clone()
-                } else {
-                    external.clone()
-                }
-            };
-
+            let displayed = Draft::pending(draft.read().as_ref(), &external)
+                .unwrap_or_else(|| external.clone());
             let live = commit_mode.is_live();
             let placeholder = placeholder.unwrap_or_else(|| messages.text("grid.search"));
             let aria_label = label("");
-
             let id_input = column_id.clone();
-            let id_commit = column_id.clone();
-            let id_keys = column_id;
             let ext_input = external.clone();
-            let ext_commit = external;
+            // Enter, change and blur may all fire for a single edit. Consume
+            // the pending value once and reject it after an owner reset.
+            let mut commit = move || {
+                let pending = draft.take();
+                if let Some(value) = Draft::pending(pending.as_ref(), &external) {
+                    on_change.call((column_id.clone(), FilterValue::Text(value)));
+                }
+            };
+            let mut on_blur = commit.clone();
+            let mut on_enter = commit.clone();
 
             rsx! {
                 div { class: "relative w-full",
@@ -143,46 +148,23 @@ pub fn GridFilterCell(
                         oninput: move |ev| {
                             let value = ev.value();
                             if live {
-                                draft.set(TextDraft::default());
                                 on_change.call((id_input.clone(), FilterValue::Text(value)));
                             } else {
-                                draft
-                                    .set(TextDraft {
-                                        base: ext_input.clone(),
-                                        text: value,
-                                        editing: true,
-                                    });
+                                draft.set(Some(Draft { base: ext_input.clone(), value }));
                             }
                         },
-                        // Fires on blur and on Enter — the browser's own
-                        // definition of "the user is done typing".
-                        onchange: move |ev| {
-                            let value = ev.value();
-                            draft.set(TextDraft::default());
-                            if value != ext_commit {
-                                on_change.call((id_commit.clone(), FilterValue::Text(value)));
+                        onchange: move |_| commit(),
+                        onblur: move |_| on_blur(),
+                        onkeydown: move |ev| match ev.key() {
+                            Key::Escape => {
+                                ev.stop_propagation();
+                                draft.set(None);
                             }
-                        },
-                        onkeydown: move |ev| {
-                            match ev.key().to_string().as_str() {
-                                "Escape" => {
-                                    ev.stop_propagation();
-                                    draft.set(TextDraft::default());
-                                }
-                                "Enter" => {
-                                    ev.prevent_default();
-                                    let pending = {
-                                        let state = draft.read();
-                                        state.editing.then(|| state.text.clone())
-                                    };
-                                    if let Some(value) = pending {
-                                        draft.set(TextDraft::default());
-                                        on_change
-                                            .call((id_keys.clone(), FilterValue::Text(value)));
-                                    }
-                                }
-                                _ => {}
+                            Key::Enter => {
+                                ev.prevent_default();
+                                on_enter();
                             }
+                            _ => {}
                         },
                     }
                 }
@@ -197,7 +179,7 @@ pub fn GridFilterCell(
                 Some(FilterValue::Select(ref s)) => s.clone(),
                 _ => String::new(),
             };
-            let placeholder = placeholder.unwrap_or_else(|| "All".to_string());
+            let placeholder = placeholder.unwrap_or_else(|| messages.text("grid.all"));
             let aria_label = label("");
             // The empty value is already rendered as the placeholder; a second
             // one would be a dead entry.
@@ -241,14 +223,8 @@ pub fn GridFilterCell(
         } => {
             let external = number_bounds(&current_value);
             let mut draft = range_draft;
-            let (shown_min, shown_max) = {
-                let state = draft.read();
-                if state.editing && state.base == external {
-                    (state.min.clone(), state.max.clone())
-                } else {
-                    external.clone()
-                }
-            };
+            let (shown_min, shown_max) = Draft::pending(draft.read().as_ref(), &external)
+                .unwrap_or_else(|| external.clone());
 
             let live = commit_mode.is_live();
             let step_attr = step
@@ -260,29 +236,49 @@ pub fn GridFilterCell(
             let min_label = label(&format!(" ({})", messages.text("grid.minimum")));
             let max_label = label(&format!(" ({})", messages.text("grid.maximum")));
 
-            // Publishing needs both bounds, so every handler goes through the
-            // same place: whatever is on screen, parsed and normalized.
-            let mut publish = move |id: String, min_raw: String, max_raw: String| {
-                draft.set(RangeDraft::default());
+            let publish = move |(min, max): Bounds| {
                 on_change.call((
-                    id,
+                    column_id.clone(),
                     FilterValue::NumberRange {
-                        min: parse_bound(&min_raw),
-                        max: parse_bound(&max_raw),
+                        min: parse_bound(&min),
+                        max: parse_bound(&max),
                     },
                 ));
             };
-
-            let id_min_input = column_id.clone();
-            let id_max_input = column_id.clone();
-            let id_min_commit = column_id.clone();
-            let id_max_commit = column_id;
-            let ext_min_input = external.clone();
-            let ext_max_input = external.clone();
-            let shown_min_for_max = shown_max.clone();
-            let shown_max_for_min = shown_min.clone();
-            let commit_min_other = shown_max.clone();
-            let commit_max_other = shown_min.clone();
+            let ext_input = external.clone();
+            let send_live = publish.clone();
+            let mut edit = move |input: BoundInput| {
+                let current = Draft::pending(draft.peek().as_ref(), &ext_input)
+                    .unwrap_or_else(|| ext_input.clone());
+                let value = input.apply(current);
+                if live {
+                    send_live(value);
+                } else {
+                    draft.set(Some(Draft { base: ext_input.clone(), value }));
+                }
+            };
+            let mut commit = move || {
+                let pending = draft.take();
+                if let Some(value) = Draft::pending(pending.as_ref(), &external) {
+                    publish(value);
+                }
+            };
+            let mut on_enter = commit.clone();
+            let on_key = move |ev: KeyboardEvent| match ev.key() {
+                Key::Escape => {
+                    ev.stop_propagation();
+                    draft.set(None);
+                }
+                Key::Enter => {
+                    ev.prevent_default();
+                    on_enter();
+                }
+                _ => {}
+            };
+            let mut edit_min = edit.clone();
+            let mut commit_min = commit.clone();
+            let mut blur_min = commit.clone();
+            let mut blur_max = commit.clone();
 
             rsx! {
                 div { class: "flex items-center gap-1",
@@ -293,23 +289,10 @@ pub fn GridFilterCell(
                         "aria-label": "{min_label}",
                         value: "{shown_min}",
                         class: "w-1/2 text-xs rounded border border-border/80 bg-background/50 px-1 py-1 placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none",
-                        oninput: move |ev| {
-                            let value = ev.value();
-                            if live {
-                                publish(id_min_input.clone(), value, shown_max_for_min.clone());
-                            } else {
-                                draft
-                                    .set(RangeDraft {
-                                        base: ext_min_input.clone(),
-                                        min: value,
-                                        max: shown_max_for_min.clone(),
-                                        editing: true,
-                                    });
-                            }
-                        },
-                        onchange: move |ev| {
-                            publish(id_min_commit.clone(), ev.value(), commit_min_other.clone());
-                        },
+                        oninput: move |ev| edit_min(BoundInput::Minimum(ev.value())),
+                        onchange: move |_| commit_min(),
+                        onblur: move |_| blur_min(),
+                        onkeydown: on_key.clone(),
                     }
                     span { class: "text-[10px] text-muted-foreground", "aria-hidden": "true", "-" }
                     input {
@@ -319,23 +302,10 @@ pub fn GridFilterCell(
                         "aria-label": "{max_label}",
                         value: "{shown_max}",
                         class: "w-1/2 text-xs rounded border border-border/80 bg-background/50 px-1 py-1 placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none",
-                        oninput: move |ev| {
-                            let value = ev.value();
-                            if live {
-                                publish(id_max_input.clone(), shown_min_for_max.clone(), value);
-                            } else {
-                                draft
-                                    .set(RangeDraft {
-                                        base: ext_max_input.clone(),
-                                        min: shown_min_for_max.clone(),
-                                        max: value,
-                                        editing: true,
-                                    });
-                            }
-                        },
-                        onchange: move |ev| {
-                            publish(id_max_commit.clone(), commit_max_other.clone(), ev.value());
-                        },
+                        oninput: move |ev| edit(BoundInput::Maximum(ev.value())),
+                        onchange: move |_| commit(),
+                        onblur: move |_| blur_max(),
+                        onkeydown: on_key,
                     }
                 }
             }
@@ -430,7 +400,7 @@ pub fn GridFilterCell(
                         };
                         on_change.call((column_id.clone(), value));
                     },
-                    option { value: "", selected: selected.is_empty(), "All" }
+                    option { value: "", selected: selected.is_empty(), {messages.text("grid.all")} }
                     option { value: "true", selected: selected == "true", "{true_label}" }
                     option { value: "false", selected: selected == "false", "{false_label}" }
                 }

@@ -340,14 +340,12 @@ test('registry signals the dispatched session on a marked 401 without replaying 
   }
 });
 
-test('native install preview requests automatic connectors separately from prerequisites', async () => {
+test('native install preview requests only explicit module dependencies', async () => {
   const plan = {
     revision: 23,
     missingDependencies: [],
     blockingDependents: [],
     retainedDependencies: [],
-    addedConnectors: ['ai_blog_connector'],
-    removedConnectors: [],
     blockedReason: null
   };
   const { api, graphqlCalls } = client({ moduleDependencyPreview: plan });
@@ -359,8 +357,7 @@ test('native install preview requests automatic connectors separately from prere
   const [[document, variables]] = graphqlCalls;
   assert.match(document, /^\s*query ModuleDependencyPreview/);
   assert.match(document, /\bmissingDependencies\b/);
-  assert.match(document, /\baddedConnectors\b/);
-  assert.match(document, /\bremovedConnectors\b/);
+  assert.doesNotMatch(document, /\b(?:addedConnectors|removedConnectors)\b/);
   assert.deepEqual(variables, { slug: 'blog', action: 'INSTALL', version: '0.1.0' });
 });
 

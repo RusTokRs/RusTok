@@ -313,6 +313,21 @@ fn checked_scope_value<T>(
         .unwrap_or(Ok(None))
 }
 
+/// Read the current direct request's identity, never a consumer parameter.
+pub(crate) fn current_direct_user_identity() -> Option<(Uuid, Uuid)> {
+    CURRENT_RBAC_SCOPE
+        .try_with(|state| {
+            let state = state.as_ref()?;
+            let credential = state.scope.credential.as_ref()?;
+            (state.is_valid()
+                && credential.principal_kind == AuthPrincipalKind::DirectUser
+                && credential.typed().is_some())
+            .then_some((state.scope.tenant_id, state.scope.actor_id))
+        })
+        .ok()
+        .flatten()
+}
+
 fn invalidated_scope_error() -> crate::error::Error {
     crate::error::Error::Cache("request RBAC snapshot was invalidated".to_string())
 }
@@ -1241,6 +1256,29 @@ mod tests {
             oauth: None,
         });
         scope
+    }
+
+    #[tokio::test]
+    async fn native_identity_uses_only_the_current_live_direct_scope() {
+        let mut scope = direct_capture_fixture();
+        let expected = Some((scope.tenant_id, scope.actor_id));
+        assert_eq!(current_direct_user_identity(), None);
+        with_rbac_request_scope(Some(scope.clone()), async {
+            assert_eq!(current_direct_user_identity(), expected);
+            with_rbac_request_scope(None, async {
+                assert_eq!(current_direct_user_identity(), None);
+            })
+            .await;
+            assert_eq!(current_direct_user_identity(), expected);
+            invalidate_current_rbac_request_scope_for_all();
+            assert_eq!(current_direct_user_identity(), None);
+        })
+        .await;
+        scope.credential.as_mut().unwrap().principal_kind = AuthPrincipalKind::DelegatedUser;
+        with_rbac_request_scope(Some(scope), async {
+            assert_eq!(current_direct_user_identity(), None);
+        })
+        .await;
     }
 
     #[tokio::test]

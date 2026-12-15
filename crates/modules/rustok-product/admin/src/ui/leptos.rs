@@ -2159,6 +2159,7 @@ pub(super) fn ProductMediaPanel(
     // Holds the raw text so a typo stays visible and is refused at submit
     // instead of being silently coerced to a wrong position.
     let (position, set_position) = signal(String::new());
+    let (attach_as_cover, set_attach_as_cover) = signal(false);
     let (editing_image_id, set_editing_image_id) = signal(Option::<String>::None);
     let (edit_alt_text, set_edit_alt_text) = signal(String::new());
 
@@ -2195,6 +2196,7 @@ pub(super) fn ProductMediaPanel(
             set_media_id.set(String::new());
             set_alt_text.set(String::new());
             set_position.set(String::new());
+            set_attach_as_cover.set(false);
             set_editing_image_id.set(None);
             set_edit_alt_text.set(String::new());
             return;
@@ -2289,6 +2291,7 @@ pub(super) fn ProductMediaPanel(
                     set_media_id.set(String::new());
                     set_alt_text.set(String::new());
                     set_position.set(String::new());
+                    set_attach_as_cover.set(false);
                     set_show_add.set(false);
                     set_editing_image_id.set(None);
                     on_media_mutated.run(pending.scope.product_id);
@@ -2332,7 +2335,9 @@ pub(super) fn ProductMediaPanel(
             }
         };
         let position_text = position.get_untracked();
-        let position_val = if position_text.trim().is_empty() {
+        let position_val = if attach_as_cover.get_untracked() {
+            Some(0)
+        } else if position_text.trim().is_empty() {
             None
         } else {
             match parse_product_admin_quantity_input(&position_text) {
@@ -2351,6 +2356,9 @@ pub(super) fn ProductMediaPanel(
     };
 
     let gallery_locale = StoredValue::new(locale.clone());
+    let cover_copy = StoredValue::new(copy.cover.clone());
+    let make_cover_copy = StoredValue::new(copy.make_cover.clone());
+    let attach_as_cover_copy = StoredValue::new(copy.attach_as_cover.clone());
     let empty_copy = StoredValue::new(copy.empty.clone());
     let unavailable_copy = StoredValue::new(crate::i18n::t(locale.as_deref(),
         "product-media-projectionUnavailable", "Product images are unavailable. Saved Media operations can still be retried."));
@@ -2427,11 +2435,17 @@ pub(super) fn ProductMediaPanel(
                             type="number"
                             class=move || if (position.get().trim().is_empty() || parse_product_admin_quantity_input(&position.get()).is_ok()) { "rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary" } else { "rounded-xl border border-rose-400 bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-rose-400" }
                             placeholder="Position (empty = append)"
-                            disabled=picker_disabled
+                            disabled=move || picker_disabled.get() || attach_as_cover.get()
                             prop:value=move || position.get()
                             on:input=move |ev| set_position.set(event_target_value(&ev))
                         />
                     </div>
+                    <fieldset disabled=picker_disabled>
+                        <label class="inline-flex items-center gap-2 text-sm">
+                            <rustok_ui_leptos::Checkbox checked=attach_as_cover set_checked=set_attach_as_cover />
+                            {attach_as_cover_copy.get_value()}
+                        </label>
+                    </fieldset>
                     <div class="flex justify-end gap-2 pt-2">
                         <button
                             type="button"
@@ -2443,7 +2457,7 @@ pub(super) fn ProductMediaPanel(
                         <button
                             type="submit"
                             class="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground transition hover:bg-primary/90 disabled:opacity-50"
-                            disabled=move || busy.get() || new_media_blocked() || (!position.get().trim().is_empty() && parse_product_admin_quantity_input(&position.get()).is_err())
+                            disabled=move || busy.get() || new_media_blocked() || (!attach_as_cover.get() && !position.get().trim().is_empty() && parse_product_admin_quantity_input(&position.get()).is_err())
                         >
                             "Add image"
                         </button>
@@ -2505,6 +2519,16 @@ pub(super) fn ProductMediaPanel(
                                         submit_media.run(Some(MediaRequest::Reorder { image_ids: new_ids }));
                                     }
                                 };
+                                let make_cover = {
+                                    let current_ids = current_ids.clone();
+                                    move || {
+                                        if idx == 0 { return; }
+                                        let mut new_ids = current_ids.clone();
+                                        let image_id = new_ids.remove(idx);
+                                        new_ids.insert(0, image_id);
+                                        submit_media.run(Some(MediaRequest::Reorder { image_ids: new_ids }));
+                                    }
+                                };
                                 let on_move_down = move |_| {
                                     if idx + 1 >= current_ids.len() { return; }
                                     let mut new_ids = current_ids.clone();
@@ -2514,12 +2538,17 @@ pub(super) fn ProductMediaPanel(
 
                                 view! {
                                     <div class="rounded-2xl border border-border bg-background p-3 flex flex-col gap-2">
-                                        <div class="h-32 w-full rounded-xl bg-muted/40 overflow-hidden flex items-center justify-center border border-border/40">
+                                        <div class="relative h-32 w-full rounded-xl bg-muted/40 overflow-hidden flex items-center justify-center border border-border/40">
                                             {if item.url.is_empty() {
                                                 view! { <span class="text-xs text-muted-foreground">"No preview"</span> }.into_any()
                                             } else {
                                                 view! { <img src=item.url.clone() alt=item.alt_text.clone() class="h-full w-full object-cover" /> }.into_any()
                                             }}
+                                            {item.is_first.then(|| view! {
+                                                <rustok_ui_leptos::Badge size=rustok_ui_leptos::Size::Sm class="absolute left-2 top-2">
+                                                    {cover_copy.get_value()}
+                                                </rustok_ui_leptos::Badge>
+                                            })}
                                         </div>
                                         <div class="flex-1">
                                             <p class="text-xs font-mono text-muted-foreground truncate" title=item.media_id.clone()>
@@ -2559,6 +2588,16 @@ pub(super) fn ProductMediaPanel(
                                                 }.into_any()
                                             }}
                                         </div>
+                                        {(!item.is_first).then(|| view! {
+                                            <rustok_ui_leptos::Button
+                                                variant=rustok_ui_leptos::ButtonVariant::Outline
+                                                size=rustok_ui_leptos::Size::Sm
+                                                disabled=picker_disabled
+                                                on_click=Box::new(make_cover)
+                                            >
+                                                {make_cover_copy.get_value()}
+                                            </rustok_ui_leptos::Button>
+                                        })}
                                         <div class="flex items-center justify-between gap-1 pt-1 border-t border-border/50">
                                             <div class="flex gap-1">
                                                 <button

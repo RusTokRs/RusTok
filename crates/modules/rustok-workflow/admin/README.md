@@ -30,6 +30,11 @@ Leptos admin UI package for the `rustok-workflow` module.
 - Leptos adapter uses shared auth and the module-owned transport facade, which preserves the existing GraphQL adapter as fallback.
 - Uses shared `UiRouteContext` to branch between overview and templates without `apps/admin` knowing workflow-specific routes.
 - Temporarily links workflow rows back to the legacy `/workflows/:id` detail flow until the full editor also moves behind the module-owned contract.
+- Passes the complete filtered workflow list to DataGrid for numbered navigation
+  or infinite scrolling,
+  sticky headers and column edges, result selection and CSV export. The CSV
+  includes the displayed name, status, failure count and update time. A
+  browser-local layout is scoped to the authenticated operator and tenant.
 
 ## Documentation
 

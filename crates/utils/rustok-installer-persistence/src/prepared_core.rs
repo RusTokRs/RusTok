@@ -43,7 +43,7 @@ use crate::{
 
 pub const CORE_INSTALL_PREPARATION_CONTRACT: &str = "rustok.core_install_preparation";
 pub const CORE_UPDATE_LAUNCH_CONTRACT: &str = "rustok.core_update_launch";
-const TARGET_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const TARGET_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// PostgreSQL catalog/endpoint identity measured by the independent supervisor.
 /// No credential or connection URI is accepted in this structure.
@@ -202,22 +202,12 @@ pub struct CoreUpdateLaunchTrust<'a> {
 }
 
 impl CoreUpdateLaunch {
-    /// Verify the document and bind its evidence to one Modules plan. The
-    /// returned command still needs the owner transaction and operator
-    /// authority; it is not a worker lease or a traffic permit.
-    pub fn verify_for_launch(
-        &self,
-        trust: CoreUpdateLaunchTrust<'_>,
-        plan: &ModuleStaticNativeLaunchPlan,
-        context: ModuleCommandContext,
-    ) -> Result<ModuleStaticNativeLaunchAuthorizationCommand, InstallExecutionError> {
+    /// Authenticate the distinct successor document before entering its
+    /// signed database endpoint. This alone does not bind the owner plan.
+    pub fn verify_trusted_signature(&self, key: &str) -> Result<String, InstallExecutionError> {
         let payload = &self.payload;
-        let (signer_digest, evidence_digest) = verify_core_supervisor_evidence(
-            payload,
-            trust.supervisor_public_key,
-            &self.signature,
-            "update launch",
-        )?;
+        let (signer_digest, evidence_digest) =
+            verify_core_supervisor_evidence(payload, key, &self.signature, "update launch")?;
         let now = Utc::now();
         if payload.contract != CORE_UPDATE_LAUNCH_CONTRACT
             || payload.signer_key_digest != signer_digest
@@ -233,11 +223,29 @@ impl CoreUpdateLaunch {
             || !valid_digest(&payload.drain_evidence_digest)
             || !valid_digest(&payload.launch_plan_digest)
             || !valid_digest(&payload.artifact_digest)
-            || context.tenant_id.is_some()
-            || context.validate().is_err()
         {
             return Err(error(
                 "Core update launch identity, evidence or validity is invalid",
+            ));
+        }
+
+        Ok(evidence_digest)
+    }
+
+    /// Verify the document and bind its evidence to one Modules plan. The
+    /// returned command still needs the owner transaction and operator
+    /// authority; it is not a worker lease or a traffic permit.
+    pub fn verify_for_launch(
+        &self,
+        trust: CoreUpdateLaunchTrust<'_>,
+        plan: &ModuleStaticNativeLaunchPlan,
+        context: ModuleCommandContext,
+    ) -> Result<ModuleStaticNativeLaunchAuthorizationCommand, InstallExecutionError> {
+        let payload = &self.payload;
+        let evidence_digest = self.verify_trusted_signature(trust.supervisor_public_key)?;
+        if context.tenant_id.is_some() || context.validate().is_err() {
+            return Err(error(
+                "Core update launch requires its exact operator context",
             ));
         }
 
@@ -278,7 +286,7 @@ impl CoreUpdateLaunch {
     }
 }
 
-fn verify_core_supervisor_evidence(
+pub(crate) fn verify_core_supervisor_evidence(
     payload: &impl Serialize,
     key: &str,
     proof: &str,
@@ -895,7 +903,13 @@ async fn inspect_target(
         error("cannot read the prepared PostgreSQL identity with the configured credentials")
     })?
     .ok_or_else(|| {
-        error("Core install requires an empty prepared primary database before migration")
+        if empty {
+            error(
+                "Signed first-install apply requires an empty prepared PostgreSQL primary; it cannot update an existing installation",
+            )
+        } else {
+            error("Core target identity requires a prepared PostgreSQL primary")
+        }
     })?;
     let invalid = |_| error("Core target identity requires an exact PostgreSQL TCP endpoint");
     Ok(CoreInstallTarget {
@@ -923,7 +937,7 @@ fn valid_reference(value: &str, max: usize) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-fn valid_digest(value: &str) -> bool {
+pub(crate) fn valid_digest(value: &str) -> bool {
     value.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
             && hex

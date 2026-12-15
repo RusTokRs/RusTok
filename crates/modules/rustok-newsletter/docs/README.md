@@ -16,31 +16,23 @@ The newsletter module provides cross-domain email campaign management for the Ru
 
 Newsletter is NOT a sub-feature of any source module:
 
-- **Subscriber management** — opt-in/opt-out, double opt-in confirmation, suppression
+- **Subscriber management** — subscription state, confirmation and suppression; confirmation tokens are checked, but delivery is not yet wired
 - **Campaign lifecycle** — draft → scheduled → sending → sent / cancelled
 - **Content aggregation** — source modules implement `NewsletterContentProvider` trait
-- **Delivery** — uses `EmailDeliveryPort` from `rustok-email` as transport
+- **Delivery** — not wired; future delivery goes through `rustok-email-ports`, not the Email implementation
 
 ### Cross-Module Integration
 
-Source modules integrate through typed ports, not direct dependencies:
-
-```
-rustok-newsletter-api  ← contracts (ContentProvider trait, ports)
-       ↑
-rustok-newsletter      ← implementation (subscribers, campaigns, delivery)
-       ↑
-rustok-blog            ← implements NewsletterContentProvider
-rustok-forum           ← implements NewsletterContentProvider  
-rustok-commerce        ← implements NewsletterContentProvider
-```
-
-This follows the same pattern as `rustok-notifications-api` / `rustok-notifications`.
+Both the Newsletter runtime and native source modules depend on the
+[`rustok-newsletter-ports` package](../ports/README.md).
+A source registers its provider factory through
+`NewsletterContentSources::register` in the standard module hook.
+The server does not need to know the source's implementation.
 
 ### Dependencies
 
-- `rustok-email` — transport (`EmailDeliveryPort`)
-- `rustok-newsletter-api` — cross-boundary contracts
+- Email remains a module installation dependency, not a Rust dependency on the Email engine.
+- `rustok-newsletter-ports` — cross-boundary contracts
 
 ## Database Schema
 
@@ -54,7 +46,7 @@ This follows the same pattern as `rustok-notifications-api` / `rustok-notificati
 
 - `idx_newsletter_subscribers_tenant_email` — unique email per tenant
 - `idx_newsletter_subscribers_tenant_status` — filtered queries by status
-- `idx_newsletter_subscribers_confirm_token` — double opt-in lookups
+- `idx_newsletter_subscribers_confirm_token` — tenant-scoped confirmation digest lookups
 - `idx_newsletter_campaigns_tenant_status` — filtered campaign listings
 - `idx_newsletter_campaigns_scheduled` — scheduler worker queries
 - `idx_newsletter_subscriptions_unique` — unique subscriber+segment pair
@@ -71,7 +63,7 @@ This follows the same pattern as `rustok-notifications-api` / `rustok-notificati
 
 **Mutations:**
 - `newsletterSubscribe(input, tenantId)` — subscribe new email
-- `newsletterConfirmSubscription(id, tenantId)` — confirm pending subscription
+- `newsletterConfirmSubscription(id, token, tenantId)` — consume a pending subscription’s one-time token
 - `newsletterUnsubscribe(id, tenantId)` — unsubscribe from newsletter
 - `newsletterUpdateSubscriber(id, input, tenantId)` — update metadata
 - `newsletterDeleteSubscriber(id, tenantId)` — delete subscriber
@@ -81,18 +73,22 @@ This follows the same pattern as `rustok-notifications-api` / `rustok-notificati
 - `newsletterCancelCampaign(id, tenantId)` — cancel campaign
 - `newsletterDeleteCampaign(id, tenantId)` — delete campaign
 
-### Ports (from `rustok-newsletter-api`)
+### Ports
+
+Campaign and content-provider types are published by `rustok-newsletter-ports`.
 
 **`NewsletterContentProvider`** — trait for source modules:
 - `source_slug()` — identifier (e.g., "blog", "forum")
 - `fetch_content(request)` — fetch recent content items
 - `has_content(tenant_id)` — check if content available
 
-**`NewsletterSubscriberPort`** — typed port for subscriber management:
-- `subscribe()`, `confirm()`, `unsubscribe()`, `status()`
+Subscriber operations are owner-local services with a GraphQL adapter, not a
+published native port. Public mutations derive the tenant from the host's active
+tenant context; the optional tenant argument can only confirm that identity.
 
 **`NewsletterCampaignPort`** — typed port for campaign operations:
 - `create_campaign()`, `schedule_campaign()`, `cancel_campaign()`, `fetch_campaign_content()`
+- The tenant comes from trusted `PortContext`. Resolve the embedded adapter via `campaign_port_from_host`. It checks module enablement and Newsletter grants for a trusted user.
 
 ## State Machines
 
@@ -165,7 +161,7 @@ src/
 
 - **Domain errors:** `NewsletterError` with typed variants
 - **Request context:** `PortContext` from `rustok-api`
-- **Cross-module ports:** `NewsletterContentProvider`, `NewsletterSubscriberPort`, `NewsletterCampaignPort`
+- **Cross-module ports:** `NewsletterContentProvider`, `NewsletterCampaignPort`
 - **Persistence:** SeaORM entities, private to module
 - **Lifecycle commands:** Execute domain transition table (subscriber/campaign state machines)
 - **Public transports:** GraphQL with owner-safe error mapping
@@ -185,16 +181,16 @@ src/
 - Workspace integration
 
 ⏳ **Next Steps:**
-- Content provider implementations (blog, forum, commerce)
+- Remaining content provider implementations (Forum and Commerce)
 - Email template system integration
 - Campaign scheduler worker
 - Admin UI package (`rustok-newsletter-admin`)
 - Integration tests
 ## Integration
 
-- Uses `EmailDeliveryPort` from `rustok-email` for email delivery transport.
+- Planned delivery uses `EmailDeliveryPort` and `EmailTemplateProvider` from `rustok-email-ports`. Confirmation email still requires a trusted tenant-bound link and delivery admission/recovery; public signup does not send email.
 - Subscriber and campaign publication through the shared Events writer remains pending.
-- Consumes content from `rustok-blog`, `rustok-forum`, and `rustok-commerce` via typed `NewsletterContentProvider` port.
+- Reads content from enabled, registered native sources via `NewsletterContentProvider`. Blog registers the `blog` source for tenant-wide public posts. Forum and Commerce providers are not yet implemented.
 
 ## Verification
 

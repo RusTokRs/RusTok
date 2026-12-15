@@ -127,6 +127,17 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/ui-i18n-verify.yml"
+      # Dependency-only PRs use the main CI; Rust advisory reachability remains separate.
+      - '!**/Cargo.toml'
+      - '!**/Cargo.lock'
+      - '!**/package.json'
+      - '!**/package-lock.json'
+      - '!**/npm-shrinkwrap.json'
+      - '!**/pnpm-lock.yaml'
+      - '!**/yarn.lock'
+      - '!**/bun.lock'
+      - '!**/bun.lockb'
+      - '!.github/workflows/**'
   workflow_dispatch:
 
 permissions:

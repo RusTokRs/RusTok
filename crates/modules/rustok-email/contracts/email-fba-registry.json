@@ -3,7 +3,7 @@
   "module": "email",
   "role": "provider",
   "status": "transport_verified",
-  "contract_version": "email.delivery.v1",
+  "contract_id": "email.delivery",
   "ports": [
     {
       "name": "EmailDeliveryPort",

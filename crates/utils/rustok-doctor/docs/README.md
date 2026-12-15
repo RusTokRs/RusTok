@@ -4,12 +4,17 @@
 provides a reusable library and a standalone binary. `xtask` delegates its
 `doctor` command to the same library.
 
+The [implementation plan](implementation-plan.md) owns the redesign sequence,
+current checkpoint and remaining verification. This contract describes shipped
+behavior only; planned data-flow and security capabilities are not yet active.
+
 ## Checking catalog coverage
 
 Run `cargo xtask doctor coverage` from the repository. Use `--json` for
 a mapping by pattern ID and counts for source checks, Cargo diagnostics, and
 owner review. Coverage reads the working-tree hygiene catalog and reports
-whether every implemented diagnostic has documentation. A missing catalog entry
+whether every implemented diagnostic has a heading or a first-column pattern
+ID in a catalog table; a prose reference alone is not an entry. A missing catalog entry
 for an active rule returns exit code 2. Source and compiler findings still
 require the evidence applicable to their actual scope.
 
@@ -27,7 +32,10 @@ instead of silently choosing one. `--strict` and `--fail-on` are also exclusive.
 The Git selectors examine full files. `--changed` selects tracked changes
 relative to HEAD and untracked files. `--diff REF` selects tracked changes
 relative to a commit and `--staged` reads the staged blobs, even if the
-working-tree files have since changed. Git selectors require Git.
+working-tree files have since changed. Git selectors require Git. All Git
+selectors reject unresolved index stages for Rust sources and Cargo manifests
+with exit code 2, even when the working file matches the comparison commit.
+Resolving the file content alone is not sufficient; the index must be resolved.
 
 ## Checking new findings
 
@@ -43,8 +51,16 @@ untracked files. `--diff REF` compares directly with the specified commit and
 selects tracked changes. A change to the development-only dependency set
 also checks otherwise unchanged Rust files under the affected manifest.
 
+The scanner compares the two versions of each file in the same worker,
+rather than retaining every baseline finding until the current scan completes.
+Filtering happens after baseline matching, so excluded findings still count
+toward the baseline's existing-findings total. Patch source snapshots are kept
+only for files with selected findings that have remediation suggestions.
+
 Each baseline occurrence offsets one finding with the same rule, diagnostic
-name, displayed source text, severity, and confidence in the corresponding file.
+name, displayed source text, diagnostic message, severity, and confidence in the
+corresponding file. Distinct diagnostic causes on the same source line do not
+cancel each other, including when a manifest changes or a file moves between crates.
 Line number shifts preserve matches. Identical repeated occurrences are
 interchangeable for this comparison. With `--json`, `baseline.commit` identifies
 the exact comparison commit and `baseline.existing_findings` counts the matches
@@ -62,26 +78,104 @@ The hygiene catalog owns the meaning and confidence of rules. The scanner
 combines lexical checks with a best-effort syn AST pass and reports candidates
 for owner review. It does not resolve Rust types, expand macros, run rustc, or
 follow interprocedural data flow. If a file cannot be parsed as a complete Rust
-source file, AST-only checks are skipped and lexical checks continue.
+source file, AST-only checks are skipped and lexical checks continue. The
+console and Markdown reports identify incomplete AST coverage; JSON exposes
+`ast_parse_failures` with the file, parser message and whether the failure
+occurred in the baseline. Advisory scans still emit findings normally, but
+`--strict` and `--fail-on` return operational exit code 2 if current or
+baseline AST coverage is incomplete. This does not add a diagnostic rule.
+The finding-only library API remains best effort. Length conversion findings
+preserve the target type; widening advice is conditional on the source type
+and target width. Lease-owner formats, identity defaults, SQLite lock arms,
+local include shims and Error-derived source fields remain heuristic because
+owner contracts, types and name resolution are not established by syntax. Direct equality with
+`Uuid::nil()` is an idiom review (P2 heuristic), not proof of incorrect
+identity handling or a measured performance regression.
 
-The AST pass currently emits heuristic findings for cancellation-unsafe method
-calls in select! branch futures (excluding generic read/write names because
+The central hygiene catalog also includes a curated Rust engineering inventory covering ownership and borrowing, zero-copy boundaries, allocations and collections, cache locality and layout, async/concurrency, API design, and unsafe invariants. These catalog-only entries are reported as `owner_review`; they do not imply an automatic source detector. Upstream Clippy names are reference candidates, not automatically enabled Doctor diagnostics.
+
+The native Rust-engineering AST pass additionally checks borrowed clone and owned-conversion candidates (including immediate read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy opportunities, Box::leak lifetime escapes, temporary format! append, explicit temporary Vec collection, front removal and shrinking inside repeatedly evaluated loop regions, a narrow negated contains_key/insert pattern, redundant collection boxing, LinkedList usage, packed struct/union layout, transmute/MaybeUninit/zeroed calls, unchecked Pin operations, and unsafe blocks without nearby SAFETY rationale. The zero-copy check only inspects typed immutable inputs; it does not infer an impl receiver's concrete self type. These checks do not run Clippy and remain heuristic because Doctor does not resolve Rust types or interprocedural flow. See the Native Doctor AST detector scope in the central catalog for exact boundaries.
+
+Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
+
+Additional native candidates cover large SmallVec inline storage, repeated positive-capacity scratch-buffer construction, literal range Vec growth, qualified synchronous executor entry inside async bodies, immediately awaited Tokio tasks, and task handles accumulated in loops. They do not establish actual allocations, runtime bounds, or task cancellation equivalence.
+
+Native API and synchronization review also covers adjacent positional boolean literals, direct map_err-to-string closures, private borrowed-string dispatch over finite literal alternatives, immediate scalar inspection through explicitly spelled Tokio Mutex guards, and nested format! arguments in qualified log/tracing macros inside loops. These source candidates do not establish domain intent, cross-caller lock semantics, or measured telemetry cost.
+
+Native type-system review also detects exact repeated simple generic bounds (including repeated lifetimes), immediate Cow::Owned/into_owned, RefCell::new/into_inner and safe Pin::new/into_inner round trips, and primitive From calls on literals explicitly of the same type. These checks do not infer whether distinct bounds, dynamic dispatch, interior mutability, or pinning are necessary elsewhere.
+
+Native concurrency review also detects qualified unbounded channel constructors, immediate PoisonError::into_inner recovery on qualified standard lock acquisitions, runtime and OS thread construction in repeated loop regions, empty or spin-only async loop bodies, and a narrow immediate Result retry loop. These candidates do not prove absent backpressure, invalid protected state, unbounded concurrency, or lack of an operation-internal retry budget.
+
+Qualified blocking sleep and filesystem calls in parsed production code use AST execution scopes, including nested async blocks; synchronous closures and nested synchronous functions are not treated as executing directly in the enclosing async body. Direct standard process builder chains are reviewed at status/output/spawn rather than construction. Lexical fallback remains for incomplete or excluded AST scans; this is not interprocedural execution analysis. The network allocation heuristic requires an exact length name in the allocation and recognizes only narrow direct upper-bound rejection or propagated ensure_frame_size shapes, not arbitrary validation or MAX_ mentions. Native lifecycle and failure review also recognizes qualified blocking calls and explicit panic/assertion sites in Drop bodies, direct abort or by-value timeout of a qualified spawn_blocking handle, direct ok() conversion of qualified standard filesystem results, and eager allocating unwrap_or fallbacks. These are local review candidates; deferred bodies, general cancellation ownership, external deadlines and error recovery require more context.
+
+Native iterator and transformation review also recognizes cloning before filtering, count comparisons used only for existence, adjacent same-receiver sorts, local typed Vec sorting immediately before endpoint consumption, direct serde_json round trips, and formatted string-prefix rebuilding in loops. Intermediate Vec collection review includes direct chain/zip arguments. These are local candidates; iterator effects, tie ordering, conversion validation and actual costs must be preserved.
+
+Native memory review also recognizes directly discarded Box/Rc/Arc into_raw results, immediately forgotten fresh owners, immediate raw ownership and ManuallyDrop round trips, repeated literal byte-array zero fills, and empty or literal-only unsafe blocks. The MaybeUninit proof rule distinguishes immediate uninit/assume_init from other initialization audit candidates. These checks do not resolve allocator contracts, pointer provenance, aliasing, type validity or arbitrary ownership flow.
+
+Native numeric review also detects direct NaN comparisons, non-integral literal unsigned division cast to float, literal arithmetic that exercises wrapping or saturation, direct count-times-size_of allocation layout products, reversed literal forward ranges in for loops, and mismatched units in qualified Duration accessor/constructor pairs. For unsigned binary division and ranges either operand can supply the explicit fixed-width type, but overflowing method calls require an explicitly typed receiver. Out-of-range and conflicting literal types are not treated as valid numeric evidence. General overflow, inferred types, financial semantics, target widths and numeric precision remain owner or compiler review topics.
+
+Native I/O and timer review also detects repeated qualified literal regex compilation, qualified writer flush in loops, direct byte iteration over freshly opened standard files, repeated Tokio interval construction, and immediate full-body consumption of direct reqwest::get responses. The existing client lifecycle rule includes qualified reqwest builders in loops. Actual I/O cost, response limits, independent await ordering and connection ownership require additional context.
+
+Native abstraction review also recognizes attribute-free private argument-free constant async functions, immediately awaited non-move constant async blocks, directly awaited boxed concrete async blocks, identical literal/unit conditional branches, and private unit-result functions with explicitly ignored inputs and unconditional Ok(()). These candidates do not establish that a future contract, recursive boxing, condition evaluation or intentional no-op is unnecessary.
+
+Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
+
+Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures, and a narrow contains-before-push deduplication loop. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
+
+Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, private direct forwarding functions, and constant map_err replacements that discard the source. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
+
+Native logical review also recognizes direct self-comparisons, repeated and complementary simple predicates, repeated adjacent else-if conditions, same-name branch tails, discarded validation-like call results and arithmetic, opposite result guard outcomes, immediately shadowed configuration reads, and adjacent literal assignments to the same name. These remain heuristic: custom operators, intentional recovery, unit-returning validators, configuration precedence, and general state-transition ordering require owner evidence.
+
+Native local data-flow review additionally recognizes immediately overwritten arithmetic results, named validation results followed by unit success, discarded or named mutation results followed by unit success, guard/target mismatches, mutation before a rejecting validation on the same argument, and adjacent identical fallible mutation calls. It examines neighboring statements and bounded literal-binding gaps only; it does not infer binding aliases, receiver types, transaction ownership, compensating effects, or general control-flow reachability. Multi-step atomicity and compensation remain owner-review topics.
+
+Native lifecycle review additionally recognizes validation decisions replaced by boolean constants, stale checks before mutation, adjacent fallible mutations of one named target across distinct receivers, immediate reuse of a transaction-named receiver after finalization, direct retries on any error, and success-shaped fields set before fallible mutations. Existing overwritten-calculation and ignored-result-before-success checks also look across at most three unrelated literal bindings; all other intervening statements stop that scan. These patterns do not establish atomicity, compensation, idempotency, resolved types or actual external effects.
+
+Native branch and invariant review additionally recognizes direct match error-to-default/success fallback, validation-like unwrap_or(true), constant all/any predicates, filter_map closures that always discard elements, a narrow exclusive-upper-bound indexing gap, a pre-mutation clone returned after mutation, and a two-statement loop that returns success after its first mutation. Intentional fallback, predecessor return, empty-collection behavior, custom indexing, and complete multi-field validation remain owner-review topics; the checks do not infer type or domain invariants.
+
+Native domain-invariant review additionally recognizes rejecting guards that require two missing fields simultaneously, incompatible literal range rejection, same-field identity guards, explicit identity reset during named struct update, tenant_id initialized from another identity role, reciprocal field mappings, and inverted emptiness rejection followed by index zero. These checks do not establish mandatory fields, canonical identity types, tenant query isolation, domain-specific defaults or intentional adapter contracts.
+
+Native numerical review additionally recognizes mixed conventional time/storage suffixes, minor-unit money float casts, percentage division by an integer literal before float conversion, money rounding before cents scaling, direct unscaled percentage amount calculations, remaining-stock addition of consumption, unusual pagination offset operators, reversed elapsed subtraction, and checked arithmetic failure mapped to zero/default. Named roles, actual types, currencies, sign conventions and rounding policies are unresolved; intentional display conversions, signed deltas and normalized rates remain valid.
+
+Native asynchronous and state-consistency review additionally recognizes discarded explicit async blocks, discarded inner results after a singly propagated Tokio join, event publication before mutation, repeated event publication, cache invalidation before mutation, cached predecessor values returned after mutation, resource reuse after close, and opposite collection/counter updates. These checks use direct syntax and neighboring statements only; task supervision, cancellation protocols, cache coherence, delivery guarantees and resource types require owner evidence.
+
+Native data-integrity review additionally recognizes patch defaults overwriting existing data, explicit data resets in struct updates, zero affected-row success, discarded affected-row counts, execution of an original query after filtering a clone, double JSON string encoding, conflict on equal expected/current versions, and constant deduplication keys. These patterns do not infer DTO schemas, omission/clear policy, query authorization, database cardinality, wire envelopes or optimistic-locking contracts.
+
+Native component-contract review additionally recognizes omitted authority/query/ordinary parameters, configuration literals, reordered or duplicated inputs in a narrow single-statement same-named direct delegation, explicit access-error to NotFound mapping, and contrasting qualified tonic status mappings. The pass does not resolve callee signatures, types, receiver-bound authority or transport concealment policy; deliberate adapters and fail-closed disclosure policies remain valid.
+
+Local sequence checks treat outer cfg/cfg_attr statements as conservative barriers, including lookahead and literal gaps; they do not combine facts across conditional compilation. Nested conditional retry statements and conditional async result tails are excluded from unconditional evidence. Constant collection predicate and key checks require a synchronous closure; an async closure returns a future rather than its body value. Direct delegation distinguishes repeated named inputs from repeated literals. Test-only expression blocks, arrays, repeats, ranges, break/continue/let expressions and match arms are excluded from the Rust-pattern traversal, while cfg(any(test, feature = ...)) remains eligible for production analysis. Nested const and static items do not inherit the surrounding function's async, loop or transaction context. Direct delegation counts an explicit receiver parameter as used, and Syn 3 guarded patterns remain outside the unconditional error-mapping rules.
+
+Nested conditional returns do not establish unconditional guards or first-item loop exits. Local Rc/Arc read-use review omits candidates whose complete remaining block exceeds 64 statements or contains an unresolved conditional boundary; it never reports from an incomplete suffix. Specific cache invalidation ordering takes precedence over the generic partial-mutation candidate for the same pair.
+
+The AST pass checks thiserror source-field selection within each struct or enum variant (including explicit source/from fields and the raw-identifier opt-out in thiserror 2). Conditional field sets are left to owner/compiler review. The AST pass currently emits heuristic findings for cancellation-unsafe method
+calls in bare or Tokio-qualified select! branch futures (requiring call syntax, excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync
 impls, panic-capable operations in non-unwinding extern functions, and reversed
-self-field lock acquisition order across methods in one impl. The lock-order
-check only models direct top-level local guard bindings and explicit
-drop(guard); it does not prove lock types or overlapping lifetimes. Test-only
-files, build scripts, vendored files, and inline test scopes are excluded from
+self-field lock acquisition order across methods in one impl.
+
+Transaction/outbox review uses AST execution scopes in parsed production code: a named transaction parameter or direct begin call and a direct event_bus/event_publisher (including self fields) publish must occur in the same function, closure or async body. Deferred bodies do not inherit transaction evidence. This is a local candidate, not transaction-lifetime or event-ownership analysis; lexical fallback remains for excluded or failed AST scans. Sync-lock-across-await lexical acquisition requires a zero-argument lock/read/write call, and recognizes core::mem::drop at the same depth.
+
+The lock-order check only models direct top-level local guard bindings and explicit
+drop(guard); it does not prove lock types or overlapping lifetimes. It indexes
+opposite directed edges from earlier methods instead of comparing every
+method pair. Conditional statements and ambiguous binding shadowing stop the
+current guard sequence, and cfg/cfg_attr methods are excluded from cross-method
+comparison because their coexistence is not established. Test-only files,
+build scripts, vendored files, and inline test scopes (including nested
+expression blocks and match arms in FFI/destructor visitors) are excluded from
 these production findings.
 
 The lint exception rules inspect Rust `allow` and `expect` attributes, including
 multiline lists and nested `cfg_attr`, in production, CLI, build, and test files.
-They report broad scopes and groups and local exceptions without a reason.
+They report broad scopes and groups and local exceptions without a reason. Invariant comments cannot suppress the next statement when attached to an already completed statement; unfinished method chains can still carry a rationale.
 The test skip rule reports the skip log line and successful return, with a
-command template for checking the harness without its external dependency.
+command template for checking the harness without its external dependency. Conditional skip logs or conditional returns do not establish an unconditional skip, and conventional Result/Option constructor paths are required.
 These rules emit heuristic findings. Feature evaluation, macro
 expansion, Cargo lint configuration, and cross-function skip propagation are
 outside the source check.
+
+Masked source views own one buffer each; per-line records borrow those buffers, and full-file checks reuse the original masks without rejoining them. Bounded multiline SQL and lexical checks also borrow byte-offset windows, preserving the former newline-join boundaries. Tenant fallback review prefers the specific tenant diagnostic for a single directly assigned fallback, recognizes qualified UUID/default constructors, and preserves separate identity candidates on the same line. An in-memory tenant check is a review candidate, not proof of an unscoped query; keep defensive checks and verify the actual database boundary.
+
+Unprepared SQL interpolation tracks direct formatted local bindings and propagates their known state through direct name, borrow, and clone aliases, resolving the nearest visible source binding before any destination shadowing. Direct leading push_str and += operations can propagate dynamic format or tracked alias evidence into the destination; a direct same-scope clear resets that evidence, whereas a nested clear cannot prove the outer value is cleared. Arbitrary transformations and calls are not followed. Nested assignment updates the nearest tracked binding; a nested literal assignment does not erase potential dynamic evidence on an unproven path. Equality comparisons do not change binding state, and multiple execution calls on one line are all considered. String arguments must parse as single Rust string literals, not merely start and end with quotes. This remains a bounded lexical heuristic, not SQL taint analysis.
 
 The column-filtered update-trigger heuristic inspects migration SQL literals.
 It cannot establish which migrations are active, whether a BEFORE trigger
@@ -121,26 +215,52 @@ a Git commit. Target selection and source-reading failures exit with code 2.
 High-confidence findings meeting the requested threshold exit with code 1.
 
 Text, JSON, CSV, Markdown, GitHub annotations, and advisory patches report the
-same selected findings. The console summary lists up to ten examples per rule;
+same selected findings. The console summary lists up to ten examples per diagnostic group;
 JSON, CSV, Markdown, annotations, and patches include every selected finding.
+Console and Markdown group by pattern, severity and diagnostic name so one
+pattern cannot mislabel a different impact or diagnostic variant. The lexical
+views preserve byte offsets and distinguish real line/block comments from
+literals. Ordinary comments after a leading `#!` do not hide inner attributes,
+and all recognized literal `include!` occurrences on a line are reported.
+The syntax view masks complete byte, C-string, and character literals, preserving
+lifetimes and labels. Literal include paths support raw and escaped Rust strings,
+all three macro delimiter pairs, and an optional trailing comma.
+Nearby unsafe rationale is accepted only from real comments, not
+string content or comments on later lines outside the block.
 JSON includes an `evidence` object on each finding. Its `kind` is `lexical`, `ast`,
 `rustc`, or `clippy`. Compiler findings also include the lint `code` and the
 one-based, character-counted primary `column`. Text, CSV, Markdown, and GitHub
-annotations display the source-check kind or lint code.
+annotations display the source-check kind or lint code and the compiler column
+when available. Source-only findings leave the column unspecified.
 Git selections examine full files. Patches preserve
 the scanned content and append comments with the original line numbers.
+Patch generation refuses absolute paths, parent traversal, Git metadata paths,
+and working-tree symlink paths. Staged patches continue to target index blobs.
+Invalid patch source paths return code 2 before writing any requested report.
 Requested report files are written even for an empty result and alongside JSON
 output. Report paths must be distinct from each other, scanned files, and the
-imported diagnostics file.
-GitHub annotations include remediation guidance when used with `--suggest-fixes`.
+imported diagnostics file. Report destinations named Cargo.toml (including
+aliases resolving to a Cargo manifest) are refused, even if the manifest does
+not yet exist. These conflicts return exit code 2 before any report is written.
+Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and line breaks in source paths and content, while machine-readable reports retain the original values.
+Markdown includes the diagnostic message separately from its recommendation,
+with prose escaped for literal display. Text reports escape control characters
+in report data; JSON and CSV retain original values. GitHub annotations include
+remediation guidance when used with `--suggest-fixes`.
 GitHub annotations and JSON use separate invocations. Unknown or ambiguous
 crate selectors return an operational error.
 
-Use `--severity P0|P1|P2` to filter findings, `--ignore-rule` for a
-comma-separated list of pattern IDs, and `--suggest-fixes` for guidance.
+Use `--severity P0|P1|P2` to filter by cumulative impact threshold,
+`--confidence high|heuristic` to select an evidence confidence, `--ignore-rule`
+for a comma-separated list of pattern IDs, and `--suggest-fixes` for guidance.
 `--strict` fails on high-confidence findings at any severity and `--fail-on`
-accepts the same severity thresholds. The potential impact and confidence
-fields have separate meanings.
+accepts the same cumulative severity thresholds. A severity filter narrower
+than the requested failure threshold, or a heuristic-only filter combined
+with either gate, is rejected with exit code 2. Explicit rule exclusions
+still apply to both reports and the gate. Impact and confidence are independent.
+Event publication discard candidates are heuristic: the scanner cannot
+resolve the result type or delivery policy and excludes directly propagated
+results when the wildcard statement is complete within its bounded scan.
 
 ```text
 cargo xtask doctor hygiene --crate product --json
@@ -167,7 +287,8 @@ working-tree capture.
 
 Doctor imports the [cataloged lint codes](../../../../docs/standards/logic-hygiene-patterns.md#rustc-and-clippy-diagnostics)
 from warning or error diagnostics at primary spans. It matches source paths
-against the current selection, checks reported lines against current source, and
+against the current selection, resolving existing filesystem path aliases when
+an exact path does not match. It checks reported lines against current source and
 deduplicates the same lint at the same file, line, and column across build targets.
 Normal profile selection determines whether tests, examples, build scripts, or
 feature-gated code were compiled. Keep Cargo's stderr for its full error messages.
@@ -209,3 +330,28 @@ cargo xtask doctor hygiene --path crates/modules/rustok-product/src
 cargo xtask doctor hygiene --staged --strict
 cargo xtask doctor hotspots --all --top 20 --json
 ```
+
+## Manual performance check
+
+From the repository root, run the ignored release-mode integration benchmark:
+
+```sh
+cargo test -p rustok-doctor --release --test cli benchmark_parallel_hygiene -- --ignored --nocapture
+```
+
+It creates a temporary deterministic workload (128 files, 8,192 functions),
+runs the standalone CLI three times each with one, two and four requested
+workers, prints elapsed milliseconds, and asserts identical JSON bytes.
+It includes CLI startup, source discovery, scanning and JSON output; it is
+not a microbenchmark or a memory measurement. Compare repeated runs on the
+same machine and release build; no timing threshold is enforced in CI.
+For real-repository throughput, build with `cargo build -p rustok-doctor --release`
+and time `target/release/rustok-doctor hygiene --all --threads N --json` with
+output redirected to a file outside the scanned tree. On Linux with GNU time,
+`/usr/bin/time -v` also reports peak resident memory; record the commit, machine,
+worker count, selected files and build profile when comparing results. JSON
+reports serialize directly to buffered stdout; object key ordering is not
+part of the report contract. All CLI stdout modes propagate write and flush
+failures as operational exit code 2, including help, coverage, hotspots and
+GitHub annotations. Failure to write the error to stderr does not change that
+exit code.

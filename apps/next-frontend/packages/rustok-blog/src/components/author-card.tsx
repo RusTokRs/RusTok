@@ -10,7 +10,7 @@
 
 import { getTranslations } from '@rustok/next-fluent/server';
 import React from 'react';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import { User } from 'lucide-react';
 import type { BlogPostAuthorProfile } from '../api/posts';
 

@@ -140,11 +140,13 @@ requireMarkers('crates/modules/rustok-taxonomy/src/term_names.rs', [
   '.resolve_term_names(',
 ]);
 
+const taxonomyContractId = 'taxonomy.term_names_read';
 const taxonomyRegistryPath = 'crates/modules/rustok-taxonomy/contracts/taxonomy-fba-registry.json';
 const taxonomyRegistry = JSON.parse(read(taxonomyRegistryPath));
 const namesPort = taxonomyRegistry.ports?.find(({ name }) => name === 'TaxonomyTermNamesReadPort');
 if (taxonomyRegistry.module !== 'taxonomy' ||
-    taxonomyRegistry.contract_version !== 'taxonomy.term_names_read.v1' ||
+    taxonomyRegistry.contract_id !== taxonomyContractId ||
+    Object.hasOwn(taxonomyRegistry, 'contract_version') ||
     namesPort?.owner !== 'taxonomy' ||
     namesPort.operations?.join(',') !== 'read_term_names' ||
     namesPort.deadline_required !== true ||
@@ -153,12 +155,17 @@ if (taxonomyRegistry.module !== 'taxonomy' ||
       module === 'product' && profile === 'catalog_term_names')) {
   fail('Taxonomy registry must declare the embedded Product term-name contract');
 }
-requireMarkers('crates/modules/rustok-taxonomy/rustok-module.toml', [
+const taxonomyManifest = requireMarkers('crates/modules/rustok-taxonomy/rustok-module.toml', [
   'registry = "contracts/taxonomy-fba-registry.json"',
-  'contract_version = "taxonomy.term_names_read.v1"',
   'port = "TaxonomyTermNamesReadPort"',
   'profiles = ["embedded_native", "authenticated_grpc"]',
 ]);
+const taxonomyProvider = taxonomyManifest.split('[fba.provider]')[1]?.split(/^\[/m)[0] ?? '';
+const taxonomyIds = [...taxonomyProvider.matchAll(/^[ \t]*contract_id\s*=\s*"([^"]+)"[ \t]*(?:#[^\n]*)?$/gm)];
+if (taxonomyIds.length !== 1 || taxonomyIds[0][1] !== taxonomyContractId ||
+    /^[ \t]*contract_version\s*=/m.test(taxonomyProvider)) {
+  fail('Taxonomy manifest must declare one current term-name contract ID');
+}
 requireMarkers('crates/modules/rustok-taxonomy/ports/proto/rustok/taxonomy/term_names.proto', [
   'package rustok.taxonomy.v1;',
   'rpc ReadTermNames(ReadTermNamesRequest) returns (ReadTermNamesResponse);',

@@ -14,7 +14,7 @@ fn selected_transport_path() -> UiTransportPath {
     }
 }
 
-const ENABLED_MODULES_QUERY: &str = "query EnabledModules { enabledModules(limit: 100) }";
+const ENABLED_MODULES_QUERY: &str = "query EnabledModules { storefrontEnabledModules(limit: 100) }";
 
 // GraphQL provides neither pagination nor a completeness marker. The native
 // owner reader is not subject to this transport cap.
@@ -34,7 +34,7 @@ fn validate_graphql_projection(modules: Vec<String>) -> Result<Vec<String>, ApiE
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct EnabledModulesResponse {
-    #[serde(rename = "enabledModules")]
+    #[serde(rename = "storefrontEnabledModules")]
     enabled_modules: Vec<String>,
 }
 

@@ -31,7 +31,9 @@ import { cn } from '@/shared/lib/utils';
 import {
   hasSelectionForKey,
   selectionAfterClear,
-  selectionAfterToggle
+  selectionAfterToggle,
+  selectionEntry,
+  splitSelection
 } from '@rustok/ui-grid';
 import * as React from 'react';
 import { CheckIcon } from '@radix-ui/react-icons';
@@ -40,7 +42,7 @@ interface DataTableFacetedFilterProps<
   TData extends RowData = any,
   TValue extends CellData = CellData
 > {
-  column?: Column<StockFeatures, TData, TValue>;
+  column: Column<StockFeatures, TData, TValue>;
   title?: string;
   options: Option[];
   multiple?: boolean;
@@ -58,103 +60,97 @@ export function DataTableFacetedFilter<
   const t = useTranslations('data-table');
   const [open, setOpen] = React.useState(false);
 
-  const columnFilterValue = column?.getFilterValue();
-  // This filter selects option values of exactly one facet, so the column id is the facet key.
-  const facetKey = column?.id ?? '';
-  const selectedValues = React.useMemo(
-    () => new Set(Array.isArray(columnFilterValue) ? columnFilterValue : []),
-    [columnFilterValue]
+  // TanStack and the URL hold bare option IDs. Only the shared facet
+  // transitions operate on entries qualified by their column.
+  const current = column.getFilterValue();
+  const selectedValues = new Set<string>(Array.isArray(current) ? current : []);
+  const entries = Array.from(selectedValues, (value) =>
+    selectionEntry(column.id, value)
   );
+  const hasSelection = hasSelectionForKey(entries, column.id);
 
-  const onItemSelect = React.useCallback(
-    (option: Option, isSelected: boolean) => {
-      if (!column) return;
+  function onItemSelect(option: Option, isSelected: boolean) {
+    if (multiple) {
+      const values = selectionAfterToggle(entries, column.id, option.value)
+        .map((entry) => splitSelection(entry)?.value)
+        .filter((value) => value !== undefined);
+      column.setFilterValue(values.length ? values : undefined);
+    } else {
+      column.setFilterValue(isSelected ? undefined : [option.value]);
+      setOpen(false);
+    }
+  }
 
-      if (multiple) {
-        // One column, several accepted values: the shared transition owns the order-preserving
-        // toggle, so this filter and the counted facet panels behave identically.
-        const filterValues = selectionAfterToggle(
-          Array.from(selectedValues),
-          facetKey,
-          option.value
-        );
-        column.setFilterValue(filterValues.length ? filterValues : undefined);
-      } else {
-        column.setFilterValue(isSelected ? undefined : [option.value]);
-        setOpen(false);
-      }
-    },
-    [column, multiple, selectedValues]
-  );
-
-  const onReset = React.useCallback(
-    (event?: React.MouseEvent) => {
-      event?.stopPropagation();
-      // Shared transition: clearing a facet leaves the other facets' selections alone.
-      const cleared = selectionAfterClear();
-      column?.setFilterValue(cleared.length ? cleared : undefined);
-    },
-    [column]
-  );
+  function onReset() {
+    const cleared = selectionAfterClear();
+    column.setFilterValue(cleared.length ? cleared : undefined);
+  }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant='outline' size='sm' className='border-dashed'>
-          {hasSelectionForKey(Array.from(selectedValues), facetKey) ? (
-            <div
-              role='button'
-              aria-label={
-                title ? t('clear-named-filter', { title }) : t('clear-filters')
-              }
-              tabIndex={0}
-              onClick={onReset}
-              className='focus-visible:ring-ring rounded-sm opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-1 focus-visible:outline-none'
-            >
-              <XCircle />
-            </div>
-          ) : (
-            <PlusCircle />
-          )}
-          {title}
-          {selectedValues?.size > 0 && (
-            <>
-              <Separator
-                orientation='vertical'
-                className='mx-0.5 data-[orientation=vertical]:h-4'
-              />
-              <Badge
-                variant='secondary'
-                className='rounded-sm px-1 font-normal lg:hidden'
-              >
-                {selectedValues.size}
-              </Badge>
-              <div className='hidden items-center gap-1 lg:flex'>
-                {selectedValues.size > 2 ? (
-                  <Badge
-                    variant='secondary'
-                    className='rounded-sm px-1 font-normal'
-                  >
-                    {t('facet-selection', { selected: selectedValues.size })}
-                  </Badge>
-                ) : (
-                  options
-                    .filter((option) => selectedValues.has(option.value))
-                    .map((option) => (
-                      <Badge
-                        variant='secondary'
-                        key={option.value}
-                        className='rounded-sm px-1 font-normal'
-                      >
-                        {option.label}
-                      </Badge>
-                    ))
-                )}
-              </div>
-            </>
-          )}
-        </Button>
-      </PopoverTrigger>
+      <div className='inline-flex items-center'>
+        {hasSelection && (
+          <Button
+            type='button'
+            aria-label={
+              title ? t('clear-named-filter', { title }) : t('clear-filters')
+            }
+            variant='ghost'
+            size='icon'
+            className='size-8'
+            onClick={onReset}
+          >
+            <XCircle />
+          </Button>
+        )}
+        <PopoverTrigger asChild>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            className='border-dashed'
+          >
+            {!hasSelection && <PlusCircle />}
+            {title}
+            {selectedValues.size > 0 && (
+              <>
+                <Separator
+                  orientation='vertical'
+                  className='mx-0.5 data-[orientation=vertical]:h-4'
+                />
+                <Badge
+                  variant='secondary'
+                  className='rounded-sm px-1 font-normal lg:hidden'
+                >
+                  {selectedValues.size}
+                </Badge>
+                <div className='hidden items-center gap-1 lg:flex'>
+                  {selectedValues.size > 2 ? (
+                    <Badge
+                      variant='secondary'
+                      className='rounded-sm px-1 font-normal'
+                    >
+                      {t('facet-selection', { selected: selectedValues.size })}
+                    </Badge>
+                  ) : (
+                    options
+                      .filter((option) => selectedValues.has(option.value))
+                      .map((option) => (
+                        <Badge
+                          variant='secondary'
+                          key={option.value}
+                          className='rounded-sm px-1 font-normal'
+                        >
+                          {option.label}
+                        </Badge>
+                      ))
+                  )}
+                </div>
+              </>
+            )}
+          </Button>
+        </PopoverTrigger>
+      </div>
       <PopoverContent className='w-[12.5rem] p-0' align='start'>
         <Command>
           <CommandInput placeholder={title} />
@@ -167,6 +163,8 @@ export function DataTableFacetedFilter<
                 return (
                   <CommandItem
                     key={option.value}
+                    value={option.value}
+                    keywords={[option.label]}
                     onSelect={() => onItemSelect(option, isSelected)}
                   >
                     <div
@@ -181,7 +179,7 @@ export function DataTableFacetedFilter<
                     </div>
                     {option.icon && <option.icon />}
                     <span className='truncate'>{option.label}</span>
-                    {option.count && (
+                    {option.count !== undefined && (
                       <span className='ml-auto font-mono text-xs'>
                         {option.count}
                       </span>

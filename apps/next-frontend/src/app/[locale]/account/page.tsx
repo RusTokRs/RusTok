@@ -10,11 +10,11 @@
 
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import { getTranslations, setRequestLocale } from '@rustok/next-fluent/server';
-import { storefrontGraphql } from '@/shared/lib/graphql';
+import { storefrontGraphql } from '@/shared/lib/graphql.server';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
-import { buildSeoMetadata } from '@/shared/seo/metadata';
+import { buildRequestSeoMetadata } from '@/shared/seo/request-site.server';
 import { resolveSeoPageContextForRoute } from '@/shared/seo/runtime';
 import { fetchStorefrontOrders } from '@rustok/order-frontend';
 import {
@@ -51,7 +51,7 @@ export async function generateMetadata({
     route: path,
   });
 
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title: isRu ? 'Личный кабинет | RusToK' : 'My Account | RusToK',
     description: isRu

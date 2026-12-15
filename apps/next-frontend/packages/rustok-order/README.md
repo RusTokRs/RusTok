@@ -47,3 +47,7 @@ Order tracking presents milestones only when Order supplies their timestamps.
 Tracking numbers and carriers come from the owner; unrecorded delivery
 information is not estimated or synthesized. Displayed amounts remain the
 owner's exact decimal strings.
+
+Order detail separates the buyer contact, destination and order note. Only
+recorded fields are shown: a contact or note alone does not imply shipping.
+Checkout metadata is preferred per field; older flat fields are still read.

@@ -145,6 +145,7 @@ mod tests {
         CheckoutCompletionCommandRequest {
             cart_id: "cart-123".into(),
             idempotency_key: "idem-key-1".into(),
+            details: None,
             metadata: CheckoutCompletionCommandMetadata {
                 source_module: "rustok_commerce".into(),
                 source_surface: "storefront".into(),

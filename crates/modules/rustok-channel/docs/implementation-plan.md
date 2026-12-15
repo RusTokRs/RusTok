@@ -369,7 +369,7 @@ workflow reports successful compiled, PostgreSQL and Redis jobs.
 - FFA status: `in_progress`
 - FBA status: `boundary_ready`
 - Structural shape: `core_transport_ui`
-- FBA provider contract: `ChannelReadPort` / `channel.read_projection.v1` in
+- FBA provider contract: `ChannelReadPort` / `channel.read_projection` in
   `crates/modules/rustok-channel/contracts/channel-fba-registry.json`.
 - Static and fallback evidence:
   `crates/modules/rustok-channel/contracts/evidence/channel-contract-test-static-matrix.json`

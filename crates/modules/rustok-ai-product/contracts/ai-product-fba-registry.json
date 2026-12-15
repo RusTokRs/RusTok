@@ -9,7 +9,7 @@
     {
       "module": "product",
       "registry": "crates/modules/rustok-product/contracts/product-fba-registry.json",
-      "contract_version": "product.catalog_read.v1",
+      "contract_id": "product.catalog_read",
       "port": "ProductCatalogReadPort",
       "operations": [
         "read_product_projection"

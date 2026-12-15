@@ -40,12 +40,34 @@ const ADAPTERS = {
  * nobody got round to it — a real gap belongs in the review, not in a smuggle list.
  */
 const LEPTOS_ONLY_PROPS = new Map([
+  ...["DataGrid/layout_key", "DataGrid/sticky_header", "DataGrid/sticky_start_column",
+    "DataGrid/sticky_end_column"].map((prop) => [
+    prop,
+    "Leptos and Next implement browser layouts and sticky positions for their admin and storefront " +
+      "hosts. The Dioxus adapter retains its existing layout controls."
+  ]),
+  ...["DataGrid/show_pagination", "DataGrid/show_page_numbers",
+    "GridPaginationBar/show_page_numbers"].map((prop) => [
+    prop,
+    "Leptos adds configurable page numbers and direct jumps for its hosted tables. Dioxus uses " +
+      "previous/next controls and the shared pagination state."
+  ]),
+  ...["DataGrid/enable_select_all_results", "DataGrid/on_select_all_results",
+    "DataGrid/export_columns", "DataGrid/on_export_results", "GridToolbar/result_actions"].map((prop) => [
+    prop,
+    "Leptos exposes filtered-result and CSV actions for its hosted tables. Dioxus retains its " +
+      "explicit row selection and caller-supplied bulk actions."
+  ]),
+  [
+    "DataGrid/enable_column_reordering",
+    "The Dioxus grid always uses declared column order. Leptos exposes an opt-out because it " +
+      "has pointer and keyboard column reordering.",
+  ],
   [
     "GridHeader/sort_enabled",
     "The Leptos adapter owns client-side sorting (the core `sort_items` comparator), so its header " +
-      "knows whether a click can reorder anything. The Dioxus adapter has not ported that honesty " +
-      "fix and still renders sort affordances unconditionally — tracked as an open divergence in " +
-      "ui-architecture-review-2026-11-26.md, not as an intended difference.",
+      "knows whether a click can reorder anything. The Dioxus adapter derives equivalent control " +
+      "availability from the owner's sort callback and the column definitions.",
   ],
   [
     "DataGrid/key_fn",
@@ -86,12 +108,6 @@ const DIOXUS_ONLY_PROPS = new Map([
     "Only the Dioxus grid lets the caller choose when free-text filters publish; the Leptos adapter " +
       "publishes after a fixed `INPUT_DEBOUNCE_MS` (250 ms) and exposes no such knob. Porting the " +
       "selector is an open divergence tracked in ui-architecture-review-2026-11-26.md.",
-  ],
-  [
-    "GridRow/column_widths",
-    "Widths reach the Leptos row through `<colgroup><col width=…>` under `table-fixed`, because the " +
-      "host CSP (`style-src-attr 'none'`) drops per-cell `style` attributes in production; the " +
-      "Dioxus row inlines the clamped width per `<td>`. Different mechanism, same rendered geometry.",
   ],
 ]);
 

@@ -1,80 +1,14 @@
-use std::{fmt, future::Future, time::Duration};
+use std::{future::Future, time::Duration};
 
 use async_trait::async_trait;
-use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
-use serde::{Deserialize, Serialize};
-
+use rustok_api::{PortContext, PortError};
+use rustok_email_ports::{
+    EmailDeliveryPort, EmailDeliveryReceipt, EmailDeliveryRequest, EmailProviderMode,
+    require_email_delivery_policy,
+};
 use tokio::time::Instant;
 
 use crate::EmailError;
-
-/// Require shared write semantics for transactional email delivery calls.
-pub fn require_email_delivery_policy(context: &PortContext) -> Result<(), PortError> {
-    if context.tenant_id.trim().is_empty() {
-        return Err(PortError::validation(
-            "email.tenant_id_empty",
-            "email delivery port calls require a non-empty tenant id",
-        ));
-    }
-    context
-        .require_policy(PortCallPolicy::write())
-        .map_err(|error| match error.kind {
-            PortErrorKind::Timeout => PortError::timeout(
-                "email.deadline_required",
-                "email delivery port calls require deadline semantics",
-            ),
-            PortErrorKind::Validation => PortError::validation(
-                "email.idempotency_required",
-                "email delivery port calls require an idempotency key",
-            ),
-            _ => error,
-        })
-}
-
-/// Transport-neutral transactional delivery request owned by the email module.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct EmailDeliveryRequest {
-    pub template_id: String,
-    pub locale: String,
-    pub to: String,
-    pub vars: serde_json::Value,
-}
-
-impl fmt::Debug for EmailDeliveryRequest {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("EmailDeliveryRequest")
-            .field("template_id", &self.template_id)
-            .field("locale", &self.locale)
-            .field("to", &"<redacted>")
-            .field("vars", &"<redacted>")
-            .finish()
-    }
-}
-
-/// Transport-neutral delivery result exposed to workflow/auth/commerce consumers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EmailDeliveryReceipt {
-    pub accepted: bool,
-    pub provider_mode: EmailProviderMode,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EmailProviderMode {
-    DisabledNoop,
-    Smtp,
-}
-
-/// Transport-neutral owner boundary for transactional email delivery.
-#[async_trait]
-pub trait EmailDeliveryPort: Send + Sync {
-    async fn send_transactional_email(
-        &self,
-        context: PortContext,
-        request: EmailDeliveryRequest,
-    ) -> Result<EmailDeliveryReceipt, PortError>;
-}
 
 #[async_trait]
 impl EmailDeliveryPort for crate::EmailService {
@@ -116,7 +50,7 @@ impl crate::EmailService {
                         &request.locale,
                         &request.to,
                         &request.vars,
-                        Some(message_id),
+                        message_id,
                     )
                     .map_err(map_email_error)?;
                 let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
@@ -133,13 +67,20 @@ impl crate::EmailService {
     }
 }
 
+// Fixed delivery namespace. Contract display names must not change the
+// correlation identity emitted for a given tenant and idempotency key.
+const DELIVERY_MESSAGE_ID_NAMESPACE: uuid::Uuid =
+    uuid::Uuid::from_u128(0x5b08aeee_cce0_5e67_9072_805ee86a70b4);
+
 /// Stable, tenant-scoped correlation identity, not a relay deduplication guarantee.
 fn delivery_message_id(context: &PortContext) -> Result<String, PortError> {
     let key = context.idempotency_key.as_deref().ok_or_else(|| {
-        PortError::validation("email.idempotency_required", "email delivery requires an idempotency key")
+        PortError::validation(
+            "email.idempotency_required",
+            "email delivery requires an idempotency key",
+        )
     })?;
-    let namespace = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"rustok.email.delivery.v1");
-    let tenant = uuid::Uuid::new_v5(&namespace, context.tenant_id.as_bytes());
+    let tenant = uuid::Uuid::new_v5(&DELIVERY_MESSAGE_ID_NAMESPACE, context.tenant_id.as_bytes());
     let identity = uuid::Uuid::new_v5(&tenant, key.as_bytes());
     Ok(format!("<{identity}@delivery.rustok.invalid>"))
 }

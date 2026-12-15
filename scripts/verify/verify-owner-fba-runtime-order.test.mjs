@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,5 +45,51 @@ const regionSmoke = JSON.parse(fs.readFileSync(regionSmokePath, 'utf8'));
 regionSmoke.degraded_modes = regionSmoke.degraded_modes.slice(1);
 fs.writeFileSync(regionSmokePath, `${JSON.stringify(regionSmoke, null, 2)}\n`);
 expectFailure(fallbackDrift, /region degraded mode drift/);
+
+const threadWriteWithoutFence = fixture();
+try {
+  const sourcePath = path.join(threadWriteWithoutFence, 'crates/modules/rustok-comments/src/ports.rs');
+  const source = fs.readFileSync(sourcePath, 'utf8');
+  const start = source.lastIndexOf('async fn set_thread_status(');
+  const fence = 'idempotency::lock_current(&txn, lease)';
+  assert.ok(start >= 0 && source.slice(start).includes(fence));
+  fs.writeFileSync(sourcePath, source.slice(0, start) + source.slice(start).replace(fence, 'missing_fence(&txn, lease)'));
+  expectFailure(threadWriteWithoutFence, /comments\.set_thread_status source marker missing: idempotency::lock_current/);
+} finally {
+  fs.rmSync(threadWriteWithoutFence, { recursive: true, force: true });
+}
+
+const wrongMediaImplementation = fixture();
+try {
+  const registryPath = path.join(wrongMediaImplementation, 'crates/modules/rustok-media/contracts/media-fba-registry.json');
+  const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+  delete registry.in_process_provider_impl.marker;
+  fs.writeFileSync(registryPath, JSON.stringify(registry));
+  expectFailure(wrongMediaImplementation, /media\.get_translations source marker missing: require_media_read_policy/);
+} finally {
+  fs.rmSync(wrongMediaImplementation, { recursive: true, force: true });
+}
+
+for (const module of ['region', 'media', 'outbox']) {
+  const root = fixture();
+  try {
+    const registryPath = path.join(root, `crates/modules/rustok-${module}/contracts/${module}-fba-registry.json`);
+    const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+    const smokePath = path.join(root, registry.evidence.runtime_order_smoke);
+    const smoke = JSON.parse(fs.readFileSync(smokePath, 'utf8'));
+    const pattern = new RegExp(`${module} smoke must use only the current contract identity`);
+
+    fs.writeFileSync(smokePath, JSON.stringify({ ...smoke, contract_version: `${smoke.contract_id}.v1` }));
+    expectFailure(root, pattern);
+
+    // Agreement between registry and smoke alone cannot make a stale identity valid.
+    const oldId = `${smoke.contract_id}.v1`;
+    fs.writeFileSync(registryPath, JSON.stringify({ ...registry, contract_id: oldId }));
+    fs.writeFileSync(smokePath, JSON.stringify({ ...smoke, contract_id: oldId }));
+    expectFailure(root, pattern);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
 
 console.log('owner FBA runtime-order fixture regressions passed');

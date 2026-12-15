@@ -72,6 +72,17 @@ on:
       - ".github/workflows/index-product-refresh-redelivery-evidence.yml"
       - ".github/workflows/index-product-current-schema-promotion-evidence.yml"
       - ".github/workflows/index-contract-ci.yml"
+      # Dependency-only PRs use the main CI; Rust advisory reachability remains separate.
+      - '!**/Cargo.toml'
+      - '!**/Cargo.lock'
+      - '!**/package.json'
+      - '!**/package-lock.json'
+      - '!**/npm-shrinkwrap.json'
+      - '!**/pnpm-lock.yaml'
+      - '!**/yarn.lock'
+      - '!**/bun.lock'
+      - '!**/bun.lockb'
+      - '!.github/workflows/**'
   push:
     branches:
       - main

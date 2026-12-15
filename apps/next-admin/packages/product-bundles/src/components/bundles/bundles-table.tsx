@@ -10,6 +10,8 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import { useTranslations } from '@rustok/next-fluent/client';
+import { calculatePageCount } from '@rustok/ui-grid';
 import {
   DataTablePaginationBar,
   DataTableStatic,
@@ -63,6 +65,7 @@ export function BundlesTable({
   onCreateClick,
   disabled
 }: BundlesTableProps) {
+  const t = useTranslations('data-table');
   const [search, setSearch] = React.useState('');
   const [selectedStatus, setSelectedStatus] = React.useState('all');
   const [selectedType, setSelectedType] = React.useState('all');
@@ -83,7 +86,7 @@ export function BundlesTable({
     onTypeFilterChange?.(val === 'all' ? '' : val);
   };
 
-  const totalPages = Math.max(1, Math.ceil(total / perPage));
+  const totalPages = calculatePageCount(total, perPage);
 
   return (
     <div className='space-y-4'>
@@ -302,7 +305,7 @@ export function BundlesTable({
             page,
             perPage,
             total,
-            noun: 'bundles'
+            format: (range) => t('range', range)
           })}
         />
       )}

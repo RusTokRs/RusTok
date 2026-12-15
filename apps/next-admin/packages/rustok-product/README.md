@@ -8,7 +8,7 @@ This package provides the administration workspace for comprehensive product cat
 
 - **Products Workspace**: List, filter by status, search, and vendor; inspect and edit products with full multi-locale translations, SEO metadata, and media gallery.
 - **Variants & Pricing**: Manage multi-axis product variants, SKU, barcode, inventory policy, exact major-unit decimal pricing (via `ExactDecimal` matching Rust's 96-bit decimal bounds), and explicit zero compare-at promotions.
-- **Category Taxonomy**: Hierarchy of catalog categories with slugs, paths, codes, and multi-locale names.
+- **Category Taxonomy**: Hierarchy of catalog categories with slugs, paths, codes, and multi-locale names. Eligible structural categories can preview the current or staged image through the Media owner, select or remove it, and save the change explicitly. An unavailable preview does not change the assignment. The persisted reference is Taxonomy-owned; a stale revision requires reloading the editor before another save.
 - **Attribute Schemas**: Dynamic attribute authoring (text, integer, decimal, boolean, date, datetime, options, JSON) with filterable and sortable flags.
 - **Owner integrations**: Embed the Brand directory and owner-provided Bundles and Relations controls only when each module is effectively enabled.
 - **Idempotent Writes & Journaling**: Built-in write journaling (`write-journal.ts`, `write-attempt.ts`) ensuring crash-resilient write attempts, lock serialization, and recovery against network timeouts.
@@ -148,3 +148,12 @@ already-open old builds are not coordinated. Current-page selection deliberately
 resets on route/filter changes; it does not imply a cross-page select-all. Tests
 are authored but unrun: no typecheck, build, browser execution or owner receipt
 certification is claimed.
+
+### Product gallery cover
+
+The Product editor labels the first attachment as the cover. “Set as cover”
+moves an existing attachment to the front using the existing full-order write.
+“Attach as the cover” inserts the new Media reference at position zero.
+Both operations replay the exact saved Product write; the remaining images keep
+their relative order. The catalog thumbnail and the first image on the product
+page read that same persisted order.

@@ -1,8 +1,9 @@
 use crate::catalog::{Rule, rule::*};
 
+mod rust_patterns;
 mod suppressions;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::{Spacing, TokenTree};
 use syn::parse::Parser;
@@ -15,6 +16,9 @@ use syn::{
 };
 
 use super::Severity;
+use rust_patterns::{
+    conditional_attributes, conditional_statement, expression_attributes, statement_attributes,
+};
 
 pub(super) struct AstFinding {
     pub line: usize,
@@ -25,16 +29,18 @@ pub(super) struct AstFinding {
     pub suggested_fix: String,
 }
 
-pub(super) fn scan(source: &str, test_file: bool, scan_production: bool) -> Vec<AstFinding> {
-    let Ok(file) = syn::parse_file(source) else {
-        return Vec::new();
-    };
-
-    let mut findings = suppressions::scan(&file, test_file);
+pub(super) fn scan(
+    file: &syn::File,
+    lines: &[crate::source::SourceLine<'_>],
+    test_file: bool,
+    scan_production: bool,
+) -> Vec<AstFinding> {
+    let mut findings = suppressions::scan(file, test_file);
     if scan_production {
         let mut visitor = AstVisitor::default();
-        visitor.visit_file(&file);
+        visitor.visit_file(file);
         findings.extend(visitor.findings);
+        findings.extend(rust_patterns::scan(file, lines));
     }
     findings
 }
@@ -116,13 +122,16 @@ impl AstVisitor {
     }
 
     fn check_lock_order(&mut self, item: &ItemImpl) {
-        let mut methods = Vec::<(String, Vec<LockEdge>)>::new();
-
+        // Index the first witness of each directed edge from earlier methods.
+        // Do not compare an edge with another edge from the same method.
+        let mut prior = BTreeMap::<(String, String), String>::new();
+        let mut reported = BTreeSet::new();
         for impl_item in &item.items {
             let ImplItem::Fn(method) = impl_item else {
                 continue;
             };
             if is_test_item(&method.attrs)
+                || conditional_attributes(&method.attrs)
                 || !method
                     .sig
                     .inputs
@@ -133,48 +142,62 @@ impl AstVisitor {
             }
 
             let edges = lock_order_edges(&method.block);
-            if !edges.is_empty() {
-                methods.push((method.sig.ident.to_string(), edges));
-            }
-        }
-
-        let mut reported = BTreeSet::new();
-        for left_index in 0..methods.len() {
-            for right_index in (left_index + 1)..methods.len() {
-                let (left_method, left_edges) = &methods[left_index];
-                let (right_method, right_edges) = &methods[right_index];
-
-                for left in left_edges {
-                    let Some(right) = right_edges
-                        .iter()
-                        .find(|right| right.from == left.to && right.to == left.from)
-                    else {
-                        continue;
-                    };
-
-                    let (first, second) = if left.from <= left.to {
-                        (left.from.clone(), left.to.clone())
-                    } else {
-                        (left.to.clone(), left.from.clone())
-                    };
-                    if !reported.insert((right.line, first, second)) {
-                        continue;
-                    }
-
-                    self.add(
-                        right.line,
-                        RUST_LOCK_ORDER_CYCLE,
-                        "Opposite Lock Acquisition Order",
-                        Severity::High,
-                        format!(
-                            "Methods '{left_method}' and '{right_method}' use lock-like methods on the same self-owned fields in opposite orders: '{}' before '{}' versus '{}' before '{}'. Confirm the receiver types and that the guards overlap on a concurrent execution path.",
-                            left.from, left.to, right.from, right.to
-                        ),
-                        "Use one canonical order for acquiring these locks. If atomic overlap is unnecessary, release the first guard before acquiring the second.",
-                    );
+            let name = method.sig.ident.to_string();
+            for edge in &edges {
+                let reverse = (edge.to.clone(), edge.from.clone());
+                let Some(earlier) = prior.get(&reverse) else {
+                    continue;
+                };
+                let (first, second) = if edge.from <= edge.to {
+                    (edge.from.clone(), edge.to.clone())
+                } else {
+                    (edge.to.clone(), edge.from.clone())
+                };
+                if !reported.insert((edge.line, first, second)) {
+                    continue;
                 }
+                self.add(
+                    edge.line,
+                    RUST_LOCK_ORDER_CYCLE,
+                    "Opposite Lock Acquisition Order",
+                    Severity::High,
+                    format!(
+                        "Methods '{earlier}' and '{name}' use lock-like methods on the same self-owned fields in opposite orders: '{}' before '{}' versus '{}' before '{}'. Confirm the receiver types and that the guards overlap on a concurrent execution path.",
+                        edge.to, edge.from, edge.from, edge.to
+                    ),
+                    "Use one canonical order for acquiring these locks. If atomic overlap is unnecessary, release the first guard before acquiring the second.",
+                );
+            }
+            for edge in edges {
+                prior.entry((edge.from, edge.to)).or_insert_with(|| name.clone());
             }
         }
+    }
+
+    fn check_thiserror_fields(&mut self, fields: &syn::Fields) {
+        // Conditional field sets can change which field the derive selects.
+        if fields.iter().any(|field| conditional_attributes(&field.attrs)) {
+            return;
+        }
+        let explicit = fields.iter().find(|field| field.attrs.iter().any(|attr|
+            matches!(&attr.meta, Meta::Path(_))
+                && (attr.path().is_ident("source") || attr.path().is_ident("from"))));
+        let implicit = || fields.iter().find(|field|
+            field.ident.as_ref().is_some_and(|ident| ident.to_string() == "source"));
+        let Some(field) = explicit.or_else(implicit) else {
+            return;
+        };
+        if !is_string_error_source(&field.ty) {
+            return;
+        }
+        self.add(
+            field.ident.as_ref().map_or_else(|| field.ty.span(), |ident| ident.span()).start().line,
+            THISERROR_SOURCE_FIELD_COLLISION,
+            "Colliding thiserror Source Field",
+            Severity::High,
+            "An Error-derived type selects a string-shaped field as its error source. Ordinary String, str and Box<str> payloads are not error causes; confirm the derive and field type.",
+            "For a text payload, rename the field to message/details, or use r#source with thiserror 2 when preserving its name and remove any source/from attribute on it. Use a real Error type when retaining a cause. Verify public field and serialization contracts.",
+        );
     }
 
     fn check_split_inherent_impl(&mut self, item: &ItemImpl) {
@@ -212,6 +235,73 @@ impl AstVisitor {
 }
 
 impl<'ast> Visit<'ast> for AstVisitor {
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        if !is_test_item(expression_attributes(expression)) {
+            visit::visit_expr(self, expression);
+        }
+    }
+
+    fn visit_stmt(&mut self, statement: &'ast Stmt) {
+        if !is_test_item(statement_attributes(statement)) {
+            visit::visit_stmt(self, statement);
+        }
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        if !is_test_item(&arm.attrs) {
+            visit::visit_arm(self, arm);
+        }
+    }
+
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        if !is_test_item(&item.attrs) {
+            if derives_error(&item.attrs) {
+                self.check_thiserror_fields(&item.fields);
+            }
+            visit::visit_item_struct(self, item);
+        }
+    }
+
+    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        if !is_test_item(&item.attrs) {
+            if derives_error(&item.attrs) {
+                for variant in &item.variants {
+                    if !is_test_item(&variant.attrs) {
+                        self.check_thiserror_fields(&variant.fields);
+                    }
+                }
+            }
+            visit::visit_item_enum(self, item);
+        }
+    }
+
+    fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_item_const(self, item);
+        }
+    }
+
+    fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_item_static(self, item);
+        }
+    }
+
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_item_trait(self, item);
+        }
+    }
+
+    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+        if !is_test_item(&item.attrs) {
+            if let Some(block) = &item.default {
+                self.check_ffi_boundary(&item.sig, block);
+            }
+            visit::visit_trait_item_fn(self, item);
+        }
+    }
+
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         let name = item.ident.to_string();
         if is_test_item(&item.attrs) || name == "test" || name == "tests" {
@@ -247,7 +337,7 @@ impl<'ast> Visit<'ast> for AstVisitor {
     }
 
     fn visit_macro(&mut self, item: &'ast Macro) {
-        if last_segment(&item.path).as_deref() == Some("select")
+        if rust_patterns::path_matches(&item.path, &["select", "tokio::select"])
             && let Some(method) = select_cancel_unsafe_method(&item.tokens)
         {
             self.add(
@@ -271,6 +361,24 @@ struct PanicRiskVisitor {
 }
 
 impl<'ast> Visit<'ast> for PanicRiskVisitor {
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        if self.operation.is_none() && !is_test_item(expression_attributes(expression)) {
+            visit::visit_expr(self, expression);
+        }
+    }
+
+    fn visit_stmt(&mut self, statement: &'ast Stmt) {
+        if self.operation.is_none() && !is_test_item(statement_attributes(statement)) {
+            visit::visit_stmt(self, statement);
+        }
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        if self.operation.is_none() && !is_test_item(&arm.attrs) {
+            visit::visit_arm(self, arm);
+        }
+    }
+
     fn visit_item(&mut self, _item: &'ast syn::Item) {}
 
     fn visit_item_fn(&mut self, _item: &'ast syn::ItemFn) {}
@@ -341,7 +449,27 @@ fn is_non_unwind_abi(signature: &Signature) -> bool {
     }
 }
 
-fn is_test_item(attributes: &[Attribute]) -> bool {
+/// The lexical pass starts a test-only scope after the complete outer attribute.
+pub(super) fn test_attribute_lines(file: &syn::File) -> BTreeSet<usize> {
+    #[derive(Default)]
+    struct TestAttributes(BTreeSet<usize>);
+
+    impl<'ast> Visit<'ast> for TestAttributes {
+        fn visit_attribute(&mut self, attribute: &'ast Attribute) {
+            if matches!(attribute.style, syn::AttrStyle::Outer)
+                && is_test_item(std::slice::from_ref(attribute))
+            {
+                self.0.insert(attribute.span().end().line);
+            }
+        }
+    }
+
+    let mut visitor = TestAttributes::default();
+    visitor.visit_file(file);
+    visitor.0
+}
+
+pub(super) fn is_test_item(attributes: &[Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         if attribute
             .path()
@@ -371,14 +499,50 @@ fn meta_contains_test(meta: &Meta) -> bool {
     match meta {
         Meta::Path(path) => path.is_ident("test"),
         Meta::List(list) => {
-            if list.path.is_ident("not") {
-                return false;
-            }
             let parser = Punctuated::<Meta, Token![,]>::parse_terminated;
-            parser
-                .parse2(list.tokens.clone())
-                .map(|nested| nested.iter().any(meta_contains_test))
-                .unwrap_or(false)
+            parser.parse2(list.tokens.clone()).is_ok_and(|nested| {
+                if list.path.is_ident("all") {
+                    nested.iter().any(meta_contains_test)
+                } else if list.path.is_ident("any") {
+                    !nested.is_empty() && nested.iter().all(meta_contains_test)
+                } else {
+                    false
+                }
+            })
+        }
+        _ => false,
+    }
+}
+
+fn derives_error(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| attr.path().is_ident("derive")
+        && attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)
+            .is_ok_and(|paths| paths.iter().any(|path| {
+                path.is_ident("Error")
+                    || (path.segments.len() == 2
+                        && path.segments[0].ident == "thiserror"
+                        && path.segments[1].ident == "Error")
+            })))
+}
+
+fn is_string_error_source(ty: &syn::Type) -> bool {
+    match ty {
+        syn::Type::Reference(reference) => is_string_error_source(&reference.elem),
+        syn::Type::Path(ty) if ty.qself.is_none() => {
+            let segments: Vec<_> = ty.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+            let names: Vec<_> = segments.iter().map(String::as_str).collect();
+            match names.as_slice() {
+                ["String"] | ["std" | "alloc", "string", "String"]
+                | ["str"] | ["std" | "core", "primitive", "str"] => true,
+                ["Box"] | ["std" | "alloc", "boxed", "Box"] => {
+                    ty.path.segments.last().is_some_and(|segment| {
+                        matches!(&segment.arguments, syn::PathArguments::AngleBracketed(args)
+                            if matches!(args.args.first(), Some(syn::GenericArgument::Type(syn::Type::Path(inner)))
+                                if inner.qself.is_none() && inner.path.is_ident("str")))
+                    })
+                }
+                _ => false,
+            }
         }
         _ => false,
     }
@@ -437,6 +601,8 @@ fn method_call_in_tokens(tokens: &[TokenTree]) -> Option<&'static str> {
     for (index, token) in tokens.iter().enumerate() {
         if is_punct(token, '.')
             && let Some(TokenTree::Ident(method)) = tokens.get(index + 1)
+            && matches!(tokens.get(index + 2), Some(TokenTree::Group(group))
+                if group.delimiter() == proc_macro2::Delimiter::Parenthesis)
             && let Some(unsafe_method) = cancel_unsafe_method(&method.to_string())
         {
             return Some(unsafe_method);
@@ -493,19 +659,28 @@ fn lock_order_edges(block: &Block) -> Vec<LockEdge> {
     let mut edges = Vec::new();
 
     for statement in &block.stmts {
+        if conditional_statement(statement) {
+            // Without an active cfg, a guard may or may not have been acquired or dropped.
+            held.clear();
+            continue;
+        }
         match statement {
             Stmt::Local(local) => {
+                let Some(guard) = binding_name(&local.pat) else {
+                    // A destructuring binding can hide a previously tracked name.
+                    held.clear();
+                    continue;
+                };
+                if held.iter().any(|(name, _)| name == &guard) {
+                    // Shadowing is not a drop; the old guard's lifetime is now ambiguous.
+                    held.clear();
+                }
                 let Some(initializer) = local.init.as_ref() else {
                     continue;
                 };
                 let Some(target) = lock_target(&initializer.expr) else {
                     continue;
                 };
-                let Some(guard) = binding_name(&local.pat) else {
-                    continue;
-                };
-
-                held.retain(|(name, _)| name != &guard);
                 for (_, held_target) in &held {
                     if held_target != &target {
                         edges.push(LockEdge {
@@ -531,7 +706,8 @@ fn lock_order_edges(block: &Block) -> Vec<LockEdge> {
 
 fn binding_name(pattern: &Pat) -> Option<String> {
     match pattern {
-        Pat::Ident(binding) => Some(binding.ident.to_string()),
+        Pat::Ident(binding) if binding.attrs.is_empty() && binding.by_ref.is_none()
+            && binding.subpat.is_none() => Some(binding.ident.to_string()),
         Pat::Type(typed) => binding_name(&typed.pat),
         Pat::Paren(paren) => binding_name(&paren.pat),
         _ => None,
@@ -539,30 +715,31 @@ fn binding_name(pattern: &Pat) -> Option<String> {
 }
 
 fn lock_target(expression: &Expr) -> Option<String> {
+    if rust_patterns::conditional_expression(expression) {
+        return None;
+    }
     match expression {
         Expr::Await(awaited) => lock_target(&awaited.base),
         Expr::Try(tried) => lock_target(&tried.expr),
         Expr::Paren(paren) => lock_target(&paren.expr),
         Expr::Group(group) => lock_target(&group.expr),
-        Expr::Block(block) => {
-            block
-                .block
-                .stmts
-                .iter()
-                .rev()
-                .find_map(|statement| match statement {
-                    Stmt::Expr(expression, None) => lock_target(expression),
-                    _ => None,
-                })
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+            let [statement @ Stmt::Expr(expression, None)] = block.block.stmts.as_slice() else {
+                return None;
+            };
+            if conditional_statement(statement) {
+                return None;
+            }
+            lock_target(expression)
         }
-        Expr::MethodCall(call) => {
+        Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none() => {
             let method = call.method.to_string();
-            if is_lock_method(&method) {
+            if is_lock_method(&method) && call.args.is_empty() {
                 self_field_path(&call.receiver)
-            } else if matches!(
-                method.as_str(),
-                "unwrap" | "expect" | "unwrap_or_else" | "map_err" | "ok_or_else"
-            ) {
+            } else if (method == "unwrap" && call.args.is_empty())
+                || (method == "expect" && call.args.len() == 1
+                    && matches!(call.args.first(), Some(Expr::Lit(lit)) if matches!(&lit.lit, syn::Lit::Str(_))))
+            {
                 lock_target(&call.receiver)
             } else {
                 None
@@ -603,10 +780,11 @@ fn self_field_path(expression: &Expr) -> Option<String> {
         Expr::Group(group) => self_field_path(&group.expr),
         Expr::Reference(reference) => self_field_path(&reference.expr),
         Expr::MethodCall(call)
-            if matches!(
-                call.method.to_string().as_str(),
-                "clone" | "as_ref" | "as_mut" | "borrow" | "deref"
-            ) =>
+            if call.attrs.is_empty() && call.args.is_empty() && call.turbofish.is_none()
+                && matches!(
+                    call.method.to_string().as_str(),
+                    "clone" | "as_ref" | "as_mut" | "borrow" | "deref"
+                ) =>
         {
             self_field_path(&call.receiver)
         }
@@ -621,7 +799,22 @@ fn dropped_guard(expression: &Expr) -> Option<String> {
     let Expr::Path(function) = call.func.as_ref() else {
         return None;
     };
-    if last_segment(&function.path).as_deref() != Some("drop") {
+    if function.qself.is_some() || call.args.len() != 1 {
+        return None;
+    }
+    let mut segments = function.path.segments.iter();
+    let Some(first) = segments.next() else {
+        return None;
+    };
+    let recognized = if first.ident == "drop" {
+        segments.next().is_none()
+    } else {
+        (first.ident == "std" || first.ident == "core")
+            && segments.next().is_some_and(|segment| segment.ident == "mem")
+            && segments.next().is_some_and(|segment| segment.ident == "drop")
+            && segments.next().is_none()
+    };
+    if !recognized {
         return None;
     }
 

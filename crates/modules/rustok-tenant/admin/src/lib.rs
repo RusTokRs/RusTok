@@ -11,6 +11,8 @@ mod model;
 mod transport;
 mod ui;
 
+pub use model::{SiteLanguage, SiteLanguagePolicy};
+pub use transport::locale_policy::site_languages;
 pub use ui::leptos::TenantAdmin;
 
 #[cfg(test)]

@@ -581,6 +581,7 @@ impl CatalogService {
                 tenant_id: Set(tenant_id),
                 sku: Set(normalized_sku.clone()),
                 barcode: Set(var_input.barcode.clone()),
+                image_id: Set(None),
                 shipping_profile_slug: Set(var_input
                     .shipping_profile_slug
                     .as_deref()
@@ -1754,6 +1755,7 @@ impl CatalogService {
             tenant_id: Set(tenant_id),
             sku: Set(normalized_sku.clone()),
             barcode: Set(input.barcode.clone()),
+            image_id: Set(None),
             shipping_profile_slug: Set(input
                 .shipping_profile_slug
                 .as_deref()
@@ -1984,6 +1986,19 @@ impl CatalogService {
                 )?;
             }
         }
+        if let Patch::Set(image_id) = &input.image_id {
+            let attached = !image_id.is_nil()
+                && entities::product_image::Entity::find_by_id(*image_id)
+                    .filter(entities::product_image::Column::ProductId.eq(product_id))
+                    .one(&txn)
+                    .await?
+                    .is_some();
+            if !attached {
+                return Err(CommerceError::Validation(
+                    "Variant image must be an attachment from the same Product gallery".into(),
+                ));
+            }
+        }
         if !has_changes {
             let result = self.get_variant_in(&txn, tenant_id, variant_id).await?;
             record_product_operation_result(&result);
@@ -2021,6 +2036,11 @@ impl CatalogService {
             };
             if let Some(sku) = &requested_sku {
                 active.sku = Set(sku.clone());
+            }
+            match input.image_id {
+                Patch::Keep => {}
+                Patch::Clear => active.image_id = Set(None),
+                Patch::Set(image_id) => active.image_id = Set(Some(image_id)),
             }
             match input.barcode {
                 Patch::Keep => {}
@@ -2614,6 +2634,36 @@ impl CatalogService {
             .one(&txn)
             .await?
             .ok_or(CommerceError::ImageNotFound(image_id))?;
+
+        // The Product lock also serializes variant photo updates. Clear live
+        // references and publish each affected variant in the same transaction
+        // as the attachment deletion and Media release enqueue.
+        let affected_variants = entities::product_variant::Entity::find()
+            .select_only()
+            .column(entities::product_variant::Column::Id)
+            .filter(entities::product_variant::Column::TenantId.eq(tenant_id))
+            .filter(entities::product_variant::Column::ProductId.eq(product_id))
+            .filter(entities::product_variant::Column::ImageId.eq(image_id))
+            .order_by_asc(entities::product_variant::Column::Id)
+            .into_tuple::<Uuid>()
+            .all(&txn)
+            .await?;
+        for variant_id in affected_variants {
+            let mut variant: entities::product_variant::ActiveModel =
+                find_variant_for_update_in_tx(&txn, tenant_id, variant_id).await?.into();
+            variant.image_id = Set(None);
+            variant.updated_at = Set(Utc::now().into());
+            variant.update(&txn).await?;
+            txn.publish_in_tx(
+                tenant_id,
+                Some(actor_id),
+                DomainEvent::VariantUpdated {
+                    variant_id,
+                    product_id,
+                },
+            )
+            .await?;
+        }
 
         self.enqueue_product_media_release(&*txn, tenant_id, actor_id, &image)
             .await?;

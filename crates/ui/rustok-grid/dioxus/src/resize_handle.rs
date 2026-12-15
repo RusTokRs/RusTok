@@ -9,6 +9,7 @@ use rustok_grid::{KEYBOARD_RESIZE_STEP, calculate_resized_width, step_resized_wi
 /// Pointer position and column width captured when a drag starts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct DragOrigin {
+    pointer_id: i32,
     start_x: f64,
     start_width: u32,
 }
@@ -45,7 +46,7 @@ pub fn ColumnResizeHandle(
     let drag_origin: Option<DragOrigin> = *drag.read();
     let is_dragging = drag_origin.is_some();
 
-    let messages = try_consume_context::<rustok_grid::GridMessages>().unwrap_or_default();
+    let messages = crate::grid_messages();
     let label = match column_title {
         Some(ref title) if !title.trim().is_empty() => {
             messages.column_label("grid.resizeColumn", title.as_str())
@@ -70,6 +71,11 @@ pub fn ColumnResizeHandle(
 
     let id_for_move = column_id.clone();
     let id_for_keys = column_id;
+    let finish_drag = move |event: PointerEvent| {
+        if drag.peek().is_some_and(|origin| origin.pointer_id == event.pointer_id()) {
+            drag.set(None);
+        }
+    };
 
     rsx! {
         div {
@@ -84,16 +90,33 @@ pub fn ColumnResizeHandle(
             onpointerdown: move |ev| {
                 // Only the primary button starts a drag; keep text selection
                 // and native drag behaviour out of the way.
-                if ev.trigger_button() != Some(MouseButton::Primary) {
+                if !ev.is_primary() || ev.trigger_button() != Some(MouseButton::Primary)
+                    || drag.peek().is_some()
+                {
                     return;
                 }
                 ev.stop_propagation();
                 ev.prevent_default();
                 drag.set(Some(DragOrigin {
+                    pointer_id: ev.pointer_id(),
                     start_x: ev.client_coordinates().x,
                     start_width: current_width,
                 }));
             },
+            onpointermove: move |ev| {
+                let origin = *drag.peek();
+                if let Some(origin) = origin.filter(|origin| origin.pointer_id == ev.pointer_id()) {
+                    ev.prevent_default();
+                    let delta = ev.client_coordinates().x - origin.start_x;
+                    let next = calculate_resized_width(origin.start_width, delta, min_width, max_width);
+                    if next != current_width {
+                        on_resize.call((id_for_move.clone(), next));
+                    }
+                }
+            },
+            onpointerup: finish_drag,
+            onpointercancel: finish_drag,
+            onlostpointercapture: finish_drag,
             onkeydown: move |ev| {
                 // `Key` renders as the DOM key value ("ArrowLeft", "Home", …),
                 // which keeps this free of renderer-specific key codes.
@@ -118,29 +141,11 @@ pub fn ColumnResizeHandle(
 
             div { class: grip_class }
 
-            if let Some(origin) = drag_origin {
-                // Transparent drag surface: it swallows pointer events for the
-                // whole viewport, so the drag survives fast cursor movement and
-                // ends reliably even outside the table.
+            if is_dragging {
                 div {
                     class: "fixed inset-0 z-50 cursor-col-resize select-none touch-none",
                     "aria-hidden": "true",
-                    onpointermove: move |ev| {
-                        ev.prevent_default();
-                        let delta = ev.client_coordinates().x - origin.start_x;
-                        let next = calculate_resized_width(
-                            origin.start_width,
-                            delta,
-                            min_width,
-                            max_width,
-                        );
-                        if next != current_width {
-                            on_resize.call((id_for_move.clone(), next));
-                        }
-                    },
-                    onpointerup: move |_| drag.set(None),
-                    onpointercancel: move |_| drag.set(None),
-                    onpointerleave: move |_| drag.set(None),
+                    onpointerleave: finish_drag,
                 }
             }
         }

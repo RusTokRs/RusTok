@@ -7,6 +7,7 @@ use crate::shared::context::module_request::ModuleRequestProvider;
 use crate::shared::local::locale_strings;
 use crate::widgets::footer::Footer;
 use crate::widgets::header::Header;
+use crate::widgets::section_navigation::{SectionNavigation, SectionShortcuts};
 use leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
 use std::collections::{HashMap, HashSet};
@@ -32,6 +33,20 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
     let request_tenant = crate::shared::api::configured_tenant_slug().unwrap_or_default();
     let enabled_modules = use_enabled_modules().get_untracked();
     let catalog_href = catalog_href(&enabled_modules);
+    let section_shortcuts = use_context::<SectionShortcuts>().unwrap_or_default();
+    #[cfg(feature = "ssr")]
+    if !section_shortcuts.0.is_empty() {
+        let (header_locale, footer_locale) = (locale.clone(), locale.clone());
+        let (header_links, footer_links) = (section_shortcuts.clone(), section_shortcuts.clone());
+        provide_context(rustok_navigation_storefront::NavigationMenuFallbacks {
+            header: Some(std::sync::Arc::new(move || {
+                view! { <SectionNavigation locale=header_locale.clone() links=header_links.clone() /> }.into_any()
+            })),
+            footer: Some(std::sync::Arc::new(move || {
+                view! { <SectionNavigation locale=footer_locale.clone() links=footer_links.clone() footer=true /> }.into_any()
+            })),
+        });
+    }
     let search_available = matches!(
         page_for_route_segment("search", Some(&enabled_modules)),
         StorefrontPageLookup::Found(_)
@@ -52,6 +67,13 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
             .map(|module| (module.render)())
             .collect::<Vec<_>>();
 
+    let default_footer = (footer_navigation_views.is_empty() && !section_shortcuts.0.is_empty())
+        .then(|| view! { <SectionNavigation locale=locale.clone() links=section_shortcuts.clone() footer=true /> }.into_any());
+
+    #[cfg(feature = "ssr")]
+    let cart_hide_locale_prefix = crate::locale_urls::bare_navigation().then_some("true");
+    #[cfg(not(feature = "ssr"))]
+    let cart_hide_locale_prefix: Option<&'static str> = None;
     let cart_host_tenant = request_tenant.clone();
     view! {
         <div class="min-h-screen bg-background text-foreground" data-rustok-storefront-tenant=request_tenant>
@@ -72,18 +94,26 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
 
             // Host-only composition point: Cart owns the client UI and receives this public
             // request tenant and locale, never a cookie, token or user profile.
-            <span data-rustok-cart-host="true" data-tenant=cart_host_tenant data-locale=locale.clone()></span>
+            <span data-rustok-cart-host="true" data-tenant=cart_host_tenant data-locale=locale.clone() data-hide-locale-prefix=cart_hide_locale_prefix></span>
 
             <Footer
                 tagline=strings.footer_tagline
                 navigation_views=footer_navigation_views
+                default_navigation=default_footer
             />
         </div>
     }
 }
 
 #[component]
-fn StorefrontShellContent(locale: String) -> impl IntoView {
+fn StorefrontShellContent(
+    locale: String,
+    published_home: Option<ChildrenFn>,
+) -> impl IntoView {
+    if let Some(render_home) = published_home {
+        let body = view! { <main class="w-full">{render_home()}</main> }.into_any();
+        return view! { <StorefrontLayout locale=locale body=body /> }.into_any();
+    }
     let strings = locale_strings(locale.as_str());
     let enabled_modules = use_enabled_modules().get_untracked();
     let catalog_href = catalog_href(&enabled_modules);
@@ -119,7 +149,7 @@ fn StorefrontShellContent(locale: String) -> impl IntoView {
     }
     .into_any();
 
-    view! { <StorefrontLayout locale=locale body=body /> }
+    view! { <StorefrontLayout locale=locale body=body /> }.into_any()
 }
 
 #[component]
@@ -135,14 +165,88 @@ pub fn StorefrontRouteNotFound(locale: String) -> impl IntoView {
     }
 }
 
+/// Optional published section owner with a host-provided default body and Shop slots.
+#[cfg(feature = "ssr")]
+#[derive(Clone)]
+pub(crate) struct StorefrontSectionDecoration(
+    pub std::sync::Arc<
+        dyn Fn(Option<ChildrenFn>, Option<rustok_pages_storefront::ShopCatalogSlotRenderer>) -> AnyView
+            + Send
+            + Sync,
+    >,
+);
+
 #[component]
 fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl IntoView {
     let enabled_modules = use_enabled_modules().get_untracked();
+    #[cfg(feature = "ssr")]
+    let section_owner = use_context::<StorefrontSectionDecoration>();
+    #[cfg(all(feature = "ssr", feature = "ui-commerce"))]
+    if route_segment == "shop" {
+        let body = match catalog_href(&enabled_modules) {
+            Some(catalog_href) => {
+                let product_locale = locale.clone();
+                let product_catalog_href = catalog_href.clone();
+                let fallback: ChildrenFn = std::sync::Arc::new(move || {
+                    view! {
+                        <rustok_product_storefront::ShopCatalogPreview
+                            locale=product_locale.clone() catalog_href=product_catalog_href.clone()
+                        />
+                    }.into_any()
+                });
+                let decoration = Some(match section_owner {
+                    Some(render) => {
+                        use rustok_pages_storefront::ShopCatalogSlot;
+                        let slot_locale = locale.clone();
+                        let slot_catalog = catalog_href.clone();
+                        let shop_slot: rustok_pages_storefront::ShopCatalogSlotRenderer =
+                            std::sync::Arc::new(move |requests| {
+                                requests.into_iter().filter_map(|request| {
+                                    let body = if request.kind == ShopCatalogSlot::Categories {
+                                        view! {
+                                            <rustok_product_storefront::ShopCatalogCategories locale=slot_locale.clone()
+                                                catalog_href=slot_catalog.clone() />
+                                        }.into_any()
+                                    } else {
+                                        let limit = request.kind.product_count()?;
+                                        view! {
+                                            <rustok_product_storefront::ShopNewProducts locale=slot_locale.clone()
+                                                catalog_href=slot_catalog.clone() limit category_id=request.category_id.clone() />
+                                        }.into_any()
+                                    };
+                                    Some((request, body))
+                                }).collect()
+                            });
+                        (render.0)(Some(fallback), Some(shop_slot))
+                    }
+                    None => fallback(),
+                });
+                let catalog_tools = Some(view! {
+                    <rustok_product_storefront::ShopCatalogSearch
+                        locale=locale.clone() catalog_href=catalog_href.clone()
+                    />
+                }.into_any());
+                view! {
+                    <main>
+                        <rustok_commerce_storefront::ShopHome locale=locale.clone()
+                            catalog_href catalog_tools decoration />
+                    </main>
+                }.into_any()
+            }
+            None => view! { <StorefrontRouteNotFound locale=locale.clone() /> }.into_any(),
+        };
+        return view! { <StorefrontLayout locale body /> }.into_any();
+    }
+    #[cfg(feature = "ssr")]
+    let decoration = section_owner.map(|render| (render.0)(None, None));
+    #[cfg(not(feature = "ssr"))]
+    let decoration: Option<AnyView> = None;
     let body = match page_for_route_segment(route_segment.as_str(), Some(&enabled_modules)) {
         StorefrontPageLookup::Found(page) => {
             if page.full_width {
                 view! {
                     <main class="w-full px-2 sm:px-6 py-4">
+                        {decoration}
                         {(page.render)()}
                     </main>
                 }
@@ -157,6 +261,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                                 </p>
                                 <h1 class="text-4xl font-bold text-foreground">{page.title}</h1>
                             </div>
+                            {decoration}
                             {(page.render)()}
                         </section>
                     </main>
@@ -169,7 +274,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
         }
     };
 
-    view! { <StorefrontLayout locale=locale body=body /> }
+    view! { <StorefrontLayout locale=locale body=body /> }.into_any()
 }
 
 #[component]
@@ -178,9 +283,11 @@ pub fn StorefrontShell(
     enabled_modules: Vec<String>,
     query_params: HashMap<String, String>,
     #[prop(optional)] fetch_initial: bool,
+    #[prop(optional_no_strip)] published_home: Option<ChildrenFn>,
 ) -> impl IntoView {
     init_modules();
     let locale = StoredValue::new(locale);
+    let published_home = StoredValue::new(published_home);
 
     view! {
         <EnabledModulesProvider initial_modules=enabled_modules locale=locale.get_value() fetch_initial=fetch_initial>
@@ -190,7 +297,7 @@ pub fn StorefrontShell(
                 subpath=None
                 query_params=query_params.clone()
             >
-                <StorefrontShellContent locale=locale.get_value() />
+                <StorefrontShellContent locale=locale.get_value() published_home=published_home.get_value() />
             </ModuleRequestProvider>
         </EnabledModulesProvider>
     }

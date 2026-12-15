@@ -307,6 +307,8 @@ pub struct RegistryPublishStatus {
 #[serde(rename_all = "camelCase")]
 pub struct ModuleSettingField {
     pub key: String,
+    #[serde(default)]
+    pub required_modules: Vec<String>,
     #[serde(rename = "type")]
     pub value_type: String,
     pub required: bool,

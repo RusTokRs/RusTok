@@ -41,7 +41,8 @@ and foreign-tenant terms are omitted. Product retains its native transaction
 seam for reading names of terms written in the same transaction. The standalone
 term-name service and Product outgoing adapter use authenticated gRPC. The
 [Taxonomy FBA registry](../contracts/taxonomy-fba-registry.json) records the
-contract and its conformance tests. The `owner_read` suite passed with
+`taxonomy.term_names_read` contract and its conformance tests. The gRPC package
+identity is unchanged and separate from this registry ID. The `owner_read` suite passed with
 `--features service`. Product hydrated a tag through embedded and loopback gRPC
 providers with Product and Taxonomy on separate SQLite databases. The suite
 verified locale fallback, missing and foreign IDs, credential and tenant-scope

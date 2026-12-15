@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { matchesEcommerceProviderContract } from "./lib/ecommerce-fba-contract.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = process.env.RUSTOK_VERIFY_REPO_ROOT
@@ -86,8 +87,16 @@ requireMarker(
   "server.shared_insert(registry.clone())",
   `${attachmentPath}: composed registry must be shared across transports`,
 );
+if (paymentRegistry) {
+  try {
+    if (!matchesEcommerceProviderContract("payment", JSON.parse(paymentRegistry))) {
+      failures.push(`${paymentRegistryPath}: payment checkout contract identity drift`);
+    }
+  } catch (error) {
+    failures.push(`${paymentRegistryPath}: invalid registry JSON (${error.message})`);
+  }
+}
 for (const marker of [
-  '"contract_version": "payment.checkout.v1+provider_spi.v1+provider_webhook_inbox.v1+refund_creation.v1+provider_outcome.v1+stripe_runtime.v1"',
   '"runtime_source": "apps/server/src/services/payment_provider_runtime.rs"',
   '"status": "source_registered_not_compiled_or_executed"',
   '"secret_registry": "rustok_secrets::SecretResolverRegistry"',

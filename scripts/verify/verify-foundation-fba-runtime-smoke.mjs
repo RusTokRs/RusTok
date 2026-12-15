@@ -9,6 +9,7 @@ export class FoundationFbaRuntimeSmokeError extends Error {}
 export const foundationFbaRuntimeSmokeModules = [
   {
     module: 'channel',
+    contractId: 'channel.read_projection',
     registry: 'crates/modules/rustok-channel/contracts/channel-fba-registry.json',
     smoke: 'crates/modules/rustok-channel/contracts/evidence/channel-runtime-fallback-smoke.json',
     markers: [
@@ -27,6 +28,7 @@ export const foundationFbaRuntimeSmokeModules = [
   },
   {
     module: 'tenant',
+    contractId: 'tenant.read_projection',
     registry: 'crates/modules/rustok-tenant/contracts/tenant-fba-registry.json',
     smoke: 'crates/modules/rustok-tenant/contracts/evidence/tenant-runtime-fallback-smoke.json',
     markers: [
@@ -65,21 +67,25 @@ export const foundationFbaRuntimeSmokeModules = [
   },
   {
     module: 'email',
+    contractId: 'email.delivery',
     registry: 'crates/modules/rustok-email/contracts/email-fba-registry.json',
     smoke: 'crates/modules/rustok-email/contracts/evidence/email-runtime-fallback-smoke.json',
     markers: [
+      ['crates/modules/rustok-email/ports/src/lib.rs', [
+        'context\n        .require_policy(PortCallPolicy::write())',
+        'email.idempotency_required',
+        'email.deadline_required'
+      ]],
       ['crates/modules/rustok-email/src/ports.rs', [
         'impl EmailDeliveryPort for crate::EmailService',
         'require_email_delivery_policy(&context)?;',
-        'context\n        .require_policy(PortCallPolicy::write())',
         'validate_delivery_request(&request)?;',
         'EmailProviderMode::DisabledNoop',
         'EmailProviderMode::Smtp',
         'PortError::invariant_violation("email.template_failed"',
         'PortError::validation("email.delivery_invalid"',
         'PortError::unavailable("email.delivery_failed"',
-        'email.idempotency_required',
-        'email.deadline_required'
+        'email.idempotency_required'
       ]]
     ]
   }
@@ -121,7 +127,12 @@ export function verifyFoundationFbaRuntimeSmoke({ root = process.cwd() } = {}) {
     if (registry.module !== config.module) fail(`${config.module} registry module drift`);
     if (smoke.schema_version !== 1 || smoke.module !== config.module) fail(`${config.module} smoke identity drift`);
     if (!['no_compile_executable_runtime_fallback_smoke', 'no_compile_source_locked_runtime_adapter_smoke', 'no_compile_source_locked_runtime_fallback_smoke'].includes(smoke.status)) fail(`${config.module} smoke status drift`);
-    if (smoke.generated_from !== config.registry || smoke.contract_version !== registry.contract_version) fail(`${config.module} smoke registry/version drift`);
+    if (smoke.generated_from !== config.registry || registry.contract_id !== config.contractId || smoke.contract_id !== config.contractId) {
+      fail(`${config.module} smoke registry/contract identity drift`);
+    }
+    if ([registry, smoke].some((entry) => Object.hasOwn(entry, 'contract_version'))) {
+      fail(`${config.module} smoke must use only the unversioned contract identity`);
+    }
     if (!smoke.runner?.startsWith('scripts/verify/')) fail(`${config.module} smoke runner drift`);
     sameSet(smoke.profiles, fallbackProfiles(registry), `${config.module} fallback profiles`);
     sameSet(smoke.degraded_modes ?? degradedModes(registry), degradedModes(registry), `${config.module} degraded modes`);

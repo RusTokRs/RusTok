@@ -792,10 +792,12 @@ without evidence of a failure is recorded separately below.
 
 ### P-NIL-UUID-COMPARE — use .is_nil() instead of direct equality with Uuid::nil()
 
-- **Category:** Idiomatic Rust, performance and type invariants.
-- **Observed defect:** Production services used `== Uuid::nil()` or `!= Uuid::nil()`,
-  which instantiates a new Nil UUID value and runs a full 16-byte comparison
-  instead of the optimized, canonical `.is_nil()` / `!.is_nil()` check.
+- **Category:** Idiomatic Rust and identity invariants.
+- **Review candidate:** For a `uuid::Uuid` value, direct equality with `Uuid::nil()`
+  and the corresponding `.is_nil()` predicate are logically equivalent.
+  The preferred predicate expresses intent; the source match establishes
+  neither a correctness defect nor a measured performance difference.
+  Doctor reports the candidate as P2 heuristic.
 - **Canonical correction:** Use `id.is_nil()` or `!id.is_nil()`. Where a missing
   identifier represents absence, prefer `Option<Uuid>` over a Nil UUID sentinel.
 - **Verification:** Scoped compilation and Doctor hygiene scan.
@@ -2658,7 +2660,7 @@ let category = self.taxonomy()?
 * **Pattern Solution:**
   1. Use infallible native casts for widening integer conversions: `let length = value.len() as u64;`.
   2. Reserve `try_from` only for narrowing integer conversions (e.g. `u64 -> u32` or `usize -> i32`), and always propagate or handle the resulting error without `expect` or `unwrap`.
-* **Detection:** Doctor rule `P-TRY-FROM-LEN-PANIC`: direct regex match on `(?:u64|usize|i64|u32)::try_from\s*\([^)]*\.len\(\)\s*\)\s*\.(?:expect|unwrap)`.
+* **Detection:** Doctor rule `P-TRY-FROM-LEN-PANIC` reports heuristic length-conversion candidates, preserving the destination type. `u64` and `usize` conversions are P2 review candidates; `i64` and `u32` conversions are P1 because the range may be narrower. Direct regex match on `(?:u64|usize|i64|u32)::try_from\s*\([^)]*\.len\(\)\s*\)\s*\.(?:expect|unwrap)`.
 
 ---
 
@@ -2880,23 +2882,23 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-CHECK-THEN-UNWRAP` | Reliability | Atomic pattern matching (if let / match) used instead of check-then-unwrap | High: if .is_some()/.is_ok() followed by .unwrap()/.expect() |
 | `P-COPY-DRIFT-MOUNT` | Module structure | The mounted path compiles the single owner file, not a hand-inlined copy | Manual: normalized duplicate-content match |
 | `P-BOUNDED-OWNER-FACTS` | Observability | Boundary adapters log bounded facts (presence, length, kind), not raw owner values | High: raw owner field in tracing macro alongside bounded sibling facts |
-| `P-TRY-FROM-LEN-PANIC` | Reliability | Infallible length conversions avoid panicking try_from | High: try_from on .len() followed by expect/unwrap |
+| `P-TRY-FROM-LEN-PANIC` | Reliability | Infallible length conversions avoid panicking try_from | Heuristic: try_from on .len() followed by expect/unwrap; target type determines impact |
 | `P-MIGRATION-PANIC` | Database integrity | Migrations return DbErr::Custom instead of crashing | High: unreachable! or panic! in migration files |
-| `P-DISTRIBUTED-LEASE-OWNER` | Distributed coordination | Lease tokens are unique across replicas | High: local worker counters without instance UUID in lease_owner |
+| `P-DISTRIBUTED-LEASE-OWNER` | Distributed coordination | Lease tokens are unique across replicas | Heuristic: worker-prefixed format; instance uniqueness needs owner evidence |
 | `P-ATOMIC-BACKPRESSURE` | Concurrency | Queue capacity reservations use compare-and-swap | High: load-then-increment race on queue capacity atomics |
 | `P-WORKER-READINESS-LIVENESS` | Observability | Readiness probes verify task-handle liveness | Manual |
-| `P-NIL-IDENTITY-FALLBACK` | Authorization | Critical identities fail closed without Nil fallback | High: unwrap_or_default or Uuid::nil on entity IDs |
-| `P-SQLITE-UNLOCKED-RACE` | Concurrency | SQLite transactions document immediate lock semantics | High: SQLite arms bypassing lock_exclusive without invariant |
+| `P-NIL-IDENTITY-FALLBACK` | Authorization | Critical identities fail closed without Nil fallback | Heuristic: unwrap_or_default or Uuid::nil on identity-shaped values |
+| `P-SQLITE-UNLOCKED-RACE` | Concurrency | SQLite transactions document immediate lock semantics | Heuristic: SQLite arms bypassing lock_exclusive without local invariant |
 | `P-SILENT-EVENT-DISCARD` | Reliability | Event and outbox dispatch failures propagate | High: let _ = or .ok() on outbox/event publish |
 | `P-LOOP-HELPER-AWAIT` | Performance | Queries in loops batched even through helper methods | Heuristic: database helper calls inside loop bodies |
 | `P-BYTE-SLICE-PANIC` | Reliability | Byte slice decoders verify length before constant range indexing | Heuristic: range index on buffer without bounds check |
-| `P-SHADOW-MACRO-HIJACK` | Architecture | Modules and macros not shadowed before textual inclusion | High: local shims or macro_rules! before include! |
+| `P-SHADOW-MACRO-HIJACK` | Architecture | Modules and macros not shadowed before textual inclusion | Heuristic: earlier local shim module or format/println macro before include! |
 | `P-SPLIT-INHERENT-IMPL-HACK` | Architecture | Inherent impl blocks not mechanically split across include! files | Heuristic AST: multiple literal Rust includes in one inherent impl |
 | `P-DEV-DEP-PROD-LEAK` | Build invariants | Production code only uses dependencies declared in [dependencies] | High: dev-only dependency referenced in non-test source |
 | `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Type safety | Error variant function pointers match parameter types | Heuristic: .map_err(Constructor) with string-variant on typed error |
-| `P-THISERROR-SOURCE-FIELD-COLLISION` | Error derivation | `#[from]` and `#[source]` are attached to valid error variants and fields without thiserror collisions | Heuristic: invalid `#[from]` on tuple/struct variant or mismatched error source attribute |
+| `P-THISERROR-SOURCE-FIELD-COLLISION` | Error derivation | `#[from]` and `#[source]` are attached to valid error variants and fields without thiserror collisions | Heuristic AST: explicit or implicit source selection of a string-shaped payload in an Error-derived struct or variant |
 | `P-LOSSY-JSON-NUMBER` | Numeric precision | Integer values and JSON numbers preserve exact precision without lossy `as f64` / `.as_f64()` casts | Heuristic: float coercion of integer types or `Value::as_f64()` comparisons |
-| `P-NIL-UUID-COMPARE` | Identity invariants | Nil UUID checks use `.is_nil()` rather than direct `==` / `!= Uuid::nil()` equality | High: `== Uuid::nil()` or `!= Uuid::nil()` |
+| `P-NIL-UUID-COMPARE` | Identity invariants | Nil UUID checks use `.is_nil()` rather than direct `==` / `!= Uuid::nil()` equality | P2 heuristic: `== Uuid::nil()` or `!= Uuid::nil()` |
 | `P-GRPC-DEADLINE-STATUS` | Transport timeouts | gRPC error mapping treats `Code::Cancelled` alongside `Code::DeadlineExceeded` as timeout | High: match arm with `Code::DeadlineExceeded` missing `Code::Cancelled` |
 | `P-SLOP-COMMENT` | Code clarity | Comments explain non-obvious domain invariants rather than restating adjacent code | Medium: mechanical captain-obvious comment prefixes (`// create a new ...`, `// helper function to ...`, etc.) |
 
@@ -4025,8 +4027,8 @@ inspect numeric values and whether the parsed document is ever written back.
 
 - **Category:** Domain error typing and macro attribute collision.
 - **Logic dimensions:** Branch completeness, anti-swallowing.
-- **Observed behavior:** In a struct or enum derived with `#[derive(thiserror::Error)]`, declaring a field named `source: String` (or `&str` / `Box<str>`) causes `thiserror`'s derive macro to infer `source` as an error cause (`std::error::Error::source`). Because `String` does not implement `std::error::Error`, the compiler rejects the derived code with `error[E0599]: the method as_dyn_error exists for reference &String, but its trait bounds were not satisfied`.
-- **Remediation:** Name the payload field `message`, `details`, or `cause`, or explicitly disable the automatic source inference by annotating the field with `#[source(false)]`.
+- **Observed behavior:** In a struct or enum derived with `#[derive(thiserror::Error)]`, declaring a field named `source: String` (or `&str` / `Box<str>`) without another explicit source causes `thiserror`'s derive macro to infer `source` as an error cause (`std::error::Error::source`). Because `String` does not implement `std::error::Error`, the compiler rejects the derived code with `error[E0599]: the method as_dyn_error exists for reference &String, but its trait bounds were not satisfied`.
+- **Remediation:** Name the payload field `message`, `details`, or `cause`, or use `r#source` with thiserror 2 to opt out of name-based inference without changing the public field name. Do not use `#[source(false)]`; thiserror 2.0.18 requires a path-only source attribute. Preserve real typed causes and serialization contracts.
 
 ```rust
 // Forbidden: collisions between field name and thiserror source inference
@@ -4036,7 +4038,7 @@ pub enum FieldDefinitionError {
     UnknownFieldType { source: String },
 }
 
-// Canonical remediation: use descriptive field name or explicit #[source(false)]
+// Canonical remediation: use a descriptive field name or thiserror 2 raw identifier
 #[derive(Debug, thiserror::Error)]
 pub enum FieldDefinitionError {
     #[error("unknown field type: {message}")]
@@ -4045,7 +4047,7 @@ pub enum FieldDefinitionError {
 ```
 
 Detection: `cargo xtask doctor hygiene --crate <crate>`.
-Doctor flags fields named `source` with string types inside types deriving `thiserror::Error`.
+Doctor uses AST evidence for string-shaped fields selected as the cause by an explicit `#[source]`/`#[from]` or the implicit `source` name. Explicit fields take precedence within each variant; `r#source` opts out of implicit selection in thiserror 2. Conditional field sets and unresolved types remain owner/compiler review topics.
 
 
 ## Distributed event delivery, leases, and backpressure
@@ -4224,6 +4226,28 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 - **Fast detection:** inspect every `DataGrid` / `DataTableShell` with server pagination and trace each filter control to the request input. Confirm that `count` and page rows share the same filter set and that the UI does not run a local-only second filter.
 - **Verification:** seed matching and nonmatching products across multiple pages; filter on page 2; verify total, last page, Back/Forward restoration, clear-all, and parity between native and GraphQL/Next transports. Tests added for this case have not been executed.
 
+### P-STOREFRONT-DISCOVERY-ROUND-TRIP — Keep applied catalog state separate from buyer state
+
+- **Category / logic dimensions:** route correctness; state ownership and storefront parity.
+- **Observed failure:** the Next catalog passed navigation defaults without the
+  current page to product cards. Leptos used a separate partial allowlist, and
+  the detail page's fragment-only return could reveal a list where a catalog
+  price filter had not run.
+- **Canonical remediation:** build card links from the applied discovery context,
+  not filter-form defaults or the entire request. Use the same normalized
+  fields to rebuild the mounted catalog URL and reapply its owner reads.
+  Keep a bounded URL and exclude SKU, cart and quote state from the return:
+
+  ```text
+  card   = productRoute(productIdentity, appliedCatalogControls + currentPage)
+  return = catalogRoute(normalizeDiscovery(cardContext)) # no buyer selectors
+  ```
+
+- **Fast detection:** `rg -n 'catalogQuery=|storefrontCatalogReturnHref|product-results' apps/next-frontend/packages/rustok-product crates/modules/rustok-product/storefront`.
+  Trace a card on page two with an active range all the way to the real catalog read.
+- **Verification:** source regressions for applied query state and buyer-key
+  exclusion were authored, not run.
+
 ### P-UI-MANUAL-SERVER-GRID — Render server pages through the platform Grid
 
 - **Category / logic dimensions:** UI ownership, pagination bounds and cross-client parity.
@@ -4255,6 +4279,32 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 - **Observed failure:** clearing one Next grid filter and editing another before the debounce fired lost the first removal. The remaining URL value reapplied the cleared filter.
 - **Canonical remediation:** derive every pending write from the full registered filter state, including `null` for inactive filter keys. Commit the page reset and filter settings together while preserving unrelated route keys.
 - **Fast detection:** run `npm --prefix apps/next-admin run test:grid`. The filter navigation test clears a facet and edits a text filter within one debounce window.
+
+### P-GRID-FILTER-DRAFT-INVALIDATION — Invalidate drafts on the owning filter's changes
+
+- **Category / logic dimensions** — UI state, input ownership and order of operations.
+- **Observed failure** — Applying a Leptos column filter discarded pending input in other columns. Sorting a Next grid during a pending input also discarded the draft.
+- **Canonical remediation** — Compare each draft with that column's last applied value. Use explicit invalidation for browser history and the grid's clear action. When sorting a Next grid, commit the pending filter snapshot with the new sort and reset the page in the same route update.
+
+  ```rust
+  if external != last_published || reset_revision != last_reset_revision {
+      replace_pending_draft(external);
+  }
+  ```
+
+- **Fast detection** — Edit two filters within a debounce window, clear while typing, and sort while a filter edit is pending. Verify the applied query and the rendered input values.
+
+### P-GRID-POINTER-CAPTURE-LIFETIME — Cancel drags when their grip disappears
+
+- **Category / logic dimensions** — UI state, pointer ownership and cleanup.
+- **Observed failure** — Removing a column during a Next grid drag left the highlight and active pointer behind. The next drag could no longer start.
+- **Canonical remediation** — Associate the pointer with the grip that captured it. Clear the gesture when that grip is removed and verify the pointer and grip before committing a drop.
+
+  ```ts
+  if (drag && !drag.handle.isConnected) cancelDrag();
+  ```
+
+- **Fast detection** — Run the column-order regression in `npm --prefix apps/next-admin run test:grid`.
 
 ### P-GRID-KEYED-ROW-PAYLOAD — Bind retained rows to their current data
 
@@ -4567,7 +4617,7 @@ References: [Rust Reference — function unwinding](https://doc.rust-lang.org/re
 - **Category:** Task lifecycle. **Logic dimensions:** cancellation, side-effect completeness, and ownership.
 - **Failure:** once a spawn_blocking closure has started, aborting its JoinHandle does not stop the closure. A timeout around the handle can stop waiting while the blocking operation continues and commits external side effects.
 - **Canonical remediation:** use cooperative cancellation inside the closure, make the side effect idempotent or explicitly owned, and supervise completion during shutdown. Do not report an operation as cancelled merely because its waiter timed out.
-- **Doctor detection:** not implemented. A reliable detector needs data-flow tracking from spawn_blocking through handle storage, timeout/abort, and result ownership; a text match would be too noisy.
+- **Doctor detection:** a heuristic AST review candidate recognizes immediate abort() of a qualified Tokio spawn_blocking handle or passing that handle by value directly to qualified timeout/timeout_at. Stored handles, borrowed handles, closure cooperation and side-effect ownership require data-flow and owner review.
 - **Regression:** delay a started blocking closure, time out its waiter, and verify the owner still observes or reconciles the eventual side effect.
 
 Reference: [Tokio spawn_blocking](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html).
@@ -4577,18 +4627,71 @@ Reference: [Tokio spawn_blocking](https://docs.rs/tokio/latest/tokio/task/fn.spa
 - **Category:** Resource bounds. **Logic dimensions:** preconditions, capacity, and side-effect completeness.
 - **Failure:** an unbounded channel can accumulate messages without backpressure when producers outpace the consumer. A slow or stalled consumer can turn an otherwise healthy workload into unbounded memory growth.
 - **Canonical remediation:** use bounded channels with an explicit full-queue policy, admission control, and observable backpressure. Keep an unbounded channel only when an independent and enforceable bound exists.
-- **Doctor detection:** not implemented. unbounded_channel() alone is not a defect; the detector must establish producer rates, message lifetime, and an external capacity bound before reporting.
+- **Doctor detection:** a heuristic AST review candidate recognizes qualified unbounded channel constructors. Constructor evidence alone is not a defect: producer rates, message lifetime and any external capacity bound still require owner review.
 - **Regression:** sustain producers faster than a deliberately slow consumer and verify bounded memory, rejection/backpressure behavior, and shutdown drainage.
+
+### P-RUST-ASYNC-BUSY-WAIT — Avoid non-cooperative spinning inside async tasks
+
+- **Category:** Async scheduling. **Failure:** an empty or spin-only loop can occupy an executor worker rather than suspending until progress is possible.
+- **Canonical review:** use asynchronous notifications, channels or timers when waiting on a resource; keep bounded spinning only with a justified execution-context contract.
+- **Evidence:** [Rust spin_loop](https://doc.rust-lang.org/std/hint/fn.spin_loop.html).
+
+### P-RUST-RETRY-WITHOUT-BOUND — Bound immediate retries and classify errors
+
+- **Category:** Failure handling and availability. **Failure:** a retry loop without visible termination, pacing or error classification can repeatedly consume CPU or overload a failing dependency.
+- **Canonical review:** define retryable errors, an attempt or time budget, cancellation and suitable backoff. Keep deliberate supervision loops under a documented lifecycle contract.
+
+### P-RUST-RUNTIME-CREATION-IN-LOOP — Own runtime construction at a lifecycle boundary
+
+- **Category:** Resource lifecycle. **Failure:** creating a runtime for every iteration may repeatedly allocate scheduler resources and worker threads.
+- **Canonical review:** reuse an appropriate runtime when possible; preserve explicit isolation and shutdown contracts.
+- **Evidence:** [Tokio Runtime](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html).
+
+### P-RUST-THREAD-SPAWN-IN-LOOP — Bound repeated OS thread creation
+
+- **Category:** Resource bounds. **Failure:** spawning one OS thread per item can exceed thread, memory or scheduling budgets when input is large or unbounded.
+- **Canonical review:** verify concurrency admission and joining or shutdown; use a bounded worker pool when the workload calls for it.
+- **Evidence:** [Rust thread spawn](https://doc.rust-lang.org/std/thread/fn.spawn.html).
 
 ### P-RUST-POISON-RECOVERY — Revalidate invariants after mutex poisoning
 
 - **Category:** State integrity. **Logic dimensions:** state integrity and recovery.
 - **Failure:** PoisonError::into_inner() returns access to the protected value; it does not repair an invariant that may have been interrupted by a panic. Continuing as though the value were valid can spread partial state.
 - **Canonical remediation:** validate and restore the protected invariant before resuming, or fail closed and rebuild the state. Treat poisoning as an advisory signal: it is not proof that data is corrupt, and it is not guaranteed to detect every interrupted mutation.
-- **Doctor detection:** not implemented. A method-name match for into_inner() cannot establish that the value came from a poisoned standard mutex or whether recovery is valid.
+- **Doctor detection:** a heuristic AST review candidate recognizes qualified standard Mutex::lock or RwLock::read/write UFCS followed by unwrap_or_else with a PoisonError::into_inner path. It does not establish protected-state validity, later repair, or general lock-result data flow.
 - **Regression:** panic during a multi-step mutation, then verify the chosen recovery path restores a valid state or refuses further use.
 
 Reference: [std::sync::Mutex poisoning](https://doc.rust-lang.org/std/sync/struct.Mutex.html#poisoning).
+
+### P-RUST-NAN-COMPARISON — Use an explicit NaN predicate
+
+- **Category:** Numeric integrity. **Failure:** ordinary equality and ordering comparisons with NaN do not test whether a value is NaN.
+- **Canonical review:** use is_nan, is_finite or an explicit ordering policy according to the contract. Keep deliberate IEEE comparison behavior.
+
+### P-RUST-INTEGER-DIVISION-BEFORE-FLOAT — Preserve fractional results when intended
+
+- **Category:** Numeric precision. **Failure:** converting an integer quotient to float after division cannot recover its discarded remainder.
+- **Canonical review:** convert before dividing if a fractional result is required; preserve deliberate integer truncation and exact domain arithmetic.
+
+### P-RUST-LITERAL-OVERFLOW-POLICY — Review arithmetic that actually wraps or saturates
+
+- **Category:** Numeric integrity. **Failure:** wraparound or clamping can hide a violated range invariant when the mathematical result is outside the type range.
+- **Canonical review:** use an explicit checked error path for invalid overflow; retain documented modular, saturating or boundary-test semantics where intended.
+
+### P-RUST-UNCHECKED-ALLOCATION-SIZE — Validate size arithmetic before layout construction
+
+- **Category:** Memory sizing. **Failure:** a count-times-element-size expression may overflow before a layout constructor can validate it.
+- **Canonical review:** prefer Layout::array or checked size arithmetic with an explicit error path, unless the operands have a proven bound.
+
+### P-RUST-REVERSED-LITERAL-RANGE — Verify forward iteration bounds
+
+- **Category:** Boundary correctness. **Failure:** an ordinary forward integer range with descending endpoints is empty and does not perform descending iteration.
+- **Canonical review:** verify endpoints and inclusion, and reverse the appropriate ascending range when descending iteration is intended.
+
+### P-RUST-DURATION-UNIT-MISMATCH — Preserve time units across conversion boundaries
+
+- **Category:** Numeric and temporal integrity. **Failure:** reconstructing a duration using a different unit from the accessor without conversion changes its scale.
+- **Canonical review:** retain Duration or explicitly convert units and handle precision and range requirements.
 
 ### P-RUST-LOSSY-NUMERIC-CAST — Preserve range, sign, and precision
 
@@ -4619,11 +4722,1130 @@ Reference: [Serde field attributes](https://serde.rs/field-attrs.html).
 - **Category:** Resource lifecycle. **Logic dimensions:** lifecycle and failure-path completeness.
 - **Failure:** Drop cannot be async. Blocking I/O, thread::sleep, JoinHandle::join, block_on, or indefinite lock waits in a destructor can stall an executor or shutdown path. Panicking in Drop during an existing unwind can abort the process.
 - **Canonical remediation:** provide explicit close/shutdown methods that return a result and can be awaited. Keep Drop as a short, best-effort, non-blocking fallback that does not panic.
-- **Doctor detection:** not implemented. A safe detector must distinguish genuinely blocking calls from bounded, non-blocking cleanup and account for platform-specific behavior.
+- **Doctor detection:** a heuristic AST review candidate recognizes qualified standard blocking filesystem, sleep, park, join and lock calls, and qualified executor block_on, in conventional Drop::drop bodies. Nested closures, async blocks and items are excluded. Actual duration and method receiver types are unresolved. Explicit panic sites are tracked separately by P-RUST-DROP-PANIC.
 - **Regression:** verify explicit shutdown waits and reports failures, while dropping an unclosed value does not block an executor thread or panic.
 
 Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api-guidelines/dependability.html#c-dtor-block-c-dtor-fail).
 
+
+
+### P-RUST-DROP-PANIC — Keep destructors free of explicit panic paths
+
+- **Category:** Resource lifecycle. **Failure:** panicking in Drop can abort the process if another panic is already unwinding.
+- **Canonical review:** report fallible cleanup through an explicit owner operation and avoid panicking in destructor fallback paths. Verify invariants and failure handling rather than suppressing diagnostics blindly.
+- **Evidence:** [Rust destructor documentation](https://doc.rust-lang.org/std/ops/trait.Drop.html).
+
+### P-RUST-REGEX-COMPILE-IN-LOOP — Reuse invariant compiled patterns
+
+- **Category:** CPU and allocation. **Failure:** compiling an invariant regex on every iteration repeats compilation work.
+- **Canonical review:** compile once at an appropriate lifecycle boundary when the pattern, configuration and failure semantics permit it.
+
+### P-RUST-FLUSH-IN-LOOP — Review repeated writer flush boundaries
+
+- **Category:** I/O batching. **Failure:** flushing on every iteration may defeat buffering and increase I/O or synchronization overhead.
+- **Canonical review:** batch writes when the framing, latency and visibility contract allows it. Flush alone does not guarantee durable storage.
+
+### P-RUST-UNBUFFERED-FILE-BYTES — Buffer byte iteration over files
+
+- **Category:** I/O efficiency. **Failure:** direct Read::bytes over a standard File can perform a separate read for every byte.
+- **Canonical review:** use BufReader or chunked reads when equivalent, preserving streaming and error semantics.
+
+### P-RUST-INTERVAL-RECREATED-IN-LOOP — Preserve periodic timer state
+
+- **Category:** Async timing. **Failure:** recreating an interval each iteration resets its cadence and may defeat periodic waiting.
+- **Canonical review:** reuse an interval for periodic work, or explicitly select reset or one-shot behavior when intended.
+
+### P-RUST-SEQUENTIAL-HTTP-GET — Review independent network waits before serializing them
+
+- **Category:** Async scheduling. **Failure:** independent requests awaited in sequence can add their latencies rather than overlap waiting.
+- **Canonical review:** use a shared client and bounded concurrency only where request ordering, error handling, cancellation and rate limits permit it. Distinct URLs do not prove independent remote effects.
+
+### P-RUST-REPEATED-FILE-READ — Review invariant path reads inside repeated work
+
+- **Category:** I/O and resource lifecycle. **Failure:** repeatedly opening or reading an unchanged file may add redundant I/O.
+- **Canonical review:** reuse a handle or immutable snapshot where freshness, cursor and file replacement semantics allow it. Preserve intentional polling and reloading.
+
+### P-RUST-FILE-SYNC-IN-LOOP — Review the cost and contract of durability boundaries
+
+- **Category:** I/O and durability. **Failure:** repeated file synchronization may add latency to every iteration.
+- **Canonical review:** batch only under an explicit crash-recovery and acknowledgement contract. Never weaken required durable writes as an optimization.
+
+### P-RUST-FULL-STREAM-BUFFER — Bound reads that consume a stream until EOF
+
+- **Category:** Resource bounds. **Failure:** reading a file or socket until EOF can consume unbounded memory or wait indefinitely for a peer to close.
+- **Canonical review:** apply byte budgets, framing and suitable deadlines where the input can be large or untrusted. Retain full reads under proven external limits.
+
+### P-RUST-HTTP-FULL-BODY-BUFFER — Bound full HTTP response materialization
+
+- **Category:** Resource bounds. **Failure:** fully consuming an untrusted response with bytes, text or json can accumulate excessive memory.
+- **Canonical review:** enforce a response-byte budget while streaming unless an independent enforceable bound exists. Retain bounded full-body reads when appropriate.
+
+### P-RUST-IO-ERROR-DISCARDED — Preserve filesystem error classification
+
+- **Category:** Error semantics. **Failure:** converting an I/O Result directly with ok() erases permission, corruption, missing-file and other error distinctions.
+- **Canonical review:** distinguish expected absence from other errors, or document the intentional best-effort boundary. Propagate required failures.
+
+### P-RUST-EAGER-FALLBACK-ALLOCATION — Avoid eagerly allocating an unused fallback
+
+- **Category:** Allocation and evaluation. **Failure:** unwrap_or evaluates its argument before selecting the present or fallback value. A formatted or preallocated buffer may be discarded unused.
+- **Canonical review:** use the appropriate lazy unwrap_or_else closure when it preserves evaluation semantics. Keep eager expressions when their side effects or ordering are intentional.
+- **Evidence:** [Rust Option unwrap_or](https://doc.rust-lang.org/std/option/enum.Option.html#method.unwrap_or).
+
+### Curated Rust engineering anti-pattern inventory
+
+This inventory consolidates established Rust ownership, performance, memory-layout,
+concurrency, API-design, and unsafe-code review patterns from the Rust Performance
+Book, Clippy, the Rustonomicon, the Rust Reference, the Rust API Guidelines, Tokio,
+Serde, and relevant library documentation.
+
+**Detection contract:** patterns in this inventory are `owner_review` by default.
+The patterns explicitly listed in the Native Doctor AST detector scope below
+are registered as `source` in `cargo xtask doctor coverage`. Adding an inventory
+entry alone does not implement a detector. Clippy lint names below identify
+existing upstream diagnostics; they are not automatically enabled or imported
+by Doctor unless separately listed in the Rustc and Clippy diagnostics table.
+A finding requires evidence from the owning type, workload, API contract, or
+runtime behavior. These patterns are not blanket bans.
+
+#### Ownership, borrowing, and zero-copy
+
+### P-RUST-UNNECESSARY-CLONE — Do not deep-clone to work around ownership
+
+- **Category:** Ownership and allocation. **Failure:** cloning a String, Vec, map, or other owning value solely to satisfy a borrow conflict can allocate and copy a potentially large object. Repeated clones can multiply memory traffic.
+- **Canonical review:** first check whether the callee can borrow, whether ownership can be moved, whether the operation can be split into non-overlapping scopes, or whether a cheap shared handle is actually required. Keep a clone when independent ownership or snapshot semantics are part of the contract.
+- **Evidence:** Clippy `redundant_clone`, `clone_on_copy`, and `iter_overeager_cloned`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+
+### P-RUST-UNNECESSARY-OWNED-CONVERSION — Avoid allocating owned data before an owned boundary
+
+- **Category:** Ownership and allocation. **Failure:** calling `to_owned()`, `to_string()`, `to_vec()`, or an equivalent conversion before a consumer that only reads the value creates an unnecessary allocation or copy.
+- **Canonical review:** keep `&str`, `&[T]`, `&Path`, or another borrowed representation through read-only work. Convert to owned data only at the boundary that must retain, mutate, or transfer it. This extends the narrower input-validation case already covered by `P-HOTPATH-ALLOC`.
+- **Evidence:** Clippy `unnecessary_to_owned`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+
+### P-RUST-REDUNDANT-COW — Avoid immediate owned Cow round trips
+
+- **Category:** Ownership and representation. **Failure:** constructing Cow::Owned and immediately calling into_owned adds a representation boundary without using a borrowed variant or clone-on-write behavior.
+- **Canonical review:** use the original owned value directly when the wrapper supplies no required type constraint. Keep Cow for APIs that genuinely accept both borrowed and owned data.
+- **Evidence:** [Rust standard Cow](https://doc.rust-lang.org/std/borrow/enum.Cow.html).
+
+### P-RUST-REDUNDANT-REFCELL — Avoid immediate interior-mutability round trips
+
+- **Category:** Ownership and interior mutability. **Failure:** constructing RefCell and immediately consuming it with into_inner does not use its dynamic borrow checking or shared mutation contract.
+- **Canonical review:** use the original value directly when the wrapper supplies no required type constraint. Keep RefCell when shared-reference mutation is part of the ownership model.
+- **Evidence:** [Rust standard RefCell](https://doc.rust-lang.org/std/cell/struct.RefCell.html).
+
+### P-RUST-REDUNDANT-PIN — Avoid immediate safe pinning round trips
+
+- **Category:** Pinning and representation. **Failure:** wrapping a pointer using safe Pin::new and immediately consuming it with Pin::into_inner does not use a pinned operation.
+- **Canonical review:** use the pointer directly when no intentional Unpin requirement or type constraint is needed. Do not remove pinning from address-sensitive values or futures that depend on it.
+- **Evidence:** [Rust standard Pin](https://doc.rust-lang.org/std/pin/struct.Pin.html).
+
+### P-RUST-IDENTITY-CONVERSION — Avoid explicitly identical primitive conversions
+
+- **Category:** Type conversion. **Failure:** a primitive From call on an explicitly identical primitive literal introduces a conversion boundary that does not change the value or its type.
+- **Canonical review:** use the typed literal directly when no explicit conversion contract is required. Do not infer identity for conversions of unresolved expressions.
+- **Evidence:** [Rust standard From](https://doc.rust-lang.org/std/convert/trait.From.html).
+
+### P-RUST-OWNED-ARGUMENT-NOT-CONSUMED — Borrow arguments that the function does not consume
+
+- **Category:** API ownership. **Failure:** a function takes a large owned value, uses it only for inspection, and drops it on return. Callers may have to clone or surrender ownership unnecessarily.
+- **Canonical review:** prefer `&T`, `&mut T`, or slices when the function does not need ownership. Keep by-value arguments when the function consumes the value, needs to store it, or deliberately accepts flexible owned inputs.
+- **Evidence:** Clippy `needless_pass_by_value` and `large_types_passed_by_value`; [Rust API Guidelines — caller decides where to copy](https://rust-lang.github.io/api-guidelines/flexibility.html#caller-decides-where-to-copy-and-place-data-c-caller-control).
+
+### P-RUST-REFERENCE-COUNTING-OVERUSE — Use Rc and Arc only for genuine shared ownership
+
+- **Category:** Ownership and concurrency. **Failure:** wrapping single-owner or short-lived values in `Rc` or `Arc` adds a heap allocation and reference-count bookkeeping without providing a needed sharing contract. Hot shared reference counts can themselves become contended cache-coherence traffic.
+- **Canonical review:** prefer moves and borrows for single ownership. Use `Rc` for genuinely shared single-threaded ownership and `Arc` for genuinely shared cross-thread ownership. Remember that cloning an `Arc` is shallow and increments a reference count; it is not equivalent to deep-cloning the inner value.
+- **Evidence:** [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html); [Tokio — shared state](https://tokio.rs/tokio/tutorial/shared-state); [Pragmatic Rust Guidelines — avoid needless indirection](https://microsoft.github.io/rust-guidelines/guidelines/performance/#nested-type-hierarchies-should-avoid-needless-indirection-m-avoid-indirection).
+
+### P-RUST-UNNECESSARY-BOXING — Avoid redundant heap indirection
+
+- **Category:** Memory layout and allocation. **Failure:** `Box<Vec<T>>`, `Box<String>`, or `Vec<Box<T>>` can add an allocation or pointer indirection when the collection or owning container already provides heap storage.
+- **Canonical review:** use the direct value unless indirection is required for recursive types, dynamic dispatch, stable address/pinning, large-variant size control, or an explicit ownership boundary. Do not mechanically remove boxes from those valid designs.
+- **Evidence:** Clippy `box_collection` and `vec_box`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+
+### P-RUST-ZERO-COPY-OPPORTUNITY — Preserve borrowed input when the format and lifetime permit it
+
+- **Category:** Parsing and data movement. **Failure:** parsers and deserializers copy strings or byte slices into owned buffers even when the input remains alive and the output could safely borrow from it.
+- **Canonical review:** consider borrowed output types, Serde `Deserialize<'de>`, `#[serde(borrow)]`, `Cow`, and sliceable shared byte buffers such as `Bytes`. Zero-copy is not universally possible: stream readers cannot lend stable input slices, escaped values may need transformation, and the output must not outlive its input.
+- **Evidence:** [Serde — deserializer lifetimes](https://serde.rs/lifetimes.html); [Bytes — cheaply cloneable and sliceable buffers](https://docs.rs/bytes/latest/bytes/struct.Bytes.html).
+
+### P-RUST-ZERO-COPY-RETENTION — Do not retain a huge backing buffer for a tiny long-lived slice
+
+- **Category:** Memory retention. **Failure:** a small view into a reference-counted buffer can keep the entire backing allocation alive long after the rest of the data is no longer needed.
+- **Canonical review:** compare retained-buffer size and lifetime with the cost of copying the small surviving region. Copying a small long-lived field can be better than retaining a very large network frame or file buffer. Keep zero-copy when the backing storage is shared or short-lived enough that retention is cheaper.
+- **Evidence:** [Bytes — shared backing storage and slicing](https://docs.rs/bytes/latest/bytes/struct.Bytes.html); [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+
+### P-RUST-LIFETIME-ESCAPE-HACK — Do not leak or widen lifetimes to silence ownership errors
+
+- **Category:** Ownership and memory safety. **Failure:** using `Box::leak`, an unnecessary `'static` bound, or a lifetime cast to make a borrow checker error disappear can turn a local ownership problem into permanent memory retention or an invalid reference.
+- **Canonical review:** redesign the owner/borrower relationship, return a value tied to its input lifetime, move owned data into the task that needs it, or use a genuinely process-lifetime allocation only when that lifetime is part of the design. Unsafe lifetime extension belongs under a separate proof of validity.
+- **Evidence:** [Rustonomicon — unbounded lifetimes](https://doc.rust-lang.org/nomicon/unbounded-lifetimes.html); [Serde — lifetime bounds](https://serde.rs/lifetimes.html).
+
+#### Allocations, collections, and memory layout
+
+### P-RUST-CLONE-BEFORE-FILTER — Clone only surviving iterator elements when equivalent
+
+- **Category:** Iterator ownership. **Failure:** iter().cloned().filter(...) clones rejected elements as well as survivors.
+- **Canonical review:** filter borrowed elements before cloning when the predicate and clone/drop behavior permit it. Copying trivial values is not assumed costly.
+- **Evidence:** [Rust Iterator::cloned](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.cloned).
+
+### P-RUST-COUNT-FOR-EXISTENCE — Short-circuit existence checks where possible
+
+- **Category:** Iterator consumption. **Failure:** using count only to compare with zero may traverse elements that an existence check could skip.
+- **Canonical review:** use next or any where appropriate, preserving exhaustion and side effects.
+- **Evidence:** [Rust Iterator::any](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.any).
+
+### P-RUST-REPEATED-SORT — Avoid repeated sorting without an intervening need
+
+- **Category:** Collection processing. **Failure:** consecutive sorts can repeat comparisons and reorder equal elements unnecessarily.
+- **Canonical review:** retain a single sort when the order and comparator contract allow it. Do not assume comparator purity.
+
+### P-RUST-SORT-FOR-EXTREMUM — Avoid full ordering solely to select an extremum
+
+- **Category:** Algorithmic cost. **Failure:** sorting all elements just to consume one endpoint can do more work than selecting the minimum or maximum directly.
+- **Canonical review:** use an extremum iterator consumer when it preserves comparison behavior, tie selection and drop order.
+
+### P-RUST-JSON-ROUND-TRIP — Avoid unnecessary JSON representation boundaries
+
+- **Category:** Data transformation. **Failure:** serializing and immediately deserializing through JSON can allocate and change representation or validation behavior.
+- **Canonical review:** use typed conversions when they preserve semantics; retain serialization where it is part of the contract.
+
+### P-RUST-STRING-REBUILD-IN-LOOP — Avoid rebuilding accumulated string prefixes
+
+- **Category:** Allocation and copying. **Failure:** repeatedly formatting a new string containing the previous accumulated prefix can recopy all previous content.
+- **Canonical review:** append directly to an owned buffer when formatting, aliasing and evaluation semantics permit it.
+
+### P-RUST-INTERMEDIATE-COLLECT — Avoid materializing an intermediate collection without a consumer need
+
+- **Category:** Allocation and iteration. **Failure:** collecting an iterator into a temporary Vec or map only to count, search, fold, or immediately iterate it again adds allocation and memory traffic.
+- **Canonical review:** use iterator consumers such as `count`, `any`, `find`, `fold`, or a fused iterator chain when they preserve the intended semantics. Keep materialization when it is needed for reuse, stable ordering, ownership, mutation, or an API boundary.
+- **Evidence:** [Clippy `needless_collect`](https://rust-lang.github.io/rust-clippy/master/index.html#needless_collect).
+
+### P-RUST-STRING-FORMAT-ALLOCATION — Avoid allocating a temporary String just to append it
+
+- **Category:** Allocation and formatting. **Failure:** `push_str(&format!(...))` or `s += &format!(...)` creates a temporary String before appending its bytes to an existing String.
+- **Canonical review:** use `write!` with `std::fmt::Write`, direct `push_str`/ `push`, or a pre-sized destination where appropriate. Preserve ordinary `format!` when a new owned String is actually the required result.
+- **Evidence:** Clippy `format_push_string`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+
+### P-RUST-UNPLANNED-COLLECTION-GROWTH — Reserve capacity when a trustworthy bound is already known
+
+- **Category:** Allocation. **Failure:** repeatedly growing a Vec, String, HashMap, or HashSet despite already knowing the expected or maximum item count can cause avoidable reallocations and copies.
+- **Canonical review:** use `with_capacity` or `reserve` when an accurate count or reasonable bound is available. Do not guess a large capacity, call `reserve_exact` reflexively, or reserve merely to silence a performance review; speculative over-allocation also consumes memory.
+- **Evidence:** [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html); [std::collections capacity guidance](https://doc.rust-lang.org/std/collections/index.html); [Vec capacity and reserve](https://doc.rust-lang.org/std/vec/struct.Vec.html).
+
+
+### P-RUST-REUSE-HOT-ALLOCATIONS — Reuse caller-owned buffers across repeated work
+
+- **Category:** Allocation rate and API design. **Failure:** allocating a fresh Vec, String, or scratch buffer for every item in a hot loop can create allocator contention and memory churn even when the previous buffer could be cleared and reused.
+- **Canonical review:** expose or retain reusable output buffers where the lifecycle permits it; clear and refill them, or use a bounded arena for deeply nested short-lived allocations when profiling justifies it. Avoid introducing a global pool without a clear ownership, capacity, and contention policy.
+- **Evidence:** [Pragmatic Rust Guidelines — reuse allocations](https://microsoft.github.io/rust-guidelines/guidelines/performance/#reuse-allocations-where-possible-m-mem-reuse); [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+
+### P-RUST-SMALLVEC-OVERUSE — Do not replace every Vec with inline-capacity storage
+
+- **Category:** Collection layout and stack footprint. **Failure:** SmallVec can avoid allocations for short collections, but its inline capacity increases the size of every value and containing struct; large inline capacities can increase copies, stack use, and cache pressure.
+- **Canonical review:** use allocation profiles and observed length distributions to choose inline capacity. Keep Vec when most values exceed the inline capacity, the containing type is widely instantiated, or the extra inline storage costs more than the saved allocations.
+- **Evidence:** [Rust Performance Book — short Vecs and SmallVec trade-offs](https://nnethercote.github.io/perf-book/heap-allocations.html).
+
+### P-RUST-ALLOCATING-TELEMETRY-HOTPATH — Keep per-item logging and telemetry allocation-aware
+
+- **Category:** Observability and throughput. **Failure:** eagerly formatting messages, serializing large debug payloads, or constructing allocated strings for every item in a hot loop can make diagnostics a material part of the workload.
+- **Canonical review:** prefer structured/lazy fields, stable identifiers, sampling, aggregation, and batch-level events. Preserve detailed per-item telemetry where it is required for audit or correctness, but measure its cost and avoid eagerly building a formatted String when the logger can defer formatting.
+- **Evidence:** [Pragmatic Rust Guidelines — telemetry overhead](https://microsoft.github.io/rust-guidelines/guidelines/performance/#library-telemetry-does-not-tank-performance-m-log-overhead); [Pragmatic Rust Guidelines — hot paths](https://microsoft.github.io/rust-guidelines/guidelines/performance/#identify-profile-optimize-the-hot-path-early-m-hotpath).
+
+### P-RUST-REPEATED-SHRINK-TO-FIT — Do not shrink reusable collections in a hot loop
+
+- **Category:** Allocation and memory churn. **Failure:** repeatedly calling `shrink_to_fit` or equivalent after small removals can cause reallocations, copying, and allocator churn when the collection is about to grow again.
+- **Canonical review:** retain capacity for reusable buffers and shrink only at a genuine lifecycle boundary when releasing memory is more valuable than reuse. The standard library does not automatically shrink collections after removals.
+- **Evidence:** [Vec — shrink behavior](https://doc.rust-lang.org/std/vec/struct.Vec.html); [std::collections — capacity and shrinking](https://doc.rust-lang.org/std/collections/index.html).
+
+### P-RUST-LINKEDLIST-LOCALITY — Do not choose LinkedList for ordinary sequential storage
+
+- **Category:** Data structures and cache locality. **Failure:** a linked list adds per-node allocation, pointer chasing, and poor spatial locality. Its constant-time insertion/removal claims do not account for traversal and cache costs.
+- **Canonical review:** prefer `Vec` for contiguous sequences and `VecDeque` for queue/deque workloads unless frequent node splicing or another measured requirement justifies LinkedList.
+- **Evidence:** Clippy `linkedlist`; [std::collections::LinkedList](https://doc.rust-lang.org/std/collections/struct.LinkedList.html).
+
+### P-RUST-VEC-FRONT-REMOVE — Avoid repeated front removal from a Vec
+
+- **Category:** Algorithmic complexity and locality. **Failure:** repeated `remove(0)` or `insert(0, ...)` shifts the remaining elements and can turn a queue-like workload into quadratic work.
+- **Canonical review:** use `VecDeque` for repeated front/back queue operations, or maintain a cursor/range over a Vec when consumed prefixes need not be physically removed immediately.
+- **Evidence:** [std::collections operation costs](https://doc.rust-lang.org/std/collections/index.html); [VecDeque](https://doc.rust-lang.org/std/collections/vec_deque/struct.VecDeque.html).
+
+### P-RUST-SLICE-MEMBERSHIP-IN-LOOP — Review repeated linear membership scans
+
+- **Category:** Algorithmic cost. **Failure:** repeated slice membership checks can scan a sequence for every query.
+- **Canonical review:** consider an appropriate reusable membership index for large workloads. Preserve equality, freshness, memory limits and small-input performance.
+
+### P-RUST-LINEAR-MEMBERSHIP-FILTER — Review nested membership work during filtering
+
+- **Category:** Collection processing. **Failure:** filtering one sequence with a linear membership test over another can require work proportional to their length product.
+- **Canonical review:** consider a set or other suitable index if ordering, duplicates, equality and update semantics allow it.
+
+### P-RUST-CLONE-BEFORE-SEARCH — Avoid cloning an entire collection before a short-circuiting search
+
+- **Category:** Ownership and iteration. **Failure:** cloning an owned collection before searching may allocate and copy elements that will never be examined.
+- **Canonical review:** search by reference and clone only the selected value where equivalent; preserve snapshots, predicate and destructor behavior.
+
+### P-RUST-ALLOCATING-SORT-KEY — Review repeated allocation in sort key evaluation
+
+- **Category:** Sorting cost. **Failure:** converting each key to a String during sorting may repeat formatting and allocation work.
+- **Canonical review:** consider borrowed keys or cached/precomputed keys when they preserve ordering, stability and memory budgets.
+
+### P-RUST-LINEAR-DEDUP-LOOP — Review linear membership checks during deduplication
+
+- **Category:** Algorithmic cost. **Failure:** checking a growing linear output collection before each push can require quadratic work.
+- **Canonical review:** use a separate membership index for larger inputs where first-occurrence order and equality remain correct; avoid unnecessary indexing for small bounded collections.
+
+### P-RUST-HASHMAP-DOUBLE-LOOKUP — Use the entry API instead of repeating a key lookup
+
+- **Category:** Collection efficiency. **Failure:** `contains_key` followed by `insert`, or a separate lookup followed by insertion, can hash and probe the same key twice.
+- **Canonical review:** use `entry`, `or_insert_with`, or the value returned by `insert` when the operation's semantics match. Preserve separate operations when their intervening behavior or borrow requirements are intentional.
+- **Evidence:** Clippy `map_entry`; [Rust API Guidelines — expose intermediate results](https://rust-lang.github.io/api-guidelines/flexibility.html#functions-expose-intermediate-results-to-avoid-duplicate-work-c-intermediate).
+
+### P-RUST-HASHER-SECURITY-TRADEOFF — Do not trade HashDoS resistance for speed without a trust boundary
+
+- **Category:** Hashing and security. **Failure:** replacing the standard HashMap hasher with a faster but weaker algorithm for attacker-controlled keys can expose collision-based denial-of-service behavior.
+- **Canonical review:** change hashers only after profiling demonstrates hashing is a bottleneck and the key source/trust boundary is understood. Use a collision-resistant hasher for untrusted keys; a faster hasher may be reasonable for trusted internal data.
+- **Evidence:** [Rust Performance Book — hashing](https://nnethercote.github.io/perf-book/hashing.html).
+
+### P-RUST-LARGE-ENUM-VARIANT — Review oversized enum variants against their runtime distribution
+
+- **Category:** Type size and memory traffic. **Failure:** an enum's size is determined by its largest variant, so a rarely used large payload can inflate every value, collection, and move of that enum.
+- **Canonical review:** inspect actual variant frequency, allocation cost, cache pressure, and copy/move hot paths before boxing a payload or moving it to an arena. Boxing can make the common representation smaller but adds indirection and allocation.
+- **Evidence:** Clippy `large_enum_variant`; [Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html).
+
+### P-RUST-LARGE-STACK-ALLOCATION — Bound large stack allocations
+
+- **Category:** Stack and resource safety. **Failure:** large local arrays or large temporary values can exceed thread stack limits, particularly on worker threads with smaller stacks or under deep call chains.
+- **Canonical review:** use bounded buffers, heap-backed storage, chunking, or caller-provided scratch space when the size is large or input-dependent. Do not heap-allocate every small array without evidence.
+- **Evidence:** Clippy `large_stack_arrays`; [Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html).
+
+### P-RUST-STRUCT-LAYOUT-PADDING — Measure type padding instead of guessing field layout
+
+- **Category:** Memory layout. **Failure:** padding and oversized fields can increase the size of frequently allocated or copied structs. Conversely, source field order is not a portable layout guarantee for the default Rust representation.
+- **Canonical review:** measure `size_of`, alignment, allocation counts, and hot-path copy traffic. Optimize field order only when the representation guarantees that order, such as an applicable `repr(C)` contract. Do not add `repr(C)` merely as a speculative optimization or rely on an undocumented layout.
+- **Evidence:** [Rust Reference — type layout](https://doc.rust-lang.org/reference/type-layout.html); [Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html).
+
+### P-RUST-FALSE-SHARING — Separate independently written hot data when measurements show cache-line contention
+
+- **Category:** Concurrency and cache coherence. **Failure:** independent atomics or counters updated by different cores can occupy the same cache line. Coherence invalidations then cause false sharing despite the fields being logically independent.
+- **Canonical review:** profile cache contention first. Where confirmed, isolate hot fields or use a target-aware wrapper such as Crossbeam `CachePadded`. Cache-line size and prefetch behavior are architecture-dependent; do not hardcode one universal padding size.
+- **Evidence:** [Crossbeam CachePadded](https://docs.rs/crossbeam/latest/crossbeam/utils/struct.CachePadded.html); [Rust Performance Book — profiling](https://nnethercote.github.io/perf-book/profiling.html).
+
+### P-RUST-OVERALIGNMENT — Do not pad or over-align every object speculatively
+
+- **Category:** Memory layout and cache utilization. **Failure:** applying `repr(align(...))` or cache-line padding indiscriminately increases object size, allocator pressure, and cache footprint, and can make overall performance worse.
+- **Canonical review:** align only independently accessed hot state when measurements support it. Keep ordinary data compact; distinguish false-sharing prevention from general struct alignment and ABI requirements.
+- **Evidence:** [Rustonomicon — other representations](https://doc.rust-lang.org/nomicon/other-reprs.html); [Crossbeam CachePadded](https://docs.rs/crossbeam/latest/crossbeam/utils/struct.CachePadded.html).
+
+### P-RUST-PACKED-LAYOUT-MISUSE — Do not use packed layout as a generic space optimization
+
+- **Category:** Memory safety and layout. **Failure:** `repr(packed)` can create unaligned fields. Creating ordinary references to those fields is undefined behavior, and unaligned accesses can be slower or unsupported on some targets.
+- **Canonical review:** use packed layout only for a real wire-format or ABI requirement and access fields with value copies or explicit unaligned pointer operations. Prefer naturally aligned representations for ordinary in-memory structures.
+- **Evidence:** [Rust Reference — packed alignment and field references](https://doc.rust-lang.org/reference/type-layout.html); [Rustonomicon — other representations](https://doc.rust-lang.org/nomicon/other-reprs.html).
+
+
+### P-RUST-UNNECESSARY-NESTED-INDIRECTION — Keep hot data close to its access path
+
+- **Category:** Memory locality and ownership. **Failure:** chains of nested Box/Rc/Arc pointers can add dependent memory loads on hot paths, even when each individual shared pointer is defensible. The resulting pointer chasing can dominate a small operation.
+- **Canonical review:** identify fields read together on hot paths and consider embedding small immutable values or lifting hot flags/metadata closer to their consumers. Preserve shared ownership for genuinely shared heavyweight data; do not flatten large objects or duplicate mutable authority without a measured reason.
+- **Evidence:** [Pragmatic Rust Guidelines — avoid needless indirection](https://microsoft.github.io/rust-guidelines/guidelines/performance/#nested-type-hierarchies-should-avoid-needless-indirection-m-avoid-indirection); [Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html).
+
+### P-RUST-POOR-DATA-LOCALITY — Review pointer-heavy layouts on hot traversal paths
+
+- **Category:** Cache locality and memory traffic. **Failure:** repeated pointer chasing, fragmented nodes, and unnecessarily scattered allocations can turn sequential work into cache-miss-heavy traversal.
+- **Canonical review:** consider contiguous storage, arenas, index-based relationships, batching, or structure-of-arrays layouts when profiling identifies memory latency as a bottleneck. Do not convert every array-of-structures design; layout should follow access patterns and measured workload.
+- **Evidence:** [std::collections — collection costs and locality](https://doc.rust-lang.org/std/collections/index.html); [Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html).
+
+#### Concurrency and asynchronous execution
+
+### P-RUST-LOCK-FOR-ATOMIC — Do not use a mutex solely to protect a simple atomic value
+
+- **Category:** Synchronization. **Failure:** a mutex around a standalone flag or counter may add lock overhead where a correctly ordered atomic operation is sufficient.
+- **Canonical review:** consider AtomicBool, AtomicUsize, or another appropriate atomic only when the invariant is truly expressible by atomic operations. A mutex remains preferable for compound invariants, waiting protocols, or state transitions that must be observed atomically as a group.
+- **Evidence:** Clippy `mutex_atomic`; [Clippy mutex_atomic limitations](https://rust-lang.github.io/rust-clippy/master/index.html#mutex_atomic).
+
+### P-RUST-ASYNC-MUTEX-OVERUSE — Do not default to an async mutex for every async function
+
+- **Category:** Async synchronization. **Failure:** using an async-aware mutex for short synchronous critical sections can add unnecessary async lock machinery. Switching mutex types does not by itself remove contention or improve throughput.
+- **Canonical review:** a standard mutex can be appropriate for short, low-contention, non-awaiting critical sections. Use an async mutex when a guard genuinely must span suspension or when the resource's async contract requires it. Never hold a synchronous guard across an await.
+- **Evidence:** [Tokio — shared state and mutex selection](https://tokio.rs/tokio/tutorial/shared-state).
+
+### P-RUST-UNBOUNDED-TASK-FANOUT — Bound concurrent task creation and in-flight work
+
+- **Category:** Async resource bounds. **Failure:** spawning one task per unbounded input item or joining an unbounded collection of futures can exhaust memory, sockets, database connections, or downstream capacity.
+- **Canonical review:** use bounded channels, semaphores, concurrency-limited streams, batching, or explicit admission limits. Choose the bound from downstream capacity and workload requirements; do not assume that async tasks are free.
+- **Evidence:** [Tokio — channels and bounded concurrency](https://tokio.rs/tokio/tutorial/channels).
+
+### P-RUST-CPU-BOUND-ASYNC-EXECUTOR — Keep long CPU-bound work off async runtime workers
+
+- **Category:** Async scheduling and throughput. **Failure:** long synchronous CPU loops inside async tasks prevent executor workers from polling other ready tasks, increasing latency and reducing throughput.
+- **Canonical review:** chunk and yield only when cooperative scheduling is appropriate; otherwise use a bounded CPU worker pool or a suitable blocking-task boundary. Do not move trivial CPU work to another task merely to add scheduling overhead.
+- **Evidence:** [Tokio — spawning and blocking work](https://tokio.rs/tokio/tutorial/spawning); [Pragmatic Rust Guidelines — yield points for long-running tasks](https://microsoft.github.io/rust-guidelines/guidelines/performance/#long-running-tasks-should-have-yield-points-m-yield-points).
+
+### P-RUST-BLOCK-ON-IN-ASYNC — Do not synchronously block an executor from async code
+
+- **Category:** Async runtime safety. **Failure:** calling `block_on`, blocking waits, synchronous sleeps, or equivalent runtime-blocking operations from an executor worker can stall unrelated tasks or cause nested-runtime failures and deadlocks.
+- **Canonical review:** await the future, use the runtime's supported blocking boundary for genuinely blocking work, or move synchronous orchestration outside the runtime. Distinguish a documented runtime entry point from a nested blocking call.
+- **Evidence:** [Tokio — bridging with sync code](https://tokio.rs/tokio/topics/bridging); [Tokio — spawning and blocking work](https://tokio.rs/tokio/tutorial/spawning).
+
+### P-RUST-UNNECESSARY-TASK-SPAWN — Do not spawn work that should simply be awaited
+
+- **Category:** Async lifecycle and scheduling. **Failure:** spawning a task for every small sequential operation adds scheduling, task-allocation, and supervision overhead, and may detach errors or lifecycle ownership.
+- **Canonical review:** await directly when the caller owns the operation and no independent concurrency is required. Spawn when independent progress, concurrency, or a deliberate task-lifecycle boundary is needed; retain and supervise the handle when completion matters.
+- **Evidence:** [Tokio — tasks and channels](https://tokio.rs/tokio/tutorial); existing Doctor rule `P-ORPHAN-SPAWN` covers a narrower lost-task-handle symptom.
+
+### P-RUST-LOCK-CONTENTION — Reduce measured contention before replacing synchronization primitives
+
+- **Category:** Concurrency and throughput. **Failure:** broad critical sections, shared hot maps, or a single global lock can serialize otherwise independent work and block unrelated tasks.
+- **Canonical review:** shorten critical sections, move I/O outside locks, batch updates, shard independent keys, or use an owner task and message passing when that improves the state model. Measure contention and preserve atomic invariants; replacing a mutex with an atomic or another lock is not automatically correct.
+- **Evidence:** [Tokio — shared state, sharding, and message passing](https://tokio.rs/tokio/tutorial/shared-state); [Pragmatic Rust Guidelines — throughput](https://microsoft.github.io/rust-guidelines/guidelines/performance/).
+
+### P-RUST-ATOMIC-ORDERING-MISMATCH — Prove atomic ordering against the synchronization invariant
+
+- **Category:** Concurrency correctness. **Failure:** choosing Relaxed, Acquire, Release, or SeqCst by habit can either fail to establish required happens-before relationships or impose stronger ordering than the algorithm needs.
+- **Canonical review:** write down which data is published, which thread observes it, and what ordering relation is required. Use the weakest ordering that is proven correct, not the weakest ordering that happens to pass a test. Include concurrency-model tests where practical.
+- **Evidence:** [Rustonomicon — concurrency](https://doc.rust-lang.org/nomicon/concurrency.html); [Rust standard atomic ordering](https://doc.rust-lang.org/std/sync/atomic/enum.Ordering.html).
+
+#### API design, type system, and error semantics
+
+### P-RUST-MONOMORPHIZATION-CODE-BLOAT — Balance generic specialization against binary size
+
+- **Category:** Generics and code size. **Failure:** a highly generic function instantiated for many concrete types can generate many specialized copies, increasing compile time and binary size.
+- **Canonical review:** keep generics where static dispatch, inlining, or type precision is valuable. Consider a trait-object or erased internal boundary when many instantiations provide little runtime benefit and code size matters. Measure before changing public APIs.
+- **Evidence:** [Rust Book — generic monomorphization](https://doc.rust-lang.org/book/ch10-01-syntax.html); [Rust API Guidelines — advantages and disadvantages of generics](https://rust-lang.github.io/api-guidelines/flexibility.html#functions-minimize-assumptions-about-parameters-by-using-generics-c-generic).
+
+### P-RUST-DYNAMIC-DISPATCH-HOTPATH — Review dynamic dispatch in proven hot loops
+
+- **Category:** Dispatch and performance. **Failure:** repeated vtable calls and pointer indirection in a very hot loop can inhibit inlining and add measurable overhead.
+- **Canonical review:** use static dispatch or concrete types when profiling shows dynamic dispatch is material and the type set is manageable. Keep trait objects when heterogeneity, plugin boundaries, or binary-size control is more important than the dispatch cost.
+- **Evidence:** [Rust API Guidelines — trait objects](https://rust-lang.github.io/api-guidelines/flexibility.html#traits-are-object-safe-if-they-may-be-useful-as-a-trait-object-c-object); [Rust Performance Book](https://nnethercote.github.io/perf-book/).
+
+### P-RUST-CONSTANT-ASYNC-FUNCTION — Review async contracts without deferred work
+
+- **Category:** API and async complexity. **Failure:** an async function returning only a constant may introduce an unnecessary Future boundary.
+- **Canonical review:** preserve trait, callback and caller contracts. Use synchronous operations only when no future contract is needed.
+
+### P-RUST-IMMEDIATE-CONSTANT-ASYNC — Avoid immediate constant future round trips
+
+- **Category:** Async expression complexity. **Failure:** immediately awaiting a constant-only async block can add a redundant future boundary.
+- **Canonical review:** use the value directly when future construction, capture and evaluation semantics are not required.
+
+### P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT — Review boxing of immediately consumed concrete futures
+
+- **Category:** Async allocation. **Failure:** directly awaiting Box::pin(async {...}) may allocate without a storage or type-erasure need.
+- **Canonical review:** directly await concrete futures when possible; preserve boxing needed for recursion, future size, address stability or a required contract.
+
+### P-RUST-IDENTICAL-CONSTANT-BRANCHES — Review conditionals that cannot change the value
+
+- **Category:** Logic completeness. **Failure:** returning an identical constant from both branches can hide missing behavior or an unnecessary decision.
+- **Canonical review:** verify intended branch-specific behavior; preserve condition evaluation and side effects if simplifying.
+
+### P-RUST-CONSTANT-VALIDATION — Verify that validation actually examines its inputs
+
+- **Category:** Logic and admission completeness. **Failure:** a constant predicate ignoring its explicit inputs can silently accept invalid data or reject valid data.
+- **Canonical review:** implement the required validation or explicitly document a deliberate constant policy. Names alone do not establish an authorization contract.
+
+### P-RUST-SELF-COMPARISON — Value compared with itself
+
+- **Category:** Local logical correctness. **Review:** Direct comparisons of the same simple name; NaN and overloaded comparisons can be intentional.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-REPEATED-CONDITION — Repeated condition
+
+- **Category:** Local logical correctness. **Review:** Adjacent identical simple short-circuit operands or adjacent if/else-if predicates; no call expressions.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-CONTRADICTORY-CONDITION — Complementary conditions
+
+- **Category:** Local logical correctness. **Review:** Simple names or ordered name equality predicates with opposite polarity under && or ||; custom operators are unresolved.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-IDENTICAL-VALUE-BRANCHES — Identical named branch values
+
+- **Category:** Local logical correctness. **Review:** Ordinary simple-predicate if/else with sole same-name tails; distinct from literal branch detection.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-INVERTED-RESULT-GUARD — Opposite result guard outcome
+
+- **Category:** Local logical correctness. **Review:** Direct named-receiver is_err returning Ok(()) or is_ok returning Err(...) in a sole explicit return; intentional recovery is possible.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-IGNORED-VALIDATION-RESULT — Discarded validation-like result
+
+- **Category:** Local logical correctness. **Review:** Direct validation/admission-named calls, including await, used as statements or wildcard initializers; explicit ? is excluded; unit-returning calls can be intentional.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-DISCARDED-CALCULATION — Discarded arithmetic calculation
+
+- **Category:** Local logical correctness. **Review:** Discarded ordinary arithmetic over names/literals; overloaded operators and deliberate checks require review.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-CONFIG-SHADOWED-BY-LITERAL — Configuration shadowed by literal
+
+- **Category:** Local logical correctness. **Review:** Adjacent same-name local bindings from a direct config/settings field followed by a literal; configuration precedence remains owner review.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-IMMEDIATE-STATE-OVERWRITE — Immediate state overwrite
+
+- **Category:** Local logical correctness. **Review:** Adjacent literal assignments to the same simple name; no state graph or external observation is inferred.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-CALCULATION-OVERWRITTEN — Calculated value overwritten before use
+
+- **Category:** Local data flow and operation ordering. **Review:** Adjacent simple arithmetic initializer or assignment and literal replacement of the same name, including typed local bindings. Operator effects and drop behavior remain unresolved.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-VALIDATION-BEFORE-SUCCESS — Named validation result before success
+
+- **Category:** Local data flow and operation ordering. **Review:** A validation/admission-named call (including await) bound immediately before a unit Ok return. Explicit error propagation is excluded; unit-returning validation and deliberate policies remain valid.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-MUTATION-BEFORE-SUCCESS — Mutation result ignored before success
+
+- **Category:** Local data flow and operation ordering. **Review:** A direct one-name-argument save/insert/update/delete/remove/persist-shaped call discarded or bound immediately before a unit Ok return. No fallibility or durable effect is inferred.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-GUARD-TARGET-MISMATCH — Guard checks a different target
+
+- **Category:** Local data flow and operation ordering. **Review:** An early rejecting authorization-like guard followed by a fallible mutation with a different simple argument, or an early is_none/is_err rejection followed by unwrap/expect on another named receiver. Actor/target relationships and independent invariants require owner evidence.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-MUTATION-BEFORE-VALIDATION — Mutation precedes rejecting validation
+
+- **Category:** Local data flow and operation ordering. **Review:** A direct fallible mutation followed immediately by a rejecting negated validation-like guard on the same simple argument. A postcondition inside a transaction may be intentional.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-REPEATED-MUTATION — Adjacent identical mutation calls
+
+- **Category:** Local data flow and operation ordering. **Review:** Adjacent direct fallible mutation-like calls with identical simple receiver or unqualified function, method, and argument. Idempotency, receiver changes, and deliberately repeated effects are not established.
+- **Correction:** Verify the actual owner contract, target identity, effects and error handling before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-VALIDATION-RESULT-REPLACED — Validation decision replaced with a constant
+
+- **Category:** Local data flow and effect lifecycle. **Review:** A direct validation-like call bound to a name and immediately shadowed or assigned a boolean literal. No proof of a bypass or return type.
+- **Correction:** Verify actual preconditions, transaction ownership, error policy and state invariants at the owner boundary before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-STALE-VALIDATION — Checked value replaced before mutation
+
+- **Category:** Local data flow and effect lifecycle. **Review:** A rejecting negated validation-like guard, or a named result followed by its rejecting guard, with an intervening literal or different-name replacement of the checked argument before a direct fallible mutation of that name. Three/four adjacent statements; no alias or normalization inference.
+- **Correction:** Verify actual preconditions, transaction ownership, error policy and state invariants at the owner boundary before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-PARTIAL-MUTATION-SEQUENCE — Separate mutation receivers with shared target
+
+- **Category:** Local data flow and effect lifecycle. **Review:** Two adjacent mutation-shaped calls with ? on distinct simple non-transaction-named receivers and the same simple argument. Shared transactions, atomicity and compensation remain owner review.
+- **Correction:** Verify actual preconditions, transaction ownership, error policy and state invariants at the owner boundary before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-TRANSACTION-AFTER-FINALIZATION — Transaction-like receiver reused after finalization
+
+- **Category:** Local data flow and effect lifecycle. **Review:** A direct successful commit/rollback-like call with ? on tx, txn or transaction immediately followed by another finalizer or fallible mutation on that same receiver. No resolved transaction type or API lifecycle.
+- **Correction:** Verify actual preconditions, transaction ownership, error policy and state invariants at the owner boundary before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-RETRY-UNCLASSIFIED-MUTATION — Mutation retried on any error
+
+- **Category:** Local data flow and effect lifecycle. **Review:** A named mutation-like call followed by an is_err guard on that result whose sole statement repeats the same fallible call, including matching await shape. No error classification or idempotency proof.
+- **Correction:** Verify actual preconditions, transaction ownership, error policy and state invariants at the owner boundary before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-SUCCESS-BEFORE-MUTATION — Success flag set before fallible mutation
+
+- **Category:** Local data flow and effect lifecycle. **Review:** A success-shaped named field of a simple receiver is set to true immediately before a fallible mutation on another receiver or unqualified function. External observability and recovery are not inferred.
+- **Correction:** Verify actual preconditions, transaction ownership, error policy and state invariants at the owner boundary before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-MATCH-ERROR-FALLBACK — Match error replaced with success or default
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Two unguarded conventional Ok/Err arms with Err(_) and direct literal or qualified Default::default fallback; the success arm forwards its binding or returns Ok while the error arm also returns Ok with a default. Intentional recovery remains valid.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-VALIDATION-FAIL-OPEN — Validation fallback permits success
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Direct validation/admission-named call, including await, immediately followed by unwrap_or(true). The actual Result/Option or custom return type and acceptance policy are unresolved.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-CONSTANT-QUANTIFIER — Collection predicate ignores every element
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Direct all/any method with a sole wildcard-input closure returning a boolean literal, including a single-expression block. Deliberate emptiness checks and constant policy remain valid.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FILTER-MAP-ALWAYS-NONE — Filter map discards every element
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Direct filter_map with a wildcard-input closure returning only None. No iterator type, side effects of consuming it, or owner projection contract are inferred.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-INDEX-UPPER-BOUND-GAP — Upper bound guard allows equality
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Early rejecting index > collection.len() guard immediately followed by direct indexing, or a reference to that indexing, of the same simple receiver/index names. Does not infer custom indexing or independent bounds.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED — Pre-mutation snapshot returned after mutation
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Adjacent named receiver clone, fallible mutation on the same receiver, and Ok of the earlier clone (tail or return). Deliberate predecessor returns and shared clone semantics require owner review.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-LOOP-FIRST-SUCCESS — Loop returns success after first mutation
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** For loop over a plain binding with exactly two statements: a direct fallible mutation of the binding and explicit return Ok(()). A deliberate first-item operation remains valid.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-REQUIRED-FIELDS-CONJUNCTION — Missing-field guard requires both fields missing
+
+- **Category:** Local domain invariant review. **Review:** A rejecting if with sole Err return and no else joins two direct is_none/is_empty field checks on distinct fields of the same simple object with &&. Whether one field suffices is owner policy.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-IMPOSSIBLE-RANGE-REJECTION — Range rejection requires incompatible bounds
+
+- **Category:** Local domain invariant review. **Review:** A rejecting if with sole Err return combines strict lower and upper comparisons on the same simple name with &&, using ordered nonnegative integer literals with identical suffixes. Custom comparisons are unresolved.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-IDENTITY-FIELD-SELF-CHECK — Identity guard compares same field
+
+- **Category:** Local domain invariant review. **Review:** A rejecting if compares identical simple receiver and identity-shaped field with == or !=. No identity or custom equality type resolution.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-IDENTITY-RESET-ON-UPDATE — Identity reset in struct update
+
+- **Category:** Local domain invariant review. **Review:** A struct update with a simple named base explicitly resets a conventionally named identity field using Default::default or Uuid::nil/default. A deliberate new-entity copy is permitted.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-TENANT-FIELD-IDENTITY-MISMATCH — Tenant field receives different identity role
+
+- **Category:** Local domain invariant review. **Review:** A tenant_id initializer reads a different conventionally named identity field from a simple source object. Actual authority, aliases and type conversions are unresolved.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-RECIPROCAL-FIELD-MAPPING — Reciprocal field mapping
+
+- **Category:** Local domain invariant review. **Review:** Two explicit named destination fields read one another's correspondingly named fields from the same simple source. Intentional reversals and adapter contracts remain valid.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-INVERTED-EMPTY-GUARD — Nonempty collection rejected before first index
+
+- **Category:** Local domain invariant review. **Review:** An early rejecting !is_empty guard immediately precedes index zero access of the same simple receiver, optionally through a reference. Custom collection semantics are unresolved.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-MIXED-NAMED-UNITS — Arithmetic or comparison mixes named units
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Direct addition, subtraction or comparison of two simple names with distinct recognized time or binary-storage suffixes in the same dimension. No type or conversion inference.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-MONEY-MINOR-UNITS-FLOAT — Exact money minor units cast to float
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Direct f32/f64 cast of a conventional cents/minor-unit money name. Bounded presentation conversions and approximate analytics can be intentional.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-PERCENT-DIVISION-BEFORE-FLOAT — Percentage divided before float conversion
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Direct division of a conventional percentage name by 100 before float cast. Integral source types are not resolved; distinct from the explicit literal division rule.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-MONEY-ROUNDED-BEFORE-SCALING — Money rounded before minor-unit scaling
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Cents-shaped binding from a conventional whole-unit money name rounded, floored, ceiled or truncated before multiplication by 100, optionally cast. Currency exponent and policy remain owner review.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-PERCENT-SCALE-OMITTED — Percentage amount multiplied without visible scaling
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Discount_amount or tax_amount binding directly multiplies a conventional money name and percentage name. A pre-normalized rate may be intentional.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-REMAINING-ADDS-CONSUMPTION — Remaining amount adds consumption
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Remaining-shaped binding adds conventional stock/total and consumed/reserved names. Signed deltas and stock conventions remain owner review.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-PAGINATION-OFFSET-OPERATOR — Pagination offset uses unusual operator
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Offset-shaped binding divides conventional page by page size or adds size to page minus one. Page numbering and offset contracts are unresolved.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-REVERSED-ELAPSED-SUBTRACTION — Elapsed duration subtracts end from start
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Elapsed/duration-shaped binding subtracts conventional matching end name from start name. Signed intervals and clock semantics remain owner review.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK — Checked arithmetic failure replaced with zero or default
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Direct checked add/sub/mul/div/rem method on simple named receiver with one simple operand followed by unwrap_or(0) or unwrap_or_default. Custom methods and deliberate saturation/default policy remain valid.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-DISCARDED-ASYNC-BLOCK — Explicit async block discarded without polling
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Direct nonempty async block as a statement or wildcard initializer. Awaited, returned or named future bindings are not matched; capture/drop effects remain possible.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-JOIN-INNER-RESULT-DISCARDED — Spawned task inner result discarded
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent named qualified Tokio spawn of an explicit async block with direct Ok/Err tail, then discarded handle.await? with a single question mark. No inferred task types or cross-block tracking.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-EVENT-BEFORE-MUTATION — Event published before related mutation
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent propagated event-shaped publication and mutation on different simple receivers with the same named argument. Outbox receivers are excluded; commands and precondition events may be deliberate.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-REPEATED-EVENT-PUBLICATION — Adjacent identical event publications
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent propagated publication calls on recognized event receivers with identical receiver, method, argument and await shape. Delivery, deduplication and idempotency contracts remain owner review.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-CACHE-INVALIDATION-BEFORE-MUTATION — Cache invalidated before related mutation
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent propagated invalidate/evict/remove on a recognized cache receiver and mutation on a different receiver with the same named argument. No cache-coherence or concurrency proof.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-CACHED-PRE-MUTATION-RETURNED — Cached value returned after related mutation
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Named propagated cache lookup, adjacent mutation on another receiver using the same named key, then Ok of the cached binding. Predecessor returns and freshness policy require owner review.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-RESOURCE-USED-AFTER-CLOSE — Resource-like receiver used after close
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent propagated zero-argument close (optionally awaited) and propagated one-simple-argument read/write/send on the same conventional resource receiver. No resolved lifecycle type.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-COLLECTION-COUNTER-DIRECTION — Collection and named counter move in opposite directions
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent simple push/remove on a conventional named collection and opposite +=/-= 1 of its corresponding named counter. Custom collections and inverse counters require owner evidence.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-PATCH-ABSENCE-DEFAULT-OVERWRITE — Patch absence overwrites existing field with default
+
+- **Category:** Local data integrity and component boundary review. **Review:** Direct assignment to a conventional data field on an existing-object name from the corresponding patch/input field with unwrap_or_default or an explicit empty fallback. Omission versus clearing semantics are unresolved.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-DATA-FIELD-RESET-ON-UPDATE — Stored data field reset in struct update
+
+- **Category:** Local data integrity and component boundary review. **Review:** Named existing-object struct update explicitly resets a conventional data field to None, empty string or named empty/default constructor. Deliberate clearing remains valid.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-ZERO-AFFECTED-ROWS-SUCCESS — Zero affected rows reported as success
+
+- **Category:** Local data integrity and component boundary review. **Review:** Adjacent named propagated mutation with simple argument and direct rows_affected == 0 guard returning Ok(()). Idempotent no-op and write cardinality are owner contracts.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-AFFECTED-ROWS-DISCARDED — Affected row count ignored before success
+
+- **Category:** Local data integrity and component boundary review. **Review:** Direct rows_affected field or zero-argument method discarded or bound immediately before unit Ok return. No database type or required cardinality is inferred.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FILTERED-QUERY-NOT-EXECUTED — Original query executed instead of filtered clone
+
+- **Category:** Local data integrity and component boundary review. **Review:** Named clone/filter of a conventional query receiver followed immediately by propagated all/one/fetch execution on the original receiver. Intentional independent queries and actual authorization/filter contract are unresolved.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-JSON-STRING-DOUBLE-ENCODING — Serialized JSON string encoded again
+
+- **Category:** Local data integrity and component boundary review. **Review:** Adjacent local bindings use qualified serde_json to_string/to_string_pretty with ?; the second serializes the first binding directly or by shared reference. Deliberate JSON string envelopes remain valid.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-VERSION-CONFLICT-ON-EQUALITY — Matching version rejected as conflict
+
+- **Category:** Local data integrity and component boundary review. **Review:** Direct rejecting if compares expected and current version or revision names/fields with equality and returns a conventional conflict-shaped error. Actual optimistic locking semantics remain owner review.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-CONSTANT-DEDUP-KEY — Deduplication key ignores every element
+
+- **Category:** Local data integrity and component boundary review. **Review:** Direct dedup_by_key with a sole wildcard-input closure returning a literal. Conventional consecutive deduplication collapses equal keys; intentional reduction and custom methods remain valid.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-AUTHORITY-OMITTED — Authority input missing from direct delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Single same-named direct delegation omits a plain authority-shaped input. The receiver may already own the scope; no security bypass is established.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED — Query input missing from direct delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Single same-named direct delegation omits a plain filter, sort or pagination input. Fixed boundary policy can be intentional.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-CONFIG-LITERAL — Configuration input replaced by literal during delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Equal-arity same-named direct delegation replaces an unused configuration-shaped parameter at its position with a literal. Actual configuration precedence is unresolved.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-INPUT-OMITTED — Input missing from same-named direct delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Single same-named direct delegation forwards fewer simple named inputs and omits an ordinary non-policy parameter. Receiver-bound or intentionally different contracts remain valid.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-ARGUMENT-ORDER — Direct delegation reorders inputs
+
+- **Category:** Direct delegation and error boundary review. **Review:** Equal-arity same-named direct delegation forwards every input exactly once in a different order. Actual callee signature/types are unresolved; adapter reorder may be required.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-DUPLICATE-ARGUMENT — Direct delegation repeats input and omits another
+
+- **Category:** Direct delegation and error boundary review. **Review:** Equal-arity same-named direct delegation repeats a simple parameter and omits another. Deliberate shared arguments remain valid.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-AUTH-ERROR-AS-NOT-FOUND — Access error translated into missing entity
+
+- **Category:** Direct delegation and error boundary review. **Review:** Unguarded explicit access-denial/authentication variant arm maps to Err(NotFound). Intentional concealment is permitted; check internal and public error contracts.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-GRPC-ERROR-STATUS-MISMATCH — Error variant translated to incompatible gRPC status
+
+- **Category:** Direct delegation and error boundary review. **Review:** Unguarded explicit error variant maps to Err(tonic::Status::<contrasting status>(...)) for narrow NotFound/AlreadyExists or InvalidArgument/Unavailable pairs. Domain/transport policy remains owner review.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+Local statement-sequence rules conservatively stop at outer `cfg`/`cfg_attr` boundaries, including multi-statement lookahead and literal gaps. Test-only expression blocks and match arms are excluded from the native Rust-pattern visitor; mixed test/production cfg remains eligible. Direct delegation treats an explicit parameter used as the method receiver as consumed rather than omitted. Guarded patterns are not treated as unconditional error mappings.
+
+Nested conditional returns do not establish unconditional guards or first-item exits. When a cache removal followed by a mutation matches both the specific cache invalidation ordering and the generic partial-mutation rule, report only the specific cache ordering candidate for that pair.
+
+### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
+
+- **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
+- **Canonical review:** implement the lookup or document and test the intentional empty provider contract.
+
+### P-RUST-PASSTHROUGH-FUNCTION — Review private forwarding boundaries for actual value
+
+- **Category:** Abstraction cost. **Failure:** forwarding-only helpers can accumulate indirection without adding a policy, type adaptation or useful ownership boundary.
+- **Canonical review:** retain deliberate adapters, stable names and test seams. Simplify only when the boundary does not add value.
+
+### P-RUST-ERROR-CAUSE-DISCARDED — Preserve error causes until a deliberate boundary
+
+- **Category:** Failure diagnostics. **Failure:** replacing an error with a constant while ignoring its cause loses distinctions and local diagnostic context.
+- **Canonical review:** retain source information or deliberately record and translate failures at the owning boundary. Preserve required redaction and do not leak secrets.
+
+### P-RUST-IGNORED-ARGUMENT-SUCCESS — Verify success reports against visible work
+
+- **Category:** Logic and operation completeness. **Failure:** unconditionally returning Ok(()) while ignoring explicit inputs may report success without performing required work.
+- **Canonical review:** implement the operation and surface failures, or document a deliberate no-op under the owner contract. Never infer an operation's required effects from its name alone.
+
+### P-RUST-OVERGENERALIZED-GENERICS — Keep generic bounds proportional to the actual contract
+
+- **Category:** API and type-system complexity. **Failure:** unnecessary type parameters, blanket bounds, or abstraction layers make APIs harder to use, increase monomorphization, and can constrain callers without providing a real capability.
+- **Canonical review:** require only the traits and relationships the implementation uses. Keep abstraction when it enables real reuse, independent testing, or extension; do not generalize a single concrete operation without a consumer need.
+- **Evidence:** [Rust API Guidelines — generic parameters](https://rust-lang.github.io/api-guidelines/flexibility.html#functions-minimize-assumptions-about-parameters-by-using-generics-c-generic).
+
+### P-RUST-STRINGLY-TYPED-API — Represent domain distinctions with types
+
+- **Category:** Type safety and API design. **Failure:** using arbitrary strings or primitive integers for finite statuses, identity kinds, units, or security modes allows invalid and ambiguous values to cross API boundaries.
+- **Canonical review:** use enums, newtypes, and validated domain types to encode distinctions and invariants. Keep strings at serialization and external-input boundaries, then parse them into the canonical type.
+- **Evidence:** [Rust API Guidelines — newtypes and custom argument types](https://rust-lang.github.io/api-guidelines/type-safety.html).
+
+### P-RUST-BOOLEAN-PARAMETER-TRAP — Do not hide multiple operation modes behind positional booleans
+
+- **Category:** API clarity. **Failure:** calls such as `run(true, false)` obscure intent and make adding new modes error-prone.
+- **Canonical review:** use a named options struct, builder, or enum when parameters represent independent choices or mutually exclusive modes. Keep a boolean when it is genuinely a single, obvious predicate and the call site remains clear.
+- **Evidence:** [Rust API Guidelines — arguments convey meaning through types](https://rust-lang.github.io/api-guidelines/type-safety.html#arguments-convey-meaning-through-types-not-bool-or-option-c-custom-type).
+
+### P-RUST-ERROR-TYPE-ERASURE — Preserve typed errors until the owning boundary
+
+- **Category:** Error semantics and observability. **Failure:** converting errors to String or discarding their source chain too early loses machine-readable causes, retry classification, and useful context for callers.
+- **Canonical review:** preserve domain and infrastructure error types through internal boundaries; add context without erasing the source. Convert to a user-facing message only at the presentation boundary. Dynamic error objects remain valid at appropriate application boundaries.
+- **Evidence:** [Rust API Guidelines — meaningful error types](https://rust-lang.github.io/api-guidelines/interoperability.html); [Rust error design](https://nrc.github.io/error-docs/error-design/error-handling.html).
+
+### P-RUST-DEFAULT-INVALID-STATE — Do not let Default construct an invalid domain value
+
+- **Category:** Domain modeling. **Failure:** a derived or hand-written Default implementation can create a value that violates required identity, status, amount, or lifecycle invariants, allowing invalid state to exist before validation.
+- **Canonical review:** implement Default only when there is a meaningful valid default. Otherwise use an explicit constructor or builder that requires the invariant-bearing inputs. This is distinct from the narrower serialized-field rule `P-RUST-SERDE-REQUIRED-DEFAULT`.
+- **Evidence:** [Rust API Guidelines — common traits](https://rust-lang.github.io/api-guidelines/interoperability.html); [Rust API Guidelines — builders](https://rust-lang.github.io/api-guidelines/type-safety.html#builders-enable-construction-of-complex-values-c-builder).
+
+### P-RUST-DEREF-ABUSE — Do not use Deref as general inheritance or implicit conversion
+
+- **Category:** API predictability. **Failure:** implementing Deref on ordinary domain types to expose unrelated inner methods creates surprising method resolution and couples the wrapper API to its representation.
+- **Canonical review:** implement Deref primarily for smart-pointer-like types with transparent target semantics. Prefer explicit methods, AsRef, Borrow, or named accessors for ordinary domain wrappers.
+- **Evidence:** [Rust API Guidelines — only smart pointers implement Deref](https://rust-lang.github.io/api-guidelines/predictability.html#only-smart-pointers-implement-deref-and-deref-mut-c-deref).
+
+#### Unsafe code and representation invariants
+
+### P-RUST-UNSAFE-BLOCK-INVARIANT — Make every unsafe block locally auditable
+
+- **Category:** Memory safety. **Failure:** unsafe operations without a nearby explanation of the exact preconditions and invariants make it difficult to verify pointer validity, alignment, aliasing, initialization, and lifetime assumptions.
+- **Canonical review:** minimize unsafe scope, state the safety invariant at the call site, and prove every unsafe precondition from the surrounding code. A SAFETY comment records a proof obligation; it does not make an unsound operation safe.
+- **Evidence:** [Rustonomicon](https://doc.rust-lang.org/nomicon/); [Rust Reference — undefined behavior](https://doc.rust-lang.org/reference/behavior-considered-undefined.html).
+
+### P-RUST-TRANSMUTE-OVERUSE — Prefer checked conversions over bit reinterpretation
+
+- **Category:** Unsafe representation. **Failure:** using transmute for ordinary numeric conversion, pointer conversion, or layout assumptions bypasses type validity and representation guarantees.
+- **Canonical review:** prefer From/Into, TryFrom/TryInto, byte-order-aware parsing, or a representation-checked abstraction such as bytemuck/zerocopy when its trait contract is satisfied. For every remaining transmute, prove equal size, valid target bit patterns, alignment, aliasing, and lifetime requirements.
+- **Evidence:** [Rustonomicon — transmutes](https://doc.rust-lang.org/nomicon/transmutes.html); [Rust Reference — type layout](https://doc.rust-lang.org/reference/type-layout.html).
+
+### P-RUST-UNBOUNDED-RAW-LIFETIME — Bound references created from raw pointers
+
+- **Category:** Unsafe lifetime safety. **Failure:** dereferencing a raw pointer into a reference without a lifetime tied to a real owner can create an unbounded lifetime that outlives the allocation.
+- **Canonical review:** bind the returned reference to an explicit input lifetime or keep the pointer operation inside a narrowly scoped unsafe abstraction whose owner guarantees validity. Never infer that a raw pointer is valid for `'static`.
+- **Evidence:** [Rustonomicon — unbounded lifetimes](https://doc.rust-lang.org/nomicon/unbounded-lifetimes.html).
+
+### P-RUST-MAYBEUNINIT-PROOF — Prove complete initialization before assume_init
+
+- **Category:** Unsafe initialization. **Failure:** calling `assume_init` before every field and every non-padding byte required by `T` contains a valid initialized value, including on all error and panic paths, is undefined behavior.
+- **Canonical review:** track exactly which elements are initialized, ensure cleanup drops only initialized elements, and call assume_init only after the proof is complete. Prefer safe constructors and initialized buffers unless the performance benefit is measured and the proof is maintainable.
+- **Evidence:** [Rustonomicon — uninitialized memory](https://doc.rust-lang.org/nomicon/uninitialized.html).
+
+### P-RUST-DISCARDED-RAW-OWNER — Preserve transferred raw ownership
+
+- **Category:** Memory and resource lifecycle. **Failure:** discarding the result of an owning into_raw operation loses the explicit ownership handle or strong reference, and automatic cleanup no longer runs.
+- **Canonical review:** keep the safe owner or document an explicit ownership transfer and matching release operation. Never reconstruct ownership more than once.
+
+### P-RUST-FORGOTTEN-FRESH-OWNER — Avoid immediately forgetting fresh owners
+
+- **Category:** Resource lifecycle. **Failure:** passing a fresh Box, Rc or Arc to mem::forget skips normal destruction or reference-count release.
+- **Canonical review:** retain normal ownership unless a deliberate lifetime leak or transfer is part of the contract.
+
+### P-RUST-REDUNDANT-MANUALLYDROP — Avoid immediate manual-destruction wrapper round trips
+
+- **Category:** Ownership and destruction. **Failure:** wrapping and immediately unwrapping ManuallyDrop does not use its destructor-control behavior.
+- **Canonical review:** keep the original value where type and destruction semantics permit.
+
+### P-RUST-RAW-OWNER-ROUND-TRIP — Avoid unnecessary raw ownership boundaries
+
+- **Category:** Unsafe ownership. **Failure:** immediately converting an owner into raw form and reconstructing the same kind of owner adds an unsafe boundary without visible pointer use.
+- **Canonical review:** retain the safe owner when equivalent. Review type, allocator and ownership constraints before removing an explicit boundary.
+
+### P-RUST-REDUNDANT-ZERO-FILL — Avoid duplicate safe buffer initialization
+
+- **Category:** Memory traffic. **Failure:** zero-filling a freshly zero-initialized byte array with no intervening operation can repeat initialization work.
+- **Canonical review:** keep one safe initialization; measure generated code and never replace safe initialization with unproven uninitialized storage.
+
+### P-RUST-REDUNDANT-UNSAFE-BLOCK — Keep unsafe scope tied to actual operations
+
+- **Category:** Unsafe auditability. **Failure:** empty or literal-only unsafe blocks introduce a misleading safety boundary.
+- **Canonical review:** remove the unsafe marker where no unsafe operation is needed; retain narrow, justified unsafe scopes.
+
+### P-RUST-RAW-POINTER-ALIASING — Preserve aliasing and exclusivity when using raw pointers
+
+- **Category:** Unsafe memory model. **Failure:** raw-pointer code can create overlapping mutable references, mutate through a shared reference, or retain pointers across reallocation or destruction. The compiler may optimize under Rust's reference aliasing guarantees.
+- **Canonical review:** document pointer provenance, validity, alignment, aliasing, mutation, and lifetime for each unsafe abstraction. Use raw pointers only where a safe borrow cannot express the required operation, and create references only when their full contract holds.
+- **Evidence:** [Rustonomicon — aliasing](https://doc.rust-lang.org/nomicon/aliasing.html); [Rustonomicon — ownership](https://doc.rust-lang.org/nomicon/ownership.html).
+
+### P-RUST-PIN-UNSAFE-PROJECTION — Preserve structural pinning invariants
+
+- **Category:** Unsafe pinning. **Failure:** using `Pin::get_unchecked_mut`, `Pin::new_unchecked`, or a custom projection without proving that pinned fields are never moved can invalidate self-referential or address-sensitive values.
+- **Canonical review:** use safe pin projection or a well-reviewed projection abstraction where possible. For manual projection, identify which fields are structurally pinned, which may move, and how Drop preserves the pinning contract.
+- **Evidence:** [Rust standard library — Pin](https://doc.rust-lang.org/std/pin/struct.Pin.html); [Rust standard library — pinning and structural projection](https://doc.rust-lang.org/std/pin/).
+
+### P-RUST-ZEROED-INVALID-TYPE — Do not assume an all-zero bit pattern is a valid value
+
+- **Category:** Unsafe initialization. **Failure:** `mem::zeroed` or zeroed MaybeUninit storage can create invalid values for references, NonZero types, enums, and other types whose valid bit patterns exclude zero.
+- **Canonical review:** use a valid constructor or MaybeUninit with explicit field initialization. Prove that every produced bit pattern is valid for the exact target type before constructing a Rust value.
+- **Evidence:** [Rust standard library — mem::zeroed safety](https://doc.rust-lang.org/std/mem/fn.zeroed.html); [Rustonomicon — uninitialized memory](https://doc.rust-lang.org/nomicon/uninitialized.html).
+
+
+#### Performance validation
+
+### P-RUST-UNMEASURED-PERFORMANCE-CHANGE — Require representative evidence for performance rewrites
+
+- **Category:** Performance engineering. **Failure:** changing allocators, hashers, cache-line padding, field layout, collection types, dispatch strategy, or buffer ownership based only on intuition can move costs elsewhere or regress real workloads.
+- **Canonical review:** identify the hot path, record a baseline, benchmark representative input distributions, and profile CPU, allocations, and memory/cache behavior before and after. Check both throughput and latency where relevant. Treat microbenchmarks as evidence for a narrow operation, not proof of end-to-end improvement.
+- **Evidence:** [Rust Performance Book — benchmarking](https://nnethercote.github.io/perf-book/benchmarking.html) and [profiling](https://nnethercote.github.io/perf-book/profiling.html); [Pragmatic Rust Guidelines — identify and profile hot paths](https://microsoft.github.io/rust-guidelines/guidelines/performance/#identify-profile-optimize-the-hot-path-early-m-hotpath).
+
+#### Native Doctor AST detector scope
+
+The following patterns have native, Doctor-owned best-effort syn AST checks.
+They do not invoke Clippy or depend on Clippy lint output. Every result remains
+heuristic because the scanner does not resolve Rust types, macro expansions,
+borrow-checker facts, or interprocedural data flow.
+
+- P-RUST-UNNECESSARY-CLONE: detects a .clone() result directly borrowed or immediately inspected through a narrow read-only view method (for example, as_ref or as_str). It does not classify deep versus shallow clone; in particular, Arc/Rc cloning is a reference-count operation and may be intentional.
+- P-RUST-UNNECESSARY-OWNED-CONVERSION: detects .to_owned() and .to_vec() results directly borrowed or immediately viewed through a narrow method (as_ref, as_str, as_bytes, as_slice, or iter). It deliberately does not classify .to_string() or general inspections such as len/contains because formatting and type-specific behavior may make those conversions necessary. It does not follow values through bindings or prove that the consumer does not retain them.
+- P-RUST-ZERO-COPY-OPPORTUNITY: detects returned generic types constrained by DeserializeOwned or an equivalent higher-ranked Deserialize bound when a typed function argument is immutable &str, &[u8], &String, or &Vec<u8>. Receiver types (self), aliases, the selected deserializer, and output lifetime requirements are not resolved.
+- P-RUST-LIFETIME-ESCAPE-HACK: detects Box::leak calls. It does not prove that the allocation is unbounded or unintended; deliberate process-lifetime storage can be valid when explicitly owned and bounded.
+- P-RUST-STRING-FORMAT-ALLOCATION: detects push_str(&format!(...)) and += &format!(...); other formatting and custom append abstractions are outside the check.
+- P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Custom-qualified Vec spellings are excluded. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
+- P-RUST-REPEATED-SHRINK-TO-FIT: detects argument-free shrink_to_fit() inside repeatedly evaluated loop regions. Receiver types, capacity changes, and workload are not resolved.
+- P-RUST-VEC-FRONT-REMOVE: detects .remove(0) in repeatedly evaluated loop regions. Receiver types and loop trip counts are not resolved. Both loop checks exclude the current for-loop iterable expression and reset inherited loop context for nested functions, closures, and async blocks; loops inside those bodies are checked independently.
+- P-RUST-HASHMAP-DOUBLE-LOOKUP: detects an if without else containing a negated contains_key and a sole immediate insert with matching simple path or literal keys (including a direct clone of a path key) on the same stable syntactic local/field receiver. Different keys, nested branches, intervening statements and method-derived receivers are excluded. It does not prove the receiver is a HashMap, Clone equivalence or that Entry preserves evaluation order.
+- P-RUST-UNNECESSARY-BOXING: detects Box<Vec<_>>, Box<String>, Vec<Box<_>>, and direct Box::new(Vec/String constructor) forms. Recursive layout, pinning, ABI, and stable-address requirements still need review.
+- P-RUST-PACKED-LAYOUT-MISUSE: detects repr(packed) and repr(C, packed(N)) on structs and unions. It does not inspect field accesses or prove undefined behavior; packed layouts may be required by a wire format or external ABI.
+- P-RUST-LINKEDLIST-LOCALITY: detects LinkedList type paths and constructors. It does not prove that the workload is sequential or that node splicing is unnecessary.
+- P-RUST-TRANSMUTE-OVERUSE: detects calls named transmute or transmute_copy; it does not prove that a particular conversion is unsound.
+- P-RUST-MAYBEUNINIT-PROOF: detects assume_init family operations; it does not track which fields or elements were initialized.
+- P-RUST-ZEROED-INVALID-TYPE: detects calls named zeroed; it does not resolve the result type's valid bit patterns.
+- P-RUST-PIN-UNSAFE-PROJECTION: detects unchecked Pin construction and projection operations; it does not prove the pointee's address-stability contract.
+- P-RUST-UNSAFE-BLOCK-INVARIANT: reports unsafe blocks without a nearby SAFETY: comment in a small source window. A nearby comment is not proof of soundness, and a documented invariant outside the window may produce a candidate.
+
+- P-RUST-REFERENCE-COUNTING-OVERUSE: detects Rc::new/Arc::new immediately viewed via a narrow read-only method, or assigned to an immutable untyped local whose subsequent visible block uses are exclusively narrow read methods. Moves, clone calls, unknown uses, macros, closures, nested items and shadowing invalidate local candidates. The local suffix must contain at most 64 statements; conditional boundaries and incomplete scans invalidate the candidate. It does not prove that a representation or shared lifetime is unnecessary.
+- P-RUST-UNNECESSARY-NESTED-INDIRECTION: detects direct Box/Rc/Arc type nesting with conventional standard-library spellings. Aliases, custom pointer types, recursive representation and actual memory access costs are not resolved.
+- P-RUST-OVERALIGNMENT: reports explicit literal power-of-two repr(align(N)) of at least 64 bytes on structs, unions and enums. This threshold selects large alignment requests for review; it is not a cache-line size assumption or proof of unjustified padding.
+- P-RUST-LARGE-STACK-ALLOCATION: reports local explicitly typed primitive arrays or repeated primitive literals with a known fixed-width element size and literal length totaling at least 64 KiB. Constants, inferred unsuffixed numeric element types, target-dependent widths, nested arrays and macro expansion are not evaluated. This measures source-level element storage, not actual stack placement.
+- P-RUST-LOCK-FOR-ATOMIC: detects conventional Mutex type spellings wrapping bool or integer primitives with standard atomic counterparts on supported targets. It does not prove target atomic support, ordering, or that critical sections implement only independent scalar operations.
+- P-RUST-OWNED-ARGUMENT-NOT-CONSUMED: detects immutable owned String/Vec arguments in private non-async Rust free functions whose body uses the argument exclusively as receiver of narrow read-only methods. Unknown uses, moves, macros, shadowing, closures and nested items invalidate candidates. Trait methods, public APIs and caller contracts are outside this check.
+
+- P-RUST-SMALLVEC-OVERUSE: detects conventional SmallVec<[primitive; literal]> type spellings with at least 1 KiB of known inline element storage. It does not measure actual type size or collection length distributions.
+- P-RUST-REUSE-HOT-ALLOCATIONS: detects local Vec/String::with_capacity with a positive integer literal inside a repeated loop region. It does not establish allocator calls or whether the value escapes each iteration.
+- P-RUST-UNPLANNED-COLLECTION-GROWTH: detects a mutable Vec::new binding immediately followed by an exclusive literal range loop with at least 32 iterations and a sole direct push of the loop binding into that Vec. It does not evaluate general bounds or prove an allocation strategy is optimal.
+- P-RUST-BLOCK-ON-IN-ASYNC: detects qualified synchronous block_on functions from futures, pollster, async-std and Tokio runtime UFCS inside async bodies. The execution context resets for nested synchronous functions and closures. Unresolved receiver methods and imports are outside the check.
+- P-RUST-UNNECESSARY-TASK-SPAWN: detects a qualified Tokio spawn call immediately awaited; panic, cancellation, task-local state and scheduling semantics must be reviewed before removing the task.
+- P-RUST-UNBOUNDED-TASK-FANOUT: detects a qualified Tokio spawn result pushed directly into a collection inside a loop. It does not prove missing admission, unbounded input or actual concurrency; bounded workloads may match.
+
+- P-RUST-ASYNC-MUTEX-OVERUSE: detects a single tail expression inspecting len/is_empty directly on lock().await of an explicitly typed Tokio Mutex parameter, or the corresponding immediate qualified Tokio Mutex::lock UFCS expression in an async body. It does not resolve aliases, other callers, lock contention, or general guard lifetimes.
+- P-RUST-BOOLEAN-PARAMETER-TRAP: detects adjacent literal boolean arguments at a direct path or method call. It does not prove an API is confusing or resolve argument semantics.
+- P-RUST-STRINGLY-TYPED-API: detects private Rust free functions whose single tail match dispatches an immutable borrowed str parameter over at least three distinct string literals and a wildcard, without guards. Parsing and protocol boundaries may legitimately match.
+- P-RUST-ERROR-TYPE-ERASURE: detects map_err with a single untyped closure binding immediately converted through its argument-free to_string method. It does not resolve the receiver or determine whether presentation-boundary conversion is appropriate.
+- P-RUST-ALLOCATING-TELEMETRY-HOTPATH: detects qualified log/tracing level macros in repeated loop regions with a literal format string and a direct nested format! argument. Structured macro fields, aliases, event enablement and actual hotness are outside this detector.
+
+- P-RUST-OVERGENERALIZED-GENERICS: detects repeated identical simple positive trait paths or lifetime bounds on a declared type parameter, including repetitions between inline and where bounds. Skips trait generic arguments, higher-ranked predicates and unresolved equivalences. Does not decide whether distinct bounds are necessary.
+- P-RUST-REDUNDANT-COW: detects conventional Cow::Owned followed immediately by argument-free into_owned. Borrowed variants and later conversions are not matched.
+- P-RUST-REDUNDANT-REFCELL: detects immediate new/into_inner chains or UFCS round trips for conventional RefCell paths. Does not infer local borrow lifetimes or shared mutation requirements.
+- P-RUST-REDUNDANT-PIN: detects immediate safe Pin::into_inner(Pin::new(...)) round trips; does not analyze unsafe pinning or futures.
+- P-RUST-IDENTITY-CONVERSION: detects primitive From calls on same-type suffixed numeric, bool, char and byte literals. Custom qualified types and unresolved or unsuffixed numeric inputs are excluded.
+
+- P-RUST-UNBOUNDED-CHANNEL: recognizes qualified unbounded constructors from Tokio, std mpsc, futures, crossbeam, flume and async-channel. External admission and actual queue growth are not resolved.
+- P-RUST-POISON-RECOVERY: recognizes qualified std Mutex::lock and RwLock::read/write UFCS with immediate unwrap_or_else(PoisonError::into_inner). Explicit repair closures and other unresolved lock paths are not matched.
+- P-RUST-ASYNC-BUSY-WAIT: detects empty or single qualified spin_loop call bodies of loop/while expressions in async contexts. While conditions containing an await or macro are conservatively excluded.
+- P-RUST-RETRY-WITHOUT-BOUND: detects a loop with a sole two-arm match, Ok(_) breaking and Err(_) continuing without guards. Does not resolve operation-internal timing, cancellation or bounds.
+- P-RUST-RUNTIME-CREATION-IN-LOOP: detects qualified Tokio Runtime::new calls in repeated loop regions.
+- P-RUST-THREAD-SPAWN-IN-LOOP: detects qualified std::thread::spawn calls in repeated loop regions. No thread count or lifecycle proof is implied.
+
+- P-RUST-DROP-BLOCKING: detects qualified blocking calls in conventional Drop implementations; no receiver type, blocking duration or helper-call graph is resolved.
+- P-RUST-DROP-PANIC: detects explicit standard-spelling panic, assertion, unreachable, todo, unimplemented and qualified panic_any sites in Drop bodies; skips deferred closures, async blocks and nested items. Unwrap/expect are separately reviewed by P-ZERO-PANIC-PROD.
+- P-RUST-BLOCKING-TASK-CANCELLATION: detects direct qualified spawn_blocking handles immediately aborted or passed by value to qualified Tokio timeout/timeout_at. It does not prove task execution began or that cancellation ownership was lost.
+- P-RUST-IO-ERROR-DISCARDED: detects direct ok() conversion on qualified standard filesystem calls. It does not prove an error is required to propagate at that boundary.
+- P-RUST-EAGER-FALLBACK-ALLOCATION: detects direct format! or positive-literal-capacity Vec/String constructors as unwrap_or arguments. It does not measure actual allocations or decide whether eager side effects are intentional.
+
+- P-RUST-CLONE-BEFORE-FILTER: detects direct iter().cloned().filter(...) chains. Does not flag copied() or infer Clone cost.
+- P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.
+- P-RUST-REPEATED-SORT: detects adjacent same-name local receiver calls to the same argument-free sort/sort_unstable method. Does not resolve receiver types or comparator effects.
+- P-RUST-SORT-FOR-EXTREMUM: detects the last three block statements forming a mutable explicitly typed Vec binding, its direct sort, and a tail into_iter().next()/next_back() expression. Does not infer tie or drop behavior.
+- P-RUST-JSON-ROUND-TRIP: detects direct qualified serde_json from_value(to_value(...)?) and from_str/from_slice with borrowed matching serializer results using ?. Does not resolve schema or validation requirements.
+- P-RUST-STRING-REBUILD-IN-LOOP: detects repeated local assignment of format!("{}{}", same_binding, suffix). Does not resolve destination type, formatting effects or actual allocations.
+
+- P-RUST-DISCARDED-RAW-OWNER: detects a conventional Box/Rc/Arc::into_raw call in a semicolon expression or attribute-free let _ initializer. Does not follow stored or transferred pointers.
+- P-RUST-FORGOTTEN-FRESH-OWNER: detects qualified std/core mem::forget of a direct conventional Box/Rc/Arc::new call. Intentional leaks are still review candidates.
+- P-RUST-REDUNDANT-MANUALLYDROP: detects immediate conventional ManuallyDrop::into_inner(ManuallyDrop::new(...)).
+- P-RUST-RAW-OWNER-ROUND-TRIP: detects immediate conventional matching owner-family from_raw(into_raw(...)); does not prove allocator or generic type equivalence.
+- P-RUST-REDUNDANT-ZERO-FILL: detects an adjacent zero fill on a mutable local initialized with [0u8; positive literal]. Actual generated stores are not measured.
+- P-RUST-REDUNDANT-UNSAFE-BLOCK: detects empty or literal-only unsafe blocks; skips test-only blocks and does not infer safety of calls or macros. Replaces missing-rationale findings in this narrow case.
+- P-RUST-MAYBEUNINIT-PROOF additionally distinguishes direct conventional uninit followed by assume_init-family methods or direct assume_init/assume_init_read UFCS; target validity is unresolved.
+
+- P-RUST-NAN-COMPARISON: detects ordinary comparison operators with explicitly spelled standard f32/f64 NaN constants. No float type resolution is performed.
+- P-RUST-INTEGER-DIVISION-BEFORE-FLOAT: detects a cast to conventional f32/f64 of a division of nonnegative fixed-width unsigned literals, with an explicit left suffix and a nonzero remainder. It excludes inferred, signed and target-dependent operands.
+- P-RUST-LITERAL-OVERFLOW-POLICY: detects wrapping/saturating add/sub/mul on explicit fixed-width unsigned literal receivers and compatible literal arguments when checked mathematical arithmetic falls outside the type range. Does not classify intentional overflow as a proven defect.
+- P-RUST-UNCHECKED-ALLOCATION-SIZE: detects qualified Layout::from_size_align whose size is the direct product of a local path and qualified size_of. Bounds and checked arithmetic elsewhere are not resolved.
+- P-RUST-REVERSED-LITERAL-RANGE: detects direct forward literal ranges with descending endpoints in for loops; excludes reverse adapters, equal endpoints, dynamic bounds and target-dependent typed operands.
+- P-RUST-DURATION-UNIT-MISMATCH: detects qualified std/core Duration constructors and directly nested qualified accessors with different units, optionally with a u64 cast. Explicit arithmetic conversions and unresolved methods are excluded.
+
+- P-RUST-REGEX-COMPILE-IN-LOOP: detects qualified regex::Regex::new and regex::bytes::Regex::new on string literals in repeated loop regions; excludes dynamic patterns and deferred bodies.
+- P-RUST-FLUSH-IN-LOOP: detects qualified std::io::Write::flush and Tokio AsyncWriteExt::flush in repeated loop regions. Receiver types, batching and protocol contracts remain unresolved.
+- P-RUST-UNBUFFERED-FILE-BYTES: detects std::io::Read::bytes(std::fs::File::open(...)?) and the corresponding immediate method call. Buffered and stored readers are excluded.
+- P-RUST-INTERVAL-RECREATED-IN-LOOP: detects qualified Tokio interval and interval_at constructors in repeated loop regions, not existing timer ticks.
+- P-RUST-HTTP-FULL-BODY-BUFFER: detects immediate bytes/text/json calls on direct reqwest::get(...).await? responses. No claim is made about actual body size or external limits; stored responses and streaming are excluded.
+- P-CLIENT-PER-REQUEST additionally recognizes qualified reqwest async/blocking Client::builder() and convenience get calls inside repeated loop regions as advisory AST findings, without proving a builder produces a client or a request executes.
+
+- P-RUST-CONSTANT-ASYNC-FUNCTION: detects attribute-free private free async functions with no arguments or generic parameters and a literal/unit-only tail. Public, attributed, opaque-return and trait contracts are excluded.
+- P-RUST-IMMEDIATE-CONSTANT-ASYNC: detects immediate await of a non-move, attribute-free async block with a literal/unit-only tail. Deferred work and move capture are excluded.
+- P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT: detects immediate await of conventional Box::pin on a concrete async block. Recursive future sizing and other boxing requirements are unresolved.
+- P-RUST-IDENTICAL-CONSTANT-BRANCHES: detects ordinary if/else blocks with identical literal/unit-only tails; does not discard condition evaluation or infer side effects. If-let and else-if are excluded.
+- P-RUST-IGNORED-ARGUMENT-SUCCESS: detects attribute-free private free functions with conventional Result<(), E>, nonempty explicitly ignored inputs, and a sole Ok(()) tail; also detects inherited-visibility implementation methods with operation-shaped names and ignored nonreceiver inputs. Does not prove required side effects or classify intentional no-ops.
+
+- P-RUST-SEQUENTIAL-HTTP-GET: detects adjacent attribute-free immutable local bindings of reqwest::get(literal).await? for distinct literal URLs and distinct names. Remote effects, independence and actual overlap benefits remain unresolved.
+- P-RUST-REPEATED-FILE-READ: detects qualified std/Tokio read, read_to_string and File::open with a literal path in repeated loop regions. File freshness, cursor and replacement semantics remain unresolved.
+- P-RUST-FILE-SYNC-IN-LOOP: detects qualified std/Tokio File::sync_all and sync_data in repeated loop regions. Does not establish whether synchronization can be batched without weakening durability.
+- P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Stored readers, take adapters and other limits are not resolved.
+
+- P-RUST-SLICE-MEMBERSHIP-IN-LOOP: detects local as_slice().contains(...) calls in repeated loop regions. No input size, actual complexity or receiver type is established.
+- P-RUST-LINEAR-MEMBERSHIP-FILTER: detects iter().filter with a single-binding closure directly testing another local as_slice().contains(*binding). Indexed membership and unresolved predicates are excluded.
+- P-RUST-CLONE-BEFORE-SEARCH: detects clone().into_iter() immediately consumed by find, find_map, position, any or all. Collection and Clone costs are unresolved.
+- P-RUST-ALLOCATING-SORT-KEY: detects sort_by_key/sort_unstable_by_key closures returning binding.to_string(). Cached keys, other key expressions and actual allocation costs are unresolved.
+- P-RUST-LINEAR-DEDUP-LOOP: detects a direct for body with a sole if !output.contains(&item) and sole output.push(item). Does not resolve output type, input cardinality or equality semantics.
+
+- P-RUST-SELF-COMPARISON: Direct comparisons of the same simple name; NaN and overloaded comparisons can be intentional.
+- P-RUST-REPEATED-CONDITION: Adjacent identical simple short-circuit operands or adjacent if/else-if predicates; no call expressions.
+- P-RUST-CONTRADICTORY-CONDITION: Simple names or ordered name equality predicates with opposite polarity under && or ||; custom operators are unresolved.
+- P-RUST-IDENTICAL-VALUE-BRANCHES: Ordinary simple-predicate if/else with sole same-name tails; distinct from literal branch detection.
+- P-RUST-INVERTED-RESULT-GUARD: Direct named-receiver is_err returning Ok(()) or is_ok returning Err(...) in a sole explicit return; intentional recovery is possible.
+- P-RUST-IGNORED-VALIDATION-RESULT: Direct validation/admission-named calls, including await, used as statements or wildcard initializers; explicit ? is excluded; unit-returning calls can be intentional.
+- P-RUST-DISCARDED-CALCULATION: Discarded ordinary arithmetic over names/literals; overloaded operators and deliberate checks require review.
+- P-RUST-CONFIG-SHADOWED-BY-LITERAL: Adjacent same-name local bindings from a direct config/settings field followed by a literal; configuration precedence remains owner review.
+- P-RUST-IMMEDIATE-STATE-OVERWRITE: Adjacent literal assignments to the same simple name; no state graph or external observation is inferred.
+- P-RUST-CALCULATION-OVERWRITTEN: Adjacent simple arithmetic initializer or assignment and literal replacement of the same name, including typed local bindings. Operator effects and drop behavior remain unresolved. Also examines up to three intervening unrelated literal bindings; other statements stop the scan.
+- P-RUST-VALIDATION-BEFORE-SUCCESS: A validation/admission-named call (including await) bound immediately before a unit Ok return. Explicit error propagation is excluded; unit-returning validation and deliberate policies remain valid. Also examines up to three intervening unrelated literal bindings; other statements stop the scan.
+- P-RUST-MUTATION-BEFORE-SUCCESS: A direct one-name-argument save/insert/update/delete/remove/persist-shaped call discarded or bound immediately before a unit Ok return. No fallibility or durable effect is inferred. Also examines up to three intervening unrelated literal bindings; other statements stop the scan.
+- P-RUST-GUARD-TARGET-MISMATCH: An early rejecting authorization-like guard followed by a fallible mutation with a different simple argument, or an early is_none/is_err rejection followed by unwrap/expect on another named receiver. Actor/target relationships and independent invariants require owner evidence.
+- P-RUST-MUTATION-BEFORE-VALIDATION: A direct fallible mutation followed immediately by a rejecting negated validation-like guard on the same simple argument. A postcondition inside a transaction may be intentional.
+- P-RUST-REPEATED-MUTATION: Adjacent direct fallible mutation-like calls with identical simple receiver or unqualified function, method, and argument. Idempotency, receiver changes, and deliberately repeated effects are not established.
+- P-RUST-VALIDATION-RESULT-REPLACED: A direct validation-like call bound to a name and immediately shadowed or assigned a boolean literal. No proof of a bypass or return type.
+- P-RUST-STALE-VALIDATION: A rejecting negated validation-like guard, or a named result followed by its rejecting guard, with an intervening literal or different-name replacement of the checked argument before a direct fallible mutation of that name. Three/four adjacent statements; no alias or normalization inference.
+- P-RUST-PARTIAL-MUTATION-SEQUENCE: Two adjacent mutation-shaped calls with ? on distinct simple non-transaction-named receivers and the same simple argument. Shared transactions, atomicity and compensation remain owner review.
+- P-RUST-TRANSACTION-AFTER-FINALIZATION: A direct successful commit/rollback-like call with ? on tx, txn or transaction immediately followed by another finalizer or fallible mutation on that same receiver. No resolved transaction type or API lifecycle.
+- P-RUST-RETRY-UNCLASSIFIED-MUTATION: A named mutation-like call followed by an is_err guard on that result whose sole statement repeats the same fallible call, including matching await shape. No error classification or idempotency proof.
+- P-RUST-SUCCESS-BEFORE-MUTATION: A success-shaped named field of a simple receiver is set to true immediately before a fallible mutation on another receiver or unqualified function. External observability and recovery are not inferred.
+- P-RUST-MATCH-ERROR-FALLBACK: Two unguarded conventional Ok/Err arms with Err(_) and direct literal or qualified Default::default fallback; the success arm forwards its binding or returns Ok while the error arm also returns Ok with a default. Intentional recovery remains valid.
+- P-RUST-VALIDATION-FAIL-OPEN: Direct validation/admission-named call, including await, immediately followed by unwrap_or(true). The actual Result/Option or custom return type and acceptance policy are unresolved.
+- P-RUST-CONSTANT-QUANTIFIER: Direct all/any method with a sole wildcard-input closure returning a boolean literal, including a single-expression block. Deliberate emptiness checks and constant policy remain valid.
+- P-RUST-FILTER-MAP-ALWAYS-NONE: Direct filter_map with a wildcard-input closure returning only None. No iterator type, side effects of consuming it, or owner projection contract are inferred.
+- P-RUST-INDEX-UPPER-BOUND-GAP: Early rejecting index > collection.len() guard immediately followed by direct indexing, or a reference to that indexing, of the same simple receiver/index names. Does not infer custom indexing or independent bounds.
+- P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED: Adjacent named receiver clone, fallible mutation on the same receiver, and Ok of the earlier clone (tail or return). Deliberate predecessor returns and shared clone semantics require owner review.
+- P-RUST-LOOP-FIRST-SUCCESS: For loop over a plain binding with exactly two statements: a direct fallible mutation of the binding and explicit return Ok(()). A deliberate first-item operation remains valid.
+- P-RUST-REQUIRED-FIELDS-CONJUNCTION: A rejecting if with sole Err return and no else joins two direct is_none/is_empty field checks on distinct fields of the same simple object with &&. Whether one field suffices is owner policy.
+- P-RUST-IMPOSSIBLE-RANGE-REJECTION: A rejecting if with sole Err return combines strict lower and upper comparisons on the same simple name with &&, using ordered nonnegative integer literals with identical suffixes. Custom comparisons are unresolved.
+- P-RUST-IDENTITY-FIELD-SELF-CHECK: A rejecting if compares identical simple receiver and identity-shaped field with == or !=. No identity or custom equality type resolution.
+- P-RUST-IDENTITY-RESET-ON-UPDATE: A struct update with a simple named base explicitly resets a conventionally named identity field using Default::default or Uuid::nil/default. A deliberate new-entity copy is permitted.
+- P-RUST-TENANT-FIELD-IDENTITY-MISMATCH: A tenant_id initializer reads a different conventionally named identity field from a simple source object. Actual authority, aliases and type conversions are unresolved.
+- P-RUST-RECIPROCAL-FIELD-MAPPING: Two explicit named destination fields read one another's correspondingly named fields from the same simple source. Intentional reversals and adapter contracts remain valid.
+- P-RUST-INVERTED-EMPTY-GUARD: An early rejecting !is_empty guard immediately precedes index zero access of the same simple receiver, optionally through a reference. Custom collection semantics are unresolved.
+- P-RUST-MIXED-NAMED-UNITS: Direct addition, subtraction or comparison of two simple names with distinct recognized time or binary-storage suffixes in the same dimension. No type or conversion inference.
+- P-RUST-MONEY-MINOR-UNITS-FLOAT: Direct f32/f64 cast of a conventional cents/minor-unit money name. Bounded presentation conversions and approximate analytics can be intentional.
+- P-RUST-PERCENT-DIVISION-BEFORE-FLOAT: Direct division of a conventional percentage name by 100 before float cast. Integral source types are not resolved; distinct from the explicit literal division rule.
+- P-RUST-MONEY-ROUNDED-BEFORE-SCALING: Cents-shaped binding from a conventional whole-unit money name rounded, floored, ceiled or truncated before multiplication by 100, optionally cast. Currency exponent and policy remain owner review.
+- P-RUST-PERCENT-SCALE-OMITTED: Discount_amount or tax_amount binding directly multiplies a conventional money name and percentage name. A pre-normalized rate may be intentional.
+- P-RUST-REMAINING-ADDS-CONSUMPTION: Remaining-shaped binding adds conventional stock/total and consumed/reserved names. Signed deltas and stock conventions remain owner review.
+- P-RUST-PAGINATION-OFFSET-OPERATOR: Offset-shaped binding divides conventional page by page size or adds size to page minus one. Page numbering and offset contracts are unresolved.
+- P-RUST-REVERSED-ELAPSED-SUBTRACTION: Elapsed/duration-shaped binding subtracts conventional matching end name from start name. Signed intervals and clock semantics remain owner review.
+- P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK: Direct checked add/sub/mul/div/rem method on simple named receiver with one simple operand followed by unwrap_or(0) or unwrap_or_default. Custom methods and deliberate saturation/default policy remain valid.
+- P-RUST-DISCARDED-ASYNC-BLOCK: Direct nonempty async block as a statement or wildcard initializer. Awaited, returned or named future bindings are not matched; capture/drop effects remain possible.
+- P-RUST-JOIN-INNER-RESULT-DISCARDED: Adjacent named qualified Tokio spawn of an explicit async block with direct Ok/Err tail, then discarded handle.await? with a single question mark. No inferred task types or cross-block tracking.
+- P-RUST-EVENT-BEFORE-MUTATION: Adjacent propagated event-shaped publication and mutation on different simple receivers with the same named argument. Outbox receivers are excluded; commands and precondition events may be deliberate.
+- P-RUST-REPEATED-EVENT-PUBLICATION: Adjacent propagated publication calls on recognized event receivers with identical receiver, method, argument and await shape. Delivery, deduplication and idempotency contracts remain owner review.
+- P-RUST-CACHE-INVALIDATION-BEFORE-MUTATION: Adjacent propagated invalidate/evict/remove on a recognized cache receiver and mutation on a different receiver with the same named argument. No cache-coherence or concurrency proof.
+- P-RUST-CACHED-PRE-MUTATION-RETURNED: Named propagated cache lookup, adjacent mutation on another receiver using the same named key, then Ok of the cached binding. Predecessor returns and freshness policy require owner review.
+- P-RUST-RESOURCE-USED-AFTER-CLOSE: Adjacent propagated zero-argument close (optionally awaited) and propagated one-simple-argument read/write/send on the same conventional resource receiver. No resolved lifecycle type.
+- P-RUST-COLLECTION-COUNTER-DIRECTION: Adjacent simple push/remove on a conventional named collection and opposite +=/-= 1 of its corresponding named counter. Custom collections and inverse counters require owner evidence.
+- P-RUST-PATCH-ABSENCE-DEFAULT-OVERWRITE: Direct assignment to a conventional data field on an existing-object name from the corresponding patch/input field with unwrap_or_default or an explicit empty fallback. Omission versus clearing semantics are unresolved.
+- P-RUST-DATA-FIELD-RESET-ON-UPDATE: Named existing-object struct update explicitly resets a conventional data field to None, empty string or named empty/default constructor. Deliberate clearing remains valid.
+- P-RUST-ZERO-AFFECTED-ROWS-SUCCESS: Adjacent named propagated mutation with simple argument and direct rows_affected == 0 guard returning Ok(()). Idempotent no-op and write cardinality are owner contracts.
+- P-RUST-AFFECTED-ROWS-DISCARDED: Direct rows_affected field or zero-argument method discarded or bound immediately before unit Ok return. No database type or required cardinality is inferred.
+- P-RUST-FILTERED-QUERY-NOT-EXECUTED: Named clone/filter of a conventional query receiver followed immediately by propagated all/one/fetch execution on the original receiver. Intentional independent queries and actual authorization/filter contract are unresolved.
+- P-RUST-JSON-STRING-DOUBLE-ENCODING: Adjacent local bindings use qualified serde_json to_string/to_string_pretty with ?; the second serializes the first binding directly or by shared reference. Deliberate JSON string envelopes remain valid.
+- P-RUST-VERSION-CONFLICT-ON-EQUALITY: Direct rejecting if compares expected and current version or revision names/fields with equality and returns a conventional conflict-shaped error. Actual optimistic locking semantics remain owner review.
+- P-RUST-CONSTANT-DEDUP-KEY: Direct dedup_by_key with a sole wildcard-input closure returning a literal. Conventional consecutive deduplication collapses equal keys; intentional reduction and custom methods remain valid.
+- P-RUST-FORWARDING-AUTHORITY-OMITTED: Single same-named direct delegation omits a plain authority-shaped input. The receiver may already own the scope; no security bypass is established.
+- P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED: Single same-named direct delegation omits a plain filter, sort or pagination input. Fixed boundary policy can be intentional.
+- P-RUST-FORWARDING-CONFIG-LITERAL: Equal-arity same-named direct delegation replaces an unused configuration-shaped parameter at its position with a literal. Actual configuration precedence is unresolved.
+- P-RUST-FORWARDING-INPUT-OMITTED: Single same-named direct delegation forwards fewer simple named inputs and omits an ordinary non-policy parameter. Receiver-bound or intentionally different contracts remain valid.
+- P-RUST-FORWARDING-ARGUMENT-ORDER: Equal-arity same-named direct delegation forwards every input exactly once in a different order. Actual callee signature/types are unresolved; adapter reorder may be required.
+- P-RUST-FORWARDING-DUPLICATE-ARGUMENT: Equal-arity same-named direct delegation repeats a simple parameter and omits another. Deliberate shared arguments remain valid.
+- P-RUST-AUTH-ERROR-AS-NOT-FOUND: Unguarded explicit access-denial/authentication variant arm maps to Err(NotFound). Intentional concealment is permitted; check internal and public error contracts.
+- P-RUST-GRPC-ERROR-STATUS-MISMATCH: Unguarded explicit error variant maps to Err(tonic::Status::<contrasting status>(...)) for narrow NotFound/AlreadyExists or InvalidArgument/Unavailable pairs. Domain/transport policy remains owner review.
+- P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
+- P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
+- P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.
+- P-RUST-ERROR-CAUSE-DISCARDED: detects map_err with a single wildcard-input closure returning a string literal or a qualified mixed-case path resembling a fieldless variant. Does not resolve the error type or redaction contract.
+
+General async mutex guard lifetimes, generic abstraction cost, Deref intent,
+Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,
+and error type erasure across owner boundaries remain owner-review topics.
+
+The catalog patterns concerning cache-line false sharing, actual struct padding,
+zero-copy retention, generic code bloat, and workload-dependent allocation
+reuse remain owner-review topics. Reliable detection requires target layout,
+resolved types, whole-program flow, or representative runtime profiling; a
+textual heuristic would be too noisy to present as an actionable defect.
+
+#### Inventory references and future detector candidates
+
+The following upstream Clippy diagnostics are especially relevant to this inventory:
+`redundant_clone`, `clone_on_copy`, `unnecessary_to_owned`,
+`needless_pass_by_value`, `needless_collect`, `format_push_string`,
+`iter_overeager_cloned`, `box_collection`, `vec_box`, `linkedlist`,
+`map_entry`, `large_enum_variant`, `large_stack_arrays`,
+`mutex_atomic`, and `await_holding_lock`. Their lint groups, MSRV,
+applicability, and known limitations must be checked before importing them into
+Doctor's compiler diagnostics. Do not enable all Pedantic, Nursery, or
+Restriction lints globally as a shortcut.
+
+Primary references:
+- [Clippy lint catalogue](https://rust-lang.github.io/rust-clippy/master/index.html)
+- [The Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html)
+- [The Rust Performance Book — hashing](https://nnethercote.github.io/perf-book/hashing.html)
+- [The Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html)
+- [The Rust Performance Book — profiling](https://nnethercote.github.io/perf-book/profiling.html)
+- [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
+- [Rustonomicon](https://doc.rust-lang.org/nomicon/)
+- [Rust Reference — type layout](https://doc.rust-lang.org/reference/type-layout.html)
+- [Tokio tutorial](https://tokio.rs/tokio/tutorial)
+- [Serde deserializer lifetimes](https://serde.rs/lifetimes.html)
+- [Crossbeam CachePadded](https://docs.rs/crossbeam/latest/crossbeam/utils/struct.CachePadded.html)
+- [Pragmatic Rust Performance Guidelines](https://microsoft.github.io/rust-guidelines/guidelines/performance/)
 
 ### P-HTTP-IMMUTABLE-UNFINGERPRINTED-ASSET — Immutable caching requires a content-fingerprinted path
 

@@ -48,6 +48,8 @@ pub mod module;
 pub mod ports;
 #[cfg(feature = "server")]
 pub mod services;
+#[cfg(feature = "server")]
+pub mod storefront;
 
 #[cfg(test)]
 #[cfg(feature = "server")]

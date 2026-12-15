@@ -179,6 +179,8 @@ impl ProductCatalogReadPort for crate::CatalogService {
         let tenant_id = parse_port_tenant_id(&context, owner_operation)?;
         let locale = request.locale.as_deref().unwrap_or(context.locale.as_str());
         let currencies = request.query.currency_code.clone();
+        let apply_external_after_page = self.storefront_card_price_port.is_some()
+            && request.query.price_filter.is_none();
         let mut page = crate::CatalogService::list_published_products_in_brand_scope(
             self,
             tenant_id,
@@ -201,7 +203,7 @@ impl ProductCatalogReadPort for crate::CatalogService {
             }
             _ => product_error_to_port_error(&context, owner_operation, error),
         })?;
-        if self.storefront_card_price_port.is_some() && !page.items.is_empty() {
+        if apply_external_after_page && !page.items.is_empty() {
             let channel = request.public_channel_slug.as_deref().ok_or_else(|| {
                 PortError::validation(
                     "product.storefront_card_pricing_channel_required",
@@ -342,6 +344,7 @@ impl ProductCatalogReadPort for crate::CatalogService {
                     currency.currency_code.as_deref(),
                     channel,
                     sql_deadline,
+                    None,
                 )
                 .await
                 .map_err(&map_card_error)?
@@ -404,6 +407,7 @@ impl ProductCatalogReadPort for crate::CatalogService {
             request.public_channel_slug.as_deref(),
             &request.query,
             &request.facet_codes,
+            request.brand_id,
             Some(&context),
         )
         .await

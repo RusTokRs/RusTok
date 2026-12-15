@@ -53,9 +53,11 @@ const tsRoot = path.join(repoRoot, "packages/rustok-ui-grid/src");
 const MODULES = [
   ["cell", "cell.rs", "cell.ts"],
   ["column", "column.rs", "column.ts"],
+  ["csv_export", "csv_export.rs", "csv-export.ts"],
   ["facet", "facet.rs", "facet.ts"],
   ["facet_panel", "facet_panel.rs", "panel.ts"],
   ["filter", "filter.rs", "filter.ts"],
+  ["layout", "layout.rs", "layout.ts"],
   ["pagination", "pagination.rs", "pagination.ts"],
   ["resize", "resize.rs", "resize.ts"],
   ["selection", "selection.rs", "selection.ts"],

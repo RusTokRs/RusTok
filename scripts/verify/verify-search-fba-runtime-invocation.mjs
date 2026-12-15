@@ -50,7 +50,8 @@ const trace = json(tracePath);
 assert(trace.generated_from === registryPath, 'invocation trace generated_from drift');
 assert(trace.runner === 'scripts/verify/verify-search-fba-runtime-invocation.mjs', 'invocation trace runner drift');
 assert(trace.status === 'executable_no_compile_invocation_trace', 'invocation trace status drift');
-assert(trace.contract_version === registry.contract_version, 'invocation trace contract version drift');
+assert([registry, trace].every((entry) =>
+  entry.contract_id === 'search.query' && !Object.hasOwn(entry, 'contract_version')), 'invocation trace contract identity drift');
 assert(registry.evidence.runtime_invocation_trace === tracePath, 'registry invocation trace evidence path drift');
 assert(registry.evidence.runtime_invocation_trace_runner === trace.runner, 'registry invocation trace runner drift');
 assert(registry.contract_tests.runtime_invocation_trace?.runner === trace.runner, 'registry invocation trace contract_tests runner drift');

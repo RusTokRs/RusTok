@@ -12,7 +12,8 @@ use lettre::{
 
 use crate::config::EmailConfig;
 use crate::error::{EmailError, Result};
-use crate::template::{EmailTemplateProvider, RenderedEmail, html_escape};
+use crate::template::html_escape;
+use rustok_email_ports::{EmailTemplateError, EmailTemplateProvider, RenderedEmail};
 
 // A ceiling for all SMTP exchanges, including legacy senders without a caller deadline.
 const SMTP_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -47,25 +48,6 @@ impl std::fmt::Debug for PasswordResetEmail {
 #[async_trait]
 pub trait PasswordResetEmailSender: Send + Sync {
     async fn send_password_reset(&self, email: PasswordResetEmail) -> Result<()>;
-}
-
-/// General-purpose transactional email sender.
-///
-/// Modules register their templates via [`EmailTemplateProvider`] and call
-/// `send_transactional` with a `template_id` and JSON vars. The sender looks up
-/// the provider that handles the template, renders it, and delivers via SMTP.
-///
-/// Template ID convention: `{module_slug}/{action}`
-/// e.g. `"auth/password_reset"`, `"commerce/order_confirmed"`, `"forum/new_reply"`.
-#[async_trait]
-pub trait TransactionalEmailSender: Send + Sync {
-    async fn send_transactional(
-        &self,
-        template_id: &str,
-        locale: &str,
-        to: &str,
-        vars: &serde_json::Value,
-    ) -> Result<()>;
 }
 
 /// Top-level email service — disabled or SMTP-backed.
@@ -146,32 +128,6 @@ impl PasswordResetEmailSender for EmailService {
                 Ok(())
             }
             Self::Smtp(sender) => sender.send_password_reset(email).await,
-        }
-    }
-}
-
-#[async_trait]
-impl TransactionalEmailSender for EmailService {
-    async fn send_transactional(
-        &self,
-        template_id: &str,
-        locale: &str,
-        to: &str,
-        vars: &serde_json::Value,
-    ) -> Result<()> {
-        match self {
-            Self::Disabled => {
-                tracing::info!(
-                    template_id,
-                    "Transactional email provider disabled; skipping outbound send"
-                );
-                Ok(())
-            }
-            Self::Smtp(sender) => {
-                sender
-                    .send_transactional(template_id, locale, to, vars)
-                    .await
-            }
         }
     }
 }
@@ -328,12 +284,20 @@ impl SmtpEmailSender {
         locale: &str,
         to: &str,
         vars: &serde_json::Value,
-        message_id: Option<String>,
+        message_id: String,
     ) -> Result<Message> {
         for provider in &self.providers {
             if let Some(result) = provider.render(template_id, locale, vars) {
-                let rendered = result?;
-                return self.build_message(to, &rendered, message_id);
+                let rendered = result.map_err(|error| {
+                    EmailError::Template(
+                        match error {
+                            EmailTemplateError::InvalidVariables => "Invalid template variables",
+                            EmailTemplateError::RenderFailed => "Template rendering failed",
+                        }
+                        .into(),
+                    )
+                })?;
+                return self.build_message(to, &rendered, Some(message_id));
             }
         }
         Err(EmailError::Template(format!(
@@ -393,20 +357,6 @@ impl PasswordResetEmailSender for SmtpEmailSender {
     }
 }
 
-#[async_trait]
-impl TransactionalEmailSender for SmtpEmailSender {
-    async fn send_transactional(
-        &self,
-        template_id: &str,
-        locale: &str,
-        to: &str,
-        vars: &serde_json::Value,
-    ) -> Result<()> {
-        let message = self.prepare_transactional(template_id, locale, to, vars, None)?;
-        self.send_message(message).await
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,7 +368,12 @@ mod tests {
             "test"
         }
 
-        fn render(&self, _: &str, _: &str, _: &serde_json::Value) -> Option<Result<RenderedEmail>> {
+        fn render(
+            &self,
+            _: &str,
+            _: &str,
+            _: &serde_json::Value,
+        ) -> Option<std::result::Result<RenderedEmail, EmailTemplateError>> {
             Some(Ok(RenderedEmail {
                 subject: "Test".into(),
                 text: "Test message".into(),
@@ -479,7 +434,7 @@ mod tests {
     }
 
     async fn smtp_exchange(final_reply: Option<&str>) -> (
-        std::result::Result<crate::EmailDeliveryReceipt, rustok_api::PortError>,
+        std::result::Result<rustok_email_ports::EmailDeliveryReceipt, rustok_api::PortError>,
         String,
     ) {
         use std::{sync::Arc, time::Duration};
@@ -491,7 +446,7 @@ mod tests {
             time::timeout,
         };
 
-        use crate::{EmailDeliveryPort, EmailDeliveryRequest};
+        use rustok_email_ports::{EmailDeliveryPort, EmailDeliveryRequest};
 
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let service = EmailService::Smtp(Box::new(SmtpEmailSender {
@@ -565,13 +520,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn delivery_port_returns_a_receipt_after_smtp_acknowledges_the_message() {
+        let (result, message) = smtp_exchange(Some("250 accepted\r\n")).await;
+        let receipt = result.expect("SMTP acknowledged acceptance");
+        assert!(receipt.accepted);
+        assert_eq!(
+            receipt.provider_mode,
+            rustok_email_ports::EmailProviderMode::Smtp
+        );
+        assert_eq!(
+            message
+                .lines()
+                .filter(|line| line.starts_with("Message-ID:"))
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
     async fn delivery_port_treats_a_lost_smtp_acknowledgement_as_ambiguous() {
         let (result, message) = smtp_exchange(None).await;
         assert!(message.contains("Subject: Test"));
-        let namespace = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"rustok.email.delivery.v1");
-        let tenant = uuid::Uuid::new_v5(&namespace, b"tenant");
-        let id = uuid::Uuid::new_v5(&tenant, b"delivery-test");
-        assert!(message.contains(&format!("Message-ID: <{id}@delivery.rustok.invalid>")));
+        assert!(message.contains(
+            "Message-ID: <2e1c3f80-8290-5d15-ade1-ee20e1c35d77@delivery.rustok.invalid>"
+        ));
         let error = result.expect_err("the peer did not acknowledge the message");
         assert_eq!(error.code, "email.smtp_outcome_unknown");
         assert!(!error.retryable);
@@ -768,6 +740,46 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn owned_template_failure_is_terminal_before_smtp() {
+        struct InvalidTemplate;
+
+        impl EmailTemplateProvider for InvalidTemplate {
+            fn namespace(&self) -> &str {
+                "test"
+            }
+
+            fn render(
+                &self,
+                template_id: &str,
+                _: &str,
+                _: &serde_json::Value,
+            ) -> Option<std::result::Result<RenderedEmail, EmailTemplateError>> {
+                (template_id == "test/example").then_some(Err(EmailTemplateError::InvalidVariables))
+            }
+        }
+
+        let config = EmailConfig {
+            enabled: true,
+            from: "sender@example.test".into(),
+            ..EmailConfig::default()
+        };
+        let sender = SmtpEmailSender::try_new(&config, None)
+            .unwrap()
+            .with_provider(std::sync::Arc::new(InvalidTemplate))
+            .with_provider(std::sync::Arc::new(TestTemplate));
+        let error = sender
+            .prepare_transactional(
+                "test/example",
+                "en",
+                "user@example.test",
+                &serde_json::json!({"token": "synthetic-secret"}),
+                "<test@example.test>".into(),
+            )
+            .unwrap_err();
+        assert_eq!(error, EmailError::Template("Invalid template variables".into()));
+    }
+
     struct DummyProvider;
     impl EmailTemplateProvider for DummyProvider {
         fn namespace(&self) -> &str {
@@ -778,7 +790,7 @@ mod tests {
             _template_id: &str,
             _locale: &str,
             _vars: &serde_json::Value,
-        ) -> Option<Result<RenderedEmail>> {
+        ) -> Option<std::result::Result<RenderedEmail, EmailTemplateError>> {
             None
         }
     }

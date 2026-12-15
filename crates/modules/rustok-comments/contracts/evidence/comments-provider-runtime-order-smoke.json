@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-comments/contracts/comments-fba-registry.json",
   "runner": "scripts/verify/verify-owner-fba-runtime-order.mjs",
   "status": "executable_no_compile",
-  "contract_version": "comments.thread.v1",
+  "contract_id": "comments.thread",
   "fallback_profiles": [
     "embedded_native"
   ],
@@ -56,9 +56,11 @@
       "write": true,
       "source_order": [
         "context.require_policy(PortCallPolicy::write())?",
-        ".service",
+        "idempotency::admit(",
+        "idempotency::lock_current(&txn, lease)",
         ".update_comment_in_tx(",
-        ".map_err(comments_error_to_port_error)"
+        "idempotency::complete(&txn, lease, &record)",
+        "txn.commit()"
       ]
     },
     {
@@ -66,9 +68,25 @@
       "write": true,
       "source_order": [
         "context.require_policy(PortCallPolicy::write())?",
-        ".service",
+        ".enforce_moderation_scope(&security)",
+        "idempotency::admit(",
+        "idempotency::lock_current(&txn, lease)",
         ".set_comment_status_in_tx(",
-        ".map_err(comments_error_to_port_error)"
+        "idempotency::complete(&txn, lease, &record)",
+        "txn.commit()"
+      ]
+    },
+    {
+      "operation": "set_thread_status",
+      "write": true,
+      "source_order": [
+        "context.require_policy(PortCallPolicy::write())?",
+        ".enforce_moderation_scope(&security)",
+        "idempotency::admit(",
+        "idempotency::lock_current(&txn, lease)",
+        ".set_thread_status_in_tx(",
+        "idempotency::complete(&txn, lease, &record)",
+        "txn.commit()"
       ]
     },
     {
@@ -76,9 +94,11 @@
       "write": true,
       "source_order": [
         "context.require_policy(PortCallPolicy::write())?",
-        ".service",
+        "idempotency::admit(",
+        "idempotency::lock_current(&txn, lease)",
         ".delete_comment_record_in_tx(",
-        ".map_err(comments_error_to_port_error)"
+        "idempotency::complete(&txn, lease, &identity)",
+        "txn.commit()"
       ]
     }
   ]

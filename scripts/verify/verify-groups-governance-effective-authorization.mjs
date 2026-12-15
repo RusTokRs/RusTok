@@ -1,6 +1,9 @@
 import fs from "node:fs";
+import path from "node:path";
+import { maskRustNonCode } from "./native-module-layout.mjs";
 
-const read = (path) => fs.readFileSync(path, "utf8");
+const root = process.env.RUSTOK_VERIFY_REPO_ROOT || process.cwd();
+const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
 const governance = read("crates/modules/rustok-groups/src/governance.rs");
 const transaction = read("crates/modules/rustok-groups/src/membership_enforcement_transaction.rs");
 const graphql = read("crates/modules/rustok-groups/src/graphql_governance.rs");
@@ -19,9 +22,6 @@ for (const marker of [
   "receipt.actor_user_id != actor_user_id",
   "lock_governance_memberships",
   "lock_ownership_memberships",
-  "user_ids.sort_unstable()",
-  "membership_ids.sort_unstable()",
-  "membership_enforcement::Entity::find_by_id",
   "resolve_group_membership_enforcement",
   "GroupMembershipEffectiveStatus::Suspended",
   "GroupMembershipEffectiveStatus::LegacyBanned",
@@ -35,6 +35,42 @@ for (const marker of [
 ]) {
   requireText(governance, marker, `Groups governance source is missing ${marker}`);
 }
+
+// Governance now locks both row sets in bounded, tenant-scoped batches.
+const lockSet = /^async fn lock_membership_set\([\s\S]*?^\}/m
+  .exec(maskRustNonCode(governance))?.[0]?.replace(/\s/g, "");
+if (!lockSet) throw new Error("Groups governance is missing its lock_membership_set implementation");
+
+function requireInOrder(source, markers, label) {
+  let offset = 0;
+  for (const marker of markers) {
+    const index = source.indexOf(marker, offset);
+    if (index === -1) throw new Error(`${label}: missing or out of order ${marker}`);
+    offset = index + marker.length;
+  }
+}
+
+const lockClause = "iftransaction.get_database_backend()!=DatabaseBackend::Sqlite{query=query.lock_exclusive();}";
+requireInOrder(lockSet, [
+  "user_ids.sort_unstable();",
+  "user_ids.dedup();",
+  "membership::Entity::find()",
+  ".filter(membership::Column::TenantId.eq(tenant_id))",
+  ".filter(membership::Column::GroupId.eq(group_id))",
+  ".filter(membership::Column::UserId.is_in(user_ids))",
+  ".order_by_asc(membership::Column::UserId)",
+  lockClause,
+  "query.all(transaction).await?",
+  "letmutmembership_ids=memberships.iter().map(|row|row.id).collect::<Vec<_>>();",
+  "membership_ids.sort_unstable();",
+  "if!membership_ids.is_empty(){",
+  "membership_enforcement::Entity::find()",
+  ".filter(membership_enforcement::Column::TenantId.eq(tenant_id))",
+  ".filter(membership_enforcement::Column::MembershipId.is_in(membership_ids))",
+  ".order_by_asc(membership_enforcement::Column::MembershipId)",
+  lockClause,
+  "query.all(transaction).await?",
+], "Groups governance membership/enforcement lock sequence");
 
 for (const forbidden of [
   "async fn find_membership(",

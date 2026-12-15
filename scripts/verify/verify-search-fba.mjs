@@ -46,7 +46,8 @@ const packageJson = json(packageJsonPath);
 
 if (registry.schema_version !== 1) fail('registry schema_version drift');
 if (registry.module !== 'search' || registry.role !== 'provider' || registry.status !== 'boundary_ready') fail('registry identity/status drift');
-if (registry.contract_version !== 'search.query.v1') fail('contract_version drift');
+if ([registry, runtimeContract, runtimeInvocation].some((entry) =>
+  entry.contract_id !== 'search.query' || Object.hasOwn(entry, 'contract_version'))) fail('unversioned Search contract identity drift');
 if (registry.deployment_topology?.current_class !== 'modular_monolith' || registry.deployment_topology?.extraction_class !== 'whole_module_service' || registry.deployment_topology?.remote_transport !== 'grpc' || registry.deployment_topology?.remote_status !== 'planned') fail('search extraction topology drift');
 hasAll(JSON.stringify(registry.deployment_topology.split_blockers), ['search_ingestion_control_contract', 'search_connector_writer_contract', 'query_time_index_sql_reads', 'grpc_conformance', 'isolated_database_evidence'], 'search split blockers');
 if (registry.connector_boundary?.owner !== 'search' || registry.connector_boundary?.internal_contract !== 'SearchEngine' || registry.connector_boundary?.planned_writer_contract !== 'SearchEngineWriter' || registry.connector_boundary?.consumer_access !== 'search_ports_only' || registry.connector_boundary?.credentials_exposed_to_consumers !== false) fail('search connector ownership drift');
@@ -72,7 +73,8 @@ for (const filePath of [canonicalUrlSelfTestPath, blogProjectionVerifierPath, bl
 }
 
 const manifest = read('crates/modules/rustok-search/rustok-module.toml');
-hasAll(manifest, ['[fba.provider]', 'registry = "contracts/search-fba-registry.json"', 'contract_version = "search.query.v1"'], 'manifest');
+hasAll(manifest, ['[fba.provider]', 'registry = "contracts/search-fba-registry.json"', 'contract_id = "search.query"'], 'manifest');
+if (/^[ 	]*contract_version\s*=/m.test(manifest)) fail('manifest must use only the current Search contract identity');
 const cargo = read('crates/modules/rustok-search/Cargo.toml');
 hasAll(cargo, ['rustok-api'], 'Cargo.toml');
 const projectorCorePath = 'crates/modules/rustok-search/src/projector_core.rs';

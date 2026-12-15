@@ -36,6 +36,38 @@ Rather than isolating the public storefront within a sandboxed `<iframe>`, `@rus
 - `fly-actions.js` — Vendored byte-exact copy of the canonical action runtime asset (`crates/ui/fly/browser/assets/fly-actions.js`); imported for side effects only, typed by the sibling `fly-actions.d.ts` (`tsc` resolves `.js` → `.d.ts`; `allowJs` stays `false`). Never edit the copy by hand — re-copy it from the crate and keep `npm run verify:fly-actions-parity` green.
 - `fetchPublishedPage` — One GraphQL read of the published page and its landing; returns `null` when no published page matches the slug and throws on any GraphQL error. `PageDetail`, `PageTranslation` and `PublishedLanding` are its types.
 
+### Assigned storefront home
+
+The locale root reads `storefrontHomePage(locale)` only when Pages is effective.
+Metadata and rendering share one request-local owner projection including the
+published landing. The landing replaces the built-in home content at the same
+root URL, with the normal storefront layout, module providers, scoped styles,
+CSP nonce and Fly bridge. The assigned title and description feed root metadata
+without changing root routing or robots. Unset, ineligible, partial or failed
+results leave the built-in home intact. No draft document or page-by-slug
+follow-up is read.
+
+### Product category decoration
+
+One optional tenant Pages assignment can supply shared published decoration for
+the storefront's verified Product categories. It is read via
+`storefrontCategoryLayout(locale)` only after Product admits the category and
+Pages, Commerce and Product are effective. The artifact appears below the normal category
+heading and above the live Product filters and results. The ordinary scoped
+renderer, request CSP nonce and Fly bridge remain in use. No draft, raw
+category ID, buyer parameters, catalog metadata or result controls are used in
+selecting the artwork. Missing, failed and unpublished layouts are omitted.
+
+### Assigned section homes
+
+The Site root remains independent from the optional Shop, Blog and Forum
+publications. The corresponding base overview supplies a typed
+`storefrontSectionHome(section, locale)` query; Pages and the section's
+owning modules must be effective for the same tenant and channel. Shop's
+default route links to the separate live Product catalog. Blog and Forum
+mount published decoration alongside their normal listings only in the base
+view, never as a replacement for an owner listing, filter or detail route.
+
 ### Catalog handoff
 
 The Product-gated `catalog:open` event opens the current locale's Product
@@ -87,3 +119,30 @@ Both storefronts render the published landing and nothing else, and both receive
 - **Every page view costs one GraphQL request.** The Next storefront keeps no cache of its own; the server answers the landing part of that request from the Pages cache. The page record (status, translation, channel list) is read from the database on every request.
 - **Mounted acceptance remains open.** `npm --prefix apps/next-frontend run test:e2e:fly` exercises the shipped browser assets and real React bridge, Product buyer and Cart components with fake router/translation/GraphQL boundaries, not a deployed Next host, live Product/Pricing services, or full accessibility/CSP/navigation behavior. It requires Playwright's Chromium (`npm --prefix apps/next-frontend run test:e2e:install`) or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`. The Leptos Cart event consumer and the Leptos Product buyer's host-capability guard remain unwired.
 
+
+
+### Open an exact Product from a landing
+
+Use **Emit event** with `product:open` and Payload/input JSON, for example:
+
+```json
+{"productId":"11111111-1111-4111-8111-111111111111","variantId":"22222222-2222-4222-8222-222222222222"}
+```
+
+Both IDs must be non-nil UUIDs; omit `variantId` to open the product without a
+pinned SKU. Next.js and Leptos preserve the host locale and use Product's
+published read by ID, so translated handles do not affect this link. Product
+still checks tenant, channel, publication and whether the variant belongs to
+the product. The action does not accept URLs, pricing or quantities, does not
+need Cart, and is hidden and ignored when Product is disabled.
+
+
+### Live catalog in a published Shop layout
+
+An assigned, published SHOP artifact may include `<div data-rustok-shop-catalog="v1"></div>`.
+The host supplies the normal Product-owned Shop catalog for the admitted channel
+and route locale. Pages requests that content only when the artifact can contain
+the marker; after hydration a scoped React portal mounts it at the first matching
+real element in that artifact. Other artifact types and draft views do not
+activate this slot. Authored HTML is not replaced, and the outside catalog link
+remains available without client JavaScript.

@@ -362,3 +362,66 @@ nested = { NUMBER(NUMBER($ratio, minimumFractionDigits: 4), style: "percent", ma
         assert_eq!(result.unwrap(), "12.50%");
     }
 }
+
+#[test]
+fn dimension_grouping_accepts_numeric_true_and_preserves_domain_scale() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    const SOURCE: &str = r#"
+money = { NUMBER($amount, style: "currency", currency: "USD", useGrouping: 1) }
+money-text = { NUMBER($amount, style: "currency", currency: "USD", useGrouping: "true") }
+ratio = { NUMBER($ratio, style: "percent", useGrouping: 1) }
+ratio-text = { NUMBER($ratio, style: "percent", useGrouping: "true") }
+rounded = { NUMBER($ratio, style: "percent", maximumFractionDigits: 2, useGrouping: 1) }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE), ("de", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(amount = "9007199254740993.2500", ratio = "12345.1250");
+    for locale in ["en", "de"] {
+        let money = UiCurrencyFormatter::new(locale)
+            .unwrap()
+            .format("9007199254740993.2500", "USD")
+            .unwrap();
+        let ratio = UiPercentFormatter::new(locale)
+            .unwrap()
+            .format("12345.1250")
+            .unwrap();
+        for (key, expected) in [
+            ("money", &money),
+            ("money-text", &money),
+            ("ratio", &ratio),
+            ("ratio-text", &ratio),
+            ("rounded", &ratio),
+        ] {
+            for result in [
+                eager.try_format(Some(locale), key, Some(&args)),
+                lazy.try_format(Some(locale), key, Some(&args)),
+                prepared.try_format(Some(locale), key, Some(&args)),
+            ] {
+                assert_eq!(&result.unwrap(), expected, "{locale} {key}");
+            }
+        }
+    }
+
+    for style in ["\"percent\"", "\"currency\", currency: \"USD\""] {
+        for flag in ["0", "-0", "2", "0.5", "\"false\"", "\"1\""] {
+            let source = format!("value = {{ NUMBER($n, style: {style}, useGrouping: {flag}) }}\n");
+            assert!(
+                matches!(
+                    build_fluent_bundle("en", &source),
+                    Err(BundleBuildError::InvalidNumber { .. })
+                ),
+                "{source}"
+            );
+            assert!(
+                matches!(
+                    extract_locale_entry_schemas("en", &source),
+                    Err(BundleBuildError::InvalidNumber { .. })
+                ),
+                "{source}"
+            );
+        }
+    }
+}

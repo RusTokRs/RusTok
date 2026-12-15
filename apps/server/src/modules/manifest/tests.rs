@@ -432,16 +432,19 @@ fn blog_owner_round_trip_preserves_ai_integration_default() {
     let mut manifest = ManifestManager::load().unwrap();
     let defaults = manifest.settings.clone();
     let removal = ManifestManager::preview_uninstall_dependencies(&manifest, "blog").unwrap();
-    assert!(removal.removed_connectors.is_empty() && removal.blocking_dependents.is_empty());
+    assert!(removal.blocking_dependents.is_empty());
     ManifestManager::uninstall_module(&mut manifest, "blog").unwrap();
     ManifestManager::validate_candidate_build_selection(&manifest).unwrap();
     assert!(manifest.modules.contains_key("ai") && !manifest.modules.contains_key("blog"));
     let addition = ManifestManager::preview_install_dependencies(&manifest, "blog").unwrap();
-    assert!(addition.added_connectors.is_empty() && addition.missing_dependencies.is_empty());
+    assert!(addition.missing_dependencies.is_empty());
     ManifestManager::install_builtin_module(&mut manifest, "blog", None).unwrap();
     ManifestManager::validate_candidate_build_selection(&manifest).unwrap();
     assert!(!manifest.modules.contains_key("ai_blog_connector"));
-    assert_eq!(manifest.settings.integration_defaults, defaults.integration_defaults);
+    assert_eq!(
+        manifest.settings.integration_defaults,
+        defaults.integration_defaults
+    );
     assert_eq!(manifest.settings.default_enabled, defaults.default_enabled);
 }
 

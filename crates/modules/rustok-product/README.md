@@ -403,7 +403,7 @@ tenant/locale data before retrying a refused migration.
   empty state, and rail presentation state in the framework-agnostic storefront
   core so Leptos remains a host-context/render adapter over native + GraphQL
   transport parity.
-- Publish the owner `ProductCatalogReadPort` / `product.catalog_read.v1`
+- Publish the owner `ProductCatalogReadPort` / `product.catalog_read`
   boundary for catalog-read consumers. The in-process `CatalogService`
   implementation has live PostgreSQL execution evidence. The composed
   `rustok-ai` consumer has live unavailable/deadline degraded-path evidence;
@@ -508,6 +508,27 @@ Variants are defined along configured product axes (`product_variant_axes` and `
 with combination identity (`combination_identity`) and completeness invariants maintained and verified at the
 database layer. Current writers use the unified model; that source fact does not certify the absence
 of historical tables or externally consumed data in an installation.
+
+## Storefront catalog price ranges
+
+The Product catalog GraphQL inputs accept inclusive decimal-string
+`minPrice` / `maxPrice` bounds with one explicit `currencyCode`. The
+filter compares the same quantity-one storefront card "from" amount
+that is returned on the selected products, not a compare-at price or
+a buyer checkout quote. Product matches the full bounded candidate
+population before pagination and intersects attribute counts with that
+price predicate. The drill-down counter omits its own attribute as usual.
+
+The first path requires embedded Pricing and at most 256 Products
+and 2,048 variants in the applicable population. Broader populations
+and the standalone Pricing profile fail closed, rather than silently
+replacing prices, hiding other pages or showing unfiltered counts.
+The Next.js and Leptos catalog sidebars show price controls only after a
+positive capability observation from the selected Product owner and channel.
+The probe checks the shared drill-down population including all candidate
+variants, not the number of items on the current page. Controls use explicit
+currency, preserve the other catalog filters, and provide a clear action
+even when an older Price URL is no longer supported.
 
 ## Native storefront context admission (2026-10-18)
 

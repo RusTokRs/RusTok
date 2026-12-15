@@ -194,6 +194,7 @@ async fn multilingual_search_pages_bound_documents_and_resume_within_post() {
             tenant_id,
             post_id,
             admin(),
+            Uuid::new_v4(),
             UpdatePostInput {
                 locale: Some("fr".into()),
                 title: Some("French title".into()),

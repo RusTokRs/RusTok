@@ -89,6 +89,7 @@ async fn setup_pricing_port_service() -> (DatabaseConnection, PricingService, Uu
         id: Set(variant_id),
         product_id: Set(product_id),
         tenant_id: Set(tenant_id),
+        image_id: Set(None),
         sku: Set(Some("pricing-port-runtime".to_string())),
         barcode: Set(None),
         shipping_profile_slug: Set(None),

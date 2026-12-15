@@ -40,7 +40,15 @@ fn locale_candidates_fallback_order_matches_specification() {
     let es_mx = locale_candidates(Some("es-MX"), "en");
     assert_eq!(
         es_mx,
-        vec!["es-MX", "es-Latn-MX", "es-419", "es-Latn", "es", "en"]
+        vec![
+            "es-MX",
+            "es-Latn-MX",
+            "es-419",
+            "es-Latn-419",
+            "es-Latn",
+            "es",
+            "en"
+        ]
     );
 
     // 2. Base language locale

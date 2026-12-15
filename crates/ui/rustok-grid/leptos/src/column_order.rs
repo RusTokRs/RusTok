@@ -41,7 +41,12 @@ impl ColumnOrder {
         self.order.set(Vec::new());
     }
 
-    fn cancel(self) {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn restore(self, order: Vec<ColumnId>) {
+        self.order.set(order);
+    }
+
+    pub fn cancel(self) {
         self.pointer.set(None);
         self.target.set(None);
     }
@@ -106,7 +111,9 @@ pub(crate) fn column_handle(order: ColumnOrder, column: &GridColumnDef, messages
             return;
         }
         if let Some(node) = handle.get_untracked()
-            && node.set_pointer_capture(event.pointer_id()).is_ok() {
+            && node.set_pointer_capture(event.pointer_id()).is_ok()
+            && node.has_pointer_capture(event.pointer_id())
+        {
             order.pointer.set(Some(event.pointer_id()));
         }
     };

@@ -3,7 +3,7 @@
   "module": "workflow",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "workflow.read_projection.v1",
+  "contract_id": "workflow.read_projection",
   "ports": [
     {
       "name": "WorkflowReadPort",

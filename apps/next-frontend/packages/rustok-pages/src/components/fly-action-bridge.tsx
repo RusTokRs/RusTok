@@ -14,7 +14,8 @@
 import "./fly-actions.js";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useStorefrontRouter as useRouter } from "@/shared/locale/shopper-navigation";
+import { useParams } from "next/navigation";
 import { useTranslations } from "@rustok/next-fluent";
 import { useCart } from "@rustok/cart-frontend";
 import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context";
@@ -36,7 +37,7 @@ export function FlyActionBridge() {
   const [error, setError] = useState<LandingBridgeError | null>(null);
   const marker = useRef<HTMLSpanElement>(null);
   const errorDisabled = (error === "buyer_handoff_invalid" && (!productEnabled || !cart.enabled))
-    || (error === "catalog_handoff_invalid" && !productEnabled)
+    || ((error === "catalog_handoff_invalid" || error === "product_handoff_invalid") && !productEnabled)
     || (error === "cart_unavailable" && !cart.enabled);
   if (errorDisabled) {
     setError(null);
@@ -95,6 +96,11 @@ export function FlyActionBridge() {
         const search = query.toString();
         router.push(search ? `${path}?${search}` : path);
       },
+      openProduct(productId, query) {
+        const base = locale ? `/${encodeURIComponent(locale)}/products` : "/products";
+        // The valid UUID pins the record even if its translated handle changes.
+        router.push(`${base}/${productId}?${query}`);
+      },
       openCart: () => runCartAction(cart.openCart),
       closeCart: () => runCartAction(cart.closeCart),
       toggleCart: () => runCartAction(cart.toggleCart),
@@ -121,7 +127,8 @@ export function FlyActionBridge() {
       {error && !errorDisabled && (
         <p role="alert" data-fly-bridge-error={error}>
           {messages(error === "buyer_handoff_invalid" ? "buyerHandoffError" :
-            error === "catalog_handoff_invalid" ? "catalogHandoffError" : "cartUnavailable")}
+            error === "catalog_handoff_invalid" ? "catalogHandoffError" :
+            error === "product_handoff_invalid" ? "productHandoffError" : "cartUnavailable")}
         </p>
       )}
     </>

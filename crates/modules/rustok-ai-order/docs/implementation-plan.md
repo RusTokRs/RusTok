@@ -29,8 +29,9 @@ prefill execution; it never falls back to an order service or storage access.
 - Structural shape: `no_ui_boundary`
 - Adapter controls are composed by the `rustok-ai` owner Leptos and Next.js
   admin surfaces; this support crate must not expose an order-owned route.
-- `AiOrderStatusReader` / `ai.order_status_reader.v1` supports
-  `read_order_status`. Degraded behavior is
+- `AiOrderStatusReader` (`ai.order_status_reader`) is the AI-owned
+  enrichment port for `read_order_status`; Order owns the status data.
+  Degraded behavior is
   `generate_summary_without_live_status`, `require_operator_review`, and
   `skip_prefill_execution`.
 - Evidence: `crates/modules/rustok-ai-order/contracts/ai-order-fba-registry.json`,

@@ -33,7 +33,7 @@ export function emptySortState(): SortState {
 
 /** Create a sort state with both fields active, mirroring `SortState::new`. */
 export function createSortState(columnId: string, direction: SortDirection): SortState {
-  return { columnId, direction };
+  return normalizeSortState({ columnId, direction });
 }
 
 /**
@@ -42,8 +42,8 @@ export function createSortState(columnId: string, direction: SortDirection): Sor
  * A nonblank column with a missing direction sorts ascending; a blank column id clears the state.
  */
 export function normalizeSortState(state: Partial<SortState> | null | undefined = {}): SortState {
-  const columnId = state?.columnId ?? null;
-  if (columnId === null || columnId.trim().length === 0) return emptySortState();
+  const columnId = state?.columnId;
+  if (typeof columnId !== 'string' || columnId.trim().length === 0) return emptySortState();
   const direction = state?.direction === 'desc' ? 'desc' : 'asc';
   return { columnId, direction };
 }
@@ -94,7 +94,7 @@ export function ariaSortForColumn(
 
 /** Set the active sort, normalizing a blank column away. Mirrors `SortState::set`. */
 export function setSortState(columnId: string, direction: SortDirection): SortState {
-  return normalizeSortState({ columnId, direction });
+  return createSortState(columnId, direction);
 }
 
 /** Clear sorting, mirroring `SortState::clear`. */
@@ -116,5 +116,5 @@ export function cycleSort(
   const currentDirection = sortDirectionForColumn(state, columnId);
   if (currentDirection === 'asc') return { columnId, direction: 'desc' };
   if (currentDirection === 'desc') return emptySortState();
-  return { columnId, direction: 'asc' };
+  return createSortState(columnId, 'asc');
 }

@@ -231,6 +231,21 @@ for (const facadePath of [
 
 if (exists("crates/modules/rustok-groups/contracts/groups-fba-registry.json")) {
   const registry = JSON.parse(read("crates/modules/rustok-groups/contracts/groups-fba-registry.json"));
+  const contractId = "groups.access";
+  if (registry.provider?.contract_id !== contractId ||
+      Object.hasOwn(registry.provider ?? {}, "contract_version")) {
+    failures.push("Groups registry must declare one current access contract ID");
+  }
+  const manifest = readRaw("crates/modules/rustok-groups/rustok-module.toml");
+  const provider = manifest.split("[fba.provider]")[1]?.split(/^\[/m)[0] ?? "";
+  const ids = [...provider.matchAll(/^[ \t]*contract_id\s*=\s*"([^"]+)"[ \t]*(?:#[^\n]*)?$/gm)];
+  if (ids.length !== 1 || ids[0][1] !== contractId || /^[ \t]*contract_version\s*=/m.test(provider)) {
+    failures.push("Groups manifest must declare one current access contract ID");
+  }
+  const ports = readRaw("crates/modules/rustok-groups/src/ports.rs");
+  if (!ports.includes(`contract_id: "${contractId}"`) || /\bcontract_version\s*:/.test(ports)) {
+    failures.push("Groups Rust descriptor must expose the current access contract ID");
+  }
   if (registry?.status !== "in_progress") failures.push("Groups FBA registry must remain in_progress until runtime evidence exists");
   if (registry?.privacy?.default_on_provider_unavailable !== "deny_private_content") failures.push("Groups privacy fallback must fail closed");
   if (registry?.privacy?.secret_group_direct_read !== "not_found_without_membership_or_platform_manage") failures.push("Secret group direct reads must preserve non-disclosure");

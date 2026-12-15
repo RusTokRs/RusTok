@@ -30,6 +30,259 @@ registered under this profile; unrelated full-distribution providers are not.
 The CLI validates the same signed base identity before installation. Signing a
 composition does not force its modules on for every tenant.
 
+## Stage a signed native update
+
+`rustok-cli install update-stage --root /absolute/instance --database-secret-ref env:UPDATE_DB`
+queues replacement preparation only. Provision
+`RUSTOK_INSTALL_PREPARED_UPDATE_CONFIG` as a bounded absolute JSON file with
+`controller_endpoint`, `preparation`, `recovery_backup` and `tools`. Set
+the separate trusted key `RUSTOK_INSTALL_UPDATE_SUPERVISOR_PUBLIC_KEY`
+from host provisioning, not from the signed approval. The installer controller uses the existing
+`RUSTOK_INSTALL_CONTROLLER_*` mTLS credentials. The signed document,
+expected current rollout, admitted candidate, instance marker, and measured
+PostgreSQL primary must all match. The candidate image must already be in
+the instance's digest-addressed deployment cache. The command neither
+stops the current process nor runs migrations, seeds, or acknowledges
+activation. Its receipt is a preparation receipt, not an update result.
+
+Once the candidate is Prepared, run
+`install update-drain-plan --root /absolute/instance --database-secret-ref env:UPDATE_DB --rollout-id <id>`
+with the still-current preparation and host config to obtain the exact
+plan digest and both artifact identities. This read cannot stop a process.
+
+`install update-maintenance --root /absolute/instance --database-secret-ref env:UPDATE_DB`
+registers a separate signed maintenance decision for that exact plan. The
+host provisions an absolute `RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG` JSON
+file with `controller_endpoint`, `maintenance`, `recovery_backup`,
+`rollback_rehearsal` and `tools`. Provision the independent
+`RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY` and
+`RUSTOK_INSTALL_ROLLBACK_REHEARSAL_PUBLIC_KEY` as different keys.
+The maintenance payload signs `rollback_rehearsal_digest`, the SHA-256 of the
+canonical rehearsal payload. The `rustok.core_update_rollback_rehearsal`
+receipt binds the exact rollout plan, both image digests, the installation
+database, a distinct PostgreSQL database restored from that same backup,
+the expanded journal, a read/write evidence digest, and its bounded validity.
+Only a successful rehearsal valid through the requested maintenance window
+can authorize a stop; old approvals without this evidence are refused by
+the new CLI. Replace old CLI binaries before relying on the gate; it does
+not revoke already recorded maintenance decisions.
+The installer verifies these attestations. It does not restore, migrate or
+launch a rehearsal database on its own. The existing opt-in
+supervisor uses its distinct drain-only certificate to pick up a live
+decision. The command receipt is not evidence of a clean exit. An expired,
+unclaimed decision cannot be dispatched; reconcile rather than reissuing
+the same rollout's stop decision.
+
+For a retained release that the Modules owner has already prepared as a
+Recovery, use `install recovery-drain-plan` with `--root`,
+`--database-secret-ref`, and `--rollout-id`. The absolute
+`RUSTOK_INSTALL_RECOVERY_DRAIN_CONFIG` JSON file contains
+`controller_endpoint`, `tools`, `recovery_backup` and an `inspection`
+object with `node_id`, `placement`, `target`, `operations_release_id`,
+`candidate_artifact_digest` and `recovery_backup_digest`. The read-only
+plan includes the exact incumbent PID and the plan digest.
+
+Use `install recovery-maintenance` with `--root` and
+`--database-secret-ref`. Provision `RUSTOK_INSTALL_RECOVERY_MAINTENANCE_CONFIG`
+with the same keys as update maintenance, but sign a
+`rustok.core_recovery_maintenance` decision against the Recovery plan.
+The separate `rustok.core_recovery_target_rehearsal` receipt must name the
+retained candidate in `tested_artifact_digest` and attest to reads and
+writes by that artifact on an isolated database restored from the exact
+backup, with automatic migrations disabled. Hash the copied journal as
+the canonical JSON array of `[version, applied_at]` pairs sorted
+bytewise by version. Recovery compares this digest to the live journal
+before recording the decision. Provision separate trust keys
+`RUSTOK_INSTALL_RECOVERY_SUPERVISOR_PUBLIC_KEY` and
+`RUSTOK_INSTALL_RECOVERY_REHEARSAL_PUBLIC_KEY`. Update evidence is not
+accepted. These commands do not stage a Recovery, dispatch the stop,
+launch a process, restore a database or switch traffic.
+
+Once the exact clean exit is recorded,
+`install update-launch-plan --root /absolute/instance --database-secret-ref env:UPDATE_DB --rollout-id <id>`
+reads a launch plan, including the exit evidence digest, for the independent
+launch signer. This uses the same still-current preparation trust as the
+drain plan and cannot start a process.
+
+`install update-launch --root /absolute/instance --database-secret-ref env:UPDATE_DB`
+registers a separately signed `rustok.core_update_launch` decision. Provision
+an absolute `RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG` JSON file containing
+`controller_endpoint`, `launch_file`, `schema_evidence`, `recovery_evidence`
+and `tools`. Its separate trust anchor is
+`RUSTOK_INSTALL_LAUNCH_SUPERVISOR_PUBLIC_KEY`. The two evidence files must
+hash to their respective digests in the signed document. The command prints
+only the bounded JSON handoff: publish it atomically to the opted-in
+supervisor's local handoff path. Registering a launch does not acknowledge
+boot, admit workers or mark the replacement Active.
+
+`install update-worker-plan --root /absolute/instance --database-secret-ref env:UPDATE_DB --rollout-id <id>`
+returns the current durable boot receipt, worker plan digest and launch
+deadline for the worker signer. It uses the still-current preparation
+configuration and returns no plan until the exact successor has booted.
+
+`install update-workers --root /absolute/instance --database-secret-ref env:UPDATE_DB`
+records one `rustok.core_update_workers` decision for that PID. Provision an
+absolute `RUSTOK_INSTALL_UPDATE_WORKERS_CONFIG` JSON file with
+`controller_endpoint`, the signed `workers` object, `recovery_evidence` and
+`tools`. Set the independent
+`RUSTOK_INSTALL_WORKERS_SUPERVISOR_PUBLIC_KEY`. Sign the returned `boot`
+and `worker_plan_digest` in the worker payload alongside the operator,
+placement, measured PostgreSQL identity and operations-tool release.
+Time the decision to be valid for at most 30 seconds without outliving
+the confirmed launch decision. Atomically deliver the JSON result to the
+supervisor's separate `worker_handoff_file`. A successful command records
+authorization, not consumption, readiness, ingress, or Active.
+
+`install update-traffic-plan` and `install update-traffic` require the same
+explicit `--root` and `--database-secret-ref`. The absolute JSON file named
+by `RUSTOK_INSTALL_UPDATE_TRAFFIC_CONFIG` provisions `controller_endpoint`,
+`placement`, `target`, `tools`, `observation_file` and `traffic_file`. The
+first command reads the agent's exact readiness observation and prints
+the owner plan without writing a grant. An independent signer signs
+`rustok.core_update_traffic` with that observation and plan digest; the
+second command verifies the signature using
+`RUSTOK_INSTALL_TRAFFIC_SUPERVISOR_PUBLIC_KEY`. Degraded readiness requires
+explicit signed `allow_degraded`. This is a machine-timed exchange: send a
+decision lasting at most ten seconds, within twenty seconds of the measurement
+and before the launch authority expires. Atomically deliver the output to
+the configured agent traffic handoff path. This is private loopback only,
+not published ingress, a serving lease, or an Active rollout.
+
+`install update-ingress-plan` and `install update-ingress` use an explicit
+`--root` and `--database-secret-ref`. Provision an absolute
+`RUSTOK_INSTALL_UPDATE_INGRESS_CONFIG` JSON file with `controller_endpoint`,
+`placement`, `target`, `tools`, `request_file` and `ingress_file`.
+The request comes from the exact running node after local traffic has been
+consumed. The first command reads the owner plan; the independent signer
+binds that plan and request in `rustok.core_update_ingress`. The second
+command verifies `RUSTOK_INSTALL_INGRESS_SUPERVISOR_PUBLIC_KEY` separately
+from the traffic key and returns a short-lived publication handoff as JSON.
+Automate this exchange inside the original local traffic window. The
+command neither binds a port nor extends that window, and does not mark
+the rollout Active.
+
+`install update-serving-plan` and `install update-serving` use explicit
+`--root` and `--database-secret-ref`. The absolute JSON file
+`RUSTOK_INSTALL_UPDATE_SERVING_CONFIG` provisions `controller_endpoint`,
+`placement`, `target`, `tools`, `node_id`, `receipt_file` and
+`serving_file`. The optional read-only plan resolves the executor and
+listener from the acknowledged ingress receipt. A machine signer can
+sign that receipt and node directly in `rustok.core_update_serving`; the
+authorizing command resolves and verifies the exact live plan again. Set
+`RUSTOK_INSTALL_SERVING_SUPERVISOR_PUBLIC_KEY` independently of the ingress
+key. Issue and deliver the lease handoff immediately: the owner requires
+a measurement within three seconds and a still-live original publication.
+The signed horizon is at most five minutes, but individual generations
+last at most five seconds. These commands do not mark the rollout Active.
+
+`install update-activate-plan` and `install update-activate` also require
+explicit `--root` and `--database-secret-ref`. The absolute
+`RUSTOK_INSTALL_UPDATE_ACTIVATION_CONFIG` JSON provisions
+`controller_endpoint`, `placement`, `target`, `tools`, `node_id`,
+`rollout_id`, `lease_key` and `activation_file`. Take the rollout and
+lease identities from the serving handoff. The read-only command returns
+the exact node, artifact, lease generation and observation digest after
+the compatible successor acknowledges the original handoff and renews.
+
+Use a separate signer pinned by
+`RUSTOK_INSTALL_ACTIVATION_SUPERVISOR_PUBLIC_KEY` for
+`rustok.core_update_activation`. Set an expiry no later than the current
+lease expiry and set `allow_degraded` explicitly. The approval is valid
+for at most five seconds; the owner also requires an observation no
+older than three seconds. Automate the plan, signature and submission:
+if renewal overtakes the signed generation, obtain and approve a new
+plan rather than reusing the old proof. The command returns the owner
+activation receipt; it does not start a new process or renew the lease.
+This step is not called automatically by `install apply`. Apply Modules
+migrations 000334 and 000335 before using these versions on an existing
+target.
+
+The stock activation boundary can be tested separately on a disposable
+loopback PostgreSQL cluster. Build the Digital Case server, stock CLI and
+artifact node controller first. Set `RUSTOK_NATIVE_SUCCESSOR_BOOT_TEST_BINARY`
+to the server and `RUSTOK_NATIVE_STOCK_ACTIVATION_FIXTURE` to a temporary
+directory containing `rustok-cli`, `rustok-artifact-node-controller`,
+`ca.crt`, `server.crt` (SAN `localhost`), `server.key`,
+`allowed.crt`, `allowed.key` and the client's DER SHA-256 fingerprint
+(`sha256:<hex>`) in `allowed.sha256`. Use test certificates only. With
+`RUSTOK_MODULES_TEST_DATABASE_URL` pointing to the disposable cluster:
+
+```sh
+cargo test -p rustok-modules --lib postgres_native_drain_requires_an_exact_maintenance_decision -- --ignored
+```
+
+This mode runs the real CLI, mTLS installer identity controller, database
+event writer and managed successor against one live serving lease. It does
+not exercise the stock agent or the earlier signed update commands.
+
+To test the earlier launch boundary instead, build the ignored subprocess
+test with `cargo test -p rustok-artifact-node-agent --bin rustok-artifact-node-agent --no-run`
+and set `RUSTOK_NATIVE_STOCK_PAUSED_AGENT_TEST` to that test executable.
+Add a distinct `executor.crt`, `executor.key` and `executor.sha256` to the same
+temporary TLS fixture. The same PostgreSQL test then runs stock
+`install update-launch`, the actual controller launch RPC, and the node
+agent's production successor supervisor. It supplies owner-fixture
+preparation and a recorded predecessor stop, and checks that the exact
+successor starts paused and shuts down cleanly without a worker or HTTP
+grant. It neither restarts a missing supervisor in production nor tests a
+real predecessor stop or update migration.
+
+Set `RUSTOK_NATIVE_STOCK_AGENT_CUTOVER=1` with that subprocess to keep
+the same agent and successor running from `update-launch` through
+`update-workers`, `update-traffic`, `update-ingress`, `update-serving` and
+`update-activate`. The fixture uses separate test signing keys, checks
+backend diagnostics before business admission, verifies that ingress
+stays closed before its approval, and requires a new serving generation
+on the same PID and port after activation. The predecessor stop and
+schema/recovery evidence are still fixture inputs. These commands are
+not a single `install apply` run.
+
+To additionally verify a real predecessor exit, set
+`RUSTOK_NATIVE_STOCK_PREDECESSOR_BINARY` to a compatible Digital Case artifact
+with a different digest and `RUSTOK_NATIVE_STOCK_TEST_PG_DUMP` to the test
+cluster's `pg_dump`. Add a third peer `drainer.crt`, `drainer.key` and
+`drainer.sha256`. This starts a real managed predecessor, calls
+`update-maintenance` against its live assignment with a fresh test backup,
+and requires the agent's clean-exit receipt for that exact PID before
+launching the successor. The fixture restores the archive only into a
+separate rehearsal database, uses fixture release/admission state, and
+does not test the first-install supervisor's in-process handoff.
+
+Set `RUSTOK_NATIVE_STOCK_VERSION_MIGRATION=1` only with the complete cutover
+fixture and two builds whose migration inventories differ. The older build
+must not contain Channel migration
+`m20261214_000023_bind_legacy_shop_routes_to_default_channel`; the newer
+build must contain it. This mode creates an account through the predecessor API, restores a test
+copy from that database's backup, and runs the new migration only on the
+copy. The exact predecessor refuses that expanded journal. The separately
+signed negative rehearsal must be rejected by `update-maintenance` before
+any stop authorization, while the old process still serves the account.
+The original database is not migrated. This is a negative compatibility
+check, not a rollback command. Never remove migration history to make the
+old executable start.
+
+Without the version-migration flag, use two compatible artifacts with the
+same inventory. The same fixture signs a positive rehearsal only after the
+predecessor reads the original account, creates another on the copy and
+reads it back via the API. The maintenance grant can then trigger the real
+exit, followed by the separate launch and optional activation steps.
+With agent cutover enabled, the fixture creates another account through the
+active successor and stops it through the supervisor. It then starts the
+retained artifact on the same test database with automatic migrations
+disabled, requires the same serving readiness (`ok` or `degraded`) as
+before the update, and verifies reads of both accounts and a new write. The migration journal and owner release
+pointers must stay unchanged. This restart is test-only; it does not issue
+a rollback command, publish ingress or change the active release.
+
+With `RUSTOK_NATIVE_STOCK_RECOVERY_CLI=1`, the compatible full agent-cutover
+fixture also tests the new CLI commands against the still-serving successor.
+Use a current server and controller that support serving continuity through
+Recovery preparation. The fixture restores a fresh post-update backup in
+a separate test database, rehearses the retained artifact, signs the exact
+CLI plan, and verifies that the correct decision records one undispatched
+grant while an attestation testing the wrong artifact is refused. It
+does not execute the stop through the Recovery grant.
+
 ## Commands
 
 Every `install plan`, `install preflight`, and `install apply` invocation

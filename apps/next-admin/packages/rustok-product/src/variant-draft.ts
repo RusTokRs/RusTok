@@ -346,6 +346,7 @@ export function buildVariantUpdatePatch(
     sku: string;
     barcode: string;
     shippingProfileSlug?: string | null;
+    imageId?: string | null;
     inventoryQuantity: number;
     inventoryPolicy: string;
     prices: Array<{
@@ -365,6 +366,9 @@ export function buildVariantUpdatePatch(
     if (shippingProfileSlug !== (current.shippingProfileSlug ?? null)) {
       patch.shippingProfileSlug = shippingProfileSlug;
     }
+  }
+  if (draft.imageId !== undefined && draft.imageId !== (current.imageId ?? null)) {
+    patch.imageId = draft.imageId;
   }
   if (draft.inventoryQuantity !== current.inventoryQuantity) {
     patch.inventoryQuantity = draft.inventoryQuantity;

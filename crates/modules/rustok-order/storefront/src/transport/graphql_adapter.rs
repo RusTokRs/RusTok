@@ -109,7 +109,8 @@ pub(super) async fn complete_checkout(
             "checkout idempotency key must contain 1 to 191 bytes".to_string(),
         ));
     }
-    let metadata = request.metadata;
+    let metadata = request.owner_metadata()?;
+    let create_fulfillment = request.metadata.create_fulfillment;
     let response: CompleteStorefrontCheckoutResponse = execute(
         &graphql_url(),
         GraphqlRequest::new(
@@ -118,16 +119,8 @@ pub(super) async fn complete_checkout(
                 idempotency_key,
                 input: CompleteStorefrontCheckoutInput {
                     cart_id,
-                    create_fulfillment: metadata.create_fulfillment,
-                    metadata: Some(
-                        json!({
-                            "source_module": metadata.source_module,
-                            "source_surface": metadata.source_surface,
-                            "command": metadata.command,
-                            "owner_module": metadata.owner_module,
-                        })
-                        .to_string(),
-                    ),
+                    create_fulfillment,
+                    metadata: Some(metadata.to_string()),
                 },
             }),
         ),

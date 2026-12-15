@@ -266,13 +266,22 @@ for (const forbidden of [
 for (const [start, end, markers, label] of [
   [
     "pub async fn load_public_bound_artifact_with_fallback(",
+    "pub(super) async fn load_public_bound_artifact_in_tx(",
+    [
+      "self.db.begin().await?",
+      ".load_public_bound_artifact_in_tx(",
+      "txn.commit().await?",
+    ],
+    "public read keeps the artifact authorization and read in a transaction",
+  ],
+  [
+    "pub(super) async fn load_public_bound_artifact_in_tx(",
     "pub async fn has_public_bound_artifact_with_fallback(",
     [
       "resolve_public_binding_in_tx(",
-      "load_public_artifact_in_tx(&txn, &binding)",
-      "txn.commit().await?",
+      "load_public_artifact_in_tx(txn, &binding)",
     ],
-    "public read resolves visibility before the binding",
+    "public artifact read resolves visibility before reading the binding",
   ],
   [
     "async fn public_landing_locale_candidates_in_tx(",

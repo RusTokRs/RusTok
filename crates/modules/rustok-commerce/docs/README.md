@@ -22,6 +22,10 @@ This folder contains the documentation for the umbrella module `crates/modules/r
 - split ecommerce modules own their persistence/runtime boundaries, while `rustok-commerce` coordinates cross-domain flow;
 - module-owned UI packages are connected by host applications through manifest-driven composition;
 - any cross-domain contract changes must be synchronized with the local docs of split modules and the platform central docs.
+- embedded FBA provider dependencies and invocation evidence record an explicit
+  `contract_id`; Product catalog reads use `product.catalog_read`. This
+  identifies the owner port, not the Commerce registry schema or a wire version.
+
 
 The storefront `GET /store/products` and GraphQL `storefrontProducts` lists
 use the Product provider selected by the host. Both delegate to Product when
@@ -117,6 +121,7 @@ for checkout, REST/GraphQL transport and split-module integration in addition to
 - The main REST contract lives on `/store/*` and `/admin/*`; legacy `/api/commerce/*` has been removed from the live route tree and OpenAPI.
 - On the admin surface, besides product management, there are already paginated order transport (`GET /admin/orders`, `GET /admin/orders/{id}`), explicit order lifecycle routes (`mark-paid`, `ship`, `deliver`, `cancel`), list/detail/lifecycle routes for `payment-collections`, `refunds`, `fulfillments`, order-change preview/apply/cancel (`/admin/orders/{id}/changes`, `/admin/order-changes*`) and return decision tree (`POST /admin/orders/{id}/returns/decision`) with `return_only/refund/exchange/claim`, plus a manual post-order `create fulfillment` route with typed `items[]`.
 - GraphQL surface is preserved and uses the same application services as REST; for admin commerce there is parity on order/payment/fulfillment/order-change queries, including list read-path for `paymentCollections`, `fulfillments` and `orderChanges`, lifecycle mutations, `createOrderChange`, `createOrderReturnDecision` (`return_only/refund/exchange/claim`) and manual `createFulfillment`, while the storefront surface now includes `storefrontRegions`, `storefrontShippingOptions`, `storefrontCart`, `createStorefrontCart`, `updateStorefrontCartContext`, cart line-item lifecycle, `storefrontMe`, customer-owned `storefrontOrder`, `createStorefrontPaymentCollection`, `completeStorefrontCheckout`, as well as pricing-facing read helpers `storefrontPricingChannels`, `storefrontActivePriceLists(channelId, channelSlug)`, `storefrontPricingProduct` and `adminPricingProduct` for module-owned fallback surfaces.
+- `storefrontCatalogSearchOptions` preserves the existing filter values and labels, and includes `name` and `parentId` for [Product category navigation](../../rustok-product/docs/category-locale-contract.md#storefront-category-options). Attribute options are unchanged.
 - Generic catalog roots `product` / `storefrontProduct` should now be treated only as a catalog-authoritative surface: their `variants.prices` remains a compatibility snapshot without explicit currency/region/price-list/channel resolution and is not considered a pricing source of truth alongside dedicated pricing roots.
 - `apps/server` remains a thin host layer: routes, OpenAPI and schema composition, without duplication of commerce business logic.
 - Cart snapshot already stores storefront context (`region_id`, `country_code`, `locale_code`, `selected_shipping_option_id`, `customer_id`, `email`, `currency_code`) and channel snapshot (`channel_id`, `channel_slug`); the same channel snapshot is now carried over into order transport on checkout.

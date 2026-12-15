@@ -8,7 +8,7 @@
     {
       "module": "media",
       "registry": "crates/modules/rustok-media/contracts/media-fba-registry.json",
-      "contract_version": "media.asset_read.v1",
+      "contract_id": "media.asset_read",
       "port": "MediaAssetReadPort",
       "operations": [
         "get_image_descriptor",

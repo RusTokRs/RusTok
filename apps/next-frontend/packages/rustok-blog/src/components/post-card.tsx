@@ -11,7 +11,7 @@
 import { getTranslations } from '@rustok/next-fluent/server';
 import React from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import { Calendar, User } from 'lucide-react';
 import type { BlogPostSummary } from '../api/posts';
 
@@ -21,24 +21,26 @@ interface BlogCardFilters {
   q?: string;
 }
 
-function blogFilterHref(locale: string, state: BlogCardFilters): string {
+function blogFilterHref(indexHref: string, state: BlogCardFilters): string {
   const params = new URLSearchParams();
   if (state.category) params.set('category', state.category);
   if (state.tag) params.set('tag', state.tag);
   if (state.q) params.set('q', state.q);
   const query = params.toString();
-  return query ? `/${locale}/blog?${query}` : `/${locale}/blog`;
+  return query ? indexHref + "?" + query : indexHref;
 }
 
 export async function PostCard({
   post,
   href,
   locale = 'en',
+  indexHref = `/${locale}/blog`,
   filters = {},
 }: {
   post: BlogPostSummary;
   href: string | null;
   locale?: string;
+  indexHref?: string;
   filters?: BlogCardFilters;
 }): Promise<React.JSX.Element> {
   const t = await getTranslations('Blog');
@@ -93,7 +95,7 @@ export async function PostCard({
         <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
           {post.categoryName && post.categoryId && (
             <Link
-              href={blogFilterHref(locale, { ...filters, category: post.categoryId ?? undefined })}
+              href={blogFilterHref(indexHref, { ...filters, category: post.categoryId ?? undefined })}
               className="rounded-full bg-secondary px-2.5 py-0.5 font-medium text-secondary-foreground text-[11px] hover:bg-secondary/80 transition-colors"
             >
               {post.categoryName}
@@ -146,7 +148,7 @@ export async function PostCard({
             {post.tags.slice(0, 3).map((tag) => (
               <Link
                 key={tag}
-                href={blogFilterHref(locale, { ...filters, tag })}
+                href={blogFilterHref(indexHref, { ...filters, tag })}
                 className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20 transition-colors"
               >
                 #{tag}

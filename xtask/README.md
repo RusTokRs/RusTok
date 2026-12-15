@@ -87,25 +87,6 @@ The command:
     no automatic rollback approval for the unverified identity.
 - After applying the complete plan, runs `cargo xtask module lint <slug>` and then `cargo xtask module validate <slug>`, unless `--skip-validate` is explicitly supplied. A failure returns a non-zero result and starts recovery.
 
-### Native module connector
-
-```bash
-cargo xtask scaffold example_connector --connector blog,media --dry-run
-```
-
-`--connector <a>,<b>` generates a normal Optional native module, with no UI,
-schema, migrations, or standalone service. Both owners must already exist as
-distinct path modules. The generator records the same owners in
-`rustok-module.toml`, `modules.toml`, and the Rust runtime dependency descriptor.
-The generated opt-in server and distribution features select the optional owner
-features; Core owners are already part of the platform. Default features and
-owner crates are unchanged.
-
-This is a scaffold, not an implemented integration. Add the typed bridge
-against both owners' public contracts and verify it before publishing an
-operational capability. Use `--dry-run` to see the source and registration plan
-without writing; omit it to apply the plan through the normal scaffold transaction.
-
 **Verification and remaining limitations:** The generator builds a complete
 source/registration plan before writing. `--dry-run` prints unified diffs for
 all planned files, including complete content for newly created files. Updates
@@ -505,14 +486,73 @@ cargo xtask install-dev
 
 Use `--no-bootstrap` to only prepare env files, or `--dry-run` to inspect the actions without writing files or running migrations.
 
+## Review retired AI integration settings
+
+`cargo xtask ai-cutover-preview <source.toml> <target.toml> <tenant-snapshot.json>`
+reads three local files and prints a review-only JSON report. It does not
+connect to a database, edit files, migrate tenant settings, or approve a
+release. The source is the exact old composition; the target is the proposed
+composition with the old pairs removed and the same AI defaults declared in
+`settings.integration_defaults`. See the
+[cutover checklist](../docs/modules/module-presets-plan.md#87-cutover-checklist-for-each-pair)
+for the required review and recovery gates.
+
+Supply a consistent, authorized read-only snapshot of the affected tenants.
+Use the exact source file SHA-256 (including line endings), the Modules
+lifecycle revisions and the raw stored enablement intent, not effective
+availability. `ai_revision` is the AI settings/lifecycle revision (zero when
+there is no revision). Use `ai_settings: null` if there is no AI settings
+row. Include every retired row; do not omit its `enabled` field when it is
+null. An omitted row carries no explicit tenant choice. Keep the export
+private; the report does not echo unrelated settings.
+
+```json
+{
+  "source_manifest_sha256": "sha256:<digest of source.toml>",
+  "tenants": [
+    {
+      "tenant_id": "4ad22d55-6cbc-42e3-a6a7-a98ace83d61c",
+      "ai_revision": 4,
+      "ai_settings": {"media_images": "inherit"},
+      "retired_rows": [
+        {"slug": "ai_media_connector", "revision": 2, "enabled": null, "settings": {}}
+      ]
+    }
+  ]
+}
+```
+
+The preview distinguishes explicit on, explicit off, and inheritance. It
+fails if a profile default changes, an ordinary module still depends on a
+retired pair, or a row is stale relative to the supplied source, ambiguous,
+or in conflict with existing AI settings. A successful report pins the
+three input digests and captured revisions for review. It cannot prove the
+export is complete or still current, and there is no apply command.
+
+Before using the review, check it against fresh offline exports and the
+candidate files under review:
+
+```sh
+cargo xtask ai-cutover-preview old.toml new.toml snapshot.json > reviewed.json
+# Review the report. Export a fresh snapshot from the same installation.
+cargo xtask ai-cutover-preview old.toml new.toml fresh-snapshot.json --verify reviewed.json
+```
+
+Use the same export format and ordering for the fresh snapshot. Verification
+recomputes the complete report and requires a byte-for-byte match against
+the saved review. A changed manifest, tenant revision, export, or edited
+decision requires new review. Keep the original report unformatted. A match
+only confirms the supplied files; it does not authenticate an approval or
+lock a running installation. Both modes are read-only.
+
 ## Module Coverage
 
 `xtask` does not auto-discover platform modules from `crates/`. The source of truth is the `[modules]` table in `modules.toml`.
 
 - `cargo xtask validate-manifest` validates the central composition contract for every module declared in `modules.toml`.
   It expands local Cargo feature groups before checking the default server.
-  An automatic connector can retain its tenant preference while a compiled
-  owner is disabled. Ordinary consumers still require their dependency closure.
+  Ordinary consumers require their dependency closure. Optional owner bindings
+  do not create another module or Cargo feature.
   The host UI and central documentation checks use the union of the stock,
   browser smoke, Digital Case, runtime-local and example package declarations.
   Conflicting declarations fail validation. This inventory never changes

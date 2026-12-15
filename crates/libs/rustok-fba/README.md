@@ -19,7 +19,7 @@
 - `FbaCallContext`
 - `FbaProviderDescriptor`
 - `FbaConsumerDependency`
-- `contracts/provider-registry-v1.schema.json`
+- `contracts/provider-registry.schema.json`
 
 ## Interactions
 

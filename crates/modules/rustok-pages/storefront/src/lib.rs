@@ -22,6 +22,15 @@ mod transport;
 mod ui;
 
 pub use builder::PublishedLandingBody;
+#[cfg(feature = "ssr")]
+pub use builder::{
+    PublishedStorefrontCategoryLayout, PublishedStorefrontSectionHome, ShopCatalogSlot,
+    ShopCatalogRequest, ShopCatalogSlotRenderer,
+};
+#[cfg(feature = "ssr")]
+pub use rustok_pages::{StorefrontSection, storefront_section_routes::StorefrontSectionLocaleRoute};
+#[cfg(feature = "ssr")]
+pub use transport::{AdmittedStorefrontSectionRoutes, read_admitted_section_routes};
 #[cfg(feature = "inline-edit")]
 pub use inline_edit::{
     PagesAuthenticatedInlineEditSurface, PagesInlineEditBootstrap, commit_pages_inline_edit,
@@ -30,5 +39,10 @@ pub use inline_edit::{
 pub use model::PublishedLanding;
 pub use transport::{
     StorefrontPageRouteDecision, StorefrontPageRouteDisposition, resolve_storefront_page_route,
+};
+#[cfg(feature = "ssr")]
+pub use {
+    model::PublishedStorefrontHome,
+    transport::{read_published_storefront_category_layout, read_published_storefront_home},
 };
 pub use ui::leptos::PagesView;

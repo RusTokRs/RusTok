@@ -186,6 +186,7 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
 fn map_marketplace_entry(
     entry: ModuleMarketplaceEntry,
 ) -> Result<MarketplaceModule, ModuleMarketplaceError> {
+    let settings_schema = map_setting_fields(&entry.slug, entry.settings_schema)?;
     Ok(MarketplaceModule {
         slug: entry.slug,
         name: entry.name,
@@ -229,7 +230,7 @@ fn map_marketplace_entry(
         compatible: entry.compatible,
         recommended_admin_surfaces: entry.recommended_admin_surfaces,
         showcase_admin_surfaces: entry.showcase_admin_surfaces,
-        settings_schema: map_setting_fields(entry.settings_schema)?,
+        settings_schema,
         installed: entry.installed,
         installed_version: entry.installed_version,
         update_available: entry.update_available,
@@ -498,6 +499,7 @@ fn optional_principal_label(
 }
 
 fn map_setting_fields(
+    module_slug: &str,
     schema: BTreeMap<String, rustok_modules::ModuleSettingSpec>,
 ) -> Result<Vec<ModuleSettingField>, ModuleMarketplaceError> {
     schema
@@ -529,8 +531,15 @@ fn map_setting_fields(
                         .map_err(|_| ModuleMarketplaceError::InvalidContract)?,
                 );
             }
+            let required_modules = crate::services::static_module_settings_admin::required_modules_for_setting(
+                module_slug, &key,
+            )
+            .iter()
+            .map(|slug| (*slug).to_owned())
+            .collect();
             Ok(ModuleSettingField {
                 key,
+                required_modules,
                 value_type: spec.value_type,
                 required: spec.required,
                 default_value: spec.default,

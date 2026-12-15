@@ -101,7 +101,7 @@ export type ProductVariantDeleteRequest = {
 export type ProductImageAddRequest = {
   id: string;
   scope: ProductWriteScope;
-  input: { mediaId: string; altText?: string; locale?: string };
+  input: { mediaId: string; position?: number; altText?: string; locale?: string };
 };
 export type ProductImageUpdateRequest = {
   id: string;

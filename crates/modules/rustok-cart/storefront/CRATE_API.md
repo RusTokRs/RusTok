@@ -10,7 +10,7 @@
 
 ### Re-exports
 - `CartClient`, `CartHeaderTrigger`, `CartView`
-- `BuyerCartController`, `CartCapability`, `use_buyer_cart`
+- `BuyerCartController`, `BuyerCartAddReceipt`, `CartCapability`, `use_buyer_cart`
 
 ## Platform Capability Bindings
 - Fluid Frontend Architecture (FFA) storefront package for the `rustok-cart` domain.
@@ -27,6 +27,8 @@
 - `CartView`: Entrypoint route component for full storefront cart display.
 - `CartClient`: Host-configured Cart controller, modal drawer and landing event adapter. Its selection callback returns the effective merged URL, or `None` on refusal; a verified Product quote context does not require Cart to be enabled.
 - `BuyerCartController`: Same-owner operation reservation spans writes and synchronous recovery; abandoning an operation leaves the owner unavailable, not proof of server cancellation.
+- `BuyerCartController::add_variant`: Returns an opaque `BuyerCartAddReceipt` only after the same owner successfully settles the Add reservation and checkpoint.
+- `BuyerCartController::confirmed_checkout_href`: Read-only handoff for that current receipt, exact Product and variant, confirmed active Cart, and live mounted checkout route. Commerce still checks admission on navigation.
 - `decrement_line_item`: Transport command reducing item quantity safely.
 - `remove_line_item`: Transport command removing item from active cart.
 

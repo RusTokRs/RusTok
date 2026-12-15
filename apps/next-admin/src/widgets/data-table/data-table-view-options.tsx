@@ -19,7 +19,6 @@ import {
   PopoverTrigger
 } from '@/shared/ui/shadcn/popover';
 import { cn } from '@/shared/lib/utils';
-import * as React from 'react';
 import { CheckIcon, CaretSortIcon } from '@radix-ui/react-icons';
 
 interface DataTableViewOptionsProps<TData extends RowData = any> {
@@ -30,16 +29,11 @@ export function DataTableViewOptions<TData extends RowData = any>({
   table
 }: DataTableViewOptionsProps<TData>) {
   const t = useTranslations('data-table');
-  const columns = React.useMemo(
-    () =>
-      table
-        .getAllColumns()
-        .filter(
-          (column) =>
-            typeof column.accessorFn !== 'undefined' && column.getCanHide()
-        ),
-    [table]
-  );
+  // Match the header's Hide action for computed cells as well as accessors.
+  const columns = table
+    .getAllLeafColumns()
+    .filter((column) => column.getCanHide());
+  if (!columns.length) return null;
 
   return (
     <Popover>
@@ -49,10 +43,10 @@ export function DataTableViewOptions<TData extends RowData = any>({
           role='combobox'
           variant='outline'
           size='sm'
-          className='ml-auto hidden h-8 lg:flex'
+          className='ml-auto flex h-8'
         >
           <Settings2 />
-          {t('view')}
+          <span className='hidden lg:inline'>{t('view')}</span>
           <CaretSortIcon className='ml-auto opacity-50' />
         </Button>
       </PopoverTrigger>
@@ -62,24 +56,30 @@ export function DataTableViewOptions<TData extends RowData = any>({
           <CommandList>
             <CommandEmpty>{t('no-columns')}</CommandEmpty>
             <CommandGroup>
-              {columns.map((column) => (
-                <CommandItem
-                  key={column.id}
-                  onSelect={() =>
-                    column.toggleVisibility(!column.getIsVisible())
-                  }
-                >
-                  <span className='truncate'>
-                    {column.columnDef.meta?.label ?? column.id}
-                  </span>
-                  <CheckIcon
-                    className={cn(
-                      'ml-auto size-4 shrink-0',
-                      column.getIsVisible() ? 'opacity-100' : 'opacity-0'
-                    )}
-                  />
-                </CommandItem>
-              ))}
+              {columns.map((column) => {
+                const { meta, header } = column.columnDef;
+                const label =
+                  meta?.label ??
+                  (typeof header === 'string' && header ? header : column.id);
+                return (
+                  <CommandItem
+                    key={column.id}
+                    value={column.id}
+                    keywords={[label]}
+                    onSelect={() =>
+                      column.toggleVisibility(!column.getIsVisible())
+                    }
+                  >
+                    <span className='truncate'>{label}</span>
+                    <CheckIcon
+                      className={cn(
+                        'ml-auto size-4 shrink-0',
+                        column.getIsVisible() ? 'opacity-100' : 'opacity-0'
+                      )}
+                    />
+                  </CommandItem>
+                );
+              })}
             </CommandGroup>
           </CommandList>
         </Command>

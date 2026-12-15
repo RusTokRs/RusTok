@@ -92,8 +92,6 @@ pub(super) fn CompositionDependencyDialog(
                                 <DependencyList label=i18n.translate("modules.dependency.missing") slugs=plan.missing_dependencies />
                                 <DependencyList label=i18n.translate("modules.dependency.dependents") slugs=plan.blocking_dependents />
                                 <DependencyList label=i18n.translate("modules.dependency.retained") slugs=plan.retained_dependencies />
-                                <DependencyList label=i18n.translate("modules.dependency.added_connectors") slugs=plan.added_connectors />
-                                <DependencyList label=i18n.translate("modules.dependency.removed_connectors") slugs=plan.removed_connectors />
                                 {plan.blocked_reason.map(|reason| view! { <p role="alert" class="text-destructive">{reason}</p> })}
                                 <p class="text-muted-foreground">{i18n.translate("modules.dependency.no_cascade")}</p>
                             </div>
@@ -144,8 +142,6 @@ mod tests {
                 missing_dependencies: vec!["taxonomy".to_owned()],
                 blocking_dependents: Vec::new(),
                 retained_dependencies: Vec::new(),
-                added_connectors: vec!["ai_blog_connector".to_owned()],
-                removed_connectors: Vec::new(),
                 blocked_reason: None,
             })),
         };
@@ -169,8 +165,6 @@ mod tests {
             missing_dependencies: Vec::new(),
             blocking_dependents: vec!["forum".to_owned()],
             retained_dependencies: vec!["events".to_owned()],
-            added_connectors: Vec::new(),
-            removed_connectors: Vec::new(),
             blocked_reason: None,
         }));
         assert_eq!(pending.revision_to_confirm(), None);
@@ -179,8 +173,6 @@ mod tests {
             missing_dependencies: Vec::new(),
             blocking_dependents: Vec::new(),
             retained_dependencies: vec!["events".to_owned()],
-            added_connectors: Vec::new(),
-            removed_connectors: Vec::new(),
             blocked_reason: None,
         }));
         assert_eq!(pending.revision_to_confirm(), Some(23));

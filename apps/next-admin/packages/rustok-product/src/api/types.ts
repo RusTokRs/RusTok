@@ -281,6 +281,8 @@ export interface VariantAxisValue extends VariantAxisValueInput {
 }
 
 export interface ProductVariant {
+  /** Product image attachment ID, not a Media asset ID. */
+  imageId: string | null;
   axisValues: VariantAxisValue[];
   combinationIdentity: string | null;
   id: string;

@@ -26,6 +26,7 @@ pub mod publish_runtime;
 pub mod publish_sanitization;
 pub mod render;
 pub mod rollout;
+pub mod shop_catalog_slot;
 pub mod runtime_context;
 pub mod runtime_context_compatibility;
 pub mod runtime_context_dependency;

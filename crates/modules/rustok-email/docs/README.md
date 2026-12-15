@@ -13,6 +13,7 @@ typed email rendering and delivery helpers for auth and operational notification
 
 - SMTP configuration and sender wiring at the module level;
 - typed rendering contract for password reset and adjacent email flows;
+- `rustok-email-ports` exposes the delivery and template traits without SMTP or Tera. Template providers are attached by the trusted host.
 - `ForumMentionEmailTemplate` renders generic Russian and English text and HTML.
   It requires an HTTPS inbox link from the host and uses English for unsupported
   locales. The rendered email includes no Forum title, body or actor identity;

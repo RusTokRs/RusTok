@@ -90,7 +90,17 @@ ${broadListFallback ? 'Err(_) => BlogModerationCommentList' : '.map_err(public_b
 #[server(prefix = "/api/fn", endpoint = "blog/admin/moderate-comment")]
 ${mutationAuthorization}
 .moderate_comment(
-${swallowedMutation ? 'unwrap_or_default()' : '.map_err(public_blog_error)?;'}
+${swallowedMutation ? 'unwrap_or_default()' : `match result {
+  Ok(_) => Ok(BlogModerationOutcome::Applied),
+  Err(rustok_blog::BlogError::ModerationRejected(public)) => {
+    if public.code == "comments.moderation_stale_revision" {
+      Ok(BlogModerationOutcome::StaleRevision)
+    } else {
+      Ok(BlogModerationOutcome::Rejected)
+    }
+  }
+  Err(error) => Err(public_blog_error(error)),
+}`}
 #[cfg(feature = "ssr")]
 fn optional_text
 ${

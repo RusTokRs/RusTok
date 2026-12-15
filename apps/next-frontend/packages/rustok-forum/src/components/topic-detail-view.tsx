@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -47,6 +47,7 @@ interface TopicDetailViewProps {
   tenantId?: string | null;
   tenantSlug?: string | null;
   locale: string;
+  indexHref?: string;
   topicId: string;
   initialTopic?: ForumTopicDetail | null;
   initialReplies?: ForumReplyDetail[];
@@ -61,6 +62,7 @@ function TopicDetailContent({
   tenantId,
   tenantSlug,
   locale,
+  indexHref = `/${locale}/modules/forum`,
   topicId,
   initialTopic,
   initialReplies = [],
@@ -393,7 +395,7 @@ function TopicDetailContent({
           {forum('topicNotFoundHint')}
         </p>
         <Link
-          href={`/${locale}/modules/forum`}
+          href={indexHref}
           className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -424,7 +426,7 @@ function TopicDetailContent({
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/60 pb-4">
           <nav className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Link
-              href={`/${locale}/modules/forum`}
+              href={indexHref}
               className="inline-flex items-center gap-1.5 font-medium transition hover:text-foreground"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -433,7 +435,7 @@ function TopicDetailContent({
             <span>/</span>
             {category ? (
               <Link
-                href={`/${locale}/modules/forum?category=${category.id}`}
+                href={`${indexHref}?category=${category.id}`}
                 className="font-medium text-foreground transition hover:underline"
               >
                 {category.name}

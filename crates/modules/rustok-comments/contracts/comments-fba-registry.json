@@ -3,7 +3,7 @@
   "module": "comments",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "comments.thread.v1",
+  "contract_id": "comments.thread",
   "richtext_contract": {
     "write": "rustok_api::RichTextDocument",
     "read": "rustok_api::RichTextView",

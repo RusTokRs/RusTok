@@ -15,6 +15,7 @@ use std::thread;
 use std::time::Duration;
 use toml::Value as TomlValue;
 
+mod ai_cutover_preview;
 mod docs_markdown;
 mod docs_registry_contracts;
 mod fba_layout;
@@ -139,6 +140,7 @@ fn main() -> Result<()> {
     match args[1].as_str() {
         "generate-registry" => generate_registry()?,
         "validate-manifest" => validate_manifest()?,
+        "ai-cutover-preview" => ai_cutover_preview::run(&args[2..])?,
         "install-dev" => install_dev(&args[2..])?,
         "list-modules" => list_modules()?,
         "i18n-api-inventory" => i18n_api_inventory(&args[2..])?,
@@ -162,6 +164,7 @@ fn print_usage() {
     println!("Commands:");
     println!("  generate-registry   Generate ModuleRegistry from modules.toml");
     println!("  validate-manifest   Validate modules.toml and rustok-module.toml files");
+    println!("  ai-cutover-preview  Review retired AI settings from offline snapshots");
     println!("  install-dev         Bootstrap local non-Docker development install");
     println!("  list-modules        List all configured modules");
     println!("  migrations          Snapshot and verify migration consolidation on PostgreSQL");

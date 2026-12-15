@@ -295,6 +295,16 @@ pub struct ProductResponse {
     /// other scopes and JSON payloads are absent by construction.
     #[serde(default)]
     pub storefront_attributes: Vec<StorefrontProductAttributeResponse>,
+    /// Public tag identities from the same authorized projection as the tag labels.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub storefront_catalog_tags: Vec<StorefrontCatalogTag>,
+}
+
+/// Exact public tag attachment with the Taxonomy owner's resolved label.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StorefrontCatalogTag {
+    pub id: Uuid,
+    pub name: String,
 }
 
 /// One display-ready value of a storefront attribute.

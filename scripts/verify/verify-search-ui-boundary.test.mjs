@@ -324,7 +324,7 @@ export type ProductCatalogSearchOptions = {
   categoryOptions: ProductCatalogSearchOption[];
   attributeOptions: ProductCatalogSearchOption[];
 };
-const QUERY = "query StorefrontCatalogSearchOptions($locale: String!) { storefrontCatalogSearchOptions(locale: $locale) { categoryOptions { value label } attributeOptions { value label } } }";
+const QUERY = "query StorefrontCatalogSearchOptions($locale: String!) { storefrontCatalogSearchOptions(locale: $locale) { categoryOptions { value label name parentId } attributeOptions { value label } } }";
 export async function fetchCatalogSearchOptions(request) {
   const locale = request.locale.trim();
   const tenantSlug = request.tenantSlug;
@@ -473,12 +473,12 @@ async fn storefront_catalog_search_options_native(locale: String) {
   let service = scope.schema_read_port();
   service.list_categories(context.clone());
   service.list_attributes(context);
-  let _ = category.into_search_filter_option();
+  let _ = storefront_category_options(categories);
   let _ = attribute.into_search_filter_option();
 }
 `);
   writeFixtureFile(root, "crates/modules/rustok-product/storefront/src/transport/graphql_adapter.rs", `
-const QUERY: &str = "query StorefrontCatalogSearchOptions($locale: String!) { storefrontCatalogSearchOptions(locale: $locale) { categoryOptions { value label } attributeOptions { value label } } }";
+const QUERY: &str = "query StorefrontCatalogSearchOptions($locale: String!) { storefrontCatalogSearchOptions(locale: $locale) { categoryOptions { value label name parentId } attributeOptions { value label } } }";
 pub async fn fetch_catalog_search_options() {}
 `);
   writeFixtureFile(root, "crates/modules/rustok-product/storefront/src/lib.rs", `
@@ -499,7 +499,7 @@ async fn storefront_catalog_search_options(ctx: Context, locale: String) {
   let schema_read_port = ctx.data::<ProductCatalogSchemaReadPort>();
   let _ = schema_read_port.list_categories(port_context, locale.trim());
   let _ = schema_read_port.list_attributes(port_context, locale.trim());
-  let _ = category.into_search_filter_option();
+  let _ = storefront_category_options(categories);
   ${options.omitGraphqlSearchFilterProjection ? "" : "let _ = attribute.into_search_filter_option();"}
 }
 `);

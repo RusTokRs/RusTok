@@ -10,6 +10,10 @@ use rustok_grid::{FilterOption, FilterValue, GridFilterType};
 /// published, so typing does not trigger a request per keystroke.
 const INPUT_DEBOUNCE_MS: f64 = 250.0;
 
+/// Invalidates unapplied drafts when the operator explicitly clears the grid.
+#[derive(Clone, Copy)]
+pub(crate) struct FilterReset(pub RwSignal<u64>);
+
 fn text_of(value: &Option<FilterValue>) -> String {
     match value {
         Some(FilterValue::Text(s)) => s.clone(),
@@ -45,6 +49,7 @@ pub fn GridFilterCell(
     on_change: Callback<(String, FilterValue)>,
 ) -> impl IntoView {
     let messages = StoredValue::new(use_context::<rustok_grid::GridMessages>().unwrap_or_default());
+    let reset = use_context::<FilterReset>();
     let column = StoredValue::new(column_id);
     let title = column_title.unwrap_or_default();
     let label = move |suffix: &str| {
@@ -71,6 +76,7 @@ pub fn GridFilterCell(
             let pending_change = StoredValue::new(false);
             let history_revision = RwSignal::new(0_u64);
             let last_history_revision = StoredValue::new(0_u64);
+            let last_reset_revision = StoredValue::new(reset.map(|reset| reset.0.get_untracked()));
             #[cfg(target_arch = "wasm32")]
             let history_listener = window_event_listener(leptos::ev::popstate, move |_| {
                 // Invalidate the inner input debounce before the router restores its query state.
@@ -82,12 +88,14 @@ pub fn GridFilterCell(
 
             Effect::new(move |_| {
                 let revision = history_revision.get();
+                let reset_revision = reset.map(|reset| reset.0.get());
                 let external = text_of(&current_value.get());
                 if external != last_published.get_value()
-                    || pending_change.get_value()
+                    || reset_revision != last_reset_revision.get_value()
                     || revision != last_history_revision.get_value()
                 {
                     last_history_revision.set_value(revision);
+                    last_reset_revision.set_value(reset_revision);
                     pending_change.set_value(false);
                     last_published.set_value(external.clone());
                     set_text_input.set(external);
@@ -137,7 +145,7 @@ pub fn GridFilterCell(
                 Some(FilterValue::Select(s)) => s,
                 _ => String::new(),
             };
-            let placeholder = placeholder.unwrap_or_else(|| "All".to_string());
+            let placeholder = placeholder.unwrap_or_else(|| messages.get_value().text("grid.all"));
             let aria_label = label("");
 
             view! {
@@ -178,6 +186,7 @@ pub fn GridFilterCell(
             let pending_change = StoredValue::new(false);
             let history_revision = RwSignal::new(0_u64);
             let last_history_revision = StoredValue::new(0_u64);
+            let last_reset_revision = StoredValue::new(reset.map(|reset| reset.0.get_untracked()));
             #[cfg(target_arch = "wasm32")]
             let history_listener = window_event_listener(leptos::ev::popstate, move |_| {
                 pending_change.set_value(false);
@@ -188,12 +197,14 @@ pub fn GridFilterCell(
 
             Effect::new(move |_| {
                 let revision = history_revision.get();
+                let reset_revision = reset.map(|reset| reset.0.get());
                 let external = number_bounds(&current_value.get());
                 if external != last_published.get_value()
-                    || pending_change.get_value()
+                    || reset_revision != last_reset_revision.get_value()
                     || revision != last_history_revision.get_value()
                 {
                     last_history_revision.set_value(revision);
+                    last_reset_revision.set_value(reset_revision);
                     pending_change.set_value(false);
                     last_published.set_value(external.clone());
                     set_min_input.set(external.0);
@@ -346,7 +357,7 @@ pub fn GridFilterCell(
                     class="w-full text-xs rounded border border-border/80 bg-background/50 px-1.5 py-1 text-foreground focus:border-primary focus:outline-none"
                 >
                     <option value="" selected=move || selected().is_empty()>
-                        "All"
+                        {messages.get_value().text("grid.all")}
                     </option>
                     <option value="true" selected=move || selected() == "true">
                         {true_label}

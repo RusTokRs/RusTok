@@ -80,6 +80,7 @@ function apolloClientFor(baseUrl = defaultGraphqlBaseUrl()): ApolloClient {
 
 export async function storefrontGraphql<T, V = Record<string, unknown>>(
   options: FrontendGraphqlOptions<V>,
+  serverProxy?: { headers: Record<string, string> },
 ): Promise<GraphqlResponse<T>> {
   const { query, variables, token, tenant, baseUrl } = options;
   const headers: Record<string, string> = {};
@@ -87,6 +88,7 @@ export async function storefrontGraphql<T, V = Record<string, unknown>>(
   if (tenant) {
     headers[TENANT_HEADER] = tenant;
   }
+  if (serverProxy) Object.assign(headers, serverProxy.headers);
 
   if (token) {
     headers[AUTH_HEADER] = `Bearer ${token}`;
@@ -100,6 +102,7 @@ export async function storefrontGraphql<T, V = Record<string, unknown>>(
     fetchOptions: {
       cache: "no-store" as const,
       credentials: "same-origin" as const,
+      ...(serverProxy ? { redirect: "error" as const } : {}),
     },
   };
   const client = apolloClientFor(baseUrl);

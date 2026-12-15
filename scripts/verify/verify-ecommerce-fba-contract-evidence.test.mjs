@@ -22,7 +22,7 @@ const createFixtureRoot = ({ mutateEvidence } = {}) => {
   const registry = {
     schema_version: 1,
     module: moduleSlug,
-    contract_version: 'pricing.read_projection.v1',
+    contract_id: 'pricing.read_projection',
     contract_tests: {
       profiles: ['in_process', 'remote_adapter_placeholder'],
       cases: [
@@ -45,7 +45,7 @@ const createFixtureRoot = ({ mutateEvidence } = {}) => {
     status: 'static_matrix_locked',
     generated_from: 'crates/modules/rustok-pricing/contracts/pricing-fba-registry.json',
     runner: 'scripts/verify/verify-ecommerce-fba-contract-evidence.mjs',
-    contract_version: registry.contract_version,
+    contract_id: registry.contract_id,
     profiles: registry.contract_tests.profiles,
     cases: registry.contract_tests.cases.map((entry) => ({
       ...entry,
@@ -68,6 +68,19 @@ test('verifyEcommerceFbaContractEvidence accepts matching static evidence', () =
   assert.doesNotThrow(() => {
     verifyEcommerceFbaContractEvidence({ root: createFixtureRoot(), modules: [moduleSlug] });
   });
+});
+
+test('Pricing static evidence rejects stale or competing IDs', () => {
+  for (const mutateEvidence of [
+    (entry) => { entry.contract_id += '.v1'; },
+    (entry) => { entry.contract_version = `${entry.contract_id}.v1`; },
+  ]) {
+    const root = createFixtureRoot({ mutateEvidence });
+    assert.throws(() => verifyEcommerceFbaContractEvidence({ root, modules: [moduleSlug] }), {
+      name: EcommerceFbaContractEvidenceError.name,
+      message: 'pricing evidence contract identity drift',
+    });
+  }
 });
 
 test('verifyEcommerceFbaContractEvidence rejects assertion drift', () => {

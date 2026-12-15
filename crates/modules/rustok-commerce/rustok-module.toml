@@ -24,6 +24,10 @@ order = { version_req = ">=0.1.0" }
 payment = { version_req = ">=0.1.0" }
 fulfillment = { version_req = ">=0.1.0" }
 
+[settings]
+storefront_shop_urls = { type = "object", default = {}, description = "Legacy setting for installations without channels. For Web channels, use Pages → Homepages → Web URLs. Shop address by site language, e.g. { en = 'shopper', ru = 'magazin' }. Enter one URL segment, not a domain or full path. An empty value keeps /shop." }
+storefront_home_page_id = { type = "string", default = "", max = 36, description = "Legacy setting for installations without channels. For channel sites, use Pages → Homepages. UUID of a published Page Builder page for the shop homepage, independent of the website homepage. Leave empty for the standard shop view." }
+
 [crate]
 entry_type = "CommerceModule"
 
@@ -58,7 +62,7 @@ leptos_locales_path = "storefront/locales"
 
 [fba.consumer]
 registry = "contracts/commerce-fba-registry.json"
-contract_version = "commerce.checkout_orchestration.fba.v1"
+contract_id = "commerce.checkout_orchestration"
 providers = ["pricing", "inventory", "order", "payment", "fulfillment"]
 context = "rustok_api::ports::PortContext"
 error = "rustok_api::ports::PortError"

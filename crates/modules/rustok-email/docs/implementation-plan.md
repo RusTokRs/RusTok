@@ -28,7 +28,8 @@ on one SHA, so they do not count as a completed release fix.
 - FFA status: `in_progress`
 - FBA status: `transport_verified`
 - Structural shape: `core_transport_ui`
-- FBA provider contract: `EmailDeliveryPort` / `email.delivery.v1` in
+- FBA provider contract: [`rustok-email-ports`](../ports/README.md) owns
+  `EmailDeliveryPort` / `email.delivery`. The provider registry remains in
   `crates/modules/rustok-email/contracts/email-fba-registry.json`.
 - Runtime and fallback evidence:
   `crates/modules/rustok-email/contracts/evidence/email-contract-test-static-matrix.json`

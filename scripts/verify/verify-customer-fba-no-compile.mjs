@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { currentEcommerceContractId, matchesEcommerceProviderContract } from './lib/ecommerce-fba-contract.mjs';
 
 const root = new URL('../../', import.meta.url);
 
@@ -44,10 +45,16 @@ export function verifyCustomerFbaNoCompile() {
   if (registry.module !== 'customer') fail('customer registry module drift');
   if (registry.role !== 'provider') fail('customer registry role must be provider');
   if (!['in_progress', 'boundary_ready'].includes(registry.status)) fail('customer registry status must remain boundary_ready');
-  if (registry.contract_version !== 'customer.read_projection.v1') fail('customer contract version drift');
-  if (!cargo.includes('rustok-api.workspace = true')) fail('customer Cargo.toml must depend on rustok-api');
+  if (!matchesEcommerceProviderContract('customer', registry)) fail('customer contract identity drift');
+  const dependencies = cargo.split('[dependencies]')[1]?.split(/^\[/m)[0] ?? '';
+  if (!/^\s*rustok-api(?:\.workspace\s*=\s*true\b|\s*=\s*\{[^}\n]*\bworkspace\s*=\s*true\b[^}\n]*\})/m.test(dependencies)) {
+    fail('customer Cargo.toml must depend on rustok-api');
+  }
   if (!manifest.includes('registry = "contracts/customer-fba-registry.json"')) fail('customer manifest registry drift');
-  if (!manifest.includes('contract_version = "customer.read_projection.v1"')) fail('customer manifest contract version drift');
+  const provider = manifest.split('[fba.provider]')[1]?.split(/^\[/m)[0] ?? '';
+  const identities = [...provider.matchAll(/^[ \t]*contract_id\s*=\s*"([^"]+)"[ \t]*(?:#[^\n]*)?$/gm)];
+  if (identities.length !== 1 || identities[0][1] !== currentEcommerceContractId('customer') ||
+      /^[ \t]*contract_version\s*=/m.test(provider)) fail('customer manifest contract identity drift');
   if (!centralRegistry.includes('| `customer` |') || !centralRegistry.includes(registryPath)) fail('central readiness board must reference customer FBA registry');
   if (!portSource.includes('trait CustomerReadPort')) fail('CustomerReadPort trait missing');
   if (!portSource.includes('require_customer_read_policy(&context, owner_operation)?;')) fail('CustomerReadPort operations must use the shared read-policy helper');
@@ -70,7 +77,8 @@ export function verifyCustomerFbaNoCompile() {
 
   if (staticEvidence.status !== 'static_matrix_locked') fail('static evidence status drift');
   if (staticEvidence.generated_from !== registryPath) fail('static evidence generated_from drift');
-  if (staticEvidence.contract_version !== registry.contract_version) fail('static evidence contract version drift');
+  if (!matchesEcommerceProviderContract('customer', registry, staticEvidence)) fail('static evidence contract identity drift');
+  if (!matchesEcommerceProviderContract('customer', registry, runtimeSmoke)) fail('runtime smoke contract identity drift');
   if (!sameSet(staticEvidence.profiles, registry.contract_tests.profiles)) fail('static evidence profile drift');
   if (staticEvidence.promotion_gate !== 'does_not_raise_boundary_ready_without_runtime_execution') fail('static evidence must keep promotion gated');
   if (runtimeSmoke.status !== 'source_locked_live_runtime_pending') fail('runtime smoke status drift');

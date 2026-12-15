@@ -23,8 +23,13 @@ fn tenant_locale_cache_uses_the_durable_tenant_generation_channel() {
         "async fn recover_if_advanced",
         "Some(previous) if generation > previous",
         "struct TenantLocaleGenerationHealth",
-        "ready: AtomicBool",
-        "Ok(()) => self.health.mark_ready()",
+        "verified_at: Option<Instant>",
+        "failure_epoch: u64",
+        "state.failure_epoch == observed_epoch",
+        "Ok(()) => self.health.mark_ready(observed_at, observed_epoch)",
+        "event.key == PLATFORM_POLICY_INVALIDATION_KEY",
+        "!tenant_id.is_nil()",
+        "tenant_locale_generation_invalid_key",
         "Err(_) => self.health.mark_failed()",
         "pub fn is_ready(&self) -> bool",
         "listener.health.mark_failed();",
@@ -129,6 +134,7 @@ fn permanent_gate_retains_multi_replica_tenant_locale_evidence() {
 
     for required in [
         "durable_generation_ahead_of_exact_event_forces_full_clear",
+        "global_and_unknown_generation_keys_clear_all_locale_policies",
         "let durable_generation = cache",
         "assert_eq!(durable_generation, received_generation + 1);",
         "Although the received key targets tenant A",

@@ -93,6 +93,23 @@ pub async fn select_shipping_option(
     .await
 }
 
+/// Reprice through the existing checkout context owner and clear old shipping rates.
+pub async fn change_delivery_country(
+    cart_id: String,
+    country_code: String,
+    tenant: Option<String>,
+) -> Result<(), UiTransportError> {
+    let native_cart_id = cart_id.clone();
+    let native_country = country_code.clone();
+    execute_selected_transport(
+        "fulfillment",
+        selected_transport_path(),
+        move || native_server_adapter::change_delivery_country(native_cart_id, native_country),
+        move || graphql_adapter::change_delivery_country(cart_id, country_code, tenant),
+    )
+    .await
+}
+
 fn selected_transport_path() -> UiTransportPath {
     #[cfg(any(feature = "ssr", feature = "hydrate"))]
     {

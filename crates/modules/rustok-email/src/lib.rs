@@ -18,15 +18,5 @@ mod contract_tests;
 pub use config::{EmailConfig, SmtpConfig};
 pub use error::EmailError;
 pub use module::EmailModule;
-pub use ports::{
-    EmailDeliveryPort, EmailDeliveryReceipt, EmailDeliveryRequest, EmailProviderMode,
-    require_email_delivery_policy,
-};
-pub use service::{
-    EmailService, PasswordResetEmail, PasswordResetEmailSender, SmtpEmailSender,
-    TransactionalEmailSender,
-};
-pub use template::{
-    EmailTemplateProvider, FORUM_MENTION_EMAIL_TEMPLATE_ID, ForumMentionEmailTemplate,
-    RenderedEmail,
-};
+pub use service::{EmailService, PasswordResetEmail, PasswordResetEmailSender, SmtpEmailSender};
+pub use template::{FORUM_MENTION_EMAIL_TEMPLATE_ID, ForumMentionEmailTemplate};

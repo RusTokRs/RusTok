@@ -94,6 +94,15 @@
       "@rustok/product-frontend": [
         "./packages/rustok-product/src/index.tsx"
       ],
+      "@rustok/product-frontend/card-view": [
+        "./packages/rustok-product/src/components/product-card-view.tsx"
+      ],
+      "@rustok/product-relations-frontend": [
+        "./packages/rustok-product-relations/src/index.tsx"
+      ],
+      "@rustok/product-relations-frontend/client": [
+        "./packages/rustok-product-relations/src/client.tsx"
+      ],
       "@rustok/pages-frontend": [
         "./packages/rustok-pages/src/index.tsx"
       ],

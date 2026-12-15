@@ -8,14 +8,15 @@
 - **Email Service & Transport**:
   - `EmailService` (`Disabled`, `Smtp`) providing transactional and template-based email delivery.
   - `EmailConfig` and `SmtpConfig` parsed from environment or configuration profiles.
-  - `SmtpEmailSender` and `TransactionalEmailSender` traits.
+  - `SmtpEmailSender` and the narrow `PasswordResetEmailSender` trait.
 - **Template Rendering**:
-  - `EmailTemplateProvider` leveraging Tera for localized HTML and plain text email rendering.
-  - `RenderedEmail` containing subject, HTML body, and optional plain text content.
-- **Ports & Transports**:
+  - Email owns transport and may render local templates with Tera. A template author need not use Tera.
+- **Public delivery contract** (import from [`rustok-email-ports`](ports/README.md), not this crate):
   - `EmailDeliveryPort` (`send_transactional_email`)
   - `require_email_delivery_policy` enforcing write semantics, deadlines, and idempotency keys.
   - `EmailDeliveryRequest`, `EmailDeliveryReceipt`, `EmailProviderMode`.
+  - `EmailTemplateProvider`, `EmailTemplateError`, and `RenderedEmail` (subject, text and HTML).
+    Template authors depend only on the ports package; hosts attach providers explicitly.
 
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context, call policies, and error types.
@@ -32,7 +33,7 @@
 - `pub enum EmailProviderMode`
 - `pub struct EmailConfig`
 - `pub struct SmtpConfig`
-- `pub struct EmailTemplateProvider`
+- `pub trait EmailTemplateProvider`
 - `ForumMentionEmailTemplate` provides `FORUM_MENTION_EMAIL_TEMPLATE_ID`.
   Its only input is `inbox_url`, an HTTPS link to the authenticated inbox.
 - `pub struct RenderedEmail`

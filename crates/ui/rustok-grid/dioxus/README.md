@@ -93,8 +93,8 @@ Client-side, the grid jumps back to page 1 for you.
 
 ## Deliberate differences from the Leptos adapter
 
-Same components, same props, same markup and the same Tailwind tokens — with
-three renderer-driven deviations:
+The adapters share core types and Tailwind tokens. Dioxus has its own input
+and rendering behavior:
 
 1. **No debounce on text filters.** Dioxus ships no cross-platform timer, and
    this adapter refuses to pull in `gloo-timers`/`futures-timer` just for that.
@@ -113,6 +113,10 @@ three renderer-driven deviations:
 Infinite scrolling keeps the same keyboard-reachable **Load more** action as
 Leptos, while its sentinel uses the `onvisible` special attribute (Dioxus'
 built-in intersection observer — no JavaScript, no `web-sys`).
+For server-controlled pagination, the owner supplies the mode. The page-size
+picker appears when the owner supplies `on_page_size_change`. Column widths
+use a `colgroup` with width attributes, including under a policy that blocks
+inline styles.
 
 ## Accessibility
 
@@ -133,11 +137,7 @@ client tree are identical — the first paint is already the final paint.
 
 ## Build
 
-The crate is intentionally **not** a workspace member (same as
-`rustok-forms-dioxus`): the workspace lockfile is Leptos-only and CI builds with
-`--locked`. Build it from its own directory, or add
-`crates/ui/rustok-grid/dioxus` to `workspace.members` and regenerate
-`Cargo.lock` once Dioxus is meant to ship.
+Run `cargo test --locked -p rustok-grid-dioxus --lib` from the workspace root.
 
 ## License
 

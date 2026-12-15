@@ -48,6 +48,9 @@ pub struct FilteredPublishedProductsRequest {
 /// ignored by the owner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorefrontCatalogFacetsRequest {
+    /// Exact Product-owned Brand membership; the public consumer admits Brand scope first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand_id: Option<Uuid>,
     pub locale: Option<String>,
     pub fallback_locale: Option<String>,
     pub public_channel_slug: Option<String>,
@@ -163,6 +166,14 @@ pub struct StorefrontProductList {
     /// Echo of the applied owner scope, including on empty pages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applied_brand_id: Option<Uuid>,
+    /// Echo of the exact Product tag relation filter, even on empty pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_tag_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_price_filter: Option<crate::StorefrontPriceFilter>,
+    /// Optional owner capability for the query's complete drill-down population.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_filter_available: Option<bool>,
     pub items: Vec<StorefrontProductListItem>,
     pub total: u64,
     pub page: u64,
@@ -276,6 +287,11 @@ pub struct StorefrontCatalogFacetValue {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorefrontCatalogFacet {
+    /// Confirms that this bucket set was computed with the requested Brand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_brand_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_price_filter: Option<crate::StorefrontPriceFilter>,
     pub code: String,
     pub label: String,
     pub value_type: String,
@@ -310,10 +326,17 @@ pub struct ProductAttributeFilter {
 pub struct StorefrontProductListQuery {
     pub search: Option<String>,
     pub category_id: Option<Uuid>,
+    /// Exact tenant-local term identity in the Product-owned tag relation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_id: Option<Uuid>,
     pub sort_by: StorefrontProductSortBy,
     pub sort_direction: StorefrontProductSortDirection,
     pub attribute_filters: Vec<ProductAttributeFilter>,
     pub currency_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_filter: Option<crate::StorefrontPriceFilter>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub probe_price_filter: bool,
     pub page: u64,
     pub per_page: u64,
 }
@@ -323,10 +346,13 @@ impl Default for StorefrontProductListQuery {
         Self {
             search: None,
             category_id: None,
+            tag_id: None,
             sort_by: StorefrontProductSortBy::default(),
             sort_direction: StorefrontProductSortDirection::default(),
             attribute_filters: Vec::new(),
             currency_code: None,
+            price_filter: None,
+            probe_price_filter: false,
             page: 1,
             per_page: 12,
         }
@@ -334,6 +360,21 @@ impl Default for StorefrontProductListQuery {
 }
 
 impl StorefrontProductListQuery {
+    pub fn with_tag_id(mut self, tag_id: Option<Uuid>) -> Self {
+        self.tag_id = tag_id;
+        self
+    }
+
+    pub fn with_price_filter(mut self, price_filter: Option<crate::StorefrontPriceFilter>) -> Self {
+        self.price_filter = price_filter;
+        self
+    }
+
+    pub fn with_price_filter_probe(mut self, enabled: bool) -> Self {
+        self.probe_price_filter = enabled;
+        self
+    }
+
     pub fn with_pagination(mut self, page: u64, per_page: u64) -> Self {
         self.page = page;
         self.per_page = per_page;

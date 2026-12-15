@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-product/contracts/product-fba-registry.json",
   "runner": "scripts/verify/verify-commerce-domain-fba-runtime-smoke.mjs",
   "status": "executable_no_compile",
-  "contract_version": "product.catalog_read.v1",
+  "contract_id": "product.catalog_read",
   "fallback_profiles": ["embedded_native"],
   "degraded_modes": ["generate_from_prompt_only", "skip_catalog_enrichment", "require_operator_review"],
   "cases": [

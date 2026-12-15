@@ -24,7 +24,7 @@
 - Provide GraphQL helper types and error helpers shared across modules.
 - The host-composed GraphQL read authority handle revalidates fresh protected
   reads; missing provider denies. It does not replace owner permission policy.
-- Provide request-level locale and tenant resolution and shared selection of localized owner values.
+- Provide request-level locale and tenant resolution and shared selection of localized owner values. Display selection excludes malformed locale identities and storage-only `und`; storage inventory remains separate.
 - Provide `HostRuntimeContext` for server-side Leptos/native adapters that need host-owned runtime handles without importing a host-wide application context.
 - Provide the tenant-wide Search publication binding under the `runtime` feature.
   Native record owners contribute a visibility port and a factory that receives
@@ -37,7 +37,7 @@
   The optional host public-reader binding accepts a trusted tenant, Channel
   and locale scope and returns admitted records and an opaque continuation.
 - Provide neutral port context/error primitives, policy helpers (`PortCallPolicy`) and typed error constructors for module-owned ports; `rustok-region` and migrated tenant, channel, product, customer, media, workflow, RBAC, tax, fulfillment, payment, pricing, cart, inventory, comments, search, order, index, email delivery, outbox relay, and page-builder publish paths use these shared primitives for FBA read/write boundaries.
-- Own neutral permission contracts (`Permission`, `Action`, `Resource`, and the published `Permission::CATALOG` generated from named constants) and host request-locale policy contracts. Framework-neutral `Accept-Language` field parsing is delegated to `rustok-ui-i18n`; the legacy `extract_locale_tag_from_header` name remains a compatibility re-export.
+- Own neutral permission contracts (`Permission`, `Action`, `Resource`, and the published `Permission::CATALOG` generated from named constants) and host request-locale policy contracts. Framework-neutral `Accept-Language` field parsing is delegated to `rustok-ui-i18n`; `extract_locale_tag_from_header` admits only runtime locales from the shared ranked preferences. Repeated HTTP Accept-Language fields share one byte/range budget and one quality order. Explicit query/header/cookie choices remain single preferences; otherwise the host tries ranked browser preferences against one tenant policy snapshot before using the site default. Browser negotiation retains canonical exclusions and ranked wildcards. The most specific named range controls exclusion, duplicate identities retain highest quality, and only unmatched enabled locales qualify for a positive wildcard. If every installed language is excluded, language negotiation remains advisory and the host serves the site default.
 - Carry typed channel-resolution diagnostics (`channel_id`, `channel_slug`, `channel_resolution_source`, `channel_resolution_trace`) from host middleware into module adapters.
 - Keep web-framework-oriented dependencies out of `rustok-core` while still allowing modular reuse.
 - Stay a thin shared host/API layer. It must not absorb module-specific business logic, resolvers, or controllers.

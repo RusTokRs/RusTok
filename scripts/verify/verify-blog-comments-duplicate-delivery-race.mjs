@@ -47,8 +47,6 @@ for (const marker of [
   'const WORKER_B_APPLICATION_NAME: &str = "rustok_blog_duplicate_race_b";',
   'async fn concurrent_duplicate_envelope_commits_once_and_replays_cleanly()',
   'SELECT id FROM blog_posts WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
-  'let task_a = spawn_projection(worker_a, Arc::clone(&start), envelope.clone());',
-  'let task_b = spawn_projection(worker_b, Arc::clone(&start), envelope.clone());',
   'wait_for_both_workers_to_block(&test_db.control).await?;',
   'lock_txn.commit().await?;',
   'success_count, 2,',
@@ -66,6 +64,10 @@ for (const marker of [
   'SET search_path TO "{schema_name}"',
 ]) {
   requireMarker(harness, marker, harnessPath);
+}
+for (const worker of ['a', 'b']) {
+  const spawn = new RegExp(String.raw`let task_${worker} = spawn_projection\(\s*worker_${worker},\s*Arc::clone\(&start\),\s*envelope\.clone\(\),\s*comments_port\.clone\(\),?\s*\);`);
+  if (!spawn.test(harness)) failures.push(`${harnessPath}: worker ${worker} must use the same envelope, barrier and Comments port`);
 }
 if (!hasBlogProjectionReplay(harness)) {
   failures.push(`${harnessPath}: replay must handle the envelope with an outbox bus built from the replay connection`);

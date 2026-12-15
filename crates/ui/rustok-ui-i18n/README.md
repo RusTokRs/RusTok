@@ -54,15 +54,20 @@ subject to extension grammar, not base-variant uniqueness. Region-qualified requ
 CLDR likely-script spelling even when it matches the language default
 (`ru-RU -> ru-Cyrl-RU -> ru-Cyrl -> ru`). An explicit script is projected to its
 scriptless regional equivalent only when CLDR assigns that same script to the region
-(`en-Latn-GB -> en-GB -> en-001 -> en-Latn -> en`); conflicting scripts are never
+(`en-Latn-GB -> en-GB -> en-001 -> en-Latn-001 -> en-Latn -> en`); conflicting scripts are never
 discarded (`az-Latn-IR` does not fall back through `az-IR`). Same-language regional
 parents from compiled CLDR data precede generic parents
-(`es-MX -> es-Latn-MX -> es-419 -> es-Latn -> es`). Script-specific parent keys
-take precedence (`zh-Hant-MO -> zh-Hant-HK`). A scriptless parent key applies
+(`es-MX -> es-Latn-MX -> es-419 -> es-Latn-419 -> es-Latn -> es`). Script-specific parent keys
+take precedence. Each regional parent is followed by its equivalent script spelling
+(`zh-Hant-HK -> zh-HK`) before broader candidates. A scriptless parent key applies
 only when the request uses the region's likely script. Cross-language ICU data
 inheritance is excluded from product message lookup; host defaults remain separate.
 Unknown `Zzzz` script and `ZZ` region markers retain exact catalog priority but are
 treated as absent for later fallback inference (`pa-Zzzz-PK -> pa-PK -> pa-Arab-PK`).
+An undetermined language (`und`) contributes only its exact extension-free catalog
+identity: `und-CA` never inherits `und` or a region's likely language. Configured
+default and platform fallback are independent, matching the Next adapter's
+structural lookup boundary.
 
 The engine is not limited to English and Russian. The no-argument module macro remains a compatibility
 shortcut for the current two-file modules; new multilingual modules can declare any checked-in set with
@@ -119,7 +124,9 @@ Catalog construction has three explicit modes:
 - `build_fluent_catalog` is the pure lenient rendering convenience path: invalid catalog entries are skipped, while the first **parseable locale input** reserves each normalized locale identity before its FTL payload is parsed. Use the report API for diagnostics; `UiMessages` logs its cached report once. A malformed first payload therefore cannot be silently replaced by a later duplicate; the later duplicate is diagnosed and skipped.
 - `bundle::build_fluent_catalog_report` uses the same lenient behavior but additionally returns typed diagnostics for every skipped entry so startup health code does not need to scrape logs. In a malformed-first collision this preserves both diagnostics in input order: the original bundle failure followed by `DuplicateLocale` for the shadowing entry.
 
-`UiMessages` caches the lenient report once. `initialization_diagnostics()` exposes both skipped-entry
+`UiMessages` caches the lenient report once. Eager and lazy diagnostic logging
+is claimed once without blocking concurrent or reentrant diagnostic readers;
+subscriber execution does not hold a catalog initialization lock. `initialization_diagnostics()` exposes both skipped-entry
 errors and invalid/oversized/missing default-locale configuration from that same initialization; it does
 not rebuild the catalog solely to recover diagnostics.
 
@@ -206,12 +213,13 @@ These are tracked in [`docs/implementation-plan.md`](./docs/implementation-plan.
 and are **not** implemented by the current runtime:
 
 - **Fluent numeric/date formatting has a bounded subset.** Numeric interpolation and
-  `NUMBER` use ICU4X decimal formatting in the source catalog locale, with grouping,
+  `NUMBER` use ICU4X decimal formatting in the source catalog locale, with grouping
+  (`useGrouping: "true"`/`"false"` or numeric `1`/`0`),
   `minimumIntegerDigits` (1–21), minimum/maximum fraction digits (0–19),
   minimum/maximum significant digits (1–21), and cardinal/ordinal selection.
   Explicit rounding uses half-expand and updates the selector value and visible
   fraction scale before plural selection. An explicit maximum fraction precision
-  clamps inherited literal/nested NUMBER scale instead of erasing it. Fraction and significant digit options
+  clamps inherited literal/nested NUMBER scale instead of erasing it. An explicit minimum is a padding floor and retains inherited scale within the maximum. Fraction and significant digit options
   cannot be mixed in the same call. Rounded values must remain representable by
   Fluent's bounded f64/u64 plural contract. Numeric FTL literals (including selector keys and
   function arguments) must preserve their decimal value through Fluent's f64 conversion;
@@ -246,22 +254,31 @@ and are **not** implemented by the current runtime:
   discarding trailing zeroes that fit; a minimum is a padding floor. Numeric
   precision options treat signed zero as zero where zero is within their bounds.
   Direct use of either style as a Fluent selector is rejected. Both use locale-default
-  grouping; currency display is the standard symbol only. ICU4X 2.2's experimental
+  grouping (`useGrouping: "true"` or `1`; disabling grouping is unsupported);
+  currency display is the standard symbol only. ICU4X 2.2's experimental
   formatters are pinned behind private adapters. Accounting patterns, currency name/code
   options, significant-digit percent rounding and full ECMA-402 parity remain pending.
 - **Date/time formatting is a bounded ICU4X subset.** `UiDateTimeFormatter` and
   Fluent `DATETIME` support ISO dates, ISO wall times (optionally UTC Z), and UTC Unix
   milliseconds (integral numeric literals such as `0.0` are also accepted), with date styles
   short/medium/long/full and time styles short/medium.
-  No options means medium date. Without a zone the existing ISO wall-time/UTC
-  behavior is unchanged. An explicit IANA `timeZone` or Rust
+  Literal Fluent options `calendar`, `hourCycle` and `numberingSystem` override the
+  corresponding source-catalog preferences; the input remains ISO Gregorian.
+  A bounded per-bundle preference/style cache isolates these overrides.
+  No options means medium date. Without a zone, offset-free wall times retain
+  their fields and offset-bearing timestamps are converted to UTC, like Unix
+  milliseconds. Both paths accept 1–9 fractional digits. An explicit IANA `timeZone` or Rust
   `format_in_time_zone` / `format_unix_millis_in_time_zone` uses bundled chrono-tz
-  rules, including DST and historical offsets. Zoned strings accept Z, ±HH:MM and
+  rules, including DST and historical offsets. IANA identifiers are ASCII case-insensitive.
+  Zoned strings accept Z, ±HH:MM and
   optional 1–9 fractional digits. Offset-free local times in gaps or overlaps
   are rejected; date-only values are not instants. The host chooses the zone.
   Localized zone-name display, fractional-second display, individual ECMA-402
   fields and time styles long/full remain unsupported. The explicit formatter
   honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
+  Malformed or unrecognized values rejected by ICU4X's strict preference parser
+  return a typed error instead of being silently discarded. Unknown unrelated locale keys
+  and ordinary CLDR language fallback remain governed by ICU4X.
 - **`normalize_admin_locale` is host policy inside this crate.** It collapses
   every request to `ru` or `en` and exists only for packages that have not yet
   migrated to a Fluent catalog. Do not use it in new code.
@@ -308,9 +325,11 @@ are unaffected; the separate runtime resolver limit remains 100 placeables.
 
 Expanded variable schemas are bounded per FTL resource by
 `MAX_SCHEMA_EXPANSION_UNITS` (16,777,216). Each attempted insertion during
-transitive schema materialization charges 64 units plus the variable name's
+transitive public message schema materialization charges 64 units plus the variable name's
 UTF-8 length, before allocating a copy. Repeated references to one target in
-a pattern merge its variables once. Exceeding the budget produces
+a pattern merge its variables once. Private term values and attributes still
+participate in missing-reference and cycle validation, but their local variable
+sets are not materialized or charged as public caller schemas. Exceeding the budget produces
 `BundleBuildError::SchemaExpansionLimit`; it is not a measured memory cap or
 a limit on reference depth, catalog count, or raw FTL source size.
 
@@ -360,3 +379,8 @@ contract through a private, version-pinned ICU4X raw-operands bridge; unsupporte
 plural locales continue to use English rules rather than the generic `und`
 fallback. Arabic six-category cardinal and English ordinal behavior are covered
 by integration regressions.
+
+FTL resources may start with one UTF-8 BOM; LF and CRLF files are supported.
+The leading BOM counts toward the original source-byte limit, and parser
+error offsets retain their original positions. Duplicate-entry rejection is
+unchanged.

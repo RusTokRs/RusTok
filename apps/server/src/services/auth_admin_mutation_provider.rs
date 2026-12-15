@@ -798,6 +798,14 @@ impl ServerAuthAdminMutationProvider {
         tx: &sea_orm::DatabaseTransaction,
         deadline: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), AuthAdminMutationError> {
+        self.check_direct_runtime_deadline_on(tx, deadline).await
+    }
+
+    pub(crate) async fn check_direct_runtime_deadline_on(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        deadline: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), AuthAdminMutationError> {
         self.ensure_user_admin_credential_deadline(tx, Some(deadline))
             .await
     }
@@ -807,6 +815,17 @@ impl ServerAuthAdminMutationProvider {
     /// acquired by `lock_rbac_control_plane_after_identity` only after the
     /// caller has reserved the module composition/slug fence.
     pub(crate) async fn lock_artifact_security_identity_on(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+    ) -> Result<chrono::DateTime<chrono::Utc>, AuthAdminMutationError> {
+        self.lock_direct_runtime_identity_on(tx, tenant_id, actor_id)
+            .await
+    }
+
+    /// Common principal fence for short-lived native or artifact decisions.
+    pub(crate) async fn lock_direct_runtime_identity_on(
         &self,
         tx: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,

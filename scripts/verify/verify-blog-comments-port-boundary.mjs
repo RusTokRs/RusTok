@@ -6,6 +6,7 @@ import './verify-blog-comments-storefront-native-port-injection.mjs';
 import './verify-blog-comments-admin-native-port-injection.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { isCurrentCommentsThreadContract } from './lib/comments-fba-contract.mjs';
 
 const repoRoot = process.env.RUSTOK_VERIFY_REPO_ROOT
   ? path.resolve(process.env.RUSTOK_VERIFY_REPO_ROOT)
@@ -256,7 +257,8 @@ if (fallbackEvidence) {
 const providerOperations = providerRegistry?.ports?.find((entry) => entry.name === 'CommentsThreadPort')?.operations ?? [];
 if (!sameSet(providerOperations, [...expectedOperations, 'set_thread_status'])) failures.push(`${providerRegistryPath}: port operation drift`);
 const dependency = consumerRegistry?.provider_dependencies?.find((entry) => entry.module === 'comments');
-if (!dependency || dependency.port !== 'CommentsThreadPort') failures.push(`${consumerRegistryPath}: Comments dependency drift`);
+if (!dependency || dependency.port !== 'CommentsThreadPort' || ![providerRegistry, dependency].every(isCurrentCommentsThreadContract)
+) failures.push(`${consumerRegistryPath}: Comments dependency drift`);
 if (!sameSet(dependency?.operations ?? [], expectedOperations)) failures.push(`${consumerRegistryPath}: dependency operation drift`);
 if (!sameSet((consumerRegistry?.contract_tests?.cases ?? []).map((entry) => entry.operation), expectedOperations)) {
   failures.push(`${consumerRegistryPath}: contract-test operation drift`);
@@ -455,10 +457,12 @@ if (directBypasses.length > 0) {
   failures.push(`${servicePath}: direct CommentsService bypass ${directBypasses.sort().join('|')}`);
 }
 
+// Rustfmt may wrap a method chain between the lookup and its result check.
+const snapshotPolicyChains = snapshotPolicy.replace(/\s*\n\s*\.(?=await\b|is_some\()/g, '.');
 for (const smokeCase of fallbackEvidence?.fallback_smoke?.cases ?? []) {
   for (const marker of smokeCase.source_markers ?? []) requireMarker(service, marker, `${fallbackEvidencePath}:${smokeCase.operation}`);
   for (const marker of smokeCase.typed_error_markers ?? []) requireMarker(service, marker, `${fallbackEvidencePath}:${smokeCase.operation}:error`);
-  for (const marker of smokeCase.snapshot_markers ?? []) requireMarker(snapshotPolicy, marker, `${fallbackEvidencePath}:${smokeCase.operation}:snapshot`);
+  for (const marker of smokeCase.snapshot_markers ?? []) requireMarker(snapshotPolicyChains, marker, `${fallbackEvidencePath}:${smokeCase.operation}:snapshot`);
   if (!expectedOperations.includes(smokeCase.operation)) failures.push(`${fallbackEvidencePath}: unknown operation ${smokeCase.operation}`);
   if (!(evidence?.fallback_smoke?.degraded_modes ?? []).includes(smokeCase.degraded_mode)) {
     failures.push(`${fallbackEvidencePath}: degraded mode drift for ${smokeCase.operation}`);

@@ -1596,7 +1596,7 @@ fn native_membership_controls_preview_before_mutating_and_keep_the_preview_revis
 }
 
 #[test]
-fn native_membership_previews_render_automatic_additions_separately() {
+fn native_membership_previews_expose_dependencies_without_derived_modules() {
     let admin = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace = admin.join("../..");
     let server = fs::read_to_string(workspace.join("apps/server/src/graphql/queries.rs")).unwrap();
@@ -1609,12 +1609,16 @@ fn native_membership_previews_render_automatic_additions_separately() {
         workspace.join("apps/next-admin/src/features/modules/components/modules-list.tsx"),
     )
     .unwrap();
-    assert!(server.contains("added_connectors: preview.impact.added_connectors"));
-    assert!(transport.contains("retainedDependencies addedConnectors removedConnectors"));
-    assert!(leptos.contains("slugs=plan.added_connectors"));
-    assert!(next.contains("visibleCompositionPreview.plan.addedConnectors"));
-    assert!(leptos.contains("modules.dependency.added_connectors"));
-    assert!(next.contains("dependency.added_connectors"));
+    assert!(server.contains("blocking_dependents: preview.impact.blocking_dependents"));
+    assert!(transport.contains("missingDependencies blockingDependents retainedDependencies"));
+    assert!(leptos.contains("slugs=plan.blocking_dependents"));
+    assert!(next.contains("visibleCompositionPreview.plan.blockingDependents"));
+    for source in [&server, &transport, &leptos, &next] {
+        assert!(!source.contains("added_connectors"));
+        assert!(!source.contains("addedConnectors"));
+        assert!(!source.contains("removed_connectors"));
+        assert!(!source.contains("removedConnectors"));
+    }
 }
 
 #[test]

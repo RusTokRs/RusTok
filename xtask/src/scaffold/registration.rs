@@ -240,7 +240,7 @@ fn validate_registration(
             && entry.path.as_deref() == Some(format!("crates/modules/{name}").as_str())
             && !entry.required
             && entry.runtime == "module"
-            && entry.depends_on.as_deref().unwrap_or_default() == opts.connector_dependencies(),
+            && entry.depends_on.as_deref().unwrap_or_default().is_empty(),
         "module identity",
     )?;
     if opts.mounts_record_admin() {
@@ -307,8 +307,6 @@ fn validate_registration(
     }
     if !opts.skip_server_wire {
         let feature = format!("mod-{slug}");
-        let connector_features =
-            registration_toml::connector_feature_dependencies(opts, &composition)?;
         for relative in [SERVER, DISTRIBUTION] {
             let manifest = read_toml(root, relative)?;
             let dependency = manifest
@@ -332,8 +330,7 @@ fn validate_registration(
                 .with_context(|| {
                     format!("Incomplete scaffold registration: {relative} feature {feature}")
                 })?;
-            let expected =
-                registration_toml::module_feature_edges(opts, relative, &connector_features);
+            let expected = registration_toml::module_feature_edges(opts, relative);
             require(
                 features
                     .iter()

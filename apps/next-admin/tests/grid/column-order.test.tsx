@@ -43,7 +43,7 @@ test('static and paginated admin grids move their own columns and reset only ord
   ];
   const ids = ['name', 'role', 'status', 'actions'] as const;
   let sorted = '';
-  const render = async (hasRole: boolean) => {
+  const render = async (hasRole: boolean, enableColumnReordering?: boolean) => {
     const columns = ids
       .filter((id) => hasRole || id !== 'role')
       .map((id) => ({
@@ -63,6 +63,7 @@ test('static and paginated admin grids move their own columns and reset only ord
             <DataTableStatic
               rows={data}
               columns={columns}
+              enableColumnReordering={enableColumnReordering}
               onSort={(id) => {
                 sorted = id;
               }}
@@ -76,6 +77,7 @@ test('static and paginated admin grids move their own columns and reset only ord
                 accessorKey
               }))}
               totalItems={40}
+              enableColumnReordering={enableColumnReordering}
               pagination={<span>Page 2</span>}
             />
           </FluentProvider>
@@ -105,6 +107,19 @@ test('static and paginated admin grids move their own columns and reset only ord
     );
   const original = ['Ada', 'Editor', 'Active', 'Edit'];
   try {
+    await render(true, false);
+    for (const index of [0, 1]) {
+      assert.equal(grip(index, 'name'), null);
+      assert.deepEqual(cells(index), original);
+    }
+    assert.equal(reset(), undefined);
+    const sortButton =
+      tables()[0].querySelector<HTMLButtonElement>('th button');
+    assert.ok(sortButton);
+    await act(async () => sortButton.click());
+    assert.equal(sorted, 'name');
+    sorted = '';
+
     await render(true);
     assert.equal(tables().length, 2);
     assert.equal(grip(0, 'actions'), null);
@@ -132,6 +147,7 @@ test('static and paginated admin grids move their own columns and reset only ord
     // jsdom has no layout. Only hit testing and pointer capture need a stand-in.
     const source = grip(1, 'name');
     source.setPointerCapture = () => {};
+    source.hasPointerCapture = () => true;
     let hit = grip(0, 'status');
     document.elementFromPoint = () => hit;
     const pointer = async (type: string) =>
@@ -167,10 +183,50 @@ test('static and paginated admin grids move their own columns and reset only ord
     assert.deepEqual(cells(1), original);
     await key(grip(1, 'name'), 'End');
     await key(grip(0, 'name'), 'End');
+    await render(true, false);
+    for (const index of [0, 1]) {
+      assert.equal(grip(index, 'name'), null);
+      assert.deepEqual(cells(index), original);
+    }
+    assert.equal(reset(), undefined);
+
+    await render(true);
+    for (const index of [0, 1]) {
+      assert.deepEqual(cells(index), original);
+      await key(grip(index, 'name'), 'End');
+    }
+
+    const removedGrip = grip(0, 'role');
+    removedGrip.setPointerCapture = () => {};
+    removedGrip.hasPointerCapture = () => true;
+    const dispatchDrag = (element: HTMLElement, type: string) =>
+      element.dispatchEvent(
+        new window.PointerEvent(type, {
+          bubbles: true,
+          pointerId: 9,
+          button: 0,
+          isPrimary: true
+        })
+      );
+    hit = grip(0, 'status');
+    await act(async () => {
+      dispatchDrag(removedGrip, 'pointerdown');
+      dispatchDrag(removedGrip, 'pointermove');
+    });
+    assert.equal(hit.hasAttribute('data-drop-target'), true);
     await render(false);
     assert.deepEqual(cells(0), ['Ada', 'Active', 'Edit']);
     assert.deepEqual(cells(1), ['Ada', 'Active', 'Edit']);
     assert.equal(reset(), undefined);
+    assert.equal(hit.hasAttribute('data-drop-target'), false);
+    const replacement = grip(0, 'name');
+    replacement.setPointerCapture = () => {};
+    replacement.hasPointerCapture = () => true;
+    await act(async () => {
+      dispatchDrag(replacement, 'pointerdown');
+      dispatchDrag(replacement, 'pointerup');
+    });
+    assert.deepEqual(cells(0), ['Active', 'Ada', 'Edit']);
     assert.equal(navigations.length, 0);
   } finally {
     await act(async () => root.unmount());

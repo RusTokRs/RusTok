@@ -1,45 +1,8 @@
+use rustok_email_ports::{EmailTemplateError, EmailTemplateProvider, RenderedEmail};
+
 use crate::error::{EmailError, Result};
 
 pub const FORUM_MENTION_EMAIL_TEMPLATE_ID: &str = "notifications/forum_mention";
-
-/// A rendered, ready-to-send email.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RenderedEmail {
-    pub subject: String,
-    pub text: String,
-    pub html: String,
-}
-
-/// Contract for providing email templates.
-///
-/// Modules that need to send transactional emails (order confirmations,
-/// forum notifications, etc.) implement this trait and register their
-/// templates with the server on startup.
-///
-/// # Template IDs
-/// Convention: `{module_slug}/{action}`, e.g. `commerce/order_confirmed`,
-/// `forum/new_reply`.
-///
-/// For core auth templates the IDs are:
-/// - `auth/password_reset`
-/// - `auth/email_verification` (future)
-/// - `auth/invite` (future)
-pub trait EmailTemplateProvider: Send + Sync {
-    /// A unique prefix for all template IDs provided by this provider.
-    /// Typically the module slug, e.g. `"commerce"`, `"forum"`, `"auth"`.
-    fn namespace(&self) -> &str;
-
-    /// Render a template identified by `template_id` for the given `locale`.
-    ///
-    /// `vars` is a JSON object whose keys depend on the template.
-    /// Returns `None` if this provider doesn't handle the given `template_id`.
-    fn render(
-        &self,
-        template_id: &str,
-        locale: &str,
-        vars: &serde_json::Value,
-    ) -> Option<Result<RenderedEmail>>;
-}
 
 /// Generic copy for the opt-in Forum mention email. It exposes no Forum content.
 pub struct ForumMentionEmailTemplate;
@@ -54,7 +17,7 @@ impl EmailTemplateProvider for ForumMentionEmailTemplate {
         template_id: &str,
         locale: &str,
         vars: &serde_json::Value,
-    ) -> Option<Result<RenderedEmail>> {
+    ) -> Option<std::result::Result<RenderedEmail, EmailTemplateError>> {
         if template_id != FORUM_MENTION_EMAIL_TEMPLATE_ID {
             return None;
         }
@@ -62,7 +25,10 @@ impl EmailTemplateProvider for ForumMentionEmailTemplate {
     }
 }
 
-fn render_forum_mention(locale: &str, vars: &serde_json::Value) -> Result<RenderedEmail> {
+fn render_forum_mention(
+    locale: &str,
+    vars: &serde_json::Value,
+) -> std::result::Result<RenderedEmail, EmailTemplateError> {
     let inbox_url = vars
         .get("inbox_url")
         .and_then(serde_json::Value::as_str)
@@ -76,7 +42,7 @@ fn render_forum_mention(locale: &str, vars: &serde_json::Value) -> Result<Render
                 && url.query().is_none()
                 && url.fragment().is_none()
         })
-        .ok_or_else(|| EmailError::Template("Invalid mention notification inbox link".into()))?;
+        .ok_or(EmailTemplateError::InvalidVariables)?;
 
     let (subject, action) = match rustok_api::locale_primary_language(locale).as_deref() {
         Some("ru") => ("Вас упомянули на форуме", "Открыть уведомления"),

@@ -368,16 +368,18 @@ impl Fixture {
 
     pub(super) async fn verify_local_http(port: u16) -> Result<(), Box<dyn Error>> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let mut conn = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
-        conn.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-            .await?;
-        let mut response = String::new();
-        timeout(
-            Duration::from_secs(4),
-            conn.take(4096).read_to_string(&mut response),
-        )
-        .await??;
-        assert!(response.starts_with("HTTP/1.1 200 "));
+        for route in ["/health", "/health/ready"] {
+            let mut conn = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+            let request = format!("GET {route} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+            conn.write_all(request.as_bytes()).await?;
+            let mut response = String::new();
+            timeout(
+                Duration::from_secs(4),
+                conn.take(4096).read_to_string(&mut response),
+            )
+            .await??;
+            assert!(response.starts_with("HTTP/1.1 200 "), "{route} did not return HTTP 200");
+        }
         Ok(())
     }
 
@@ -386,32 +388,20 @@ impl Fixture {
         password: &str,
         digital_case: bool,
     ) -> Result<(), Box<dyn Error>> {
-        let login = Self::install_fixture_json(
-            port,
-            "/api/auth/login",
-            None,
-            serde_json::json!({"email": "installer@example.invalid", "password": password}),
-        )
-        .await?;
-        let token = login["access_token"]
-            .as_str()
-            .filter(|token| {
-                !token.is_empty()
-                    && token.bytes().all(|byte| {
-                        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
-                    })
-            })
-            .ok_or("installer admin did not receive a token")?;
+        let token = Self::verify_installed_login(port, password).await?;
         let catalog = Self::install_fixture_json(
             port,
             "/api/graphql",
-            Some(token),
+            Some(&token),
             serde_json::json!({"query": "{ moduleRegistry(limit: 100) { moduleSlug } }"}),
         )
         .await?;
-        let rows = catalog["data"]["moduleRegistry"]
-            .as_array()
-            .ok_or("installer administrator could not read the live module catalog")?;
+        let rows = catalog["data"]["moduleRegistry"].as_array().ok_or_else(|| {
+            let message = catalog["errors"][0]["message"]
+                .as_str()
+                .unwrap_or("missing moduleRegistry result");
+            format!("installer administrator could not read the live module catalog: {message}")
+        })?;
         let mut expected = std::collections::BTreeSet::from([
             "auth",
             "cache",
@@ -445,6 +435,29 @@ impl Fixture {
         assert_eq!(rows.len(), expected.len());
         assert_eq!(actual, expected);
         Ok(())
+    }
+
+    pub(super) async fn verify_installed_login(
+        port: u16,
+        password: &str,
+    ) -> Result<String, Box<dyn Error>> {
+        let login = Self::install_fixture_json(
+            port,
+            "/api/auth/login",
+            None,
+            serde_json::json!({"email": "installer@example.invalid", "password": password}),
+        )
+        .await?;
+        login["access_token"]
+            .as_str()
+            .filter(|token| {
+                !token.is_empty()
+                    && token.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+                    })
+            })
+            .map(str::to_owned)
+            .ok_or_else(|| "installer admin did not receive a token".into())
     }
 
     async fn install_fixture_json(

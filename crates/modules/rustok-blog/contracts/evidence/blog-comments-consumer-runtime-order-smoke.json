@@ -26,12 +26,13 @@
       "function": "create_comment_internal",
       "markers": [
         "ensure_post_exists",
-        "comments_thread_port",
-        "create_comment",
-        "comments_write_port_context",
+        "comments_write_port_context(",
+        ".create_comment(",
         "ApiCreateCommentInput",
         "body: input.content",
-        "map_comment_record"
+        "let revalidated",
+        "compensate_created_comment",
+        "Self::map_comment_record(record)"
       ]
     },
     {
@@ -39,9 +40,11 @@
       "function": "list_for_post_with_locale_fallback",
       "markers": [
         "ensure_post_exists",
-        "comments_thread_port",
-        "list_comments_for_target",
-        "comments_read_port_context",
+        "ensure_public_post_visible",
+        ".list_public_comments_for_target(",
+        "comments_public_read_port_context(",
+        ".list_comments_for_target(",
+        "comments_read_port_context(",
         "map_comment_list_item"
       ]
     },
@@ -51,10 +54,11 @@
       "markers": [
         "ApiUpdateCommentInput",
         "body: input.content",
-        "comments_thread_port",
-        "update_comment",
-        "comments_write_port_context",
-        "map_comment_record"
+        "comments_write_port_context(",
+        "check_comment_write_target(",
+        "recover_comment_write(",
+        ".update_comment(",
+        "Self::map_comment_record(record)"
       ]
     },
     {
@@ -62,26 +66,32 @@
       "function": "moderate_comment",
       "markers": [
         "enforce_scope",
-        "comments_thread_port",
-        "get_comment",
-        "comments_read_port_context",
-        "ensure_blog_target",
-        "set_comment_status",
-        "comments_write_port_context",
-        "map_comment_record"
+        "comments_write_port_context(",
+        "check_comment_write_target(",
+        "recover_comment_write(",
+        ".set_comment_status(",
+        "Self::map_comment_record(record)"
       ]
     },
     {
       "operation": "delete_comment",
       "function": "delete_comment",
       "markers": [
-        "comments_thread_port",
-        "get_comment",
-        "comments_read_port_context",
-        "ensure_blog_target",
-        "comments_thread_port",
-        "delete_comment",
-        "comments_write_port_context"
+        "enforce_scope",
+        "comments_write_port_context(",
+        "check_comment_write_target(",
+        "recover_comment_write(",
+        ".delete_comment("
+      ]
+    },
+    {
+      "operation": "get_comment",
+      "function": "check_comment_write_target",
+      "markers": [
+        "comments_read_port_context(",
+        ".get_comment(",
+        "Self::ensure_blog_target",
+        "self.ensure_post_exists"
       ]
     }
   ],

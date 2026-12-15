@@ -61,6 +61,27 @@ impl ModuleStaticNativeLaunchWorkItem {
     }
 }
 
+/// Internal host-side acknowledgement of one exact executable boot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleStaticNativeLaunchBootCommand {
+    pub rollout_id: Uuid,
+    pub node_id: String,
+    pub dispatch_key: Uuid,
+    pub signed_evidence_digest: String,
+    pub process_id: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeLaunchBootReceipt {
+    pub rollout_id: Uuid,
+    pub node_id: String,
+    pub dispatch_key: Uuid,
+    pub signed_evidence_digest: String,
+    pub artifact_digest: String,
+    pub process_id: u32,
+}
+
 impl ModuleStaticNativeLaunchAuthorizationCommand {
     pub const MAX_LIFETIME_SECONDS: i64 = 300;
 }
@@ -154,6 +175,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             Some(dispatch)
                 if dispatch.key == command.dispatch_key
                     && dispatch.actor_id == command.actor_id
+                    && dispatch.booted_pid.is_none()
                     && dispatch.expires_at > now
                     && dispatch.expires_at <= decision.expires_at =>
             {
@@ -230,7 +252,100 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
     }
 }
 
-async fn load_launch_plan(
+/// Atomically bind the still-live owner dispatch to this verified local
+/// process. The verifier runs against the locked owner plan in this same
+/// transaction; it must check the independent signature and measured target.
+/// This acknowledges boot only, not workers, traffic, readiness, or activation.
+pub async fn record_native_launch_boot(
+    db: &DatabaseConnection,
+    command: ModuleStaticNativeLaunchBootCommand,
+    verify: impl FnOnce(
+        &ModuleStaticNativeLaunchPlan,
+    ) -> Result<(), ModuleStaticDistributionRolloutError>,
+) -> Result<ModuleStaticNativeLaunchBootReceipt, ModuleStaticDistributionRolloutError> {
+    if command.rollout_id.is_nil()
+        || command.dispatch_key.is_nil()
+        || command.process_id == 0
+        || !valid_text(&command.node_id, MAX_NODE_ID_BYTES)
+        || !valid_digest(&command.signed_evidence_digest)
+    {
+        return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+    }
+    let tx = native_drain_transaction(db).await?;
+    let plan = load_launch_plan(&tx, command.rollout_id, &command.node_id).await?;
+    let decision = load_launch_decision(&tx, &plan, &command.signed_evidence_digest)
+        .await?
+        .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
+    let dispatch = decision
+        .dispatch
+        .filter(|dispatch| dispatch.key == command.dispatch_key && dispatch.booted_pid.is_none())
+        .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
+    verify(&plan)?;
+    let now = rollout_lease_database_now(&tx).await?;
+    if dispatch.expires_at <= now || decision.expires_at <= now {
+        return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
+    }
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    let updated = tx.execute_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("UPDATE module_static_native_launch_authorizations SET booted_pid = {}, booted_at = {}
+            WHERE rollout_id = {} AND dispatch_key = {} AND booted_pid IS NULL",
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4)),
+        vec![
+            i64::from(command.process_id).into(),
+            backend.datetime_value(now),
+            backend.uuid_value(command.rollout_id),
+            backend.uuid_value(command.dispatch_key),
+        ],
+    )).await.map_err(store_error)?;
+    if updated.rows_affected() != 1 {
+        return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
+    }
+    tx.commit().await.map_err(store_error)?;
+    Ok(ModuleStaticNativeLaunchBootReceipt {
+        rollout_id: command.rollout_id,
+        node_id: command.node_id,
+        dispatch_key: command.dispatch_key,
+        signed_evidence_digest: command.signed_evidence_digest,
+        process_id: command.process_id,
+        artifact_digest: plan.candidate_artifact_digest,
+    })
+}
+
+/// Reload the exact paused PID using the same current owner heads and drain
+/// receipt as launch. Its consumed boot dispatch is not a worker deadline.
+pub(super) async fn load_confirmed_native_boot(
+    tx: &DatabaseTransaction,
+    boot: &ModuleStaticNativeLaunchBootReceipt,
+) -> Result<(ModuleStaticNativeLaunchPlan, Uuid, DateTime<Utc>), ModuleStaticDistributionRolloutError>
+{
+    if boot.rollout_id.is_nil()
+        || boot.dispatch_key.is_nil()
+        || boot.process_id == 0
+        || !valid_text(&boot.node_id, MAX_NODE_ID_BYTES)
+        || !valid_digest(&boot.signed_evidence_digest)
+        || !valid_digest(&boot.artifact_digest)
+    {
+        return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+    }
+    let plan = load_launch_plan(tx, boot.rollout_id, &boot.node_id).await?;
+    if plan.candidate_artifact_digest != boot.artifact_digest {
+        return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
+    }
+    let decision = load_launch_decision(tx, &plan, &boot.signed_evidence_digest)
+        .await?
+        .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
+    let dispatch = decision
+        .dispatch
+        .filter(|dispatch| {
+            dispatch.key == boot.dispatch_key
+                && dispatch.booted_pid == Some(i64::from(boot.process_id))
+        })
+        .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
+    Ok((plan, dispatch.actor_id, decision.expires_at))
+}
+
+pub(super) async fn load_launch_plan(
     tx: &DatabaseTransaction,
     rollout_id: Uuid,
     node_id: &str,
@@ -257,15 +372,17 @@ async fn load_launch_plan(
     })
 }
 
-struct LaunchDecision {
-    expires_at: DateTime<Utc>,
-    dispatch: Option<LaunchDispatch>,
+pub(super) struct LaunchDecision {
+    pub(super) signed_evidence_digest: String,
+    pub(super) expires_at: DateTime<Utc>,
+    pub(super) dispatch: Option<LaunchDispatch>,
 }
 
-struct LaunchDispatch {
-    key: Uuid,
-    actor_id: Uuid,
+pub(super) struct LaunchDispatch {
+    pub(super) key: Uuid,
+    pub(super) actor_id: Uuid,
     expires_at: DateTime<Utc>,
+    pub(super) booted_pid: Option<i64>,
 }
 
 async fn load_launch_decision(
@@ -273,29 +390,37 @@ async fn load_launch_decision(
     plan: &ModuleStaticNativeLaunchPlan,
     signed_evidence_digest: &str,
 ) -> Result<Option<LaunchDecision>, ModuleStaticDistributionRolloutError> {
+    Ok(load_current_launch_decision(tx, plan)
+        .await?
+        .filter(|decision| decision.signed_evidence_digest == signed_evidence_digest))
+}
+
+pub(super) async fn load_current_launch_decision(
+    tx: &DatabaseTransaction,
+    plan: &ModuleStaticNativeLaunchPlan,
+) -> Result<Option<LaunchDecision>, ModuleStaticDistributionRolloutError> {
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     tx.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!(
-            "SELECT expires_at, dispatch_key, dispatch_actor_id, dispatch_expires_at
+            "SELECT signed_evidence_digest, expires_at, dispatch_key, dispatch_actor_id, dispatch_expires_at, booted_pid
             FROM module_static_native_launch_authorizations WHERE rollout_id = {} AND node_id = {}
-                AND launch_plan_digest = {} AND signed_evidence_digest = {}",
+                AND launch_plan_digest = {}",
             backend.placeholder(1),
             backend.placeholder(2),
             backend.placeholder(3),
-            backend.placeholder(4)
         ),
         vec![
             backend.uuid_value(plan.candidate.rollout_id),
             plan.node_id.clone().into(),
             plan.launch_plan_digest.clone().into(),
-            signed_evidence_digest.to_owned().into(),
         ],
     ))
     .await
     .map_err(store_error)?
     .map(|row| {
         Ok(LaunchDecision {
+            signed_evidence_digest: row.try_get("", "signed_evidence_digest").map_err(store_error)?,
             expires_at: backend
                 .datetime_from_row(&row, "expires_at")
                 .map_err(store_error)?,
@@ -308,6 +433,7 @@ async fn load_launch_decision(
                     expires_at: backend
                         .datetime_from_row(&row, "dispatch_expires_at")
                         .map_err(store_error)?,
+                    booted_pid: row.try_get("", "booted_pid").map_err(store_error)?,
                 }),
             },
         })

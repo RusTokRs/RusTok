@@ -453,6 +453,72 @@ OAuth issuance that finished before releasing the target user lock.
 - the operator-facing admin overview lives in `rustok-rbac-admin` and is structured as FFA `core` + native-only `transport` + `ui/leptos` adapter;
 - new public RBAC surfaces and event contracts require synchronization of module docs, server docs and verification plan.
 
+## Native module role grant protection
+
+Native declarations are collected by the native registry and do not confer a
+grant. The RBAC-owned `rbac_native_role_permissions` relation reserves a separate,
+tenant/role-bound relation for exact grants. The existing RBAC control plane
+exposes `setNativeRolePermission` for direct tenant administrators with
+`modules:manage` in both admitted and locked live authority. The mutation
+requires an enabled declaring module for a grant and permits explicit revocation
+even when a declaration is dormant. Its tenant-scoped request UUID may be
+replayed only against the exact original actor, role, key, and action. The
+stored operation and its one durable generation advance are committed in
+the same transaction as the change; no-op operations keep a receipt but do
+not advance the generation. V1 does not consume these native keys. The composed
+host exposes `NativePermissionDecisionHandle` for native callers. It takes the
+user and tenant from the live direct request, checks registered module ownership
+and current tenant enablement, then resolves the exact persisted role grant under
+the credential, composition and actor role fences. It does not carry permission
+claims and it is not a write-transaction capability. The decision only locks
+existing composition and rolls back its transaction, so a first read cannot
+publish an initial lifecycle cursor and invalidate its own request snapshot.
+
+### Focused external native HTTP regression
+
+Run the RBAC smoke from a RusToK checkout with Python 3.11+, Rust, OpenSSL,
+and PostgreSQL server tools available to a non-root user. It uses an isolated
+worktree for the test composition and fresh loopback PostgreSQL for each run.
+It does not change the original checkout or run the full CI suite.
+
+```bash
+(
+set -e
+runner="$PWD/crates/modules/rustok-rbac/scripts/smoke-external-native-rbac.py"
+scratch="$(mktemp -d)"
+trap 'if [ -e "$scratch/checkout/.git" ]; then git worktree remove --force "$scratch/checkout"; fi
+      rm -rf -- "$scratch"' EXIT
+python3 "$runner" prepare "$scratch/checkout"
+(
+  cd "$scratch/checkout"
+  export RUSTOK_MODULES_MANIFEST="$PWD/.rbac-smoke-modules.toml"
+  cargo tree --edges normal -p rustok-server --no-default-features \
+    --features mod-external_classifieds -i external-classifieds-native
+  CARGO_TARGET_DIR="$scratch/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
+    cargo build --locked -p rustok-server --no-default-features \
+      --features mod-external_classifieds --bin rustok-server
+)
+python3 "$runner" run --server "$scratch/target/debug/rustok-server" \
+  --modules-manifest "$scratch/checkout/.rbac-smoke-modules.toml"
+)
+```
+
+Use `--pg-bin` and optionally `--pg-share` if the PostgreSQL tools are not
+discoverable through `pg_config`. The build and run must use the same module
+manifest. The external fixture declares its own permission and uses the
+public native decision port. The test logs in normally, requires the first
+native read to deny without creating a lifecycle cursor (no retries), then
+checks grant, revoke and replay. It exercises the native host, not promotion
+admission or deployment. The generated fixture is never a production module.
+
+The existing module-administration gate now covers roles with artifact or
+native grants, both when listing eligible roles and while holding the role or
+membership fences for an operation. An invitation carries no direct-session
+authority and cannot convey a role with either kind of grant. Role deletion
+must explicitly revoke native grants first; migration rollback refuses to
+drop a nonempty grant relation. Static role grants and artifact release grants
+are not changed by this preparation.
+
 ## Artifact authorization lifecycle and teardown
 
 Artifact authorization rows fail closed under parent lifecycle changes:

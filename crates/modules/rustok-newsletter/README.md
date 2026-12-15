@@ -14,29 +14,20 @@ subscriber lists.
 
 Newsletter is a standalone bounded context, not a sub-feature of any source module:
 
-- **Subscriber management** — opt-in/opt-out, double opt-in, suppression
+- **Subscriber management** — subscription state, confirmation and suppression; confirmation tokens are checked, but delivery is not yet wired
 - **Campaign lifecycle** — draft → scheduled → sending → sent / cancelled
 - **Content aggregation** — source modules implement `NewsletterContentProvider`
-- **Delivery** — uses `EmailDeliveryPort` from `rustok-email` as transport
+- **Delivery** — not wired; future delivery goes through `rustok-email-ports`, not the Email implementation
 
 ### Cross-Module Integration
 
-Source modules integrate through typed ports, not direct dependencies:
-
-```
-rustok-newsletter-api  ← contracts (ContentProvider trait, ports)
-       ↑
-rustok-newsletter      ← implementation (subscribers, campaigns, delivery)
-       ↑
-rustok-blog            ← implements NewsletterContentProvider
-rustok-forum           ← implements NewsletterContentProvider
-rustok-commerce        ← implements NewsletterContentProvider
-```
-
-### Dependencies
-
-- `rustok-email` — transport (`EmailDeliveryPort`)
-- `rustok-newsletter-api` — cross-boundary contracts
+The [ports package](ports/README.md) exposes `NewsletterCampaignPort` and
+`NewsletterContentProvider`. The subscriber adapter remains in the owner crate. Resolve the embedded campaign port with
+`rustok_newsletter_ports::embedded::campaign_port_from_host` after the host applies module extensions. The port
+requires the effective module-policy reader and trusted tenant-bound user
+grants. Native sources register through their standard module hook, without server changes or a connector. See the
+[provider registration guide](ports/README.md#contributing-content-from-a-native-module) and
+[campaign registry](contracts/newsletter-fba-registry.json).
 
 ## Module Layout
 

@@ -677,11 +677,12 @@ const STOREFRONT_CORE_SOURCE = `
 pub fn build_catalog_facet_codes(options: &ProductCatalogSearchOptions) -> Vec<String> {
     let mut codes: Vec<String> = Vec::new();
     for option in &options.attribute_options {
-        let code = option.value.trim();
-        if code.is_empty() || codes.iter().any(|existing| existing == code) {
+        let code = option.value.trim().to_ascii_lowercase();
+        if code.is_empty() || code.len() > 128 || codes.contains(&code) {
             continue;
         }
-        codes.push(code.to_string());
+        codes.push(code);
+        if codes.len() == MAX_PRODUCT_CATALOG_FACET_CODES { break; }
     }
     codes
 }
@@ -785,9 +786,10 @@ export function buildCatalogFacetCodes(
 ): string[] {
   const codes: string[] = [];
   for (const option of options.attributeOptions ?? []) {
-    const code = (option.value ?? "").trim();
-    if (code.length === 0 || codes.includes(code)) continue;
+    const code = normalizedAttributeCode(option.value);
+    if (!/^[a-z0-9_-]{1,128}$/.test(code) || codes.includes(code)) continue;
     codes.push(code);
+    if (codes.length === MAX_GRID_FACETS) break;
   }
   return codes;
 }
@@ -1395,13 +1397,16 @@ test("both hosts derive the requested codes from the options they render", () =>
     const body = braceBodyAfter(source, declaration);
     assert.ok(body.includes(".trim()"), `${declaration} must trim option codes`);
     assert.ok(
-      body.includes("codes.iter().any(|existing| existing == code)"),
+      body.includes(declaration.includes("admin")
+        ? "codes.iter().any(|existing| existing == code)"
+        : "codes.contains(&code)"),
       `${declaration} must drop duplicate option codes`,
     );
   }
   const nextBody = braceBodyAfter(nextFacets, "export function buildCatalogFacetCodes(");
   assert.ok(nextBody.includes("codes.includes(code)"), "the next builder must drop duplicates");
-  assert.ok(nextBody.includes('(option.value ?? "").trim()'), "the next builder must trim codes");
+  assert.ok(nextBody.includes("normalizedAttributeCode(option.value)"), "the next builder must normalize codes");
+  assert.ok(nextBody.includes("codes.length === MAX_GRID_FACETS"), "the next builder must bound owner requests");
 
   assert.match(
     read("crates/modules/rustok-product/storefront/src/transport/graphql_adapter.rs"),
@@ -1414,7 +1419,7 @@ test("both hosts derive the requested codes from the options they render", () =>
   assert.match(adminUi, /if facet_codes\.is_empty\(\) \{/);
   assert.match(
     read("apps/next-frontend/src/app/[locale]/products/page.tsx"),
-    /buildCatalogFacetCodes\(searchOptions\)/,
+    /buildCatalogFacetCodes\(options\)/,
   );
   assert.match(read(NEXT_PRODUCTS), /if \(codes\.length === 0\) return \[\];/);
 });

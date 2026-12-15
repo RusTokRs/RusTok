@@ -162,8 +162,9 @@ the drain-only client credentials under
 as the normal controller configuration. It uses the same controller endpoint
 but must not reuse the execution certificate.
 
-The supervisor polls for an already approved owner decision for its exact
-running predecessor. One dispatch key may be replayed within the original
+While its existing child serves, the opt-in supervisor keeps polling the
+preparation-only port for the next image. It separately polls for an already
+approved, time-bounded owner decision for its exact running predecessor. One dispatch key may be replayed within the original
 15-second maximum, without extending the window. It rechecks the assignment,
 actual local health and controller authorization before removing ingress.
 A missing, expired or unavailable dispatch leaves the process serving under its
@@ -178,9 +179,15 @@ worker and traffic admission are separate and not implemented by this hook.
 The agent library can claim the separately authorized successor through its
 execution connection and rehash the exact materialized monolith under the
 bounded dispatch. It checks the retained stop receipt and signed evidence
-digest, and revalidation cannot extend the deadline. The stock daemon does
-not start a successor from this preparation; its host-side signature,
-database binding, worker and traffic handoff are still required.
+digest, and revalidation cannot extend the deadline. The supervisor API can
+start the verified executable in paused `native-managed-update` mode under
+the same launch fence. The PID receipt proves signed PostgreSQL/owner boot,
+not HTTP readiness. Its guard can send one separately authorized worker
+decision to that PID over the private pipe; the reply confirms consumption,
+not startup. The application can then report live and ready on the explicit
+loopback port. The opt-in supervisor can now deliver the separately
+authorized worker decision and verify diagnostic readiness. It does not
+orchestrate traffic, ingress or the Active transition.
 
 On Linux, the ignored agent test
 `planned_stop_records_the_real_exit_without_failure_and_quarantines_uncertain_write`
@@ -220,6 +227,88 @@ The installer-persistence test
 `RUSTOK_NATIVE_AGENT_TEST_TLS_DIR` (including the execution certificate) to
 exercise the positive report against the real owner with a verified test
 HTTP child. It leaves the rollout at Activating, without an installer receipt.
+
+## Paused successor handoff
+
+For the existing `native_first_install` supervisor, explicitly enable
+`maintenance_drain` and provision its distinct drain credential. The
+optional `successor` object in the same config takes `handoff_file`,
+`signed_evidence_file`, `operations_release_id`, `loopback_port` and
+`environment` (the dedicated successor runtime allowlist). Set
+`RUSTOK_ARTIFACT_NODE_AGENT_LAUNCH_PUBLIC_KEY` independently. Use absolute
+paths and atomically publish the JSON returned by `install update-launch`
+only after the old exit has been acknowledged. The saved file is a hint:
+it must match the exact clean receipt retained by this running supervisor,
+both signed evidence hashes, the node and the tool release. Only the
+execution mTLS identity can claim the separately authorized launch.
+
+The supervisor waits up to five minutes after the confirmed exit for a usable
+handoff and owner dispatch. A missing, stale or mismatched handoff does not
+launch a process. A valid handoff permits one boot attempt under the
+existing exclusive fence;
+uncertain boot does not allow another attempt. This mode retains the exact
+paused child for up to five minutes, until shutdown or a child failure.
+Without `worker_handoff_file`, it never sends worker admission. With that
+optional distinct absolute path, publish the JSON from `install update-workers`
+atomically for this boot. The agent rejects expired or mismatched delivery
+before sending one worker frame. The server still verifies and consumes the
+durable one-use decision. After the exact acknowledgement the supervisor
+probes `/health/ready` for up to 30 seconds within the same five-minute hold,
+checking that the same PID owns the exact loopback listener. The hold ends
+with a clean drain on timeout; an unexpected exit stays fenced. There is
+no business admission without a separate traffic handoff, no Active
+report, and no automatic crash/restart resumption.
+
+The optional `traffic` object requires `worker_handoff_file` and two fresh,
+separate absolute paths: `observation_file` and `handoff_file`. Use a
+trusted local directory on a filesystem supporting hard links; publication
+is atomic and refuses to overwrite an existing observation. The signer's
+runner reads this one observation, and delivers the separately authorized
+`install update-traffic` output atomically to the second path. The agent
+rejects substitution of the sample, port or PID and sends at most one V
+frame after the worker acknowledgement. During the exact window it verifies
+`/health` and `/health/ready` directly on the same owned listener. Use a private
+backend port without a reverse proxy; the supervisor rejects reusing the
+predecessor's ingress port. Without a separate ingress publication or
+serving transition the supervisor drains on expiry; providing only the
+diagnostic observation never admits traffic.
+
+The optional `successor.ingress` configuration requires `traffic` and a
+distinct nonzero `port` on IPv4 loopback, different from the backend and
+the predecessor's ingress. Keep it outside public reverse-proxy routing.
+Provision separate absolute `request_file`, `handoff_file` and
+`receipt_file` in a trusted local directory. The request is written
+without replacement after V is acknowledged and both direct probes pass.
+Atomically deliver the output of `install update-ingress` to the handoff
+path. The agent claims the exact publication over execution mTLS before
+binding, verifies both health routes through the bridge, and writes the
+owner-acknowledged measurement receipt without replacement. That receipt
+is evidence only. Expiry, withdrawal, lost authority or failed measurement
+closes the port and existing connections. Unless separately configured
+for renewal, the stock path stops at the temporary publication. Neither
+mode marks the rollout Active.
+
+## Successor serving lease
+
+Set the optional absolute `successor.ingress.serving_handoff_file`
+distinct from the other exchange files to keep the same IPv4 loopback
+listener after temporary publication. A signer must read the original
+ingress receipt, independently call `install update-serving` with its
+signed decision and atomically deliver the JSON handoff while both the
+receipt and publication are still live. By default no renewable handoff
+is read. The same execution mTLS principal reads that grant, and the existing child
+must acknowledge the exact handoff over its private pipe before the
+listener's deadline changes. Reads of the same generation never extend it.
+Only a successful next-generation renewal based on fresh `/health` and
+`/health/ready` measurements through the same bridge can extend it. Failure
+to confirm current authority or meet the deadline closes the listener and
+its connections. Production signer provisioning, public routing and
+the `Active` transition remain separate.
+
+The Linux test `successor_bridge_retains_listener_and_withdraws_on_serving_lease_loss`
+uses a verified local test child, a test-owned Modules port and disposable
+execution mTLS credentials in `RUSTOK_NATIVE_AGENT_TEST_TLS_DIR`. It needs
+no real database or instance credentials.
 
 ## Dynamic sandbox mode
 

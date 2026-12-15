@@ -35,7 +35,7 @@ pub const TENANT_CACHE_GENERATION_CHANNEL: &str = "tenant.cache.generation.v1";
 /// Invalidation-record key for platform-wide module policy events (security
 /// state, static distribution releases): there is no single tenant to
 /// invalidate, so listeners drop every cached effective policy.
-const PLATFORM_POLICY_INVALIDATION_KEY: &str = "platform";
+pub(crate) const PLATFORM_POLICY_INVALIDATION_KEY: &str = "platform";
 const LISTENER_RESTART_DELAY: Duration = Duration::from_secs(1);
 const GENERATION_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
 const PREFLIGHT_GENERATION: u64 = 1;

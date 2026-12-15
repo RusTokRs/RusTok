@@ -20,6 +20,7 @@ taxonomy = { version_req = ">=0.1.0" }
 channel = { version_req = ">=0.1.0" }
 
 [settings]
+storefront_home_page_id = { type = "string", default = "", max = 36, description = "Legacy setting for installations without channels. For channel sites, use Pages → Homepages. UUID of a published Page Builder page for the Blog homepage, independent of the website homepage. Leave empty for the standard Blog view." }
 comments_mode = { type = "string", default = "open", options = ["disabled", "read_only", "open"], description = "Controls the Blog public comment surface without changing the Comments module lifecycle." }
 use_reactions = { type = "boolean", default = false, description = "Use the shared Reactions module for Blog post reactions." }
 
@@ -79,7 +80,7 @@ leptos_locales_path = "storefront/locales"
 [fba.consumer]
 registry = "contracts/blog-fba-registry.json"
 profile = "blog_post_comments"
-provider_contracts = ["comments.thread.v1"]
+provider_contracts = ["comments.thread"]
 context = "rustok_api::ports::PortContext"
 error = "rustok_api::ports::PortError"
 fallback_profiles = []

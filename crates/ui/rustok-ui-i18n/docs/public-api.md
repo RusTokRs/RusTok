@@ -184,11 +184,19 @@ for Fluent plural selection. The formatter does not select a host locale or own 
 
 `UiDateTimeFormatter::new(locale, date_style, time_style)` accepts at least one `UiDateStyle`
 (short, medium, long, full) or `UiTimeStyle` (short, medium). `format` accepts bounded ISO dates
-and wall times; `format_unix_millis` displays UTC instants. `DateTimeFormatError` carries no raw
+and wall times, plus offset-bearing timestamps converted to UTC. Both datetime paths accept
+1–9 fractional digits. `format_unix_millis` displays UTC instants. `DateTimeFormatError` carries no raw
 input. Fluent `DATETIME($date, dateStyle: "long", timeStyle: "short")` uses the source catalog
 locale, with numeric values interpreted as UTC milliseconds. No machine time-zone inference.
+Invalid recognized Unicode date/time preferences return `DateTimeFormatError::InvalidPreference`
+from the direct formatter constructor; normal CLDR locale fallback remains engine-owned.
+Fluent DATETIME also accepts literal `calendar`, `hourCycle` and `numberingSystem`
+preferences, for example `DATETIME($instant, dateStyle: "long", calendar: "buddhist")`.
+They override only the corresponding source-catalog preferences, not the input calendar
+or catalog language. The style cache remains finite (14 default combinations plus at most
+64 explicit preference/style combinations per bundle). ICU4X owns data availability.
 
-For an explicit IANA zone, use `format_in_time_zone(value, zone)` or
+For an explicit IANA zone (ASCII case-insensitive identifier), use `format_in_time_zone(value, zone)` or
 `format_unix_millis_in_time_zone(millis, zone)`, or `DATETIME($instant, timeZone: "Europe/Paris")`.
 The latter takes a catalog-literal zone; dynamically chosen user zones use the Rust API.
 Zoned strings require time fields, and may include Z, ±HH:MM and 1–9 fractional digits.

@@ -66,4 +66,15 @@ const docsResult = run(missingDocs);
 if (docsResult.status === 0) fail('expected docs regression to fail');
 if (!`${docsResult.stderr}${docsResult.stdout}`.includes('README missing invocation trace evidence')) fail('docs fixture failed for the wrong reason');
 
+const legacyInvocation = copyFixture('legacy-contract');
+const legacyTracePath = path.join(legacyInvocation, 'crates/modules/rustok-search/contracts/evidence/search-runtime-invocation-trace.json');
+const legacy = JSON.parse(fs.readFileSync(legacyTracePath, 'utf8'));
+legacy.contract_version = `${legacy.contract_id}.v1`;
+delete legacy.contract_id;
+fs.writeFileSync(legacyTracePath, JSON.stringify(legacy, null, 2));
+const legacyResult = run(legacyInvocation);
+if (legacyResult.status === 0 || !legacyResult.stderr.includes('invocation trace contract identity drift')) {
+  fail('expected legacy-only invocation metadata to fail its contract identity check');
+}
+
 console.log('[verify-search-fba-runtime-invocation.test] fixture coverage passed');

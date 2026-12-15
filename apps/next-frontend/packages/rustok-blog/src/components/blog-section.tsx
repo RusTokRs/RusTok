@@ -1,16 +1,17 @@
 import { RichTextHtml } from '@rustok/richtext/view';
 import { getTranslations } from '@rustok/next-fluent/server';
 
-import { storefrontGraphql } from '@/shared/lib/graphql';
+import { storefrontGraphql } from '@/shared/lib/graphql.server';
 import { fetchPublishedPost, fetchPublishedPosts } from "../api/posts";
 import { BlogCommentsSection } from './blog-comments-section';
 import { blogCommentsMessageKey } from "../utils/comments-availability";
 import { PostCard } from "./post-card";
 
-export async function BlogSection({ tenantId, tenantSlug, locale, selectedSlug }: {
+export async function BlogSection({ tenantId, tenantSlug, locale, selectedSlug, indexHref }: {
   tenantId: string | null;
   tenantSlug: string | null;
   locale: string;
+  indexHref?: string;
   selectedSlug: string | null;
 }) {
   if (!tenantId) return null;
@@ -67,7 +68,13 @@ export async function BlogSection({ tenantId, tenantSlug, locale, selectedSlug }
       </div>
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {posts.map((post) => (
-          <PostCard key={post.id} post={post} href={post.slug ? `/${locale}?slug=${encodeURIComponent(post.slug)}` : null} />
+          <PostCard
+            key={post.id}
+            post={post}
+            locale={locale}
+            indexHref={indexHref}
+            href={post.slug ? `/${locale}?slug=${encodeURIComponent(post.slug)}` : null}
+          />
         ))}
       </div>
     </div>

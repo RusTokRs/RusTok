@@ -30,7 +30,7 @@ use crate::{
     ModuleEffectivePolicyMaintenanceInput, ModuleLifecycleDbWriter,
     ModuleStaticDistributionAuthorizer, ModuleStaticDistributionReleaseAuthorizer,
     ModuleStaticDistributionReleaseVerifier, ModuleStaticDistributionRolloutAuthorizer,
-    ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionWorkerAuthorizer,
+    ModuleStaticDistributionWorkerAuthorizer,
     ModuleStaticPromotionAuthorizer, OciReleaseAdmissionService, ReleaseAdmissionIntentJournal,
     SeaOrmArtifactBindingExecutionAuditReader, SeaOrmArtifactBindingIdempotencyStore,
     SeaOrmArtifactDataCapabilityBrokerResolver, SeaOrmArtifactDataExportService,
@@ -322,6 +322,8 @@ impl ModuleControlPlane {
         )
     }
 
+    /// Topology selection is required by rollout requests, not by operator
+    /// inspection or authorization of an already selected native drain.
     pub fn static_distribution_rollout<A, T>(
         &self,
         authorizer: A,
@@ -329,7 +331,6 @@ impl ModuleControlPlane {
     ) -> SeaOrmModuleStaticDistributionRolloutService<A, T>
     where
         A: ModuleStaticDistributionRolloutAuthorizer,
-        T: ModuleStaticDistributionTopologyResolver,
     {
         SeaOrmModuleStaticDistributionRolloutService::with_infrastructure(
             self.db.clone(),

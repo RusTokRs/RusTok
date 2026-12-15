@@ -489,6 +489,7 @@ fn test_icon_set_is_unique_and_non_empty() {
         IconName::ChevronLeft,
         IconName::ChevronRight,
         IconName::ChevronUp,
+        IconName::Copy,
         IconName::Eye,
         IconName::EyeOff,
         IconName::Key,

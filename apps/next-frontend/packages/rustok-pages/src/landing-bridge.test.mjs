@@ -73,13 +73,14 @@ function fixture(host, reducedMotion = false, initialModules = "product,cart,com
   root.candidates = [inner, nested];
   const buy = new Element({ 'data-fly-action': '{"kind":"emit_event","event":"buy_now"}' }, root);
   const catalog = new Element({ 'data-fly-action': '{"kind":"emit_event","event":"catalog:open"}' }, root);
+  const product = new Element({ 'data-fly-action': '{"kind":"emit_event","event":"product:open"}' }, root);
   const openCart = new Element({ 'data-fly-action': '{"kind":"emit_event","event":"cart:open"}' }, root);
   const trigger = new Element({ 'data-fly-island': 'cart_trigger' }, root);
   const count = new Element({ 'data-fly-island': 'cart_count' }, root);
   const provider = new Element({ 'data-fly-island': 'cart_trigger', 'data-fly-action': '{"kind":"provider_action","action":"open"}' }, root);
   const initialCandidates = root.querySelectorAll.bind(root);
   root.querySelectorAll = (selector) => selector.includes('data-fly-action')
-    ? [buy, catalog, openCart, trigger, count, provider] : initialCandidates(selector);
+    ? [buy, catalog, product, openCart, trigger, count, provider] : initialCandidates(selector);
   const navigations = [];
   const cartEvents = [];
   const view = {
@@ -116,6 +117,7 @@ function fixture(host, reducedMotion = false, initialModules = "product,cart,com
       isProductEnabled: productEnabled,
       isCartEnabled: cartEnabled,
       openCatalog: (query) => navigations.push(query.size ? `${catalogHref}?${query}` : catalogHref),
+      openProduct: (id, query) => navigations.push(`${catalogHref}/${id}?${query}`),
       openCart() { cartEvents.push("rustok:cart:open"); },
       closeCart() { cartEvents.push("rustok:cart:close"); },
       toggleCart() { cartEvents.push("rustok:cart:toggle"); },
@@ -147,11 +149,40 @@ function fixture(host, reducedMotion = false, initialModules = "product,cart,com
     if (host === 'next') syncLandingCommerceActions(root, productEnabled(), cartEnabled());
     else view.listeners['rustok:storefront:enabled-modules']({ detail: "product" });
   };
-  return { click, emit, navigate, navigations, catalogHref, inner, nested, link, buy, catalog, openCart,
+  return { click, emit, navigate, navigations, catalogHref, inner, nested, link, buy, catalog, product, openCart,
     trigger, count, provider, cartEvents, changeModules, errors };
 }
 
 for (const host of ['next', 'leptos']) {
+  test(`${host}: product action uses the active locale and optionally pins a variant without Cart`, () => {
+    const f = fixture(host, false, "product");
+    const productId = "AAAAAAAA-1111-4111-8111-111111111111";
+    const variantId = "BBBBBBBB-2222-4222-8222-222222222222";
+    const id = productId.toLowerCase();
+    const path = host === "next" ? `${f.catalogHref}/${id}` : f.catalogHref;
+    f.emit("product:open", { productId }, "emit_event", f.product);
+    f.emit("product:open", { productId, variantId }, "emit_event", f.product);
+    f.emit("product:open", { productId, variantId }, "provider_action", f.product);
+    assert.deepEqual(f.navigations, [
+      `${path}?product_id=${id}`,
+      `${path}?product_id=${id}&variant_id=${variantId.toLowerCase()}`,
+    ]);
+    assert.deepEqual(f.cartEvents, []);
+    assert.equal(f.product.hasAttribute("data-fly-host-cart-disabled"), false);
+
+    for (const payload of [
+      {}, { productId: "00000000-0000-0000-0000-000000000000" },
+      { productId, variantId: null }, { productId, variantId: "/products/another" },
+      { productId, href: "/another" }, { productId, quantity: 1 },
+    ]) f.emit("product:open", payload, "emit_event", f.product);
+    assert.equal(f.navigations.length, 2);
+    assert.deepEqual(f.errors, Array(6).fill("product_handoff_invalid"));
+
+    f.changeModules("cart,commerce");
+    assert.equal(f.product.hasAttribute("data-fly-host-product-disabled"), true);
+    f.emit("product:open", { productId }, "emit_event", f.product);
+    assert.equal(f.navigations.length, 2);
+  });
   test(`${host}: catalog action ignores authored destinations and provider actions`, () => {
     const { emit, navigations, catalogHref } = fixture(host);
     emit('catalog:open', { href: '/other' }, 'provider_action');

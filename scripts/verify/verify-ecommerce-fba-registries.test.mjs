@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,7 +27,7 @@ const createFixtureRoot = ({
     module: moduleSlug,
     role: 'provider',
     status: 'boundary_ready',
-    contract_version: 'pricing.read_projection.v1',
+    contract_id: 'pricing.read_projection',
     ports: [
       {
         name: 'PricingReadPort',
@@ -84,11 +84,11 @@ const createFixtureRoot = ({
     module: 'commerce',
     role: 'orchestrator_consumer',
     status: 'in_progress',
-    contract_version: 'commerce.checkout_orchestration.fba.v1',
+    contract_id: 'commerce.checkout_orchestration',
     providers: [
       {
         module: moduleSlug,
-        contract_version: registry.contract_version,
+        contract_id: registry.contract_id,
         registry: 'crates/modules/rustok-pricing/contracts/pricing-fba-registry.json',
         ports: ['PricingReadPort'],
         profiles: ['checkout_pricing_projection'],
@@ -117,12 +117,12 @@ const createFixtureRoot = ({
   write('docs/modules/registry.md', '| `pricing` | admin + storefront | `in_progress` | `in_progress` | `core_transport_ui` | `crates/modules/rustok-pricing/docs/implementation-plan.md` (`crates/modules/rustok-pricing/contracts/pricing-fba-registry.json`) |\n| `commerce` | admin + storefront | `in_progress` | `in_progress` | `core_transport_ui` | `crates/modules/rustok-commerce/docs/implementation-plan.md` (`crates/modules/rustok-commerce/contracts/commerce-fba-registry.json`) |\n');
   write('crates/modules/rustok-pricing/contracts/pricing-fba-registry.json', `${JSON.stringify(registry, null, 2)}\n`);
   write('crates/modules/rustok-pricing/docs/implementation-plan.md', '# Plan\n- FBA status: `boundary_ready`\n`pricing-fba-registry.json`\n');
-  write('crates/modules/rustok-pricing/rustok-module.toml', '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_version = "pricing.read_projection.v1"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n');
+  write('crates/modules/rustok-pricing/rustok-module.toml', '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_id = "pricing.read_projection"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n');
   write('crates/modules/rustok-pricing/Cargo.toml', `[dependencies]\n${apiDependency}\n`);
   write('crates/modules/rustok-pricing/src/lib.rs', 'pub mod ports;\npub use ports::*;\n');
   write('crates/modules/rustok-pricing/src/ports.rs', 'use rustok_api::{PortCallPolicy, PortContext, PortError};\ntrait PricingReadPort {\n  fn resolve_product_price(&self, context: PortContext) -> Result<(), PortError>;\n}\nimpl PricingReadPort for crate::PricingService { fn resolve_product_price(&self, context: PortContext) -> Result<(), PortError> { context.require_policy(PortCallPolicy::read())?; Ok(()) } }\n');
   write('crates/modules/rustok-commerce/contracts/commerce-fba-registry.json', `${JSON.stringify(commerceRegistry, null, 2)}\n`);
-  write('crates/modules/rustok-commerce/rustok-module.toml', '[fba.consumer]\nregistry = "contracts/commerce-fba-registry.json"\n');
+  write('crates/modules/rustok-commerce/rustok-module.toml', '[fba.consumer]\nregistry = "contracts/commerce-fba-registry.json"\ncontract_id = "commerce.checkout_orchestration"\n');
   write('crates/modules/rustok-commerce/docs/implementation-plan.md', '# Plan\ncommerce-fba-registry.json\ncrates/modules/rustok-pricing/contracts/pricing-fba-registry.json\n');
   write('crates/modules/rustok-commerce/src/lib.rs', 'pub mod fba;\n');
   write('crates/modules/rustok-commerce/src/fba.rs', 'pub const COMMERCE_FBA_REGISTRY_JSON: &str = include_str!("../contracts/commerce-fba-registry.json");\n');
@@ -320,8 +320,25 @@ test('verifyEcommerceFbaRegistries rejects write operations without write semant
   );
 });
 
+test('Pricing rejects stale IDs and duplicate version fields in the provider or consumer', () => {
+  const cases = [
+    { mutateRegistry(entry) { entry.contract_id += '.v1'; } },
+    { mutateRegistry(entry) { entry.contract_version = `${entry.contract_id}.v1`; } },
+    { mutateCommerceRegistry(registry) { registry.providers[0].contract_id += '.v1'; } },
+    { mutateCommerceRegistry(registry) {
+      const entry = registry.providers[0];
+      entry.contract_version = `${entry.contract_id}.v1`;
+    } },
+  ];
+  for (const fixture of cases) {
+    const root = createFixtureRoot(fixture);
+    assert.throws(() => verifyEcommerceFbaRegistries({ root, modules: [moduleSlug] }), {
+      name: EcommerceFbaRegistryVerificationError.name,
+      message: /pricing.*contract identity drift/,
+    });
+  }
+});
 
-const providerSpiContractVersion = 'pricing.read_projection.v1+provider_spi.v1';
 
 const providerSpiMetadata = (overrides = {}) => ({
   status: 'manual_baseline_locked',
@@ -342,7 +359,6 @@ const providerSpiMetadata = (overrides = {}) => ({
 const createProviderSpiFixtureRoot = ({ providerSpi = providerSpiMetadata(), mutateCommerceRegistry } = {}) =>
   createFixtureRoot({
     mutateRegistry(registry) {
-      registry.contract_version = providerSpiContractVersion;
       registry.provider_spi = providerSpi;
     },
     mutateCommerceRegistry,
@@ -358,7 +374,7 @@ const writeProviderSpiFixtureFiles = (root, providerSource = compliantProviderSo
   );
   writeFileSync(
     join(rootPath, 'crates/modules/rustok-pricing/rustok-module.toml'),
-    '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_version = "pricing.read_projection.v1+provider_spi.v1"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n',
+    '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_id = "pricing.read_projection"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n',
   );
   writeFileSync(join(rootPath, 'crates/modules/rustok-pricing/src/providers.rs'), providerSource);
 };
@@ -397,7 +413,7 @@ test('verifyEcommerceFbaRegistries rejects provider SPI sources outside owner mo
   const rootPath = fileURLToPath(root);
   writeFileSync(
     join(rootPath, 'crates/modules/rustok-pricing/rustok-module.toml'),
-    '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_version = "pricing.read_projection.v1+provider_spi.v1"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n',
+    '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_id = "pricing.read_projection"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n',
   );
 
   assert.throws(
@@ -464,7 +480,7 @@ const createOrderFixtureRoot = ({ withImplMetadata = false, withOwnerImpl = fals
     module: 'order',
     role: 'provider',
     status: 'in_progress',
-    contract_version: 'order.checkout_completion.v1',
+    contract_id: 'order.checkout_completion',
     ports: [
       {
         name: 'CheckoutCompletionPort',
@@ -528,8 +544,8 @@ const createOrderFixtureRoot = ({ withImplMetadata = false, withOwnerImpl = fals
 
   write('docs/modules/registry.md', '| `order` | admin + storefront | `in_progress` | `in_progress` | `core_transport_ui` | `crates/modules/rustok-order/docs/implementation-plan.md` (`crates/modules/rustok-order/contracts/order-fba-registry.json`) |\n| `commerce` | admin + storefront | `in_progress` | `in_progress` | `core_transport_ui` | `crates/modules/rustok-commerce/docs/implementation-plan.md` (`crates/modules/rustok-commerce/contracts/commerce-fba-registry.json`) |\n');
   write('crates/modules/rustok-order/contracts/order-fba-registry.json', `${JSON.stringify(registry, null, 2)}\n`);
-  write('crates/modules/rustok-order/docs/implementation-plan.md', '# Plan\n- FBA status: `boundary_ready`\n`order-fba-registry.json`\n');
-  write('crates/modules/rustok-order/rustok-module.toml', '[fba.provider]\nregistry = "contracts/order-fba-registry.json"\ncontract_version = "order.checkout_completion.v1"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n');
+  write('crates/modules/rustok-order/docs/implementation-plan.md', '# Plan\n- FBA status: `in_progress`\n`order-fba-registry.json`\n');
+  write('crates/modules/rustok-order/rustok-module.toml', '[fba.provider]\nregistry = "contracts/order-fba-registry.json"\ncontract_id = "order.checkout_completion"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n');
   write('crates/modules/rustok-order/Cargo.toml', '[dependencies]\nrustok-api.workspace = true\n');
   write('crates/modules/rustok-order/src/lib.rs', 'pub mod ports;\npub use ports::*;\n');
   write('crates/modules/rustok-order/src/ports.rs', `use rustok_api::{PortContext, PortError};\ntrait CheckoutCompletionPort {\n  fn complete_checkout(&self, context: PortContext) -> Result<(), PortError>;\n  fn read_checkout_result(&self, context: PortContext) -> Result<(), PortError>;\n  fn read_order_status(&self, context: PortContext) -> Result<(), PortError>;\n}\n${implSource}`);
@@ -539,11 +555,11 @@ const createOrderFixtureRoot = ({ withImplMetadata = false, withOwnerImpl = fals
     module: 'commerce',
     role: 'orchestrator_consumer',
     status: 'in_progress',
-    contract_version: 'commerce.checkout_orchestration.fba.v1',
+    contract_id: 'commerce.checkout_orchestration',
     providers: [
       {
         module: 'order',
-        contract_version: registry.contract_version,
+        contract_id: registry.contract_id,
         registry: 'crates/modules/rustok-order/contracts/order-fba-registry.json',
         ports: ['CheckoutCompletionPort'],
         profiles: ['checkout_completion_orchestration'],
@@ -558,8 +574,8 @@ const createOrderFixtureRoot = ({ withImplMetadata = false, withOwnerImpl = fals
     },
   };
   write('crates/modules/rustok-commerce/contracts/commerce-fba-registry.json', `${JSON.stringify(commerceRegistry, null, 2)}\n`);
-  write('crates/modules/rustok-commerce/rustok-module.toml', '[fba.consumer]\nregistry = "contracts/commerce-fba-registry.json"\n');
-  write('crates/modules/rustok-commerce/docs/implementation-plan.md', '# Plan\ncommerce-fba-registry.json\n');
+  write('crates/modules/rustok-commerce/rustok-module.toml', '[fba.consumer]\nregistry = "contracts/commerce-fba-registry.json"\ncontract_id = "commerce.checkout_orchestration"\n');
+  write('crates/modules/rustok-commerce/docs/implementation-plan.md', '# Plan\ncommerce-fba-registry.json\ncrates/modules/rustok-order/contracts/order-fba-registry.json\n');
   write('crates/modules/rustok-commerce/src/lib.rs', 'pub mod fba;\n');
   write('crates/modules/rustok-commerce/src/fba.rs', 'pub const COMMERCE_FBA_REGISTRY_JSON: &str = include_str!("../contracts/commerce-fba-registry.json");\n');
 
@@ -588,4 +604,55 @@ test('verifyEcommerceFbaRegistries rejects premature order source impl without r
       message: 'order CheckoutCompletionPort in-process implementation requires runtime_verified checkout_completion_owner_path evidence',
     },
   );
+});
+
+test('Order checkout completion uses one current owner and consumer ID', () => {
+  const root = createOrderFixtureRoot();
+  try {
+    const verify = () => verifyEcommerceFbaRegistries({ root, modules: ['order'] });
+    assert.doesNotThrow(verify);
+    const consumerPath = new URL('crates/modules/rustok-commerce/contracts/commerce-fba-registry.json', root);
+    const commerce = JSON.parse(readFileSync(consumerPath, 'utf8'));
+    const provider = commerce.providers.find((entry) => entry.module === 'order');
+    const current = provider.contract_id;
+    provider.contract_id = `${current}.v1`;
+    writeFileSync(consumerPath, JSON.stringify(commerce));
+    assert.throws(verify, /commerce provider order contract identity drift/);
+    provider.contract_id = current;
+    provider.contract_version = `${current}.v1`;
+    writeFileSync(consumerPath, JSON.stringify(commerce));
+    assert.throws(verify, /commerce provider order contract identity drift/);
+  } finally {
+    rmSync(fileURLToPath(root), { recursive: true, force: true });
+  }
+});
+
+test('Commerce uses one current checkout orchestration ID', () => {
+  for (const mutateCommerceRegistry of [
+    (entry) => { entry.contract_id += '.fba.v1'; },
+    (entry) => { entry.contract_version = entry.contract_id; },
+  ]) {
+    const root = createFixtureRoot({ mutateCommerceRegistry });
+    try {
+      assert.throws(() => verifyEcommerceFbaRegistries({ root, modules: [moduleSlug] }),
+        /commerce consumer registry contract identity drift/);
+    } finally {
+      rmSync(fileURLToPath(root), { recursive: true, force: true });
+    }
+  }
+  const root = createFixtureRoot();
+  try {
+    const manifestPath = new URL('crates/modules/rustok-commerce/rustok-module.toml', root);
+    const manifest = readFileSync(manifestPath, 'utf8');
+    for (const broken of [
+      manifest.replace('contract_id', 'contract_version'),
+      manifest + 'contract_version = "commerce.checkout_orchestration"\n',
+    ]) {
+      writeFileSync(manifestPath, broken);
+      assert.throws(() => verifyEcommerceFbaRegistries({ root, modules: [moduleSlug] }),
+        /commerce manifest consumer contract identity drift/);
+    }
+  } finally {
+    rmSync(fileURLToPath(root), { recursive: true, force: true });
+  }
 });

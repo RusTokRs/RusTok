@@ -105,6 +105,20 @@ endpoint URLs and provider error text. `rustok-modules` owns the catalog port;
 - The extractor fails closed when canonical tenant/locale evidence is missing or when auth/channel tenant identity disagrees with the resolved tenant.
 - Query locale extraction uses the workspace-approved `url::form_urlencoded` parser before locale normalization, preserving standard URL percent-decoding.
 
+## Delivered result: runtime locale and display provenance
+
+- HTTP preferences and defaults enforce runtime locale admission, including
+  ranked Accept-Language selection. Invalid locale identities never compare equal.
+- Repeated Accept-Language fields share the parser's aggregate byte and range
+  bounds. The host receives ranked runtime preferences without re-parsing and
+  admits them against one tenant policy snapshot before using the default.
+- Browser negotiation retains canonical exclusions and ranked wildcards. The most specific named range controls exclusion, duplicate identities retain highest quality, and only unmatched enabled locales qualify for a positive wildcard. If every installed language is excluded, language negotiation remains advisory and the host serves the site default.
+- Shared display selection excludes malformed locale identities and storage-only
+  `und`, preserves ordered locale fallback and normalizes each scanned row once.
+  Storage inventory and repair remain separate from display admission.
+- Source regressions authored; compilation, tests and consumer runtime evidence
+  remain pending.
+
 ## Verification
 
 - `npm run verify:api:surface-contract`

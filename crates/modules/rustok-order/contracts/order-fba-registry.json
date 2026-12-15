@@ -3,7 +3,7 @@
   "module": "order",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "order.checkout_completion.v1",
+  "contract_id": "order.checkout_completion",
   "ports": [
     {
       "name": "CheckoutCompletionPort",

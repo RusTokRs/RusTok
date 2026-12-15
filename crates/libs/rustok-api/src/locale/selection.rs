@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::{PLATFORM_FALLBACK_LOCALE, TenantLocale, locale_tags_match, normalize_locale_tag};
+use super::{PLATFORM_FALLBACK_LOCALE, RuntimeLocale, TenantLocale, normalize_locale_tag};
 
 pub struct ResolvedLocale<'a, T> {
     pub item: Option<&'a T>,
@@ -27,55 +27,48 @@ pub fn resolve_by_locale_with_fallback<'a, T, F>(
 where
     F: Fn(&T) -> &str,
 {
-    if let Some(item) = items
-        .iter()
-        .find(|item| locale_tags_match(locale_of(item), requested))
-    {
-        return ResolvedLocale {
-            item: Some(item),
-            effective_locale: normalized_locale_or_raw(requested),
+    let requested = RuntimeLocale::new(requested).ok();
+    let fallback = fallback_locale.and_then(|locale| RuntimeLocale::new(locale).ok());
+    let mut best: Option<(&T, (u8, RuntimeLocale))> = None;
+
+    // Unknown provenance and malformed rows are not display translations.
+    // Normalize once per row; rank the tenant and platform defaults ahead of
+    // the deterministic lexical fallback, independently of database row order.
+    for item in items {
+        let Ok(locale) = RuntimeLocale::new(locale_of(item)) else {
+            continue;
         };
+        if requested.as_ref() == Some(&locale) {
+            return ResolvedLocale {
+                item: Some(item),
+                effective_locale: locale.into_inner(),
+            };
+        }
+        let rank = if fallback.as_ref() == Some(&locale) {
+            0
+        } else if locale.as_str() == PLATFORM_FALLBACK_LOCALE {
+            1
+        } else {
+            2
+        };
+        let key = (rank, locale);
+        if best.as_ref().is_none_or(|(_, current)| &key < current) {
+            best = Some((item, key));
+        }
     }
 
-    if let Some(fallback_locale) = fallback_locale
-        && fallback_locale != requested
-        && let Some(item) = items
-            .iter()
-            .find(|item| locale_tags_match(locale_of(item), fallback_locale))
-    {
+    if let Some((item, (_, locale))) = best {
         return ResolvedLocale {
             item: Some(item),
-            effective_locale: normalized_locale_or_raw(fallback_locale),
-        };
-    }
-
-    if let Some(item) = items
-        .iter()
-        .find(|item| locale_tags_match(locale_of(item), PLATFORM_FALLBACK_LOCALE))
-    {
-        return ResolvedLocale {
-            item: Some(item),
-            effective_locale: PLATFORM_FALLBACK_LOCALE.to_string(),
-        };
-    }
-
-    // Database queries are not ordered unless an ORDER BY is explicit. The
-    // final fallback therefore cannot depend on slice insertion/query order.
-    // Locale identity is the only owner-neutral ordering key available here,
-    // so choose the lexicographically smallest normalized locale.
-    if let Some(item) = items
-        .iter()
-        .min_by_key(|item| normalized_locale_or_raw(locale_of(item)))
-    {
-        return ResolvedLocale {
-            item: Some(item),
-            effective_locale: normalized_locale_or_raw(locale_of(item)),
+            effective_locale: locale.into_inner(),
         };
     }
 
     ResolvedLocale {
         item: None,
-        effective_locale: normalized_locale_or_raw(requested),
+        effective_locale: requested
+            .map(RuntimeLocale::into_inner)
+            .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_owned()),
     }
 }
 
@@ -166,6 +159,29 @@ mod tests {
         assert_eq!(resolved.effective_locale, "de");
         assert_eq!(reversed_resolved.item.map(|item| item.locale), Some("de"));
         assert_eq!(reversed_resolved.effective_locale, "de");
+    }
+
+    #[test]
+    fn display_selection_never_uses_unknown_or_malformed_provenance() {
+        let items = [
+            LocalizedItem { locale: "und" },
+            LocalizedItem { locale: "!" },
+            LocalizedItem { locale: "zu" },
+        ];
+        for requested in ["und", "!", "fr"] {
+            let resolved =
+                resolve_by_locale_with_fallback(&items, requested, Some("und"), |item| item.locale);
+            assert_eq!(resolved.item.map(|item| item.locale), Some("zu"));
+            assert_eq!(resolved.effective_locale, "zu");
+        }
+
+        let resolved = resolve_by_locale(&items[..2], "fr", |item| item.locale);
+        assert!(resolved.item.is_none());
+        assert_eq!(resolved.effective_locale, "fr");
+
+        let resolved = resolve_by_locale(&items[..2], "und", |item| item.locale);
+        assert!(resolved.item.is_none());
+        assert_eq!(resolved.effective_locale, "en");
     }
 
     #[test]

@@ -426,6 +426,34 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
         .await
         .unwrap();
 
+    service.bind_module(web_channel.id, crate::dto::BindChannelModuleInput {
+        module_slug: "blog".into(), is_enabled: false, settings: None,
+    }).await.unwrap();
+    service.bind_module(web_channel.id, crate::dto::BindChannelModuleInput {
+        module_slug: "commerce".into(), is_enabled: true, settings: None,
+    }).await.unwrap();
+    let available = vec!["blog".to_owned(), "pages".to_owned()];
+    let storefront_context = |channel: &crate::ChannelResponse| rustok_api::ChannelContext {
+        id: channel.id, tenant_id: channel.tenant_id, slug: channel.slug.clone(), name: channel.name.clone(),
+        is_active: channel.is_active, status: channel.status.as_str().to_owned(),
+        target_type: None, target_value: None, settings: serde_json::Value::Null,
+        resolution_source: rustok_api::ChannelResolutionSource::Host, resolution_trace: Vec::new(),
+    };
+    let request_for = |channel: &crate::ChannelResponse| rustok_api::RequestContext {
+        tenant_id, user_id: None, channel_id: Some(channel.id), channel_slug: Some(channel.slug.clone()),
+        channel_resolution_source: Some(rustok_api::ChannelResolutionSource::Host),
+        locale: "en".to_owned(), correlation_id: "storefront-availability".to_owned(),
+    };
+    assert_eq!(service.admit_storefront_modules(
+        tenant_id, &request_for(&web_channel), Some(&storefront_context(&web_channel)), available.clone(),
+    ).await.unwrap(), vec!["pages".to_owned()]);
+    assert_eq!(service.admit_storefront_modules(
+        tenant_id, &request_for(&default_channel), Some(&storefront_context(&default_channel)), available.clone(),
+    ).await.unwrap(), available);
+    assert!(service.admit_storefront_modules(
+        tenant_id, &request_for(&web_channel), Some(&storefront_context(&foreign_channel)), available.clone(),
+    ).await.is_err());
+
     let public_port = crate::in_process_public_module_read_port(db.clone());
     {
         use rustok_channel_ports::{

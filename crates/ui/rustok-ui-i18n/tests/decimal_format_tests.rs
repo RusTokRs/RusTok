@@ -389,6 +389,14 @@ fn maximum_fraction_digits_clamps_inherited_scale_without_erasing_it() {
     const SOURCE: &str = r#"
 kept = { NUMBER(1.00, maximumFractionDigits: 3) }
 clamped = { NUMBER(1.000, maximumFractionDigits: 1) }
+minimum-floor = { NUMBER(1.00, minimumFractionDigits: 1) }
+minimum-extended = { NUMBER(1.0, minimumFractionDigits: 3) }
+minimum-clamped = { NUMBER(1.000, minimumFractionDigits: 0, maximumFractionDigits: 1) }
+nested-floor = { NUMBER(NUMBER($n, minimumFractionDigits: 3), minimumFractionDigits: 1) }
+minimum-plural = { NUMBER(1.00, minimumFractionDigits: 0) ->
+    [one] one
+   *[other] other
+}
 nested = { NUMBER(NUMBER($n, minimumFractionDigits: 2), maximumFractionDigits: 3) }
 plural = { NUMBER(1.00, maximumFractionDigits: 3) ->
     [one] one
@@ -403,6 +411,11 @@ plural = { NUMBER(1.00, maximumFractionDigits: 3) ->
     for (key, expected) in [
         ("kept", "1.00"),
         ("clamped", "1.0"),
+        ("minimum-floor", "1.00"),
+        ("minimum-extended", "1.000"),
+        ("minimum-clamped", "1.0"),
+        ("nested-floor", "1.000"),
+        ("minimum-plural", "other"),
         ("nested", "1.00"),
         ("plural", "other"),
     ] {
@@ -648,5 +661,444 @@ fn vendored_fluent_plural_resolution_reports_invalid_operands_without_panicking(
             )),
             "invalid plural operands must produce a typed resolver error"
         );
+    }
+}
+
+#[test]
+fn plural_rules_preserve_visible_scale_and_source_locale() {
+    const SOURCE: &str = r#"
+cardinal = { $n ->
+    [zero] zero
+    [one] one
+    [two] two
+    [few] few
+    [many] many
+   *[other] other
+}
+scaled = { NUMBER($n, minimumFractionDigits: 2) ->
+    [one] one
+    [few] few
+    [many] many
+   *[other] other
+}
+ordinal = { NUMBER($n, type: "ordinal") ->
+    [one] one
+    [two] two
+    [few] few
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[
+        ("en", SOURCE),
+        ("ru", SOURCE),
+        ("ar", SOURCE),
+        ("ja", SOURCE),
+    ];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (locale, key, n, expected) in [
+        ("en", "ordinal", 22.0, "two"),
+        ("en", "ordinal", -23.0, "few"),
+        ("en", "ordinal", 11.0, "other"),
+        ("en", "scaled", 1.0, "other"),
+        ("ru", "cardinal", 21.0, "one"),
+        ("ru", "cardinal", -22.0, "few"),
+        ("ru", "cardinal", 11.0, "many"),
+        ("ru", "scaled", 1.0, "other"),
+        ("ar", "cardinal", 0.0, "zero"),
+        ("ar", "cardinal", 2.0, "two"),
+        ("ar", "cardinal", 7.0, "few"),
+        ("ar", "cardinal", 15.0, "many"),
+        ("ja", "cardinal", 1.0, "other"),
+        ("de", "ordinal", 22.0, "two"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some(locale), key, Some(&args)),
+            lazy.try_format(Some(locale), key, Some(&args)),
+            prepared.try_format(Some(locale), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{locale} {key} {n}");
+        }
+    }
+}
+
+#[test]
+fn raw_plural_resolution_reports_unnormalized_rounding_options() {
+    use fluent_bundle::resolver::ResolverError;
+    use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
+    use fluent_bundle::{FluentArgs, FluentBundle, FluentError, FluentResource};
+
+    let resource = FluentResource::try_new(
+        "value = { $n ->\n    [one] one\n   *[other] other\n}\n".to_string(),
+    )
+    .unwrap();
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_resource(resource).unwrap();
+    let pattern = bundle.get_message("value").unwrap().value().unwrap();
+    let mut args = FluentArgs::new();
+    args.set(
+        "n",
+        FluentNumber::new(
+            1.4,
+            FluentNumberOptions {
+                maximum_fraction_digits: Some(0),
+                ..Default::default()
+            },
+        ),
+    );
+    let mut errors = Vec::new();
+    let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        FluentError::ResolverError(ResolverError::InvalidNumber)
+    )));
+}
+
+#[test]
+fn raw_resolver_rejects_lossy_literals_and_numeric_only_selector_bypasses() {
+    use fluent_bundle::resolver::ResolverError;
+    use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
+    use fluent_bundle::{FluentArgs, FluentBundle, FluentError, FluentResource};
+
+    const SOURCE: &str = r#"
+literal = { 1.0000000000000001 }
+key = { $n ->
+    [1.0000000000000001] wrong
+   *[other] other
+}
+exact = { $n ->
+    [1] exact
+   *[other] other
+}
+default-only = { $n ->
+   *[other] other
+}
+valid = { $n ->
+    [1.00] exact
+   *[other] other
+}
+"#;
+    let resource = FluentResource::try_new(SOURCE.to_string()).unwrap();
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_resource(resource).unwrap();
+    let mut args = FluentArgs::new();
+    args.set("n", 1);
+    for key in ["literal", "key"] {
+        let pattern = bundle.get_message(key).unwrap().value().unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                FluentError::ResolverError(ResolverError::InvalidNumber)
+            )),
+            "{key}"
+        );
+    }
+    let pattern = bundle.get_message("valid").unwrap().value().unwrap();
+    let mut errors = Vec::new();
+    assert_eq!(
+        bundle.format_pattern(pattern, Some(&args), &mut errors),
+        "exact"
+    );
+    assert!(errors.is_empty());
+
+    args.set(
+        "n",
+        FluentNumber::new(
+            1.0,
+            FluentNumberOptions {
+                maximum_fraction_digits: Some(0),
+                ..Default::default()
+            },
+        ),
+    );
+    for key in ["exact", "default-only"] {
+        let pattern = bundle.get_message(key).unwrap().value().unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                FluentError::ResolverError(ResolverError::InvalidNumber)
+            )),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn decimal_grouping_accepts_numeric_boolean_flags_without_changing_selection() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    const SOURCE: &str = r#"
+off = { NUMBER($n, useGrouping: 0) }
+on = { NUMBER($n, useGrouping: 1) }
+signed-off = { NUMBER($n, useGrouping: -0) }
+text-off = { NUMBER($n, useGrouping: "false") }
+text-on = { NUMBER($n, useGrouping: "true") }
+nested = { NUMBER(NUMBER($n, useGrouping: 0), useGrouping: 1) }
+inherited = { NUMBER(NUMBER($n, useGrouping: 0)) }
+selected = { NUMBER($n, useGrouping: 0) ->
+    [1234] exact
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE), ("de", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(n = 1234);
+    for (locale, grouped) in [("en", "1,234"), ("de", "1.234")] {
+        for (key, expected) in [
+            ("off", "1234"),
+            ("on", grouped),
+            ("signed-off", "1234"),
+            ("text-off", "1234"),
+            ("text-on", grouped),
+            ("nested", grouped),
+            ("inherited", "1234"),
+            ("selected", "exact"),
+        ] {
+            for result in [
+                eager.try_format(Some(locale), key, Some(&args)),
+                lazy.try_format(Some(locale), key, Some(&args)),
+                prepared.try_format(Some(locale), key, Some(&args)),
+            ] {
+                assert_eq!(result.unwrap(), expected, "{locale} {key}");
+            }
+        }
+    }
+    for option in ["2", "-1", "0.5", "\"0\"", "\"1\""] {
+        let source = format!("value = {{ NUMBER($n, useGrouping: {option}) }}\n");
+        assert!(matches!(
+            build_fluent_bundle("en", &source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en", &source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+    }
+}
+
+#[test]
+fn raw_numeric_padding_limit_is_fatal_for_arguments_and_function_results() {
+    use fluent_bundle::{
+        FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue,
+        resolver::ResolverError,
+        types::{FluentNumber, FluentNumberOptions},
+    };
+    use rustok_ui_i18n::MAX_FORMATTED_BYTES;
+
+    const SOURCE: &str = "value = { $n }\ncallback = { PAD() }\nsafe = Safe\n";
+    let number = |minimum| {
+        FluentNumber::new(
+            1.5,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(minimum),
+                ..Default::default()
+            },
+        )
+    };
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle
+        .add_function("PAD", move |_, _| FluentValue::Number(number(usize::MAX)))
+        .unwrap();
+    bundle
+        .add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap())
+        .unwrap();
+
+    let limit = MAX_FORMATTED_BYTES;
+    let mut args = FluentArgs::new();
+    let value = bundle.get_message("value").unwrap();
+    let pattern = value.value().unwrap();
+    // "1." plus exactly limit - 2 fractional digits fills the buffer.
+    args.set("n", FluentValue::Number(number(limit - 2)));
+    let mut errors = Vec::new();
+    assert_eq!(
+        bundle
+            .format_pattern(pattern, Some(&args), &mut errors)
+            .len(),
+        limit
+    );
+    assert!(errors.is_empty());
+
+    let expected =
+        FluentError::ResolverError(ResolverError::OutputLimitExceeded { max_bytes: limit });
+    for precision in [limit - 1, usize::MAX] {
+        args.set("n", FluentValue::Number(number(precision)));
+        errors.clear();
+        assert_eq!(bundle.format_pattern(pattern, Some(&args), &mut errors), "");
+        assert_eq!(errors, vec![expected.clone()]);
+        errors.clear();
+        let mut streamed = String::new();
+        assert!(
+            bundle
+                .write_pattern(&mut streamed, pattern, Some(&args), &mut errors)
+                .is_err()
+        );
+        assert_eq!(errors, vec![expected.clone()]);
+    }
+    errors.clear();
+    let callback = bundle.get_message("callback").unwrap();
+    assert_eq!(
+        bundle.format_pattern(callback.value().unwrap(), None, &mut errors),
+        ""
+    );
+    assert_eq!(errors, vec![expected]);
+
+    errors.clear();
+    let safe = bundle.get_message("safe").unwrap();
+    assert_eq!(
+        bundle.format_pattern(safe.value().unwrap(), None, &mut errors),
+        "Safe"
+    );
+    assert!(errors.is_empty());
+}
+
+#[test]
+fn declining_custom_formatter_cannot_bypass_raw_numeric_padding_limit() {
+    use fluent_bundle::{
+        FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue,
+        resolver::ResolverError,
+        types::{FluentNumber, FluentNumberOptions},
+    };
+    use rustok_ui_i18n::MAX_FORMATTED_BYTES;
+
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    let number = || {
+        FluentNumber::new(
+            1.5,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(usize::MAX),
+                ..Default::default()
+            },
+        )
+    };
+    bundle
+        .add_function("PAD", move |_, _| number().into())
+        .unwrap();
+    bundle
+        .add_resource(
+            FluentResource::try_new(
+                "value = { $n }\ncallback = { PAD() }\ntext = { $text }\nliteral = { 1.5 }\n"
+                    .to_owned(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let mut args = FluentArgs::new();
+    args.set("n", number());
+    args.set("text", "original");
+    bundle.set_formatter(Some(|value, _| {
+        if matches!(value, FluentValue::String(_)) {
+            Some("custom".to_owned())
+        } else {
+            None
+        }
+    }));
+    let expected = FluentError::ResolverError(ResolverError::OutputLimitExceeded {
+        max_bytes: MAX_FORMATTED_BYTES,
+    });
+    for key in ["value", "callback"] {
+        let message = bundle.get_message(key).unwrap();
+        let pattern = message.value().unwrap();
+        let mut errors = Vec::new();
+        assert_eq!(bundle.format_pattern(pattern, Some(&args), &mut errors), "");
+        assert_eq!(errors, vec![expected.clone()]);
+        errors.clear();
+        let mut output = String::new();
+        assert!(
+            bundle
+                .write_pattern(&mut output, pattern, Some(&args), &mut errors)
+                .is_err()
+        );
+        assert_eq!(errors, vec![expected.clone()]);
+    }
+    for (key, expected) in [("text", "custom"), ("literal", "1.5")] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        assert_eq!(
+            bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors),
+            expected
+        );
+        assert!(errors.is_empty());
+    }
+    // A formatter that handles the number is not using raw fraction padding.
+    bundle.set_formatter(Some(|value, _| {
+        matches!(value, FluentValue::Number(_)).then(|| "handled".to_owned())
+    }));
+    for key in ["value", "callback", "literal"] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        assert_eq!(
+            bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors),
+            "handled"
+        );
+        assert!(errors.is_empty());
+    }
+}
+
+#[test]
+fn plural_categories_preserve_decimal_scale_across_cldr_locales() {
+    const SOURCE: &str = r#"
+category = { NUMBER($n, minimumFractionDigits: 0) ->
+    [zero] zero
+    [one] one
+    [two] two
+    [few] few
+    [many] many
+   *[other] other
+}
+scaled = { NUMBER($n, minimumFractionDigits: 2) ->
+    [zero] zero
+    [one] one
+    [two] two
+    [few] few
+    [many] many
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[
+        ("en", SOURCE),
+        ("sl", SOURCE),
+        ("lv", SOURCE),
+        ("cy", SOURCE),
+        ("pl", SOURCE),
+        ("pt-PT", SOURCE),
+        ("pt-BR", SOURCE),
+    ];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (locale, key, n, expected) in [
+        ("en", "category", 1.0001, "other"),
+        ("en", "category", -1.0, "one"),
+        ("sl", "scaled", 1.0, "few"),
+        ("sl", "category", 2.0, "two"),
+        ("sl", "category", 3.0, "few"),
+        ("lv", "category", 0.0, "zero"),
+        ("lv", "scaled", 0.11, "zero"),
+        ("lv", "scaled", 0.21, "one"),
+        ("cy", "category", 0.0, "zero"),
+        ("cy", "category", 3.0, "few"),
+        ("cy", "category", 6.0, "many"),
+        ("pl", "category", 12.0, "many"),
+        ("pl", "category", 22.0, "few"),
+        ("pl", "scaled", 2.0, "other"),
+        ("pt-PT", "category", 0.0, "other"),
+        ("pt-BR", "category", 0.0, "one"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some(locale), key, Some(&args)),
+            lazy.try_format(Some(locale), key, Some(&args)),
+            prepared.try_format(Some(locale), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{locale} {key} {n}");
+        }
     }
 }

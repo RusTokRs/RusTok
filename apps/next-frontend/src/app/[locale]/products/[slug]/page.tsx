@@ -9,16 +9,24 @@
  */
 
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { RelatedProductsSection } from "@rustok/product-relations-frontend";
 import { locales } from "@/i18n-config";
 import { cookies } from "next/headers";
 import { ADMIN_TOKEN_KEY } from "@rustok/ui-auth/browser";
+import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
+import { cleanStorefrontHref } from "@/shared/locale/public-path";
 import { ProductRouteClient } from "@/features/product/components/product-route-client";
 import { notFound } from "next/navigation";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
+  SameBrandProductsSection,
+  ProductBreadcrumbs,
+  ProductCategoryMetadata,
+  readVerifiedProductCategory,
   fetchStorefrontProduct,
   fetchStorefrontProductPricing,
   assertBuyerQuote,
@@ -52,7 +60,9 @@ export async function generateMetadata({
   const query = searchParams ? await searchParams : {};
   const subject = routeSubject(slug, query.product_id);
   const tenantSlug = getStorefrontTenantSlug();
-  const product = await fetchStorefrontProduct(storefrontGraphql, subject, locale, tenantSlug);
+  const product = await fetchStorefrontProduct(storefrontGraphql, subject, locale, tenantSlug, {
+    includePrimaryBrand: false,
+  });
   if (!product) notFound();
 
   const translation =
@@ -69,7 +79,7 @@ export async function generateMetadata({
 
   const path = `/products/${slug}`;
   const seoResolution = await resolveSeoPageContextForRoute({ locale, route: path });
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title: `${title} | RusToK`,
     description,
@@ -98,8 +108,12 @@ export default async function ProductDetailPage({
     notFound();
   }
 
+  const primaryCategory = readVerifiedProductCategory(product.primaryCategoryId, locale, tenantSlug);
   const token = (await cookies()).get(ADMIN_TOKEN_KEY)?.value ?? null;
   const buyerPath = storefrontProductPath(locale, slug);
+  const publicBuyerPath = (await readStorefrontLocaleMode()) === "shopper"
+    ? cleanStorefrontHref(buyerPath, locale)
+    : undefined;
   const originalSearch = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (Array.isArray(value))
@@ -147,12 +161,14 @@ export default async function ProductDetailPage({
   return (
     <main className="min-h-screen bg-background">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10">
+        <ProductBreadcrumbs product={product} locale={locale} category={primaryCategory} />
         <ProductRouteClient
           key={JSON.stringify([tenantSlug, buyerPath, product.id, originalSearch.toString()])}
           product={product}
           locale={locale}
           tenantSlug={tenantSlug}
           path={buyerPath}
+          publicPath={publicBuyerPath}
           localePaths={Object.fromEntries(
             locales.map((supported) => [
               supported,
@@ -166,6 +182,26 @@ export default async function ProductDetailPage({
           initialRoute={buyerRoute}
           initialError={buyerError}
           initialQuote={pricingData}
+          categoryMetadata={
+            <Suspense fallback={null}>
+              <ProductCategoryMetadata category={primaryCategory} locale={locale} />
+            </Suspense>
+          }
+          sameBrand={
+            <Suspense fallback={null}>
+              <SameBrandProductsSection product={product} locale={locale} tenantSlug={tenantSlug} />
+            </Suspense>
+          }
+          recommendations={
+            <Suspense fallback={null}>
+              <RelatedProductsSection
+                productId={product.id}
+                locale={locale}
+                tenantSlug={tenantSlug}
+                routeCurrency={query.currency}
+              />
+            </Suspense>
+          }
         />
       </div>
     </main>

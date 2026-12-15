@@ -1,0 +1,50 @@
+import { Suspense, type ReactNode } from 'react';
+import { PublishedSectionHome } from '@rustok/pages-frontend';
+import { ForumSection } from '@rustok/forum-frontend';
+import { getStorefrontTenantId, getStorefrontTenantSlug } from '@/shared/api/modules';
+import type { SectionQuery } from './routes';
+
+export async function renderForumIndex(locale: string, resolvedSearchParams: SectionQuery, languageLinks?: ReactNode) {
+  const tenantSlug = getStorefrontTenantSlug();
+  const tenantId = getStorefrontTenantId();
+
+  const category =
+    typeof resolvedSearchParams.category === 'string'
+      ? resolvedSearchParams.category
+      : null;
+  const topic =
+    typeof resolvedSearchParams.topic === 'string'
+      ? resolvedSearchParams.topic
+      : null;
+  const view =
+    resolvedSearchParams.view === 'categories' ? 'categories' : 'topics';
+  const reply =
+    typeof resolvedSearchParams.reply === 'string'
+      ? resolvedSearchParams.reply
+      : null;
+
+  const isBaseView = !['category', 'topic', 'reply', 'view', 'search', 'tab', 'page']
+    .some((key) => Object.hasOwn(resolvedSearchParams, key));
+
+  return (
+    <main className="min-h-screen bg-background py-8">
+      <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
+        {languageLinks}
+        <ForumSection
+          tenantId={tenantId}
+          tenantSlug={tenantSlug}
+          locale={locale}
+          initialCategoryId={category}
+          initialTopicId={topic}
+          initialReplyId={reply}
+          initialView={view}
+          sectionHome={isBaseView ? (
+            <Suspense fallback={null}>
+              <PublishedSectionHome section="FORUM" locale={locale} tenantSlug={tenantSlug} />
+            </Suspense>
+          ) : undefined}
+        />
+      </div>
+    </main>
+  );
+}

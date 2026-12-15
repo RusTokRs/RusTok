@@ -161,7 +161,7 @@ if (
   fallbackEvidence?.status !== 'source_verified_no_compile' ||
   fallbackEvidence?.runtime_status !== 'not_run' ||
   fallbackEvidence?.storefront_read_degradation?.cached_thread_snapshot !==
-    'source_verified_no_compile' ||
+    'withheld_fail_closed' ||
   !sameSet(
     fallbackEvidence?.storefront_read_degradation?.availability_states ?? [],
     ['AVAILABLE', 'UNAVAILABLE', 'TIMEOUT'],

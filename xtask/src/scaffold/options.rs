@@ -6,7 +6,6 @@ use std::collections::HashSet;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScaffoldProfile {
     NativeModule,
-    NativeConnector([String; 2]),
     SupportCrate,
     StandaloneWasi,
 }
@@ -23,7 +22,7 @@ impl ScaffoldProfile {
 
     fn require_native(self) -> Result<Self> {
         match self {
-            Self::NativeModule | Self::NativeConnector(_) => Ok(self),
+            Self::NativeModule => Ok(self),
             Self::SupportCrate => bail!(
                 "The native module generator cannot scaffold a support crate: support crates have no module lifecycle or rustok-module.toml"
             ),
@@ -89,7 +88,6 @@ fn validate_scaffold_arguments(args: &[String]) -> Result<()> {
                 | "--entity"
                 | "--admin-resource"
                 | "--fba-resource"
-                | "--connector"
         );
         let is_switch = matches!(
             flag,
@@ -158,6 +156,7 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
     }
     // Canonical slug format is snake_case per RusToK Naming Contract (docs/standards/coding.md)
     let slug = raw_slug.replace('-', "_");
+    rustok_manifest::validate_composition_module_slug(&slug)?;
 
     if args
         .iter()
@@ -301,16 +300,6 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
         skip_server_wire,
     )?;
 
-    let profile = match cli_option_value(args, "--connector") {
-        None => profile,
-        Some(pair) => {
-            let (left, right) = pair.split_once(',').ok_or_else(|| {
-                anyhow::anyhow!("--connector requires two module slugs: <left>,<right>")
-            })?;
-            let [left, right] = [left, right].map(|owner| owner.trim().replace('-', "_"));
-            ScaffoldProfile::NativeConnector([left, right])
-        }
-    };
     let options = ScaffoldOptions {
         profile,
         slug,
@@ -328,7 +317,6 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
         skip_server_wire,
         skip_validate,
     };
-    options.validate_connector()?;
     Ok(Some(options))
 }
 
@@ -379,40 +367,6 @@ pub(super) fn validate_fba(
 }
 
 impl ScaffoldOptions {
-    pub(super) fn connector_dependencies(&self) -> &[String] {
-        match &self.profile {
-            ScaffoldProfile::NativeConnector(owners) => owners,
-            _ => &[],
-        }
-    }
-
-    pub(super) fn validate_connector(&self) -> Result<()> {
-        if let [left, right] = self.connector_dependencies() {
-            anyhow::ensure!(
-                is_valid_slug(left)
-                    && is_valid_slug(right)
-                    && !left.contains('-')
-                    && !right.contains('-')
-                    && left != right
-                    && left != &self.slug
-                    && right != &self.slug,
-                "--connector requires two distinct canonical module slugs other than the connector"
-            );
-            anyhow::ensure!(
-                !self.with_db
-                    && self.entity.is_none()
-                    && !self.local_records
-                    && self.ui == ScaffoldUi::None
-                    && self.admin_resource.is_none()
-                    && self.fba_resource.is_none()
-                    && !self.with_public_cache
-                    && !self.skip_server_wire,
-                "--connector requires a wired, headless module with no DB, UI or FBA resource"
-            );
-        }
-        Ok(())
-    }
-
     /// Kebab-case name used for Cargo package and directory names (e.g. `rustok-page-builder`).
     pub fn kebab_name(&self) -> String {
         self.slug.replace('_', "-")
@@ -476,9 +430,7 @@ pub fn print_scaffold_usage() {
     println!("  --title <title>          Human-readable title (defaults to Title Case of slug)");
     println!("  --description <desc>     Module description for documentation and manifests");
     println!("  --category <cat>         Marketplace category (default: 'collaboration')");
-    println!(
-        "  --connector <a>,<b>       Generate a headless native connector requiring two modules"
-    );
+    println!();
     println!("  --no-db                  No storage schema (default)");
     println!("  --with-db --entity <name>  Generate a tenant-owned record with localized titles");
     println!("  --local-records          Generate the embedded localized record owner");
@@ -587,38 +539,9 @@ mod tests {
     }
 
     #[test]
-    fn connector_requires_two_distinct_canonical_owners_and_no_owned_surfaces() {
-        let parse = |owners: &str, extra: &[&str]| {
-            let args = ["example", "--connector", owners]
-                .into_iter()
-                .chain(extra.iter().copied())
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-            parse_options(&args)
-        };
-        let request = parse("media, feature-owner", &["--dry-run"])
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            request.connector_dependencies(),
-            &["media", "feature_owner"]
-        );
-        for invalid in [
-            "media",
-            "media,",
-            "media,media",
-            "media,example",
-            "media,ai,order",
-        ] {
-            assert!(parse(invalid, &[]).is_err(), "{invalid}");
-        }
-        for options in [
-            &["--with-db", "--entity", "note"][..],
-            &["--with-ui"][..],
-            &["--skip-server-wire"][..],
-        ] {
-            assert!(parse("media,ai", options).is_err(), "{options:?}");
-        }
+    fn retired_connector_flag_cannot_scaffold_a_module() {
+        assert!(parse(&["example", "--connector", "blog,media"]).is_err());
+        assert!(parse(&["ai-blog-connector", "--skip-server-wire"]).is_err());
     }
 
     #[test]

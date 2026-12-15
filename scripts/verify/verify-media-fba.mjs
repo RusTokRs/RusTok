@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { hasMediaContractId, mediaFbaRegistryPath, mediaReadContractId, mediaWriteContractId } from './lib/media-fba-contract.mjs';
+import { validateProviderRegistryBaseline } from './lib/fba-registry-validation.mjs';
 import { requirePortSurface } from './lib/rust-public-surface.mjs';
 
 function read(path) { return fs.readFileSync(path, 'utf8'); }
@@ -11,7 +13,7 @@ function sameSet(actual, expected, label) {
   if (a !== e) fail(`${label} drift: expected ${e}, got ${a}`);
 }
 
-const registryPath = 'crates/modules/rustok-media/contracts/media-fba-registry.json';
+const registryPath = mediaFbaRegistryPath;
 const evidencePath = 'crates/modules/rustok-media/contracts/evidence/media-contract-test-static-matrix.json';
 const fallbackSmokePath = 'crates/modules/rustok-media/contracts/evidence/media-runtime-fallback-smoke.json';
 const portErrorMatrixPath = 'crates/modules/rustok-media/contracts/evidence/media-port-error-matrix.json';
@@ -21,28 +23,34 @@ const fallbackSmoke = json(fallbackSmokePath);
 const portErrorMatrix = json(portErrorMatrixPath);
 const runtimeOrderSmoke = json(registry.evidence.runtime_order_smoke);
 
-if (registry.schema_version !== 1) fail('registry schema_version drift');
-if (registry.module !== 'media' || registry.role !== 'provider' || !['in_progress', 'boundary_ready'].includes(registry.status)) fail('registry identity/status drift');
-if (registry.contract_version !== 'media.asset_read.v1') fail('contract_version drift');
+try {
+  validateProviderRegistryBaseline({
+    registry, expectedModule: 'media', expectedContractId: mediaReadContractId,
+    allowedStatuses: ['in_progress', 'boundary_ready'],
+  });
+} catch (error) {
+  fail(error.message);
+}
 if (registry.deployment_topology?.current_class !== 'modular_monolith' || registry.deployment_topology?.extraction_class !== 'whole_module_service' || registry.deployment_topology?.remote_transport !== 'grpc' || registry.deployment_topology?.remote_status !== 'loopback_verified') fail('media extraction topology drift');
 sameSet(registry.deployment_topology.split_blockers, ['isolated_database_storage_evidence'], 'media split blockers');
 if (registry.evidence?.runtime_fallback_smoke !== fallbackSmokePath) fail('runtime fallback smoke evidence drift');
 if (registry.evidence?.port_error_matrix !== portErrorMatrixPath) fail('port error matrix evidence drift');
 const port = registry.ports?.find((candidate) => candidate.name === 'MediaAssetReadPort');
-if (!port) fail('read port name drift');
+if (!port || Object.hasOwn(port, 'contract_id') || Object.hasOwn(port, 'contract_version')) fail('read port must use the registry contract identity');
 sameSet(port.operations, ['get_asset', 'get_asset_reference_admission', 'list_asset_references', 'lookup_asset_references', 'list_assets', 'get_image_descriptor', 'get_translations'], 'port operations');
 sameSet(port.read_operations, port.operations, 'read operations');
 if ((port.write_operations ?? []).length !== 0 || port.idempotency_required !== false) fail('media read port unexpectedly declares write semantics');
 if (port.context !== 'rustok_api::ports::PortContext' || port.error !== 'rustok_api::ports::PortError') fail('port context/error drift');
 const writePort = registry.ports?.find((candidate) => candidate.name === 'MediaAssetWritePort');
-if (!writePort || writePort.contract_version !== 'media.asset_write.v1') fail('write port identity/version drift');
+if (!hasMediaContractId(writePort, mediaWriteContractId)) fail('write port contract identity drift');
 sameSet(writePort.operations, ['prepare_upload', 'complete_upload', 'delete_asset', 'retain_asset_reference', 'release_asset_reference', 'upsert_translation', 'reconcile_storage'], 'write port operations');
 sameSet(writePort.write_operations, writePort.operations, 'write operations');
 if ((writePort.read_operations ?? []).length !== 0 || writePort.idempotency_required !== true || writePort.deadline_required !== true) fail('media write port policy drift');
 sameSet(writePort.upload_body_transport, ['media_owned_streaming_rest', 'presigned_object_store'], 'upload body transport');
 
 const manifest = read('crates/modules/rustok-media/rustok-module.toml');
-hasAll(manifest, ['[fba.provider]', 'registry = "contracts/media-fba-registry.json"', 'contract_version = "media.asset_read.v1"'], 'manifest');
+hasAll(manifest, ['[fba.provider]', 'registry = "contracts/media-fba-registry.json"', `contract_id = "${mediaReadContractId}"`], 'manifest');
+if (/^[ \t]*contract_version\s*=/m.test(manifest)) fail('manifest must use only the current contract identity');
 
 const lib = read('crates/modules/rustok-media/src/lib.rs');
 {
@@ -129,7 +137,7 @@ hasAll(central, ['| `media` |', 'MediaAssetWritePort', 'streaming REST', 'crates
 const unified = read('docs/research/fluid-backend-architecture-unified-plan.md');
 hasAll(unified, ['`media`', 'MediaAssetReadPort', 'media-fba-registry.json'], 'unified plan');
 
-if (runtimeOrderSmoke.generated_from !== registryPath || runtimeOrderSmoke.runner !== registry.evidence.runtime_order_smoke_runner || runtimeOrderSmoke.status !== 'executable_no_compile' || runtimeOrderSmoke.contract_version !== registry.contract_version) fail('runtime order smoke header drift');
+if (runtimeOrderSmoke.generated_from !== registryPath || runtimeOrderSmoke.runner !== registry.evidence.runtime_order_smoke_runner || runtimeOrderSmoke.status !== 'executable_no_compile' || !hasMediaContractId(runtimeOrderSmoke, mediaReadContractId)) fail('runtime order smoke header drift');
 sameSet(runtimeOrderSmoke.fallback_profiles, registry.contract_tests.fallback_smoke.profiles, 'runtime order fallback profiles');
 sameSet(runtimeOrderSmoke.degraded_modes, registry.contract_tests.fallback_smoke.degraded_modes, 'runtime order degraded modes');
 for (const smokeCase of runtimeOrderSmoke.cases) {

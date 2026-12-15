@@ -222,6 +222,7 @@ INSERT INTO product_attribute_option_translations (id, option_id, locale, label)
         .load_storefront_catalog_facets(
             port_context(),
             StorefrontCatalogFacetsRequest {
+                brand_id: None,
                 locale: Some("fi".to_owned()),
                 fallback_locale: Some("en".to_owned()),
                 public_channel_slug: Some("online".to_owned()),
@@ -286,6 +287,7 @@ INSERT INTO product_attribute_option_translations (id, option_id, locale, label)
             .load_storefront_catalog_facets(
                 port_context(),
                 StorefrontCatalogFacetsRequest {
+                    brand_id: None,
                     locale: Some("fi".to_owned()),
                     fallback_locale: Some("en".to_owned()),
                     public_channel_slug: Some("online".to_owned()),
@@ -360,6 +362,8 @@ INSERT INTO product_attribute_option_translations (id, option_id, locale, label)
             assert_eq!(
                 *facet,
                 rustok_product::StorefrontCatalogFacet {
+                    applied_brand_id: None,
+                    applied_price_filter: None,
                     code: (*code).to_owned(),
                     label: (*expected_label).to_owned(),
                     value_type: (*value_type).to_owned(),

@@ -1,6 +1,6 @@
 //! Form submission intake and triage.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use chrono::{Duration as ChronoDuration, Utc};
 use sea_orm::{
@@ -12,8 +12,9 @@ use sha2::{Digest, Sha256};
 use tracing::{instrument, warn};
 use uuid::Uuid;
 
+use rustok_api::{PortActor, PortContext};
 use rustok_core::SecurityContext;
-use rustok_email::TransactionalEmailSender;
+use rustok_email_ports::{EmailDeliveryPort, EmailDeliveryRequest};
 
 use crate::dto::{
     FormSubmissionResponse, FormSubmissionState, ListFormSubmissionsFilter, SubmitFormResponse,
@@ -44,7 +45,7 @@ pub const FORM_SUBMIT_RATE_LIMIT: u64 = 5;
 /// Email notification wiring for accepted submissions.
 #[derive(Clone)]
 pub struct FormsNotification {
-    pub sender: Arc<dyn TransactionalEmailSender>,
+    pub sender: Arc<dyn EmailDeliveryPort>,
     pub to: String,
     pub template_id: String,
 }
@@ -122,8 +123,7 @@ impl FormsService {
         .await?;
 
         if state != FormSubmissionState::Spam {
-            self.notify_submission(id, form_id, page_id, &row.locale, &row.payload)
-                .await;
+            self.notify_submission(&row).await;
         }
         Ok(SubmitFormResponse { id, accepted: true })
     }
@@ -268,30 +268,45 @@ impl FormsService {
         Ok(())
     }
 
-    async fn notify_submission(
-        &self,
-        id: Uuid,
-        form_id: &str,
-        page_id: Option<Uuid>,
-        locale: &str,
-        payload: &Value,
-    ) {
+    async fn notify_submission(&self, row: &form_submission::Model) {
         let Some(notify) = &self.notify else {
             return;
         };
-        let vars = serde_json::json!({
-            "submission_id": id.to_string(),
-            "form_id": form_id,
-            "page_id": page_id.map(|value| value.to_string()),
-            "locale": locale,
-            "payload": payload,
-        });
-        if let Err(error) = notify
+
+        let submission_id = row.id.to_string();
+        let context = PortContext::new(
+            row.tenant_id.to_string(),
+            PortActor::service("forms"),
+            row.locale.clone(),
+            submission_id.clone(),
+        )
+        .with_idempotency_key(format!("forms:submission:{submission_id}"))
+        .with_deadline(Duration::from_secs(3));
+        let request = EmailDeliveryRequest {
+            template_id: notify.template_id.clone(),
+            locale: row.locale.clone(),
+            to: notify.to.clone(),
+            vars: serde_json::json!({
+                "submission_id": submission_id,
+                "form_id": row.form_id,
+                "page_id": row.page_id.map(|value| value.to_string()),
+                "locale": row.locale,
+                "payload": row.payload,
+            }),
+        };
+
+        match notify
             .sender
-            .send_transactional(&notify.template_id, locale, &notify.to, &vars)
+            .send_transactional_email(context, request)
             .await
         {
-            warn!(%error, submission_id = %id, "form submission email notification failed");
+            Ok(receipt) if receipt.accepted => {}
+            Ok(_) => warn!(submission_id = %row.id, "form submission email notification declined"),
+            Err(error) => warn!(
+                error_kind = ?error.kind,
+                submission_id = %row.id,
+                "form submission email notification failed"
+            ),
         }
     }
 }
@@ -413,7 +428,7 @@ fn enforce_forms_manage(security: &SecurityContext) -> FormsResult<Uuid> {
 /// `FORMS_NOTIFY_TO` selects the recipient; without it the inbox is the only
 /// notification surface. `FORMS_NOTIFY_TEMPLATE` overrides the template id.
 pub fn notification_from_shared(
-    sender: Option<Arc<dyn TransactionalEmailSender>>,
+    sender: Option<Arc<dyn EmailDeliveryPort>>,
 ) -> Option<FormsNotification> {
     let to = std::env::var("FORMS_NOTIFY_TO").ok()?;
     let sender = sender?;

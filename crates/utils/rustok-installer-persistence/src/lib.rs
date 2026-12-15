@@ -8,6 +8,14 @@ mod distribution_observation;
 pub mod entities;
 mod persistence;
 mod prepared_core;
+mod prepared_update;
+mod update_maintenance;
+mod update_launch;
+mod update_workers;
+mod update_traffic;
+mod update_ingress;
+mod update_activation;
+mod update_serving;
 mod seaorm_ports;
 
 pub use distribution_observation::{
@@ -24,9 +32,44 @@ pub use prepared_core::{
     CoreInstallTarget, CoreUpdateLaunch, CoreUpdateLaunchPayload, CoreUpdateLaunchTrust,
     PreparedCoreFiles, CORE_UPDATE_LAUNCH_CONTRACT,
 };
+pub use prepared_update::{
+    CORE_UPDATE_PREPARATION_CONTRACT, CoreUpdateDrainPlan, CoreUpdatePreparation, CoreUpdatePreparationPayload,
+    CoreUpdateHost,
+};
 pub use seaorm_ports::{
     SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
     verify_installer_identity,
+};
+
+pub use update_launch::{CoreUpdateLaunchPlanView, authorize_core_update_launch_file};
+pub use update_maintenance::{
+    CORE_RECOVERY_MAINTENANCE_CONTRACT, CORE_RECOVERY_TARGET_REHEARSAL_CONTRACT, CoreRecoveryDrainTarget,
+    CORE_UPDATE_MAINTENANCE_CONTRACT, CoreUpdateMaintenance, CoreUpdateMaintenancePayload,
+    CoreUpdateMaintenanceReceipt, CORE_UPDATE_ROLLBACK_REHEARSAL_CONTRACT,
+    CoreUpdateRollbackRehearsal, CoreUpdateRollbackRehearsalOutcome, CoreUpdateRollbackRehearsalPayload,
+};
+pub use update_workers::{
+    CORE_UPDATE_WORKERS_CONTRACT, CoreUpdateWorkerPlanView, CoreUpdateWorkers,
+    CoreUpdateWorkersPayload,
+};
+
+pub use update_traffic::{
+    CORE_UPDATE_TRAFFIC_CONTRACT, CoreUpdateTraffic, CoreUpdateTrafficHost,
+    CoreUpdateTrafficPayload, CoreUpdateTrafficPlanView,
+};
+
+pub use update_ingress::{
+    CORE_UPDATE_INGRESS_CONTRACT, CoreUpdateIngress, CoreUpdateIngressPayload,
+    CoreUpdateIngressPlanView, inspect_core_update_ingress,
+};
+
+pub use update_activation::{
+    CORE_UPDATE_ACTIVATION_CONTRACT, CoreUpdateActivation, CoreUpdateActivationPayload,
+    inspect_core_update_activation,
+};
+pub use update_serving::{
+    CORE_UPDATE_SERVING_CONTRACT, CoreUpdateServing, CoreUpdateServingPayload,
+    inspect_core_update_serving,
 };
 
 #[cfg(test)]

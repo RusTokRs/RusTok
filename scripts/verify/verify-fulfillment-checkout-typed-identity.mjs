@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -24,12 +24,36 @@ const entity = read('crates/modules/rustok-fulfillment/src/entities/fulfillment.
 const migration = read(
   'crates/modules/rustok-fulfillment/src/migrations/m20260925_000119_type_checkout_fulfillment_identity.rs',
 );
-const contract = JSON.parse(
-  read('crates/modules/rustok-fulfillment/contracts/fulfillment-checkout-execution-v1.json'),
-);
+const contractPath =
+  'crates/modules/rustok-fulfillment/contracts/fulfillment-checkout-execution.json';
+const contractId = 'fulfillment.checkout_execution';
+const portName = 'CheckoutFulfillmentExecutionPort';
+const contract = JSON.parse(read(contractPath));
+const commerce = JSON.parse(read('crates/modules/rustok-commerce/contracts/commerce-fba-registry.json'));
 const expect = (condition, label) => {
   if (!condition) failures.push(`${label}: contract assertion failed`);
 };
+
+expect(
+  contract.contract_id === contractId && !Object.hasOwn(contract, 'contract_version') &&
+    contract.port === portName && contract.owner === 'fulfillment' && contract.consumer === 'commerce',
+  'Fulfillment owner execution identity',
+);
+expect(
+  !existsSync(new URL(contractPath.replace(/\.json$/, '-v1.json'), root)),
+  'Fulfillment execution contract must not retain a versioned alias',
+);
+const references = commerce.workflow_contracts.filter((entry) =>
+  entry.port === portName || entry.profile === 'checkout_fulfillment_execution' ||
+  entry.contract_id === contractId || entry.contract === contractPath);
+const [reference] = references;
+expect(
+  references.length === 1 && reference.owner === 'fulfillment' && reference.port === portName &&
+    reference.profile === 'checkout_fulfillment_execution' && reference.contract === contractPath &&
+    reference.contract_id === contractId && !Object.hasOwn(reference, 'contract_version') &&
+    JSON.stringify(reference.operations) === JSON.stringify(contract.operations),
+  'Commerce must bind exactly one current Fulfillment execution contract',
+);
 
 for (const [content, values, label] of [
   [

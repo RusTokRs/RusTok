@@ -83,9 +83,12 @@ where
                                 self.ptr += 2;
                                 self.skip_unicode_escape_sequence(6)?;
                             }
-                            b => {
-                                let seq = b.unwrap_or(&b' ').to_string();
-                                return error!(ErrorKind::UnknownEscapeSequence(seq), self.ptr);
+                            _ => {
+                                let start = self.ptr;
+                                let suffix = &self.source.as_ref()[start + 1..];
+                                let end = start + 1 + suffix.chars().next().map_or(0, char::len_utf8);
+                                let seq = self.source.as_ref()[start + 1..end].to_owned();
+                                return error!(ErrorKind::UnknownEscapeSequence(seq), start, end);
                             }
                         },
                         b'"' => {
@@ -296,6 +299,57 @@ mod tests {
         ] {
             assert!(parse(source).is_err(), "{source}");
             assert!(parse_runtime(source).is_err(), "{source}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod unicode_diagnostic_tests {
+    use crate::ast::Entry;
+    use crate::parser::{ErrorKind, parse, parse_runtime};
+
+    #[test]
+    fn all_reported_error_ranges_are_valid_utf8_slices() {
+        for source in [
+            "value = { 😀 }\nsafe = Safe\n",
+            "value = { NUMBER(1, é) }\nsafe = Safe\n",
+            "value = { \"\\u12😀\" }\nsafe = Safe\n",
+            "value = {",
+            "value = { \"unterminated",
+            "😀 = Invalid\nsafe = Safe\n",
+        ] {
+            for result in [parse(source), parse_runtime(source)] {
+                let (_, errors) = result.expect_err("invalid FTL");
+                assert!(!errors.is_empty());
+                for error in errors {
+                    assert!(source.get(error.pos.clone()).is_some(), "{source:?}: {error:?}");
+                    assert!(source.get(error.slice.unwrap()).is_some());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_escapes_preserve_complete_scalar_and_attribute_diagnostic() {
+        for (escape, payload) in [("\\q", "q"), ("\\é", "é"), ("\\😀", "😀")] {
+            for prefix in ["value = { \"", "value = Value\n    .label = { \""] {
+                let source = format!("{prefix}{escape}\" }}\nsafe = Safe\n");
+                for result in [parse(source.as_str()), parse_runtime(source.as_str())] {
+                    let (resource, errors) = result.expect_err("unknown escape");
+                    assert_eq!(errors.len(), 1);
+                    assert_eq!(errors[0].kind, ErrorKind::UnknownEscapeSequence(payload.to_owned()));
+                    assert_eq!(source.get(errors[0].pos.clone()), Some(escape));
+                    assert!(resource.body.iter().any(|entry| matches!(
+                        entry, Entry::Message(message) if message.id.name == "safe"
+                    )));
+                }
+            }
+        }
+        let source = "value = { \"\\";
+        for result in [parse(source), parse_runtime(source)] {
+            let (_, errors) = result.expect_err("truncated escape");
+            assert_eq!(errors[0].kind, ErrorKind::UnknownEscapeSequence(String::new()));
+            assert_eq!(source.get(errors[0].pos.clone()), Some("\\"));
         }
     }
 }

@@ -3,7 +3,7 @@
   "module": "taxonomy",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "taxonomy.term_names_read.v1",
+  "contract_id": "taxonomy.term_names_read",
   "ports": [
     {
       "name": "TaxonomyTermNamesReadPort",

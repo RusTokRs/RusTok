@@ -89,14 +89,16 @@ pub fn CartClient(
         persist_selection,
     );
     let drawer = DrawerVisibility::new();
-    let controller = controller.with_drawer_opener(Callback::new(move |_| drawer.set(true)));
+    let checkout_route = StoredValue::new(checkout_route);
+    let controller = controller
+        .with_drawer_opener(Callback::new(move |_| drawer.set(true)))
+        .with_checkout_route(checkout_route);
     if !super::bridge::install(controller, drawer, source) {
         capability.fail_closed();
     }
     on_ready.run(controller);
     let labels = StoredValue::new(labels(locale.as_deref()));
     let locale = StoredValue::new(locale);
-    let checkout_route = StoredValue::new(checkout_route);
     let change_open = Callback::new(move |next: bool| {
         if !next || controller.context_ready() {
             drawer.set(next);
@@ -157,11 +159,12 @@ fn CartContents(
     checkout_route: StoredValue<Option<String>>,
 ) -> impl IntoView {
     let base = StoredValue::new(
-        UiRouteContext {
-            locale: locale.get_value(),
-            ..Default::default()
-        }
-        .module_route_base("cart"),
+        use_context::<UiRouteContext>()
+            .unwrap_or_else(|| UiRouteContext {
+                locale: locale.get_value(),
+                ..Default::default()
+            })
+            .module_route_base("cart"),
     );
     let close = move |_| on_open_change.run(false);
     view! {

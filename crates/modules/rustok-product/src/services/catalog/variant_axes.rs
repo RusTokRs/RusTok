@@ -918,6 +918,7 @@ mod tests {
                 id: id(variant),
                 tenant_id: id(1),
                 product_id: id(2),
+                image_id: None,
                 sku: Some(format!("sku-{variant}")),
                 barcode: None,
                 shipping_profile_slug: None,

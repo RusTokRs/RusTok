@@ -40,7 +40,7 @@ pub fn GridHeader(
     /// Emitted when the user asks for all filters to be dropped.
     on_clear_filters: EventHandler<()>,
 ) -> Element {
-    let messages = try_consume_context::<rustok_grid::GridMessages>().unwrap_or_default();
+    let messages = crate::grid_messages();
     let visible = visible_columns(&columns).cloned().collect::<Vec<_>>();
     let show_filter_row = has_filter_row(&columns);
 
@@ -67,7 +67,7 @@ pub fn GridHeader(
         let title = col.title.clone();
         let width = col.width;
         let current_width = column_widths.get_clamped(&id, width.current, width.min, width.max);
-        let aria_sort = sort_state.aria_sort_for(&id);
+        let aria_sort = (col.sortable && !col.is_checkbox()).then(|| sort_state.aria_sort_for(&id));
         let align_class = match col.align {
             ColumnAlign::Left => "text-left justify-start",
             ColumnAlign::Center => "text-center justify-center",
@@ -144,7 +144,6 @@ pub fn GridHeader(
                 key: "{id}",
                 scope: "col",
                 class: "relative px-3 py-2.5 font-semibold text-foreground/80 tracking-wide border-r border-border/40 last:border-r-0 group/th",
-                style: "width: {current_width}px; min-width: {width.min}px; max-width: {width.max}px;",
                 "aria-sort": aria_sort,
                 div { class: "flex items-center gap-1.5 {align_class}", {control} }
                 {resize_handle}

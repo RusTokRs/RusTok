@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { isCurrentProductCatalogContract, productCatalogContractId } from './lib/product-fba-contract.mjs';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -72,7 +73,7 @@ if (smoke.schema_version !== 1 || smoke.module !== 'product') fail('runtime smok
 if (smoke.status !== 'no_compile_executable_runtime_fallback_smoke') fail('runtime smoke status drift');
 if (smoke.generated_from !== registryPath) fail('runtime smoke source drift');
 if (smoke.runner !== 'scripts/verify/verify-product-runtime-fallback-smoke.mjs') fail('runtime smoke runner drift');
-if (smoke.contract_version !== registry.contract_version) fail('runtime smoke contract version drift');
+if (![registry, smoke, contractSmoke].every(isCurrentProductCatalogContract)) fail('Product catalog contract identity drift');
 if (registry.evidence?.runtime_fallback_smoke !== smokePath) fail('registry runtime fallback smoke path drift');
 if (registry.evidence?.runtime_fallback_smoke_runner !== smoke.runner) fail('registry runtime fallback runner drift');
 if (!sameSet(smoke.profiles, registry.contract_tests.fallback_smoke.profiles)) fail('runtime smoke profile drift');
@@ -101,12 +102,13 @@ if (
 ) {
   fail('modules.toml product module metadata drift');
 }
+if (/^[ \t]*contract_version\s*=/m.test(moduleManifest)) fail('product manifest must use only the current contract identity');
 for (const marker of [
   'slug = "product"',
   'ui_classification = "dual_surface"',
   '[fba.provider]',
   'registry = "contracts/product-fba-registry.json"',
-  'contract_version = "product.catalog_read.v1"',
+  `contract_id = "${productCatalogContractId}"`,
   'context = "rustok_api::ports::PortContext"',
   'error = "rustok_api::ports::PortError"',
 ]) {
@@ -204,7 +206,7 @@ if (!plan.includes('Product runtime contract, commerce transport, and module met
   fail('local plan product runtime/transport/metadata sync marker drift');
 }
 for (const marker of [
-  'ProductCatalogReadPort` / `product.catalog_read.v1`',
+  'ProductCatalogReadPort` / `product.catalog_read`',
   'implementation has live PostgreSQL execution evidence',
   '`rustok-ai` consumer has live unavailable/deadline degraded-path evidence',
   'Commerce checkout currently treats Product as a hard dependency',
@@ -212,7 +214,7 @@ for (const marker of [
   if (!readme.includes(marker)) fail(`product README lacks FBA marker: ${marker}`);
 }
 for (const marker of [
-  '`ProductCatalogReadPort` / `product.catalog_read.v1`',
+  '`ProductCatalogReadPort` / `product.catalog_read`',
   '`boundary_ready`',
   '`transport_verified`',
   'npm.cmd run verify:product:runtime-fallback-smoke',

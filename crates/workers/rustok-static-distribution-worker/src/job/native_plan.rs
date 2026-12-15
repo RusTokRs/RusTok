@@ -49,9 +49,6 @@ pub(super) fn validate_native_server_plan(
     let roots = graph
         .composition_roots(
             installed,
-            manifest.modules.iter().filter_map(|(slug, spec)| {
-                (spec.automatic_connector == Some(true)).then_some(slug.as_str())
-            }),
             server.embed_admin.unwrap_or(false),
             server.embed_storefront.unwrap_or(false),
         )
@@ -95,7 +92,6 @@ taxonomy = { crate = "rustok-taxonomy", source = "registry" }
 ai = { crate = "rustok-ai", source = "registry" }
 blog = { crate = "rustok-blog", source = "registry", depends_on = ["content", "events", "taxonomy"] }
 forum = { crate = "rustok-forum", source = "registry", depends_on = ["content", "events", "taxonomy"] }
-ai_blog_connector = { crate = "rustok-ai-blog-connector", source = "path", path = "crates/rustok-ai-blog-connector", automatic_connector = true, depends_on = ["ai", "blog"] }
 "#;
     const CARGO: &str = r#"
 [features]
@@ -108,7 +104,6 @@ mod-ai = []
 mod-content = []
 mod-events = []
 mod-taxonomy = []
-mod-ai_blog_connector = ["mod-ai", "mod-blog"]
 embed-admin = []
 embed-storefront = []
 "#;
@@ -127,7 +122,6 @@ embed-storefront = []
                 "mod-content",
                 "mod-events",
                 "mod-taxonomy",
-                "mod-ai_blog_connector",
                 "embed-admin",
                 "embed-storefront",
             ]
@@ -149,14 +143,9 @@ embed-storefront = []
     }
 
     #[test]
-    fn blog_and_forum_exactly_reuse_shared_roots_with_the_reviewed_connector() {
+    fn blog_and_forum_exactly_reuse_shared_roots_without_derived_modules() {
         check(MANIFEST, CARGO, &plan(), TARGET).unwrap();
-        for feature in [
-            "mod-blog",
-            "mod-forum",
-            "mod-ai_blog_connector",
-            "embed-admin",
-        ] {
+        for feature in ["mod-blog", "mod-forum", "embed-admin"] {
             let mut plan = plan();
             plan.cargo_features.retain(|f| f != feature);
             assert!(check(MANIFEST, CARGO, &plan, TARGET).is_err(), "{feature}");
@@ -167,14 +156,14 @@ embed-storefront = []
     }
 
     #[test]
-    fn shipped_source_selects_only_blog_forum_and_the_connector_on_restore() {
+    fn shipped_source_selects_only_blog_and_forum_on_restore() {
         use std::collections::BTreeSet;
 
         let cargo = include_str!("../../../../../apps/server/Cargo.toml");
         let restored = parse_modules_manifest(include_str!("../../../../../modules.toml"))
             .expect("parse shipped composition");
         let mut serving = restored.clone();
-        let added = ["blog", "forum", "ai_blog_connector"];
+        let added = ["blog", "forum"];
         for slug in added {
             assert!(serving.modules.remove(slug).is_some(), "{slug}");
         }
@@ -193,14 +182,7 @@ embed-storefront = []
             let graph = native_build::ServerFeatureGraph::from_cargo_toml(cargo).unwrap();
             let mut plan = plan();
             plan.cargo_features = graph
-                .composition_roots(
-                    |slug| manifest.modules.contains_key(slug),
-                    manifest.modules.iter().filter_map(|(slug, spec)| {
-                        (spec.automatic_connector == Some(true)).then_some(slug.as_str())
-                    }),
-                    true,
-                    true,
-                )
+                .composition_roots(|slug| manifest.modules.contains_key(slug), true, true)
                 .unwrap();
             plan
         };
@@ -222,7 +204,7 @@ embed-storefront = []
         assert!(base.is_subset(&target));
         assert_eq!(
             target.difference(&base).copied().collect::<Vec<_>>(),
-            ["mod-ai_blog_connector", "mod-blog", "mod-forum"]
+            ["mod-blog", "mod-forum"]
         );
     }
 

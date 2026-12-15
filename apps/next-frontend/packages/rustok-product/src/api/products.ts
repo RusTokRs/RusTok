@@ -17,13 +17,14 @@ import {
 import type { storefrontGraphql } from "@/shared/lib/graphql";
 import type {
   ProductCatalogFacet,
+  ProductCatalogCategoryOption,
   ProductCatalogSearchOptions,
   StorefrontCatalogFilter,
   StorefrontProductDetail,
   StorefrontProductListResponse,
   StorefrontProductPricingDetail,
 } from "./types";
-import { storefrontCatalogContext, type CatalogQuery } from "../catalog/pagination";
+import { storefrontProductCatalogContext, type CatalogQuery } from "../catalog/pagination";
 
 export type ProductGraphqlExecutor = typeof storefrontGraphql;
 export type StorefrontProductSubject = { id: string } | { handle: string };
@@ -49,7 +50,7 @@ export function storefrontProductHref(
   catalogQuery?: CatalogQuery,
 ): string {
   const productId = parsePricingUuid(id);
-  const query = storefrontCatalogContext(catalogQuery ?? {});
+  const query = storefrontProductCatalogContext(catalogQuery ?? {});
   query.set("product_id", productId);
   const currency = currencyCode?.trim().toUpperCase();
   if (currency && /^[A-Z]{3}$/.test(currency)) query.set("currency", currency);
@@ -57,12 +58,13 @@ export function storefrontProductHref(
 }
 
 const STOREFRONT_PRODUCTS_QUERY = `
-  query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID) {
+  query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID, $probePriceFilter: Boolean! = false) {
     storefrontProductCatalog(locale: $locale, filter: $filter, brandId: $brandId) {
       total
       page
       perPage
       hasNext
+      priceFilterAvailable @include(if: $probePriceFilter)
       items {
         id
         status
@@ -92,7 +94,7 @@ const STOREFRONT_PRODUCTS_QUERY = `
 `;
 
 const STOREFRONT_PRODUCT_QUERY = `
-  query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String) {
+  query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String, $includePrimaryBrand: Boolean!) {
     storefrontProduct(locale: $locale, id: $id, handle: $handle) {
       id
       status
@@ -100,8 +102,13 @@ const STOREFRONT_PRODUCT_QUERY = `
       vendor
       productType
       tags
+      catalogTags { id name }
       publishedAt
+      primaryCategoryId
+      brands { brandId isPrimary }
+      primaryBrand @include(if: $includePrimaryBrand) { id name }
       images {
+        id
         mediaId
         url
         altText
@@ -119,6 +126,7 @@ const STOREFRONT_PRODUCT_QUERY = `
       }
       variants {
         id
+        imageId
         title
         sku
         combinationIdentity
@@ -191,8 +199,16 @@ const STOREFRONT_PRICING_PRODUCT_QUERY = `
 const STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY = `
   query StorefrontCatalogSearchOptions($locale: String!) {
     storefrontCatalogSearchOptions(locale: $locale) {
-      categoryOptions { value label }
+      categoryOptions { value label name parentId }
       attributeOptions { value label }
+    }
+  }
+`;
+
+const STOREFRONT_SHOP_CATEGORIES_QUERY = `
+  query StorefrontShopCategories($locale: String!) {
+    storefrontCatalogSearchOptions(locale: $locale, shopPreview: true) {
+      categoryOptions { value label name parentId imageUrl }
     }
   }
 `;
@@ -233,6 +249,11 @@ const STOREFRONT_CATALOG_FACETS_QUERY = `
 type CatalogFilterVariables = {
   search?: string;
   categoryId?: string;
+  tagId?: string;
+  brandId?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  probePriceFilter?: boolean;
   sortBy?: string;
   sortDirection?: string;
   attributeFilters?: string[];
@@ -249,6 +270,11 @@ function toCatalogFilterVariables(
   const variables: CatalogFilterVariables = {
     search: filter.search?.trim() || undefined,
     categoryId: filter.categoryId?.trim() || undefined,
+    tagId: filter.tagId,
+    brandId: filter.brandId,
+    minPrice: filter.minPrice,
+    maxPrice: filter.maxPrice,
+    ...(paginate && filter.probePriceFilter === true ? { probePriceFilter: true } : {}),
     sortBy: filter.sortBy || undefined,
     sortDirection: filter.sortDirection || undefined,
     attributeFilters: filter.attributeFilters?.length
@@ -324,6 +350,28 @@ export async function fetchCatalogSearchOptions(
   return options;
 }
 
+export async function fetchShopCategoryOptions(
+  graphql: ProductGraphqlExecutor,
+  locale: string,
+  tenantSlug: string | null,
+): Promise<ProductCatalogCategoryOption[]> {
+  const normLocale = locale.trim();
+  if (!normLocale) throw new Error("Shop categories require a locale");
+  const response = await graphql<{
+    storefrontCatalogSearchOptions: { categoryOptions: ProductCatalogCategoryOption[] };
+  }, { locale: string }>({
+    query: STOREFRONT_SHOP_CATEGORIES_QUERY,
+    variables: { locale: normLocale },
+    tenant: tenantSlug ?? undefined,
+  });
+  if (response.errors?.length) {
+    throw new Error(response.errors[0]?.message ?? "Shop categories query failed");
+  }
+  const options = response.data?.storefrontCatalogSearchOptions?.categoryOptions;
+  if (!Array.isArray(options)) throw new Error("Shop categories are unavailable");
+  return options;
+}
+
 export async function fetchStorefrontProducts(
   graphql: ProductGraphqlExecutor,
   locale: string,
@@ -339,12 +387,14 @@ export async function fetchStorefrontProducts(
       locale?: string;
       filter?: CatalogFilterVariables;
       brandId?: string;
+      probePriceFilter?: boolean;
     }
   >({
     query: STOREFRONT_PRODUCTS_QUERY,
     variables: {
       locale: locale.trim() || undefined,
       filter: toCatalogFilterVariables(filter, true),
+      ...(filter?.probePriceFilter === true ? { probePriceFilter: true } : {}),
       ...(brandId === undefined ? {} : { brandId: parsePricingUuid(brandId) }),
     },
     tenant: tenantSlug ?? undefined,
@@ -430,6 +480,7 @@ export async function fetchStorefrontProduct(
   subject: StorefrontProductSubject,
   locale?: string,
   tenantSlug?: string | null,
+  options: { includePrimaryBrand?: boolean } = {},
 ): Promise<StorefrontProductDetail | null> {
   const selector = "id" in subject
     ? { id: parsePricingUuid(subject.id) }
@@ -444,12 +495,14 @@ export async function fetchStorefrontProduct(
       locale?: string;
       id?: string;
       handle?: string;
+      includePrimaryBrand: boolean;
     }
   >({
     query: STOREFRONT_PRODUCT_QUERY,
     variables: {
       ...selector,
       locale: locale?.trim() || undefined,
+      includePrimaryBrand: options.includePrimaryBrand ?? true,
     },
     tenant: tenantSlug ?? undefined,
   });

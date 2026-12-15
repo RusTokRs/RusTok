@@ -145,6 +145,22 @@ impl FluentNumber {
         Self { value, options }
     }
 
+    // Raw stringification has no diagnostic channel. The resolver checks
+    // this before calling it so a rejected padding request cannot silently
+    // become a successful, unpadded translation.
+    pub(crate) fn exceeds_string_output_limit(&self) -> bool {
+        let Some(minimum) = self.options.minimum_fraction_digits else {
+            return false;
+        };
+        let raw = self.value.to_string();
+        let padding = match raw.split_once('.') {
+            Some((_, fraction)) => minimum.saturating_sub(fraction.len()),
+            None if minimum != 0 => minimum.saturating_add(1),
+            None => 0,
+        };
+        padding > MAX_FORMATTED_BYTES.saturating_sub(raw.len())
+    }
+
     pub fn as_string(&self) -> Cow<'static, str> {
         let mut val = self.value.to_string();
         if let Some(minfd) = self.options.minimum_fraction_digits {
@@ -184,6 +200,34 @@ impl FromStr for FluentNumber {
             };
             Self::new(n, opts)
         })
+    }
+}
+
+impl FluentNumber {
+    // FTL syntax has already validated the decimal grammar. Check the
+    // authored spelling before the raw resolver loses it to binary64.
+    pub(crate) fn try_exact_literal(raw: &str) -> Result<Self, &'static str> {
+        if raw.len() > 256 {
+            return Err("FTL numeric literal is too long");
+        }
+        let number: Self = raw.parse().map_err(|_| "Invalid FTL numeric literal")?;
+        PluralOperands::try_from(&number)?;
+
+        fn decimal_parts(value: &str) -> (bool, &str, &str) {
+            let negative = value.starts_with('-');
+            let unsigned = value.strip_prefix('-').unwrap_or(value);
+            let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+            (
+                negative,
+                integer.trim_start_matches('0'),
+                fraction.trim_end_matches('0'),
+            )
+        }
+
+        if decimal_parts(raw) != decimal_parts(&number.value.to_string()) {
+            return Err("FTL numeric literal changes during binary64 conversion");
+        }
+        Ok(number)
     }
 }
 
@@ -248,7 +292,26 @@ impl TryFrom<&FluentNumber> for PluralOperands {
             return Err("Fluent number is outside the supported plural operand range");
         }
 
-        let rendered = input.value.abs().to_string();
+        // The raw adapter has no rounding engine. rustok-ui-i18n normalizes
+        // these options before invoking Fluent; a low-level caller must do
+        // the same rather than silently select using an unrounded value.
+        if input.options.style != FluentNumberStyle::Decimal
+            || input.options.currency.is_some()
+            || input.options.maximum_fraction_digits.is_some()
+            || input.options.minimum_significant_digits.is_some()
+            || input.options.maximum_significant_digits.is_some()
+        {
+            return Err("Fluent number must be normalized before plural selection");
+        }
+
+        let magnitude = input.value.abs();
+        let rendered = magnitude.to_string();
+        // Above 2^53, the shortest round-trip spelling may denote a
+        // different integer than the f64 actually stores. Never construct
+        // operands for that different integer.
+        if magnitude >= 9_007_199_254_740_992.0 && rendered != format!("{magnitude:.0}") {
+            return Err("Fluent number integer operand changes during decimal conversion");
+        }
         let (integer, visible_fraction) = rendered.split_once('.').unwrap_or((&rendered, ""));
         if visible_fraction.len() > MAX_PLURAL_FRACTION_DIGITS {
             return Err("Fluent number has too many visible fraction digits");
@@ -307,7 +370,7 @@ from_num!(f32 f64);
 
 #[cfg(test)]
 mod tests {
-    use super::{FluentNumber, FluentNumberOptions};
+    use super::{FluentNumber, FluentNumberOptions, FluentNumberStyle};
     use crate::types::FluentValue;
     use crate::{FluentBundle, FluentResource};
     use icu_plurals::{PluralOperands, RawPluralOperands};
@@ -365,6 +428,52 @@ mod tests {
     }
 
     #[test]
+    fn plural_operands_reject_unnormalized_options_and_lossy_integer_spelling() {
+        for options in [
+            FluentNumberOptions {
+                maximum_fraction_digits: Some(0),
+                ..Default::default()
+            },
+            FluentNumberOptions {
+                minimum_significant_digits: Some(2),
+                ..Default::default()
+            },
+            FluentNumberOptions {
+                maximum_significant_digits: Some(2),
+                ..Default::default()
+            },
+            FluentNumberOptions {
+                style: FluentNumberStyle::Percent,
+                ..Default::default()
+            },
+        ] {
+            let number = FluentNumber::new(1.4, options);
+            assert!(PluralOperands::try_from(&number).is_err());
+        }
+
+        let lossy = FluentNumber::new(1_000_000_000_000_000_128.0, Default::default());
+        assert!(PluralOperands::try_from(&lossy).is_err());
+        let exact = FluentNumber::new(9_007_199_254_740_992.0, Default::default());
+        let operands = RawPluralOperands::from(PluralOperands::try_from(&exact).unwrap());
+        assert_eq!(operands.i, 9_007_199_254_740_992);
+
+        let scaled = FluentNumber::new(
+            -1.2,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(3),
+                ..Default::default()
+            },
+        );
+        let operands = RawPluralOperands::from(PluralOperands::try_from(&scaled).unwrap());
+        assert_eq!(operands.i, 1);
+        assert_eq!(operands.v, 3);
+        assert_eq!(operands.w, 1);
+        assert_eq!(operands.f, 200);
+        assert_eq!(operands.t, 2);
+        assert_eq!(operands.c, 0);
+    }
+
+    #[test]
     fn plural_matching_rejects_invalid_numbers_without_panicking() {
         let bundle: FluentBundle<FluentResource> = FluentBundle::new(vec!["en".parse().unwrap()]);
         let scope = crate::resolver::Scope::new(&bundle, None, None);
@@ -404,5 +513,39 @@ mod tests {
             },
         );
         assert_eq!(excessive_precision.as_string(), "1.5");
+    }
+}
+
+#[cfg(test)]
+mod exact_match_admission_tests {
+    use super::{FluentNumber, FluentNumberOptions};
+    use crate::{FluentBundle, FluentResource, FluentValue, resolver::Scope};
+
+    #[test]
+    fn public_matches_rejects_invalid_numeric_operands_in_both_positions() {
+        let bundle: FluentBundle<FluentResource> = FluentBundle::new(vec!["en".parse().unwrap()]);
+        let scope = Scope::new(&bundle, None, None);
+        let one = FluentValue::from(1);
+        for number in [
+            FluentNumber::new(f64::INFINITY, Default::default()),
+            FluentNumber::new(1e-30, Default::default()),
+            FluentNumber::new(1.0, FluentNumberOptions {
+                maximum_fraction_digits: Some(0),
+                ..Default::default()
+            }),
+            FluentNumber::new(1.0, FluentNumberOptions {
+                minimum_fraction_digits: Some(20),
+                ..Default::default()
+            }),
+        ] {
+            let invalid = FluentValue::Number(number);
+            assert!(!invalid.matches(&invalid, &scope));
+            assert!(!one.matches(&invalid, &scope));
+            assert!(!invalid.matches(&one, &scope));
+        }
+        let scaled = FluentValue::try_number("1.00");
+        assert!(one.matches(&scaled, &scope));
+        assert!(scaled.matches(&one, &scope));
+        assert!(FluentValue::from(0).matches(&FluentValue::from(-0.0), &scope));
     }
 }

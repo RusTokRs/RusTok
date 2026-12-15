@@ -7,9 +7,9 @@
  */
 
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import { BrandLogo } from '@/features/brands/components/brand-logo';
-import { storefrontGraphql } from '@/shared/lib/graphql';
+import { storefrontGraphql } from '@/shared/lib/graphql.server';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
 import { Tag, ArrowRight } from 'lucide-react';
 

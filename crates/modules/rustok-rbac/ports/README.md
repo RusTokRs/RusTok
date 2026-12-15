@@ -1,12 +1,12 @@
 # rustok-rbac-ports
 
-This package is the consumer-facing Rust boundary for `rbac.permission_decision.v1`.
+This package is the consumer-facing Rust boundary for `rbac.permission_decision`.
 It exposes the decision port, its request and response, and the shared call
 context and error type. It does not depend on the RBAC engine, Core, or SeaORM.
 Hosts own provider selection and supply authenticated context. Consumers
 receive the port; they do not construct the grant resolver.
 
-V1 checks the existing platform permission vocabulary. It does not register
+The platform decision port checks the built-in permission vocabulary. It does not register
 or grant permissions, and it does not evaluate native module-defined keys or
 artifact grants. A key that is not in the built-in vocabulary remains unmatched.
 
@@ -21,5 +21,16 @@ ASCII words with optional digits and hyphen-separated segments. Duplicate
 actions or a second list from the same module fail registration.
 
 This collects declarations only. A declaration is not a tenant grant, and
-this package does not connect these keys to v1 or to artifact release grants.
+these keys are evaluated only by the native decision port, not by the platform permission decision port or artifact grants.
 The default consumer feature set still does not depend on Core.
+
+
+## Native decisions
+
+The composed server supplies a `NativePermissionDecisionHandle` in typed host
+runtime data. Native modules give it only a `NativePermissionKey`. Use it
+while executing an authenticated direct request; a background worker, service
+credential or delegated user cannot acquire a native grant through this port.
+An undeclared or disabled module never authorizes a grant. The handle reports a
+point-in-time observation, not a commit-time write fence. Denial or unavailable
+authority must never fall back to a legacy or wildcard check.

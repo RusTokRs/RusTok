@@ -30,6 +30,7 @@ import {
   removeStorefrontCartLineItem,
   updateStorefrontCartLineItemQuantity,
   updateStorefrontCartShipping,
+  updateStorefrontCartCountry,
 } from "../api/cart";
 import type {
   Cart,
@@ -46,6 +47,7 @@ import {
   validCartBuyerSelection,
   cartMutationMarkerKey,
   cartReferenceFromSearch,
+  normalizeDeliveryCountry,
 } from "../core";
 
 export type CartActionError =
@@ -83,6 +85,7 @@ export interface CartContextValue {
   updateQuantity: (lineItemId: string, quantity: number) => Promise<boolean>;
   removeItem: (lineItemId: string) => Promise<boolean>;
   refreshCart: () => Promise<void>;
+  changeDeliveryCountry: (countryCode: string) => Promise<boolean>;
   selectShippingOption: (
     shippingOptionId: string | undefined,
     shippingSelections?: StorefrontShippingSelectionInput[],
@@ -645,6 +648,16 @@ export function CartProvider({
       ),
     [mutate, scope],
   );
+  const changeDeliveryCountry = useCallback(
+    (raw: string) => {
+      const country = normalizeDeliveryCountry(raw);
+      if (!country) return Promise.resolve(false);
+      return mutate((active) => updateStorefrontCartCountry(
+        storefrontGraphql, active.id, country, scope.tenant, scope.token,
+      ));
+    },
+    [mutate, scope],
+  );
   const selectShippingOption = useCallback(
     (
       shippingOptionId: string | undefined,
@@ -770,6 +783,7 @@ export function CartProvider({
       updateQuantity,
       removeItem,
       refreshCart,
+      changeDeliveryCountry,
       selectShippingOption,
       checkoutIdentity,
       completeCheckout,
@@ -791,6 +805,7 @@ export function CartProvider({
       updateQuantity,
       removeItem,
       refreshCart,
+      changeDeliveryCountry,
       selectShippingOption,
       checkoutIdentity,
       completeCheckout,

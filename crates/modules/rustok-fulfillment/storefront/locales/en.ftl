@@ -16,3 +16,7 @@ fulfillment-shipping-groupsUnavailable = Delivery groups could not be confirmed.
 fulfillment-shipping-selectionExpired = The previous delivery option is no longer available. Choose another one.
 fulfillment-shipping-noOptions = No delivery options are available for this group.
 fulfillment-shipping-clear = Clear delivery selection
+
+fulfillment-delivery-countryCode = Delivery country (2-letter code)
+fulfillment-delivery-countryApply = Update delivery
+fulfillment-delivery-countryHint = For example, US. Changing the country resets the selected shipping rates.

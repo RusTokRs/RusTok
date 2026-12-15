@@ -1,8 +1,10 @@
 mod brand_media;
+mod category_image_admin;
 #[cfg(feature = "marketplace-financial")]
 mod marketplace_financial;
 mod mutations;
 mod product_catalog;
+mod product_media;
 #[path = "safe_query.rs"]
 mod query;
 mod types;

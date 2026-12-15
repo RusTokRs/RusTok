@@ -18,10 +18,17 @@ The local functional corrections are:
 - `src/types/number.rs`: plural operand conversion is fallible, validates the
   finite numeric range and visible fraction scale, and uses checked arithmetic
   when restoring minimum fraction digits. Invalid operands become typed resolver
-  errors instead of panics or silently selecting a default variant.
+  errors instead of panics or silently selecting a default variant. The raw
+  plural adapter also rejects unnormalized rounding/dimension options and
+  large integers whose shortest decimal spelling differs from their stored
+  value; the UI NUMBER callback owns normalization before selection.
 - `src/types/number.rs`: plain number stringification bounds minimum-fraction
   padding to the resolver's 1 MiB output limit, avoids allocation amplification,
   and treats zero minimum fraction digits as no additional decimal point.
+  Raw resolver interpolation and function results detect rejected padding
+  before stringification, reporting the fatal output limit instead of
+  silently returning the unpadded number. Direct `as_string()` retains its
+  bounded, non-diagnostic compatibility behavior.
 - `src/types/plural.rs`: cardinal and ordinal categories use ICU4X 2.2.0
   (CLDR 48.2.1), matching the workspace's locale/decimal data generation.
   The baked provider's actual fallback locale is inspected so unsupported
@@ -35,6 +42,9 @@ The local functional corrections are:
   variable records a resolver error instead of returning an unreported
   placeholder. Missing term-local selector variables still choose the default
   variant; external arguments do not populate term-local parameters.
+  Explicit `FluentValue::Error` arguments now report an unresolved variable
+  in both interpolation and selector evaluation instead of silently rendering
+  an empty value or executing the default branch.
 - `src/resolver/inline_expression.rs`: term calls save and restore the caller's
   local argument frame, including on failed nested references. Nested terms
   never inherit arguments implicitly, and returning from a term cannot expose
@@ -135,3 +145,52 @@ comparisons/default scans and attribute comparisons against a shared 4096-step
 budget. Exhaustion reports `ResolutionLimitExceeded` once and stops further
 resolution; raw formatting discards the result and streaming returns an error.
 This is a counted-work proxy, not a bound on arbitrary callback runtime.
+
+The raw resolver now validates authored numeric literals before binary64
+conversion can hide a decimal change. Numeric selectors are admitted before
+any exact or category variant is compared, even when no plural categories are
+present. The high-level UI catalog validator still checks all branches and
+duplicate variants at catalog admission; the raw resolver checks evaluated
+expressions and reached variant keys.
+
+Reported selector failures no longer execute default branches. Unknown callees
+are checked before their arguments; argument evaluation stops on the first
+failure, and a term is never entered with a failed local parameter. Omitted
+term-local selectors still choose their default. These are local evaluation
+barriers; the raw resolver can still collect diagnostics from independent
+placeables when no fatal limit is hit.
+
+Term lookup now resolves the precise value/attribute target before evaluating
+arguments, with the existing counted attribute scan. Failed attribute lookup
+cannot invoke a callback supplied as an argument. Each successful nested term
+still installs its own parameters and restores the caller's frame on return.
+
+Placeable exhaustion is now fatal for raw formatting as well as facade
+lookups: buffered output is discarded and streaming returns a write error
+(already written bytes cannot be recalled). The same single-diagnostic and
+fresh-per-resolution guarantees apply to all three resolver budgets.
+
+Resolver error collection also bounds cumulative owned identifier payloads to
+1 MiB per resolution. Repeated failed selectors cannot retain unbounded copies
+of an authored identifier while producing little or no output. Exhaustion
+stops resolution with the existing fatal output-limit diagnostic; prior errors
+remain available.
+
+Temporary argument buffers begin with the remaining cumulative argument budget,
+not a fresh full output allowance. Numeric options' owned currency strings are
+charged before resolver copies and when returned by callbacks. Opaque custom
+values and allocations inside host callbacks remain outside this accounting.
+
+A custom value formatter that declines a number (`None`) now follows the same
+raw padding-limit check as a bundle without a formatter. A formatter that
+handles the value still controls its display, subject to the output limit.
+The resolver invokes the formatter only once per interpolation.
+
+The public `FluentValue::matches` helper also rejects inadmissible numeric
+operands on either side, including exact-value comparisons. Valid numbers
+continue to match independently of presentation scale and signed zero.
+
+Explicit `FluentValue::None` arguments now produce a missing-reference error
+when read. Callback results of `None` are failures, not successful empty
+interpolations or default selectors. Unused optional arguments, explicit
+empty strings and omitted term-local selectors retain their distinct meanings.

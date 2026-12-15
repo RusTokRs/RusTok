@@ -25,6 +25,9 @@
 - `SortState`: Deterministic column sort state machine (`column_id`, `direction`).
 - `SortDirection`: Sort order (`Asc`, `Desc`).
 - `GridPagination`: Dual pagination model (paged vs infinite scroll) with bounds clamping.
+- `pagination_items` and `parse_page_number`: Compact page navigation and validated direct jumps.
+- `GridLayout`: Browser layout snapshot containing known column IDs, visibility, and widths.
+- `encode_csv`: UTF-8 export for caller-projected fields, with quoting and spreadsheet formula neutralization.
 - `PaginationMode`: Pagination style (`Paged`, `InfiniteScroll`).
 - `RowSelection`: Row selection tracking for single and bulk actions.
 - `GridFacet`: Server-computed facet descriptor (buckets with counts and domain kinds).
@@ -46,8 +49,10 @@
 - **Deterministic Total Ordering**: `CellValue::compare` defines a strict total order (empty < boolean < number < text) avoiding locale-dependent page reordering.
 - **Internal Repair and Normalization**: Every type repairs its own state upon deserialization or mutation (`ColumnWidth` clamps within `min..=max`, `GridPagination` clamps `page ∈ 1..=total_pages()`).
 - **Execution Pipeline Ordering**: Client-side `GridState::apply_rows` strictly executes Filter -> Sort -> Page in sequence.
+- **Pagination Indexes**: `GridPagination::offset()`, `from_index()`, and `to_index()` return `u64` on every target. `GridMessages::range()` formats those indexes without losing precision, including in WebAssembly.
 
 ## Dependencies & Boundaries
 - **Direct Dependencies**:
   - `serde`: Serialization traits for grid state, columns, and facets.
+  - `csv`: UTF-8 record encoding.
 - **Zero Host or UI Framework Coupling**: Independent from any frontend application, renderer, or database backend.

@@ -995,10 +995,11 @@ fn ws_server_terminal_id(text: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Keep authorization and the durable channel snapshot in one publication.
+/// Keep authorization, durable channel and tenant locale snapshots in one publication.
 struct WsConnectionLease {
     auth: WebSocketAuthLease,
     channel_generation: u64,
+    locale_policy: crate::middleware::locale::WsLocalePolicyLease,
     scope: OwnedRbacRequestScope,
 }
 
@@ -1014,6 +1015,7 @@ impl WsConnectionLease {
     fn ensure_local_authority(&self, auth_runtime: &ServerAuthRuntime) -> Result<(), ()> {
         if !self.scope.is_valid()
             || self.auth.ensure_local_authority(auth_runtime).is_err()
+            || !self.locale_policy.is_current_locally(auth_runtime.runtime_ctx())
             || !self.scope.is_valid()
         {
             self.scope.invalidate();
@@ -1037,6 +1039,9 @@ impl WsConnectionLease {
                 self.remaining(),
             )
             .await?;
+            self.locale_policy
+                .revalidate(auth_runtime.runtime_ctx(), self.remaining())
+                .await?;
             // A slow generation lookup cannot extend the credential lifetime
             // or revive locally revoked authority.
             self.ensure_local_authority(auth_runtime)
@@ -1135,7 +1140,7 @@ async fn build_ws_connection_data(
     let request_scope =
         RbacRequestScope::authenticated(&current_user, current_user.access_token_expires_at);
 
-    let (locale, site_locales) =
+    let (locale, site_locales, locale_policy) =
         resolve_ws_locale(&runtime_ctx, &tenant_ctx, payload.locale.as_deref()).await?;
     let channel_facts = crate::middleware::channel::build_request_facts_for_context(
         tenant_ctx.id,
@@ -1145,7 +1150,7 @@ async fn build_ws_connection_data(
         runtime_ctx.settings(),
         current_user.oauth_app_id(),
         crate::middleware::channel::ChannelRequestLocales {
-            effective: Some(locale.to_string()),
+            effective: Some(locale.clone()),
             fallback: Some(site_locales.default_locale().to_owned()),
         },
     )
@@ -1165,11 +1170,13 @@ async fn build_ws_connection_data(
     let lease = WsConnectionLease {
         auth: WebSocketAuthLease::new(access_token, &current_user),
         channel_generation,
+        locale_policy,
         scope: OwnedRbacRequestScope::new(request_scope.clone()),
     };
     lease
-        .ensure_local_authority(&auth_runtime)
-        .map_err(|_| async_graphql::Error::new("WebSocket credential is no longer admissible"))?;
+        .revalidate(&auth_runtime)
+        .await
+        .map_err(|_| async_graphql::Error::new("WebSocket authority changed during initialization"))?;
     auth_lease
         .set(lease)
         .map_err(|_| async_graphql::Error::new("RBAC connection scope was already initialized"))?;
@@ -1192,7 +1199,7 @@ async fn build_ws_connection_data(
         channel_resolution_source: channel
             .as_ref()
             .map(|channel| channel.resolution_source.clone()),
-        locale: locale.to_string(),
+        locale: locale.clone(),
         correlation_id: uuid::Uuid::new_v4().to_string(),
     };
     let mut data = Data::default();
@@ -1205,7 +1212,8 @@ async fn build_ws_connection_data(
     data.insert(runtime_ctx.db_clone());
     data.insert(runtime_ctx);
     data.insert(registry);
-    data.insert(locale);
+    // Match HTTP: the system-message enum is a rendering projection only.
+    data.insert(Locale::parse(&locale).unwrap_or_default());
     data.insert(site_locales);
     data.insert(request_context);
     data.insert(tenant_ctx);
@@ -1236,17 +1244,17 @@ async fn resolve_ws_locale(
     runtime_ctx: &ServerRuntimeContext,
     tenant_ctx: &TenantContext,
     requested_locale: Option<&str>,
-) -> Result<(Locale, rustok_api::SiteLocaleAdmission), async_graphql::Error> {
-    let (effective, policy) = crate::middleware::locale::resolve_tenant_locale_snapshot(
+) -> Result<
+    (String, rustok_api::SiteLocaleAdmission, crate::middleware::locale::WsLocalePolicyLease),
+    async_graphql::Error,
+> {
+    crate::middleware::locale::resolve_ws_locale_policy(
         runtime_ctx,
         tenant_ctx.id,
-        requested_locale,
+        &rustok_api::locale::RuntimeLocalePreferences::explicit(requested_locale),
     )
     .await
-    .map_err(|_| async_graphql::Error::new("Tenant locale policy unavailable"))?;
-    let locale = Locale::parse(&effective)
-        .ok_or_else(|| async_graphql::Error::new("Invalid tenant locale policy"))?;
-    Ok((locale, policy))
+    .map_err(|_| async_graphql::Error::new("Tenant locale policy unavailable"))
 }
 
 pub(crate) const GRAPHQL_HTTP_PATH: &str = "/api/graphql";
@@ -2384,51 +2392,70 @@ mod tests {
         );
     }
 
-    #[test]
-    fn websocket_locale_selection_prefers_enabled_requested_locale() {
-        let policy = rustok_tenant::TenantLocalePolicyProjection {
-            tenant_id: uuid::Uuid::new_v4(),
-            revision: 1,
-            default_locale: rustok_api::TenantLocale::new("en").expect("valid locale"),
-            locales: vec![
-                rustok_tenant::TenantLocalePolicyEntry {
-                    locale: rustok_api::TenantLocale::new("en").expect("valid locale"),
-                    name: "English".to_string(),
-                    native_name: "English".to_string(),
-                    is_default: true,
-                    is_enabled: true,
-                    fallback_locale: None,
-                },
-                rustok_tenant::TenantLocalePolicyEntry {
-                    locale: rustok_api::TenantLocale::new("de-DE").expect("valid locale"),
-                    name: "German".to_string(),
-                    native_name: "Deutsch".to_string(),
-                    is_default: false,
-                    is_enabled: false,
-                    fallback_locale: Some(
-                        rustok_api::TenantLocale::new("en").expect("valid locale"),
-                    ),
-                },
-            ],
-        };
+    #[tokio::test]
+    #[serial]
+    async fn websocket_locale_selection_preserves_full_runtime_identity() {
+        let db = rustok_test_utils::db::setup_test_db_with_migrations::<Migrator>().await;
+        let runtime = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        tenant::init_tenant_cache_infrastructure(&runtime, &CacheService::from_url(None))
+            .await
+            .expect("initialize tenant cache");
 
-        let select = |requested: Option<&str>| {
-            let requested = requested.and_then(rustok_api::normalize_locale_tag);
-            requested
-                .as_deref()
-                .and_then(|value| {
-                    policy
-                        .locales
-                        .iter()
-                        .find(|entry| entry.is_enabled && entry.locale.as_str() == value)
-                        .map(|entry| entry.locale.as_str().to_string())
-                })
-                .unwrap_or_else(|| policy.default_locale.as_str().to_string())
-        };
+        for (slug, default_locale) in [("ws-locale-de", "de-DE"), ("ws-locale-ja", "ja")] {
+            let now = chrono::Utc::now();
+            rustok_tenant::entities::tenant::ActiveModel {
+                id: Set(uuid::Uuid::new_v4()),
+                name: Set(slug.to_owned()),
+                slug: Set(slug.to_owned()),
+                domain: Set(None),
+                settings: Set(serde_json::json!({})),
+                default_locale: Set(default_locale.to_owned()),
+                is_active: Set(true),
+                created_at: Set(now.into()),
+                updated_at: Set(now.into()),
+            }
+            .insert(&db)
+            .await
+            .expect("tenant should insert");
+            let tenant_ctx = tenant::resolve_tenant_context_by_slug(&runtime, slug)
+                .await
+                .expect("resolve tenant");
+            for requested in [None, Some(default_locale), Some("und"), Some("fr")] {
+                let (effective, policy, lease) =
+                    super::resolve_ws_locale(&runtime, &tenant_ctx, requested)
+                        .await
+                        .expect("valid tenant locale must admit the handshake");
+                assert_eq!(effective, default_locale);
+                assert_eq!(policy.default_locale(), default_locale);
+                assert!(lease.revalidate(&runtime, std::time::Duration::from_secs(2)).await.is_ok());
+                assert!(lease.revalidate(&runtime, std::time::Duration::ZERO).await.is_err());
+            }
+            let (_, _, lease) = super::resolve_ws_locale(&runtime, &tenant_ctx, None)
+                .await
+                .expect("capture locale policy");
+            crate::middleware::locale::invalidate_tenant_locale_cache(&runtime, uuid::Uuid::new_v4()).await;
+            assert!(lease.is_current_locally(&runtime));
 
-        assert_eq!(select(Some("en")), "en");
-        assert_eq!(select(Some("de-DE")), "en");
-        assert_eq!(select(Some("fr")), "en");
+            // Fixture-only owner-row mutation without notification: durable
+            // revalidation must detect a missed invalidation, even at revision 0.
+            use sea_orm::EntityTrait;
+            let row = rustok_tenant::entities::tenant::Entity::find_by_id(tenant_ctx.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut row: rustok_tenant::entities::tenant::ActiveModel = row.into();
+            row.default_locale = Set("fr".to_owned());
+            row.update(&db).await.unwrap();
+            assert!(lease.revalidate(&runtime, std::time::Duration::from_secs(2)).await.is_err());
+
+            let (effective, _, fresh) = super::resolve_ws_locale(&runtime, &tenant_ctx, None)
+                .await
+                .expect("fresh handshake reads the owner");
+            assert_eq!(effective, "fr");
+            crate::middleware::locale::invalidate_tenant_locale_cache(&runtime, tenant_ctx.id).await;
+            assert!(!fresh.is_current_locally(&runtime));
+        }
     }
 
     #[test]

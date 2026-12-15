@@ -3,11 +3,11 @@
   "module": "region",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "region.read_projection.v1",
+  "contract_id": "region.read_projection",
   "ports": [
     {
       "name": "RegionReadPort",
-      "contract_version": "region.read_projection.v1",
+      "owner": "region",
       "operations": ["read_region", "list_regions_for_tenant"],
       "context": "rustok_api::ports::PortContext",
       "error": "rustok_api::ports::PortError",

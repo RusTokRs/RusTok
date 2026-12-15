@@ -23,6 +23,19 @@ mod ui;
 mod contract_tests;
 
 pub use css_scope::{LANDING_SCOPE_SELECTOR, scope_landing_css};
+pub use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
+#[cfg(feature = "ssr")]
+mod shop_catalog;
+#[cfg(feature = "ssr")]
+pub use shop_catalog::discover_shop_catalog_sources;
+
+/// Exact identity shared by a host-rendered source and the authored slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShopCatalogRequest {
+    pub kind: ShopCatalogSlot,
+    /// Canonical category ID for dedicated arrivals only.
+    pub category_id: Option<String>,
+}
 pub use localized_route::{
     LocalizedPageBuilderStorefront, StorefrontLocalizedRouteOutput,
     render_storefront_localized_request, render_storefront_localized_slug,
@@ -163,6 +176,7 @@ fn LandingBridgeFeedback() -> impl IntoView {
         <span data-fly-host-catalog-href=catalog_href hidden></span>
         <p data-fly-bridge-error="buyer_handoff_invalid" role="alert" hidden>{messages.buyer_handoff_error}</p>
         <p data-fly-bridge-error="catalog_handoff_invalid" role="alert" hidden>{messages.catalog_handoff_error}</p>
+        <p data-fly-bridge-error="product_handoff_invalid" role="alert" hidden>{messages.product_handoff_error}</p>
         <p data-fly-bridge-error="cart_unavailable" role="alert" hidden>{messages.cart_unavailable}</p>
     }
 }
@@ -251,6 +265,12 @@ pub fn PageBuilderStorefront(
 /// Cart requests require an acknowledging host consumer; this asset never performs a Cart mutation.
 pub const FLY_STOREFRONT_BRIDGE_JS: &str = include_str!("../assets/fly-storefront-bridge.js");
 
+/// Trusted, already rendered Product sections staged in a published Shop.
+pub struct ShopCatalogSources {
+    pub locale: String,
+    pub sections: Vec<(ShopCatalogRequest, AnyView)>,
+}
+
 /// Renders a pre-compiled, verified static landing artifact (SSR HTML and scoped CSS)
 /// into a read-only storefront surface without an iframe.
 ///
@@ -264,6 +284,7 @@ pub fn StaticLandingStorefront(
     #[prop(optional)] content_locale: Option<String>,
     #[prop(optional)] page_id: Option<String>,
     #[prop(optional)] class: Option<String>,
+    #[prop(optional_no_strip)] shop_catalog: Option<ShopCatalogSources>,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| "rustok-page-builder-storefront".to_string());
     let page_id = page_id.unwrap_or_default();
@@ -272,15 +293,26 @@ pub fn StaticLandingStorefront(
     let style_nonce = storefront_csp_nonce();
     let runtime_nonce = style_nonce.clone();
     let bridge_nonce = style_nonce.clone();
+    let shop_catalog = shop_catalog.filter(|catalog| bridge_nonce.is_some() && !catalog.sections.is_empty());
+    let published_shop = shop_catalog.is_some().then_some("true");
     view! {
         <section
             class=class
             data-rustok-page-builder-storefront="true"
             data-page-id=page_id
             data-page-builder-body="artifact"
+            data-rustok-published-shop=published_shop
         >
             <style data-fly-project-styles="true" nonce=style_nonce>{scoped_css}</style>
             <div data-fly-page-body="true" lang=content_locale inner_html=html></div>
+            {shop_catalog.map(|catalog| view! {
+                <div data-rustok-shop-catalog-staging="true" class="space-y-6" hidden>
+                    {catalog.sections.into_iter().map(|(request, body)| view! {
+                        <div data-rustok-shop-catalog-source=request.kind.marker()
+                            data-rustok-shop-category=request.category_id lang=catalog.locale.clone()>{body}</div>
+                    }).collect_view()}
+                </div>
+            })}
             <LandingBridgeFeedback />
             {has_actions.then(|| view! {
                 <script data-fly-actions="true" nonce=runtime_nonce inner_html=fly_browser::FLY_ACTIONS_JS></script>

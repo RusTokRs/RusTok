@@ -12,7 +12,7 @@
     ", [data-fly-island='cart_count'], [data-fly-host-product-disabled], [data-fly-host-cart-disabled]";
 
   function requiresProduct(name) {
-    return name === "catalog:open" || purchaseActions.has(name);
+    return name === "catalog:open" || name === "product:open" || purchaseActions.has(name);
   }
 
   function requiresCart(name) {
@@ -33,6 +33,71 @@
       seen.add(slug);
     }
     return seen;
+  }
+
+  function placeShopCatalog(script) {
+    // The inline SSR script belongs to this particular published Shop surface;
+    // never discover a source inside an authored landing or from another page.
+    if (!script || !script.nonce || !script.matches("script[data-fly-storefront-bridge='true']")) return;
+    var host = script.parentElement;
+    if (!host?.matches("[data-rustok-page-builder-storefront='true'][data-page-builder-body='artifact'][data-rustok-published-shop='true']")) return;
+    var modules = enabledModules();
+    if (!modules.has("pages") || !modules.has("commerce") || !modules.has("product")) return;
+    var bodies = host.querySelectorAll(":scope > [data-fly-page-body='true']");
+    var stagingNodes = host.querySelectorAll(":scope > div[data-rustok-shop-catalog-staging='true'][hidden]");
+    if (bodies.length !== 1 || stagingNodes.length !== 1) return;
+    var body = bodies[0];
+    var staging = stagingNodes[0];
+
+    function slotCategory(slot) {
+      var raw = slot.getAttribute("data-rustok-shop-category");
+      if (raw === null || raw === "") return "";
+      if (raw.length !== 36 || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(raw)
+          || raw === "00000000-0000-0000-0000-000000000000") return null;
+      return raw;
+    }
+
+    function firstEmptySlot(kinds, checkCategory) {
+      var selector = kinds.map(function (kind) {
+        return "div[data-rustok-shop-catalog='" + kind + "']";
+      }).join(",");
+      var slots = body.querySelectorAll(selector);
+      for (var i = 0; i < slots.length; i++) {
+        var slot = slots[i];
+        if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host) continue;
+        if (slot.namespaceURI !== "http://www.w3.org/1999/xhtml" || slot.children.length
+            || slot.textContent.trim() || (checkCategory && slotCategory(slot) === null)) continue;
+        return slot;
+      }
+      return null;
+    }
+
+    function sourceFor(kind, category) {
+      var sources = staging.querySelectorAll(":scope > div[data-rustok-shop-catalog-source='" + kind + "']");
+      return sources.length === 1
+        && (sources[0].getAttribute("data-rustok-shop-category") || "") === (category || "")
+        ? sources[0] : null;
+    }
+
+    // Verify exact DOM placement independently of the server artifact analysis.
+    var categories = firstEmptySlot(["categories-v1"]);
+    var newProducts = firstEmptySlot(["new-products-4-v1", "new-products-v1", "new-products-12-v1"], true);
+    var categorySource = sourceFor("categories-v1");
+    if (categories || newProducts) {
+      // Move existing host-rendered nodes only. A dedicated slot always suppresses overview.
+      if (categories && categorySource) categories.appendChild(categorySource);
+      var arrivalSource = newProducts && sourceFor(newProducts.getAttribute("data-rustok-shop-catalog"), slotCategory(newProducts));
+      if (arrivalSource) newProducts.appendChild(arrivalSource);
+      return;
+    }
+
+    var overview = firstEmptySlot(["v1"]);
+    var productsSource = sourceFor("new-products-v1");
+    if (overview && categorySource && productsSource) {
+      staging.replaceChildren(categorySource, productsSource);
+      overview.appendChild(staging);
+      staging.hidden = false;
+    }
   }
 
   function cartAvailable(modules) {
@@ -67,7 +132,7 @@
       for (var k = 0; errors && k < errors.length; k++) {
         var code = errors[k].getAttribute("data-fly-bridge-error");
         if ((!cartEnabled && (code === "cart_unavailable" || code === "buyer_handoff_invalid")) ||
-            (!productEnabled && (code === "buyer_handoff_invalid" || code === "catalog_handoff_invalid"))) {
+            (!productEnabled && (code === "buyer_handoff_invalid" || code === "catalog_handoff_invalid" || code === "product_handoff_invalid"))) {
           errors[k].hidden = true;
         }
       }
@@ -84,6 +149,7 @@
       counters[i].setAttribute("data-fly-cart-count-status", state.count === null ? "unknown" : "confirmed");
     }
   }
+  placeShopCatalog(document.currentScript);
   syncCounters();
   syncCommerceActions();
   if (state.installed) return;
@@ -177,6 +243,20 @@
     return typeof value === "string" &&
       /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) &&
       !/^0{8}(?:-0{4}){3}-0{12}$/.test(value);
+  }
+
+  // Keep this payload in lockstep with the Next bridge. Neither author IDs nor
+  // other event keys can choose a route, submit a purchase or add pricing state.
+  function productActionQuery(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+    if (!Object.hasOwn(payload, "productId") || !isNonNilUuid(payload.productId) ||
+        Object.keys(payload).some((key) => key !== "productId" && key !== "variantId")) return null;
+    var query = new URLSearchParams({ product_id: payload.productId.toLowerCase() });
+    if (Object.hasOwn(payload, "variantId")) {
+      if (!isNonNilUuid(payload.variantId)) return null;
+      query.set("variant_id", payload.variantId.toLowerCase());
+    }
+    return query;
   }
 
   // Only the host may choose a route. Mirror the Next bridge's public filter allowlist.
@@ -284,15 +364,16 @@
       }
       reportError(root, null);
       window.location.assign(buyerHref);
-    } else if (name === "catalog:open") {
+    } else if (name === "catalog:open" || name === "product:open") {
       // Only the host-rendered sibling may supply the route; never read an authored payload
       // or a matching marker within the landing's HTML.
       var marker = root.parentElement?.querySelector(":scope > [data-fly-host-catalog-href]");
       var catalogHref = marker?.getAttribute("data-fly-host-catalog-href");
       if (!catalogHref) return;
-      var query = catalogActionQuery(detail.payload);
+      var isProduct = name === "product:open";
+      var query = isProduct ? productActionQuery(detail.payload) : catalogActionQuery(detail.payload);
       if (!query) {
-        reportError(root, "catalog_handoff_invalid");
+        reportError(root, isProduct ? "product_handoff_invalid" : "catalog_handoff_invalid");
         return;
       }
       reportError(root, null);

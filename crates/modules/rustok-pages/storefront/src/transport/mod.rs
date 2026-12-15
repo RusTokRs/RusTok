@@ -13,6 +13,13 @@ pub use host_route_adapter::{
     StorefrontPageRouteDecision, StorefrontPageRouteDisposition, resolve_storefront_page_route,
 };
 
+#[cfg(feature = "ssr")]
+pub use native_server_adapter::{
+    AdmittedStorefrontSectionRoutes, read_admitted_section_routes,
+    read_published_storefront_category_layout, read_published_storefront_home,
+    read_published_storefront_section_home,
+};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ApiError {
     Graphql(String),

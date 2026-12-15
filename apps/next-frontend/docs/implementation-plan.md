@@ -90,9 +90,10 @@ build evidence remains valid for the unchanged frame asset route.
 The generated route table includes `/richtext/frame` and its immutable asset
 route. Save/reload, rejection, and cross-browser evidence remain open.
 
-Server-rendered module GraphQL uses `NEXT_PUBLIC_API_URL`, then
+By default, server-rendered module GraphQL uses `NEXT_PUBLIC_API_URL`, then
 `RUSTOK_API_URL`, then the local server default `http://localhost:5150`.
-Browser calls use `NEXT_PUBLIC_API_URL` only when an explicitly public API
-origin is configured; otherwise they use same-origin `/api/graphql` and the
-Next host proxies `/api/*` to `RUSTOK_API_URL`. Module packages do not invent
-another endpoint resolver.
+Browser GraphQL uses same-origin `/api/graphql`. With the
+[`RUSTOK_STOREFRONT_WEB_HOSTS` deployment binding](../../../docs/UI/storefront.md#nextjs-on-multiple-web-domains),
+the host sends browser and server GraphQL only to the fixed private
+`RUSTOK_API_URL` and asks Channels to match the admitted request host exactly.
+Module packages do not choose the backend origin or resolve channels.

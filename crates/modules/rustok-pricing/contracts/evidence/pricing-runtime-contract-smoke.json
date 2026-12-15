@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-pricing/contracts/pricing-fba-registry.json",
   "runner": "scripts/verify/verify-commerce-domain-fba-runtime-smoke.mjs",
   "status": "executable_no_compile",
-  "contract_version": "pricing.read_projection.v1",
+  "contract_id": "pricing.read_projection",
   "fallback_profiles": [
     "embedded_native",
     "graphql_checkout_compat",

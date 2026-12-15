@@ -66,7 +66,7 @@ host/domain responsibilities. Fluent numeric interpolation and the supported sub
 use cached ICU4X formatters bound to the source catalog locale. Request Unicode extensions are only
 honored by the explicit exact formatter; catalog declarations remain extension-free.
 
-Explicit NUMBER rounding normalizes its numeric selector before plural selection. The bounded subset
+Explicit NUMBER rounding normalizes its numeric selector before plural selection. A fractional minimum retains the source literal or nested NUMBER scale, bounded by the explicit maximum. The bounded subset
 supports fraction or significant digit precision, not mixed precision priorities. High-level lookup
 reports NUMBER callback failures even when upstream Fluent records no resolver diagnostic.
 

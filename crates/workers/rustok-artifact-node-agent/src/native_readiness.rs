@@ -34,7 +34,8 @@ mod platform;
 pub use candidate::{NativeCandidatePreflight, NativeCandidateStatus};
 pub use managed::{
     ManagedFirstInstall, ManagedFirstInstallTermination, ManagedNativeDrain, ManagedNativeExit,
-    NativeDrainRecordContext, NativeDrainReporter, NativePlannedDrain, NativeSuccessorLaunch,
+    ManagedSuccessorBoot, NativeDrainRecordContext, NativeDrainReporter, NativeIngressExchange,
+    NativePlannedDrain, NativeSuccessorBootConfig, NativeSuccessorIngress, NativeSuccessorLaunch,
     PlannedDrainOutcome,
 };
 
@@ -336,7 +337,14 @@ fn serving_report(
 
 async fn probe(http: &Client, port: u16) -> Result<NativeServingStatus, String> {
     let (code, body) = loopback_reply(http, port, "/health/ready").await?;
-    let AggregateReadiness { status, .. } = serde_json::from_slice(&body)
+    decode_aggregate_readiness(code, &body)
+}
+
+fn decode_aggregate_readiness(
+    code: StatusCode,
+    body: &[u8],
+) -> Result<NativeServingStatus, String> {
+    let AggregateReadiness { status, .. } = serde_json::from_slice(body)
         .map_err(|_| "invalid public native readiness response".to_string())?;
     if (status == NativeServingStatus::Unhealthy) != (code == StatusCode::SERVICE_UNAVAILABLE) {
         return Err("native readiness HTTP status disagrees with its response".into());

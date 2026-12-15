@@ -49,7 +49,6 @@ pub struct InstallPlanResponse {
 #[derive(Debug, Serialize)]
 struct InstallCompositionPreviewResponse {
     modules: Vec<String>,
-    automatic_connectors: Vec<String>,
     review_hash: String,
     build_blocked: bool,
 }
@@ -254,13 +253,6 @@ async fn composition_preview(
         },
     )?;
     Ok(Json(InstallCompositionPreviewResponse {
-        automatic_connectors: preview
-            .modules
-            .iter()
-            .filter_map(|(slug, spec)| {
-                (spec.automatic_connector == Some(true)).then_some(slug.clone())
-            })
-            .collect(),
         modules: preview.modules.into_keys().collect(),
         review_hash: preview.review_hash,
         build_blocked: preview.build_blocker.is_some(),
@@ -759,7 +751,9 @@ async fn apply(
     let deployment_available = deployment.supports_distribution_deployment();
     require_installer_deployment(deployment_available)?;
     if !SeaOrmInstallerPorts::event_delivery_available(request.plan.topology.event_delivery) {
-        return Err(bad_request_error(rustok_installer::EVENT_DELIVERY_UNAVAILABLE_MESSAGE));
+        return Err(bad_request_error(
+            rustok_installer::EVENT_DELIVERY_UNAVAILABLE_MESSAGE,
+        ));
     }
 
     let persistence = InstallerPersistenceService::new(ctx.db_clone());

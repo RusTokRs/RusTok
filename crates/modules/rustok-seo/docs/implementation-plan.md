@@ -107,14 +107,17 @@ own mount and behavior evidence.
 - The storefront package is a single-adapter owner fragment providing canonical
   `SeoPageContext` rendering contracts; full native/GraphQL storefront transport parity gap
   remains tracked while storefront SSR consumes the canonical context directly.
-- The intended `MediaAssetReadPort` / `media.asset_read.v1` consumer contract
+- The intended `MediaAssetReadPort` / `media.asset_read` consumer contract
   is implemented through `SeoMediaAssetReadProvider` and the host-composed
   `MediaAssetReadPort` from `rustok-media-ports`, not the Media runtime.
   If no provider is injected, even a record with a Media asset UUID retains
   its owner-supplied image fields. The shared target image contract supports an optional
   owner-provided media asset UUID, and Product forwards its canonical
-  `ProductImageResponse.media_id`. URL-only target records retain their
-  owner-provided descriptors. Other target providers and live consumer
+  `ProductImageResponse.media_id` in authoring scope. Public Product page
+  metadata and sitemap candidates instead use the owner-resolved Media public
+  descriptor; a missing cover is omitted. Product social images use the same
+  trusted tenant origin as sitemaps when one is configured. URL-only target
+  records retain their owner-provided descriptors. Other target providers and live consumer
   execution remain required before `boundary_ready`.
   The source-locked contract and evidence are
   `crates/modules/rustok-seo/contracts/seo-fba-registry.json` and

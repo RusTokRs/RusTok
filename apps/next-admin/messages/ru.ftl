@@ -21,6 +21,16 @@ data-table-reset-filters = Сбросить фильтры
 data-table-toggle-columns = Выбрать столбцы
 data-table-move-column = Переместите столбец «{ $column }» перетаскиванием или стрелками влево и вправо
 data-table-reset-column-order = Вернуть исходный порядок столбцов
+data-table-reset-layout = Сбросить настройки столбцов
+data-table-sort-ascending = По возрастанию
+data-table-sort-descending = По убыванию
+data-table-reset-sorting = Сбросить сортировку
+data-table-hide-column = Скрыть столбец
+data-table-pagination = Страницы таблицы
+data-table-range = Показано { $from }–{ $to } из { $total }
+data-table-range-from = Минимум
+data-table-range-to = Максимум
+data-table-clear = Очистить
 data-table-view = Вид
 data-table-search-columns = Найти столбец…
 data-table-no-columns = Столбцы не найдены.
@@ -28,6 +38,41 @@ data-table-clear-named-filter = Очистить фильтр «{ $title }»
 data-table-facet-selection = Выбрано { $selected }
 data-table-no-filter-options = Варианты не найдены.
 data-table-clear-filters = Очистить фильтры
+data-table-page-number = Страница { $page }
+data-table-page-jump-label = Номер страницы
+data-table-page-jump = Перейти
+data-table-page-jump-error = Введите номер страницы от 1 до { $pages }.
+data-table-resize-column = Изменить ширину столбца «{ $column }»
+data-table-select-page = Выбрать строки на странице
+data-table-select-filtered =
+    { $total ->
+        [one] Выбрать { $total } подходящую строку
+        [few] Выбрать все { $total } подходящие строки
+        [many] Выбрать все { $total } подходящих строк
+       *[other] Выбрать все { $total } подходящих строк
+    }
+data-table-clear-selection = Снять выделение
+data-table-export-csv = Экспорт результатов в CSV
+data-table-export-selection-csv = Экспорт выбранных строк в CSV
+data-table-pagination-mode = Режим навигации
+data-table-paged-mode = Страницы
+data-table-infinite-mode = Бесконечная прокрутка
+data-table-load-previous = Загрузить предыдущие строки
+data-table-load-more = Загрузить ещё
+data-table-bulk-error = Действие не завершилось. Попробуйте ещё раз.
+data-table-select-row = Выбрать строку
+data-table-selected-rows =
+    { $total ->
+        [one] Выбрана { $total } строка
+        [few] Выбрано { $total } строки
+        [many] Выбрано { $total } строк
+       *[other] Выбрано { $total } строк
+    }
+
+workflow-name = Название
+workflow-status = Статус
+workflow-failures = Ошибки
+workflow-updated-at = Обновлён
 
 richText-bold = Bold
 richText-italic = Italic
@@ -112,6 +157,7 @@ app-nav-orderChanges = Изменения заказов
 app-nav-orders = Заказы
 app-nav-pageBuilder = Конструктор страниц
 app-nav-pages = Страницы
+app-nav-pageHomepages = Главные страницы
 app-nav-payments = Платежи
 app-nav-platform = Платформа
 app-nav-posts = Записи
@@ -859,9 +905,7 @@ modules-dependency-no_blockers = Зависимости не блокируют 
 modules-dependency-missing = Обязательные модули, которые войдут в установку:
 modules-dependency-dependents = Эти установленные модули блокируют удаление:
 modules-dependency-retained = Эти зависимости останутся установленными:
-modules-dependency-added_connectors = Эти автоматические коннекторы будут добавлены в сборку:
-modules-dependency-removed_connectors = Эти автоматические коннекторы будут удалены:
-modules-dependency-no_cascade = Обычные модули не удаляются автоматически. План показывает отдельный список автоматических коннекторов.
+modules-dependency-no_cascade = Удаление модуля не удаляет другие модули автоматически.
 modules-dependency-close = Закрыть
 modules-dependency-confirm = Подтвердить
 modules-dependency-queued = Изменение модуля поставлено в очередь
@@ -895,6 +939,13 @@ modules-toast-enabled = Модуль успешно включён
 modules-toast-disabled = Модуль успешно отключён
 modules-error-load = Не удалось загрузить модули
 modules-settings-writeUnconfirmed = Результат сохранения не подтверждён: оно могло выполниться. Если сеанс и снимок не изменились, повтор здесь отправит ту же операцию; либо закройте окно и проверьте текущие настройки перед новой попыткой. Повтор не сохраняется после закрытия или перезагрузки.
+modules-settings-websiteHomepage = Главная страница сайта
+modules-settings-shopHomepage = Главная страница магазина
+modules-settings-shopUrls-title = Адреса магазина по языкам сайта
+modules-settings-shopUrls-help = Введите один сегмент адреса, например shopper или /shopper, а не полный URL. Пустое поле оставляет /shop.
+modules-settings-shopUrls-invalid = Введите один сегмент из строчных латинских букв, цифр и дефисов.
+modules-settings-blogHomepage = Главная страница блога
+modules-settings-forumHomepage = Главная страница форума
 modules-policy-error-title = Не удалось проверить доступность модулей
 modules-policy-error-description = Проверьте сеанс и соединение, затем повторите попытку. Решение об отключении модуля не принималось.
 modules-policy-error-retry = Повторить проверку доступности
@@ -1896,3 +1947,103 @@ email-stateEnabled = Включено
 email-stateDisabled = Выключено
 
 email-notAvailable = Недоступно
+
+product-mediaGallery-hint = Первое изображение показывается как обложка в каталоге и на странице товара.
+product-mediaGallery-cover = Обложка
+product-mediaGallery-variantImage = Основное фото SKU
+product-mediaGallery-variantUseCover = Использовать обложку товара
+product-mediaGallery-variantImageOption = Фото { $number }
+product-mediaGallery-variantImageUnavailable = Фото недоступно
+product-mediaGallery-makeCover = Сделать обложкой
+product-mediaGallery-attachAsCover = Добавить как обложку
+
+pages-homepages-title = Главные страницы
+pages-homepages-description = Назначайте опубликованные страницы для каналов и витрин.
+pages-homepages-channel = Канал
+pages-homepages-chooseChannel = Выберите канал
+pages-homepages-target = Витрина
+pages-homepages-channelDefault = По умолчанию для канала
+pages-homepages-noChannels = Нет доступных каналов.
+pages-homepages-unavailable = Выбранная комбинация канала и витрины недоступна.
+pages-homepages-loading = Загружаем назначения главных страниц…
+pages-homepages-loadError = Не удалось загрузить настройки. Проверьте права доступа или попробуйте снова.
+pages-homepages-reload = Обновить
+pages-homepages-defaultHint = Витрины без собственного назначения наследуют страницу этого канала.
+pages-homepages-webHint = Веб-витрина использует это назначение. Веб-адреса настраиваются отдельно ниже.
+pages-homepages-nonWebHint = Это назначение не связано с веб-адресами. Показ страницы зависит от поддержки в выбранной витрине.
+pages-homepages-unsupported = Для этой витрины нельзя назначить страницу.
+pages-homepages-noSlots = Для выбранной области нет доступных разделов или языков.
+pages-homepages-assignment = Назначение страницы
+pages-homepages-language = Язык
+pages-homepages-section = Раздел
+pages-homepages-site = Главная страница сайта
+pages-homepages-shop = Главная магазина
+pages-homepages-blog = Главная блога
+pages-homepages-forum = Главная форума
+pages-homepages-category = Макет категории каталога
+pages-homepages-overridden = У этой витрины есть собственное назначение.
+pages-homepages-inheriting = Эта витрина наследует значение канала.
+pages-homepages-channelPage = Страница по умолчанию для канала:
+pages-homepages-notAssigned = Не назначена
+pages-homepages-save = Сохранить назначение
+pages-homepages-saved = Назначение сохранено.
+pages-homepages-saveError = Не удалось подтвердить сохранение. Обновите данные и проверьте текущее назначение перед повторной попыткой.
+
+pages-homepages-webRouting-title = Веб-адреса
+pages-homepages-webRouting-inherit = Наследовать
+pages-homepages-webRouting-prefix = Языковой префикс в веб-адресах
+pages-homepages-webRouting-show = Показывать языковой префикс
+pages-homepages-webRouting-hide = Скрывать языковой префикс
+pages-homepages-webRouting-prefixHelp = Действует для всех языков в выбранной веб-области.
+pages-homepages-webRouting-effective = Сейчас:
+pages-homepages-webRouting-inherited = Наследуется:
+pages-homepages-webRouting-shopSegment = Сегмент адреса магазина
+pages-homepages-webRouting-shopHelp = Введите один сегмент, например /shopper, или оставьте поле пустым для наследования.
+pages-homepages-webRouting-invalidSegment = Введите до 63 латинских букв или цифр. Между группами можно ставить одиночные дефисы.
+pages-homepages-webRouting-shopCompatibility = Встроенный адрес /shop перенаправляет на заданный адрес магазина, если они различаются.
+pages-homepages-webRouting-shopUnavailable = Для редактирования адреса магазина в канале должны быть включены Commerce и Product.
+pages-homepages-webRouting-readOnly = Настройки доступны для просмотра. Для изменений нужны права на управление настройками или модулями.
+pages-homepages-webRouting-save = Сохранить веб-адреса
+pages-homepages-webRouting-blogSegment = Сегмент адреса блога
+pages-homepages-webRouting-forumSegment = Сегмент адреса форума
+pages-homepages-webRouting-sectionHelp = Введите один сегмент или оставьте поле пустым для наследования. Адреса записей, тем и лент не меняются.
+pages-homepages-webRouting-sectionCompatibility = Стандартный адрес раздела перенаправляет на заданный, когда он действует.
+pages-homepages-webRouting-sectionUnavailable = Для этого раздела редактирование веб-адреса недоступно.
+
+pages-homepages-picker-current = Текущая страница:
+pages-homepages-picker-label = Опубликованная страница
+pages-homepages-picker-search = Поиск по названию или адресу
+pages-homepages-picker-loading = Загружаем опубликованные страницы…
+pages-homepages-picker-nameError = Название страницы пока недоступно.
+pages-homepages-picker-unavailable = Страница больше недоступна:
+pages-homepages-picker-retryNames = Повторить загрузку названий
+pages-homepages-picker-inherit = Наследовать страницу канала
+pages-homepages-picker-unassign = Страница не назначена
+pages-homepages-picker-inheritHelp = Выберите опубликованную страницу для этой витрины или включите наследование, чтобы удалить её назначение.
+pages-homepages-picker-unassignHelp = Выберите опубликованную страницу или вариант без страницы, чтобы удалить назначение.
+pages-homepages-picker-currentSelection = Текущее назначение
+pages-homepages-picker-untitled = Страница без названия
+pages-homepages-picker-searchError = Не удалось загрузить опубликованные страницы.
+pages-homepages-picker-empty = Подходящих опубликованных страниц нет.
+pages-homepages-picker-previous = Предыдущие результаты
+pages-homepages-picker-next = Следующие результаты
+pages-homepages-picker-retry = Повторить поиск
+
+product-categoryImage-title = Изображение категории
+product-categoryImage-edit = Изменить изображение
+product-categoryImage-loading = Загружаем изображение категории…
+product-categoryImage-loadError = Не удалось загрузить изображение категории.
+product-categoryImage-reload = Обновить
+product-categoryImage-current = Текущее изображение
+product-categoryImage-selected = Выбор для сохранения
+product-categoryImage-previewUnavailable = Предпросмотр изображения недоступен.
+product-categoryImage-none = Изображение категории не выбрано.
+product-categoryImage-clear = Удалить изображение
+product-categoryImage-save = Сохранить изображение
+product-categoryImage-saved = Изображение категории сохранено.
+product-categoryImage-conflict = Изображение изменилось. Обновите данные перед повторным редактированием.
+product-categoryImage-saveError = Не удалось подтвердить изменение. Обновите данные перед повторной попыткой.
+
+media-preview-loading = Загружаем предпросмотр…
+media-preview-unavailable = Предпросмотр изображения недоступен.
+media-preview-image = Выбранное изображение

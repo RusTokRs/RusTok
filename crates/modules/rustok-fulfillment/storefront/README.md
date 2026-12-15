@@ -36,3 +36,9 @@ seller identifying the platform group. Selecting a rate retains other active
 confirmed selections; stale choices are not resubmitted. Ambiguous duplicate
 groups block selection. The storefront renders only active options and
 explains when a previously selected option has expired.
+
+
+The checkout country control sends a separate context update. The owner resolves
+market context in the cart's current currency and clears selected delivery rates.
+Checkout then reads the resulting cart before showing rates and totals for the
+new country; it does not repeat an unconfirmed write automatically.

@@ -43,6 +43,35 @@ The agent operates under strict architectural isolation boundaries:
 - `NativeDrainReporter`: Sends verified process-exit evidence with a drain-only mTLS identity and validates the returned owner receipt. It does not issue launch or traffic permissions.
 - `NativeDrainReporter::wait_for_dispatch` obtains a short, exclusive `NativePlannedDrain` via the drain-only controller connection. The stock first-install supervisor consumes it only with explicit `maintenance_drain` configuration. It checks the retained Active assignment, actual local health, and a fresh controller revalidation before draining. `PlannedDrainOutcome` includes either the owner receipt or the same dispatch for replay with the preserved exit; uncertain writes keep the fence quarantined. Neither result authorizes successor startup.
 - `NativeReadinessObserver::claim_successor_launch` uses the separate execution mTLS credential. `NativeSuccessorLaunch` retains the checked owner dispatch and monotonic deadline, can revalidate without renewal, and can privately rehash its exact materialized image. It does not itself start the process or authorize workers or ingress.
+- `NativeReadinessObserver::start_managed_successor` consumes that dispatch and
+  starts the actual rehashed server in its paused update mode, under the
+  shared local launch fence. Runtime configuration and the diagnostic port
+  are explicit, not inherited from the agent. It checks the private,
+  owner-bound PID receipt.
+  `ManagedSuccessorBoot::confirm_worker_admission` sends one already-authorized
+  decision to that exact PID and requires its acknowledgement. It never retries
+  an uncertain delivery or opens ingress. A clean drain releases the fence;
+  an uncertain exit leaves it quarantined.
+  `ManagedSuccessorBoot::observe_readiness` can measure only after that
+  acknowledgement and verifies the same owned listener before and after
+  the bounded HTTP request. A ready response is evidence, not permission.
+  `confirm_local_traffic` sends one separately authorized decision to that
+  same listener. The reply acknowledges a temporary local app gate, not
+  ongoing health, external ingress or an Active rollout.
+  `supervise_ingress_bridge` uses a separate owner publication, verifies the
+  owned listener and binds forwarding to the original non-renewable lease.
+  Only a distinct IPv4 loopback entry is supported here. The agent checks
+  both GET /health and GET /health/ready through that entry and records
+  the evidence through the exact execution identity. It does not send an
+  Active report or bind to a public interface. The guarded
+  `confirm_serving_handoff` sends an independently granted lease to the
+  same application PID once. `supervise_renewable_ingress_bridge` accepts
+  an explicit serving key after the ingress receipt, verifies it over the
+  execution mTLS connection and changes the existing listener's deadline
+  only after the exact child acknowledges it. It checks owner state and
+  renews with fresh business and readiness measurements through that same
+  listener. An expired, revoked, or otherwise unverified bridge closes
+  without rebinding. Stock orchestration still does not drive this handoff.
 - `NativeCandidatePreflight` (Linux and Windows): A point-in-time result for the verified diagnostic child, returned only after cleanup and a final lease renewal. It is separate from serving readiness and never changes slot, worker, or owner state.
 - `NodeWatchdog`: Active health monitor observing candidate execution windows and triggering recovery on failure.
 - `WatchdogConfig`, `WatchdogStatus`, `WatchdogRecoveryReceipt`: Configuration and outcome receipts for watchdog monitoring.

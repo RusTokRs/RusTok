@@ -23,9 +23,12 @@ where
 {
     pub fn new(source: S) -> Self {
         let length = source.as_ref().len();
+        // Accept one file-leading UTF-8 BOM without shifting source spans.
+        // All later offsets still refer to the original input.
+        let ptr = if source.as_ref().starts_with('\u{feff}') { 3 } else { 0 };
         Self {
             source,
-            ptr: 0,
+            ptr,
             length,
             nesting_depth: 0,
         }
@@ -49,6 +52,21 @@ where
         let result = parse(self);
         self.nesting_depth -= 1;
         result
+    }
+
+    // Parser offsets are byte-based, but tooling must be able to slice the
+    // original UTF-8 source with every returned diagnostic, including EOF.
+    pub(super) fn normalize_error_range(&self, error: &mut ParserError) {
+        let source = self.source.as_ref();
+        let mut start = error.pos.start.min(source.len());
+        let mut end = error.pos.end.min(source.len()).max(start);
+        while !source.is_char_boundary(start) {
+            start -= 1;
+        }
+        while !source.is_char_boundary(end) {
+            end += 1;
+        }
+        error.pos = start..end;
     }
 
     pub fn parse(
@@ -88,6 +106,7 @@ where
                     body.push(entry);
                 }
                 Err(mut err) => {
+                    self.normalize_error_range(&mut err);
                     self.skip_to_next_entry_start();
                     err.slice = Some(entry_start..self.ptr);
                     errors.push(err);
@@ -200,6 +219,7 @@ where
                         ErrorKind::NestingLimitExceeded { .. }
                             | ErrorKind::TooManyCallArguments { .. }
                             | ErrorKind::InvalidUnicodeEscapeSequence(_)
+                            | ErrorKind::UnknownEscapeSequence(_)
                     ) =>
                 {
                     return Err(err);
@@ -288,14 +308,14 @@ where
         loop {
             let default = self.take_byte_if(b'*');
             if default {
+                // A default marker is not a variant. Do not satisfy the
+                // required-default invariant until its key is present.
+                self.expect_byte(b'[')?;
                 if has_default {
                     return error!(ErrorKind::MultipleDefaultVariants, self.ptr);
-                } else {
-                    has_default = true;
                 }
-            }
-
-            if !self.take_byte_if(b'[') {
+                has_default = true;
+            } else if !self.take_byte_if(b'[') {
                 break;
             }
 
@@ -343,5 +363,91 @@ where
         }
 
         Ok(exp)
+    }
+}
+
+#[cfg(test)]
+mod bom_tests {
+    use crate::ast::Entry;
+    use crate::parser::{parse, parse_runtime};
+
+    #[test]
+    fn leading_bom_is_ignored_without_shifting_diagnostic_offsets() {
+        let source = "\u{feff}first = First\r\nsecond = Second\r\n";
+        for parsed in [parse(source), parse_runtime(source)] {
+            let resource = parsed.unwrap();
+            assert!(matches!(
+                &resource.body[0],
+                Entry::Message(message) if message.id.name == "first"
+            ));
+            assert_eq!(resource.body.len(), 2);
+        }
+
+        let broken = "\u{feff}bad = { 😀 }\r\nsafe = Safe\r\n";
+        for parsed in [parse(broken), parse_runtime(broken)] {
+            let (resource, errors) = parsed.unwrap_err();
+            assert_eq!(errors.len(), 1);
+            assert_eq!(broken.get(errors[0].pos.clone()), Some("😀"));
+            assert_eq!(errors[0].slice.as_ref().unwrap().start, 3);
+            assert!(resource.body.iter().any(|entry| matches!(
+                entry, Entry::Message(message) if message.id.name == "safe"
+            )));
+        }
+
+        for source in ["\u{feff}", "\u{feff}# Comment\r\n"] {
+            assert!(parse(source).is_ok());
+            assert!(parse_runtime(source).is_ok());
+        }
+        for source in ["\u{feff}\u{feff}first = First\n", "first = First\n\u{feff}second = Second\n"] {
+            assert!(parse(source).is_err());
+            assert!(parse_runtime(source).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod select_default_tests {
+    use crate::ast::Entry;
+    use crate::parser::{ErrorKind, parse, parse_runtime};
+
+    #[test]
+    fn a_default_marker_must_introduce_an_actual_variant() {
+        for source in [
+            "value = { $n ->\n   *}\nsafe = Safe\n",
+            "value = { $n ->\n    [one] One\n   *}\nsafe = Safe\n",
+            "value = { $n ->\n    [one] One\n   *\n}\nsafe = Safe\n",
+        ] {
+            for result in [parse(source), parse_runtime(source)] {
+                let (resource, errors) = result.expect_err("dangling default marker");
+                assert_eq!(errors.len(), 1);
+                assert_eq!(errors[0].kind, ErrorKind::ExpectedToken('['));
+                assert!(resource.body.iter().any(|entry| matches!(
+                    entry, Entry::Message(message) if message.id.name == "safe"
+                )));
+                assert!(!resource.body.iter().any(|entry| matches!(
+                    entry, Entry::Message(message) if message.id.name == "value"
+                )));
+            }
+        }
+    }
+
+    #[test]
+    fn actual_default_variants_are_still_required_and_unique() {
+        for source in [
+            "value = { $n ->\n   *[other] Other\n}\n",
+            "value = { $n ->\n   *[other] Other\n    [one] One\n}\n",
+        ] {
+            assert!(parse(source).is_ok(), "{source}");
+            assert!(parse_runtime(source).is_ok(), "{source}");
+        }
+        for (source, kind) in [
+            ("value = { $n ->\n    [one] One\n}\n", ErrorKind::MissingDefaultVariant),
+            ("value = { $n ->\n   *[one] One\n   *[other] Other\n}\n", ErrorKind::MultipleDefaultVariants),
+        ] {
+            for result in [parse(source), parse_runtime(source)] {
+                let (_, errors) = result.expect_err("invalid default variants");
+                assert_eq!(errors[0].kind, kind);
+            }
+        }
     }
 }

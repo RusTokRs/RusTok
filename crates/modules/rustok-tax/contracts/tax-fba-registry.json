@@ -3,7 +3,7 @@
   "module": "tax",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "tax.calculation.v1",
+  "contract_id": "tax.calculation",
   "ports": [
     {
       "name": "TaxCalculationPort",

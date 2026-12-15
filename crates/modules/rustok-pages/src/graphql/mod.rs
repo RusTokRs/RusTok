@@ -2,6 +2,7 @@ mod artifact_integrity_audit;
 mod artifact_repair;
 mod builder_rollout;
 mod mutation;
+mod homepage_assignments;
 mod query;
 mod runtime_data;
 
@@ -22,6 +23,7 @@ pub struct PagesQuery(
     templates::PageTemplateQuery,
     starters::PageStarterQuery,
     symbols::SiteSymbolQuery,
+    homepage_assignments::HomepageAssignmentsQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -33,6 +35,7 @@ pub struct PagesMutation(
     templates::PageTemplateMutation,
     starters::PageStarterMutation,
     symbols::SiteSymbolMutation,
+    homepage_assignments::HomepageAssignmentsMutation,
 );
 
 pub use artifact_integrity_audit::{

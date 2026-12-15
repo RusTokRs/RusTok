@@ -8,9 +8,21 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import { resolveAcceptLanguage } from "@rustok/next-fluent/utils";
 import { createI18nMiddleware } from "@rustok/next-fluent/middleware";
 import { NextResponse, type NextRequest } from "next/server";
 
+import {
+  STOREFRONT_LANGUAGE_QUERY,
+  STOREFRONT_LOCALE_COOKIE,
+  STOREFRONT_LOCALE_MODE_HEADER,
+} from "./shared/locale/public-path";
+import { readHiddenLocalePolicy } from "./shared/locale/request-policy";
+import {
+  GRAPHQL_WEB_BRIDGE_PATH,
+  resolveStorefrontWebBinding,
+  type StorefrontWebBinding,
+} from "./shared/storefront/web-binding";
 import { defaultLocale, locales } from "./i18n-config";
 import {
   CSP_NONCE_HEADER,
@@ -50,6 +62,65 @@ function i18nRequest(request: NextRequest, headers: Headers): I18nRequest {
   };
 }
 
+async function shopperResponse(request: NextRequest, headers: Headers, web: StorefrontWebBinding | null): Promise<NextResponse | null> {
+  const policy = await readHiddenLocalePolicy(web);
+  if (!policy) return null;
+  const { pathname, searchParams } = request.nextUrl;
+  if (!pathname.startsWith("/") || pathname.startsWith("//") || pathname.includes("\\")) return null;
+  const [, first = ""] = pathname.split("/");
+  const explicit = locales.find((locale) => locale === first);
+  if (explicit && !policy.enabledLocales.includes(explicit)) {
+    return new NextResponse(null, { status: 404 });
+  }
+  const shopper = policy.enabledLocales.find(
+    (locale) => locale === request.cookies.get(STOREFRONT_LOCALE_COOKIE)?.value,
+  );
+  const selection = searchParams.getAll(STOREFRONT_LANGUAGE_QUERY);
+  const choose = explicit && selection.length === 1 && selection[0] === "1";
+  const destination = request.headers.get("sec-fetch-dest");
+  const document = destination === "document" || (
+    !destination && !request.headers.has("rsc") && !request.headers.has("next-router-state-tree") &&
+    !request.headers.get("accept")?.includes("text/x-component")
+  );
+  function setPreference(response: NextResponse, locale: string) {
+    if (shopper !== locale) {
+      response.cookies.set(STOREFRONT_LOCALE_COOKIE, locale, {
+        path: "/", sameSite: "lax", httpOnly: true, maxAge: 31_536_000,
+        secure: request.nextUrl.protocol === "https:",
+      });
+    }
+    return response;
+  }
+  if (explicit) {
+    if (document && (choose || shopper)) {
+      const clean = pathname.slice(explicit.length + 1) || "/";
+      if (clean.startsWith("//")) return null;
+      const target = request.nextUrl.clone();
+      target.pathname = clean;
+      if (choose) target.searchParams.delete(STOREFRONT_LANGUAGE_QUERY);
+      return setPreference(NextResponse.redirect(target, 307), explicit);
+    }
+    // Explicit language documents without a shopper cookie remain crawlable.
+    // Prefixed RSC internal requests are already resolved; do not loop them.
+    headers.set("x-next-locale", explicit);
+    headers.set(STOREFRONT_LOCALE_MODE_HEADER, shopper ? "shopper" : "explicit");
+    return NextResponse.next({ request: { headers } });
+  }
+
+  const priorLocale = policy.enabledLocales.find(
+    (locale) => locale === request.cookies.get("NEXT_LOCALE")?.value,
+  );
+  const locale = shopper ?? priorLocale ??
+    resolveAcceptLanguage(request.headers.get("accept-language"), policy.enabledLocales, policy.defaultLocale) ??
+    policy.defaultLocale;
+  const target = request.nextUrl.clone();
+  target.pathname = "/" + locale + (pathname === "/" ? "" : pathname);
+  headers.set("x-next-locale", locale);
+  headers.set(STOREFRONT_LOCALE_MODE_HEADER, "shopper");
+  const response = NextResponse.rewrite(target, { request: { headers } });
+  return document ? setPreference(response, locale) : response;
+}
+
 /**
  * Strict CSP is enforced for every production HTML response. Development can
  * opt in with `RUSTOK_STRICT_CSP=1`; otherwise the nonce header is still
@@ -64,13 +135,33 @@ function strictCspEnabled(): boolean {
 }
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
-  if (
-    shouldBypassCspForNonDocumentResource(
-      request.nextUrl.pathname,
-      request.headers,
-    )
-  ) {
-    return NextResponse.next();
+  const requestHeaders = new Headers(request.headers);
+  // This request-only capability is issued by the proxy, never by a caller.
+  requestHeaders.delete(STOREFRONT_LOCALE_MODE_HEADER);
+  const path = request.nextUrl.pathname;
+  let web: StorefrontWebBinding | null;
+  try {
+    web = resolveStorefrontWebBinding(request.headers.get("host"));
+  } catch {
+    return new NextResponse(null, { status: 421, headers: { "Cache-Control": "private, no-store" } });
+  }
+  if (path === "/api" || path.startsWith("/api/")) {
+    // The backend may explicitly trust Next's peer IP. Never relay browser
+    // forwarding claims through an external rewrite on any API route.
+    for (const header of [
+      "forwarded", "x-forwarded-host", "x-forwarded-for", "x-forwarded-proto",
+      "x-forwarded-port", "x-real-ip", "x-rustok-required-web-host",
+    ]) requestHeaders.delete(header);
+    if (path !== "/api/graphql" || !web || request.method !== "POST") {
+      return NextResponse.next({ request: { headers: requestHeaders } });
+    }
+    const target = request.nextUrl.clone();
+    target.pathname = GRAPHQL_WEB_BRIDGE_PATH;
+    target.search = "";
+    return NextResponse.rewrite(target, { request: { headers: requestHeaders } });
+  }
+  if (shouldBypassCspForNonDocumentResource(path, request.headers)) {
+    return NextResponse.next({ request: { headers: requestHeaders } });
   }
 
   const nonce = createCspNonce();
@@ -78,13 +169,19 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     ? buildStrictCsp({ nonce, isDev: process.env.NODE_ENV !== "production" })
     : null;
 
-  const requestHeaders = new Headers(request.headers);
   requestHeaders.set(CSP_NONCE_HEADER, nonce);
   // Next.js parses this request header to nonce framework scripts and
   // framework-owned inline styles with the same value.
   if (csp) requestHeaders.set(CSP_POLICY_HEADER, csp);
 
-  const response = await i18n(i18nRequest(request, requestHeaders));
+  const isRootResource =
+    ["/robots.txt", "/sitemap.xml", "/favicon.ico"].includes(path) ||
+    path === "/richtext" || path.startsWith("/richtext/");
+  const shopper = isRootResource ? null : await shopperResponse(request, requestHeaders, web);
+  const response = isRootResource
+    ? NextResponse.next({ request: { headers: requestHeaders } })
+    : shopper ?? await i18n(i18nRequest(request, requestHeaders));
+  if (shopper) response.headers.set("Cache-Control", "private, no-store");
   if (csp) {
     response.headers.set(CSP_POLICY_HEADER, csp);
     // A nonce is one-use: a cached HTML document would replay it to a
@@ -98,5 +195,5 @@ export const config = {
   // Do not exclude every dotted pathname: dynamic slugs and HTML 404s still
   // need the document policy. Resource fetches are bypassed above by request
   // destination/Accept instead of by guessing from the pathname alone.
-  matcher: ["/", "/((?!api(?:/|$)|_next(?:/|$)|_vercel(?:/|$)).*)"],
+  matcher: ["/", "/api/:path*", "/((?!api(?:/|$)|_next(?:/|$)|_vercel(?:/|$)).*)"],
 };

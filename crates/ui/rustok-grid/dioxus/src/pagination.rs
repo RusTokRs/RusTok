@@ -23,9 +23,11 @@ pub fn GridPaginationBar(
     /// Emitted with the requested page number.
     on_page_change: EventHandler<usize>,
     /// Emitted with the requested page size.
-    on_page_size_change: EventHandler<usize>,
+    #[props(default)]
+    on_page_size_change: Option<EventHandler<usize>>,
     /// Emitted when the user switches between paged and infinite mode.
-    on_mode_change: EventHandler<PaginationMode>,
+    #[props(default)]
+    on_mode_change: Option<EventHandler<PaginationMode>>,
     /// Emitted when the next chunk should be appended in infinite mode.
     on_load_more: EventHandler<()>,
     /// Whether the footer offers the cumulative mode and its load-more controls.
@@ -36,11 +38,12 @@ pub fn GridPaginationBar(
     #[props(default)]
     page_size_options: Option<Vec<usize>>,
 ) -> Element {
-    let messages = try_consume_context::<rustok_grid::GridMessages>().unwrap_or_default();
+    let messages = crate::grid_messages();
     let mut pagination = pagination;
     if !allow_infinite_scroll {
         pagination.mode = PaginationMode::Paged;
     }
+    pagination.normalize();
     let current_page = pagination.page;
     let total_pages = pagination.total_pages();
     let total_items = pagination.total;
@@ -128,25 +131,27 @@ pub fn GridPaginationBar(
                 div { class: "flex items-center gap-1.5", "aria-live": "polite",
                     {messages.range(from_item, to_item, total_items)}
                 }
-                div { class: "h-3 w-px bg-border/60", "aria-hidden": "true" }
-                label { class: "flex items-center gap-1.5",
-                    span { {messages.text("grid.rowsPerPage")} }
-                    select {
-                        value: "{page_size}",
-                        class: "text-xs rounded border border-border bg-background px-1.5 py-0.5 text-foreground focus:border-primary focus:outline-none",
-                        onchange: move |ev| {
-                            if let Ok(size) = ev.value().parse::<usize>()
-                                && size > 0
-                            {
-                                on_page_size_change.call(size);
-                            }
-                        },
-                        for size in size_options {
-                            option {
-                                key: "{size}",
-                                value: "{size}",
-                                selected: size == page_size,
-                                "{size}"
+                if let Some(on_page_size_change) = on_page_size_change {
+                    div { class: "h-3 w-px bg-border/60", "aria-hidden": "true" }
+                    label { class: "flex items-center gap-1.5",
+                        span { {messages.text("grid.rowsPerPage")} }
+                        select {
+                            value: "{page_size}",
+                            class: "text-xs rounded border border-border bg-background px-1.5 py-0.5 text-foreground focus:border-primary focus:outline-none",
+                            onchange: move |ev| {
+                                if let Ok(size) = ev.value().parse::<usize>()
+                                    && size > 0
+                                {
+                                    on_page_size_change.call(size);
+                                }
+                            },
+                            for size in size_options {
+                                option {
+                                    key: "{size}",
+                                    value: "{size}",
+                                    selected: size == page_size,
+                                    "{size}"
+                                }
                             }
                         }
                     }
@@ -155,7 +160,7 @@ pub fn GridPaginationBar(
 
             // Mode switch & page navigation
             nav { class: "flex items-center gap-2", "aria-label": messages.text("grid.pagination"),
-                if allow_infinite_scroll {
+                if let Some(on_mode_change) = on_mode_change.filter(|_| allow_infinite_scroll) {
                     button {
                         r#type: "button",
                         class: "text-[11px] px-2 py-1 rounded border border-border hover:bg-muted font-medium transition-colors text-foreground/80 flex items-center gap-1",
@@ -193,7 +198,7 @@ pub struct GridCursorPagination {
 
 #[component]
 pub(crate) fn GridCursorPaginationBar(navigation: GridCursorPagination) -> Element {
-    let messages = try_consume_context::<rustok_grid::GridMessages>().unwrap_or_default();
+    let messages = crate::grid_messages();
     let button =
         "rounded border border-border px-2 py-1 font-medium hover:bg-muted disabled:opacity-40";
     rsx! {

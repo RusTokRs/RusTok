@@ -4,7 +4,7 @@
   "status": "in_progress",
   "provider": {
     "owner": "rustok-groups",
-    "contract_version": "groups.access.v1",
+    "contract_id": "groups.access",
     "context_type": "rustok_api::PortContext",
     "error_type": "rustok_api::PortError",
     "ports": [

@@ -71,6 +71,16 @@ Local documentation for `apps/next-admin`.
 - opening module settings reads the current tenant module snapshot and its
   revision together; a failed or missing read blocks editing instead of
   substituting empty settings, and responses from a previous session are ignored.
+  Settings declaring required modules appear only while every required module
+  is effective in the current owner policy. Disabled values are omitted from
+  editor controls and JSON, but preserved losslessly from the last owner snapshot
+  when saving; manually supplied disabled values are discarded. Visibility changes
+  close the editor and invalidate pending UI receipts, so reopening obtains a
+  fresh snapshot.
+  Commerce Shop address inputs read the exact enabled site-language selection
+  from the tenant owner. Each field edits only its locale's one-segment route;
+  clearing it removes the override and restores /shop. The server still owns
+  validation and route collision policy.
   Formatting, submission and the Forum/Blog field merges preserve the number
   lexemes received by the editor instead of rounding unrelated large integers.
   Forum numeric controls display and write decimal integers losslessly; an
@@ -354,6 +364,8 @@ after logout, or failure during local cookie cleanup.
   For an already loaded collection, `clientPagination` applies Grid filtering,
   ordering and page slicing to that collection. Pass the row's stable owner ID
   through `getRowId`.
+- Modules can disable column reordering per table using `enableColumnReordering={false}`.
+  See the [shared table options](../../../UI/next/README.md#data-tables).
 
 ## SEO operator readiness evidence
 

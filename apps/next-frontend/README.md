@@ -78,3 +78,24 @@ one 3.30.5 cohort. No `--force` or legacy peer install flags are required, and
 Next build-time type errors are no longer ignored. Full host typecheck/lint and
 scoped Forum tests pass on the installed graph; browser/runtime acceptance is
 separate. See the central richtext plan for dependency evidence and limits.
+
+The Shop overview's public one-segment URL is resolved from the live Commerce
+route map for the exact tenant/channel and enabled locale. The built-in
+`/shop` address redirects to that locale's configured address when it differs.
+Unknown paths or a failed route read do not admit aliases. Metadata uses the
+actual canonical path and exact available locale alternates, and `/products`
+remains the separate Product catalog.
+
+### Optional clean shopper URLs
+
+A trusted tenant can enable hiding locale prefixes for shopper navigation.
+The proxy reads only the configured tenant's admitted language policy, and
+prefixed URLs still serve the explicit language to visitors/crawlers without
+a shopper cookie. A bare visit or an explicit language choice starts clean
+navigation, storing the selected locale in a separate Lax cookie. The proxy
+rewrites the clean path internally; normal storefront links, Product route
+fences, Cart links and Page Builder navigate with the same trusted mode.
+Shop language controls navigate to the selected locale's configured route.
+Canonical and alternate SEO links remain explicit-locale URLs. Technical and
+static requests remain outside shopper locale handling. Unreadable, mismatched
+or disabled policy leaves standard prefixed routing in operation.

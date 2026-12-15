@@ -211,7 +211,8 @@ Step 1 is complete for the current code paths:
 
 The degraded-read decision is fail-closed: no cached comment body or moderation
 state is served when Comments is unavailable or times out. Both storefronts hide
-comment items and reply controls in those states. The bounded cache writer and
+comment items, the comment form (`hide_comment_form`), and reply controls in
+those states. The bounded cache writer and
 projection cursor remain temporarily for post-cutover verification; remove
 snapshot-specific cache machinery after persisted-count reconciliation and an
 external-consumer review. The REST count and generic Search payload remain

@@ -80,3 +80,16 @@ pub struct BrandCategoryDto {
     pub is_featured: bool,
     pub created_at: DateTime<Utc>,
 }
+
+/// Public selector projection; its rows do not attest product availability.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorefrontBrandOption {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorefrontBrandDirectory {
+    pub entries: Vec<StorefrontBrandOption>,
+    pub has_more: bool,
+}

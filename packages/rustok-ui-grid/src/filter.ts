@@ -144,9 +144,8 @@ export function normalizeFilterValue(value: unknown): FilterValue | null {
     return { kind: 'boolean', value };
   }
   if (Array.isArray(value)) {
-    return value.length > 0
-      ? { kind: 'select', value: String(value[0]) }
-      : { kind: 'empty' };
+    const first = optionalTrimmedString(value[0]);
+    return first === null ? { kind: 'empty' } : { kind: 'select', value: first };
   }
   if (!isRecord(value) || typeof value.kind !== 'string') return null;
 

@@ -15,7 +15,8 @@ fn HeaderSearchInput(locale: String) -> impl IntoView {
     let enabled = crate::shared::context::enabled_modules::use_enabled_modules().get_untracked();
     let scopes = available_search_scopes(&enabled);
     let default_scope = admitted_default_scope(route_segment, &scopes);
-    let (_, search_action_url) = build_header_links(&locale);
+    let search_action_url = route_context.as_ref().map(|route| route.module_route_base("search"))
+        .unwrap_or_else(|| build_header_links(&locale).1);
     let scope_label = crate::shared::local::message(&locale, "header.search.scope");
     let search_label = crate::shared::local::message(&locale, "header.search.submit");
     let placeholder = crate::shared::local::message(&locale, "header.search.placeholder");
@@ -60,7 +61,10 @@ pub fn Header(
     navigation_views: Vec<AnyView>,
     #[prop(optional)] action_views: Vec<AnyView>,
 ) -> impl IntoView {
+    let section_shortcuts = use_context::<crate::widgets::section_navigation::SectionShortcuts>().unwrap_or_default();
     let (home_href, _) = build_header_links(&locale);
+    #[cfg(feature = "ssr")]
+    let home_href = if crate::locale_urls::bare_navigation() { "/".to_string() } else { home_href };
     let about_href = format!("{home_href}#about");
     let nav_catalog_href = catalog_href.clone();
     let nav_menu = crate::shared::local::message(&locale, "nav.menu");
@@ -78,13 +82,26 @@ pub fn Header(
         build_language_links(policy.iter().flat_map(|policy| policy.enabled_locales()));
     #[cfg(not(feature = "ssr"))]
     let language_links = build_language_links([]);
+    #[cfg(feature = "ssr")]
+    let section_links = use_context::<crate::SectionDocumentLinks>();
     let language_links = language_links
         .into_iter()
         .map(|link| {
+            #[cfg(feature = "ssr")]
+            let href = section_links.as_ref().and_then(|routes| routes.language_path(&link.locale))
+                .map(str::to_owned).unwrap_or(link.href);
+            #[cfg(feature = "ssr")]
+            let href = if crate::locale_urls::current().is_some() {
+                rustok_ui_core::apply_ui_query_pairs(
+                    &href, &[(crate::locale_urls::PICKER_QUERY, Some("1".to_string()))],
+                )
+            } else { href };
+            #[cfg(not(feature = "ssr"))]
+            let href = link.href;
             view! {
                 <li>
                     <a class="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-popover-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
-                        href=link.href hreflang=link.locale.clone() lang=link.locale>
+                        href=href hreflang=link.locale.clone() lang=link.locale>
                         {link.label}
                     </a>
                 </li>
@@ -99,6 +116,7 @@ pub fn Header(
                 {nav_catalog_href.map(|href| view! {
                     <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70" href=href>{nav_catalog}</a>
                 })}
+                {section_shortcuts.0.into_iter().map(crate::widgets::section_navigation::header_section_link).collect_view()}
                 <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-all duration-200" href=about_href>{nav_about}</a>
             </nav>
         }

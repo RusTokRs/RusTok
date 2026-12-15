@@ -1,0 +1,506 @@
+//! Separate publication of a single-host ingress bridge; never an Active report.
+use super::native_drain::native_drain_transaction;
+use super::native_traffic::load_native_traffic_window;
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleStaticNativeIngressPlan {
+    pub plan_digest: String,
+    pub traffic: ModuleStaticNativeTrafficPlan,
+    /// The supported bind address is implicit and fixed to IPv4 loopback.
+    pub ingress_port: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeIngressAuthorizationCommand {
+    pub traffic: ModuleStaticNativeTrafficCommand,
+    pub ingress_port: u16,
+    pub expected_plan_digest: String,
+    pub evidence_digest: String,
+    pub expires_at: DateTime<Utc>,
+    pub context: ModuleCommandContext,
+}
+
+/// Exact node-local request after the retained PID acknowledges local
+/// traffic. The owner rechecks consumption; this file is not authority.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeIngressRequest {
+    pub traffic: ModuleStaticNativeTrafficCommand,
+    pub ingress_port: u16,
+    pub traffic_expires_at: DateTime<Utc>,
+}
+
+/// Local delivery hint. The executor still claims this publication via
+/// execution mTLS before binding the separate loopback port.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeIngressHandoff {
+    pub request: ModuleStaticNativeIngressRequest,
+    pub publication_key: Uuid,
+    pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleStaticNativeIngressClaimCommand {
+    pub rollout_id: Uuid,
+    pub publication_key: Uuid,
+    pub dispatch_key: Uuid,
+    /// Only from the execution transport, never caller JSON.
+    pub node_id: String,
+    pub actor_id: Uuid,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeIngressWorkItem {
+    pub publication_key: Uuid,
+    pub dispatch_key: Uuid,
+    pub boot: ModuleStaticNativeLaunchBootReceipt,
+    pub traffic_decision_key: Uuid,
+    pub worker_admission_key: Uuid,
+    pub ingress_port: u16,
+    pub backend_port: u16,
+    pub approved_readiness_status: ModuleStaticNativeReadinessStatus,
+    pub issued_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
+impl ModuleStaticNativeIngressWorkItem {
+    pub fn remaining_window(&self) -> Option<std::time::Duration> {
+        ModuleStaticNativeTrafficWindow {
+            issued_at: self.issued_at,
+            expires_at: self.expires_at,
+        }
+        .remaining_window()
+    }
+}
+
+impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
+    SeaOrmModuleStaticDistributionRolloutService<A, T>
+{
+    pub async fn inspect_native_ingress_plan(
+        &self,
+        traffic: &ModuleStaticNativeTrafficCommand,
+        port: u16,
+    ) -> Result<ModuleStaticNativeIngressPlan, ModuleStaticDistributionRolloutError> {
+        let tx = native_drain_transaction(&self.db).await?;
+        let (plan, _) = load_ingress_plan(&tx, traffic, port).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(plan)
+    }
+
+    /// One independently authorized publication, bounded by the already
+    /// consumed application admission. Never extends it or changes phase.
+    pub async fn authorize_native_ingress(
+        &self,
+        command: ModuleStaticNativeIngressAuthorizationCommand,
+    ) -> Result<ModuleStaticNativeIngressPlan, ModuleStaticDistributionRolloutError> {
+        let key = command.context.idempotency_key;
+        if !valid_digest(&command.expected_plan_digest)
+            || !valid_digest(&command.evidence_digest)
+            || command.evidence_digest == command.traffic.attestation_digest
+            || command.evidence_digest == command.traffic.boot.signed_evidence_digest
+            || command.context.tenant_id.is_some()
+            || command.context.validate().is_err()
+            || [
+                command.traffic.boot.dispatch_key,
+                command.traffic.worker_admission_key,
+                command.traffic.decision_key,
+            ]
+            .contains(&key)
+        {
+            return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+        }
+        let tx = native_drain_transaction(&self.db).await?;
+        self.authorizer
+            .authorize_native_ingress_intent(&tx, &command)
+            .await?;
+        let (plan, window) = load_ingress_plan(&tx, &command.traffic, command.ingress_port).await?;
+        if plan.plan_digest != command.expected_plan_digest {
+            return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+        }
+        if command.expires_at <= window.issued_at || command.expires_at > window.expires_at {
+            return Err(ingress_denied());
+        }
+        persist_ingress(&tx, &command, window.issued_at).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(plan)
+    }
+
+    pub(super) async fn claim_authenticated_native_ingress(
+        &self,
+        command: ModuleStaticNativeIngressClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError>
+    {
+        let tx = native_drain_transaction(&self.db).await?;
+        let dispatch = load_ingress_dispatch(&tx, command, true).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(dispatch.map(|(work, _)| work))
+    }
+
+    pub(super) async fn record_authenticated_native_ingress(
+        &self,
+        command: ModuleStaticNativeIngressObservationCommand,
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError>
+    {
+        let observation = &command.observation;
+        if observation.process_id == 0
+            || observation.ingress_port == 0
+            || observation.backend_port == 0
+            || observation.ingress_port == observation.backend_port
+            || !valid_digest(&observation.serving_body_digest)
+            || !valid_digest(&observation.readiness_body_digest)
+            || observation.serving_body_digest == observation.readiness_body_digest
+        {
+            return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+        }
+        let tx = native_drain_transaction(&self.db).await?;
+        let claim = ModuleStaticNativeIngressClaimCommand {
+            rollout_id: observation.rollout_id,
+            publication_key: observation.publication_key,
+            dispatch_key: observation.dispatch_key,
+            node_id: command.node_id,
+            actor_id: command.actor_id,
+        };
+        let (work, dispatched_at) = load_ingress_dispatch(&tx, claim, false)
+            .await?
+            .ok_or_else(ingress_denied)?;
+        if observation.process_id != work.boot.process_id
+            || observation.ingress_port != work.ingress_port
+            || observation.backend_port != work.backend_port
+        {
+            return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
+        }
+        if work.approved_readiness_status == ModuleStaticNativeReadinessStatus::Ok
+            && observation.readiness_status != ModuleStaticNativeReadinessStatus::Ok
+        {
+            return Err(ingress_denied());
+        }
+        if observation.checked_at < dispatched_at
+            || observation.checked_at > work.issued_at
+            || work.issued_at - observation.checked_at > chrono::Duration::seconds(3)
+        {
+            return Err(ingress_denied());
+        }
+        let digest = digest_json(&(
+            "rustok.static_distribution.native_ingress_observations",
+            &work.boot,
+            work.traffic_decision_key,
+            work.worker_admission_key,
+            command.actor_id,
+            observation,
+        ))
+        .map_err(promotion_error)?;
+        let recorded_at =
+            persist_observation(&tx, observation, command.actor_id, &digest, work.issued_at)
+                .await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(ModuleStaticNativeIngressObservationReceipt {
+            rollout_id: observation.rollout_id,
+            publication_key: observation.publication_key,
+            dispatch_key: observation.dispatch_key,
+            evidence_digest: digest,
+            recorded_at,
+            valid_until: work.expires_at,
+        })
+    }
+}
+
+/// Correlates two HTTP measurements made through the admitted bridge, not
+/// a direct application probe. Caller is the exact authenticated executor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeIngressObservation {
+    pub rollout_id: Uuid,
+    pub publication_key: Uuid,
+    pub dispatch_key: Uuid,
+    pub process_id: u32,
+    pub ingress_port: u16,
+    pub backend_port: u16,
+    pub checked_at: DateTime<Utc>,
+    pub serving_body_digest: String,
+    pub readiness_body_digest: String,
+    pub readiness_status: ModuleStaticNativeReadinessStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleStaticNativeIngressObservationCommand {
+    pub observation: ModuleStaticNativeIngressObservation,
+    pub node_id: String,
+    pub actor_id: Uuid,
+}
+
+/// Historical proof only. It is not a renewable serving lease.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeIngressObservationReceipt {
+    pub rollout_id: Uuid,
+    pub publication_key: Uuid,
+    pub dispatch_key: Uuid,
+    pub evidence_digest: String,
+    pub recorded_at: DateTime<Utc>,
+    pub valid_until: DateTime<Utc>,
+}
+
+pub(super) async fn load_ingress_dispatch(
+    tx: &DatabaseTransaction,
+    command: ModuleStaticNativeIngressClaimCommand,
+    permit_new: bool,
+) -> Result<
+    Option<(ModuleStaticNativeIngressWorkItem, DateTime<Utc>)>,
+    ModuleStaticDistributionRolloutError,
+> {
+    if command.rollout_id.is_nil()
+        || command.publication_key.is_nil()
+        || command.dispatch_key.is_nil()
+        || command.dispatch_key == command.publication_key
+        || command.actor_id.is_nil()
+        || !valid_text(&command.node_id, MAX_NODE_ID_BYTES)
+    {
+        return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+    }
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    let scope = format!(
+        "rollout_id = {} AND publication_key = {}",
+        backend.placeholder(1),
+        backend.placeholder(2)
+    );
+    let mut values = vec![
+        backend.uuid_value(command.rollout_id),
+        backend.uuid_value(command.publication_key),
+    ];
+    let Some(row) = tx.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT plan_digest, dispatch_key, dispatched_at, ingress_port, traffic_command_json, expires_at
+                FROM module_static_native_ingress_authorizations WHERE {scope}"),
+            values.clone(),
+        )).await.map_err(store_error)? else { return Ok(None); };
+    let traffic: ModuleStaticNativeTrafficCommand = serde_json::from_str(
+        &row.try_get::<String>("", "traffic_command_json")
+            .map_err(store_error)?,
+    )
+    .map_err(json_store_error)?;
+    let port = u16::try_from(
+        row.try_get::<i32>("", "ingress_port")
+            .map_err(store_error)?,
+    )
+    .map_err(|_| ingress_denied())?;
+    let expires_at = backend
+        .datetime_from_row(&row, "expires_at")
+        .map_err(store_error)?;
+    let (plan, window) = match load_ingress_plan(tx, &traffic, port).await {
+        Ok(current) => current,
+        Err(
+            ModuleStaticDistributionRolloutError::AuthorizationDenied(_)
+            | ModuleStaticDistributionRolloutError::StaleRollout
+            | ModuleStaticDistributionRolloutError::ClaimConflict
+            | ModuleStaticDistributionRolloutError::InvalidTransition
+            | ModuleStaticDistributionRolloutError::InvalidTopology,
+        ) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if traffic.boot.rollout_id != command.rollout_id
+        || traffic.boot.node_id != command.node_id
+        || plan.traffic.workers.executor_actor_id != command.actor_id
+        || plan.plan_digest
+            != row
+                .try_get::<String>("", "plan_digest")
+                .map_err(store_error)?
+        || expires_at <= window.issued_at
+        || expires_at > window.expires_at
+        || [
+            traffic.boot.dispatch_key,
+            traffic.worker_admission_key,
+            traffic.decision_key,
+        ]
+        .contains(&command.dispatch_key)
+    {
+        return Ok(None);
+    }
+    let dispatched_at = match optional_uuid_from_row(&row, "dispatch_key", backend)? {
+        Some(key) if key != command.dispatch_key => return Ok(None),
+        Some(_) => backend
+            .datetime_from_row(&row, "dispatched_at")
+            .map_err(store_error)?,
+        None if !permit_new => return Ok(None),
+        None => {
+            values.push(backend.uuid_value(command.dispatch_key));
+            values.push(backend.datetime_value(window.issued_at));
+            let updated = tx.execute_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!("UPDATE module_static_native_ingress_authorizations SET dispatch_key = {}, dispatched_at = {}
+                        WHERE {scope} AND dispatch_key IS NULL", backend.placeholder(3), backend.placeholder(4)),
+                    values,
+                )).await.map_err(store_error)?;
+            if updated.rows_affected() != 1 {
+                return Ok(None);
+            }
+            window.issued_at
+        }
+    };
+    Ok(Some((
+        ModuleStaticNativeIngressWorkItem {
+            publication_key: command.publication_key,
+            dispatch_key: command.dispatch_key,
+            boot: traffic.boot,
+            traffic_decision_key: traffic.decision_key,
+            worker_admission_key: traffic.worker_admission_key,
+            ingress_port: port,
+            backend_port: traffic.loopback_port,
+            approved_readiness_status: plan.traffic.readiness.status,
+            issued_at: window.issued_at,
+            expires_at,
+        },
+        dispatched_at,
+    )))
+}
+
+async fn persist_observation(
+    tx: &DatabaseTransaction,
+    observation: &ModuleStaticNativeIngressObservation,
+    actor_id: Uuid,
+    digest: &str,
+    recorded_at: DateTime<Utc>,
+) -> Result<DateTime<Utc>, ModuleStaticDistributionRolloutError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    let values = (1..=7)
+        .map(|n| backend.placeholder(n))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let insert = tx.execute_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("INSERT INTO module_static_native_ingress_observations (
+            rollout_id, dispatch_key, actor_id, evidence_digest, observation_json, observed_at, recorded_at
+        ) VALUES ({values}) ON CONFLICT DO NOTHING"),
+        vec![backend.uuid_value(observation.rollout_id), backend.uuid_value(observation.dispatch_key),
+            backend.uuid_value(actor_id), digest.to_owned().into(),
+            serde_json::to_string(observation).map_err(json_store_error)?.into(),
+            backend.datetime_value(observation.checked_at), backend.datetime_value(recorded_at)],
+    )).await.map_err(store_error)?;
+    if insert.rows_affected() == 1 {
+        return Ok(recorded_at);
+    }
+    let previous = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT recorded_at FROM module_static_native_ingress_observations
+            WHERE rollout_id = {} AND dispatch_key = {} AND actor_id = {} AND evidence_digest = {}",
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+                backend.placeholder(4)
+            ),
+            vec![
+                backend.uuid_value(observation.rollout_id),
+                backend.uuid_value(observation.dispatch_key),
+                backend.uuid_value(actor_id),
+                digest.to_owned().into(),
+            ],
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or(ModuleStaticDistributionRolloutError::IdempotencyConflict)?;
+    backend
+        .datetime_from_row(&previous, "recorded_at")
+        .map_err(store_error)
+}
+
+async fn load_ingress_plan(
+    tx: &DatabaseTransaction,
+    traffic: &ModuleStaticNativeTrafficCommand,
+    port: u16,
+) -> Result<
+    (
+        ModuleStaticNativeIngressPlan,
+        ModuleStaticNativeTrafficWindow,
+    ),
+    ModuleStaticDistributionRolloutError,
+> {
+    if port == 0 || port == traffic.loopback_port {
+        return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+    }
+    let (window, plan) = load_native_traffic_window(tx, traffic, false).await?;
+    let plan_digest = digest_json(&(
+        "rustok.static_distribution.native_ingress",
+        "127.0.0.1",
+        port,
+        traffic,
+        &plan.plan_digest,
+    ))
+    .map_err(promotion_error)?;
+    Ok((
+        ModuleStaticNativeIngressPlan {
+            plan_digest,
+            traffic: plan,
+            ingress_port: port,
+        },
+        window,
+    ))
+}
+
+fn ingress_denied() -> ModuleStaticDistributionRolloutError {
+    ModuleStaticDistributionRolloutError::AuthorizationDenied(
+        "native ingress publication is not live".into(),
+    )
+}
+
+fn json_store_error(error: serde_json::Error) -> ModuleStaticDistributionRolloutError {
+    store_error(sea_orm::DbErr::Type(error.to_string()))
+}
+
+async fn persist_ingress(
+    tx: &DatabaseTransaction,
+    command: &ModuleStaticNativeIngressAuthorizationCommand,
+    now: DateTime<Utc>,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    let digest = crate::idempotency::semantic_request_digest(command).map_err(promotion_error)?;
+    let values = (1..=12)
+        .map(|n| backend.placeholder(n))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let rollout = command.traffic.boot.rollout_id;
+    let key = command.context.idempotency_key;
+    let row = tx.execute_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("INSERT INTO module_static_native_ingress_authorizations (
+            rollout_id, publication_key, actor_id, trace_id, correlation_id, request_digest,
+            plan_digest, ingress_port, traffic_command_json, evidence_digest, authorized_at, expires_at
+        ) VALUES ({values}) ON CONFLICT DO NOTHING"),
+        vec![backend.uuid_value(rollout), backend.uuid_value(key),
+            backend.uuid_value(command.context.actor_id), command.context.trace_id.clone().into(),
+            backend.uuid_value(command.context.correlation_id), digest.clone().into(),
+            command.expected_plan_digest.clone().into(), i32::from(command.ingress_port).into(),
+            serde_json::to_string(&command.traffic).map_err(json_store_error)?.into(),
+            command.evidence_digest.clone().into(), backend.datetime_value(now),
+            backend.datetime_value(command.expires_at)],
+    )).await.map_err(store_error)?;
+    if row.rows_affected() == 1 {
+        return Ok(());
+    }
+    let previous = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT request_digest FROM module_static_native_ingress_authorizations
+            WHERE rollout_id = {} AND publication_key = {}",
+                backend.placeholder(1),
+                backend.placeholder(2)
+            ),
+            vec![backend.uuid_value(rollout), backend.uuid_value(key)],
+        ))
+        .await
+        .map_err(store_error)?;
+    if let Some(previous) = previous
+        && previous
+            .try_get::<String>("", "request_digest")
+            .map_err(store_error)?
+            == digest
+    {
+        return Ok(());
+    }
+    Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+}

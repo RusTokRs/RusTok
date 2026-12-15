@@ -2,7 +2,7 @@
 
 import { useTranslations } from '@rustok/next-fluent';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useStorefrontRouter as useRouter } from "@/shared/locale/shopper-navigation";
 import { MessageSquare } from 'lucide-react';
 import type { BlogPublicComment } from '../api/posts';
 import { BlogCommentComposer } from './blog-comment-composer';

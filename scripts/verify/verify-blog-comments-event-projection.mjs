@@ -4,8 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  blogProjectionProductionCode,
   blogProjectionRestartWiringFailures,
   hasBlogProjectionRegistration,
+  hasBlogProjectionRevisionIncrement,
+  hasBlogProjectionRevisionWrite,
 } from './blog-comment-projection-wiring.mjs';
 
 const repoRoot = process.env.RUSTOK_VERIFY_REPO_ROOT
@@ -225,7 +228,6 @@ for (const marker of [
   'txn.rollback().await?;',
   'post.comment_count < 0',
   '.checked_sub(post.comment_count)',
-  'post.comment_projection_revision.checked_add(1)',
   'blog_post::Column::CommentProjectionRevision',
   'persist_comment_projection_in_tx',
   'read_comment_projection_revision',
@@ -243,8 +245,8 @@ for (const marker of [
   'order_by_desc(blog_comment_projection_delivery::Column::EventId)',
   'fn next_comment_count(comment_count: i32, delta: i32)',
   'projection_applied_delta',
-  'DomainEvent::BlogPostUpdated',
 ]) requireNoMarker(handler, marker, files.handler);
+requireNoMarker(blogProjectionProductionCode(handler), 'DomainEvent::BlogPostUpdated', files.handler);
 
 const projectStart = handler.indexOf('async fn project(');
 const projectEnd = handler.indexOf('#[async_trait]', projectStart);
@@ -299,10 +301,11 @@ if (
   reconcileReindex <= reconcileWrite
 ) failures.push(files.handler + ': reconciliation must share the durable generation write after the owner read and row lock');
 
-const writeBody = handler.slice(handler.indexOf('async fn persist_comment_projection_in_tx('));
+const persistStart = handler.indexOf('async fn persist_comment_projection_in_tx(');
+const writeBody = persistStart < 0 ? '' : handler.slice(persistStart);
+if (!hasBlogProjectionRevisionIncrement(writeBody)) failures.push(files.handler + ': revision must advance with checked_add(1)');
+if (!hasBlogProjectionRevisionWrite(writeBody)) failures.push(files.handler + ': the new revision must be persisted on the parent row');
 for (const marker of [
-  'post.comment_projection_revision.checked_add(1)',
-  '.col_expr(blog_post::Column::CommentProjectionRevision, Expr::value(next))',
   '.filter(blog_post::Column::CommentProjectionRevision.eq(post.comment_projection_revision))',
   'result.rows_affected == 1',
 ]) requireMarker(writeBody, marker, files.handler);

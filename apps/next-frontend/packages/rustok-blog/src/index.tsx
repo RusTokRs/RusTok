@@ -45,11 +45,12 @@ registerStorefrontModule({
   moduleSlug: "blog",
   slot: "home:afterHero",
   order: 20,
-  render: ({ tenantId, tenantSlug, locale, searchParams }) => (
+  render: ({ tenantId, tenantSlug, locale, searchParams, sectionIndexHrefs }) => (
     <BlogSection
       tenantId={tenantId}
       tenantSlug={tenantSlug}
       locale={locale}
+      indexHref={sectionIndexHrefs?.blog}
       selectedSlug={typeof searchParams.slug === 'string' ? searchParams.slug : null}
     />
   ),

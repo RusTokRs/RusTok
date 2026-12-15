@@ -156,6 +156,15 @@ impl BrandPort for BrandService {
 
 #[async_trait]
 impl BrandReadPort for BrandService {
+    async fn storefront_directory(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        search: Option<&str>,
+    ) -> BrandResult<crate::dto::StorefrontBrandDirectory> {
+        Self::storefront_directory(self, tenant_id, locale, search).await
+    }
+
     async fn validate_brand_ids(
         &self,
         tenant_id: Uuid,

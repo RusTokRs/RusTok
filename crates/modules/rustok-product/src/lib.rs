@@ -34,6 +34,8 @@ pub mod dto;
 #[cfg(feature = "server")]
 pub mod entities;
 #[cfg(feature = "server")]
+pub mod category_image_admin;
+#[cfg(feature = "server")]
 pub mod error;
 #[cfg(feature = "server")]
 pub mod fulfillment;
@@ -49,6 +51,8 @@ pub mod index_projection;
 mod locale_replay_port;
 #[cfg(feature = "server")]
 pub use locale_replay_port::PostgresProductLocaleReplay;
+#[cfg(feature = "server")]
+pub mod media_presentation;
 #[cfg(feature = "server")]
 mod media_reference;
 #[cfg(feature = "migrations")]
@@ -141,7 +145,7 @@ pub use runtime::{
 #[cfg(feature = "server")]
 pub use rustok_product_ports::{
     LegacyStorefrontHttpProductsRequest, ProductStorefrontAttributeFilterReadPort,
-    ProductStorefrontHttpReadPort,
+    ProductStorefrontHttpReadPort, StorefrontPriceFilter,
 };
 #[cfg(feature = "server")]
 pub use services::{

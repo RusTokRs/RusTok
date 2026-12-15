@@ -721,6 +721,7 @@ WHERE id = '{PRODUCT_A}';
                     description: None,
                     position: 0,
                     available_locales: vec!["en".to_owned()],
+                    image_media_id: None,
                 }
             })
             .collect())
@@ -1449,6 +1450,7 @@ fn category_facet_request(
     query: StorefrontProductListQuery,
 ) -> rustok_product::StorefrontCatalogFacetsRequest {
     rustok_product::StorefrontCatalogFacetsRequest {
+        brand_id: None,
         locale: Some("fi".to_owned()),
         fallback_locale: Some("en".to_owned()),
         public_channel_slug: Some("online".to_owned()),

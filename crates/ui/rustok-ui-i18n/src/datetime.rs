@@ -8,8 +8,9 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::{
     DateTime as ChronoDateTime, Datelike, LocalResult, NaiveDate, NaiveDateTime, TimeZone,
@@ -20,10 +21,10 @@ use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_datetime::fieldsets::{T, YMD, YMDE, YMDET, YMDT};
 use icu_datetime::input::{Date, DateTime, Time};
-use icu_datetime::{DateTimeFormatter, NoCalendarFormatter};
+use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences, NoCalendarFormatter};
 use icu_locale::Locale;
 
-use crate::decimal::valid_number_literal;
+use crate::decimal::{is_safe_fluent_number, valid_number_literal};
 use crate::formatting::{FormattingFailure, mark_format_failure};
 use crate::normalize_unicode_locale;
 
@@ -55,6 +56,8 @@ pub enum UiTimeStyle {
 pub enum DateTimeFormatError {
     /// The complete Unicode locale is invalid or too long.
     InvalidLocale,
+    /// A recognized date/time preference key has an invalid value.
+    InvalidPreference,
     /// Neither date nor time was selected.
     MissingStyle,
     /// ICU4X could not construct the requested formatter.
@@ -75,6 +78,9 @@ impl fmt::Display for DateTimeFormatError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::InvalidLocale => "Invalid date/time formatting locale",
+            Self::InvalidPreference => {
+                "Invalid calendar, hour-cycle or numbering-system preference"
+            }
             Self::MissingStyle => "Date or time style is required",
             Self::FormatterUnavailable => "Date/time formatter is unavailable",
             Self::InvalidDateTime => "Invalid or out-of-range date/time",
@@ -119,7 +125,18 @@ impl UiDateTimeFormatter {
         let locale = normalize_unicode_locale(locale)
             .and_then(|locale| locale.parse::<Locale>().ok())
             .ok_or(DateTimeFormatError::InvalidLocale)?;
-        let prefs = (&locale).into();
+        // The infallible conversion drops unrecognized values of known keys.
+        // A requested calendar must not silently turn into the locale default.
+        let prefs = DateTimeFormatterPreferences::from_locale_strict(&locale)
+            .map_err(|_| DateTimeFormatError::InvalidPreference)?;
+        Self::from_preferences(prefs, date_style, time_style)
+    }
+
+    fn from_preferences(
+        prefs: DateTimeFormatterPreferences,
+        date_style: Option<UiDateStyle>,
+        time_style: Option<UiTimeStyle>,
+    ) -> Result<Self, DateTimeFormatError> {
         let formatter = match (date_style, time_style) {
             (None, None) => return Err(DateTimeFormatError::MissingStyle),
             (None, Some(time)) => NoCalendarFormatter::try_new(
@@ -164,14 +181,14 @@ impl UiDateTimeFormatter {
         Ok(Self { formatter })
     }
 
-    /// Format an ISO date (`YYYY-MM-DD`) or wall time
-    /// (`YYYY-MM-DDTHH:MM:SS`, optionally followed by `Z`).
+    /// Format an ISO date, an offset-free wall time, or an explicit instant.
     ///
-    /// Years 1–9999 are supported. Offsets, fractional seconds, leap seconds
-    /// and ambiguous date spellings are rejected. A trailing Z declares UTC;
-    /// the value is displayed without converting to another time zone.
+    /// Years 1–9999 are supported. Date/time strings use the same strict
+    /// grammar as the zoned API, including optional 1–9 fractional digits.
+    /// Offset-bearing timestamps are displayed in UTC, like Unix milliseconds;
+    /// offset-free wall times retain their fields. No host zone is inferred.
     pub fn format(&self, value: &str) -> Result<String, DateTimeFormatError> {
-        let (date, time) = parse_iso(value)?;
+        let (date, time) = resolve_unzoned_datetime(value)?;
         self.format_parts(date, time)
     }
 
@@ -301,9 +318,16 @@ fn parse_time_zone(value: &str) -> Result<Tz, DateTimeFormatError> {
     if value.is_empty() || value.len() > MAX_TIME_ZONE_LEN || !value.is_ascii() {
         return Err(DateTimeFormatError::InvalidTimeZone);
     }
-    value
-        .parse::<Tz>()
-        .map_err(|_| DateTimeFormatError::InvalidTimeZone)
+    // IANA identifiers are ASCII case-insensitive for ECMA-402 consumers.
+    // Preserve the fast canonical lookup; only noncanonical spelling needs
+    // to search the finite, compiled database (never the host environment).
+    value.parse::<Tz>().or_else(|_| {
+        chrono_tz::TZ_VARIANTS
+            .iter()
+            .copied()
+            .find(|zone| zone.name().eq_ignore_ascii_case(value))
+            .ok_or(DateTimeFormatError::InvalidTimeZone)
+    })
 }
 
 fn valid_year(datetime: NaiveDateTime) -> Result<NaiveDateTime, DateTimeFormatError> {
@@ -394,16 +418,50 @@ fn resolve_zoned_datetime(value: &str, zone: Tz) -> Result<NaiveDateTime, DateTi
     convert_instant(instant.with_timezone(&Utc), zone)
 }
 
+fn resolve_unzoned_datetime(
+    value: &str,
+) -> Result<(NaiveDate, Option<NaiveDateTime>), DateTimeFormatError> {
+    if value.len() == 10 {
+        let (date, _) = parse_iso(value)?;
+        if !(1..=9999).contains(&date.year()) {
+            return Err(DateTimeFormatError::InvalidDateTime);
+        }
+        return Ok((date, None));
+    }
+    let datetime = resolve_zoned_datetime(value, chrono_tz::UTC)?;
+    Ok((datetime.date(), Some(datetime)))
+}
+
 struct DateTimeOptions {
     date: Option<UiDateStyle>,
     time: Option<UiTimeStyle>,
     zone: Option<Tz>,
+    preferences: DateTimeFormatterPreferences,
+    has_preferences: bool,
+}
+
+// Parse one bounded Unicode type, not a free-form locale fragment. In
+// particular, a two-character keyword cannot inject another preference.
+fn preference_value(key: &str, value: &str) -> Option<DateTimeFormatterPreferences> {
+    if value.is_empty()
+        || value.len() > 32
+        || !value.split('-').all(|part| {
+            (3..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+    {
+        return None;
+    }
+    let locale = format!("und-u-{key}-{value}");
+    let locale = normalize_unicode_locale(&locale)?.parse::<Locale>().ok()?;
+    DateTimeFormatterPreferences::from_locale_strict(&locale).ok()
 }
 
 fn parse_styles(named: &FluentArgs) -> Option<DateTimeOptions> {
     let mut date = None;
     let mut time = None;
     let mut zone = None;
+    let mut preferences = DateTimeFormatterPreferences::default();
+    let mut has_preferences = false;
     for (key, value) in named.iter() {
         let FluentValue::String(value) = value else {
             return None;
@@ -426,13 +484,33 @@ fn parse_styles(named: &FluentArgs) -> Option<DateTimeOptions> {
                 })
             }
             "timeZone" => zone = Some(parse_time_zone(value).ok()?),
+            "calendar" => {
+                preferences.calendar_algorithm =
+                    Some(preference_value("ca", value)?.calendar_algorithm?);
+                has_preferences = true;
+            }
+            "hourCycle" => {
+                preferences.hour_cycle = Some(preference_value("hc", value)?.hour_cycle?);
+                has_preferences = true;
+            }
+            "numberingSystem" => {
+                preferences.numbering_system =
+                    Some(preference_value("nu", value)?.numbering_system?);
+                has_preferences = true;
+            }
             _ => return None,
         }
     }
     if date.is_none() && time.is_none() {
         date = Some(UiDateStyle::Medium);
     }
-    Some(DateTimeOptions { date, time, zone })
+    Some(DateTimeOptions {
+        date,
+        time,
+        zone,
+        preferences,
+        has_preferences,
+    })
 }
 
 fn style_index(date: Option<UiDateStyle>, time: Option<UiTimeStyle>) -> usize {
@@ -451,10 +529,16 @@ fn style_index(date: Option<UiDateStyle>, time: Option<UiTimeStyle>) -> usize {
     date * 3 + time
 }
 
-/// Lazily constructed, finite style cache per bundle (14 usable combinations).
+const MAX_PREFERENCE_FORMATTERS: usize = 64;
+type FormatterCell = OnceLock<Result<UiDateTimeFormatter, DateTimeFormatError>>;
+type PreferenceKey = (DateTimeFormatterPreferences, usize);
+
+/// Lazily constructed style cache per bundle. Explicit catalog preferences
+/// share a bounded secondary cache; excess combinations are not retained.
 pub(crate) struct DateTimeCache {
     locale: String,
-    formatters: [OnceLock<Result<UiDateTimeFormatter, DateTimeFormatError>>; 15],
+    formatters: [FormatterCell; 15],
+    preference_formatters: Mutex<HashMap<PreferenceKey, Arc<FormatterCell>>>,
 }
 
 impl DateTimeCache {
@@ -462,7 +546,39 @@ impl DateTimeCache {
         Self {
             locale: locale.to_string(),
             formatters: std::array::from_fn(|_| OnceLock::new()),
+            preference_formatters: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn preference_formatter(
+        &self,
+        options: &DateTimeOptions,
+    ) -> Option<(DateTimeFormatterPreferences, Arc<FormatterCell>)> {
+        let locale = normalize_unicode_locale(&self.locale)?
+            .parse::<Locale>()
+            .ok()?;
+        let mut preferences = DateTimeFormatterPreferences::from_locale_strict(&locale).ok()?;
+        // Override only the explicit keys. The source catalog language and
+        // other locale preferences remain intact.
+        if options.preferences.calendar_algorithm.is_some() {
+            preferences.calendar_algorithm = options.preferences.calendar_algorithm;
+        }
+        if options.preferences.hour_cycle.is_some() {
+            preferences.hour_cycle = options.preferences.hour_cycle;
+        }
+        if options.preferences.numbering_system.is_some() {
+            preferences.numbering_system = options.preferences.numbering_system;
+        }
+        let key = (preferences, style_index(options.date, options.time));
+        let mut cache = self.preference_formatters.lock().ok()?;
+        if let Some(cell) = cache.get(&key) {
+            return Some((preferences, Arc::clone(cell)));
+        }
+        let cell = Arc::new(OnceLock::new());
+        if cache.len() < MAX_PREFERENCE_FORMATTERS {
+            cache.insert(key, Arc::clone(&cell));
+        }
+        Some((preferences, cell))
     }
 
     pub(crate) fn format<'a>(
@@ -472,19 +588,37 @@ impl DateTimeCache {
     ) -> FluentValue<'a> {
         let result = (|| {
             let [value] = positional else { return None };
-            let DateTimeOptions { date, time, zone } = parse_styles(named)?;
-            let formatter = self
-                .formatters
-                .get(style_index(date, time))?
-                .get_or_init(|| UiDateTimeFormatter::new(&self.locale, date, time))
-                .as_ref()
-                .ok()?;
+            let options = parse_styles(named)?;
+            let DateTimeOptions {
+                date, time, zone, ..
+            } = options;
+            // Keep the existing lock-free default path. The preference cache
+            // lock is released before any ICU construction or formatting.
+            let preferred;
+            let formatter = if options.has_preferences {
+                let (preferences, cell) = self.preference_formatter(&options)?;
+                preferred = cell;
+                preferred
+                    .get_or_init(|| UiDateTimeFormatter::from_preferences(preferences, date, time))
+            } else {
+                self.formatters
+                    .get(style_index(date, time))?
+                    .get_or_init(|| UiDateTimeFormatter::new(&self.locale, date, time))
+            }
+            .as_ref()
+            .ok()?;
             match value {
                 FluentValue::String(value) => match zone {
                     Some(zone) => formatter.format_in_zone(value, zone).ok(),
                     None => formatter.format(value).ok(),
                 },
                 FluentValue::Number(number) => {
+                    // Raw Fluent bundles can be used without the high-level
+                    // argument admission check. Apply the same numeric
+                    // contract here before converting to milliseconds.
+                    if !is_safe_fluent_number(number) {
+                        return None;
+                    }
                     let millis = unix_millis_from_number(number.value)?;
                     formatter
                         .format_unix_in_zone(millis, zone.unwrap_or(chrono_tz::UTC))
@@ -531,9 +665,8 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
             let value = unescape_unicode_to_string(value);
             match options.zone {
                 Some(zone) => resolve_zoned_datetime(&value, zone).is_ok(),
-                None => parse_iso(&value).is_ok_and(|(date, time)| {
-                    (1..=9999).contains(&date.year()) && (options.time.is_none() || time.is_some())
-                }),
+                None => resolve_unzoned_datetime(&value)
+                    .is_ok_and(|(_, time)| options.time.is_none() || time.is_some()),
             }
         }
         Some(ast::InlineExpression::NumberLiteral { value }) => {

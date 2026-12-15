@@ -21,15 +21,16 @@ const ports = read('crates/modules/rustok-channel/src/ports.rs');
 
 if (registry.schema_version !== 1) fail('registry schema_version must be 1');
 if (registry.module !== 'channel' || registry.role !== 'provider' || registry.status !== 'boundary_ready') fail('registry identity/status drift');
-if (registry.contract_version !== 'channel.read_projection.v1') fail('contract version drift');
+if (registry.contract_id !== 'channel.read_projection' || Object.hasOwn(registry, 'contract_version')) fail('unversioned contract identity drift');
 const [port] = registry.ports ?? [];
 if (!port || port.name !== 'ChannelReadPort') fail('ChannelReadPort missing');
+if (Object.hasOwn(port, 'contract_version') || Object.hasOwn(port, 'contract_id')) fail('declare the contract identity only at the registry root');
 for (const op of ['read_channel', 'list_channels_for_tenant']) {
   if (!port.operations.includes(op)) fail(`port lacks ${op}`);
 }
 if (port.context !== 'crates/modules/rustok-channel/src/ports.rs::PortContext' || port.error !== 'crates/modules/rustok-channel/src/ports.rs::PortError') fail('context/error drift');
 if (port.deadline_required !== true || port.idempotency_required !== false || port.semantics !== 'read_only') fail('channel read projection must be read-only with deadline semantics');
-if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/channel-fba-registry.json"') || !manifest.includes('contract_version = "channel.read_projection.v1"')) fail('manifest metadata drift');
+if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/channel-fba-registry.json"') || !manifest.includes('contract_id = "channel.read_projection"') || /^[ 	]*contract_version\s*=/m.test(manifest)) fail('manifest metadata drift');
 {
   // The registry names the ports consumers import; the crate root has to publish exactly those,
   // whichever re-export shape it uses (the wildcard is accepted, explicit lists are preferred).
@@ -45,7 +46,7 @@ if (!plan.includes('- FBA status: `boundary_ready`') || !plan.includes(registryP
 const hasChannelRow = /\|\s*`channel`\s*\|\s*admin\s*\|\s*`in_progress`\s*\|\s*`boundary_ready`/.test(central);
 if (!central.includes(registryPath) || !central.includes('channel-runtime-fallback-smoke.json') || !hasChannelRow) fail('central readiness board drift');
 if (evidence.schema_version !== 1 || evidence.module !== 'channel' || evidence.status !== 'static_matrix_locked') fail('evidence identity drift');
-if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-channel-fba.mjs' || evidence.contract_version !== registry.contract_version) fail('evidence source/runner/version drift');
+if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-channel-fba.mjs' || evidence.contract_id !== registry.contract_id || Object.hasOwn(evidence, 'contract_version')) fail('evidence source/runner/contract identity drift');
 if (!sameSet(evidence.profiles, registry.contract_tests.profiles)) fail('evidence profile drift');
 for (const op of ['read_channel', 'list_channels_for_tenant']) {
   const registryCase = registry.contract_tests.cases.find((entry) => entry.operation === op);
@@ -54,7 +55,7 @@ for (const op of ['read_channel', 'list_channels_for_tenant']) {
 }
 if (!sameSet(evidence.fallback_smoke.profiles, registry.contract_tests.fallback_smoke.profiles)) fail('fallback profile drift');
 if (runtimeSmoke.schema_version !== 1 || runtimeSmoke.module !== 'channel' || runtimeSmoke.status !== 'no_compile_executable_runtime_fallback_smoke') fail('runtime smoke identity drift');
-if (runtimeSmoke.generated_from !== registryPath || runtimeSmoke.runner !== 'scripts/verify/verify-channel-runtime-fallback-smoke.mjs' || runtimeSmoke.contract_version !== registry.contract_version) fail('runtime smoke source/runner/version drift');
+if (runtimeSmoke.generated_from !== registryPath || runtimeSmoke.runner !== 'scripts/verify/verify-channel-runtime-fallback-smoke.mjs' || runtimeSmoke.contract_id !== registry.contract_id || Object.hasOwn(runtimeSmoke, 'contract_version')) fail('runtime smoke source/runner/contract identity drift');
 if (!sameSet(runtimeSmoke.profiles, registry.contract_tests.fallback_smoke.profiles)) fail('runtime smoke profile drift');
 for (const profile of registry.contract_tests.fallback_smoke.profiles) {
   if (!runtimeSmoke.smoke_cases.some((entry) => entry.profile === profile && entry.execution_status === 'no_compile_executable_locked')) fail(`runtime smoke missing executable no-compile profile ${profile}`);

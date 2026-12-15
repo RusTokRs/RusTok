@@ -191,13 +191,13 @@ impl ManagedFirstInstall {
 
 const FENCE_FILE: &str = "native-first-install.lock";
 
-struct FirstInstallFence {
+pub(super) struct FirstInstallFence {
     path: PathBuf,
-    child_started: bool,
+    pub(super) child_started: bool,
 }
 
 impl FirstInstallFence {
-    fn acquire(run: &Path) -> Result<Self, String> {
+    pub(super) fn acquire(run: &Path) -> Result<Self, String> {
         let metadata = fs::symlink_metadata(run)
             .map_err(|_| "managed first install requires an initialized run directory")?;
         if !metadata.is_dir() || metadata.file_type().is_symlink() {
@@ -235,7 +235,7 @@ impl FirstInstallFence {
         Ok(fence)
     }
 
-    fn release(&mut self) -> Result<(), String> {
+    pub(super) fn release(&mut self) -> Result<(), String> {
         fs::remove_file(&self.path).map_err(|_| {
             "clean drain confirmed but the first-install fence could not be released".into()
         })

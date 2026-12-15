@@ -223,6 +223,7 @@ pub(crate) fn convert_update_variant_input(
     });
 
     Ok(crate::dto::UpdateVariantInput {
+        image_id: graphql_patch(input.image_id),
         sku: graphql_patch(input.sku),
         barcode: graphql_patch(input.barcode),
         shipping_profile_slug: graphql_patch(input.shipping_profile_slug),

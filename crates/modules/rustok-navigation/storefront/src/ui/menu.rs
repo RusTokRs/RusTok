@@ -12,6 +12,14 @@ enum MenuPresentation {
     Footer,
 }
 
+/// Optional generated navigation for document hosts when no authored menu is
+/// published at a location. A published menu, including an empty menu, wins.
+#[derive(Clone, Default)]
+pub struct NavigationMenuFallbacks {
+    pub header: Option<ChildrenFn>,
+    pub footer: Option<ChildrenFn>,
+}
+
 #[component]
 pub fn NavigationSnapshotProvider(
     snapshot: StorefrontNavigationSnapshot,
@@ -43,12 +51,16 @@ pub fn NavigationView() -> impl IntoView {
 
 #[component]
 fn ActiveMenu(location: StorefrontMenuLocation, presentation: MenuPresentation) -> AnyView {
+    let fallback = use_context::<NavigationMenuFallbacks>().and_then(|fallbacks| match presentation {
+        MenuPresentation::Header => fallbacks.header,
+        MenuPresentation::Footer => fallbacks.footer,
+    });
     if let Some(snapshot) = use_context::<StorefrontNavigationSnapshot>() {
         return snapshot
             .menu(location)
             .cloned()
             .map(|menu| render_menu(menu, presentation))
-            .unwrap_or_else(hidden_menu);
+            .unwrap_or_else(|| fallback.as_ref().map_or_else(hidden_menu, |render| render()));
     }
 
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
@@ -60,11 +72,12 @@ fn ActiveMenu(location: StorefrontMenuLocation, presentation: MenuPresentation) 
     view! {
         <Suspense fallback=|| ()>
             {move || {
-                let menu_resource = menu_resource;
+                let fallback = fallback.clone();
                 Suspend::new(async move {
                     match menu_resource.await {
                         Ok(Some(menu)) => render_menu(menu, presentation),
-                        Ok(None) | Err(_) => hidden_menu(),
+                        Ok(None) => fallback.as_ref().map_or_else(hidden_menu, |render| render()),
+                        Err(_) => hidden_menu(),
                     }
                 })
             }}

@@ -167,16 +167,9 @@ export function pruneColumnWidths(
   columns: readonly { id: string }[],
 ): { widths: ColumnWidths; changed: boolean } {
   const known = new Set(columns.map((column) => column.id));
-  const next: Record<string, number> = {};
-  let changed = false;
-  for (const [columnId, width] of columnWidthEntries(widths)) {
-    if (!known.has(columnId)) {
-      changed = true;
-      continue;
-    }
-    next[columnId] = width;
-  }
-  return changed ? { widths: next, changed } : { widths, changed };
+  const kept = columnWidthEntries(widths).filter(([columnId]) => known.has(columnId));
+  const changed = kept.length !== Object.keys(widths).length;
+  return changed ? { widths: Object.fromEntries(kept), changed } : { widths, changed };
 }
 
 /**
@@ -195,11 +188,7 @@ export function clampColumnWidths(
       .widths;
   }
   const known = new Set(columns.map((column) => column.id));
-  const kept: Record<string, number> = {};
-  for (const [columnId, width] of columnWidthEntries(next)) {
-    if (known.has(columnId)) kept[columnId] = width;
-  }
-  return kept;
+  return Object.fromEntries(columnWidthEntries(next).filter(([columnId]) => known.has(columnId)));
 }
 
 function roundTiesAwayFromZero(value: number): number {

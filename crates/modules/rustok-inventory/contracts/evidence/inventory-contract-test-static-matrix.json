@@ -5,7 +5,7 @@
   "status": "static_matrix_locked",
   "generated_from": "crates/modules/rustok-inventory/contracts/inventory-fba-registry.json",
   "runner": "scripts/verify/verify-ecommerce-fba-contract-evidence.mjs",
-  "contract_version": "inventory.reservation.v1",
+  "contract_id": "inventory.reservation",
   "profiles": ["in_process", "remote_adapter_placeholder"],
   "cases": [
     {

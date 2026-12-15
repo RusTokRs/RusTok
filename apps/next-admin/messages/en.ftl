@@ -20,6 +20,17 @@ data-table-reset-filters = Reset filters
 data-table-toggle-columns = Toggle columns
 data-table-move-column = Move column “{ $column }” by dragging or using the left and right arrow keys
 data-table-reset-column-order = Reset column order
+data-table-reset-layout = Reset table layout
+data-table-sort-ascending = Sort ascending
+data-table-sort-descending = Sort descending
+data-table-reset-sorting = Clear sorting
+data-table-hide-column = Hide column
+data-table-pagination = Pagination
+# plural-exempt: The range reports positions without a counted noun.
+data-table-range = Showing { $from }–{ $to } of { $total }
+data-table-range-from = Minimum
+data-table-range-to = Maximum
+data-table-clear = Clear
 data-table-view = View
 data-table-search-columns = Search columns...
 data-table-no-columns = No columns found.
@@ -27,6 +38,38 @@ data-table-clear-named-filter = Clear { $title } filter
 data-table-facet-selection = { $selected } selected
 data-table-no-filter-options = No results found.
 data-table-clear-filters = Clear filters
+data-table-page-number = Page { $page }
+data-table-page-jump-label = Page number
+data-table-page-jump = Go
+# plural-exempt: $pages is the maximum page number.
+data-table-page-jump-error = Enter a page number from 1 to { $pages }.
+data-table-resize-column = Resize column “{ $column }”
+data-table-select-page = Select rows on this page
+data-table-select-filtered =
+    { $total ->
+        [one] Select the matching row
+       *[other] Select all { $total } matching rows
+    }
+data-table-clear-selection = Clear selection
+data-table-export-csv = Export results as CSV
+data-table-export-selection-csv = Export selected rows as CSV
+data-table-pagination-mode = Navigation mode
+data-table-paged-mode = Pages
+data-table-infinite-mode = Infinite scrolling
+data-table-load-previous = Load previous rows
+data-table-load-more = Load more
+data-table-bulk-error = The table action did not complete. Try again.
+data-table-select-row = Select row
+data-table-selected-rows =
+    { $total ->
+        [one] One row selected
+       *[other] { $total } rows selected
+    }
+
+workflow-name = Name
+workflow-status = Status
+workflow-failures = Failures
+workflow-updated-at = Updated at
 
 richText-bold = Bold
 richText-italic = Italic
@@ -111,6 +154,7 @@ app-nav-orderChanges = Order Changes
 app-nav-orders = Orders
 app-nav-pageBuilder = Page Builder
 app-nav-pages = Pages
+app-nav-pageHomepages = Homepages
 app-nav-payments = Payments
 app-nav-platform = Platform
 app-nav-posts = Posts
@@ -858,9 +902,7 @@ modules-dependency-no_blockers = There are no dependency blockers.
 modules-dependency-missing = Required modules included in this installation:
 modules-dependency-dependents = These installed modules block removal:
 modules-dependency-retained = These dependencies will remain installed:
-modules-dependency-added_connectors = These automatic connectors will be added to the build:
-modules-dependency-removed_connectors = These automatic connectors will be removed:
-modules-dependency-no_cascade = Ordinary modules are not removed automatically. The plan lists automatic connectors separately.
+modules-dependency-no_cascade = Removing a module never automatically removes other modules.
 modules-dependency-close = Close
 modules-dependency-confirm = Confirm
 modules-dependency-queued = Module change queued
@@ -894,6 +936,13 @@ modules-toast-enabled = Module enabled successfully
 modules-toast-disabled = Module disabled successfully
 modules-error-load = Failed to load modules
 modules-settings-writeUnconfirmed = The save could not be confirmed and may have completed. If the session and snapshot have not changed, retry here to resend the same operation, or close and review the current settings before making a new attempt. The retry is not retained after closing or reloading.
+modules-settings-websiteHomepage = Website homepage
+modules-settings-shopHomepage = Shop homepage
+modules-settings-shopUrls-title = Shop addresses by site language
+modules-settings-shopUrls-help = Enter one path segment, such as shopper or /shopper, not a full URL. Leave blank to use /shop.
+modules-settings-shopUrls-invalid = Enter a single lowercase path segment using letters, digits and hyphens.
+modules-settings-blogHomepage = Blog homepage
+modules-settings-forumHomepage = Forum homepage
 modules-policy-error-title = Module availability could not be verified
 modules-policy-error-description = Check your session and connection, then retry. No decision was made that this module is disabled.
 modules-policy-error-retry = Retry availability check
@@ -1906,3 +1955,103 @@ email-stateEnabled = Enabled
 email-stateDisabled = Disabled
 
 email-notAvailable = Unavailable
+
+product-mediaGallery-hint = The first image is the cover in the catalog and on the product page.
+product-mediaGallery-cover = Cover
+product-mediaGallery-variantImage = Primary SKU photo
+product-mediaGallery-variantUseCover = Use product cover
+product-mediaGallery-variantImageOption = Photo { $number }
+product-mediaGallery-variantImageUnavailable = Attachment unavailable
+product-mediaGallery-makeCover = Set as cover
+product-mediaGallery-attachAsCover = Attach as the cover
+
+pages-homepages-title = Homepages
+pages-homepages-description = Assign published pages by channel and storefront target.
+pages-homepages-channel = Channel
+pages-homepages-chooseChannel = Choose a channel
+pages-homepages-target = Target
+pages-homepages-channelDefault = Channel default
+pages-homepages-noChannels = No eligible channels are available.
+pages-homepages-unavailable = This selection does not match an available channel and target.
+pages-homepages-loading = Loading homepage assignments…
+pages-homepages-loadError = Could not load homepage settings. Check your access or try again.
+pages-homepages-reload = Reload
+pages-homepages-defaultHint = Targets without an override inherit this channel’s assignment.
+pages-homepages-webHint = The Web storefront uses this assignment. Web URLs are configured independently below.
+pages-homepages-nonWebHint = This assignment is independent of Web URLs. Public rendering depends on support in the target’s storefront.
+pages-homepages-unsupported = This target does not support Pages assignments.
+pages-homepages-noSlots = No homepage sections or languages are available in this scope.
+pages-homepages-assignment = Homepage assignment
+pages-homepages-language = Language
+pages-homepages-section = Section
+pages-homepages-site = Website homepage
+pages-homepages-shop = Shop homepage
+pages-homepages-blog = Blog homepage
+pages-homepages-forum = Forum homepage
+pages-homepages-category = Catalog category layout
+pages-homepages-overridden = This target has its own assignment.
+pages-homepages-inheriting = This target inherits the channel default.
+pages-homepages-channelPage = Channel default page:
+pages-homepages-notAssigned = Not assigned
+pages-homepages-save = Save assignment
+pages-homepages-saved = Assignment saved.
+pages-homepages-saveError = Could not confirm the save. Reload to check the current assignment before retrying.
+
+pages-homepages-webRouting-title = Web URLs
+pages-homepages-webRouting-inherit = Inherit
+pages-homepages-webRouting-prefix = Language prefix on Web
+pages-homepages-webRouting-show = Show the language prefix
+pages-homepages-webRouting-hide = Hide the language prefix
+pages-homepages-webRouting-prefixHelp = Applies to all languages in this Web scope.
+pages-homepages-webRouting-effective = Current:
+pages-homepages-webRouting-inherited = Inherited:
+pages-homepages-webRouting-shopSegment = Shop address segment
+pages-homepages-webRouting-shopHelp = Enter one segment, such as /shopper, or leave it blank to inherit.
+pages-homepages-webRouting-invalidSegment = Use one segment of up to 63 letters or digits, with single hyphens between groups.
+pages-homepages-webRouting-shopCompatibility = The built-in /shop address redirects to the configured Shop address when they differ.
+pages-homepages-webRouting-shopUnavailable = Shop address editing requires Commerce and Product for this channel.
+pages-homepages-webRouting-readOnly = You can view these Web URL settings. To edit them, you need permission to manage settings or modules.
+pages-homepages-webRouting-save = Save Web URLs
+pages-homepages-webRouting-blogSegment = Blog address segment
+pages-homepages-webRouting-forumSegment = Forum address segment
+pages-homepages-webRouting-sectionHelp = Enter one segment or leave it blank to inherit. Post, topic and feed URLs do not change.
+pages-homepages-webRouting-sectionCompatibility = The built-in index address redirects when a custom address is active.
+pages-homepages-webRouting-sectionUnavailable = This section is unavailable for Web URL editing.
+
+pages-homepages-picker-current = Current page:
+pages-homepages-picker-label = Published page
+pages-homepages-picker-search = Search by title or slug
+pages-homepages-picker-loading = Loading published pages…
+pages-homepages-picker-nameError = Page name unavailable right now.
+pages-homepages-picker-unavailable = No longer available:
+pages-homepages-picker-retryNames = Retry page names
+pages-homepages-picker-inherit = Inherit channel default
+pages-homepages-picker-unassign = No assigned page
+pages-homepages-picker-inheritHelp = Choose a published page to override the channel default, or choose inheritance to clear this override.
+pages-homepages-picker-unassignHelp = Choose a published page, or choose no page to clear this assignment.
+pages-homepages-picker-currentSelection = Current assignment
+pages-homepages-picker-untitled = Untitled page
+pages-homepages-picker-searchError = Could not load published pages.
+pages-homepages-picker-empty = No matching published pages.
+pages-homepages-picker-previous = Previous results
+pages-homepages-picker-next = Next results
+pages-homepages-picker-retry = Retry search
+
+product-categoryImage-title = Category image
+product-categoryImage-edit = Edit image
+product-categoryImage-loading = Loading category image…
+product-categoryImage-loadError = Could not load the category image.
+product-categoryImage-reload = Reload
+product-categoryImage-current = Current image
+product-categoryImage-selected = Selection to save
+product-categoryImage-previewUnavailable = Image preview unavailable.
+product-categoryImage-none = No category image selected.
+product-categoryImage-clear = Remove image
+product-categoryImage-save = Save image
+product-categoryImage-saved = Category image saved.
+product-categoryImage-conflict = The image changed elsewhere. Reload before editing again.
+product-categoryImage-saveError = Could not confirm the change. Reload before trying again.
+
+media-preview-loading = Loading image preview…
+media-preview-unavailable = Image preview unavailable.
+media-preview-image = Selected image

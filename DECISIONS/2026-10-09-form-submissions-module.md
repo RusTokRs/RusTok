@@ -16,11 +16,14 @@ natively), but no server receiver exists. `ProviderAction` has no backend, there
 submissions/leads module, and a "contact" form on a landing page lands nowhere. For lead
 generation this is the critical content-operations gap (wave 2 of the audit roadmap).
 
-The platform provides a `TransactionalEmailSender` port and manifest-driven
+The platform provides a [`EmailDeliveryPort`](../crates/modules/rustok-email/ports/README.md) port and manifest-driven
 module composition. The [owner-local operations decision](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md)
 governs admission of durable asynchronous integration.
 
 ## Decision
+
+The original sender was replaced by `email.delivery` without changing
+the opt-in notification or intake semantics.
 
 Add a first-party **`rustok-forms` module** owning form submission intake and triage:
 
@@ -31,7 +34,7 @@ Add a first-party **`rustok-forms` module** owning form submission intake and tr
 2. Intake writes one owner row. The inbox reads that row directly. No installed
    first-party consumer requires a durable submission event.
 3. Email notification is best-effort: when the deployment wires a
-   `TransactionalEmailSender` and a recipient, the module sends one templated message
+   [`EmailDeliveryPort`](../crates/modules/rustok-email/ports/README.md) and a recipient, the module sends one templated message
    per non-spam submission; notification failure never blocks or loses the submission.
 4. A simple admin inbox lists submissions and moves them through `new -> read ->
    handled` (plus `spam` for honeypot captures), exposed through GraphQL and a Leptos
@@ -151,6 +154,6 @@ document through `actionUrl`.
 - Landing-page forms gain a real receiver with abuse controls and an inbox; leads stop
   being lost.
 - Editors opt in per form by pointing `actionUrl` at the intake endpoint.
-- Deployments that want email alerts wire a `TransactionalEmailSender` and a recipient;
+- Deployments that want email alerts wire a [`EmailDeliveryPort`](../crates/modules/rustok-email/ports/README.md) and a recipient;
   without them the inbox remains the notification surface.
 - A standard form installation uses owner storage and optional email.

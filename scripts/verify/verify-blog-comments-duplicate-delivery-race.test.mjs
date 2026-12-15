@@ -19,6 +19,7 @@ function write(root, relativePath, content) {
 
 function fixture({
   missingBlockedWorkerObservation = false,
+  differentWorkerCommentsPort = false,
   missingReplay = false,
   wrongReplayBus = false,
   statusDrift = false,
@@ -41,8 +42,13 @@ const WORKER_A_APPLICATION_NAME: &str = "rustok_blog_duplicate_race_a";
 const WORKER_B_APPLICATION_NAME: &str = "rustok_blog_duplicate_race_b";
 async fn concurrent_duplicate_envelope_commits_once_and_replays_cleanly()
 SELECT id FROM blog_posts WHERE tenant_id = $1 AND id = $2 FOR UPDATE
-let task_a = spawn_projection(worker_a, Arc::clone(&start), envelope.clone());
-let task_b = spawn_projection(worker_b, Arc::clone(&start), envelope.clone());
+let task_a = spawn_projection(worker_a, Arc::clone(&start), envelope.clone(), comments_port.clone());
+let task_b = spawn_projection(
+  worker_b,
+  Arc::clone(&start),
+  envelope.clone(),
+  ${differentWorkerCommentsPort ? 'other_port' : 'comments_port'}.clone(),
+);
 ${missingBlockedWorkerObservation ? '' : 'wait_for_both_workers_to_block(&test_db.control).await?;'}
 lock_txn.commit().await?;
 success_count, 2,
@@ -52,7 +58,7 @@ load_post_state(&test_db.db, tenant_id, post_id).await?, (1, 2)
 count_delivery(&test_db.db, envelope.id).await?, 1
 count_outbox_events(&test_db.db).await?, 1
 ${missingReplay ? '' : `let replay_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(replay_db.clone())));
-BlogCommentProjectionHandler::new(replay_db, ${wrongReplayBus ? 'worker_bus' : 'replay_bus'})
+BlogCommentProjectionHandler::new(replay_db, ${wrongReplayBus ? 'worker_bus' : 'replay_bus'}, Some(comments_port))
 .handle(&envelope)`}
 FROM pg_stat_activity
 application_name IN ('{WORKER_A_APPLICATION_NAME}', '{WORKER_B_APPLICATION_NAME}')
@@ -155,4 +161,8 @@ test('rejects a race harness that can fall back to public tables', () => {
 
 test('rejects runtime promotion without execution', () => {
   expectRejected({ statusDrift: true }, /status drift/);
+});
+
+test('rejects a duplicate-delivery worker wired to another Comments port', () => {
+  expectRejected({ differentWorkerCommentsPort: true }, /worker b must use the same envelope, barrier and Comments port/);
 });

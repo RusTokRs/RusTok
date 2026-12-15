@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-rbac/contracts/rbac-fba-registry.json",
   "runner": "scripts/verify/verify-owner-fba-runtime-order.mjs",
   "status": "executable_no_compile",
-  "contract_version": "rbac.permission_decision.v1",
+  "contract_id": "rbac.permission_decision",
   "fallback_profiles": ["embedded_native"],
   "degraded_modes": ["hide_restricted_actions", "show_permission_refresh_prompt"],
   "cases": [

@@ -31,6 +31,8 @@ const buyer = loadTypeScriptCore(
     "parseBuyerRoute",
     "buyerAxisViews",
     "buyerQuantity",
+    "buyerQuantityStep",
+    "buyerSkuAvailability",
     "buyerHref",
     "buyerHistoryTarget",
     "buyerLiveSearch",
@@ -137,6 +139,70 @@ test("sparse tuples stay partial or unavailable; no first SKU or Cartesian subst
     true,
   );
   assert.equal(selection(catalog).variant.id, id(3));
+});
+
+test("variant swatches use one exact deliverable attachment shared by all compatible tuples", () => {
+  const catalog = product();
+  const attachment = (number, url) => ({ id: id(number), mediaId: id(88), url, position: 0 });
+  catalog.images = [
+    attachment(40, "/media/blue.jpg"),
+    attachment(41, "/media/blue.jpg"),
+    attachment(42, " "),
+  ];
+  const blueSmall = { ...variant(3, 11, 21), imageId: id(40) };
+  const blueLarge = { ...variant(4, 11, 22), imageId: id(40) };
+  const redLarge = { ...variant(5, 12, 22), imageId: id(40) };
+  catalog.variants = [blueSmall, blueLarge, redLarge];
+
+  const choice = (option, values = {}) =>
+    buyer.buyerAxisViews(catalog, values)[0].options.find((value) => value.optionId === id(option));
+  assert.equal(choice(11).thumbnailUrl, "/media/blue.jpg");
+  assert.equal(choice(11, { [id(10)]: id(12), [id(20)]: id(21) }).thumbnailUrl, "/media/blue.jpg");
+  assert.equal(choice(12, { [id(20)]: id(21) }).disabled, true);
+  assert.equal(choice(12, { [id(20)]: id(21) }).thumbnailUrl, null);
+
+  for (const imageId of [id(41), null, id(42), id(99)]) {
+    blueLarge.imageId = imageId;
+    assert.equal(choice(11).thumbnailUrl, null);
+    assert.equal(choice(11).disabled, false);
+    assert.equal(choice(11, { [id(20)]: id(21) }).thumbnailUrl, "/media/blue.jpg");
+  }
+});
+
+test("an admitted clean buyer path still requires the exact Product and current selectors", () => {
+  const path = "/ru/products/cup";
+  const clean = "/products/cup";
+  const search = "?product_id=" + id(1) + "&variant_id=" + id(3);
+  assert.equal(buyer.buyerLiveSearch(path, search, { pathname: clean, search }), null);
+  assert.ok(buyer.buyerLiveSearch(path, search, { pathname: clean, search }, clean));
+  assert.equal(buyer.buyerLiveSearch(path, search, { pathname: "/products/another", search }, clean), null);
+  assert.equal(buyer.buyerLiveSearch(path, search, { pathname: clean, search: search.replace(id(3), id(4)) }, clean), null);
+});
+
+test("quantity steps honor request bounds and recover invalid manual input only via plus", () => {
+  const step = buyer.buyerQuantityStep;
+  assert.equal(step("1", -1), null);
+  assert.equal(step("1", 1), "2");
+  assert.equal(step(" 002 ", -1), "1");
+  assert.equal(step("2147483647", 1), null);
+  assert.equal(step("2147483647", -1), "2147483646");
+  for (const invalid of ["", "0", "1.5", "2147483648"]) {
+    assert.equal(step(invalid, -1), null);
+    assert.equal(step(invalid, 1), "1");
+  }
+});
+
+test("early availability uses only the selected SKU and the positive requested quantity", () => {
+  const availability = buyer.buyerSkuAvailability;
+  const sku = variant(3, 11, 21);
+  assert.equal(availability(null, 1), null);
+  assert.equal(availability({ ...sku, inStock: false, inventoryPolicy: "continue" }, 1), "outOfStock");
+  assert.equal(availability({ ...sku, inventoryQuantity: 0 }, 1), "outOfStock");
+  assert.equal(availability(sku, buyer.buyerQuantity("invalid")), "inStock");
+  assert.equal(availability(sku, 8), "inStock");
+  assert.equal(availability(sku, 9), "quantityUnavailable");
+  assert.equal(availability({ ...sku, inventoryPolicy: "continue" }, 9), "toOrder");
+  assert.equal(availability({ ...sku, inventoryPolicy: "continue", inventoryQuantity: 0 }, 1), "toOrder");
 });
 
 test("projection refuses malformed tuples, duplicate UUIDs, unknown policies and oversized catalogs", () => {

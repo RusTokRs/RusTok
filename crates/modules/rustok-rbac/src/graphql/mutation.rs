@@ -560,6 +560,15 @@ async fn grant_role_permissions_in_tx(
 
 #[Object]
 impl RbacMutation {
+    /// Change one exact native module grant, once per tenant request identifier.
+    async fn set_native_role_permission(
+        &self,
+        ctx: &Context<'_>,
+        input: super::native_grants::SetNativeRolePermissionInput,
+    ) -> Result<super::native_grants::NativeRolePermissionPayload> {
+        super::native_grants::set_native_role_permission(ctx, input).await
+    }
+
     /// Create a new custom role with assigned permissions.
     /// Requires `settings:manage` or `users:manage`.
     async fn create_role(
@@ -1407,11 +1416,11 @@ impl RbacMutation {
                 // The role fence excludes concurrent artifact assignment writers.
                 if backend == sea_orm::DbBackend::Postgres {
                     tx.execute_unprepared(
-                        "LOCK TABLE rbac_artifact_role_permissions, rbac_artifact_role_permission_operations IN ACCESS SHARE MODE NOWAIT",
+                        "LOCK TABLE rbac_artifact_role_permissions, rbac_artifact_role_permission_operations, rbac_native_role_permissions IN ACCESS SHARE MODE NOWAIT",
                     ).await?;
                     let visibility = tx.query_one_raw(prepare_statement(
                         backend,
-                        "SELECT NOT row_security_active('rbac_artifact_role_permissions'::regclass) AND NOT row_security_active('rbac_artifact_role_permission_operations'::regclass) AS complete",
+                        "SELECT NOT row_security_active('rbac_artifact_role_permissions'::regclass) AND NOT row_security_active('rbac_artifact_role_permission_operations'::regclass) AND NOT row_security_active('rbac_native_role_permissions'::regclass) AS complete",
                         vec![],
                     )).await?.ok_or_else(|| {
                         <FieldError as GraphQLError>::internal_error("Artifact role dependency visibility unavailable")
@@ -1424,14 +1433,19 @@ impl RbacMutation {
                 }
                 let dependencies = tx.query_one_raw(prepare_statement(
                     backend,
-                    "SELECT EXISTS(SELECT 1 FROM rbac_artifact_role_permissions WHERE tenant_id = ? AND role_id = ?) AS has_grants, EXISTS(SELECT 1 FROM rbac_artifact_role_permission_operations WHERE tenant_id = ? AND role_id = ?) AS has_history",
-                    vec![tenant.id.into(), role_id.into(), tenant.id.into(), role_id.into()],
+                    "SELECT EXISTS(SELECT 1 FROM rbac_artifact_role_permissions WHERE tenant_id = ? AND role_id = ?) AS has_grants, EXISTS(SELECT 1 FROM rbac_artifact_role_permission_operations WHERE tenant_id = ? AND role_id = ?) AS has_history, EXISTS(SELECT 1 FROM rbac_native_role_permissions WHERE tenant_id = ? AND role_id = ?) AS has_native_grants",
+                    vec![tenant.id.into(), role_id.into(), tenant.id.into(), role_id.into(), tenant.id.into(), role_id.into()],
                 )).await?.ok_or_else(|| {
                     <FieldError as GraphQLError>::internal_error("Artifact role dependency lookup returned no row")
                 })?;
                 if dependencies.try_get::<bool>("", "has_grants")? {
                     return Err(<FieldError as GraphQLError>::conflict(
                         "Cannot delete a role with active artifact permissions. Revoke them explicitly.",
+                    ).into());
+                }
+                if dependencies.try_get::<bool>("", "has_native_grants")? {
+                    return Err(<FieldError as GraphQLError>::conflict(
+                        "Cannot delete a role with native module permissions. Revoke them explicitly.",
                     ).into());
                 }
                 if dependencies.try_get::<bool>("", "has_history")? {

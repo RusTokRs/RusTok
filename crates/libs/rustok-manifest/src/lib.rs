@@ -19,7 +19,6 @@
 //! - **Snapshot Integrity**: [`compute_modules_manifest_hash`] computes deterministic SHA-256
 //!   hashes of resolved module configurations under the `snapshot-hash` feature.
 
-pub mod connectors;
 pub mod error;
 pub mod native_build;
 pub mod snapshot;
@@ -48,6 +47,61 @@ pub use validation::{
 };
 
 use std::path::Path;
+
+/// Reject retired internal connector declarations at the composition boundary.
+#[doc(hidden)]
+pub fn deserialize_composition_modules<'de, D, T, M>(
+    deserializer: D,
+) -> std::result::Result<M, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+    M: FromIterator<(String, T)>,
+{
+    use serde::{Deserialize, de::Error as _};
+    use std::collections::BTreeMap;
+
+    #[derive(Deserialize)]
+    struct Entry<T> {
+        #[serde(flatten)]
+        spec: T,
+        #[serde(default, deserialize_with = "reject_connector_flag")]
+        automatic_connector: (),
+    }
+
+    fn reject_connector_flag<'de, D: serde::Deserializer<'de>>(
+        _: D,
+    ) -> std::result::Result<(), D::Error> {
+        Err(D::Error::custom(
+            "automatic_connector is retired; bind selected modules through public owner ports",
+        ))
+    }
+
+    BTreeMap::<String, Entry<T>>::deserialize(deserializer)?
+        .into_iter()
+        .map(|(slug, entry)| {
+            validate_composition_module_slug(&slug).map_err(D::Error::custom)?;
+            let Entry {
+                spec,
+                automatic_connector: (),
+            } = entry;
+            Ok((slug, spec))
+        })
+        .collect()
+}
+
+/// Retired AI pair identities may appear only in historical migration input, not composition.
+pub fn validate_composition_module_slug(slug: &str) -> Result<()> {
+    if matches!(
+        slug,
+        "ai_order_connector" | "ai_blog_connector" | "ai_product_connector" | "ai_media_connector"
+    ) {
+        return Err(ManifestError::Validation(format!(
+            "Module '{slug}' is retired; review the AI integration setting before switching compositions",
+        )));
+    }
+    Ok(())
+}
 
 /// Parse `modules.toml` from a string slice without validation.
 pub fn parse_modules_manifest(content: &str) -> Result<ModulesManifest> {
@@ -103,7 +157,14 @@ pub fn parse_package_corequisites(
         .into_iter()
         .map(|(slug, spec)| {
             let requirement = spec.version_req.trim();
-            (slug, if requirement.is_empty() { "*".into() } else { requirement.into() })
+            (
+                slug,
+                if requirement.is_empty() {
+                    "*".into()
+                } else {
+                    requirement.into()
+                },
+            )
         })
         .collect())
 }

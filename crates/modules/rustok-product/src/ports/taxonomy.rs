@@ -53,6 +53,7 @@ pub struct ProductTaxonomyCategorySnapshot {
     pub description: Option<String>,
     pub position: i32,
     pub available_locales: Vec<String>,
+    pub image_media_id: Option<Uuid>,
 }
 
 /// Either an open database transaction or a connection pool handle.
@@ -99,6 +100,23 @@ impl AsTaxonomyConnection for crate::services::write_transaction::ProductWriteTr
 /// Transactional and projection port for product taxonomy (tags & categories).
 #[async_trait]
 pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
+    async fn read_category_image(
+        &self,
+        _scope: crate::category_image_admin::CategoryImageScope,
+        _category_id: Uuid,
+    ) -> Result<crate::category_image_admin::CategoryImageSnapshot, PortError> {
+        Err(crate::category_image_admin::category_image_unavailable())
+    }
+
+    async fn write_category_image(
+        &self,
+        _scope: crate::category_image_admin::CategoryImageScope,
+        _category_id: Uuid,
+        _mutation: crate::category_image_admin::CategoryImageWrite,
+    ) -> Result<crate::category_image_admin::CategoryImageSnapshot, PortError> {
+        Err(crate::category_image_admin::category_image_unavailable())
+    }
+
     /// Resolves tag names inside an aggregate transaction that may have uncommitted writes.
     async fn resolve_term_names_in_tx(
         &self,

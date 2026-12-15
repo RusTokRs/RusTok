@@ -3,7 +3,102 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use thiserror::Error;
 
-pub use rustok_ui_i18n::preferred_catalog_locale_from_accept_language as extract_locale_tag_from_header;
+/// Select the highest-quality runtime-admissible locale using the shared HTTP parser.
+pub fn extract_locale_tag_from_header(header: Option<&str>) -> Option<String> {
+    RuntimeLocalePreferences::from_accept_language(header?)
+        .preferred_locale()
+        .map(str::to_owned)
+}
+
+/// Ranked, canonical runtime preferences, including browser exclusions.
+/// Explicit choices do not inherit browser exclusions or wildcard policy.
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeLocalePreferences {
+    ranges: Vec<(Option<RuntimeLocale>, u16)>,
+}
+
+impl RuntimeLocalePreferences {
+    pub fn explicit(locale: Option<&str>) -> Self {
+        Self {
+            ranges: locale
+                .and_then(|locale| RuntimeLocale::new(locale).ok())
+                .map(|locale| (Some(locale), 1000))
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    pub fn from_accept_language(header: &str) -> Self {
+        let mut ranges = Vec::new();
+        for preference in rustok_ui_i18n::parse_accept_language(header) {
+            let locale = match preference.locale() {
+                Some(raw) => match RuntimeLocale::new(raw) {
+                    Ok(locale) => Some(locale),
+                    Err(_) => continue,
+                },
+                None => None,
+            };
+            // The shared parser sorts by descending quality, then wire order.
+            // Canonical duplicates (including aliases/extensions) keep the
+            // highest quality and the earliest occurrence at that quality.
+            if !ranges.iter().any(|(existing, _)| existing == &locale) {
+                ranges.push((locale, preference.quality_thousandths()));
+            }
+        }
+        Self { ranges }
+    }
+
+    /// Positive ranges in quality order; None denotes a positive wildcard.
+    pub fn ranked(&self) -> impl Iterator<Item = Option<&str>> {
+        self.ranges
+            .iter()
+            .filter(|(_, quality)| *quality != 0)
+            .map(|(locale, _)| locale.as_ref().map(RuntimeLocale::as_str))
+    }
+
+    pub fn preferred_locale(&self) -> Option<&str> {
+        self.ranked().flatten().next()
+    }
+
+    // Candidates are canonical runtime identities supplied by the host.
+    // A more specific named range overrides a broader range; wildcard
+    // applies only if no named range matches on a subtag boundary.
+    fn named_quality(&self, candidate: &str) -> Option<u16> {
+        self.ranges
+            .iter()
+            .filter_map(|(locale, quality)| {
+                let range = locale.as_ref()?.as_str();
+                (candidate == range
+                    || candidate
+                        .strip_prefix(range)
+                        .is_some_and(|tail| tail.starts_with('-')))
+                    .then_some((range.len(), *quality))
+            })
+            .max_by_key(|(length, _)| *length)
+            .map(|(_, quality)| quality)
+    }
+
+    /// Whether a canonical candidate is not explicitly excluded.
+    pub fn allows(&self, candidate: &str) -> bool {
+        self.named_quality(candidate)
+            .or_else(|| {
+                self.ranges
+                    .iter()
+                    .find(|(locale, _)| locale.is_none())
+                    .map(|(_, quality)| *quality)
+            })
+            != Some(0)
+    }
+
+    /// Whether a canonical candidate is covered by a positive wildcard.
+    pub fn matches_wildcard(&self, candidate: &str) -> bool {
+        self.named_quality(candidate).is_none()
+            && self
+                .ranges
+                .iter()
+                .any(|(locale, quality)| locale.is_none() && *quality != 0)
+    }
+}
 
 mod selection;
 
@@ -156,7 +251,10 @@ pub fn locale_primary_language(raw: &str) -> Option<String> {
 }
 
 pub fn locale_tags_match(left: &str, right: &str) -> bool {
-    normalize_locale_tag(left) == normalize_locale_tag(right)
+    match (normalize_locale_tag(left), normalize_locale_tag(right)) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
 }
 
 pub fn push_locale_candidate(
@@ -200,8 +298,8 @@ pub fn build_locale_candidates<'a>(
 #[cfg(test)]
 mod tests {
     use super::{
-        RuntimeLocale, StoredLocale, TenantLocale, UNKNOWN_PROVENANCE_LOCALE,
-        build_locale_candidates, extract_locale_tag_from_header, is_valid_locale_tag,
+        RuntimeLocale, RuntimeLocalePreferences, StoredLocale, TenantLocale,
+        UNKNOWN_PROVENANCE_LOCALE, build_locale_candidates, extract_locale_tag_from_header, is_valid_locale_tag,
         locale_primary_language, locale_tags_match, normalize_locale_tag,
     };
 
@@ -242,6 +340,9 @@ mod tests {
     fn locale_tags_match_compares_canonical_forms() {
         assert!(locale_tags_match("pt_br", "pt-BR"));
         assert!(is_valid_locale_tag("zh-Hant"));
+        assert!(!locale_tags_match("", ""));
+        assert!(!locale_tags_match("en-*", "12"));
+        assert!(locale_tags_match("UND", "und"));
     }
 
     #[test]
@@ -259,6 +360,31 @@ mod tests {
             Some("en".to_string())
         );
         assert_eq!(extract_locale_tag_from_header(Some("en;q=0")), None);
+        assert_eq!(
+            extract_locale_tag_from_header(Some("und, fr;q=0.8")).as_deref(),
+            Some("fr")
+        );
+        assert_eq!(extract_locale_tag_from_header(Some("und")), None);
+    }
+
+    #[test]
+    fn browser_exclusions_use_canonical_identity_and_most_specific_range() {
+        let preferences = RuntimeLocalePreferences::from_accept_language(
+            "fr;q=0, fr-CA, iw;q=0, de;q=0.1, de;q=0, *;q=0",
+        );
+        assert!(preferences.allows("fr-CA"));
+        assert!(preferences.allows("fr-CA-posix"));
+        assert!(!preferences.allows("fr"));
+        assert!(!preferences.allows("fr-FR"));
+        assert!(!preferences.allows("he-IL"));
+        assert!(preferences.allows("de"));
+        assert!(!preferences.allows("en"));
+        assert!(!preferences.matches_wildcard("en"));
+
+        let preferences = RuntimeLocalePreferences::from_accept_language("de;q=0.3, *");
+        assert!(preferences.matches_wildcard("en"));
+        assert!(!preferences.matches_wildcard("de-DE"));
+        assert!(RuntimeLocalePreferences::explicit(Some("fr")).allows("en"));
     }
 
     #[test]

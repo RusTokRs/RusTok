@@ -16,7 +16,7 @@ The review leaves source bytes, unselected releases, seed intent and durable
 admission generations unbound.
 
 Before setup completes, `POST /api/install/composition/preview` requires the
-setup token and returns module slugs, automatic connectors, the review hash
+setup token and returns module slugs, the review hash
 and a build-blocked flag. Versions, reasons and blocker details remain internal.
 The endpoint cannot select external artifacts, approve a build or apply a release.
 
@@ -37,6 +37,31 @@ metadata. Native candidate admission and runtime activation have separate checks
 The default native commerce composition now includes Tax, and Cart's package and distribution feature graph include Tax, Region and Fulfillment. Tax remains Optional outside the commerce composition. Existing deployment snapshots must be adopted through the reviewed release flow before running the new registry; this source change does not rewrite active snapshots.
 
 ## Responsibilities
+
+HTTP and GraphQL WebSocket preserve the complete tenant-admitted locale in
+request and Channel context. The legacy system-message language enum is only
+a rendering projection and cannot reject a valid runtime locale. Tenant
+locale fallback uses the shared script-aware and regional-parent chain.
+Mounted verification remains pending.
+
+Deferred GraphQL WebSocket admission reads the authoritative Tenant locale
+policy rather than pairing cached data with a current revision. The connection
+lease binds the complete owner projection and existing local tenant version.
+Every existing authority revalidation also reads the owner policy under a
+bounded timeout; observed invalidation, drift or owner failure closes the
+connection through the existing reconnect path. HTTP retains its coalesced
+TTL cache. This adds an owner-policy read per WebSocket authority revalidation,
+not per HTTP request; mounted runtime verification remains pending.
+
+Tenant locale generation handles the shared platform-wide and wildcard keys
+as global invalidations. An unknown or nil tenant coordinate also clears all
+local locale snapshots before acknowledging the verified generation; it does
+not leave unrelated policies stale or require a listener restart. Owner reads
+have an enforced two-second I/O budget, including HTTP cache fills and
+unready-listener bypasses. Event publication remains asynchronous after the
+owner transaction; cache reconciliation does not promise transactional
+cross-replica visibility.
+Repeated HTTP Accept-Language fields share one byte/range budget and one quality order. Explicit query/header/cookie choices remain single preferences; otherwise the host tries ranked browser preferences against one tenant policy snapshot before using the site default. Browser negotiation retains canonical exclusions and ranked wildcards. The most specific named range controls exclusion, duplicate identities retain highest quality, and only unmatched enabled locales qualify for a positive wildcard. If every installed language is excluded, language negotiation remains advisory and the host serves the site default.
 
 RBAC generation-watchdog pre-migration diagnostics distinguish the
 RBAC generation table from unrelated missing relations. Shutdown

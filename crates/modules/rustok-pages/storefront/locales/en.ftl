@@ -41,3 +41,6 @@ pages-selected-localeLabel = locale
 pages-selected-slugLabel = selected slug
 pages-subtitle = This module package renders real page data through the pages module GraphQL contract.
 pages-title = Page-driven storefront experiences
+
+pages-section-load-error = The published section could not be loaded.
+pages-section-retry = Try again

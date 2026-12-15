@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-workflow/contracts/workflow-fba-registry.json",
   "runner": "scripts/verify/verify-owner-fba-runtime-order.mjs",
   "status": "executable_no_compile",
-  "contract_version": "workflow.read_projection.v1",
+  "contract_id": "workflow.read_projection",
   "fallback_profiles": ["embedded_native", "graphql_compat"],
   "degraded_modes": ["show_cached_workflow_list", "disable_workflow_detail_open"],
   "cases": [

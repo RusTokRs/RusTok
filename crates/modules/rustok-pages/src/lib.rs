@@ -75,6 +75,8 @@ mod seo_targets;
 #[cfg(feature = "server")]
 pub mod services;
 #[cfg(feature = "server")]
+pub mod storefront_section_routes;
+#[cfg(feature = "server")]
 mod translation_evidence;
 #[cfg(feature = "server")]
 mod translation_target;
@@ -170,7 +172,7 @@ pub use services::{
     PageInlineEditKeyring, PageInlineEditSecret, PageRouteDescriptor, PageRouteDisposition,
     PageRouteHistoryImportItem, PageRouteHistoryImportResult, PageRouteHistoryImportService,
     PageRouteResolution, PageRouteService, PageService, PageStarterRecord, PageStarterService,
-    PageTemplateRecord, PageTemplateService, PublishedLandingArtifact,
+    PageTemplateRecord, PageTemplateService, PublishedHomePage, StorefrontSection, PublishedLandingArtifact,
     SaveIfCurrentScenarioBaselineRequest, SavePageStarterInput, SaveSiteSymbolInput,
     SiteSymbolRecord, SiteSymbolService, inline_edit_context_mismatch,
     page_inline_edit_keyring_from_environment,

@@ -698,6 +698,9 @@ mod query_graph_direct_http {
                 .collect();
             Ok(StorefrontProductList {
                 applied_brand_id: request.brand_id,
+                applied_tag_id: request.query.tag_id,
+                applied_price_filter: None,
+                price_filter_available: None,
                 items,
                 total: if visible { 13 } else { 0 },
                 page: request.query.page,

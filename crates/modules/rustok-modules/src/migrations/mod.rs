@@ -152,6 +152,15 @@ mod m20261212_000323_storage_principal_change_fence;
 pub(crate) mod m20261213_000324_native_predecessor_drains;
 mod m20261214_000325_native_drain_authorizations;
 mod m20261214_000326_native_launch_authorizations;
+mod m20261214_000327_native_launch_boot;
+mod m20261214_000328_native_worker_admissions;
+mod m20261214_000329_native_traffic_authorizations;
+mod m20261214_000330_native_ingress_authorizations;
+mod m20261214_000331_native_ingress_observations;
+mod m20261214_000332_native_serving_leases;
+mod m20261214_000333_native_drain_decision_expiry;
+mod m20261214_000334_native_serving_activations;
+mod m20261214_000335_native_activation_continuity;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -311,6 +320,15 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261213_000324_native_predecessor_drains::Migration),
         Box::new(m20261214_000325_native_drain_authorizations::Migration),
         Box::new(m20261214_000326_native_launch_authorizations::Migration),
+        Box::new(m20261214_000327_native_launch_boot::Migration),
+        Box::new(m20261214_000328_native_worker_admissions::Migration),
+        Box::new(m20261214_000329_native_traffic_authorizations::Migration),
+        Box::new(m20261214_000330_native_ingress_authorizations::Migration),
+        Box::new(m20261214_000331_native_ingress_observations::Migration),
+        Box::new(m20261214_000332_native_serving_leases::Migration),
+        Box::new(m20261214_000333_native_drain_decision_expiry::Migration),
+        Box::new(m20261214_000334_native_serving_activations::Migration),
+        Box::new(m20261214_000335_native_activation_continuity::Migration),
     ]
 }
 
@@ -420,6 +438,136 @@ pub(crate) async fn drop_artifact_data_namespace_write_guard(
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+
+    use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, Statement};
+    use sea_orm_migration::prelude::*;
+
+    struct NativeLaunchUpgrade;
+
+    #[async_trait::async_trait]
+    impl MigratorTrait for NativeLaunchUpgrade {
+        fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+            super::migrations()
+                .into_iter()
+                .filter(|migration| {
+                    matches!(
+                        migration.name(),
+                        "m20261214_000326_native_launch_authorizations"
+                            | "m20261214_000327_native_launch_boot"
+                    )
+                })
+                .collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn sqlite_native_launch_boot_upgrade_preserves_existing_dispatch() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        verify_native_launch_boot_upgrade(&db, "TEXT").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
+    async fn postgres_native_launch_boot_upgrade_preserves_existing_dispatch() {
+        let mut options = ConnectOptions::new(
+            std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").expect("test database URL"),
+        );
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .sqlx_logging(false);
+        let db = Database::connect(options).await.unwrap();
+        let schema = format!("native_boot_upgrade_{}", uuid::Uuid::new_v4().simple());
+        db.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET search_path TO {schema}"
+        ))
+        .await
+        .unwrap();
+        verify_native_launch_boot_upgrade(&db, "UUID").await;
+        db.execute_unprepared(&format!("RESET search_path; DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+    }
+
+    async fn verify_native_launch_boot_upgrade(db: &DatabaseConnection, uuid: &str) {
+        // Only the predecessor identity foreign key is needed by the owner
+        // table in this upgrade fixture. Apply the real registered migrations.
+        db.execute_unprepared(&format!(
+            "CREATE TABLE module_static_native_predecessor_drains (
+                rollout_id {uuid}, node_id TEXT, role TEXT, PRIMARY KEY (rollout_id, node_id, role)
+             );
+             INSERT INTO module_static_native_predecessor_drains VALUES
+                ('00000000-0000-0000-0000-000000000001', 'node', 'monolith')"
+        ))
+        .await
+        .unwrap();
+        NativeLaunchUpgrade::up(db, Some(1)).await.unwrap();
+        let table = "module_static_native_launch_authorizations";
+        assert!(
+            !SchemaManager::new(db)
+                .has_column(table, "booted_pid")
+                .await
+                .unwrap()
+        );
+
+        let digest = format!("sha256:{}", "a".repeat(64));
+        db.execute_unprepared(&format!(
+            "INSERT INTO {table} (rollout_id, node_id, role, launch_plan_digest,
+                signed_evidence_digest, request_digest, idempotency_key, actor_id,
+                trace_id, correlation_id, expires_at, dispatch_key, dispatch_actor_id,
+                dispatch_expires_at)
+             VALUES ('00000000-0000-0000-0000-000000000001', 'node', 'monolith',
+                '{digest}', '{digest}', '{digest}', '00000000-0000-0000-0000-000000000002',
+                '00000000-0000-0000-0000-000000000003', 'trace',
+                '00000000-0000-0000-0000-000000000004', '2026-12-14T00:02:00+00:00',
+                '00000000-0000-0000-0000-000000000005', '00000000-0000-0000-0000-000000000006',
+                '2026-12-14T00:00:15+00:00')"
+        ))
+        .await
+        .unwrap();
+        NativeLaunchUpgrade::up(db, None).await.unwrap();
+        NativeLaunchUpgrade::up(db, None).await.unwrap();
+        let row = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                format!(
+                    "SELECT CAST(dispatch_key AS TEXT) AS dispatch FROM {table}
+                     WHERE booted_pid IS NULL AND booted_at IS NULL"
+                ),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.try_get::<String>("", "dispatch").unwrap(),
+            "00000000-0000-0000-0000-000000000005",
+        );
+        for invalid in [
+            "booted_pid = 42",
+            "booted_at = '2026-12-14T00:00:04+00:00'",
+            "booted_pid = 0, booted_at = '2026-12-14T00:00:04+00:00'",
+            "booted_pid = 4294967296, booted_at = '2026-12-14T00:00:04+00:00'",
+            "booted_pid = 42, booted_at = '2026-12-14T00:00:15+00:00'",
+            "booted_pid = 42, booted_at = '2026-12-14T00:00:04+00:00',
+             dispatch_key = NULL, dispatch_actor_id = NULL, dispatch_expires_at = NULL",
+        ] {
+            assert!(
+                db.execute_unprepared(&format!("UPDATE {table} SET {invalid}"))
+                    .await
+                    .is_err(),
+                "accepted invalid boot record: {invalid}"
+            );
+        }
+        assert_eq!(
+            db.execute_unprepared(&format!(
+                "UPDATE {table} SET booted_pid = 42, booted_at = '2026-12-14T00:00:04+00:00'"
+            ))
+            .await
+            .unwrap()
+            .rows_affected(),
+            1
+        );
+    }
 
     /// Registration order is the apply order on fresh databases, and the
     /// `m<date>_<ordinal>_<name>` identity is what the platform records as

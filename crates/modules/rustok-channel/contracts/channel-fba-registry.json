@@ -3,11 +3,10 @@
   "module": "channel",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "channel.read_projection.v1",
+  "contract_id": "channel.read_projection",
   "ports": [
     {
       "name": "ChannelReadPort",
-      "contract_version": "channel.read_projection.v1",
       "operations": ["read_channel", "list_channels_for_tenant"],
       "context": "crates/modules/rustok-channel/src/ports.rs::PortContext",
       "error": "crates/modules/rustok-channel/src/ports.rs::PortError",

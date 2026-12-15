@@ -1,17 +1,15 @@
+use std::io::Write;
 use std::path::Path;
 
-use crate::discovery;
+use crate::{discovery, report};
 
-#[expect(
-    clippy::print_stdout,
-    reason = "The hotspots command writes its ranking to stdout"
-)]
 pub(crate) fn run(
     root: &Path,
     targets: &[discovery::Target],
     description: &str,
     top: usize,
     json: bool,
+    stdout: &mut impl Write,
 ) -> Result<i32, String> {
     let mut files = Vec::new();
     let mut excluded_generated = 0usize;
@@ -57,7 +55,7 @@ pub(crate) fn run(
                     || name.ends_with("_tests.rs")
             });
         files.push((
-            target.path.to_string_lossy().replace('\\', "/"),
+            crate::source::report_path(&target.path),
             source.lines().count(),
             test,
         ));
@@ -74,20 +72,26 @@ pub(crate) fn run(
                 })
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+        writeln!(stdout, "{}", serde_json::to_string_pretty(&serde_json::json!({
             "target": description, "selected_files": targets.len(), "ranked_files": total,
             "excluded_generated": excluded_generated, "excluded_vendor": excluded_vendor, "files": files
-        })).map_err(|error| error.to_string())?);
+        })).map_err(|error| error.to_string())?).map_err(report::output_error)?;
     } else {
-        println!("Large Rust files — {description}");
-        println!(
+        writeln!(stdout, "Large Rust files — {}", report::text_value(description))
+            .map_err(report::output_error)?;
+        writeln!(
+            stdout,
             "Ranked {total} files, excluded {excluded_generated} generated and {excluded_vendor} vendored files."
-        );
+        )
+        .map_err(report::output_error)?;
         for (path, lines, test) in files {
-            println!(
-                "{lines:>7}  {}  {path}",
-                if test { "test  " } else { "source" }
-            );
+            writeln!(
+                stdout,
+                "{lines:>7}  {}  {}",
+                if test { "test  " } else { "source" },
+                report::text_value(&path)
+            )
+            .map_err(report::output_error)?;
         }
     }
     Ok(0)

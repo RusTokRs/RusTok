@@ -190,6 +190,8 @@ export type AppMessageKey =
   | 'app.nav.orders'
   | 'app-nav-pageBuilder'
   | 'app.nav.pageBuilder'
+  | 'app-nav-pageHomepages'
+  | 'app.nav.pageHomepages'
   | 'app-nav-pages'
   | 'app.nav.pages'
   | 'app-nav-payments'
@@ -738,18 +740,36 @@ export type AppMessageKey =
   | 'cache.title'
   | 'cache-yes'
   | 'cache.yes'
+  | 'data-table-bulk-error'
+  | 'data.table.bulk.error'
+  | 'data-table-clear'
+  | 'data.table.clear'
   | 'data-table-clear-filters'
   | 'data.table.clear.filters'
   | 'data-table-clear-named-filter'
   | 'data.table.clear.named.filter'
+  | 'data-table-clear-selection'
+  | 'data.table.clear.selection'
   | 'data-table-empty'
   | 'data.table.empty'
+  | 'data-table-export-csv'
+  | 'data.table.export.csv'
+  | 'data-table-export-selection-csv'
+  | 'data.table.export.selection.csv'
   | 'data-table-facet-selection'
   | 'data.table.facet.selection'
   | 'data-table-first-page'
   | 'data.table.first.page'
+  | 'data-table-hide-column'
+  | 'data.table.hide.column'
+  | 'data-table-infinite-mode'
+  | 'data.table.infinite.mode'
   | 'data-table-last-page'
   | 'data.table.last.page'
+  | 'data-table-load-more'
+  | 'data.table.load.more'
+  | 'data-table-load-previous'
+  | 'data.table.load.previous'
   | 'data-table-move-column'
   | 'data.table.move.column'
   | 'data-table-next-page'
@@ -758,22 +778,60 @@ export type AppMessageKey =
   | 'data.table.no.columns'
   | 'data-table-no-filter-options'
   | 'data.table.no.filter.options'
+  | 'data-table-page-jump'
+  | 'data.table.page.jump'
+  | 'data-table-page-jump-error'
+  | 'data.table.page.jump.error'
+  | 'data-table-page-jump-label'
+  | 'data.table.page.jump.label'
+  | 'data-table-page-number'
+  | 'data.table.page.number'
   | 'data-table-page-of'
   | 'data.table.page.of'
+  | 'data-table-paged-mode'
+  | 'data.table.paged.mode'
+  | 'data-table-pagination'
+  | 'data.table.pagination'
+  | 'data-table-pagination-mode'
+  | 'data.table.pagination.mode'
   | 'data-table-previous-page'
   | 'data.table.previous.page'
+  | 'data-table-range'
+  | 'data.table.range'
+  | 'data-table-range-from'
+  | 'data.table.range.from'
+  | 'data-table-range-to'
+  | 'data.table.range.to'
   | 'data-table-reset'
   | 'data.table.reset'
   | 'data-table-reset-column-order'
   | 'data.table.reset.column.order'
   | 'data-table-reset-filters'
   | 'data.table.reset.filters'
+  | 'data-table-reset-layout'
+  | 'data.table.reset.layout'
+  | 'data-table-reset-sorting'
+  | 'data.table.reset.sorting'
+  | 'data-table-resize-column'
+  | 'data.table.resize.column'
   | 'data-table-rows-per-page'
   | 'data.table.rows.per.page'
   | 'data-table-search-columns'
   | 'data.table.search.columns'
+  | 'data-table-select-filtered'
+  | 'data.table.select.filtered'
+  | 'data-table-select-page'
+  | 'data.table.select.page'
+  | 'data-table-select-row'
+  | 'data.table.select.row'
+  | 'data-table-selected-rows'
+  | 'data.table.selected.rows'
   | 'data-table-selection'
   | 'data.table.selection'
+  | 'data-table-sort-ascending'
+  | 'data.table.sort.ascending'
+  | 'data-table-sort-descending'
+  | 'data.table.sort.descending'
   | 'data-table-toggle-columns'
   | 'data.table.toggle.columns'
   | 'data-table-total'
@@ -1270,6 +1328,12 @@ export type AppMessageKey =
   | 'media.picker.search'
   | 'media-picker-unavailable'
   | 'media.picker.unavailable'
+  | 'media-preview-image'
+  | 'media.preview.image'
+  | 'media-preview-loading'
+  | 'media.preview.loading'
+  | 'media-preview-unavailable'
+  | 'media.preview.unavailable'
   | 'modules-always_active'
   | 'modules.always_active'
   | 'modules-always_on'
@@ -1278,8 +1342,6 @@ export type AppMessageKey =
   | 'modules.badge.core'
   | 'modules-badge-extension'
   | 'modules.badge.extension'
-  | 'modules-dependency-added_connectors'
-  | 'modules.dependency.added_connectors'
   | 'modules-dependency-close'
   | 'modules.dependency.close'
   | 'modules-dependency-confirm'
@@ -1300,8 +1362,6 @@ export type AppMessageKey =
   | 'modules.dependency.preview'
   | 'modules-dependency-queued'
   | 'modules.dependency.queued'
-  | 'modules-dependency-removed_connectors'
-  | 'modules.dependency.removed_connectors'
   | 'modules-dependency-retained'
   | 'modules.dependency.retained'
   | 'modules-dependency-uninstall'
@@ -1426,8 +1486,22 @@ export type AppMessageKey =
   | 'modules.section.core'
   | 'modules-section-optional'
   | 'modules.section.optional'
+  | 'modules-settings-blogHomepage'
+  | 'modules.settings.blogHomepage'
+  | 'modules-settings-forumHomepage'
+  | 'modules.settings.forumHomepage'
   | 'modules-settings-integer-invalid'
   | 'modules.settings.integer.invalid'
+  | 'modules-settings-shopHomepage'
+  | 'modules.settings.shopHomepage'
+  | 'modules-settings-shopUrls-help'
+  | 'modules.settings.shopUrls.help'
+  | 'modules-settings-shopUrls-invalid'
+  | 'modules.settings.shopUrls.invalid'
+  | 'modules-settings-shopUrls-title'
+  | 'modules.settings.shopUrls.title'
+  | 'modules-settings-websiteHomepage'
+  | 'modules.settings.websiteHomepage'
   | 'modules-settings-writeUnconfirmed'
   | 'modules.settings.writeUnconfirmed'
   | 'modules-subtitle'
@@ -1442,6 +1516,144 @@ export type AppMessageKey =
   | 'oauthRotation.close'
   | 'oauthRotation-unconfirmed'
   | 'oauthRotation.unconfirmed'
+  | 'pages-homepages-assignment'
+  | 'pages.homepages.assignment'
+  | 'pages-homepages-blog'
+  | 'pages.homepages.blog'
+  | 'pages-homepages-category'
+  | 'pages.homepages.category'
+  | 'pages-homepages-channel'
+  | 'pages.homepages.channel'
+  | 'pages-homepages-channelDefault'
+  | 'pages.homepages.channelDefault'
+  | 'pages-homepages-channelPage'
+  | 'pages.homepages.channelPage'
+  | 'pages-homepages-chooseChannel'
+  | 'pages.homepages.chooseChannel'
+  | 'pages-homepages-defaultHint'
+  | 'pages.homepages.defaultHint'
+  | 'pages-homepages-description'
+  | 'pages.homepages.description'
+  | 'pages-homepages-forum'
+  | 'pages.homepages.forum'
+  | 'pages-homepages-inheriting'
+  | 'pages.homepages.inheriting'
+  | 'pages-homepages-language'
+  | 'pages.homepages.language'
+  | 'pages-homepages-loadError'
+  | 'pages.homepages.loadError'
+  | 'pages-homepages-loading'
+  | 'pages.homepages.loading'
+  | 'pages-homepages-noChannels'
+  | 'pages.homepages.noChannels'
+  | 'pages-homepages-nonWebHint'
+  | 'pages.homepages.nonWebHint'
+  | 'pages-homepages-noSlots'
+  | 'pages.homepages.noSlots'
+  | 'pages-homepages-notAssigned'
+  | 'pages.homepages.notAssigned'
+  | 'pages-homepages-overridden'
+  | 'pages.homepages.overridden'
+  | 'pages-homepages-picker-current'
+  | 'pages.homepages.picker.current'
+  | 'pages-homepages-picker-currentSelection'
+  | 'pages.homepages.picker.currentSelection'
+  | 'pages-homepages-picker-empty'
+  | 'pages.homepages.picker.empty'
+  | 'pages-homepages-picker-inherit'
+  | 'pages.homepages.picker.inherit'
+  | 'pages-homepages-picker-inheritHelp'
+  | 'pages.homepages.picker.inheritHelp'
+  | 'pages-homepages-picker-label'
+  | 'pages.homepages.picker.label'
+  | 'pages-homepages-picker-loading'
+  | 'pages.homepages.picker.loading'
+  | 'pages-homepages-picker-nameError'
+  | 'pages.homepages.picker.nameError'
+  | 'pages-homepages-picker-next'
+  | 'pages.homepages.picker.next'
+  | 'pages-homepages-picker-previous'
+  | 'pages.homepages.picker.previous'
+  | 'pages-homepages-picker-retry'
+  | 'pages.homepages.picker.retry'
+  | 'pages-homepages-picker-retryNames'
+  | 'pages.homepages.picker.retryNames'
+  | 'pages-homepages-picker-search'
+  | 'pages.homepages.picker.search'
+  | 'pages-homepages-picker-searchError'
+  | 'pages.homepages.picker.searchError'
+  | 'pages-homepages-picker-unassign'
+  | 'pages.homepages.picker.unassign'
+  | 'pages-homepages-picker-unassignHelp'
+  | 'pages.homepages.picker.unassignHelp'
+  | 'pages-homepages-picker-unavailable'
+  | 'pages.homepages.picker.unavailable'
+  | 'pages-homepages-picker-untitled'
+  | 'pages.homepages.picker.untitled'
+  | 'pages-homepages-reload'
+  | 'pages.homepages.reload'
+  | 'pages-homepages-save'
+  | 'pages.homepages.save'
+  | 'pages-homepages-saved'
+  | 'pages.homepages.saved'
+  | 'pages-homepages-saveError'
+  | 'pages.homepages.saveError'
+  | 'pages-homepages-section'
+  | 'pages.homepages.section'
+  | 'pages-homepages-shop'
+  | 'pages.homepages.shop'
+  | 'pages-homepages-site'
+  | 'pages.homepages.site'
+  | 'pages-homepages-target'
+  | 'pages.homepages.target'
+  | 'pages-homepages-title'
+  | 'pages.homepages.title'
+  | 'pages-homepages-unavailable'
+  | 'pages.homepages.unavailable'
+  | 'pages-homepages-unsupported'
+  | 'pages.homepages.unsupported'
+  | 'pages-homepages-webHint'
+  | 'pages.homepages.webHint'
+  | 'pages-homepages-webRouting-blogSegment'
+  | 'pages.homepages.webRouting.blogSegment'
+  | 'pages-homepages-webRouting-effective'
+  | 'pages.homepages.webRouting.effective'
+  | 'pages-homepages-webRouting-forumSegment'
+  | 'pages.homepages.webRouting.forumSegment'
+  | 'pages-homepages-webRouting-hide'
+  | 'pages.homepages.webRouting.hide'
+  | 'pages-homepages-webRouting-inherit'
+  | 'pages.homepages.webRouting.inherit'
+  | 'pages-homepages-webRouting-inherited'
+  | 'pages.homepages.webRouting.inherited'
+  | 'pages-homepages-webRouting-invalidSegment'
+  | 'pages.homepages.webRouting.invalidSegment'
+  | 'pages-homepages-webRouting-prefix'
+  | 'pages.homepages.webRouting.prefix'
+  | 'pages-homepages-webRouting-prefixHelp'
+  | 'pages.homepages.webRouting.prefixHelp'
+  | 'pages-homepages-webRouting-readOnly'
+  | 'pages.homepages.webRouting.readOnly'
+  | 'pages-homepages-webRouting-save'
+  | 'pages.homepages.webRouting.save'
+  | 'pages-homepages-webRouting-sectionCompatibility'
+  | 'pages.homepages.webRouting.sectionCompatibility'
+  | 'pages-homepages-webRouting-sectionHelp'
+  | 'pages.homepages.webRouting.sectionHelp'
+  | 'pages-homepages-webRouting-sectionUnavailable'
+  | 'pages.homepages.webRouting.sectionUnavailable'
+  | 'pages-homepages-webRouting-shopCompatibility'
+  | 'pages.homepages.webRouting.shopCompatibility'
+  | 'pages-homepages-webRouting-shopHelp'
+  | 'pages.homepages.webRouting.shopHelp'
+  | 'pages-homepages-webRouting-shopSegment'
+  | 'pages.homepages.webRouting.shopSegment'
+  | 'pages-homepages-webRouting-shopUnavailable'
+  | 'pages.homepages.webRouting.shopUnavailable'
+  | 'pages-homepages-webRouting-show'
+  | 'pages.homepages.webRouting.show'
+  | 'pages-homepages-webRouting-title'
+  | 'pages.homepages.webRouting.title'
   | 'pages-layout-changeAssignment'
   | 'pages.layout.changeAssignment'
   | 'pages-layout-contextAfterCreate'
@@ -1818,6 +2030,34 @@ export type AppMessageKey =
   | 'product.catalog.sortDirection'
   | 'product-catalog-truncated'
   | 'product.catalog.truncated'
+  | 'product-categoryImage-clear'
+  | 'product.categoryImage.clear'
+  | 'product-categoryImage-conflict'
+  | 'product.categoryImage.conflict'
+  | 'product-categoryImage-current'
+  | 'product.categoryImage.current'
+  | 'product-categoryImage-edit'
+  | 'product.categoryImage.edit'
+  | 'product-categoryImage-loadError'
+  | 'product.categoryImage.loadError'
+  | 'product-categoryImage-loading'
+  | 'product.categoryImage.loading'
+  | 'product-categoryImage-none'
+  | 'product.categoryImage.none'
+  | 'product-categoryImage-previewUnavailable'
+  | 'product.categoryImage.previewUnavailable'
+  | 'product-categoryImage-reload'
+  | 'product.categoryImage.reload'
+  | 'product-categoryImage-save'
+  | 'product.categoryImage.save'
+  | 'product-categoryImage-saved'
+  | 'product.categoryImage.saved'
+  | 'product-categoryImage-saveError'
+  | 'product.categoryImage.saveError'
+  | 'product-categoryImage-selected'
+  | 'product.categoryImage.selected'
+  | 'product-categoryImage-title'
+  | 'product.categoryImage.title'
   | 'product-categoryRuleHint'
   | 'product.categoryRuleHint'
   | 'product-categoryRuleLabel'
@@ -1892,6 +2132,22 @@ export type AppMessageKey =
   | 'product.combinations.use'
   | 'product-combinations-writeUnavailable'
   | 'product.combinations.writeUnavailable'
+  | 'product-mediaGallery-attachAsCover'
+  | 'product.mediaGallery.attachAsCover'
+  | 'product-mediaGallery-cover'
+  | 'product.mediaGallery.cover'
+  | 'product-mediaGallery-hint'
+  | 'product.mediaGallery.hint'
+  | 'product-mediaGallery-makeCover'
+  | 'product.mediaGallery.makeCover'
+  | 'product-mediaGallery-variantImage'
+  | 'product.mediaGallery.variantImage'
+  | 'product-mediaGallery-variantImageOption'
+  | 'product.mediaGallery.variantImageOption'
+  | 'product-mediaGallery-variantImageUnavailable'
+  | 'product.mediaGallery.variantImageUnavailable'
+  | 'product-mediaGallery-variantUseCover'
+  | 'product.mediaGallery.variantUseCover'
   | 'product-variantCreate-addPrice'
   | 'product.variantCreate.addPrice'
   | 'product-variantCreate-amount'
@@ -3493,7 +3749,15 @@ export type AppMessageKey =
   | 'users-toast-update-error'
   | 'users.toast.update.error'
   | 'users-toast-update-success'
-  | 'users.toast.update.success';
+  | 'users.toast.update.success'
+  | 'workflow-failures'
+  | 'workflow.failures'
+  | 'workflow-name'
+  | 'workflow.name'
+  | 'workflow-status'
+  | 'workflow.status'
+  | 'workflow-updated-at'
+  | 'workflow.updated.at';
 
 export interface AppMessageArgs {
   'acceptInvite-acceptedNotice'?: Record<string, never>;
@@ -3684,6 +3948,8 @@ export interface AppMessageArgs {
   'app.nav.orders'?: Record<string, never>;
   'app-nav-pageBuilder'?: Record<string, never>;
   'app.nav.pageBuilder'?: Record<string, never>;
+  'app-nav-pageHomepages'?: Record<string, never>;
+  'app.nav.pageHomepages'?: Record<string, never>;
   'app-nav-pages'?: Record<string, never>;
   'app.nav.pages'?: Record<string, never>;
   'app-nav-payments'?: Record<string, never>;
@@ -4232,18 +4498,36 @@ export interface AppMessageArgs {
   'cache.title'?: Record<string, never>;
   'cache-yes'?: Record<string, never>;
   'cache.yes'?: Record<string, never>;
+  'data-table-bulk-error'?: Record<string, never>;
+  'data.table.bulk.error'?: Record<string, never>;
+  'data-table-clear'?: Record<string, never>;
+  'data.table.clear'?: Record<string, never>;
   'data-table-clear-filters'?: Record<string, never>;
   'data.table.clear.filters'?: Record<string, never>;
   'data-table-clear-named-filter': { 'title': string | number | Date };
   'data.table.clear.named.filter': { 'title': string | number | Date };
+  'data-table-clear-selection'?: Record<string, never>;
+  'data.table.clear.selection'?: Record<string, never>;
   'data-table-empty'?: Record<string, never>;
   'data.table.empty'?: Record<string, never>;
+  'data-table-export-csv'?: Record<string, never>;
+  'data.table.export.csv'?: Record<string, never>;
+  'data-table-export-selection-csv'?: Record<string, never>;
+  'data.table.export.selection.csv'?: Record<string, never>;
   'data-table-facet-selection': { 'selected': string | number | Date };
   'data.table.facet.selection': { 'selected': string | number | Date };
   'data-table-first-page'?: Record<string, never>;
   'data.table.first.page'?: Record<string, never>;
+  'data-table-hide-column'?: Record<string, never>;
+  'data.table.hide.column'?: Record<string, never>;
+  'data-table-infinite-mode'?: Record<string, never>;
+  'data.table.infinite.mode'?: Record<string, never>;
   'data-table-last-page'?: Record<string, never>;
   'data.table.last.page'?: Record<string, never>;
+  'data-table-load-more'?: Record<string, never>;
+  'data.table.load.more'?: Record<string, never>;
+  'data-table-load-previous'?: Record<string, never>;
+  'data.table.load.previous'?: Record<string, never>;
   'data-table-move-column': { 'column': string | number | Date };
   'data.table.move.column': { 'column': string | number | Date };
   'data-table-next-page'?: Record<string, never>;
@@ -4252,22 +4536,60 @@ export interface AppMessageArgs {
   'data.table.no.columns'?: Record<string, never>;
   'data-table-no-filter-options'?: Record<string, never>;
   'data.table.no.filter.options'?: Record<string, never>;
+  'data-table-page-jump'?: Record<string, never>;
+  'data.table.page.jump'?: Record<string, never>;
+  'data-table-page-jump-error': { 'pages': string | number | Date };
+  'data.table.page.jump.error': { 'pages': string | number | Date };
+  'data-table-page-jump-label'?: Record<string, never>;
+  'data.table.page.jump.label'?: Record<string, never>;
+  'data-table-page-number': { 'page': string | number | Date };
+  'data.table.page.number': { 'page': string | number | Date };
   'data-table-page-of': { 'page': string | number | Date; 'pages': string | number | Date };
   'data.table.page.of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data-table-paged-mode'?: Record<string, never>;
+  'data.table.paged.mode'?: Record<string, never>;
+  'data-table-pagination'?: Record<string, never>;
+  'data.table.pagination'?: Record<string, never>;
+  'data-table-pagination-mode'?: Record<string, never>;
+  'data.table.pagination.mode'?: Record<string, never>;
   'data-table-previous-page'?: Record<string, never>;
   'data.table.previous.page'?: Record<string, never>;
+  'data-table-range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data.table.range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data-table-range-from'?: Record<string, never>;
+  'data.table.range.from'?: Record<string, never>;
+  'data-table-range-to'?: Record<string, never>;
+  'data.table.range.to'?: Record<string, never>;
   'data-table-reset'?: Record<string, never>;
   'data.table.reset'?: Record<string, never>;
   'data-table-reset-column-order'?: Record<string, never>;
   'data.table.reset.column.order'?: Record<string, never>;
   'data-table-reset-filters'?: Record<string, never>;
   'data.table.reset.filters'?: Record<string, never>;
+  'data-table-reset-layout'?: Record<string, never>;
+  'data.table.reset.layout'?: Record<string, never>;
+  'data-table-reset-sorting'?: Record<string, never>;
+  'data.table.reset.sorting'?: Record<string, never>;
+  'data-table-resize-column': { 'column': string | number | Date };
+  'data.table.resize.column': { 'column': string | number | Date };
   'data-table-rows-per-page'?: Record<string, never>;
   'data.table.rows.per.page'?: Record<string, never>;
   'data-table-search-columns'?: Record<string, never>;
   'data.table.search.columns'?: Record<string, never>;
+  'data-table-select-filtered': { 'total': string | number | Date };
+  'data.table.select.filtered': { 'total': string | number | Date };
+  'data-table-select-page'?: Record<string, never>;
+  'data.table.select.page'?: Record<string, never>;
+  'data-table-select-row'?: Record<string, never>;
+  'data.table.select.row'?: Record<string, never>;
+  'data-table-selected-rows': { 'total': string | number | Date };
+  'data.table.selected.rows': { 'total': string | number | Date };
   'data-table-selection': { 'selected': string | number | Date; 'total': string | number | Date };
   'data.table.selection': { 'selected': string | number | Date; 'total': string | number | Date };
+  'data-table-sort-ascending'?: Record<string, never>;
+  'data.table.sort.ascending'?: Record<string, never>;
+  'data-table-sort-descending'?: Record<string, never>;
+  'data.table.sort.descending'?: Record<string, never>;
   'data-table-toggle-columns'?: Record<string, never>;
   'data.table.toggle.columns'?: Record<string, never>;
   'data-table-total': { 'total': string | number | Date };
@@ -4764,6 +5086,12 @@ export interface AppMessageArgs {
   'media.picker.search'?: Record<string, never>;
   'media-picker-unavailable'?: Record<string, never>;
   'media.picker.unavailable'?: Record<string, never>;
+  'media-preview-image'?: Record<string, never>;
+  'media.preview.image'?: Record<string, never>;
+  'media-preview-loading'?: Record<string, never>;
+  'media.preview.loading'?: Record<string, never>;
+  'media-preview-unavailable'?: Record<string, never>;
+  'media.preview.unavailable'?: Record<string, never>;
   'modules-always_active'?: Record<string, never>;
   'modules.always_active'?: Record<string, never>;
   'modules-always_on'?: Record<string, never>;
@@ -4772,8 +5100,6 @@ export interface AppMessageArgs {
   'modules.badge.core'?: Record<string, never>;
   'modules-badge-extension'?: Record<string, never>;
   'modules.badge.extension'?: Record<string, never>;
-  'modules-dependency-added_connectors'?: Record<string, never>;
-  'modules.dependency.added_connectors'?: Record<string, never>;
   'modules-dependency-close'?: Record<string, never>;
   'modules.dependency.close'?: Record<string, never>;
   'modules-dependency-confirm'?: Record<string, never>;
@@ -4794,8 +5120,6 @@ export interface AppMessageArgs {
   'modules.dependency.preview'?: Record<string, never>;
   'modules-dependency-queued'?: Record<string, never>;
   'modules.dependency.queued'?: Record<string, never>;
-  'modules-dependency-removed_connectors'?: Record<string, never>;
-  'modules.dependency.removed_connectors'?: Record<string, never>;
   'modules-dependency-retained'?: Record<string, never>;
   'modules.dependency.retained'?: Record<string, never>;
   'modules-dependency-uninstall'?: Record<string, never>;
@@ -4920,8 +5244,22 @@ export interface AppMessageArgs {
   'modules.section.core'?: Record<string, never>;
   'modules-section-optional'?: Record<string, never>;
   'modules.section.optional'?: Record<string, never>;
+  'modules-settings-blogHomepage'?: Record<string, never>;
+  'modules.settings.blogHomepage'?: Record<string, never>;
+  'modules-settings-forumHomepage'?: Record<string, never>;
+  'modules.settings.forumHomepage'?: Record<string, never>;
   'modules-settings-integer-invalid'?: Record<string, never>;
   'modules.settings.integer.invalid'?: Record<string, never>;
+  'modules-settings-shopHomepage'?: Record<string, never>;
+  'modules.settings.shopHomepage'?: Record<string, never>;
+  'modules-settings-shopUrls-help'?: Record<string, never>;
+  'modules.settings.shopUrls.help'?: Record<string, never>;
+  'modules-settings-shopUrls-invalid'?: Record<string, never>;
+  'modules.settings.shopUrls.invalid'?: Record<string, never>;
+  'modules-settings-shopUrls-title'?: Record<string, never>;
+  'modules.settings.shopUrls.title'?: Record<string, never>;
+  'modules-settings-websiteHomepage'?: Record<string, never>;
+  'modules.settings.websiteHomepage'?: Record<string, never>;
   'modules-settings-writeUnconfirmed'?: Record<string, never>;
   'modules.settings.writeUnconfirmed'?: Record<string, never>;
   'modules-subtitle'?: Record<string, never>;
@@ -4936,6 +5274,144 @@ export interface AppMessageArgs {
   'oauthRotation.close'?: Record<string, never>;
   'oauthRotation-unconfirmed'?: Record<string, never>;
   'oauthRotation.unconfirmed'?: Record<string, never>;
+  'pages-homepages-assignment'?: Record<string, never>;
+  'pages.homepages.assignment'?: Record<string, never>;
+  'pages-homepages-blog'?: Record<string, never>;
+  'pages.homepages.blog'?: Record<string, never>;
+  'pages-homepages-category'?: Record<string, never>;
+  'pages.homepages.category'?: Record<string, never>;
+  'pages-homepages-channel'?: Record<string, never>;
+  'pages.homepages.channel'?: Record<string, never>;
+  'pages-homepages-channelDefault'?: Record<string, never>;
+  'pages.homepages.channelDefault'?: Record<string, never>;
+  'pages-homepages-channelPage'?: Record<string, never>;
+  'pages.homepages.channelPage'?: Record<string, never>;
+  'pages-homepages-chooseChannel'?: Record<string, never>;
+  'pages.homepages.chooseChannel'?: Record<string, never>;
+  'pages-homepages-defaultHint'?: Record<string, never>;
+  'pages.homepages.defaultHint'?: Record<string, never>;
+  'pages-homepages-description'?: Record<string, never>;
+  'pages.homepages.description'?: Record<string, never>;
+  'pages-homepages-forum'?: Record<string, never>;
+  'pages.homepages.forum'?: Record<string, never>;
+  'pages-homepages-inheriting'?: Record<string, never>;
+  'pages.homepages.inheriting'?: Record<string, never>;
+  'pages-homepages-language'?: Record<string, never>;
+  'pages.homepages.language'?: Record<string, never>;
+  'pages-homepages-loadError'?: Record<string, never>;
+  'pages.homepages.loadError'?: Record<string, never>;
+  'pages-homepages-loading'?: Record<string, never>;
+  'pages.homepages.loading'?: Record<string, never>;
+  'pages-homepages-noChannels'?: Record<string, never>;
+  'pages.homepages.noChannels'?: Record<string, never>;
+  'pages-homepages-nonWebHint'?: Record<string, never>;
+  'pages.homepages.nonWebHint'?: Record<string, never>;
+  'pages-homepages-noSlots'?: Record<string, never>;
+  'pages.homepages.noSlots'?: Record<string, never>;
+  'pages-homepages-notAssigned'?: Record<string, never>;
+  'pages.homepages.notAssigned'?: Record<string, never>;
+  'pages-homepages-overridden'?: Record<string, never>;
+  'pages.homepages.overridden'?: Record<string, never>;
+  'pages-homepages-picker-current'?: Record<string, never>;
+  'pages.homepages.picker.current'?: Record<string, never>;
+  'pages-homepages-picker-currentSelection'?: Record<string, never>;
+  'pages.homepages.picker.currentSelection'?: Record<string, never>;
+  'pages-homepages-picker-empty'?: Record<string, never>;
+  'pages.homepages.picker.empty'?: Record<string, never>;
+  'pages-homepages-picker-inherit'?: Record<string, never>;
+  'pages.homepages.picker.inherit'?: Record<string, never>;
+  'pages-homepages-picker-inheritHelp'?: Record<string, never>;
+  'pages.homepages.picker.inheritHelp'?: Record<string, never>;
+  'pages-homepages-picker-label'?: Record<string, never>;
+  'pages.homepages.picker.label'?: Record<string, never>;
+  'pages-homepages-picker-loading'?: Record<string, never>;
+  'pages.homepages.picker.loading'?: Record<string, never>;
+  'pages-homepages-picker-nameError'?: Record<string, never>;
+  'pages.homepages.picker.nameError'?: Record<string, never>;
+  'pages-homepages-picker-next'?: Record<string, never>;
+  'pages.homepages.picker.next'?: Record<string, never>;
+  'pages-homepages-picker-previous'?: Record<string, never>;
+  'pages.homepages.picker.previous'?: Record<string, never>;
+  'pages-homepages-picker-retry'?: Record<string, never>;
+  'pages.homepages.picker.retry'?: Record<string, never>;
+  'pages-homepages-picker-retryNames'?: Record<string, never>;
+  'pages.homepages.picker.retryNames'?: Record<string, never>;
+  'pages-homepages-picker-search'?: Record<string, never>;
+  'pages.homepages.picker.search'?: Record<string, never>;
+  'pages-homepages-picker-searchError'?: Record<string, never>;
+  'pages.homepages.picker.searchError'?: Record<string, never>;
+  'pages-homepages-picker-unassign'?: Record<string, never>;
+  'pages.homepages.picker.unassign'?: Record<string, never>;
+  'pages-homepages-picker-unassignHelp'?: Record<string, never>;
+  'pages.homepages.picker.unassignHelp'?: Record<string, never>;
+  'pages-homepages-picker-unavailable'?: Record<string, never>;
+  'pages.homepages.picker.unavailable'?: Record<string, never>;
+  'pages-homepages-picker-untitled'?: Record<string, never>;
+  'pages.homepages.picker.untitled'?: Record<string, never>;
+  'pages-homepages-reload'?: Record<string, never>;
+  'pages.homepages.reload'?: Record<string, never>;
+  'pages-homepages-save'?: Record<string, never>;
+  'pages.homepages.save'?: Record<string, never>;
+  'pages-homepages-saved'?: Record<string, never>;
+  'pages.homepages.saved'?: Record<string, never>;
+  'pages-homepages-saveError'?: Record<string, never>;
+  'pages.homepages.saveError'?: Record<string, never>;
+  'pages-homepages-section'?: Record<string, never>;
+  'pages.homepages.section'?: Record<string, never>;
+  'pages-homepages-shop'?: Record<string, never>;
+  'pages.homepages.shop'?: Record<string, never>;
+  'pages-homepages-site'?: Record<string, never>;
+  'pages.homepages.site'?: Record<string, never>;
+  'pages-homepages-target'?: Record<string, never>;
+  'pages.homepages.target'?: Record<string, never>;
+  'pages-homepages-title'?: Record<string, never>;
+  'pages.homepages.title'?: Record<string, never>;
+  'pages-homepages-unavailable'?: Record<string, never>;
+  'pages.homepages.unavailable'?: Record<string, never>;
+  'pages-homepages-unsupported'?: Record<string, never>;
+  'pages.homepages.unsupported'?: Record<string, never>;
+  'pages-homepages-webHint'?: Record<string, never>;
+  'pages.homepages.webHint'?: Record<string, never>;
+  'pages-homepages-webRouting-blogSegment'?: Record<string, never>;
+  'pages.homepages.webRouting.blogSegment'?: Record<string, never>;
+  'pages-homepages-webRouting-effective'?: Record<string, never>;
+  'pages.homepages.webRouting.effective'?: Record<string, never>;
+  'pages-homepages-webRouting-forumSegment'?: Record<string, never>;
+  'pages.homepages.webRouting.forumSegment'?: Record<string, never>;
+  'pages-homepages-webRouting-hide'?: Record<string, never>;
+  'pages.homepages.webRouting.hide'?: Record<string, never>;
+  'pages-homepages-webRouting-inherit'?: Record<string, never>;
+  'pages.homepages.webRouting.inherit'?: Record<string, never>;
+  'pages-homepages-webRouting-inherited'?: Record<string, never>;
+  'pages.homepages.webRouting.inherited'?: Record<string, never>;
+  'pages-homepages-webRouting-invalidSegment'?: Record<string, never>;
+  'pages.homepages.webRouting.invalidSegment'?: Record<string, never>;
+  'pages-homepages-webRouting-prefix'?: Record<string, never>;
+  'pages.homepages.webRouting.prefix'?: Record<string, never>;
+  'pages-homepages-webRouting-prefixHelp'?: Record<string, never>;
+  'pages.homepages.webRouting.prefixHelp'?: Record<string, never>;
+  'pages-homepages-webRouting-readOnly'?: Record<string, never>;
+  'pages.homepages.webRouting.readOnly'?: Record<string, never>;
+  'pages-homepages-webRouting-save'?: Record<string, never>;
+  'pages.homepages.webRouting.save'?: Record<string, never>;
+  'pages-homepages-webRouting-sectionCompatibility'?: Record<string, never>;
+  'pages.homepages.webRouting.sectionCompatibility'?: Record<string, never>;
+  'pages-homepages-webRouting-sectionHelp'?: Record<string, never>;
+  'pages.homepages.webRouting.sectionHelp'?: Record<string, never>;
+  'pages-homepages-webRouting-sectionUnavailable'?: Record<string, never>;
+  'pages.homepages.webRouting.sectionUnavailable'?: Record<string, never>;
+  'pages-homepages-webRouting-shopCompatibility'?: Record<string, never>;
+  'pages.homepages.webRouting.shopCompatibility'?: Record<string, never>;
+  'pages-homepages-webRouting-shopHelp'?: Record<string, never>;
+  'pages.homepages.webRouting.shopHelp'?: Record<string, never>;
+  'pages-homepages-webRouting-shopSegment'?: Record<string, never>;
+  'pages.homepages.webRouting.shopSegment'?: Record<string, never>;
+  'pages-homepages-webRouting-shopUnavailable'?: Record<string, never>;
+  'pages.homepages.webRouting.shopUnavailable'?: Record<string, never>;
+  'pages-homepages-webRouting-show'?: Record<string, never>;
+  'pages.homepages.webRouting.show'?: Record<string, never>;
+  'pages-homepages-webRouting-title'?: Record<string, never>;
+  'pages.homepages.webRouting.title'?: Record<string, never>;
   'pages-layout-changeAssignment'?: Record<string, never>;
   'pages.layout.changeAssignment'?: Record<string, never>;
   'pages-layout-contextAfterCreate'?: Record<string, never>;
@@ -5312,6 +5788,34 @@ export interface AppMessageArgs {
   'product.catalog.sortDirection'?: Record<string, never>;
   'product-catalog-truncated'?: Record<string, never>;
   'product.catalog.truncated'?: Record<string, never>;
+  'product-categoryImage-clear'?: Record<string, never>;
+  'product.categoryImage.clear'?: Record<string, never>;
+  'product-categoryImage-conflict'?: Record<string, never>;
+  'product.categoryImage.conflict'?: Record<string, never>;
+  'product-categoryImage-current'?: Record<string, never>;
+  'product.categoryImage.current'?: Record<string, never>;
+  'product-categoryImage-edit'?: Record<string, never>;
+  'product.categoryImage.edit'?: Record<string, never>;
+  'product-categoryImage-loadError'?: Record<string, never>;
+  'product.categoryImage.loadError'?: Record<string, never>;
+  'product-categoryImage-loading'?: Record<string, never>;
+  'product.categoryImage.loading'?: Record<string, never>;
+  'product-categoryImage-none'?: Record<string, never>;
+  'product.categoryImage.none'?: Record<string, never>;
+  'product-categoryImage-previewUnavailable'?: Record<string, never>;
+  'product.categoryImage.previewUnavailable'?: Record<string, never>;
+  'product-categoryImage-reload'?: Record<string, never>;
+  'product.categoryImage.reload'?: Record<string, never>;
+  'product-categoryImage-save'?: Record<string, never>;
+  'product.categoryImage.save'?: Record<string, never>;
+  'product-categoryImage-saved'?: Record<string, never>;
+  'product.categoryImage.saved'?: Record<string, never>;
+  'product-categoryImage-saveError'?: Record<string, never>;
+  'product.categoryImage.saveError'?: Record<string, never>;
+  'product-categoryImage-selected'?: Record<string, never>;
+  'product.categoryImage.selected'?: Record<string, never>;
+  'product-categoryImage-title'?: Record<string, never>;
+  'product.categoryImage.title'?: Record<string, never>;
   'product-categoryRuleHint'?: Record<string, never>;
   'product.categoryRuleHint'?: Record<string, never>;
   'product-categoryRuleLabel'?: Record<string, never>;
@@ -5386,6 +5890,22 @@ export interface AppMessageArgs {
   'product.combinations.use'?: Record<string, never>;
   'product-combinations-writeUnavailable'?: Record<string, never>;
   'product.combinations.writeUnavailable'?: Record<string, never>;
+  'product-mediaGallery-attachAsCover'?: Record<string, never>;
+  'product.mediaGallery.attachAsCover'?: Record<string, never>;
+  'product-mediaGallery-cover'?: Record<string, never>;
+  'product.mediaGallery.cover'?: Record<string, never>;
+  'product-mediaGallery-hint'?: Record<string, never>;
+  'product.mediaGallery.hint'?: Record<string, never>;
+  'product-mediaGallery-makeCover'?: Record<string, never>;
+  'product.mediaGallery.makeCover'?: Record<string, never>;
+  'product-mediaGallery-variantImage'?: Record<string, never>;
+  'product.mediaGallery.variantImage'?: Record<string, never>;
+  'product-mediaGallery-variantImageOption': { 'number': string | number | Date };
+  'product.mediaGallery.variantImageOption': { 'number': string | number | Date };
+  'product-mediaGallery-variantImageUnavailable'?: Record<string, never>;
+  'product.mediaGallery.variantImageUnavailable'?: Record<string, never>;
+  'product-mediaGallery-variantUseCover'?: Record<string, never>;
+  'product.mediaGallery.variantUseCover'?: Record<string, never>;
   'product-variantCreate-addPrice'?: Record<string, never>;
   'product.variantCreate.addPrice'?: Record<string, never>;
   'product-variantCreate-amount'?: Record<string, never>;
@@ -6988,6 +7508,14 @@ export interface AppMessageArgs {
   'users.toast.update.error'?: Record<string, never>;
   'users-toast-update-success'?: Record<string, never>;
   'users.toast.update.success'?: Record<string, never>;
+  'workflow-failures'?: Record<string, never>;
+  'workflow.failures'?: Record<string, never>;
+  'workflow-name'?: Record<string, never>;
+  'workflow.name'?: Record<string, never>;
+  'workflow-status'?: Record<string, never>;
+  'workflow.status'?: Record<string, never>;
+  'workflow-updated-at'?: Record<string, never>;
+  'workflow.updated.at'?: Record<string, never>;
 }
 
 export interface AppMessages {
@@ -7179,6 +7707,8 @@ export interface AppMessages {
   'app.nav.orders': Record<string, never>;
   'app-nav-pageBuilder': Record<string, never>;
   'app.nav.pageBuilder': Record<string, never>;
+  'app-nav-pageHomepages': Record<string, never>;
+  'app.nav.pageHomepages': Record<string, never>;
   'app-nav-pages': Record<string, never>;
   'app.nav.pages': Record<string, never>;
   'app-nav-payments': Record<string, never>;
@@ -7727,18 +8257,36 @@ export interface AppMessages {
   'cache.title': Record<string, never>;
   'cache-yes': Record<string, never>;
   'cache.yes': Record<string, never>;
+  'data-table-bulk-error': Record<string, never>;
+  'data.table.bulk.error': Record<string, never>;
+  'data-table-clear': Record<string, never>;
+  'data.table.clear': Record<string, never>;
   'data-table-clear-filters': Record<string, never>;
   'data.table.clear.filters': Record<string, never>;
   'data-table-clear-named-filter': { 'title': string | number | Date };
   'data.table.clear.named.filter': { 'title': string | number | Date };
+  'data-table-clear-selection': Record<string, never>;
+  'data.table.clear.selection': Record<string, never>;
   'data-table-empty': Record<string, never>;
   'data.table.empty': Record<string, never>;
+  'data-table-export-csv': Record<string, never>;
+  'data.table.export.csv': Record<string, never>;
+  'data-table-export-selection-csv': Record<string, never>;
+  'data.table.export.selection.csv': Record<string, never>;
   'data-table-facet-selection': { 'selected': string | number | Date };
   'data.table.facet.selection': { 'selected': string | number | Date };
   'data-table-first-page': Record<string, never>;
   'data.table.first.page': Record<string, never>;
+  'data-table-hide-column': Record<string, never>;
+  'data.table.hide.column': Record<string, never>;
+  'data-table-infinite-mode': Record<string, never>;
+  'data.table.infinite.mode': Record<string, never>;
   'data-table-last-page': Record<string, never>;
   'data.table.last.page': Record<string, never>;
+  'data-table-load-more': Record<string, never>;
+  'data.table.load.more': Record<string, never>;
+  'data-table-load-previous': Record<string, never>;
+  'data.table.load.previous': Record<string, never>;
   'data-table-move-column': { 'column': string | number | Date };
   'data.table.move.column': { 'column': string | number | Date };
   'data-table-next-page': Record<string, never>;
@@ -7747,22 +8295,60 @@ export interface AppMessages {
   'data.table.no.columns': Record<string, never>;
   'data-table-no-filter-options': Record<string, never>;
   'data.table.no.filter.options': Record<string, never>;
+  'data-table-page-jump': Record<string, never>;
+  'data.table.page.jump': Record<string, never>;
+  'data-table-page-jump-error': { 'pages': string | number | Date };
+  'data.table.page.jump.error': { 'pages': string | number | Date };
+  'data-table-page-jump-label': Record<string, never>;
+  'data.table.page.jump.label': Record<string, never>;
+  'data-table-page-number': { 'page': string | number | Date };
+  'data.table.page.number': { 'page': string | number | Date };
   'data-table-page-of': { 'page': string | number | Date; 'pages': string | number | Date };
   'data.table.page.of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data-table-paged-mode': Record<string, never>;
+  'data.table.paged.mode': Record<string, never>;
+  'data-table-pagination': Record<string, never>;
+  'data.table.pagination': Record<string, never>;
+  'data-table-pagination-mode': Record<string, never>;
+  'data.table.pagination.mode': Record<string, never>;
   'data-table-previous-page': Record<string, never>;
   'data.table.previous.page': Record<string, never>;
+  'data-table-range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data.table.range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data-table-range-from': Record<string, never>;
+  'data.table.range.from': Record<string, never>;
+  'data-table-range-to': Record<string, never>;
+  'data.table.range.to': Record<string, never>;
   'data-table-reset': Record<string, never>;
   'data.table.reset': Record<string, never>;
   'data-table-reset-column-order': Record<string, never>;
   'data.table.reset.column.order': Record<string, never>;
   'data-table-reset-filters': Record<string, never>;
   'data.table.reset.filters': Record<string, never>;
+  'data-table-reset-layout': Record<string, never>;
+  'data.table.reset.layout': Record<string, never>;
+  'data-table-reset-sorting': Record<string, never>;
+  'data.table.reset.sorting': Record<string, never>;
+  'data-table-resize-column': { 'column': string | number | Date };
+  'data.table.resize.column': { 'column': string | number | Date };
   'data-table-rows-per-page': Record<string, never>;
   'data.table.rows.per.page': Record<string, never>;
   'data-table-search-columns': Record<string, never>;
   'data.table.search.columns': Record<string, never>;
+  'data-table-select-filtered': { 'total': string | number | Date };
+  'data.table.select.filtered': { 'total': string | number | Date };
+  'data-table-select-page': Record<string, never>;
+  'data.table.select.page': Record<string, never>;
+  'data-table-select-row': Record<string, never>;
+  'data.table.select.row': Record<string, never>;
+  'data-table-selected-rows': { 'total': string | number | Date };
+  'data.table.selected.rows': { 'total': string | number | Date };
   'data-table-selection': { 'selected': string | number | Date; 'total': string | number | Date };
   'data.table.selection': { 'selected': string | number | Date; 'total': string | number | Date };
+  'data-table-sort-ascending': Record<string, never>;
+  'data.table.sort.ascending': Record<string, never>;
+  'data-table-sort-descending': Record<string, never>;
+  'data.table.sort.descending': Record<string, never>;
   'data-table-toggle-columns': Record<string, never>;
   'data.table.toggle.columns': Record<string, never>;
   'data-table-total': { 'total': string | number | Date };
@@ -8259,6 +8845,12 @@ export interface AppMessages {
   'media.picker.search': Record<string, never>;
   'media-picker-unavailable': Record<string, never>;
   'media.picker.unavailable': Record<string, never>;
+  'media-preview-image': Record<string, never>;
+  'media.preview.image': Record<string, never>;
+  'media-preview-loading': Record<string, never>;
+  'media.preview.loading': Record<string, never>;
+  'media-preview-unavailable': Record<string, never>;
+  'media.preview.unavailable': Record<string, never>;
   'modules-always_active': Record<string, never>;
   'modules.always_active': Record<string, never>;
   'modules-always_on': Record<string, never>;
@@ -8267,8 +8859,6 @@ export interface AppMessages {
   'modules.badge.core': Record<string, never>;
   'modules-badge-extension': Record<string, never>;
   'modules.badge.extension': Record<string, never>;
-  'modules-dependency-added_connectors': Record<string, never>;
-  'modules.dependency.added_connectors': Record<string, never>;
   'modules-dependency-close': Record<string, never>;
   'modules.dependency.close': Record<string, never>;
   'modules-dependency-confirm': Record<string, never>;
@@ -8289,8 +8879,6 @@ export interface AppMessages {
   'modules.dependency.preview': Record<string, never>;
   'modules-dependency-queued': Record<string, never>;
   'modules.dependency.queued': Record<string, never>;
-  'modules-dependency-removed_connectors': Record<string, never>;
-  'modules.dependency.removed_connectors': Record<string, never>;
   'modules-dependency-retained': Record<string, never>;
   'modules.dependency.retained': Record<string, never>;
   'modules-dependency-uninstall': Record<string, never>;
@@ -8415,8 +9003,22 @@ export interface AppMessages {
   'modules.section.core': Record<string, never>;
   'modules-section-optional': Record<string, never>;
   'modules.section.optional': Record<string, never>;
+  'modules-settings-blogHomepage': Record<string, never>;
+  'modules.settings.blogHomepage': Record<string, never>;
+  'modules-settings-forumHomepage': Record<string, never>;
+  'modules.settings.forumHomepage': Record<string, never>;
   'modules-settings-integer-invalid': Record<string, never>;
   'modules.settings.integer.invalid': Record<string, never>;
+  'modules-settings-shopHomepage': Record<string, never>;
+  'modules.settings.shopHomepage': Record<string, never>;
+  'modules-settings-shopUrls-help': Record<string, never>;
+  'modules.settings.shopUrls.help': Record<string, never>;
+  'modules-settings-shopUrls-invalid': Record<string, never>;
+  'modules.settings.shopUrls.invalid': Record<string, never>;
+  'modules-settings-shopUrls-title': Record<string, never>;
+  'modules.settings.shopUrls.title': Record<string, never>;
+  'modules-settings-websiteHomepage': Record<string, never>;
+  'modules.settings.websiteHomepage': Record<string, never>;
   'modules-settings-writeUnconfirmed': Record<string, never>;
   'modules.settings.writeUnconfirmed': Record<string, never>;
   'modules-subtitle': Record<string, never>;
@@ -8431,6 +9033,144 @@ export interface AppMessages {
   'oauthRotation.close': Record<string, never>;
   'oauthRotation-unconfirmed': Record<string, never>;
   'oauthRotation.unconfirmed': Record<string, never>;
+  'pages-homepages-assignment': Record<string, never>;
+  'pages.homepages.assignment': Record<string, never>;
+  'pages-homepages-blog': Record<string, never>;
+  'pages.homepages.blog': Record<string, never>;
+  'pages-homepages-category': Record<string, never>;
+  'pages.homepages.category': Record<string, never>;
+  'pages-homepages-channel': Record<string, never>;
+  'pages.homepages.channel': Record<string, never>;
+  'pages-homepages-channelDefault': Record<string, never>;
+  'pages.homepages.channelDefault': Record<string, never>;
+  'pages-homepages-channelPage': Record<string, never>;
+  'pages.homepages.channelPage': Record<string, never>;
+  'pages-homepages-chooseChannel': Record<string, never>;
+  'pages.homepages.chooseChannel': Record<string, never>;
+  'pages-homepages-defaultHint': Record<string, never>;
+  'pages.homepages.defaultHint': Record<string, never>;
+  'pages-homepages-description': Record<string, never>;
+  'pages.homepages.description': Record<string, never>;
+  'pages-homepages-forum': Record<string, never>;
+  'pages.homepages.forum': Record<string, never>;
+  'pages-homepages-inheriting': Record<string, never>;
+  'pages.homepages.inheriting': Record<string, never>;
+  'pages-homepages-language': Record<string, never>;
+  'pages.homepages.language': Record<string, never>;
+  'pages-homepages-loadError': Record<string, never>;
+  'pages.homepages.loadError': Record<string, never>;
+  'pages-homepages-loading': Record<string, never>;
+  'pages.homepages.loading': Record<string, never>;
+  'pages-homepages-noChannels': Record<string, never>;
+  'pages.homepages.noChannels': Record<string, never>;
+  'pages-homepages-nonWebHint': Record<string, never>;
+  'pages.homepages.nonWebHint': Record<string, never>;
+  'pages-homepages-noSlots': Record<string, never>;
+  'pages.homepages.noSlots': Record<string, never>;
+  'pages-homepages-notAssigned': Record<string, never>;
+  'pages.homepages.notAssigned': Record<string, never>;
+  'pages-homepages-overridden': Record<string, never>;
+  'pages.homepages.overridden': Record<string, never>;
+  'pages-homepages-picker-current': Record<string, never>;
+  'pages.homepages.picker.current': Record<string, never>;
+  'pages-homepages-picker-currentSelection': Record<string, never>;
+  'pages.homepages.picker.currentSelection': Record<string, never>;
+  'pages-homepages-picker-empty': Record<string, never>;
+  'pages.homepages.picker.empty': Record<string, never>;
+  'pages-homepages-picker-inherit': Record<string, never>;
+  'pages.homepages.picker.inherit': Record<string, never>;
+  'pages-homepages-picker-inheritHelp': Record<string, never>;
+  'pages.homepages.picker.inheritHelp': Record<string, never>;
+  'pages-homepages-picker-label': Record<string, never>;
+  'pages.homepages.picker.label': Record<string, never>;
+  'pages-homepages-picker-loading': Record<string, never>;
+  'pages.homepages.picker.loading': Record<string, never>;
+  'pages-homepages-picker-nameError': Record<string, never>;
+  'pages.homepages.picker.nameError': Record<string, never>;
+  'pages-homepages-picker-next': Record<string, never>;
+  'pages.homepages.picker.next': Record<string, never>;
+  'pages-homepages-picker-previous': Record<string, never>;
+  'pages.homepages.picker.previous': Record<string, never>;
+  'pages-homepages-picker-retry': Record<string, never>;
+  'pages.homepages.picker.retry': Record<string, never>;
+  'pages-homepages-picker-retryNames': Record<string, never>;
+  'pages.homepages.picker.retryNames': Record<string, never>;
+  'pages-homepages-picker-search': Record<string, never>;
+  'pages.homepages.picker.search': Record<string, never>;
+  'pages-homepages-picker-searchError': Record<string, never>;
+  'pages.homepages.picker.searchError': Record<string, never>;
+  'pages-homepages-picker-unassign': Record<string, never>;
+  'pages.homepages.picker.unassign': Record<string, never>;
+  'pages-homepages-picker-unassignHelp': Record<string, never>;
+  'pages.homepages.picker.unassignHelp': Record<string, never>;
+  'pages-homepages-picker-unavailable': Record<string, never>;
+  'pages.homepages.picker.unavailable': Record<string, never>;
+  'pages-homepages-picker-untitled': Record<string, never>;
+  'pages.homepages.picker.untitled': Record<string, never>;
+  'pages-homepages-reload': Record<string, never>;
+  'pages.homepages.reload': Record<string, never>;
+  'pages-homepages-save': Record<string, never>;
+  'pages.homepages.save': Record<string, never>;
+  'pages-homepages-saved': Record<string, never>;
+  'pages.homepages.saved': Record<string, never>;
+  'pages-homepages-saveError': Record<string, never>;
+  'pages.homepages.saveError': Record<string, never>;
+  'pages-homepages-section': Record<string, never>;
+  'pages.homepages.section': Record<string, never>;
+  'pages-homepages-shop': Record<string, never>;
+  'pages.homepages.shop': Record<string, never>;
+  'pages-homepages-site': Record<string, never>;
+  'pages.homepages.site': Record<string, never>;
+  'pages-homepages-target': Record<string, never>;
+  'pages.homepages.target': Record<string, never>;
+  'pages-homepages-title': Record<string, never>;
+  'pages.homepages.title': Record<string, never>;
+  'pages-homepages-unavailable': Record<string, never>;
+  'pages.homepages.unavailable': Record<string, never>;
+  'pages-homepages-unsupported': Record<string, never>;
+  'pages.homepages.unsupported': Record<string, never>;
+  'pages-homepages-webHint': Record<string, never>;
+  'pages.homepages.webHint': Record<string, never>;
+  'pages-homepages-webRouting-blogSegment': Record<string, never>;
+  'pages.homepages.webRouting.blogSegment': Record<string, never>;
+  'pages-homepages-webRouting-effective': Record<string, never>;
+  'pages.homepages.webRouting.effective': Record<string, never>;
+  'pages-homepages-webRouting-forumSegment': Record<string, never>;
+  'pages.homepages.webRouting.forumSegment': Record<string, never>;
+  'pages-homepages-webRouting-hide': Record<string, never>;
+  'pages.homepages.webRouting.hide': Record<string, never>;
+  'pages-homepages-webRouting-inherit': Record<string, never>;
+  'pages.homepages.webRouting.inherit': Record<string, never>;
+  'pages-homepages-webRouting-inherited': Record<string, never>;
+  'pages.homepages.webRouting.inherited': Record<string, never>;
+  'pages-homepages-webRouting-invalidSegment': Record<string, never>;
+  'pages.homepages.webRouting.invalidSegment': Record<string, never>;
+  'pages-homepages-webRouting-prefix': Record<string, never>;
+  'pages.homepages.webRouting.prefix': Record<string, never>;
+  'pages-homepages-webRouting-prefixHelp': Record<string, never>;
+  'pages.homepages.webRouting.prefixHelp': Record<string, never>;
+  'pages-homepages-webRouting-readOnly': Record<string, never>;
+  'pages.homepages.webRouting.readOnly': Record<string, never>;
+  'pages-homepages-webRouting-save': Record<string, never>;
+  'pages.homepages.webRouting.save': Record<string, never>;
+  'pages-homepages-webRouting-sectionCompatibility': Record<string, never>;
+  'pages.homepages.webRouting.sectionCompatibility': Record<string, never>;
+  'pages-homepages-webRouting-sectionHelp': Record<string, never>;
+  'pages.homepages.webRouting.sectionHelp': Record<string, never>;
+  'pages-homepages-webRouting-sectionUnavailable': Record<string, never>;
+  'pages.homepages.webRouting.sectionUnavailable': Record<string, never>;
+  'pages-homepages-webRouting-shopCompatibility': Record<string, never>;
+  'pages.homepages.webRouting.shopCompatibility': Record<string, never>;
+  'pages-homepages-webRouting-shopHelp': Record<string, never>;
+  'pages.homepages.webRouting.shopHelp': Record<string, never>;
+  'pages-homepages-webRouting-shopSegment': Record<string, never>;
+  'pages.homepages.webRouting.shopSegment': Record<string, never>;
+  'pages-homepages-webRouting-shopUnavailable': Record<string, never>;
+  'pages.homepages.webRouting.shopUnavailable': Record<string, never>;
+  'pages-homepages-webRouting-show': Record<string, never>;
+  'pages.homepages.webRouting.show': Record<string, never>;
+  'pages-homepages-webRouting-title': Record<string, never>;
+  'pages.homepages.webRouting.title': Record<string, never>;
   'pages-layout-changeAssignment': Record<string, never>;
   'pages.layout.changeAssignment': Record<string, never>;
   'pages-layout-contextAfterCreate': Record<string, never>;
@@ -8807,6 +9547,34 @@ export interface AppMessages {
   'product.catalog.sortDirection': Record<string, never>;
   'product-catalog-truncated': Record<string, never>;
   'product.catalog.truncated': Record<string, never>;
+  'product-categoryImage-clear': Record<string, never>;
+  'product.categoryImage.clear': Record<string, never>;
+  'product-categoryImage-conflict': Record<string, never>;
+  'product.categoryImage.conflict': Record<string, never>;
+  'product-categoryImage-current': Record<string, never>;
+  'product.categoryImage.current': Record<string, never>;
+  'product-categoryImage-edit': Record<string, never>;
+  'product.categoryImage.edit': Record<string, never>;
+  'product-categoryImage-loadError': Record<string, never>;
+  'product.categoryImage.loadError': Record<string, never>;
+  'product-categoryImage-loading': Record<string, never>;
+  'product.categoryImage.loading': Record<string, never>;
+  'product-categoryImage-none': Record<string, never>;
+  'product.categoryImage.none': Record<string, never>;
+  'product-categoryImage-previewUnavailable': Record<string, never>;
+  'product.categoryImage.previewUnavailable': Record<string, never>;
+  'product-categoryImage-reload': Record<string, never>;
+  'product.categoryImage.reload': Record<string, never>;
+  'product-categoryImage-save': Record<string, never>;
+  'product.categoryImage.save': Record<string, never>;
+  'product-categoryImage-saved': Record<string, never>;
+  'product.categoryImage.saved': Record<string, never>;
+  'product-categoryImage-saveError': Record<string, never>;
+  'product.categoryImage.saveError': Record<string, never>;
+  'product-categoryImage-selected': Record<string, never>;
+  'product.categoryImage.selected': Record<string, never>;
+  'product-categoryImage-title': Record<string, never>;
+  'product.categoryImage.title': Record<string, never>;
   'product-categoryRuleHint': Record<string, never>;
   'product.categoryRuleHint': Record<string, never>;
   'product-categoryRuleLabel': Record<string, never>;
@@ -8881,6 +9649,22 @@ export interface AppMessages {
   'product.combinations.use': Record<string, never>;
   'product-combinations-writeUnavailable': Record<string, never>;
   'product.combinations.writeUnavailable': Record<string, never>;
+  'product-mediaGallery-attachAsCover': Record<string, never>;
+  'product.mediaGallery.attachAsCover': Record<string, never>;
+  'product-mediaGallery-cover': Record<string, never>;
+  'product.mediaGallery.cover': Record<string, never>;
+  'product-mediaGallery-hint': Record<string, never>;
+  'product.mediaGallery.hint': Record<string, never>;
+  'product-mediaGallery-makeCover': Record<string, never>;
+  'product.mediaGallery.makeCover': Record<string, never>;
+  'product-mediaGallery-variantImage': Record<string, never>;
+  'product.mediaGallery.variantImage': Record<string, never>;
+  'product-mediaGallery-variantImageOption': { 'number': string | number | Date };
+  'product.mediaGallery.variantImageOption': { 'number': string | number | Date };
+  'product-mediaGallery-variantImageUnavailable': Record<string, never>;
+  'product.mediaGallery.variantImageUnavailable': Record<string, never>;
+  'product-mediaGallery-variantUseCover': Record<string, never>;
+  'product.mediaGallery.variantUseCover': Record<string, never>;
   'product-variantCreate-addPrice': Record<string, never>;
   'product.variantCreate.addPrice': Record<string, never>;
   'product-variantCreate-amount': Record<string, never>;
@@ -10483,6 +11267,14 @@ export interface AppMessages {
   'users.toast.update.error': Record<string, never>;
   'users-toast-update-success': Record<string, never>;
   'users.toast.update.success': Record<string, never>;
+  'workflow-failures': Record<string, never>;
+  'workflow.failures': Record<string, never>;
+  'workflow-name': Record<string, never>;
+  'workflow.name': Record<string, never>;
+  'workflow-status': Record<string, never>;
+  'workflow.status': Record<string, never>;
+  'workflow-updated-at': Record<string, never>;
+  'workflow.updated.at': Record<string, never>;
 }
 
 declare global {

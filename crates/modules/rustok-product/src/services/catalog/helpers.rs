@@ -33,6 +33,27 @@ pub fn product_title_substring_like_pattern(search: &str) -> String {
     pattern
 }
 
+/// Exact Product membership used by both the list and facet counters.
+pub(super) fn storefront_brand_condition(tenant_id: Uuid, brand_id: Uuid) -> Condition {
+    use crate::entities::product_brand::{Column, Entity};
+    use sea_orm::sea_query::Query;
+
+    let members = Query::select()
+        .column(Column::ProductId)
+        .from(Entity)
+        .and_where(Column::TenantId.eq(tenant_id))
+        .and_where(Column::BrandId.eq(brand_id))
+        .to_owned();
+    Condition::all().add(entities::product::Column::Id.in_subquery(members))
+}
+
+pub(super) fn validate_storefront_brand(brand_id: Option<Uuid>) -> CommerceResult<()> {
+    if brand_id.is_some_and(|id| id.is_nil()) {
+        return Err(CommerceError::Validation("brand ID cannot be nil".to_owned()));
+    }
+    Ok(())
+}
+
 pub fn normalize_public_channel_slug(channel_slug: Option<&str>) -> Option<String> {
     channel_slug
         .map(str::trim)
@@ -1749,6 +1770,7 @@ mod public_channel_inventory_tests {
             id: Uuid::new_v4(),
             revision: "1".to_owned(),
             product_id: Uuid::new_v4(),
+            image_id: None,
             sku: None,
             barcode: None,
             shipping_profile_slug: None,

@@ -10,9 +10,9 @@
 
 import type { Metadata } from "next";
 import { setRequestLocale } from "@rustok/next-fluent/server";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import { fetchStorefrontOrder, OrderView } from "@rustok/order-frontend";
 
@@ -33,7 +33,7 @@ export async function generateMetadata({
 
   const displayId = id.length > 8 ? id.slice(0, 8) : id;
 
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title: isRu ? `Заказ #${displayId} | RusToK` : `Order #${displayId} | RusToK`,
     description: isRu

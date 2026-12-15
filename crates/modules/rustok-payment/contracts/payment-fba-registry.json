@@ -3,7 +3,7 @@
   "module": "payment",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "payment.checkout.v1+provider_spi.v1+provider_webhook_inbox.v1+refund_creation.v1+provider_outcome.v1+stripe_runtime.v1",
+  "contract_id": "payment.checkout",
   "ports": [
     {
       "name": "PaymentCollectionPort",

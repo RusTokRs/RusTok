@@ -3,7 +3,7 @@
   "module": "inventory",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "inventory.reservation.v1",
+  "contract_id": "inventory.reservation",
   "ports": [
     {
       "name": "InventoryReservationPort",

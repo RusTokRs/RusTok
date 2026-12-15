@@ -187,15 +187,7 @@ fn projections(opts: &ScaffoldOptions) -> Vec<(&'static str, Vec<Entry>)> {
     let base = format!("../../crates/modules/{name}");
     let plan = format!("{base}/docs/implementation-plan.md");
     let desc = escape_text(&opts.description);
-    let dependencies = if opts.connector_dependencies().is_empty() {
-        "none".to_owned()
-    } else {
-        opts.connector_dependencies()
-            .iter()
-            .map(|slug| format!("`{slug}`"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let dependencies = "none";
     let (surfaces, shape) = ui_layout(opts);
     let ffa_status = if opts.has_record_admin() || opts.mounts_record_storefront() {
         "in_progress"

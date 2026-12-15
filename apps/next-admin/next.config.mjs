@@ -15,11 +15,18 @@ const baseConfig = {
 
   async rewrites() {
     const apiBaseUrl =
-      process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5150';
+      (process.env.RUSTOK_API_URL ??
+        process.env.NEXT_PUBLIC_API_URL ??
+        'http://localhost:5150').replace(/\/+$/, '');
     return [
       {
         source: '/api/graphql',
         destination: `${apiBaseUrl}/api/graphql`
+      },
+      {
+        // Media verifies the asset, tenant and checksum itself.
+        source: '/api/media/public/images/:assetId/:checksum',
+        destination: `${apiBaseUrl}/api/media/public/images/:assetId/:checksum`
       }
     ];
   },

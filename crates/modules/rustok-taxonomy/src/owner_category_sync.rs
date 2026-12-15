@@ -554,6 +554,8 @@ async fn sync_category_presentation(
     icon_key: Option<String>,
     color: Option<String>,
 ) -> TaxonomyResult<i64> {
+    // Serialize the absent-row case with the image-only and full presentation writers.
+    crate::category_presentation::lock_category_for_presentation(txn, tenant_id, term_id).await?;
     let existing = taxonomy_category_presentation::Entity::find_by_id((tenant_id, term_id))
         .one(txn)
         .await?;

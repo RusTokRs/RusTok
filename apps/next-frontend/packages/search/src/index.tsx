@@ -11,7 +11,7 @@
 'use client';
 
 import React from 'react';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import {
   fetchStorefrontSearch,
   fetchStorefrontFilterPresets,

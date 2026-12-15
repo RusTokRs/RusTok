@@ -5,6 +5,8 @@ mod artifact_set;
 mod create;
 mod document;
 mod helpers;
+mod homepage_options;
+pub(crate) use homepage_options::{HomepagePageOptions, HomepagePageOptionsFilter, list_homepage_page_options};
 mod inline_edit;
 mod inline_edit_feature;
 mod inline_edit_runtime;
@@ -27,6 +29,8 @@ mod route_history_import;
 mod schedule;
 #[cfg(feature = "runtime")]
 mod schedule_worker;
+mod storefront_home;
+pub use storefront_home::{PublishedHomePage, StorefrontSection};
 mod symbols;
 pub(crate) use helpers::normalize_locale;
 pub(crate) use symbols::{

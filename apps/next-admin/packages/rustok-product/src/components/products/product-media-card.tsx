@@ -12,6 +12,8 @@
 
 import * as React from 'react';
 import { toast } from 'sonner';
+import { useTranslations } from '@rustok/next-fluent/client';
+import { Badge } from '@/shared/ui/shadcn/badge';
 import {
   Card,
   CardContent,
@@ -21,6 +23,7 @@ import {
 } from '@/shared/ui/shadcn/card';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
+import { Checkbox } from '@/shared/ui/shadcn/checkbox';
 import { Label } from '@/shared/ui/shadcn/label';
 import {
   Dialog,
@@ -37,7 +40,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Pencil,
-  ExternalLink
+  ExternalLink,
+  Star
 } from 'lucide-react';
 import type { ProductImage } from '../../api/types';
 import { SearchableSelect } from '../shared/searchable-select';
@@ -58,6 +62,7 @@ interface ProductMediaCardProps {
   activeLocale: string;
   onAddImage?: (input: {
     mediaId: string;
+    position?: number;
     altText?: string;
     locale?: string;
   }) => Promise<void>;
@@ -83,6 +88,8 @@ export function ProductMediaCard({
   onListMedia,
   disabled = false
 }: ProductMediaCardProps) {
+  const gallery = useTranslations('product.mediaGallery');
+  const [attachAsCover, setAttachAsCover] = React.useState(false);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [mediaIdInput, setMediaIdInput] = React.useState('');
   const [altTextInput, setAltTextInput] = React.useState('');
@@ -96,6 +103,8 @@ export function ProductMediaCard({
   >(null);
 
   const openAddDialog = () => {
+    if (disabled || isBusy) return;
+    setAttachAsCover(false);
     setDialogOpen(true);
     if (onListMedia && !mediaLoading) {
       setMediaItems(null);
@@ -160,7 +169,7 @@ export function ProductMediaCard({
   }, [images]);
 
   const handleAddImage = async () => {
-    if (!mediaIdInput.trim() || !onAddImage) return;
+    if (!mediaIdInput.trim() || !onAddImage || disabled || isBusy) return;
     // The owner accepts a Media asset UUID only; rejecting anything else here
     // gives the operator a clear message instead of a failed GraphQL request.
     if (
@@ -174,6 +183,7 @@ export function ProductMediaCard({
     try {
       await onAddImage({
         mediaId: mediaIdInput.trim(),
+        ...(attachAsCover ? { position: 0 } : {}),
         altText: altTextInput.trim() || undefined
       });
       setMediaIdInput('');
@@ -201,21 +211,26 @@ export function ProductMediaCard({
     }
   };
 
-  const handleMove = async (index: number, direction: 'prev' | 'next') => {
-    if (!onReorderImages) return;
-    const targetIndex = direction === 'prev' ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= sortedImages.length) return;
+  const handleMove = async (index: number, targetIndex: number) => {
+    if (
+      !onReorderImages || disabled || isBusy || targetIndex === index ||
+      index < 0 || targetIndex < 0 ||
+      index >= sortedImages.length || targetIndex >= sortedImages.length
+    ) return;
 
-    const reordered = [...sortedImages];
-    const [moved] = reordered.splice(index, 1);
-    reordered.splice(targetIndex, 0, moved);
+    const orderedIds = sortedImages.map((image) => image.id);
+    const [moved] = orderedIds.splice(index, 1);
+    orderedIds.splice(targetIndex, 0, moved);
 
+    setIsBusy(true);
     try {
-      await onReorderImages(reordered.map((img) => img.id));
+      await onReorderImages(orderedIds);
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'Failed to reorder images.'
       );
+    } finally {
+      setIsBusy(false);
     }
   };
 
@@ -230,7 +245,7 @@ export function ProductMediaCard({
                 Media Gallery
               </CardTitle>
               <CardDescription className='text-xs'>
-                Product photos, asset attachments, and localized alt texts.
+                {gallery('hint')}
               </CardDescription>
             </div>
           </div>
@@ -282,12 +297,27 @@ export function ProductMediaCard({
                     </div>
                   )}
 
-                  {/* Position badge */}
-                  <span className='bg-background/80 text-foreground border-border/60 absolute top-2 left-2 rounded border px-1.5 py-0.5 text-[10px] font-bold backdrop-blur-xs'>
-                    #{index + 1}
-                  </span>
+                  <Badge
+                    variant={index === 0 ? 'default' : 'secondary'}
+                    className='absolute top-2 left-2'
+                  >
+                    {index === 0 ? gallery('cover') : `#${index + 1}`}
+                  </Badge>
                 </div>
 
+                {index > 0 && onReorderImages && (
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    disabled={disabled || isBusy}
+                    onClick={() => void handleMove(index, 0)}
+                    className='m-2 h-auto min-h-7 whitespace-normal text-xs'
+                  >
+                    <Star aria-hidden='true' className='size-3' />
+                    {gallery('makeCover')}
+                  </Button>
+                )}
                 {/* Footer Controls */}
                 <div className='border-border bg-muted/10 flex items-center justify-between gap-1 border-t p-2'>
                   <div className='flex items-center gap-0.5'>
@@ -295,8 +325,8 @@ export function ProductMediaCard({
                       type='button'
                       variant='ghost'
                       size='icon'
-                      disabled={index === 0 || disabled}
-                      onClick={() => handleMove(index, 'prev')}
+                      disabled={index === 0 || disabled || isBusy || !onReorderImages}
+                      onClick={() => void handleMove(index, index - 1)}
                       className='text-muted-foreground hover:text-foreground h-6 w-6 rounded'
                       title='Move left'
                     >
@@ -306,8 +336,8 @@ export function ProductMediaCard({
                       type='button'
                       variant='ghost'
                       size='icon'
-                      disabled={index === sortedImages.length - 1 || disabled}
-                      onClick={() => handleMove(index, 'next')}
+                      disabled={index === sortedImages.length - 1 || disabled || isBusy || !onReorderImages}
+                      onClick={() => void handleMove(index, index + 1)}
                       className='text-muted-foreground hover:text-foreground h-6 w-6 rounded'
                       title='Move right'
                     >
@@ -428,6 +458,17 @@ export function ProductMediaCard({
                 disabled={disabled || isBusy}
               />
             </div>
+            {sortedImages.length > 0 && (
+              <div className='flex items-center gap-2'>
+                <Checkbox
+                  id='img-attach-as-cover'
+                  checked={attachAsCover}
+                  disabled={disabled || isBusy}
+                  onCheckedChange={(checked) => setAttachAsCover(checked === true)}
+                />
+                <Label htmlFor='img-attach-as-cover'>{gallery('attachAsCover')}</Label>
+              </div>
+            )}
           </div>
 
           <DialogFooter className='gap-2 sm:gap-0'>

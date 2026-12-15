@@ -12,16 +12,66 @@ const registryPath = 'crates/modules/rustok-rbac/contracts/rbac-fba-registry.jso
 const registry = () => JSON.parse(readFileSync(registryPath, 'utf8'));
 const expected = {
   expectedModule: 'rbac',
-  expectedContractVersion: 'rbac.permission_decision.v1',
+  expectedContractId: 'rbac.permission_decision',
   allowedStatuses: ['in_progress', 'boundary_ready'],
 };
 
-test('accepts the RBAC provider registry against the shared v1 schema', () => {
+test('accepts the RBAC provider registry against the current shared schema', () => {
   assert.equal(
     FBA_PROVIDER_REGISTRY_SCHEMA_PATH,
-    'crates/libs/rustok-fba/contracts/provider-registry-v1.schema.json',
+    'crates/libs/rustok-fba/contracts/provider-registry.schema.json',
   );
   assert.doesNotThrow(() => validateProviderRegistryBaseline({ registry: registry(), ...expected }));
+});
+
+test('accepts only the current Workflow identity against the same schema', () => {
+  const workflow = JSON.parse(readFileSync('crates/modules/rustok-workflow/contracts/workflow-fba-registry.json', 'utf8'));
+  const validate = () => validateProviderRegistryBaseline({
+    ...expected,
+    expectedModule: 'workflow',
+    expectedContractId: 'workflow.read_projection',
+    registry: workflow,
+  });
+  assert.doesNotThrow(validate);
+  workflow.contract_version = `${workflow.contract_id}.v1`;
+  assert.throws(validate, (error) => error.message.includes('$.contract_version: property is not allowed'));
+});
+
+for (const [module, contractId] of [
+  ['region', 'region.read_projection'],
+  ['outbox', 'outbox.relay_control'],
+]) {
+  test(`accepts only the current ${module} registry identity`, () => {
+    const entry = JSON.parse(readFileSync(`crates/modules/rustok-${module}/contracts/${module}-fba-registry.json`, 'utf8'));
+    const validate = () => validateProviderRegistryBaseline({
+      ...expected,
+      expectedModule: module,
+      expectedContractId: contractId,
+      registry: entry,
+    });
+    assert.doesNotThrow(validate);
+
+    entry.contract_version = `${contractId}.v1`;
+    assert.throws(validate, /contract_version: property is not allowed/);
+
+    delete entry.contract_version;
+    entry.contract_id = `${contractId}.v1`;
+    assert.throws(validate, /contract_id: expected/);
+  });
+}
+
+test('requires the current identity and rejects a version alias even alongside it', () => {
+  const invalid = registry();
+  invalid.contract_version = `${invalid.contract_id}.v1`;
+  const validate = () => validateProviderRegistryBaseline({ registry: invalid, ...expected });
+  assert.throws(validate, (error) => error.message.includes('$.contract_version: property is not allowed'));
+
+  delete invalid.contract_id;
+  assert.throws(validate, /missing required property contract_id/);
+
+  invalid.contract_id = `${expected.expectedContractId}.v1`;
+  delete invalid.contract_version;
+  assert.throws(validate, (error) => error.message.includes('$.contract_id: expected rbac.permission_decision'));
 });
 
 test('rejects a provider registry without canonical port context metadata', () => {

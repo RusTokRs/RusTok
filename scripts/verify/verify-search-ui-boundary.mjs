@@ -567,7 +567,7 @@ function assertSearchUiCatalogTransportContract() {
     "fetchCatalogSearchOptions",
     "StorefrontCatalogSearchOptions($locale: String!)",
     "storefrontCatalogSearchOptions(locale: $locale)",
-    "categoryOptions { value label }",
+    "categoryOptions { value label name parentId }",
     "attributeOptions { value label }",
     "locale.trim()",
     "tenant: tenantSlug ?? undefined",
@@ -724,7 +724,7 @@ function assertSearchUiCatalogTransportContract() {
     ".schema_read_port()",
     ".list_categories(context.clone())",
     ".list_attributes(context)",
-    "category.into_search_filter_option()",
+    "storefront_category_options(",
     "attribute.into_search_filter_option()",
   ]) {
     assertContains(productStorefrontNative, marker, `${productStorefrontNativePath}: product storefront native metadata marker missing ${marker}`);
@@ -740,7 +740,7 @@ function assertSearchUiCatalogTransportContract() {
   for (const marker of [
     "StorefrontCatalogSearchOptions($locale: String!)",
     "storefrontCatalogSearchOptions(locale: $locale)",
-    "categoryOptions { value label }",
+    "categoryOptions { value label name parentId }",
     "attributeOptions { value label }",
     "pub async fn fetch_catalog_search_options",
   ]) {
@@ -764,7 +764,7 @@ function assertSearchUiCatalogTransportContract() {
     "schema_read_port",
     "list_categories(port_context",
     "list_attributes(port_context",
-    "category.into_search_filter_option()",
+    "storefront_category_options(",
     "attribute.into_search_filter_option()",
   ]) {
     assertContains(commerceQuery, marker, `${commerceQueryPath}: public storefront catalog metadata GraphQL marker missing ${marker}`);

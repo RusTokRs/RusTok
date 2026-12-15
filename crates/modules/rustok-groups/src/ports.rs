@@ -160,7 +160,7 @@ pub type SharedGroupTaxonomyPort = Arc<dyn GroupTaxonomyPort>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupCapabilityDescriptor {
     pub owner_module: &'static str,
-    pub contract_version: &'static str,
+    pub contract_id: &'static str,
     pub ports: &'static [&'static str],
     pub private_content_fallback: &'static str,
     pub implicit_transport_fallback: bool,
@@ -170,7 +170,7 @@ impl Default for GroupCapabilityDescriptor {
     fn default() -> Self {
         Self {
             owner_module: "groups",
-            contract_version: "groups.access.v1",
+            contract_id: "groups.access",
             ports: &[
                 "GroupSummaryReadPort",
                 "GroupMembershipReadPort",

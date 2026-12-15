@@ -2,6 +2,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { isCurrentCommentsThreadContract } from "./lib/comments-fba-contract.mjs";
 
 const repoRoot = process.env.RUSTOK_VERIFY_REPO_ROOT
   ? path.resolve(process.env.RUSTOK_VERIFY_REPO_ROOT)
@@ -147,7 +148,7 @@ if (registry) {
   if (
     registry.module !== "comments" ||
     registry.role !== "provider" ||
-    registry.contract_version !== "comments.thread.v1"
+    !isCurrentCommentsThreadContract(registry)
   ) failures.push(`${registryPath}: identity drift`);
   const port = registry.ports?.find((entry) => entry.name === "CommentsThreadPort");
   if (!port || !sameSet(port.operations ?? [], expectedOperations)) {

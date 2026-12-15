@@ -88,14 +88,12 @@ test('rejects metadata-backed Search projection', () => {
   const result = rejects((root) => {
     const file = 'crates/modules/rustok-blog/src/services/search_projection.rs';
     const source = readFileSync(absolute(root, file), 'utf8');
-    write(
-      root,
-      file,
-      source.replace(
-        'load_post_tags_map(&self.db, tenant_id, &post_ids, locale, fallback_locale)',
-        "load_metadata_tags(p.metadata -> 'tags', &self.db, tenant_id, &post_ids, locale, fallback_locale)",
-      ),
+    const mutated = source.replace(
+      'let tag_map = load_post_tags_map(',
+      "let tag_map = load_metadata_tags(p.metadata -> 'tags', ",
     );
+    assert.notEqual(mutated, source, 'the mutation must replace the live tag loader call');
+    write(root, file, mutated);
   });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /forbidden|p\.metadata -> 'tags'/);

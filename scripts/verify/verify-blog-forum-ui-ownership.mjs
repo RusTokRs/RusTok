@@ -60,6 +60,7 @@ const forumEditor = requireFile(
 const forumTopicEditor = requireFile(
   'apps/next-admin/packages/forum/src/components/forum-topic-editor.tsx'
 );
+const forumTopicEditorCore = requireFile('apps/next-admin/packages/forum/src/core/topic-editor.ts');
 const sharedEditor = requireFile(
   'apps/next-admin/src/shared/ui/rich-text-editor.tsx'
 );
@@ -79,6 +80,8 @@ const forumPage = requireFile(
 const forumTopicPage = requireFile(
   'apps/next-admin/src/app/dashboard/forum/topic/page.tsx'
 );
+const forumReplyComposer = requireFile('apps/next-admin/packages/forum/src/pages/reply-composer.tsx');
+const forumTopicComposer = requireFile('apps/next-admin/packages/forum/src/pages/topic-composer.tsx');
 
 for (const path of [
   'apps/next-admin/packages/blog/src/api/forum.ts',
@@ -118,7 +121,7 @@ hasAll(
 
 hasAll(
   forumIndex,
-  ["id: 'forum'", 'registerAdminModule', 'navItems: [forumNav]', 'forumNav', 'ForumReplyEditor', 'ForumTopicEditor', "export * from './api/forum'"],
+  ["id: 'forum'", 'registerAdminModule', 'navItems: [forumNav]', 'forumNav', 'ForumReplyEditor', 'ForumTopicEditor', "export { ForumReplyComposer } from './pages/reply-composer'", "export { ForumTopicComposer } from './pages/topic-composer'", "export * from './api/forum'"],
   'Forum index'
 );
 hasAll(
@@ -140,11 +143,14 @@ hasAll(
     'content: RichTextDocument;',
     'effectiveLocale: string;',
     'export interface ForumTopicSummary extends ForumTopicMergeCandidate {',
-    'locale: string;\n  effectiveLocale: string;\n  slug: string;',
-    'id\n          locale\n          effectiveLocale\n          title'
+    'locale: string;\n  effectiveLocale: string;\n  slug: string;'
   ],
   'Forum GraphQL adapter'
 );
+const topicSelectorFields = /query\s+AdminForumTopics\s*\([^)]*\)\s*\{\s*forumTopics\s*\([^)]*\)\s*\{\s*items\s*\{([^{}]+)\}/.exec(forumApi)?.[1]?.trim().split(/\s+/) ?? [];
+for (const field of ['id', 'locale', 'effectiveLocale', 'title']) {
+  if (!topicSelectorFields.includes(field)) fail(`Forum GraphQL adapter missing ${field} in the admin topic selector`);
+}
 hasNone(
   forumApi,
   ['contentFormat', 'contentJson', 'bodyFormat', 'rt_json', 'markdown'],
@@ -175,11 +181,13 @@ hasAll(
     "profile='discussion'",
     "from '../api/forum'",
     'initialData?.requestedLocale',
-    'initialData?.effectiveLocale',
+    'topicEditorSeed(initialData, initialData?.requestedLocale ?? hostLocale,',
+    "from '../core/topic-editor'",
     'validateRichTextDocument',
     'richTextDocumentHasText',
     'contentLocale={contentLocale}',
-    'disabled={form.formState.isSubmitting}',
+    'const editorBusy = switchingLocale || moderationBusy || form.formState.isSubmitting;',
+    'disabled={editorBusy}',
     'createForumTopic',
     'updateForumTopic',
     'lang={contentLocale}',
@@ -189,6 +197,17 @@ hasAll(
     "dir: 'auto' as const"
   ],
   'Forum topic editor'
+);
+hasAll(
+  forumTopicEditorCore,
+  [
+    'export function topicEditorSeed(',
+    'topicContentLocale(detail.requestedLocale) !== active',
+    'topicContentLocale(detail.effectiveLocale) === active',
+    "title: exact?.title ?? ''",
+    'body: exact?.body.document ?? emptyRichTextDocument()'
+  ],
+  'Forum topic editor locale policy'
 );
 hasNone(
   forumTopicEditor,
@@ -250,10 +269,16 @@ hasAll(
   'Shared form select bidi boundary'
 );
 hasAll(modulesIndex, ["import '@rustok/blog-admin';", "import '@rustok/forum-admin';"], 'Host module registration');
+for (const [route, composer, label] of [
+  [forumPage, 'ForumReplyComposer', 'Forum route'],
+  [forumTopicPage, 'ForumTopicComposer', 'Forum topic route'],
+]) {
+  hasAll(route, [`import { ${composer} } from '@rustok/forum-admin'`, `<${composer}`, "readRouteSelection(params, 'topic_id')"], label);
+  hasNone(route, ['packages/blog/src', 'selectedTopic.title'], label);
+}
 hasAll(
-  forumPage,
+  forumReplyComposer,
   [
-    "@rustok/forum-admin",
     'ForumReplyEditor',
     'listForumTopics',
     'getForumTopic',
@@ -264,11 +289,10 @@ hasAll(
   ],
   'Forum route'
 );
-hasNone(forumPage, ['packages/blog/src', 'selectedTopic.title'], 'Forum route');
+hasNone(forumReplyComposer, ['packages/blog/src', 'selectedTopic.title'], 'Forum reply composer');
 hasAll(
-  forumTopicPage,
+  forumTopicComposer,
   [
-    "@rustok/forum-admin",
     'ForumTopicEditor',
     'listForumCategories',
     'listForumTopics',
@@ -280,7 +304,7 @@ hasAll(
   ],
   'Forum topic route'
 );
-hasNone(forumTopicPage, ['packages/blog/src', 'selectedTopic.title'], 'Forum topic route');
+hasNone(forumTopicComposer, ['packages/blog/src', 'selectedTopic.title'], 'Forum topic composer');
 
 if (
   evidence.owner_package !== 'apps/next-admin/packages/forum/src' ||

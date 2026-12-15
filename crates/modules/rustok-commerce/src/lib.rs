@@ -70,6 +70,8 @@ mod storefront_channel;
 #[cfg(feature = "server")]
 pub use storefront_channel::{admit_storefront_buyer_request, admit_storefront_cart_request};
 #[cfg(feature = "server")]
+pub mod storefront_shop_routes;
+#[cfg(feature = "server")]
 pub mod storefront_cart_runtime;
 #[cfg(feature = "server")]
 mod storefront_checkout_pricing;

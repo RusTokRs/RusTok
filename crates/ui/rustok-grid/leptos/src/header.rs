@@ -3,6 +3,7 @@ use leptos::prelude::*;
 use crate::{
     column_order::{ColumnOrder, column_handle},
     filter_inputs::GridFilterCell, resize_handle::ColumnResizeHandle,
+    sticky::{StickyColumns, column_position},
 };
 use rustok_grid::{
     ColumnAlign, ColumnFilters, ColumnWidths, FilterValue, GridColumnDef, SortDirection, SortState,
@@ -11,14 +12,6 @@ use rustok_grid::{
 
 /// Table header: one row of column titles (sort + resize) and, when at least
 /// one visible column declares a filter, a Magento-style filter row.
-///
-/// The header carries the same `sticky top-0 z-10` classes as the Dioxus adapter, so the two
-/// adapters finally agree on the markup. That is a parity fix, not a working sticky header: the
-/// grid's nearest scroll container is the `overflow-x-auto` wrapper, which never scrolls
-/// vertically because nothing bounds its height, and `position: sticky` on a `<thead>` inside a
-/// `border-collapse: collapse` table is unreliable in Chromium. Making it stick is a layout
-/// decision (bounded height plus `overflow-y-auto`, or sticky `<th>` cells with
-/// `border-collapse: separate`) and has to be checked in a browser — tracked in P3-3.
 #[component]
 pub fn GridHeader(
     /// Reactive column set — visibility is toggled from the toolbar.
@@ -39,12 +32,17 @@ pub fn GridHeader(
     on_clear_filters: Callback<()>,
 ) -> impl IntoView {
     let messages = StoredValue::new(use_context::<rustok_grid::GridMessages>().unwrap_or_default());
-    let order = use_context::<ColumnOrder>();
+    let order = use_context::<Option<ColumnOrder>>().flatten();
+    let sticky = use_context::<StoredValue<StickyColumns>>();
+    let sticky_header = sticky.is_some_and(|sticky| sticky.with_value(|columns| columns.header));
+    let header_class = if sticky_header {
+        "sticky top-0 z-20 bg-background text-muted-foreground text-xs font-medium border-b border-border select-none"
+    } else {
+        "bg-muted/50 text-muted-foreground text-xs font-medium border-b border-border select-none"
+    };
     let visible = move || columns.get().into_iter().filter(|column| column.visible);
     view! {
-        // Same classes as the Dioxus twin. `sticky` cannot engage yet — see the doc comment
-        // above — so this is class parity, not a behaviour change.
-        <thead class="sticky top-0 z-10 bg-muted/50 text-muted-foreground text-xs font-medium border-b border-border select-none">
+        <thead class=header_class>
             // Row 1: column titles + sort + resize handles
             <tr>
                 <For
@@ -74,7 +72,7 @@ pub fn GridHeader(
                             };
                             let aria_sort = {
                                 let id = id.clone();
-                                move || sort_state.get().aria_sort_for(&id).to_string()
+                                move || sortable.then(|| sort_state.get().aria_sort_for(&id).to_string())
                             };
 
                             let align_class = match col.align {
@@ -85,11 +83,17 @@ pub fn GridHeader(
 
                             let sort_id = id.clone();
                             let sort_label = title.clone();
+                            let position = column_position(sticky, &id);
+                            let positioning_class = if position.is_empty() {
+                                "relative".to_string()
+                            } else {
+                                format!("{position} z-10 bg-background data-[drop-target]:bg-accent")
+                            };
 
                             view! {
                                 <th
                                     scope="col"
-                                    class="relative px-3 py-2.5 font-semibold text-foreground/80 tracking-wide border-r border-border/40 last:border-r-0 group/th data-[drop-target]:bg-primary/15"
+                                    class=format!("{positioning_class} px-3 py-2.5 font-semibold text-foreground/80 tracking-wide border-r border-border/40 last:border-r-0 group/th data-[drop-target]:bg-primary/15")
                                     data-drop-target=move || order.is_some_and(|order| {
                                         order.target.with(|target| target.as_ref() == Some(&target_id))
                                     }).then_some("")
@@ -101,7 +105,7 @@ pub fn GridHeader(
                                             view! {
                                                 <input
                                                     type="checkbox"
-                                                    aria-label=messages.get_value().text("grid.selectAll")
+                                                    aria-label=messages.get_value().text("grid.selectPage")
                                                     prop:checked=move || all_selected.get()
                                                     prop:indeterminate=move || some_selected.get()
                                                     on:change=move |ev| on_toggle_all.run(event_target_checked(&ev))
@@ -173,6 +177,8 @@ pub fn GridHeader(
                             key=|col| col.id.clone()
                             children=move |col| {
                                 let id = col.id.as_str().to_string();
+                                let position = column_position(sticky, &id);
+                                let pin = if position.is_empty() { "" } else { "z-10 bg-background" };
                                 let is_checkbox = col.is_checkbox();
                                 let has_filter = col.has_filter();
                                 let filter_type = col.filter_type.clone();
@@ -182,7 +188,7 @@ pub fn GridHeader(
                                 };
 
                                 view! {
-                                    <td class="px-2 py-1.5 border-r border-border/40 last:border-r-0 align-middle">
+                                    <td class=format!("{position} {pin} px-2 py-1.5 border-r border-border/40 last:border-r-0 align-middle")>
                                         {if is_checkbox {
                                             view! {
                                                 <button

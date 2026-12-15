@@ -20,7 +20,18 @@ Leptos storefront UI package for the `rustok-commerce` module.
 
 ## Entry Points
 
-- `CommerceView` - root storefront view rendered from the host storefront slot registry.
+- `CommerceView` - checkout workspace rendered from the host storefront slot registry.
+- `ShopHome` - locale-aware `/shop` section overview. It links to the Product catalog
+  without duplicating Product ownership or changing checkout. The host admits it
+  only with Commerce and Product enabled for the active tenant and channel.
+  A visible Pages Shop assignment replaces the default Product merchandising
+  blocks while leaving the catalog link and the optional host-provided Product
+  search form available; a publication read failure
+  shows a retry instead of quietly replacing a possibly assigned landing. Each enabled site language has a
+  canonical `/{locale}/{segment}` from Commerce settings. The default-language
+  bare address and the built-in `shop` paths temporarily redirect there; shop
+  language links use each target's canonical path. URL changes do not rename the
+  website root, Product routes, or checkout.
 
 ## Interactions
 
@@ -39,6 +50,10 @@ Leptos storefront UI package for the `rustok-commerce` module.
 
 - See [CRATE_API.md](CRATE_API.md) for full contract specification.
 - See [platform docs](../../../../docs/index.md).
+
+The checkout embeds the Order-owned contact and address form. Contact details
+are required; the address is required only if the confirmed Cart has delivery
+groups. Drafts are kept in the current mounted checkout, not browser storage.
 
 The Leptos checkout route retains the first Order command for the current cart
 across workspace refreshes. A retry after an unconfirmed reply reuses its

@@ -159,7 +159,8 @@ for (const marker of [
 
 for (const marker of [
   'blog_reindex_projects_attached_taxonomy_tags_not_metadata_snapshot', 'stale-metadata-only',
-  '.chain(TaxonomyModule.migrations())', 'CREATE TABLE blog_post_tags',
+  '.chain(TaxonomyModule.migrations())', '.chain(BlogMigrationSource.migrations())',
+  'INSERT INTO blog_post_tags',
 ]) need(searchHarness, marker, files.searchHarness);
 if (
   searchEvidence?.production_contract?.blog_tag_attachment_source !== 'blog_post_tags' ||

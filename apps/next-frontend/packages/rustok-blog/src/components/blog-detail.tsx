@@ -11,7 +11,7 @@
 import { getTranslations } from '@rustok/next-fluent/server';
 import React from "react";
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { ArrowLeft, Calendar, Clock, Tag } from "lucide-react";
 import { RichTextHtml } from "@rustok/richtext/view";
 import type { BlogPostDetail, BlogPostSummary } from "../api/posts";
@@ -33,6 +33,7 @@ import {
 export interface BlogPostDetailViewProps {
   post: BlogPostDetail;
   locale: string;
+  indexHref?: string;
   slug: string;
   tenantSlug: string | null;
   tenantId: string | null;
@@ -46,6 +47,7 @@ export interface BlogPostDetailViewProps {
 export async function BlogPostDetailView({
   post,
   locale,
+  indexHref = `/${locale}/blog`,
   slug,
   tenantSlug,
   tenantId,
@@ -91,7 +93,7 @@ export async function BlogPostDetailView({
         {/* Navigation Breadcrumb */}
         <div>
           <Link
-            href={`/${locale}/blog`}
+            href={indexHref}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -104,7 +106,7 @@ export async function BlogPostDetailView({
           <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
             {post.categoryName && (post.categoryId ? (
               <Link
-                href={`/${locale}/blog?category=${encodeURIComponent(post.categoryId)}`}
+                href={`${indexHref}?category=${encodeURIComponent(post.categoryId)}`}
                 className="rounded-full bg-secondary px-2.5 py-0.5 font-medium text-secondary-foreground text-xs hover:bg-secondary/80 transition-colors"
               >
                 {post.categoryName}
@@ -137,7 +139,7 @@ export async function BlogPostDetailView({
                 {post.tags.map((tag) => (
                   <Link
                     key={tag}
-                    href={`/${locale}/blog?tag=${encodeURIComponent(tag)}`}
+                    href={`${indexHref}?tag=${encodeURIComponent(tag)}`}
                     className="rounded-full bg-primary/10 px-2.5 py-0.5 font-medium text-primary hover:bg-primary/20 transition text-[11px]"
                   >
                     #{tag}
@@ -221,6 +223,7 @@ export async function BlogPostDetailView({
                       key={related.id}
                       post={related}
                       locale={locale}
+                      indexHref={indexHref}
                       href={
                         related.slug
                           ? `/${locale}/blog/${encodeURIComponent(related.slug)}`
@@ -253,6 +256,7 @@ export async function BlogPostDetailView({
                       pageSize={20}
                       baseUrl={`/${locale}/blog/${encodeURIComponent(slug)}`}
                       locale={locale}
+                      indexHref={indexHref}
                     />
                   )}
               </div>

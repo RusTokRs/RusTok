@@ -2,6 +2,7 @@ use crate::dto::{
     ProductImageResponse, ProductSeoProjection, ProductStatus, ProductTranslationResponse,
 };
 use async_trait::async_trait;
+use rustok_api::{PortActor, PortContext};
 use rustok_seo_targets::SeoTargetImageRecord;
 use rustok_seo_targets::{
     SeoBulkSummaryPage, SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
@@ -16,10 +17,18 @@ use url::Url;
 use uuid::Uuid;
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+use tokio::{
+    task::JoinSet,
+    time::{Instant, timeout_at},
+};
 
 use crate::CatalogService;
+use crate::media_presentation::{MediaPublicImageProvider, resolve_product_image_descriptor};
 
 const BULK_FETCH_SIZE: u64 = 48;
+const COVER_READ_BUDGET: Duration = Duration::from_secs(2);
+const COVER_READ_CONCURRENCY: usize = 16;
 
 #[derive(Clone, Default)]
 pub struct ProductSeoTargetProvider;
@@ -81,10 +90,25 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
             }
         }
 
+        let image = if matches!(request.scope, SeoTargetLoadScope::PublicRoute) {
+            load_public_covers(
+                runtime,
+                std::iter::once(&product),
+                request.tenant_id,
+                request.locale,
+                request.default_locale,
+                request.channel_slug,
+            )
+            .await
+            .remove(&product.id)
+        } else {
+            authoring_cover(&product, request.locale, request.default_locale)
+        };
         Ok(Some(map_product_response(
             &product,
             request.locale,
             request.default_locale,
+            image,
         )))
     }
 
@@ -123,32 +147,45 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
             };
         let mut by_id = projections
             .into_iter()
+            .filter(|projection| {
+                visible_public_ids.as_ref().is_none_or(|visible| {
+                    projection.status == ProductStatus::Active
+                        && projection.published_at.is_some()
+                        && visible.contains(&projection.id)
+                })
+            })
             .map(|projection| (projection.id, projection))
             .collect::<HashMap<_, _>>();
+        let mut public_covers = if visible_public_ids.is_some() {
+            // Resolve the borrowed map lookups before entering the async loader.
+            let selected: Vec<_> = request
+                .target_ids
+                .iter()
+                .filter_map(|id| by_id.get(id))
+                .collect();
+            load_public_covers(
+                runtime,
+                selected,
+                request.tenant_id,
+                request.locale,
+                request.default_locale,
+                request.channel_slug,
+            )
+            .await
+        } else {
+            HashMap::new()
+        };
         let mut records = Vec::with_capacity(request.target_ids.len());
         for target_id in request.target_ids.iter().copied() {
-            let Some(projection) = by_id.remove(&target_id) else {
-                records.push((target_id, None));
-                continue;
-            };
-            if matches!(request.scope, SeoTargetLoadScope::PublicRoute)
-                && (projection.status != ProductStatus::Active
-                    || projection.published_at.is_none()
-                    || visible_public_ids
-                        .as_ref()
-                        .is_none_or(|visible| !visible.contains(&target_id)))
-            {
-                records.push((target_id, None));
-                continue;
-            }
-            records.push((
-                target_id,
-                Some(map_product_response(
-                    &projection,
-                    request.locale,
-                    request.default_locale,
-                )),
-            ));
+            let record = by_id.remove(&target_id).map(|projection| {
+                let image = if visible_public_ids.is_some() {
+                    public_covers.remove(&target_id)
+                } else {
+                    authoring_cover(&projection, request.locale, request.default_locale)
+                };
+                map_product_response(&projection, request.locale, request.default_locale, image)
+            });
+            records.push((target_id, record));
         }
         Ok(records)
     }
@@ -249,6 +286,15 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
                 )
                 .await
                 .map_err(SeoTargetError::provider)?;
+            let mut covers = load_public_covers(
+                runtime,
+                &projections,
+                request.tenant_id,
+                request.default_locale,
+                request.default_locale,
+                None,
+            )
+            .await;
             let mut by_id = projections
                 .into_iter()
                 .map(|projection| (projection.id, projection))
@@ -258,6 +304,7 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
                     candidates.push(product_sitemap_candidate_from_projection(
                         &projection,
                         request.default_locale,
+                        covers.remove(&product_id),
                     ));
                 }
             }
@@ -276,7 +323,7 @@ fn product_summary_from_projection(
     locale: &str,
     default_locale: &str,
 ) -> SeoBulkSummaryRecord {
-    let mapped = map_product_response(projection, locale, default_locale);
+    let mapped = map_product_response(projection, locale, default_locale, None);
     SeoBulkSummaryRecord {
         target_kind: mapped.target_kind,
         target_id: mapped.target_id,
@@ -289,8 +336,9 @@ fn product_summary_from_projection(
 fn product_sitemap_candidate_from_projection(
     projection: &ProductSeoProjection,
     default_locale: &str,
+    image: Option<SeoTargetImageRecord>,
 ) -> SeoSitemapCandidateRecord {
-    let mapped = map_product_response(projection, default_locale, default_locale);
+    let mapped = map_product_response(projection, default_locale, default_locale, image);
     SeoSitemapCandidateRecord {
         target_kind: mapped.target_kind,
         target_id: mapped.target_id,
@@ -305,6 +353,7 @@ fn map_product_response(
     product: &ProductSeoProjection,
     requested_locale: &str,
     default_locale: &str,
+    primary_image: Option<SeoTargetImageRecord>,
 ) -> SeoLoadedTargetRecord {
     let (translation, effective_locale) = resolve_product_translation(
         product.translations.as_slice(),
@@ -330,8 +379,6 @@ fn map_product_response(
         .clone()
         .or_else(|| translation.description.clone())
         .or_else(|| summarize_text(translation.title.as_str()));
-    let primary_image =
-        resolve_primary_product_image(product.images.as_slice(), effective_locale.as_str());
     let open_graph_images = primary_image.clone().into_iter().collect::<Vec<_>>();
     let canonical_route = product_route(&translation.handle);
     let mut template_fields = SeoTemplateFieldMap::default();
@@ -380,14 +427,135 @@ fn map_product_response(
     }
 }
 
-fn resolve_primary_product_image(
-    images: &[ProductImageResponse],
+fn authoring_cover(
+    projection: &ProductSeoProjection,
     locale: &str,
+    default_locale: &str,
 ) -> Option<SeoTargetImageRecord> {
-    let image = images.first()?;
-    let alt = localized_product_image_alt(image, locale).or_else(|| image.alt_text.clone());
+    let (image, alt, _) = cover_context(projection, locale, default_locale)?;
     SeoTargetImageRecord::from_parts(image.url.clone(), alt, None, None, None)
         .map(|record| record.with_media_asset_id(image.media_id))
+}
+
+fn cover_context<'a>(
+    projection: &'a ProductSeoProjection,
+    locale: &str,
+    default_locale: &str,
+) -> Option<(&'a ProductImageResponse, Option<String>, String)> {
+    let image = projection.images.first()?;
+    let (_, effective_locale) =
+        resolve_product_translation(&projection.translations, locale, Some(default_locale));
+    let alt =
+        localized_product_image_alt(image, &effective_locale).or_else(|| image.alt_text.clone());
+    Some((image, alt, effective_locale))
+}
+
+fn cover_port_context(
+    tenant_id: Uuid,
+    channel_slug: Option<&str>,
+    media_id: Uuid,
+    effective_locale: String,
+) -> PortContext {
+    let context = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::service("rustok-product.seo-cover"),
+        effective_locale,
+        format!("product-seo-cover:{media_id}"),
+    );
+    match channel_slug {
+        Some(channel) => context.with_channel(channel),
+        None => context,
+    }
+}
+
+async fn resolve_public_cover(
+    provider: Option<&MediaPublicImageProvider>,
+    context: PortContext,
+    media_id: Uuid,
+    owner_url: &str,
+    alt: Option<String>,
+    deadline: Instant,
+) -> Option<SeoTargetImageRecord> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.as_millis() == 0 {
+        return None;
+    }
+    let descriptor = resolve_product_image_descriptor(
+        provider,
+        context.with_deadline(remaining),
+        media_id,
+        owner_url,
+        alt,
+    )
+    .await?;
+    // Do not request a second (generic metadata) read in SEO. This descriptor
+    // is already resolved by the Media public-delivery capability.
+    SeoTargetImageRecord::from_parts(
+        descriptor.url,
+        descriptor.alt,
+        descriptor.width,
+        descriptor.height,
+        descriptor.mime_type,
+    )
+}
+
+async fn load_public_covers<'a, I>(
+    runtime: &SeoTargetRuntimeContext,
+    projections: I,
+    tenant_id: Uuid,
+    locale: &str,
+    default_locale: &str,
+    channel_slug: Option<&str>,
+) -> HashMap<Uuid, SeoTargetImageRecord>
+where
+    I: IntoIterator<Item = &'a ProductSeoProjection> + Send,
+    I::IntoIter: Send,
+{
+    let provider = runtime.runtime_extensions.get::<MediaPublicImageProvider>();
+    let deadline = Instant::now() + COVER_READ_BUDGET;
+    let mut pending = projections.into_iter().filter_map(|projection| {
+        let (image, alt, locale) = cover_context(projection, locale, default_locale)?;
+        Some((projection.id, image, alt, locale))
+    });
+    let mut jobs = JoinSet::new();
+    let mut covers = HashMap::new();
+    loop {
+        while jobs.len() < COVER_READ_CONCURRENCY && Instant::now() < deadline {
+            let Some((id, image, alt, effective_locale)) = pending.next() else {
+                break;
+            };
+            let provider = provider.cloned();
+            let media_id = image.media_id;
+            let owner_url = image.url.clone();
+            let context = cover_port_context(tenant_id, channel_slug, media_id, effective_locale);
+            jobs.spawn(async move {
+                let image = resolve_public_cover(
+                    provider.as_ref(),
+                    context,
+                    media_id,
+                    &owner_url,
+                    alt,
+                    deadline,
+                )
+                .await;
+                (id, image)
+            });
+        }
+        match timeout_at(deadline, jobs.join_next()).await {
+            Ok(Some(Ok((id, Some(image))))) => {
+                covers.insert(id, image);
+            }
+            Ok(Some(Ok((_, None)))) => {}
+            Ok(Some(Err(error))) => {
+                tracing::debug!(
+                    cancelled = error.is_cancelled(),
+                    "Product SEO cover lookup did not complete"
+                );
+            }
+            _ => break,
+        }
+    }
+    covers
 }
 
 fn localized_product_image_alt(image: &ProductImageResponse, locale: &str) -> Option<String> {
@@ -490,26 +658,71 @@ fn summarize_text(value: &str) -> Option<String> {
 mod route_tests {
     use super::*;
 
+    #[tokio::test]
+    async fn public_cover_omits_legacy_urls_without_media_but_keeps_real_owner_images() {
+        let media_id = Uuid::new_v4();
+        let context = || cover_port_context(Uuid::new_v4(), Some("retail"), media_id, "fr".into());
+        let deadline = || Instant::now() + COVER_READ_BUDGET;
+        let legacy_url = format!("/api/v1/media/{media_id}");
+        assert!(
+            resolve_public_cover(None, context(), media_id, &legacy_url, None, deadline())
+                .await
+                .is_none()
+        );
+
+        let image = resolve_public_cover(
+            None,
+            context(),
+            media_id,
+            "https://cdn.example.com/cover.webp",
+            Some("Chaise rouge".into()),
+            deadline(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(image.url, "https://cdn.example.com/cover.webp");
+        assert_eq!(image.alt.as_deref(), Some("Chaise rouge"));
+        assert_eq!(image.mime_type.as_deref(), Some("image/webp"));
+        assert!(image.media_asset_id.is_none());
+    }
+
     #[test]
     fn canonical_and_alternate_product_routes_round_trip_authored_handles() {
-        for handle in ["chair", "Красный чай", "café+tea", "a&slug=other#tag", "100%"] {
+        for handle in [
+            "chair",
+            "Красный чай",
+            "café+tea",
+            "a&slug=other#tag",
+            "100%",
+        ] {
             let route = product_route(handle);
-            assert_eq!(parse_product_route(&route).unwrap().as_deref(), Some(handle));
+            assert_eq!(
+                parse_product_route(&route).unwrap().as_deref(),
+                Some(handle)
+            );
             let localized = format!("/ru{route}");
-            assert_eq!(parse_product_route(&localized).unwrap().as_deref(), Some(handle));
+            assert_eq!(
+                parse_product_route(&localized).unwrap().as_deref(),
+                Some(handle)
+            );
         }
         assert_eq!(product_route("chair"), "/modules/product?handle=chair");
     }
 
     #[test]
     fn product_path_routes_decode_unicode_and_preserve_literal_plus() {
-        for route in [
-            "/products/caf%C3%A9+tea",
-            "/fr/products/caf%C3%A9%2Btea",
-        ] {
-            assert_eq!(parse_product_route(route).unwrap().as_deref(), Some("café+tea"));
+        for route in ["/products/caf%C3%A9+tea", "/fr/products/caf%C3%A9%2Btea"] {
+            assert_eq!(
+                parse_product_route(route).unwrap().as_deref(),
+                Some("café+tea")
+            );
         }
-        assert_eq!(parse_product_route("/products/100%2520").unwrap().as_deref(), Some("100%20"));
+        assert_eq!(
+            parse_product_route("/products/100%2520")
+                .unwrap()
+                .as_deref(),
+            Some("100%20")
+        );
         assert!(parse_product_route("/products/%FF").unwrap().is_none());
         assert!(parse_product_route("/products").unwrap().is_none());
     }

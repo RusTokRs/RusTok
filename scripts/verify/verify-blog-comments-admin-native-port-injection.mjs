@@ -231,8 +231,20 @@ for (const [label, source] of [
   if (permissionIndex < 0 || selectorIndex < permissionIndex) {
     failures.push(`${adminAdapterPath}: ${label} authorization/selector order drift`);
   }
-  if (!source.includes('.map_err(public_blog_error)?;')) {
-    failures.push(`${adminAdapterPath}: ${label} error propagation drift`);
+}
+if (!listSegment.includes('.map_err(public_blog_error)?;')) {
+  failures.push(`${adminAdapterPath}: moderation list error propagation drift`);
+}
+for (const marker of [
+  'Ok(_) => Ok(BlogModerationOutcome::Applied)',
+  'Err(rustok_blog::BlogError::ModerationRejected(public))',
+  'public.code == "comments.moderation_stale_revision"',
+  'Ok(BlogModerationOutcome::StaleRevision)',
+  'Ok(BlogModerationOutcome::Rejected)',
+  'Err(error) => Err(public_blog_error(error))',
+]) {
+  if (!mutationSegment.includes(marker)) {
+    failures.push(`${adminAdapterPath}: moderation mutation error propagation drift: missing ${marker}`);
   }
 }
 

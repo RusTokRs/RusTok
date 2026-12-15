@@ -7,9 +7,21 @@ pub struct ProductCatalogSearchOption {
     pub label: String,
 }
 
+/// Structural category metadata from the same directory as catalog filters.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductCatalogCategoryOption {
+    pub value: String,
+    pub label: String,
+    pub name: String,
+    pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ProductCatalogSearchOptions {
-    pub category_options: Vec<ProductCatalogSearchOption>,
+    pub category_options: Vec<ProductCatalogCategoryOption>,
     pub attribute_options: Vec<ProductCatalogSearchOption>,
 }
 
@@ -55,6 +67,8 @@ pub struct StorefrontProductsData {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductList {
+    #[serde(rename = "priceFilterAvailable", default)]
+    pub price_filter_available: Option<bool>,
     pub items: Vec<ProductListItem>,
     pub total: u64,
     pub page: u64,
@@ -89,6 +103,8 @@ pub struct ProductListItem {
 /// Catalog-card media summary resolved by the Product owner.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductImage {
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(rename = "mediaId")]
     pub media_id: String,
     pub url: String,
@@ -110,8 +126,39 @@ pub struct ProductListPrice {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SameBrandImage {
+    pub media_id: uuid::Uuid,
+    pub url: String,
+    pub alt_text: Option<String>,
+}
+
+/// Public Product discovery card; this rail has no price or buyer state.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SameBrandCard {
+    pub id: uuid::Uuid,
+    pub title: String,
+    pub primary_image: Option<SameBrandImage>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductDetail {
+    /// Exact identity of the admitted sole active primary Brand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_brand_id: Option<uuid::Uuid>,
+    /// Display name from the admitted sole active primary Brand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_brand_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same_brand: Vec<SameBrandCard>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_products: Vec<rustok_product_relations_storefront::RelatedProduct>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accessories: Vec<rustok_product_relations_storefront::RelatedProduct>,
     pub id: String,
+    #[serde(rename = "primaryCategoryId", default, skip_serializing_if = "Option::is_none")]
+    pub primary_category_id: Option<uuid::Uuid>,
     pub status: String,
     #[serde(rename = "sellerId", default)]
     pub seller_id: Option<String>,
@@ -119,6 +166,8 @@ pub struct ProductDetail {
     #[serde(rename = "productType")]
     pub product_type: Option<String>,
     pub tags: Vec<String>,
+    #[serde(rename = "catalogTags", default, skip_serializing_if = "Vec::is_empty")]
+    pub catalog_tags: Vec<CatalogProductTag>,
     #[serde(rename = "publishedAt")]
     pub published_at: Option<String>,
     /// Locale-resolved product gallery; empty until the product has media.
@@ -133,6 +182,13 @@ pub struct ProductDetail {
     /// storefront.
     #[serde(default)]
     pub attributes: Vec<ProductAttribute>,
+}
+
+/// Exact Product-owned catalog relation, separate from free-text tags.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CatalogProductTag {
+    pub id: String,
+    pub name: String,
 }
 
 /// One display-ready product specification.
@@ -216,6 +272,8 @@ pub struct ProductTranslation {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductVariant {
     pub id: String,
+    #[serde(rename = "imageId", default)]
+    pub image_id: Option<String>,
     pub title: String,
     pub sku: Option<String>,
     #[serde(rename = "inventoryQuantity")]
@@ -268,4 +326,19 @@ pub struct ProductVariantAxisValue {
     pub attribute_id: String,
     #[serde(rename = "optionId")]
     pub option_id: String,
+}
+
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogBrandDirectory {
+    pub entries: Vec<CatalogBrandOption>,
+    pub has_more: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogBrandOption {
+    pub id: uuid::Uuid,
+    pub name: String,
 }

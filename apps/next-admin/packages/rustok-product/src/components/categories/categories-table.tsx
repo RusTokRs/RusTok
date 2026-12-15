@@ -3,6 +3,8 @@
 import * as React from 'react';
 import { DataTableStatic } from '@/widgets/data-table/data-table-static';
 import type { DataTableStaticColumn } from '@/widgets/data-table/data-table-static';
+import { useTranslations } from '@rustok/next-fluent/client';
+import { Button } from '@/shared/ui/shadcn/button';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { Input } from '@/shared/ui/shadcn/input';
 import { FolderTree, Search, CornerDownRight } from 'lucide-react';
@@ -11,6 +13,7 @@ import { buildCategoryHierarchyOptions } from '../../category-hierarchy';
 
 interface CategoriesTableProps {
   categories: CatalogCategorySummary[];
+  onEditImage?: (id: string) => void;
 }
 
 const indentScale = [
@@ -27,7 +30,8 @@ function categoryIndentClass(d: number): string {
   return indentScale[Math.min(d, indentScale.length - 1)] ?? 'pl-36';
 }
 
-export function CategoriesTable({ categories }: CategoriesTableProps) {
+export function CategoriesTable({ categories, onEditImage }: CategoriesTableProps) {
+  const t = useTranslations('product.categoryImage');
   const [search, setSearch] = React.useState('');
 
   const hierarchy = React.useMemo(
@@ -114,6 +118,16 @@ export function CategoriesTable({ categories }: CategoriesTableProps) {
       }
     }
   ];
+
+  if (onEditImage) columns.push({
+    id: 'image',
+    header: t('title'),
+    cell: (category) => category.kind === 'structural' ? (
+      <Button type='button' size='sm' variant='outline' onClick={() => onEditImage(category.id)}>
+        {t('edit')}
+      </Button>
+    ) : null
+  });
 
   return (
     <div className='space-y-4'>

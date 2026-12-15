@@ -47,7 +47,53 @@
    - Options: Same as `install plan` plus `--lock-owner`, `--lock-ttl-secs`, `--pg-admin-url`.
    - Behavior: Executes the complete installer state machine through `rustok-installer`. Dry-run mode evaluates and returns preflight report without state mutations.
 
-6. **`install status`:**
+6. **`install update-stage`:**
+   - Options: An absolute installed `--root` and a local `--database-secret-ref`.
+   - Behavior: Uses host-provisioned trust, operations tools and an independently signed
+     update preparation to queue the exact candidate. The receipt is Preparing,
+     never an activation, migration or stop authorization.
+
+7. **`install update-drain-plan` / `install update-maintenance`:**
+   - Inspect the current exact drain plan without mutation, or register one
+     independently signed, time-bounded maintenance decision. The CLI does
+     not stop the process and cannot acknowledge its exit.
+   - `install recovery-drain-plan` and `install recovery-maintenance` are the
+     equivalent inspection and approval surfaces for an already prepared
+     retained target. They require separate Recovery evidence; neither can
+     dispatch a process stop.
+
+8. **`install update-launch-plan` / `install update-launch`:**
+   - After the exact stop is recorded, inspect the launch plan or submit a
+     separate signed launch decision. Launch prints a local JSON handoff for
+     the supervisor; it does not grant worker admission.
+
+9. **`install update-worker-plan` / `install update-workers`:**
+   - Read the confirmed PID and the current owner plan, or record one
+     separately signed one-use worker decision. The JSON handoff is not
+     proof of consumption, readiness, traffic admission, or activation.
+
+10. **`install update-traffic-plan` / `install update-traffic`:**
+   - Read the exact live owner plan, or store a separately signed short
+     private loopback window and return its handoff. Neither command
+     publishes ingress or sets Active.
+
+11. **`install update-ingress-plan` / `install update-ingress`:**
+   - Inspect the consumed local traffic plan, or register one signed
+     publication for an exact distinct loopback port. The handoff is not
+     a binding, a renewal, or an activation.
+
+12. **`install update-serving-plan` / `install update-serving`:**
+   - Inspect the exact current ingress receipt and executor, or register
+     one independently signed renewable horizon and return its first
+     lease handoff. This does not activate the rollout.
+
+13. **`install update-activate-plan` / `install update-activate`:**
+   - Read a current, continuity-aware successor plan or commit the
+     independently signed exact activation. A renewed lease is required;
+     activation is not inferred from serving approval or readiness alone.
+     The activation receipt is not a normal installer session receipt.
+
+14. **`install status`:**
    - Behavior: Reads and displays the latest durable installer session from persistence.
 
 ### Error Taxonomy
@@ -59,7 +105,7 @@
 
 ## 4. Usage Patterns & Invariants
 
-- **Bootstrap Isolation:** Plan, preflight, and apply declare explicit targets:
+- **Bootstrap Isolation:** Plan, preflight, apply, and native update commands declare explicit targets:
   stock CLI dispatch must not initialize the ambient runtime for them. Apply
   admits and opens only the plan's target through installer ports; status
   continues to read from the selected runtime database.

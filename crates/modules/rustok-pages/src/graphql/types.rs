@@ -74,6 +74,24 @@ pub struct GqlPublishedLanding {
     pub artifact_hash: String,
 }
 
+/// Published content assigned to the storefront root in this tenant.
+#[derive(Debug, SimpleObject)]
+pub struct GqlPublishedHomePage {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub landing: GqlPublishedLanding,
+}
+
+impl From<crate::PublishedHomePage> for GqlPublishedHomePage {
+    fn from(home: crate::PublishedHomePage) -> Self {
+        Self {
+            title: home.title,
+            description: home.description,
+            landing: home.landing.into(),
+        }
+    }
+}
+
 impl From<crate::PublishedLandingArtifact> for GqlPublishedLanding {
     fn from(artifact: crate::PublishedLandingArtifact) -> Self {
         Self {

@@ -1,11 +1,15 @@
-use sea_orm::{ColumnTrait, EntityTrait, Order, PaginatorTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ColumnTrait, Condition, EntityTrait, Order, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    sea_query::{CaseStatement, Expr, ExprTrait, Func, LikeExpr, Query},
+};
 use uuid::Uuid;
 
 use crate::{
-    dto::{BrandCategoryDto, BrandDto, BrandFilter, BrandListResponse},
+    dto::{BrandCategoryDto, BrandDto, BrandFilter, BrandListResponse, StorefrontBrandDirectory, StorefrontBrandOption},
     entities::{
         brand::{Column as BrandColumn, Entity as Brand},
         brand_category::{Column as BrandCategoryColumn, Entity as BrandCategory},
+        brand_translation::{Column as TranslationColumn, Entity as Translation},
     },
     error::{BrandError, BrandResult},
 };
@@ -15,7 +19,86 @@ use super::{
     repository::{assemble_brand_dto, load_translations, load_translations_batch},
 };
 
+const STOREFRONT_BRAND_DIRECTORY_LIMIT: u64 = 24;
+const STOREFRONT_BRAND_SEARCH_BYTES: usize = 128;
+
+fn brand_directory_pattern(search: &str) -> String {
+    let mut pattern = String::from("%");
+    for ch in search.chars() {
+        if matches!(ch, '%' | '_' | '!') {
+            pattern.push('!');
+        }
+        pattern.push(ch);
+    }
+    pattern.push('%');
+    pattern
+}
+
 impl BrandService {
+    pub(super) async fn storefront_directory(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        search: Option<&str>,
+    ) -> BrandResult<StorefrontBrandDirectory> {
+        let search = search.map(str::trim).filter(|value| !value.is_empty());
+        if tenant_id.is_nil() || search.is_some_and(|s| s.len() > STOREFRONT_BRAND_SEARCH_BYTES || s.contains('\0')) {
+            return Err(BrandError::InvalidInput("Invalid storefront brand directory scope or search".into()));
+        }
+
+        // Search the very name that will be displayed. Prefer the requested locale,
+        // then English, then a deterministic owner translation; fall back to the slug.
+        let translation_locale = Expr::col((Translation, TranslationColumn::Locale));
+        let priority = CaseStatement::new()
+            .case(Func::lower(translation_locale.clone()).eq(locale.to_ascii_lowercase()), 0)
+            .case(Func::lower(translation_locale).like("en%"), 1)
+            .finally(2);
+        let localized_name = Query::select()
+            .column((Translation, TranslationColumn::Name))
+            .from(Translation)
+            .and_where(Expr::col((Translation, TranslationColumn::BrandId)).equals((Brand, BrandColumn::Id)))
+            .and_where(TranslationColumn::Name.ne(""))
+            .order_by_expr(priority.into(), Order::Asc)
+            .order_by(TranslationColumn::Locale, Order::Asc)
+            .order_by(TranslationColumn::Id, Order::Asc)
+            .limit(1)
+            .to_owned();
+        let slug = Expr::col((Brand, BrandColumn::Slug));
+        let name = Func::coalesce([Expr::from(localized_name), slug.clone()]);
+        let mut query = Brand::find()
+            .select_only()
+            .column(BrandColumn::Id)
+            .expr_as(name.clone(), "display_name")
+            .filter(BrandColumn::TenantId.eq(tenant_id))
+            .filter(BrandColumn::IsActive.eq(true))
+            .filter(BrandColumn::Id.ne(Uuid::nil()));
+        if let Some(search) = search {
+            let pattern = brand_directory_pattern(search);
+            let folded = pattern.to_lowercase();
+            query = query.filter(
+                Condition::any()
+                    // Preserve Unicode exact-case search on SQLite's ASCII-only lower().
+                    .add(name.clone().like(LikeExpr::new(pattern).escape('!')))
+                    .add(Func::lower(name).like(LikeExpr::new(folded.clone()).escape('!')))
+                    .add(Func::lower(slug).like(LikeExpr::new(folded).escape('!'))),
+            );
+        }
+        let rows = query
+            .order_by_asc(Expr::col(sea_orm::sea_query::Alias::new("display_name")))
+            .order_by_asc(BrandColumn::Id)
+            .limit(STOREFRONT_BRAND_DIRECTORY_LIMIT + 1)
+            .into_tuple::<(Uuid, String)>()
+            .all(&self.db)
+            .await?;
+        let limit = STOREFRONT_BRAND_DIRECTORY_LIMIT as usize;
+        let has_more = rows.len() > limit;
+        let entries = rows.into_iter().take(limit).filter_map(|(id, name)| {
+            let name = name.trim();
+            (!name.is_empty()).then(|| StorefrontBrandOption { id, name: name.into() })
+        }).collect();
+        Ok(StorefrontBrandDirectory { entries, has_more })
+    }
+
     pub(super) async fn get_brand(
         &self,
         tenant_id: Uuid,

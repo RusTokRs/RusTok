@@ -44,6 +44,7 @@ pub enum GqlFulfillmentRequirement {
 }
 
 #[derive(SimpleObject)]
+#[graphql(complex)]
 pub struct GqlProduct {
     pub id: Uuid,
     pub status: GqlProductStatus,
@@ -67,8 +68,26 @@ pub struct GqlProduct {
     pub images: Vec<GqlProductImage>,
     /// Storefront-safe specifications; empty on admin roots (see `GqlStorefrontProductAttribute`).
     pub attributes: Vec<GqlStorefrontProductAttribute>,
+    /// Public tag identities resolved by the same published Product projection.
+    pub catalog_tags: Vec<GqlStorefrontCatalogTag>,
     /// Brand bindings owned by `rustok-product::product_brands`, primary first.
     pub brands: Vec<GqlProductBrand>,
+    /// Set only after the published storefront Product projection admits the item.
+    #[graphql(skip)]
+    pub(super) storefront_brand_locale: Option<String>,
+}
+
+#[derive(SimpleObject)]
+pub struct GqlStorefrontCatalogTag {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// Shopper-facing Brand identity, without admin metadata or media.
+#[derive(SimpleObject)]
+pub struct GqlStorefrontPrimaryBrand {
+    pub id: Uuid,
+    pub name: String,
 }
 
 #[derive(SimpleObject, Clone)]
@@ -151,6 +170,7 @@ pub struct GqlVariantAxisValue {
 #[derive(SimpleObject)]
 pub struct GqlVariant {
     pub id: Uuid,
+    pub image_id: Option<Uuid>,
     pub revision: String,
     pub weight: Option<String>,
     pub weight_unit: Option<String>,
@@ -183,9 +203,11 @@ pub struct GqlPrice {
 }
 
 #[derive(SimpleObject)]
+#[graphql(complex)]
 pub struct GqlProductImage {
     pub id: Uuid,
     pub media_id: Uuid,
+    #[graphql(skip)]
     pub url: String,
     pub alt_text: Option<String>,
     pub position: i32,
@@ -200,8 +222,10 @@ pub struct GqlProductImageTranslation {
 
 /// Storefront catalog-card image summary owned by the Product module.
 #[derive(SimpleObject)]
+#[graphql(complex)]
 pub struct GqlProductListImage {
     pub media_id: Uuid,
+    #[graphql(skip)]
     pub url: String,
     pub alt_text: Option<String>,
     pub position: i32,
@@ -218,6 +242,7 @@ pub struct GqlProductListPrice {
 
 #[derive(SimpleObject)]
 pub struct GqlProductList {
+    pub price_filter_available: Option<bool>,
     pub items: Vec<GqlProductListItem>,
     pub total: u64,
     pub page: u64,
@@ -285,6 +310,12 @@ pub struct GqlCatalogCategorySummary {
 pub struct GqlProductCatalogSearchOption {
     pub value: String,
     pub label: String,
+    /// Localized short category name; unset for attribute options.
+    pub name: Option<String>,
+    /// Exact parent category selected from the same directory.
+    pub parent_id: Option<String>,
+    /// Media-resolved URL for a displayed Shop root; no raw reference or storage path.
+    pub image_url: Option<String>,
 }
 
 #[derive(SimpleObject)]
@@ -1514,6 +1545,8 @@ pub(crate) fn graphql_patch<T>(value: MaybeUndefined<T>) -> rustok_api::Patch<T>
 
 #[derive(InputObject)]
 pub struct UpdateVariantInput {
+    /// A Product gallery attachment ID. Omitted keeps the selection; null uses the product cover.
+    pub image_id: MaybeUndefined<Uuid>,
     /// Omitted keeps the current value; null clears it.
     pub sku: MaybeUndefined<String>,
     pub barcode: MaybeUndefined<String>,
@@ -2098,6 +2131,7 @@ impl From<dto::ProductResponse> for GqlProduct {
         };
         Self {
             id: product.id,
+            storefront_brand_locale: None,
             status: product.status.into(),
             seller_id: product.seller_id,
             vendor: product.vendor,
@@ -2113,6 +2147,7 @@ impl From<dto::ProductResponse> for GqlProduct {
             shipping_profile_slug: product.shipping_profile_slug,
             primary_category_id: product.primary_category_id,
             tags: product.tags,
+            catalog_tags: Vec::new(),
             custom_fields,
             created_at: product.created_at.to_rfc3339(),
             updated_at: product.updated_at.to_rfc3339(),
@@ -2329,6 +2364,7 @@ impl From<dto::VariantResponse> for GqlVariant {
     fn from(variant: dto::VariantResponse) -> Self {
         Self {
             id: variant.id,
+            image_id: variant.image_id,
             revision: variant.revision,
             weight: variant.weight.map(|value| value.to_string()),
             weight_unit: variant.weight_unit,

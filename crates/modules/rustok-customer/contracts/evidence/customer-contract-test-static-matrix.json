@@ -5,7 +5,7 @@
   "status": "static_matrix_locked",
   "generated_from": "crates/modules/rustok-customer/contracts/customer-fba-registry.json",
   "runner": "scripts/verify/verify-ecommerce-fba-contract-evidence.mjs",
-  "contract_version": "customer.read_projection.v1",
+  "contract_id": "customer.read_projection",
   "profiles": [
     "in_process",
     "remote_adapter_placeholder"

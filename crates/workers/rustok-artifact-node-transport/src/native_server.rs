@@ -6,7 +6,10 @@ use rustok_modules::{
     ModuleStaticDistributionAssignmentClaimCommand,
     ModuleStaticDistributionAssignmentHeartbeatCommand, ModuleStaticDistributionAssignmentReport,
     ModuleStaticDistributionRolloutError, ModuleStaticNativeDrainClaimCommand,
+    ModuleStaticNativeIngressClaimCommand, ModuleStaticNativeIngressObservationCommand,
     ModuleStaticNativeLaunchClaimCommand, ModuleStaticNativePredecessorDrainCommand,
+    ModuleStaticNativeServingLease, ModuleStaticNativeServingReadCommand,
+    ModuleStaticNativeServingRenewCommand,
 };
 use rustok_worker_transport::{WorkerAdmission, peer_certificate_fingerprint};
 use tonic::{Request, Response, Status};
@@ -17,10 +20,13 @@ use crate::proto::native_distribution_agent_service_server::{
 };
 use crate::proto::{
     ClaimAssignmentRequest, ClaimAssignmentResponse, ClaimPredecessorDrainRequest,
-    ClaimPredecessorDrainResponse, ClaimSuccessorLaunchRequest, ClaimSuccessorLaunchResponse,
-    HeartbeatAssignmentRequest, HeartbeatAssignmentResponse, NoAssignment,
-    RecordPredecessorDrainRequest, RecordPredecessorDrainResponse, ReportAssignmentRequest,
-    ReportAssignmentResponse, claim_assignment_response, claim_predecessor_drain_response,
+    ClaimPredecessorDrainResponse, ClaimSuccessorIngressRequest, ClaimSuccessorIngressResponse,
+    ClaimSuccessorLaunchRequest, ClaimSuccessorLaunchResponse, HeartbeatAssignmentRequest,
+    HeartbeatAssignmentResponse, NoAssignment, ReadSuccessorServingRequest,
+    RecordPredecessorDrainRequest, RecordPredecessorDrainResponse, RecordSuccessorIngressRequest,
+    RecordSuccessorIngressResponse, RenewSuccessorServingRequest, ReportAssignmentRequest,
+    ReportAssignmentResponse, SuccessorServingResponse, claim_assignment_response,
+    claim_predecessor_drain_response, claim_successor_ingress_response,
     claim_successor_launch_response,
 };
 use crate::{
@@ -137,6 +143,32 @@ fn native_principal(identity: ModuleArtifactNodeAgentIdentity) -> NativePrincipa
         can_drain,
         actor_id: Uuid::new_v5(&agent_key, scope.as_bytes()),
     }
+}
+
+fn require_serving_executor(principal: &NativePrincipal) -> Result<(), Status> {
+    if !principal.can_execute || principal.can_drain {
+        return Err(Status::permission_denied(
+            "native serving requires the execution identity",
+        ));
+    }
+    Ok(())
+}
+
+fn serving_uuid(raw: &str) -> Result<Uuid, Status> {
+    Uuid::parse_str(raw)
+        .ok()
+        .filter(|id| !id.is_nil())
+        .ok_or_else(|| Status::invalid_argument("invalid native serving identifier"))
+}
+
+fn encode_serving_lease(
+    lease: ModuleStaticNativeServingLease,
+) -> Result<Response<SuccessorServingResponse>, Status> {
+    Ok(Response::new(SuccessorServingResponse {
+        protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+        lease_json: serde_json::to_vec(&lease)
+            .map_err(|_| Status::internal("could not encode native serving lease"))?,
+    }))
 }
 
 fn deny_drain_assignment_access(principal: &NativePrincipal) -> Result<(), Status> {
@@ -315,6 +347,138 @@ where
             protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
             result: Some(result),
         }))
+    }
+
+    async fn claim_successor_ingress(
+        &self,
+        request: Request<ClaimSuccessorIngressRequest>,
+    ) -> Result<Response<ClaimSuccessorIngressResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        if !principal.can_execute || principal.can_drain {
+            return Err(Status::permission_denied(
+                "successor ingress requires the native execution identity",
+            ));
+        }
+        let parse = |input: &str| {
+            Uuid::parse_str(input)
+                .map_err(|_| Status::invalid_argument("native ingress identifier is invalid"))
+        };
+        let command = ModuleStaticNativeIngressClaimCommand {
+            rollout_id: parse(&request.rollout_id)?,
+            publication_key: parse(&request.publication_key)?,
+            dispatch_key: parse(&request.dispatch_key)?,
+            node_id: principal.node_id,
+            actor_id: principal.actor_id,
+        };
+        let _permit = self.admission.acquire().await?;
+        let work = self
+            .port
+            .claim_native_ingress(command)
+            .await
+            .map_err(native_owner_status)?;
+        use claim_successor_ingress_response::Result as Offered;
+        let result = match work {
+            Some(work) => Offered::WorkItemJson(
+                serde_json::to_vec(&work)
+                    .map_err(|_| Status::internal("could not encode native ingress work"))?,
+            ),
+            None => Offered::NoAssignment(NoAssignment {}),
+        };
+        Ok(Response::new(ClaimSuccessorIngressResponse {
+            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+            result: Some(result),
+        }))
+    }
+
+    async fn record_successor_ingress(
+        &self,
+        request: Request<RecordSuccessorIngressRequest>,
+    ) -> Result<Response<RecordSuccessorIngressResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        if !principal.can_execute || principal.can_drain {
+            return Err(Status::permission_denied(
+                "successor ingress observation requires the native execution identity",
+            ));
+        }
+        if request.observation_json.len() > 4096 {
+            return Err(Status::invalid_argument(
+                "native ingress observation is too large",
+            ));
+        }
+        let observation = serde_json::from_slice(&request.observation_json)
+            .map_err(|_| Status::invalid_argument("invalid native ingress observation"))?;
+        let _permit = self.admission.acquire().await?;
+        let receipt = self
+            .port
+            .record_native_ingress(ModuleStaticNativeIngressObservationCommand {
+                observation,
+                node_id: principal.node_id,
+                actor_id: principal.actor_id,
+            })
+            .await
+            .map_err(native_owner_status)?;
+        Ok(Response::new(RecordSuccessorIngressResponse {
+            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+            receipt_json: serde_json::to_vec(&receipt).map_err(|_| {
+                Status::internal("could not encode native ingress observation receipt")
+            })?,
+        }))
+    }
+
+    async fn read_successor_serving(
+        &self,
+        request: Request<ReadSuccessorServingRequest>,
+    ) -> Result<Response<SuccessorServingResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        require_serving_executor(&principal)?;
+        let _permit = self.admission.acquire().await?;
+        let lease = self
+            .port
+            .read_native_serving(ModuleStaticNativeServingReadCommand {
+                rollout_id: serving_uuid(&request.rollout_id)?,
+                lease_key: serving_uuid(&request.lease_key)?,
+                node_id: principal.node_id,
+                executor_id: principal.actor_id,
+            })
+            .await
+            .map_err(native_owner_status)?;
+        encode_serving_lease(lease)
+    }
+
+    async fn renew_successor_serving(
+        &self,
+        request: Request<RenewSuccessorServingRequest>,
+    ) -> Result<Response<SuccessorServingResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        require_serving_executor(&principal)?;
+        if request.expected_generation == 0 || request.observation_json.len() > 4096 {
+            return Err(Status::invalid_argument(
+                "invalid serving generation or observation length",
+            ));
+        }
+        let observation = serde_json::from_slice(&request.observation_json)
+            .map_err(|_| Status::invalid_argument("invalid native serving observation"))?;
+        let _permit = self.admission.acquire().await?;
+        let lease = self
+            .port
+            .renew_native_serving(ModuleStaticNativeServingRenewCommand {
+                lease_key: serving_uuid(&request.lease_key)?,
+                expected_generation: request.expected_generation,
+                observation,
+                node_id: principal.node_id,
+                executor_id: principal.actor_id,
+            })
+            .await
+            .map_err(native_owner_status)?;
+        encode_serving_lease(lease)
     }
 
     async fn claim_predecessor_drain(

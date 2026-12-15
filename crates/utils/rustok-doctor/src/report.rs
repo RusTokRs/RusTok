@@ -1,8 +1,10 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
-use crate::{Confidence, Finding, Severity};
+use crate::{Confidence, Evidence, Finding, Severity};
 
 fn severity(value: Severity) -> &'static str {
     match value {
@@ -27,25 +29,56 @@ pub(crate) fn build_status(success: bool) -> &'static str {
     }
 }
 
-fn groups(findings: &[Finding]) -> BTreeMap<&str, Vec<&Finding>> {
-    let mut result: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+fn column(finding: &Finding) -> Option<usize> {
+    match &finding.evidence {
+        Evidence::Rustc { column, .. } | Evidence::Clippy { column, .. } => Some(*column),
+        Evidence::Lexical | Evidence::Ast => None,
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct AstParseFailure {
+    pub file: String,
+    pub baseline: bool,
+    pub message: String,
+}
+
+pub(crate) fn ast_status(failures: &[AstParseFailure]) -> Vec<String> {
+    if failures.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!(
+        "AST coverage incomplete: {} file version(s) could not be parsed; lexical checks continued.",
+        failures.len()
+    )];
+    lines.extend(failures.iter().map(|failure| {
+        let phase = if failure.baseline { "baseline" } else { "current" };
+        format!("- {phase} {:?}: {:?}", failure.file, failure.message)
+    }));
+    lines
+}
+
+type GroupKey<'a> = (&'a str, Severity, &'a str);
+
+fn groups(findings: &[Finding]) -> BTreeMap<GroupKey<'_>, Vec<&Finding>> {
+    let mut result = BTreeMap::<_, Vec<_>>::new();
     for finding in findings {
-        result.entry(finding.pattern_id).or_default().push(finding);
+        result
+            .entry((finding.pattern_id, finding.severity, finding.rule_name))
+            .or_default()
+            .push(finding);
     }
     result
 }
 
 fn module(path: &str) -> &str {
-    let parts: Vec<_> = path.split('/').collect();
-    parts
-        .windows(2)
-        .find(|pair| {
-            matches!(
-                pair[0],
-                "modules" | "libs" | "workers" | "apps" | "ui" | "tools" | "utils"
-            )
-        })
-        .map_or("root", |pair| pair[1])
+    let mut parts = path.split('/');
+    while let Some(part) = parts.next() {
+        if matches!(part, "modules" | "libs" | "workers" | "apps" | "ui" | "tools" | "utils") {
+            return parts.next().unwrap_or("root");
+        }
+    }
+    "root"
 }
 
 fn scorecard(findings: &[Finding]) -> Vec<(&str, [usize; 5])> {
@@ -74,10 +107,22 @@ fn scorecard(findings: &[Finding]) -> Vec<(&str, [usize; 5])> {
     result
 }
 
-#[expect(
-    clippy::print_stdout,
-    reason = "The CLI writes its human-readable report to stdout"
-)]
+// Keep untrusted report data on one visible line.
+pub(crate) fn text_value(value: &str) -> Cow<'_, str> {
+    if !value.chars().any(char::is_control) {
+        return Cow::Borrowed(value);
+    }
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if ch.is_control() {
+            escaped.extend(ch.escape_default());
+        } else {
+            escaped.push(ch);
+        }
+    }
+    Cow::Owned(escaped)
+}
+
 pub(crate) fn print(
     findings: &[Finding],
     count: usize,
@@ -85,62 +130,70 @@ pub(crate) fn print(
     summary_only: bool,
     suggestions: bool,
     score: bool,
-) {
-    println!("======================================================================");
-    println!(" RusToK Domain Hygiene & Anti-Slop Scanner");
-    println!(" Canonical Reference: docs/standards/logic-hygiene-patterns.md");
-    println!(" Target: {target}");
-    println!("======================================================================");
-    println!(
+    stdout: &mut impl Write,
+) -> io::Result<()> {
+    writeln!(stdout, "======================================================================")?;
+    writeln!(stdout, " RusToK Domain Hygiene & Anti-Slop Scanner")?;
+    writeln!(stdout, " Canonical Reference: docs/standards/logic-hygiene-patterns.md")?;
+    writeln!(stdout, " Target: {}", text_value(target))?;
+    writeln!(stdout, "======================================================================")?;
+    writeln!(
+        stdout,
         "Scanned {count} Rust file(s). Found {} finding(s).\n",
         findings.len()
-    );
+    )?;
     if findings.is_empty() {
-        println!("No findings for the selected rules and source files.");
-        return;
+        writeln!(stdout, "No findings for the selected rules and source files.")?;
+        return Ok(());
     }
     if summary_only || score || count > 30 {
-        println!("\nPLATFORM HYGIENE SCORECARD (BY MODULE)");
-        println!(
+        writeln!(stdout, "\nPLATFORM HYGIENE SCORECARD (BY MODULE)")?;
+        writeln!(
+            stdout,
             "{:<34} | {:>4} | {:>4} | {:>4} | {:>15} | Heuristic",
             "Module / Component", "P0", "P1", "P2", "High confidence"
-        );
+        )?;
         for (name, values) in scorecard(findings) {
-            println!(
-                "{name:<34} | {:>4} | {:>4} | {:>4} | {:>15} | {}",
-                values[0], values[1], values[2], values[3], values[4]
-            );
+            writeln!(
+                stdout,
+                "{:<34} | {:>4} | {:>4} | {:>4} | {:>15} | {}",
+                text_value(name), values[0], values[1], values[2], values[3], values[4]
+            )?;
         }
     }
     if summary_only {
-        return;
+        return Ok(());
     }
-    for (pattern, items) in groups(findings) {
-        println!(
+    for ((pattern, impact, name), items) in groups(findings) {
+        writeln!(
+            stdout,
             "=== [{}] {pattern}: {} ({} occurrence(s)) ===",
-            severity(items[0].severity),
-            items[0].rule_name,
+            severity(impact),
+            name,
             items.len()
-        );
+        )?;
         for finding in items.iter().take(10) {
-            println!(
-                "  {}:{} [{}] ({})",
-                finding.file,
+            let column = column(finding).map_or_else(String::new, |value| format!(":{value}"));
+            writeln!(
+                stdout,
+                "  {}:{}{column} [{}] ({})",
+                text_value(&finding.file),
                 finding.line,
                 confidence(finding.confidence),
                 finding.evidence.label(),
-            );
-            println!("    Line:    {}", finding.content);
-            println!("    Fix:     {}", finding.message);
+            )?;
+            writeln!(stdout, "    Line:    {}", text_value(&finding.content))?;
+            writeln!(stdout, "    Fix:     {}", text_value(&finding.message))?;
             if suggestions && let Some(fix) = &finding.suggested_fix {
-                println!("    Suggest: {fix}");
+                writeln!(stdout, "    Suggest: {}", text_value(fix))?;
             }
-            println!();
+            writeln!(stdout)?;
         }
         if items.len() > 10 {
-            println!("  ... and {} more occurrences omitted.\n", items.len() - 10);
+            writeln!(stdout, "  ... and {} more occurrences omitted.\n", items.len() - 10)?;
         }
     }
+    Ok(())
 }
 
 pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
@@ -157,6 +210,7 @@ pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
             "suggested_fix",
             "confidence",
             "evidence",
+            "column",
         ])
         .map_err(|error| error.to_string())?;
     for finding in findings {
@@ -172,6 +226,7 @@ pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
                 finding.suggested_fix.as_deref().unwrap_or(""),
                 confidence(finding.confidence),
                 finding.evidence.label(),
+                &column(finding).map_or_else(String::new, |value| value.to_string()),
             ])
             .map_err(|error| error.to_string())?;
     }
@@ -179,11 +234,43 @@ pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
         .map_err(|error| error.to_string())
 }
 
+// Keep table separators and inline-code delimiters structural, even when
+// paths, compiler diagnostics or source snippets contain those characters.
+fn markdown_cell(value: &str) -> String {
+    value.replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace('`', "'")
+        .replace('\r', "\\r")
+        .replace('\n', "\\n")
+}
+
+// Prose cells must also neutralize Markdown links, emphasis and raw HTML.
+fn markdown_prose(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '\\' | '|' | '`' | '*' | '_' | '[' | ']' | '~' | '!' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            '\r' => escaped.push_str("\\r"),
+            '\n' => escaped.push_str("\\n"),
+            ch if ch.is_control() => escaped.extend(ch.escape_default()),
+            ch => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
 pub(crate) fn markdown(
     findings: &[Finding],
     scanned: usize,
     target: &str,
     build_succeeded: Option<bool>,
+    ast_failures: &[AstParseFailure],
 ) -> String {
     let high = findings
         .iter()
@@ -196,8 +283,12 @@ pub(crate) fn markdown(
     if let Some(success) = build_succeeded {
         lines.extend([build_status(success).to_owned(), String::new()]);
     }
+    if !ast_failures.is_empty() {
+        lines.extend(ast_status(ast_failures).iter().map(|line| markdown_prose(line)));
+        lines.push(String::new());
+    }
     lines.extend([
-        format!("- **Target:** `{target}`"),
+        format!("- **Target:** `{}`", markdown_cell(target)),
         format!("- **Files Scanned:** {scanned}"),
         format!(
             "- **Findings:** {} ({high} high confidence, {} heuristic)",
@@ -212,8 +303,8 @@ pub(crate) fn markdown(
     ]);
     for (name, values) in scorecard(findings) {
         lines.push(format!(
-            "| `{name}` | {} | {} | {} | {} | {} |",
-            values[0], values[1], values[2], values[3], values[4]
+            "| `{}` | {} | {} | {} | {} | {} |",
+            markdown_cell(name), values[0], values[1], values[2], values[3], values[4]
         ));
     }
     lines.extend([
@@ -221,35 +312,33 @@ pub(crate) fn markdown(
         "## Discovered Findings by Pattern".to_owned(),
         String::new(),
     ]);
-    for (pattern, items) in groups(findings) {
+    for ((pattern, impact, name), items) in groups(findings) {
         lines.push(format!(
             "### `[{}]` {pattern}: {} ({} occurrence(s))",
-            severity(items[0].severity),
-            items[0].rule_name,
+            severity(impact),
+            name,
             items.len()
         ));
         lines.extend([
             String::new(),
-            "| File | Line | Confidence | Evidence | Snippet | Recommendation |".to_owned(),
-            "|---|---|---|---|---|---|".to_owned(),
+            "| File | Line | Column | Confidence | Evidence | Snippet | Diagnostic | Recommendation |".to_owned(),
+            "|---|---|---|---|---|---|---|---|".to_owned(),
         ]);
         for finding in &items {
-            let snippet = finding.content.replace('|', "\\|").replace('`', "'");
-            let snippet: String = snippet.chars().take(60).collect();
-            let fix = finding
-                .suggested_fix
-                .as_deref()
-                .unwrap_or(&finding.message)
-                .replace('|', "\\|")
-                .replace('`', "'");
+            let snippet: String = finding.content.chars().take(60).collect();
+            let snippet = markdown_cell(snippet.trim());
+            let message = markdown_prose(&finding.message);
+            let fix = markdown_prose(finding.suggested_fix.as_deref().unwrap_or(""));
             lines.push(format!(
-                "| `{}:{}` | {} | {} | `{}` | `{}` | {} |",
-                finding.file,
+                "| `{}:{}` | {} | {} | {} | `{}` | `{}` | {} | {} |",
+                markdown_cell(&finding.file),
                 finding.line,
                 finding.line,
+                column(finding).map_or_else(String::new, |value| value.to_string()),
                 confidence(finding.confidence),
-                finding.evidence.label(),
-                snippet.trim(),
+                markdown_cell(&finding.evidence.label()),
+                snippet,
+                message,
                 fix
             ));
         }
@@ -281,8 +370,10 @@ fn diff_path(prefix: &str, path: &str) -> String {
 }
 
 pub(crate) fn patch(
+    root: &Path,
     findings: &[Finding],
     sources: &BTreeMap<PathBuf, String>,
+    staged: bool,
 ) -> Result<String, String> {
     let mut files: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
     for finding in findings
@@ -294,10 +385,29 @@ pub(crate) fn patch(
     let mut patch = String::new();
     for (file, mut findings) in files {
         let path = Path::new(file);
-        if path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+        if path.is_absolute()
+            || path.components().any(|part| match part {
+                Component::Normal(name) => name.eq_ignore_ascii_case(".git"),
+                Component::CurDir => false,
+                _ => true,
+            })
+        {
             return Err(format!(
-                "--patch requires files inside the repository: {file}"
+                "--patch requires safe repository-relative source paths: {file}"
             ));
+        }
+        // Git refuses patches to symlinks and files below symlinked directories.
+        // Staged patches instead apply to index blobs, not the working tree.
+        if !staged {
+            let mut current = root.to_path_buf();
+            for part in path.components() {
+                current.push(part.as_os_str());
+                let metadata = fs::symlink_metadata(&current)
+                    .map_err(|error| format!("{}: {error}", current.display()))?;
+                if metadata.file_type().is_symlink() {
+                    return Err(format!("--patch source is a symbolic link or below one: {file}"));
+                }
+            }
         }
         let source = sources
             .get(path)
@@ -349,11 +459,11 @@ pub(crate) fn patch(
     Ok(patch)
 }
 
-#[expect(
-    clippy::print_stdout,
-    reason = "GitHub Actions reads annotation commands from stdout"
-)]
-pub(crate) fn annotations(findings: &[Finding], suggestions: bool) {
+pub(crate) fn annotations(
+    findings: &[Finding],
+    suggestions: bool,
+    stdout: &mut impl Write,
+) -> io::Result<()> {
     for finding in findings {
         let level =
             if finding.confidence == Confidence::High && finding.severity == Severity::Critical {
@@ -379,15 +489,22 @@ pub(crate) fn annotations(findings: &[Finding], suggestions: bool) {
             .replace('\n', "%0A")
             .replace(':', "%3A")
             .replace(',', "%2C");
-        println!(
-            "::{level} file={},line={},title={}::[{}] {message} ({})",
+        let column = column(finding).map_or_else(String::new, |value| format!(",col={value}"));
+        writeln!(
+            stdout,
+            "::{level} file={},line={}{column},title={}::[{}] {message} ({})",
             file,
             finding.line,
             finding.pattern_id,
             confidence(finding.confidence),
             finding.evidence.label(),
-        );
+        )?;
     }
+    Ok(())
+}
+
+pub(crate) fn output_error(error: impl std::fmt::Display) -> String {
+    format!("cannot write stdout: {error}")
 }
 
 pub(crate) fn write(root: &Path, path: &Path, content: &str) -> Result<(), String> {

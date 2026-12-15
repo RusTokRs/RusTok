@@ -61,6 +61,7 @@ export interface ModuleSettingField {
   options: unknown[];
   description?: string | null;
   defaultValue?: unknown;
+  requiredModules?: string[];
 }
 
 export interface MarketplaceModule {
@@ -345,6 +346,7 @@ query TenantModuleSettings($slug: String!) {
       options
       description
       defaultValue
+      requiredModules
     }
   }
 }
@@ -1192,8 +1194,6 @@ export interface ModuleDependencyPreview {
   missingDependencies: string[];
   blockingDependents: string[];
   retainedDependencies: string[];
-  addedConnectors: string[];
-  removedConnectors: string[];
   blockedReason: string | null;
 }
 
@@ -1204,8 +1204,6 @@ query ModuleDependencyPreview($slug: String!, $action: ModuleDependencyAction!, 
     missingDependencies
     blockingDependents
     retainedDependencies
-    addedConnectors
-    removedConnectors
     blockedReason
   }
 }

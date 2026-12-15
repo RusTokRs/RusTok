@@ -1,5 +1,30 @@
 # Documentation: `apps/server`
 
+HTTP and GraphQL WebSocket preserve the complete tenant-admitted locale in
+request and Channel context. The legacy system-message language enum is only
+a rendering projection and cannot reject a valid runtime locale. Tenant
+locale fallback uses the shared script-aware and regional-parent chain.
+Mounted verification remains pending.
+
+Deferred GraphQL WebSocket admission reads the authoritative Tenant locale
+policy rather than pairing cached data with a current revision. The connection
+lease binds the complete owner projection and existing local tenant version.
+Every existing authority revalidation also reads the owner policy under a
+bounded timeout; observed invalidation, drift or owner failure closes the
+connection through the existing reconnect path. HTTP retains its coalesced
+TTL cache. This adds an owner-policy read per WebSocket authority revalidation,
+not per HTTP request; mounted runtime verification remains pending.
+
+Tenant locale generation handles the shared platform-wide and wildcard keys
+as global invalidations. An unknown or nil tenant coordinate also clears all
+local locale snapshots before acknowledging the verified generation; it does
+not leave unrelated policies stale or require a listener restart. Owner reads
+have an enforced two-second I/O budget, including HTTP cache fills and
+unready-listener bypasses. Event publication remains asynchronous after the
+owner transaction; cache reconciliation does not promise transactional
+cross-replica visibility.
+Repeated HTTP Accept-Language fields share one byte/range budget and one quality order. Explicit query/header/cookie choices remain single preferences; otherwise the host tries ranked browser preferences against one tenant policy snapshot before using the site default. Browser negotiation retains canonical exclusions and ranked wildcards. The most specific named range controls exclusion, duplicate identities retain highest quality, and only unmatched enabled locales qualify for a positive wildcard. If every installed language is excluded, language negotiation remains advisory and the host serves the site default.
+
 ## Native Cart dependency admission
 
 The server exposes `mod-tax` and includes it in the default native commerce feature list. Cart selects Tax, Region and Fulfillment and its declared owner dependencies feed the existing installation preview, manifest removal protection and lifecycle validation. Existing snapshots without Tax need a reviewed composition upgrade; no automatic snapshot mutation or completed runtime proof is claimed.
@@ -3576,3 +3601,32 @@ result and any source-retention obligation. Raw decode failures keep their
 neutral exact-byte receipt-before-send-before-ACK order. No public event
 envelope, REST/API contract, database schema or migration history changes.
 Runtime tests are left to the repository owner as requested.
+
+## Paused native successor boot
+
+The dedicated `native-managed-update` command is neither ordinary startup nor
+`native-managed` first installation. It rejects first-install evidence and
+requires an independent signed `rustok.core_update_launch` document, exact
+instance/executable, numeric PostgreSQL endpoint, and the measured database
+name, OID and cluster identity. It opens only the canonical control-plane
+schema with migrations disabled, then binds the current launch dispatch to
+its actual PID once. Private stdout reports that boot receipt, not readiness.
+Existing launch ledgers must first receive Modules migration 000327; this
+command does not apply it itself.
+The private pipe accepts one bounded successor worker request, or EOF. It
+validates and consumes the current Modules decision in the same PID and
+acknowledges that decision, not worker startup. The same PID then starts
+the normal worker and application bootstrap against the remeasured target.
+The installed schema is checked without migrations or first-install
+provisioning. Until an independent one-use traffic decision reaches this PID, only
+GET /health/live and GET /health/ready pass the gate on IPv4 loopback. After
+consumption, business routes keep their regular authorization and are opened
+only for the original monotonic window. The host checks the current owner
+state within that window; expiry, revocation or unavailable validation closes
+business routes without disabling health diagnostics. EOF closes the gate
+and shuts down. While the temporary gate remains live, a separate private
+handoff may name an independently issued serving lease. The app verifies
+its exact PID, database, backend and worker/traffic keys, then carries the
+local gate forward only on newer live owner generations. An expired or
+withdrawn gate cannot reopen. There is still no external ingress, Active
+acknowledgement or stock update orchestration in this mode.

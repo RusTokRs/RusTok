@@ -556,7 +556,7 @@ Last reviewed: 2026-09-25
 - FFA status: `in_progress`
 - FBA status: `boundary_ready`
 - Structural shape: `core_transport_ui`
-- Consumer registry: `crates/modules/rustok-commerce/contracts/commerce-fba-registry.json`
+- Checkout orchestration consumer contract: `commerce.checkout_orchestration` in `crates/modules/rustok-commerce/contracts/commerce-fba-registry.json`.
 - Provider registries:
   - `crates/modules/rustok-payment/contracts/payment-fba-registry.json`
   - `crates/modules/rustok-fulfillment/contracts/fulfillment-fba-registry.json`
@@ -1815,12 +1815,12 @@ This does not select the separate Commerce marketplace-financial capability.
 - [Commerce FBA registry](../contracts/commerce-fba-registry.json)
 - [Public ecommerce port error safety](./public-port-error-safety.md)
 - [Order read port](../../rustok-order/docs/order-read-port.md)
-- [Order checkout compensation contract](../../rustok-order/contracts/order-checkout-compensation-v1.json)
-- [Order checkout payment settlement contract](../../rustok-order/contracts/order-checkout-payment-settlement-v1.json)
+- [Order checkout compensation contract](../../rustok-order/contracts/order-checkout-compensation.json)
+- [Order checkout payment settlement contract](../../rustok-order/contracts/order-checkout-payment-settlement.json)
 - [Payment FBA registry](../../rustok-payment/contracts/payment-fba-registry.json)
-- [Payment checkout compensation contract](../../rustok-payment/contracts/payment-checkout-compensation-v1.json)
-- [Payment checkout execution contract](../../rustok-payment/contracts/payment-checkout-execution-v1.json)
-- [Fulfillment checkout execution contract](../../rustok-fulfillment/contracts/fulfillment-checkout-execution-v1.json)
+- [Payment checkout compensation contract](../../rustok-payment/contracts/payment-checkout-compensation.json)
+- [Payment checkout execution contract](../../rustok-payment/contracts/payment-checkout-execution.json)
+- [Fulfillment checkout execution contract](../../rustok-fulfillment/contracts/fulfillment-checkout-execution.json)
 - [Marketplace root plan](../../rustok-marketplace/docs/implementation-plan.md)
 - [Marketplace root FBA registry](../../rustok-marketplace/contracts/marketplace-fba-registry.json)
 - [Marketplace ledger FBA registry](../../rustok-marketplace/contracts/marketplace-fba-registry.json)

@@ -96,3 +96,34 @@ stay unknown. Neither an event nor an acknowledgement proves a cart mutation.
 See the [Page Builder documentation](../docs/README.md) and the [module UI guide](../../../../docs/UI/module-package-implementation.md).
 
 For the formal Rust API contract and guarantees, see [`CRATE_API.md`](CRATE_API.md).
+
+
+### Open an exact Product from a landing
+
+Use **Emit event** with `product:open` and Payload/input JSON, for example:
+
+```json
+{"productId":"11111111-1111-4111-8111-111111111111","variantId":"22222222-2222-4222-8222-222222222222"}
+```
+
+Both IDs must be non-nil UUIDs; omit `variantId` to open the product without a
+pinned SKU. Next.js and Leptos preserve the host locale and use Product's
+published read by ID, so translated handles do not affect this link. Product
+still checks tenant, channel, publication and whether the variant belongs to
+the product. The action does not accept URLs, pricing or quantities, does not
+need Cart, and is hidden and ignored when Product is disabled.
+
+
+For the published Shop home only, Pages may pass a trusted Product preview to
+`StaticLandingStorefront`. The renderer stages it hidden outside the authored
+landing body. The nonce-bearing bridge moves the appropriate sections into
+the first usable dedicated slots in document order. New arrivals recognizes
+`new-products-4-v1`, `new-products-v1` (8), and `new-products-12-v1` as
+one slot kind. A dedicated slot may carry the inert
+`data-rustok-shop-category` attribute with a canonical non-nil category UUID.
+An absent or empty attribute means no filter; malformed dedicated slots are
+ineligible. Product resolves that category and its descendants in the current
+catalog scope; the marker grants no access or change of scope. Without a
+dedicated slot, legacy `v1` still mounts categories and eight unfiltered
+arrivals. No other landing, editor, or disabled owner can supply this
+composition.

@@ -29,9 +29,10 @@ pub use native_preparer::NativeRolePreparer;
 #[cfg(any(target_os = "linux", windows))]
 pub use native_readiness::{
     ManagedFirstInstall, ManagedFirstInstallTermination, ManagedNativeDrain, ManagedNativeExit,
-    NativeCandidatePreflight, NativeCandidateStatus, NativeDrainRecordContext, NativeDrainReporter,
-    NativePlannedDrain, NativeReadinessObserver, NativeServingHandoff, NativeServingObservation,
-    NativeServingStatus, NativeSuccessorLaunch, PlannedDrainOutcome,
+    ManagedSuccessorBoot, NativeCandidatePreflight, NativeCandidateStatus,
+    NativeDrainRecordContext, NativeDrainReporter, NativeIngressExchange, NativePlannedDrain,
+    NativeReadinessObserver, NativeServingHandoff, NativeServingObservation, NativeServingStatus,
+    NativeSuccessorBootConfig, NativeSuccessorIngress, NativeSuccessorLaunch, PlannedDrainOutcome,
 };
 pub use slot_supervisor::{
     DeploymentSlot, FencedWorkerGenerationCoordinator, HttpSsrSwitchingCoordinator,

@@ -141,11 +141,77 @@ complete an explicit RBAC recovery separately; seeding never upgrades it.
 
 ### Signed evidence for a native successor
 
+Before a successor can be prepared, `CoreUpdatePreparation::stage` verifies a
+distinct `rustok.core_update_preparation` signature with the host-provisioned
+trust anchor. It checks the existing instance marker and the signed primary
+PostgreSQL identity, admitted bundle, staged monolith hash, recovery archive
+and rehearsal attestation, and live operations controller. Modules rechecks
+the owner revisions, signed predecessor and live local lease before writing
+one idempotent Preparing rollout. The observed release remains unchanged.
+This decision grants no maintenance, migration, launch, or serving authority.
+
+After the candidate reaches Prepared, the operator can inspect the
+credential-free exact drain plan via the same host provisioning. A separate
+`rustok.core_update_maintenance` approval signs the plan digest, both
+process artifact identities, target, instance, recovery evidence, operator
+and a bounded window. The Modules owner rechecks the exact plan and its
+database-clock expiry. A drain-only agent may claim one stop window capped
+by the maintenance deadline and the predecessor's live lease. A database
+constraint also prevents an older controller from writing a longer window.
+Legacy undispatched approvals are marked expired without changing their
+history and cannot be newly dispatched. Apply Modules migration
+`m20261214_000333_native_drain_decision_expiry` before using this command on
+an existing installation; authorization never applies schema itself.
+Recording the exact, already-dispatched clean exit remains possible after
+the window. The installer never reports it from the approval receipt.
+
+Before it contacts the owner, the stock adapter also requires a compatible
+`rustok.core_update_rollback_rehearsal` signed by a separately pinned key,
+bound to this maintenance decision, the same backup, both exact artifacts and
+a physically distinct database. The signed rehearsal identifies the
+expanded journal and read/write evidence and must cover the entire approval
+window. No commands, migration history changes or database restoration
+are authorized by supplying it.
+
+Recovery maintenance uses separate `rustok.core_recovery_maintenance` and
+`rustok.core_recovery_target_rehearsal` signatures. The rehearsal must test
+the exact retained candidate on a distinct restored database, and the owner
+approval callback compares its signed journal digest with the current primary.
+This adapter records a decision only; it never dispatches or restores.
+
 `CoreUpdateLaunch::verify_for_launch` accepts only the distinct
 `rustok.core_update_launch` contract, signed by the independently configured
 supervisor. It compares the current Modules plan and recorded stop with the
 exact node, rollout, artifact, operator, instance placement, measured PostgreSQL
 identity and signed operations-tool release. Signed schema/recovery evidence
 is mandatory. It produces only the command for a separately authorized
-Modules transaction; the stock installer and managed host do not yet issue
-or consume this decision. First-install evidence cannot stand in for it.
+Modules transaction. The dedicated paused successor host rechecks it against
+the measured PostgreSQL and live owner dispatch, then acknowledges its boot
+without starting workers or HTTP. The separate update CLI authorizes this
+decision through Modules after checking the clean-exit record, stage,
+schema and recovery evidence, and live operations tools. It returns an
+exact local handoff, not a worker or traffic lease. The opted-in agent can
+use it to start one paused successor. The separate worker decision verifies
+`rustok.core_update_workers` against its own supervisor key, measured target
+and exact owner PID/digest. It authorizes a single local delivery; only the
+successor can consume it. The diagnostic readiness check does not enable
+business traffic. The optional traffic adapter separately verifies the exact signed readiness
+plan, live controller, installed placement and measured PostgreSQL. It
+records only a short private loopback decision; publishing ingress is a
+different authority. The separate ingress adapter signs the consumed V, exact owner plan,
+backend PID and distinct loopback port. In this short window it verifies
+the operations-release signature and live mTLS controller identity without
+re-reading packages already checked before launch; it does not run a
+local tool or bind a port. The renewable serving adapter accepts a distinct signature over the
+exact acknowledged ingress receipt, node, target and bounded horizon.
+It resolves the authenticated executor from the owner record and returns
+an initial lease hint, never an activation or a renewal. The separate
+activation adapter verifies the exact generation, artifact, node,
+observation digest, target and degraded-readiness decision against its
+own signed evidence. Modules rechecks the generation and deadline under
+its locks and commits activation with the existing transactional Events
+writer. No event transport or schema is provisioned by authorization.
+A signed first-install `install apply` cannot update an
+installed database: it stops before schema, session or rollout writes, even
+when the original evidence is still valid. The stock fixture exercises that
+refusal while the existing rollout remains Active and serving.

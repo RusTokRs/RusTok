@@ -22,6 +22,7 @@ const repositoryRoot = path.resolve(".");
 const verifier = path.resolve("scripts/verify/verify-search-blog-projection.mjs");
 const ownerSourcePath = "crates/modules/rustok-blog/src/services/search_projection.rs";
 const ingestionPath = "crates/modules/rustok-search/src/ingestion.rs";
+const postgresTestPath = "crates/modules/rustok-search/tests/blog_projection_postgres_test.rs";
 const evidencePath =
   "crates/modules/rustok-search/contracts/evidence/search-blog-projection-postgres-harness.json";
 const files = [
@@ -29,7 +30,7 @@ const files = [
   "crates/modules/rustok-search/src/projection_driver.rs",
   ingestionPath,
   "crates/modules/rustok-search/tests/blog_ingestion_contract_test.rs",
-  "crates/modules/rustok-search/tests/blog_projection_postgres_test.rs",
+  postgresTestPath,
   evidencePath,
   "crates/modules/rustok-search/docs/implementation-plan.md",
 ];
@@ -184,4 +185,24 @@ test("rejects stale evidence claiming metadata is canonical", () => {
   });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /canonical Blog tag projection source drift/);
+});
+
+test("rejects a PostgreSQL fixture that skips the Taxonomy owner migrations", () => {
+  const result = rejects((root) =>
+    rewrite(root, postgresTestPath, (source) =>
+      source.replace(".chain(TaxonomyModule.migrations())", ""),
+    ),
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /must apply Search, Taxonomy and Blog owner migrations/);
+});
+
+test("rejects a PostgreSQL fixture that skips the Blog owner migrations", () => {
+  const result = rejects((root) =>
+    rewrite(root, postgresTestPath, (source) =>
+      source.replace(".chain(BlogMigrationSource.migrations())", ""),
+    ),
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /must apply Search, Taxonomy and Blog owner migrations/);
 });

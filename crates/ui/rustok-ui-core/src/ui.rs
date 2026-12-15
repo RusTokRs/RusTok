@@ -3,6 +3,9 @@ use std::collections::{BTreeMap, HashSet};
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UiRouteContext {
     pub locale: Option<String>,
+    /// Shopper link presentation only; does not change the content locale.
+    #[serde(default)]
+    pub hide_storefront_locale_prefix: bool,
     pub route_segment: Option<String>,
     pub subpath: Option<String>,
     pub query: BTreeMap<String, String>,
@@ -190,7 +193,22 @@ impl UiRouteContext {
         }
     }
 
+    pub fn storefront_home_path(&self) -> String {
+        if self.hide_storefront_locale_prefix {
+            return "/".to_owned();
+        }
+        self.locale.as_deref().map_or_else(|| "/".to_owned(), |locale| format!("/{locale}"))
+    }
+
     pub fn module_route_base(&self, route_segment: &str) -> String {
+        if self.hide_storefront_locale_prefix {
+            return self.admin_module_route_base(route_segment);
+        }
+        self.canonical_module_route_base(route_segment)
+    }
+
+    /// Portable link and canonical URL use the explicit locale when present.
+    pub fn canonical_module_route_base(&self, route_segment: &str) -> String {
         let route_segment = route_segment.trim_matches('/');
         match self
             .locale

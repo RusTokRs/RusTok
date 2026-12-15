@@ -9,8 +9,8 @@
  */
 
 import { NextResponse } from "next/server";
-import { storefrontGraphql } from "@/shared/lib/graphql";
-import { getSiteUrl } from "@/shared/seo/site";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
+import { getRequestSiteUrl } from "@/shared/seo/request-site.server";
 import {
   getStorefrontTenantId,
   getStorefrontTenantSlug,
@@ -62,7 +62,7 @@ export async function GET(
   }
 
   const isRu = locale === "ru";
-  const siteUrl = getSiteUrl();
+  const siteUrl = await getRequestSiteUrl();
   const blogUrl = `${siteUrl}/${locale}/blog`;
   const feedTitle = isRu ? "Блог RusToK" : "RusToK Blog";
   const feedDescription = isRu

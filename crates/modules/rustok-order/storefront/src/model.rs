@@ -35,6 +35,19 @@ pub struct StorefrontCustomerAddress {
     pub notes: Option<String>,
 }
 
+impl StorefrontCustomerAddress {
+    pub fn has_contact(&self) -> bool {
+        self.full_name.is_some() || self.email.is_some() || self.phone.is_some()
+    }
+
+    pub fn has_destination(&self) -> bool {
+        self.street_address.is_some()
+            || self.city.is_some()
+            || self.postal_code.is_some()
+            || self.country_code.is_some()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorefrontOrder {
     pub id: String,
@@ -66,58 +79,38 @@ pub struct StorefrontOrder {
 
 impl StorefrontOrder {
     pub fn parse_delivery_address(&self) -> Option<StorefrontCustomerAddress> {
-        if self.metadata.trim().is_empty() {
-            return None;
+        let metadata: serde_json::Value = serde_json::from_str(&self.metadata).ok()?;
+        let metadata = metadata.as_object()?;
+        let customer = metadata.get("customer").and_then(serde_json::Value::as_object);
+        let shipping = metadata.get("shippingAddress").and_then(serde_json::Value::as_object);
+
+        fn text(value: Option<&serde_json::Value>) -> Option<String> {
+            value
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
         }
 
-        #[derive(Default, Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Contact {
-            full_name: Option<String>,
-            email: Option<String>,
-            phone: Option<String>,
-        }
-
-        #[derive(Default, Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Shipping {
-            country_code: Option<String>,
-            city: Option<String>,
-            street_address: Option<String>,
-            postal_code: Option<String>,
-            notes: Option<String>,
-        }
-
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct RawMetadata {
-            customer: Option<Contact>,
-            shipping_address: Option<Shipping>,
-            #[serde(flatten)]
-            legacy_contact: Contact,
-            #[serde(flatten)]
-            legacy_shipping: Shipping,
-        }
-
-        fn field(current: Option<String>, legacy: Option<String>) -> Option<String> {
-            current
-                .filter(|value| !value.trim().is_empty())
-                .or_else(|| legacy.filter(|value| !value.trim().is_empty()))
-        }
-
-        let parsed: RawMetadata = serde_json::from_str(&self.metadata).ok()?;
-        let contact = parsed.customer.unwrap_or_default();
-        let shipping = parsed.shipping_address.unwrap_or_default();
-        Some(StorefrontCustomerAddress {
-            full_name: field(contact.full_name, parsed.legacy_contact.full_name),
-            email: field(contact.email, parsed.legacy_contact.email),
-            phone: field(contact.phone, parsed.legacy_contact.phone),
-            country_code: field(shipping.country_code, parsed.legacy_shipping.country_code),
-            city: field(shipping.city, parsed.legacy_shipping.city),
-            street_address: field(shipping.street_address, parsed.legacy_shipping.street_address),
-            postal_code: field(shipping.postal_code, parsed.legacy_shipping.postal_code),
-            notes: field(shipping.notes, parsed.legacy_shipping.notes),
-        })
+        let contact = |key: &str| {
+            text(customer.and_then(|fields| fields.get(key))).or_else(|| text(metadata.get(key)))
+        };
+        let destination = |key: &str| {
+            text(shipping.and_then(|fields| fields.get(key))).or_else(|| text(metadata.get(key)))
+        };
+        let details = StorefrontCustomerAddress {
+            full_name: contact("fullName"),
+            email: contact("email"),
+            phone: contact("phone"),
+            country_code: destination("countryCode"),
+            city: destination("city"),
+            street_address: destination("streetAddress"),
+            postal_code: destination("postalCode"),
+            notes: text(metadata.get("notes"))
+                .or_else(|| text(shipping.and_then(|fields| fields.get("notes")))),
+        };
+        (details.has_contact() || details.has_destination() || details.notes.is_some())
+            .then_some(details)
     }
 }
 
@@ -177,6 +170,41 @@ mod tests {
         assert_eq!(addr.city.as_deref(), Some("Москва"));
         assert_eq!(addr.street_address.as_deref(), Some("ул. Тверская, д. 1"));
         assert_eq!(addr.postal_code.as_deref(), Some("125009"));
+        assert!(addr.has_contact());
+        assert!(addr.has_destination());
+
+        let mut order = order;
+        order.metadata = serde_json::json!({
+            "customer": { "fullName": " Buyer ", "email": "buyer@example.test", "phone": 42 },
+            "phone": "legacy phone",
+            "shippingAddress": null,
+            "notes": " Order note ",
+        }).to_string();
+        let details = order.parse_delivery_address().expect("contact and notes parsed");
+        assert!(details.has_contact());
+        assert!(!details.has_destination());
+        assert_eq!(details.full_name.as_deref(), Some("Buyer"));
+        assert_eq!(details.email.as_deref(), Some("buyer@example.test"));
+        assert_eq!(details.phone.as_deref(), Some("legacy phone"));
+        assert_eq!(details.notes.as_deref(), Some("Order note"));
+
+        order.metadata = serde_json::json!({
+            "shippingAddress": {
+                "streetAddress": "Current street", "city": " ",
+                "postalCode": "1234", "countryCode": "US", "notes": "Legacy note",
+            },
+            "streetAddress": "Legacy street",
+            "city": "Legacy city",
+            "notes": "Current note",
+        }).to_string();
+        let destination = order.parse_delivery_address().expect("destination parsed");
+        assert!(destination.has_destination());
+        assert!(!destination.has_contact());
+        assert_eq!(destination.street_address.as_deref(), Some("Current street"));
+        assert_eq!(destination.city.as_deref(), Some("Legacy city"));
+        assert_eq!(destination.postal_code.as_deref(), Some("1234"));
+        assert_eq!(destination.country_code.as_deref(), Some("US"));
+        assert_eq!(destination.notes.as_deref(), Some("Current note"));
     }
 
     #[test]

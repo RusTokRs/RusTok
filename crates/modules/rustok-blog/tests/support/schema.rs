@@ -17,11 +17,27 @@ pub async fn apply_blog_schema(
         migration.up(&manager).await?;
     }
     SysEventsMigration.up(&manager).await?;
-    let oauth = rustok_auth::migrations::migrations()
-        .into_iter()
-        .find(|migration| migration.name() == "m20260308_000001_create_oauth_apps")
-        .ok_or_else(|| DbErr::Custom("Channel OAuth schema prerequisite is absent".into()))?;
-    oauth.up(&manager).await?;
+    // Channel's OAuth binding references the tenant-composite Auth key.
+    // Apply the owner migration that creates it, with its own prerequisites.
+    let auth = rustok_auth::migrations::migrations();
+    for name in [
+        "m20260308_000001_create_oauth_apps",
+        "m20260308_000002_create_oauth_tokens",
+        "m20260308_000003_create_oauth_codes",
+        "m20260308_000004_create_oauth_consents",
+        "m20260713_000001_create_auth_invite_consumptions",
+        "m20260720_000002_enforce_oauth_tenant_integrity",
+    ] {
+        let migration = auth
+            .iter()
+            .find(|migration| migration.name() == name)
+            .ok_or_else(|| {
+                DbErr::Custom(format!(
+                    "Channel OAuth schema prerequisite {name} is absent"
+                ))
+            })?;
+        migration.up(&manager).await?;
+    }
     for migration in rustok_content::ContentModule
         .migrations()
         .into_iter()

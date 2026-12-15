@@ -18,18 +18,60 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
-use rustok_product::CommerceError;
+use rustok_product::{
+    CommerceError,
+    category_image_admin::{CategoryImageScope, CategoryImageSnapshot, CategoryImageWrite, category_image_unavailable},
+    media_presentation::{MediaPublicImageProvider, resolve_product_image_url},
+    services::product_category_image_owner_key,
+};
 use rustok_product::ports::{
     ProductTaxonomyCategorySnapshot, ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort,
     TaxonomyConnection,
 };
 use rustok_taxonomy::{
-    SyncModuleCategoryInput, TaxonomyError, TaxonomyOwnerCategoryReader, TaxonomyScopeType,
+    SetTaxonomyModuleCategoryImageInput, SyncModuleCategoryInput,
+    TaxonomyCategoryMediaId, TaxonomyCategoryMediaReferenceValidator, TaxonomyCategoryPresentation,
+    TaxonomyError, TaxonomyModuleCategoryImageTarget, TaxonomyOwnerCategoryReader, TaxonomyResult,
+    TaxonomyScopeType, apply_prepared_module_category_image_in_tx,
     TaxonomyService, TaxonomyTermKind, sync_module_category_copy_in_tx,
 };
 use rustok_taxonomy_ports::{ReadTaxonomyTermNamesRequest, TaxonomyTermNamesReadPort};
-use sea_orm::{DatabaseConnection, DatabaseTransaction};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
+
+struct ProductCategoryImageMediaValidator {
+    provider: MediaPublicImageProvider,
+    context: PortContext,
+}
+
+/// Bind the deployment-selected Media provider to an already admitted Product
+/// admin scope. The caller must establish effective Media availability before
+/// constructing this adapter. Only Media can confirm a deliverable image.
+pub fn product_category_image_media_validator(
+    provider: MediaPublicImageProvider,
+    context: PortContext,
+) -> impl TaxonomyCategoryMediaReferenceValidator {
+    ProductCategoryImageMediaValidator { provider, context }
+}
+
+#[async_trait]
+impl TaxonomyCategoryMediaReferenceValidator for ProductCategoryImageMediaValidator {
+    async fn validate_public_image_reference(
+        &self,
+        tenant_id: Uuid,
+        media_id: TaxonomyCategoryMediaId,
+    ) -> TaxonomyResult<()> {
+        if tenant_id.is_nil() || Uuid::parse_str(&self.context.tenant_id).ok() != Some(tenant_id) {
+            return Err(TaxonomyError::forbidden("Category media tenant scope is invalid"));
+        }
+        // No trusted URL is supplied: this always checks the exact asset and
+        // tenant with the selected Media owner, never a client or storage path.
+        resolve_product_image_url(Some(&self.provider), self.context.clone(), media_id.into_uuid(), "")
+            .await
+            .map(|_| ())
+            .ok_or_else(|| TaxonomyError::validation("Media did not confirm a public category image"))
+    }
+}
 
 /// Adapter providing ProductTaxonomyPort backed by the native Taxonomy database.
 struct TaxonomyProductTaxonomyPortAdapter {
@@ -102,6 +144,52 @@ impl TaxonomyTermNamesReadPort for TaxonomyProductTaxonomyPortAdapter {
 
 #[async_trait]
 impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
+    async fn read_category_image(
+        &self,
+        scope: CategoryImageScope,
+        category_id: Uuid,
+    ) -> Result<CategoryImageSnapshot, PortError> {
+        let key = image_owner_key(self.service.database().into(), scope.tenant_id, category_id).await?;
+        let target = image_owner_target(category_id, &key);
+        self.service.get_module_category_image_presentation(scope.tenant_id, &scope.security, target)
+            .await.map(category_image_snapshot).map_err(category_image_error)
+    }
+
+    async fn write_category_image(
+        &self,
+        scope: CategoryImageScope,
+        category_id: Uuid,
+        mutation: CategoryImageWrite,
+    ) -> Result<CategoryImageSnapshot, PortError> {
+        let tenant_id = scope.tenant_id;
+        let key = image_owner_key(self.service.database().into(), tenant_id, category_id).await?;
+        let validator = scope.media.map(|(provider, context)| {
+            product_category_image_media_validator(provider, context)
+        });
+        let prepared = self.service.prepare_module_category_image(
+            tenant_id,
+            &scope.security,
+            image_owner_target(category_id, &key),
+            SetTaxonomyModuleCategoryImageInput {
+                expected_revision: mutation.expected_revision,
+                image_media_id: mutation.image_media_id.map(Into::into),
+            },
+            validator.as_ref().map(|value| value as &dyn TaxonomyCategoryMediaReferenceValidator),
+        ).await.map_err(category_image_error)?;
+
+        // Media was verified without holding a database lock. The Product
+        // membership and the Taxonomy CAS are now fenced on the same transaction.
+        let txn = self.service.database().begin().await.map_err(category_image_database_error)?;
+        let locked_key = image_owner_key((&txn).into(), tenant_id, category_id).await?;
+        if locked_key != key {
+            return Err(PortError::conflict("product.conflict", "Category identity changed"));
+        }
+        let saved = apply_prepared_module_category_image_in_tx(&txn, prepared)
+            .await.map_err(category_image_error)?;
+        txn.commit().await.map_err(category_image_database_error)?;
+        Ok(category_image_snapshot(saved))
+    }
+
     async fn resolve_term_names_in_tx(
         &self,
         txn: &DatabaseTransaction,
@@ -212,8 +300,51 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
                 description: c.description,
                 position: c.position,
                 available_locales: c.available_locales,
+                image_media_id: c.image_media_id.map(Into::into),
             })
             .collect())
+    }
+}
+
+async fn image_owner_key(
+    conn: TaxonomyConnection<'_>, tenant_id: Uuid, category_id: Uuid,
+) -> Result<String, PortError> {
+    product_category_image_owner_key(conn, tenant_id, category_id).await
+        .map_err(category_image_database_error)?
+        .ok_or_else(|| PortError::not_found("product.category_not_found", "Catalog category was not found"))
+}
+
+fn image_owner_target(category_id: Uuid, key: &str) -> TaxonomyModuleCategoryImageTarget<'_> {
+    TaxonomyModuleCategoryImageTarget { term_id: category_id, module_slug: "product", canonical_key: key }
+}
+
+fn category_image_snapshot(value: TaxonomyCategoryPresentation) -> CategoryImageSnapshot {
+    CategoryImageSnapshot {
+        category_id: value.term_id,
+        image_media_id: value.image_media_id.map(Into::into),
+        revision: value.revision,
+    }
+}
+
+fn category_image_database_error(_: impl std::fmt::Debug) -> PortError {
+    category_image_unavailable()
+}
+
+fn category_image_error(error: TaxonomyError) -> PortError {
+    match error {
+        TaxonomyError::TermNotFound(_) => PortError::not_found(
+            "product.category_not_found", "Catalog category was not found",
+        ),
+        TaxonomyError::Forbidden(_) => PortError::forbidden(
+            "product.category_image_access_denied", "Category image access denied",
+        ),
+        TaxonomyError::Conflict(_) => PortError::conflict(
+            "product.conflict", "Category image changed; reload before retrying",
+        ),
+        TaxonomyError::Validation(_) => PortError::validation(
+            "product.category_image_invalid", "Category image or presentation revision is invalid",
+        ),
+        _ => category_image_unavailable(),
     }
 }
 

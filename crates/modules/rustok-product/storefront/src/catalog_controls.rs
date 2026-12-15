@@ -1,4 +1,4 @@
-use rustok_ui_core::normalize_optional_ui_text;
+use rustok_ui_core::{apply_ui_query_pairs, normalize_optional_ui_text};
 
 use rustok_grid::facet::{parse_selection, serialize_selection};
 use rustok_grid::facet_panel::{
@@ -17,6 +17,12 @@ const SORT_DIRECTION_DESC: &str = "desc";
 pub struct CatalogListInput {
     pub search: Option<String>,
     pub category_id: Option<String>,
+    pub tag_id: Option<uuid::Uuid>,
+    pub brand_id: Option<uuid::Uuid>,
+    pub min_price: Option<String>,
+    pub max_price: Option<String>,
+    pub probe_price_filter: bool,
+    pub per_page: Option<u64>,
     pub sort_by: Option<String>,
     pub sort_direction: Option<String>,
     pub attribute_filters: Vec<String>,
@@ -25,6 +31,14 @@ pub struct CatalogListInput {
 }
 
 impl CatalogListInput {
+    pub(crate) fn newest_published() -> Self {
+        Self {
+            sort_by: Some(SORT_BY_PUBLISHED_AT.to_string()),
+            sort_direction: Some(SORT_DIRECTION_DESC.to_string()),
+            ..Self::default()
+        }
+    }
+
     /// Applies the optional catalog-card display currency read from the route.
     pub fn with_currency_code(mut self, currency_code: Option<String>) -> Self {
         self.currency_code = normalize_currency_code(currency_code);
@@ -32,7 +46,17 @@ impl CatalogListInput {
     }
 }
 
-fn normalize_currency_code(currency_code: Option<String>) -> Option<String> {
+/// Use the same publication order as the Shop preview fetch on the full catalog route.
+pub(crate) fn newest_published_catalog_href(catalog_path: &str, category_id: Option<String>) -> String {
+    let order = CatalogListInput::newest_published();
+    apply_ui_query_pairs(catalog_path, &[
+        ("sort_by", order.sort_by),
+        ("sort_direction", order.sort_direction),
+        ("category_id", category_id),
+    ])
+}
+
+pub(super) fn normalize_currency_code(currency_code: Option<String>) -> Option<String> {
     let currency_code = normalize_optional_ui_text(currency_code)?;
     let normalized = currency_code.to_ascii_uppercase();
     if normalized.len() == 3
@@ -68,6 +92,12 @@ pub fn build_catalog_list_input(
     CatalogListInput {
         search: normalize_optional_ui_text(search),
         category_id: normalize_category_id(category_id),
+        tag_id: None,
+        brand_id: None,
+        min_price: None,
+        max_price: None,
+        probe_price_filter: false,
+        per_page: None,
         sort_by: normalize_sort_by(sort_by),
         sort_direction: normalize_sort_direction(sort_direction),
         attribute_filters: normalize_attribute_filters(attribute_filters),
@@ -198,6 +228,23 @@ pub fn build_catalog_search_labels(locale: Option<&str>) -> CatalogSearchLabels 
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InvalidCatalogTag;
+
+/// Public tag selectors use a nonnil hyphenated UUID, not a title,
+/// arbitrary UUID encoding, or fallback to an unfiltered catalog.
+pub(crate) fn parse_catalog_tag_id(raw: Option<&str>) -> Result<Option<uuid::Uuid>, InvalidCatalogTag> {
+    raw.map(|value| {
+        uuid::Uuid::parse_str(value).ok().filter(|id| {
+            !id.is_nil() && id.to_string().eq_ignore_ascii_case(value)
+        }).ok_or(InvalidCatalogTag)
+    }).transpose()
+}
+
+pub(crate) fn parse_catalog_brand_id(raw: Option<&str>) -> Result<Option<uuid::Uuid>, InvalidCatalogTag> {
+    parse_catalog_tag_id(raw)
+}
+
 fn normalize_category_id(value: Option<String>) -> Option<String> {
     normalize_optional_ui_text(value).filter(|value| uuid::Uuid::parse_str(value.as_str()).is_ok())
 }
@@ -225,6 +272,34 @@ fn normalize_attribute_filters(value: Option<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_tag_query_rejects_nil_or_non_hyphenated_selectors() {
+        assert_eq!(parse_catalog_tag_id(None), Ok(None));
+        let id = "aaaaaaaa-1111-4444-abcd-111111111111";
+        assert_eq!(parse_catalog_tag_id(Some(&id.to_ascii_uppercase())),
+            Ok(Some(uuid::Uuid::parse_str(id).unwrap())));
+        for invalid in ["", "red shoes", "00000000-0000-0000-0000-000000000000",
+            "aaaaaaaa11114444abcd111111111111", " aaaaaaaa-1111-4444-abcd-111111111111"] {
+            assert_eq!(parse_catalog_tag_id(Some(invalid)), Err(InvalidCatalogTag));
+        }
+    }
+
+    #[test]
+    fn shop_new_arrivals_link_uses_the_preview_order_on_explicit_and_short_paths() {
+        let suffix = "?sort_by=published_at&sort_direction=desc";
+        for path in ["/ru/modules/products", "/modules/products"] {
+            assert_eq!(newest_published_catalog_href(path, None), format!("{path}{suffix}"));
+            let category = "aaaaaaaa-1111-4444-abcd-111111111111";
+            assert_eq!(
+                newest_published_catalog_href(path, Some(category.into())),
+                format!("{path}{suffix}&category_id={category}"),
+            );
+        }
+        let order = CatalogListInput::newest_published();
+        assert_eq!(normalize_sort_by(order.sort_by.clone()), order.sort_by);
+        assert_eq!(normalize_sort_direction(order.sort_direction.clone()), order.sort_direction);
+    }
 
     #[test]
     fn facet_count_template_is_code_owned() {
@@ -266,5 +341,26 @@ mod tests {
             None,
         );
         assert_eq!(invalid, CatalogListInput::default());
+    }
+}
+
+pub(crate) fn valid_catalog_price_range(min: Option<&str>, max: Option<&str>, currency: Option<&str>) -> bool {
+    fn amount(value: &str) -> Option<u64> {
+        let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+        if whole.is_empty() || whole.len() > 10 || !whole.bytes().all(|c| c.is_ascii_digit())
+            || fraction.len() > 6 || !fraction.bytes().all(|c| c.is_ascii_digit())
+            || (value.contains('.') && fraction.is_empty()) {
+            return None;
+        }
+        let fractional = if fraction.is_empty() { 0 } else {
+            fraction.parse::<u64>().ok()? * 10_u64.pow((6 - fraction.len()) as u32)
+        };
+        Some(whole.parse::<u64>().ok()? * 1_000_000 + fractional)
+    }
+    match (min.map(amount), max.map(amount)) {
+        (None, None) => true,
+        (Some(None), _) | (_, Some(None)) => false,
+        (Some(Some(min)), Some(Some(max))) => currency.is_some() && min <= max,
+        _ => currency.is_some(),
     }
 }

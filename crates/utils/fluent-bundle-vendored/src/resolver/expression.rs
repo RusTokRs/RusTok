@@ -5,11 +5,12 @@ use std::borrow::Borrow;
 use std::fmt;
 
 use fluent_syntax::ast;
+use icu_plurals::PluralOperands;
 
 use crate::memoizer::MemoizerKind;
 use crate::resolver::{ResolveValue, ResolverError};
 use crate::resource::FluentResource;
-use crate::types::FluentValue;
+use crate::types::{FluentNumber, FluentValue};
 
 impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
     fn write<'ast, 'args, 'errors, W, R, M>(
@@ -25,8 +26,20 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
         match self {
             Self::Inline(exp) => exp.write(w, scope),
             Self::Select { selector, variants } => {
+                let before = scope.error_count;
                 let selector = selector.resolve(scope);
-                if scope.dirty {
+                // An omitted term-local selector is allowed to choose its
+                // default; a reported resolver failure must not execute it.
+                if scope.dirty || scope.error_count != before {
+                    return Ok(());
+                }
+                // Numeric-only/default-only selects also need admission:
+                // an exact match must not bypass the numeric operand guard.
+                if let FluentValue::Number(ref number) = selector
+                    && PluralOperands::try_from(number).is_err()
+                {
+                    scope.add_error(ResolverError::InvalidNumber);
+                    scope.dirty = true;
                     return Ok(());
                 }
                 match selector {
@@ -38,7 +51,14 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
                             let key = match variant.key {
                                 ast::VariantKey::Identifier { name } => name.into(),
                                 ast::VariantKey::NumberLiteral { value } => {
-                                    FluentValue::try_number(value)
+                                    match FluentNumber::try_exact_literal(value) {
+                                        Ok(number) => FluentValue::Number(number),
+                                        Err(_) => {
+                                            scope.add_error(ResolverError::InvalidNumber);
+                                            scope.dirty = true;
+                                            return Ok(());
+                                        }
+                                    }
                                 }
                             };
                             match key.try_matches(&selector, scope) {

@@ -13,8 +13,17 @@ export type ProductCatalogSearchOption = {
   label: string;
 };
 
+export type ProductCatalogCategoryOption = ProductCatalogSearchOption & {
+  /** The owner-localized short name; label remains the catalog filter path. */
+  name?: string | null;
+  /** The structural parent ID from Taxonomy; display paths are not hierarchy. */
+  parentId?: string | null;
+  /** Delivery URL resolved by Media in the Shop preview; no asset identifier. */
+  imageUrl?: string | null;
+};
+
 export type ProductCatalogSearchOptions = {
-  categoryOptions: ProductCatalogSearchOption[];
+  categoryOptions: ProductCatalogCategoryOption[];
   attributeOptions: ProductCatalogSearchOption[];
 };
 
@@ -72,6 +81,8 @@ export type StorefrontVariantAxisValue = {
 
 export type StorefrontProductVariant = {
   id: string;
+  /** Product image attachment ID (not Media asset ID). */
+  imageId: string | null;
   title: string;
   sku: string | null;
   inventoryQuantity?: number | null;
@@ -124,10 +135,12 @@ export type StorefrontProductListResponse = {
   page: number;
   perPage: number;
   hasNext: boolean;
+  priceFilterAvailable?: boolean | null;
   items: StorefrontProductListItem[];
 };
 
 export type StorefrontProductImage = {
+  id: string;
   mediaId: string;
   url: string;
   altText?: string | null;
@@ -163,7 +176,11 @@ export type StorefrontProductDetail = {
   vendor?: string | null;
   productType?: string | null;
   tags: string[];
+  catalogTags?: { id: string; name: string }[] | null;
   publishedAt?: string | null;
+  primaryCategoryId?: string | null;
+  brands?: Array<{ brandId: string; isPrimary: boolean }>;
+  primaryBrand?: { id: string; name: string | null } | null;
   images: StorefrontProductImage[];
   translations: StorefrontProductTranslation[];
   variantAxes: StorefrontVariantAxis[];
@@ -175,6 +192,11 @@ export type StorefrontProductDetail = {
 export type StorefrontCatalogFilter = {
   search?: string;
   categoryId?: string;
+  tagId?: string;
+  brandId?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  probePriceFilter?: boolean;
   sortBy?: string;
   sortDirection?: string;
   attributeFilters?: string[];

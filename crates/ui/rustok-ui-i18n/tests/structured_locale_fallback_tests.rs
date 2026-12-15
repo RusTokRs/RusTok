@@ -29,7 +29,14 @@ fn multi_variant_fallback_drops_variant_set_instead_of_sorted_suffixes() {
 fn regional_script_equivalents_are_symmetric_without_crossing_scripts() {
     assert_eq!(
         rustok_ui_i18n::locale_fallback_chain("en-Latn-GB"),
-        vec!["en-Latn-GB", "en-GB", "en-001", "en-Latn", "en"]
+        vec![
+            "en-Latn-GB",
+            "en-GB",
+            "en-001",
+            "en-Latn-001",
+            "en-Latn",
+            "en"
+        ]
     );
     assert_eq!(
         rustok_ui_i18n::locale_fallback_chain("ru-RU"),
@@ -81,6 +88,7 @@ fn structural_fallback_preserves_script_region_order() {
             "en-GB",
             "en-Latn-GB",
             "en-001",
+            "en-Latn-001",
             "en-Latn",
             "en",
         ]
@@ -105,6 +113,7 @@ fn single_variant_fallback_remains_compatible() {
             "en-GB",
             "en-Latn-GB",
             "en-001",
+            "en-Latn-001",
             "en-Latn",
             "en",
         ]
@@ -175,4 +184,74 @@ fn regional_inheritance_does_not_introduce_unrelated_languages() {
 
     let unknown = locale_candidates(Some("und-TW"), "en");
     assert!(!unknown.iter().any(|tag| tag.starts_with("zh")));
+}
+
+#[test]
+fn regional_parent_equivalents_precede_broader_catalogs() {
+    use rustok_ui_i18n::locale_fallback_chain;
+
+    for (requested, parent, equivalent, broader) in [
+        ("en-GB", "en-001", "en-Latn-001", "en"),
+        ("en-AT", "en-150", "en-Latn-150", "en-001"),
+        ("es-MX", "es-419", "es-Latn-419", "es"),
+        ("pt-AO", "pt-PT", "pt-Latn-PT", "pt"),
+        ("zh-Hant-MO", "zh-Hant-HK", "zh-HK", "zh-Hant"),
+    ] {
+        let chain = locale_fallback_chain(requested);
+        let position = |locale: &str| {
+            chain
+                .iter()
+                .position(|candidate| candidate == locale)
+                .unwrap_or_else(|| panic!("{requested}: missing {locale} in {chain:?}"))
+        };
+        assert!(position(parent) < position(equivalent), "{chain:?}");
+        assert!(position(equivalent) < position(broader), "{chain:?}");
+    }
+
+    let conflicting = locale_fallback_chain("en-Cyrl-GB");
+    assert!(!conflicting.iter().any(|tag| tag == "en-Latn-001"));
+}
+
+#[test]
+fn regional_parent_equivalent_resolves_in_eager_lazy_and_prepared_catalogs() {
+    use rustok_ui_i18n::{LazyUiMessages, UiMessages};
+
+    const BUNDLES: &[(&str, &str)] = &[
+        ("en", "title = English"),
+        ("en-001", "title = World English"),
+        ("en-Latn-150", "title = European English"),
+    ];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("catalog must validate");
+
+    for resolved in [
+        eager.try_format_with_locale(Some("en-AT"), "title", None),
+        lazy.try_format_with_locale(Some("en-AT"), "title", None),
+        prepared.try_format_with_locale(Some("en-AT"), "title", None),
+    ] {
+        let resolved = resolved.expect("equivalent regional parent must resolve");
+        assert_eq!(resolved.locale(), "en-Latn-150");
+        assert_eq!(resolved.value(), "European English");
+    }
+}
+
+#[test]
+fn undetermined_language_keeps_only_its_exact_catalog_identity() {
+    use rustok_ui_i18n::locale_fallback_chain;
+
+    for (requested, expected) in [
+        ("und", "und"),
+        ("und-CA", "und-CA"),
+        ("und-Arab-IR", "und-Arab-IR"),
+        ("und-Zzzz-ZZ", "und-Zzzz-ZZ"),
+        ("und-CA-u-nu-latn", "und-CA"),
+    ] {
+        assert_eq!(locale_fallback_chain(requested), vec![expected]);
+        assert_eq!(
+            locale_candidates(Some(requested), "fr"),
+            vec![expected, "fr", "en"]
+        );
+    }
+    assert_eq!(locale_candidates(None, "und-CA"), vec!["und-CA", "en"]);
 }

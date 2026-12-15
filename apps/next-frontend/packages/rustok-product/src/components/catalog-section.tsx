@@ -8,10 +8,10 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { ArrowRight, Sparkles } from "lucide-react";
 import { forLocale } from "@rustok/next-fluent/server";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { loadStorefrontCatalog } from "../api/products";
 import { ProductGrid } from "./product-grid";
 

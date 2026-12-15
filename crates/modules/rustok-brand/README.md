@@ -40,9 +40,11 @@ The module boundary strictly owns:
 
 
 The Next.js brand detail route reads the active brand by slug, then requests published
-catalog pages by its UUID via Commerce GraphQL. Product owns membership and counts;
-primary and collaborating assignments both match. Provider failure is not a zero
-count. The storefront asks for `logoImage { url }`: Commerce reads the deployment-selected
+catalog pages by its UUID via Commerce GraphQL. Before calling Product, the
+brand-filtered catalog validates the exact active Brand in the current tenant and
+requires Brand and Product to be enabled in the selected channel. Product owns
+membership and counts; primary and collaborating assignments both match. A
+provider failure is not a zero count. The storefront asks for `logoImage { url }`: Commerce reads the deployment-selected
 Media public image descriptor under the current tenant and verifies the returned asset identity.
 An absent or failed logo falls back to initials without hiding either the brand or its products.
 Logo URLs are not fabricated from Media IDs or storage paths.

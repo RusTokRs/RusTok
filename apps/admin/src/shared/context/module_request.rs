@@ -64,6 +64,7 @@ pub fn ModuleRequestProvider(
     provide_context(RouteQueryPolicy::new(sanitize_admin_route_query));
     provide_context(UiEnabledModules(enabled_modules));
     provide_context(UiRouteContext {
+        hide_storefront_locale_prefix: false,
         locale: reactive_locale.get_untracked(),
         route_segment,
         subpath,

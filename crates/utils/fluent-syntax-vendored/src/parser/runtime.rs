@@ -30,6 +30,7 @@ where
                 }
                 Ok(None) => {}
                 Err(mut err) => {
+                    self.normalize_error_range(&mut err);
                     self.skip_to_next_entry_start();
                     err.slice = Some(entry_start..self.ptr);
                     errors.push(err);
@@ -50,7 +51,7 @@ where
     fn get_entry_runtime(&mut self, entry_start: usize) -> Result<Option<ast::Entry<S>>> {
         let entry = match get_current_byte!(self) {
             Some(b'#') => {
-                self.skip_comment();
+                self.skip_comment()?;
                 None
             }
             Some(b'-') => Some(ast::Entry::Term(self.get_term(entry_start)?)),

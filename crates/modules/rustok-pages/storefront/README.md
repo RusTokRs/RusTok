@@ -31,6 +31,17 @@
 - A page without a published landing (never published through the reviewed publish, or not published for the request locale or channel) renders the `pages.body.empty` state. There is no fallback content source.
 - Keeps the pages module GraphQL read contract active in parallel with the native path while rendering a slug-selected page and a small page directory.
 - Follows the generic storefront host contract: slots plus locale-aware module routes built from `UiRouteContext::module_route_base()`.
+- The hosted SSR root uses `read_published_storefront_home` for the optional Pages home assignment. The read uses the trusted request tenant and channel, and requires effective Pages admission without a tenant-slug fallback. Its published artifact is rendered by the same `PublishedLandingBody` in the shared storefront shell. Missing or unavailable assignments keep the standard host homepage.
+- Hosted SSR may also render the tenant's published category layout below the
+  verified Product category heading and above the catalog. The Pages read
+  requires effective Pages, Commerce and Product in the same trusted request scope and
+  uses the existing nonce/scoped artifact renderer. It never replaces Product
+  filters, results, navigation, or metadata. Missing or unavailable layouts
+  add nothing; bare standalone CSR renders the standard category.
+- The optional Shop, Blog, and Forum section assignments are independent of
+  the site root and category layout. Hosted SSR applies them only at the
+  corresponding module overview and under the same trusted artifact/CSP
+  renderer. The module remains usable with Pages disabled or no assignment.
 
 ## Entry points
 
@@ -42,3 +53,12 @@
 
 - Native requests read the selected page and directory membership from Pages on each request. Published artifact bytes use the owner-managed versioned cache.
 - The selected-page card is a module view, not a route: embedded on its own, it shows the empty state for a page without a published landing. The route of such a page does not exist on either storefront: `resolve_storefront_page_route` answers `not_found` for it, for the canonical route and for its aliases, as the Next.js storefront route answers 404. The decision reads the landing binding on every page view.
+
+
+A published Shop assignment can mount Product sections in empty
+`div[data-rustok-shop-catalog]` markers. Dedicated categories and new arrivals
+slots supersede the combined `v1` slot. New arrivals uses the first usable
+marker in document order, regardless of the chosen 4, 8, or 12 card count.
+A legacy combined slot renders categories and at most eight cards. The existing
+CSP bridge places admitted host-side content inside the landing; the outer
+Commerce catalog link remains available without JavaScript.

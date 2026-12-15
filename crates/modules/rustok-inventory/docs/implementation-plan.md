@@ -381,7 +381,7 @@ and reservation contracts remain inventory-owned.
 - Admin client transport error safety: `source_ready_unvalidated`
 - Durable reservation owner diagnostic safety: `source_ready_unvalidated`
 - FBA provider contract: `InventoryReservationPort` /
-  `inventory.reservation.v1` in
+  `inventory.reservation` in
   `crates/modules/rustok-inventory/contracts/inventory-fba-registry.json`.
 - Static and no-compile runtime evidence:
   `crates/modules/rustok-inventory/contracts/evidence/inventory-contract-test-static-matrix.json`

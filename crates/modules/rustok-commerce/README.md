@@ -1,5 +1,26 @@
 # rustok-commerce
 
+## Storefront section homepage
+
+The optional Shop homepage is distinct from both the website root and the
+Product catalog. Set the Commerce module's `storefront_home_page_id` to the
+UUID of a published Page Builder page. The storefront exposes `/shop` with
+Commerce and Product admitted; the assignment field also requires Pages.
+The assignment does not change catalog, cart or checkout routes.
+
+For a configured channel, go to **Pages → Homepages → Web URLs**. Set the
+channel's common Shop address by language and override it for any attached Web
+domain. A new Web target inherits the channel's values until changed. Use one
+segment (for example `shopper` or `/shopper`), not a domain or nested path.
+Blank inherits the lower layer; enter `shop` to explicitly restore the built-in
+segment when the inherited address is different. Reserved storefront addresses
+and active language collisions are rejected. The built-in `/shop` entry redirects
+to the new URL; previously configured custom segments are not kept as aliases.
+
+The migration copies old Commerce Shop addresses only to the current default
+channel. The old module setting still supports deployments without any Channel
+records. It does not feed another channel. The address map does not enable
+languages that a host does not support.
 ## Build features
 
 The default `server` feature enables the Commerce runtime and its migrations.
@@ -8,6 +29,23 @@ checkout orchestration or its Order runtime dependency. The
 `marketplace-financial` runtime feature still includes its six schema steps
 through `marketplace-financial-migrations`. Historical DDL and dependency
 ordering are shared by both build paths.
+
+## Public Product brand identity
+
+The published `storefrontProduct` projection can select `primaryBrand { id name }`.
+The field resolves the product's sole primary association through Brand's localized
+owner read. Disabled, foreign, inactive, missing, and unavailable Brands yield
+`null` without interrupting Product detail. A channel must enable both Product
+and Brand. The field exposes no Brand metadata or media.
+
+## Exact storefront tag filter
+
+`storefrontProductCatalog` and `storefrontProductCatalogFacets` accept
+`filter: { tagId: UUID }`. The Product owner matches the exact tag attachment
+within the current tenant and normal storefront visibility. The filter
+intersects with category, text and attribute filters. It is not a tag-name
+search. `storefrontProduct.catalogTags { id name }` supplies the exact public
+attachments and localized labels for storefront links, without a second read.
 
 ## Purpose
 

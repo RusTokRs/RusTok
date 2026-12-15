@@ -4,7 +4,7 @@
   "packet": "customer-read-projection-runtime-smoke",
   "status": "source_locked_live_runtime_pending",
   "generated_from": "crates/modules/rustok-customer/contracts/customer-fba-registry.json",
-  "contract_version": "customer.read_projection.v1",
+  "contract_id": "customer.read_projection",
   "promotion_allowed": false,
   "source_tests": "crates/modules/rustok-customer/tests/customer_service_test.rs",
   "profiles": [

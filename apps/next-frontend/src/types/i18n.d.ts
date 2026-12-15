@@ -226,14 +226,54 @@ export type AppMessageKey =
   | 'Cart.unconfirmedError'
   | 'Cart-unitPrice'
   | 'Cart.unitPrice'
+  | 'Catalog-activeBrandFilter'
+  | 'Catalog.activeBrandFilter'
+  | 'Catalog-activeTagFilter'
+  | 'Catalog.activeTagFilter'
   | 'Catalog-allCategories'
   | 'Catalog.allCategories'
+  | 'Catalog-appliedFilters'
+  | 'Catalog.appliedFilters'
+  | 'Catalog-appliedPriceBetween'
+  | 'Catalog.appliedPriceBetween'
+  | 'Catalog-appliedPriceFrom'
+  | 'Catalog.appliedPriceFrom'
+  | 'Catalog-appliedPriceThrough'
+  | 'Catalog.appliedPriceThrough'
+  | 'Catalog-appliedSearchLabel'
+  | 'Catalog.appliedSearchLabel'
+  | 'Catalog-applyAttributeFilters'
+  | 'Catalog.applyAttributeFilters'
+  | 'Catalog-attributeFiltersHelp'
+  | 'Catalog.attributeFiltersHelp'
+  | 'Catalog-attributeFiltersLabel'
+  | 'Catalog.attributeFiltersLabel'
+  | 'Catalog-brandDirectoryEmpty'
+  | 'Catalog.brandDirectoryEmpty'
+  | 'Catalog-brandDirectoryMore'
+  | 'Catalog.brandDirectoryMore'
+  | 'Catalog-brandDirectorySearch'
+  | 'Catalog.brandDirectorySearch'
+  | 'Catalog-brandDirectoryTitle'
+  | 'Catalog.brandDirectoryTitle'
   | 'Catalog-bundleBadge'
   | 'Catalog.bundleBadge'
+  | 'Catalog-categoryNavigation'
+  | 'Catalog.categoryNavigation'
+  | 'Catalog-childCategories'
+  | 'Catalog.childCategories'
+  | 'Catalog-clearSearch'
+  | 'Catalog.clearSearch'
   | 'Catalog-empty'
   | 'Catalog.empty'
   | 'Catalog-emptyPage'
   | 'Catalog.emptyPage'
+  | 'Catalog-facetShowFewer'
+  | 'Catalog.facetShowFewer'
+  | 'Catalog-facetShowMore'
+  | 'Catalog.facetShowMore'
+  | 'Catalog-filterDisclosure'
+  | 'Catalog.filterDisclosure'
   | 'Catalog-filtersUnavailable'
   | 'Catalog.filtersUnavailable'
   | 'Catalog-firstPage'
@@ -248,20 +288,72 @@ export type AppMessageKey =
   | 'Catalog.outOfStock'
   | 'Catalog-pageNavigation'
   | 'Catalog.pageNavigation'
+  | 'Catalog-pageNumber'
+  | 'Catalog.pageNumber'
+  | 'Catalog-pageSize'
+  | 'Catalog.pageSize'
+  | 'Catalog-pageSizeOption'
+  | 'Catalog.pageSizeOption'
   | 'Catalog-pageStatus'
   | 'Catalog.pageStatus'
   | 'Catalog-previousPage'
   | 'Catalog.previousPage'
+  | 'Catalog-priceRangeApply'
+  | 'Catalog.priceRangeApply'
+  | 'Catalog-priceRangeClear'
+  | 'Catalog.priceRangeClear'
+  | 'Catalog-priceRangeCurrency'
+  | 'Catalog.priceRangeCurrency'
+  | 'Catalog-priceRangeInvalid'
+  | 'Catalog.priceRangeInvalid'
+  | 'Catalog-priceRangeMax'
+  | 'Catalog.priceRangeMax'
+  | 'Catalog-priceRangeMin'
+  | 'Catalog.priceRangeMin'
+  | 'Catalog-priceRangeTitle'
+  | 'Catalog.priceRangeTitle'
+  | 'Catalog-priceRangeUnavailable'
+  | 'Catalog.priceRangeUnavailable'
   | 'Catalog-recentlyPublished'
   | 'Catalog.recentlyPublished'
+  | 'Catalog-recoverEmptyResults'
+  | 'Catalog.recoverEmptyResults'
+  | 'Catalog-removeAppliedFilter'
+  | 'Catalog.removeAppliedFilter'
+  | 'Catalog-removeAppliedPrice'
+  | 'Catalog.removeAppliedPrice'
+  | 'Catalog-removeBrandFilter'
+  | 'Catalog.removeBrandFilter'
+  | 'Catalog-removeTagFilter'
+  | 'Catalog.removeTagFilter'
   | 'Catalog-resetFilters'
   | 'Catalog.resetFilters'
+  | 'Catalog-resultsRegion'
+  | 'Catalog.resultsRegion'
   | 'Catalog-saleBadge'
   | 'Catalog.saleBadge'
   | 'Catalog-searchPlaceholder'
   | 'Catalog.searchPlaceholder'
   | 'Catalog-searchSubmit'
   | 'Catalog.searchSubmit'
+  | 'Catalog-shopBrowseCategories'
+  | 'Catalog.shopBrowseCategories'
+  | 'Catalog-shopCategoriesUnavailable'
+  | 'Catalog.shopCategoriesUnavailable'
+  | 'Catalog-shopEmpty'
+  | 'Catalog.shopEmpty'
+  | 'Catalog-shopLanguages'
+  | 'Catalog.shopLanguages'
+  | 'Catalog-shopOpenCategory'
+  | 'Catalog.shopOpenCategory'
+  | 'Catalog-shopPublicationUnavailable'
+  | 'Catalog.shopPublicationUnavailable'
+  | 'Catalog-shopRetry'
+  | 'Catalog.shopRetry'
+  | 'Catalog-shopTitle'
+  | 'Catalog.shopTitle'
+  | 'Catalog-siblingCategories'
+  | 'Catalog.siblingCategories'
   | 'Catalog-sortBy'
   | 'Catalog.sortBy'
   | 'Catalog-sortCreated'
@@ -280,6 +372,12 @@ export type AppMessageKey =
   | 'Catalog.unavailable'
   | 'Catalog-viewAll'
   | 'Catalog.viewAll'
+  | 'Catalog-viewGrid'
+  | 'Catalog.viewGrid'
+  | 'Catalog-viewList'
+  | 'Catalog.viewList'
+  | 'Catalog-viewMode'
+  | 'Catalog.viewMode'
   | 'Checkout-address'
   | 'Checkout.address'
   | 'Checkout-backToCatalog'
@@ -294,6 +392,14 @@ export type AppMessageKey =
   | 'Checkout.contactSection'
   | 'Checkout-country'
   | 'Checkout.country'
+  | 'Checkout-deliveryCountryApply'
+  | 'Checkout.deliveryCountryApply'
+  | 'Checkout-deliveryCountryApplyHint'
+  | 'Checkout.deliveryCountryApplyHint'
+  | 'Checkout-deliveryCountryCode'
+  | 'Checkout.deliveryCountryCode'
+  | 'Checkout-deliveryCountryUnconfirmed'
+  | 'Checkout.deliveryCountryUnconfirmed'
   | 'Checkout-deliveryGroupsUnavailable'
   | 'Checkout.deliveryGroupsUnavailable'
   | 'Checkout-deliveryNoOptions'
@@ -402,10 +508,64 @@ export type AppMessageKey =
   | 'Comments.composer.success'
   | 'Comments-composer-title'
   | 'Comments.composer.title'
+  | 'data-table-bulk-error'
+  | 'data.table.bulk.error'
+  | 'data-table-clear-selection'
+  | 'data.table.clear.selection'
+  | 'data-table-empty'
+  | 'data.table.empty'
+  | 'data-table-export-csv'
+  | 'data.table.export.csv'
+  | 'data-table-export-selection-csv'
+  | 'data.table.export.selection.csv'
+  | 'data-table-infinite-mode'
+  | 'data.table.infinite.mode'
+  | 'data-table-load-more'
+  | 'data.table.load.more'
+  | 'data-table-load-previous'
+  | 'data.table.load.previous'
   | 'data-table-move-column'
   | 'data.table.move.column'
+  | 'data-table-next-page'
+  | 'data.table.next.page'
+  | 'data-table-page-jump'
+  | 'data.table.page.jump'
+  | 'data-table-page-jump-error'
+  | 'data.table.page.jump.error'
+  | 'data-table-page-jump-label'
+  | 'data.table.page.jump.label'
+  | 'data-table-page-number'
+  | 'data.table.page.number'
+  | 'data-table-page-of'
+  | 'data.table.page.of'
+  | 'data-table-paged-mode'
+  | 'data.table.paged.mode'
+  | 'data-table-pagination'
+  | 'data.table.pagination'
+  | 'data-table-pagination-mode'
+  | 'data.table.pagination.mode'
+  | 'data-table-previous-page'
+  | 'data.table.previous.page'
+  | 'data-table-range'
+  | 'data.table.range'
   | 'data-table-reset-column-order'
   | 'data.table.reset.column.order'
+  | 'data-table-reset-layout'
+  | 'data.table.reset.layout'
+  | 'data-table-resize-column'
+  | 'data.table.resize.column'
+  | 'data-table-rows-per-page'
+  | 'data.table.rows.per.page'
+  | 'data-table-select-filtered'
+  | 'data.table.select.filtered'
+  | 'data-table-select-page'
+  | 'data.table.select.page'
+  | 'data-table-select-row'
+  | 'data.table.select.row'
+  | 'data-table-selected-rows'
+  | 'data.table.selected.rows'
+  | 'data-table-toggle-columns'
+  | 'data.table.toggle.columns'
   | 'Forum-allTopics'
   | 'Forum.allTopics'
   | 'Forum-allTopicsHint'
@@ -750,6 +910,8 @@ export type AppMessageKey =
   | 'PageBuilder.cartUnavailable'
   | 'PageBuilder-catalogHandoffError'
   | 'PageBuilder.catalogHandoffError'
+  | 'PageBuilder-productHandoffError'
+  | 'PageBuilder.productHandoffError'
   | 'Pricing-badge'
   | 'Pricing.badge'
   | 'Pricing-clearSelection'
@@ -778,8 +940,22 @@ export type AppMessageKey =
   | 'Product.addedToCart'
   | 'Product-addToCart'
   | 'Product.addToCart'
+  | 'Product-availabilityInStock'
+  | 'Product.availabilityInStock'
+  | 'Product-availabilityOutOfStock'
+  | 'Product.availabilityOutOfStock'
+  | 'Product-availabilityQuantityUnavailable'
+  | 'Product.availabilityQuantityUnavailable'
+  | 'Product-availabilityToOrder'
+  | 'Product.availabilityToOrder'
   | 'Product-backToCatalog'
   | 'Product.backToCatalog'
+  | 'Product-breadcrumbCatalog'
+  | 'Product.breadcrumbCatalog'
+  | 'Product-breadcrumbHome'
+  | 'Product.breadcrumbHome'
+  | 'Product-breadcrumbLabel'
+  | 'Product.breadcrumbLabel'
   | 'Product-bundleBadge'
   | 'Product.bundleBadge'
   | 'Product-bundleIncludes'
@@ -842,26 +1018,70 @@ export type AppMessageKey =
   | 'Product.description'
   | 'Product-details'
   | 'Product.details'
+  | 'Product-galleryClose'
+  | 'Product.galleryClose'
   | 'Product-galleryEmpty'
   | 'Product.galleryEmpty'
+  | 'Product-galleryEnlarge'
+  | 'Product.galleryEnlarge'
   | 'Product-galleryImage'
   | 'Product.galleryImage'
+  | 'Product-galleryNext'
+  | 'Product.galleryNext'
+  | 'Product-galleryOpenImage'
+  | 'Product.galleryOpenImage'
+  | 'Product-galleryPosition'
+  | 'Product.galleryPosition'
+  | 'Product-galleryPrevious'
+  | 'Product.galleryPrevious'
   | 'Product-galleryTitle'
   | 'Product.galleryTitle'
+  | 'Product-galleryZoom'
+  | 'Product.galleryZoom'
+  | 'Product-galleryZoomViewport'
+  | 'Product.galleryZoomViewport'
+  | 'Product-pageSections'
+  | 'Product.pageSections'
   | 'Product-pricingUnavailable'
   | 'Product.pricingUnavailable'
   | 'Product-pricingUnpriced'
   | 'Product.pricingUnpriced'
+  | 'Product-primaryBrandLabel'
+  | 'Product.primaryBrandLabel'
+  | 'Product-primaryCategoryLabel'
+  | 'Product.primaryCategoryLabel'
+  | 'Product-productAccessories'
+  | 'Product.productAccessories'
   | 'Product-purchaseTitle'
   | 'Product.purchaseTitle'
   | 'Product-quantity'
   | 'Product.quantity'
+  | 'Product-quantityDecrease'
+  | 'Product.quantityDecrease'
+  | 'Product-quantityIncrease'
+  | 'Product.quantityIncrease'
+  | 'Product-relatedProducts'
+  | 'Product.relatedProducts'
+  | 'Product-sameBrandProducts'
+  | 'Product.sameBrandProducts'
   | 'Product-selectVariant'
   | 'Product.selectVariant'
+  | 'Product-shareCopied'
+  | 'Product.shareCopied'
+  | 'Product-shareCopy'
+  | 'Product.shareCopy'
+  | 'Product-shareLabel'
+  | 'Product.shareLabel'
+  | 'Product-shareManual'
+  | 'Product.shareManual'
+  | 'Product-shareUnavailable'
+  | 'Product.shareUnavailable'
   | 'Product-shipping'
   | 'Product.shipping'
   | 'Product-sku'
   | 'Product.sku'
+  | 'Product-tagsLabel'
+  | 'Product.tagsLabel'
   | 'Product-untitled'
   | 'Product.untitled'
   | 'Product-vendor'
@@ -944,6 +1164,8 @@ export type AppMessageKey =
   | 'richText.strike'
   | 'richText-undo'
   | 'richText.undo'
+  | 'SectionIndex-languages'
+  | 'SectionIndex.languages'
   | 'Storefront-alertDescription'
   | 'Storefront.alertDescription'
   | 'Storefront-alertTitle'
@@ -980,6 +1202,8 @@ export type AppMessageKey =
   | 'Storefront.primaryCta'
   | 'Storefront-secondaryCta'
   | 'Storefront.secondaryCta'
+  | 'Storefront-sectionNavigation'
+  | 'Storefront.sectionNavigation'
   | 'Storefront-subtitle'
   | 'Storefront.subtitle'
   | 'Storefront-title'
@@ -1210,14 +1434,54 @@ export interface AppMessageArgs {
   'Cart.unconfirmedError'?: Record<string, never>;
   'Cart-unitPrice'?: Record<string, never>;
   'Cart.unitPrice'?: Record<string, never>;
+  'Catalog-activeBrandFilter'?: Record<string, never>;
+  'Catalog.activeBrandFilter'?: Record<string, never>;
+  'Catalog-activeTagFilter'?: Record<string, never>;
+  'Catalog.activeTagFilter'?: Record<string, never>;
   'Catalog-allCategories'?: Record<string, never>;
   'Catalog.allCategories'?: Record<string, never>;
+  'Catalog-appliedFilters'?: Record<string, never>;
+  'Catalog.appliedFilters'?: Record<string, never>;
+  'Catalog-appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
+  'Catalog.appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
+  'Catalog-appliedSearchLabel'?: Record<string, never>;
+  'Catalog.appliedSearchLabel'?: Record<string, never>;
+  'Catalog-applyAttributeFilters'?: Record<string, never>;
+  'Catalog.applyAttributeFilters'?: Record<string, never>;
+  'Catalog-attributeFiltersHelp'?: Record<string, never>;
+  'Catalog.attributeFiltersHelp'?: Record<string, never>;
+  'Catalog-attributeFiltersLabel'?: Record<string, never>;
+  'Catalog.attributeFiltersLabel'?: Record<string, never>;
+  'Catalog-brandDirectoryEmpty'?: Record<string, never>;
+  'Catalog.brandDirectoryEmpty'?: Record<string, never>;
+  'Catalog-brandDirectoryMore'?: Record<string, never>;
+  'Catalog.brandDirectoryMore'?: Record<string, never>;
+  'Catalog-brandDirectorySearch'?: Record<string, never>;
+  'Catalog.brandDirectorySearch'?: Record<string, never>;
+  'Catalog-brandDirectoryTitle'?: Record<string, never>;
+  'Catalog.brandDirectoryTitle'?: Record<string, never>;
   'Catalog-bundleBadge'?: Record<string, never>;
   'Catalog.bundleBadge'?: Record<string, never>;
+  'Catalog-categoryNavigation'?: Record<string, never>;
+  'Catalog.categoryNavigation'?: Record<string, never>;
+  'Catalog-childCategories'?: Record<string, never>;
+  'Catalog.childCategories'?: Record<string, never>;
+  'Catalog-clearSearch'?: Record<string, never>;
+  'Catalog.clearSearch'?: Record<string, never>;
   'Catalog-empty'?: Record<string, never>;
   'Catalog.empty'?: Record<string, never>;
   'Catalog-emptyPage'?: Record<string, never>;
   'Catalog.emptyPage'?: Record<string, never>;
+  'Catalog-facetShowFewer'?: Record<string, never>;
+  'Catalog.facetShowFewer'?: Record<string, never>;
+  'Catalog-facetShowMore'?: Record<string, never>;
+  'Catalog.facetShowMore'?: Record<string, never>;
+  'Catalog-filterDisclosure'?: Record<string, never>;
+  'Catalog.filterDisclosure'?: Record<string, never>;
   'Catalog-filtersUnavailable'?: Record<string, never>;
   'Catalog.filtersUnavailable'?: Record<string, never>;
   'Catalog-firstPage'?: Record<string, never>;
@@ -1232,20 +1496,72 @@ export interface AppMessageArgs {
   'Catalog.outOfStock'?: Record<string, never>;
   'Catalog-pageNavigation'?: Record<string, never>;
   'Catalog.pageNavigation'?: Record<string, never>;
+  'Catalog-pageNumber': { 'page': string | number | Date };
+  'Catalog.pageNumber': { 'page': string | number | Date };
+  'Catalog-pageSize'?: Record<string, never>;
+  'Catalog.pageSize'?: Record<string, never>;
+  'Catalog-pageSizeOption': { 'size': string | number | Date };
+  'Catalog.pageSizeOption': { 'size': string | number | Date };
   'Catalog-pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog.pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog-previousPage'?: Record<string, never>;
   'Catalog.previousPage'?: Record<string, never>;
+  'Catalog-priceRangeApply'?: Record<string, never>;
+  'Catalog.priceRangeApply'?: Record<string, never>;
+  'Catalog-priceRangeClear'?: Record<string, never>;
+  'Catalog.priceRangeClear'?: Record<string, never>;
+  'Catalog-priceRangeCurrency'?: Record<string, never>;
+  'Catalog.priceRangeCurrency'?: Record<string, never>;
+  'Catalog-priceRangeInvalid'?: Record<string, never>;
+  'Catalog.priceRangeInvalid'?: Record<string, never>;
+  'Catalog-priceRangeMax'?: Record<string, never>;
+  'Catalog.priceRangeMax'?: Record<string, never>;
+  'Catalog-priceRangeMin'?: Record<string, never>;
+  'Catalog.priceRangeMin'?: Record<string, never>;
+  'Catalog-priceRangeTitle'?: Record<string, never>;
+  'Catalog.priceRangeTitle'?: Record<string, never>;
+  'Catalog-priceRangeUnavailable'?: Record<string, never>;
+  'Catalog.priceRangeUnavailable'?: Record<string, never>;
   'Catalog-recentlyPublished'?: Record<string, never>;
   'Catalog.recentlyPublished'?: Record<string, never>;
+  'Catalog-recoverEmptyResults'?: Record<string, never>;
+  'Catalog.recoverEmptyResults'?: Record<string, never>;
+  'Catalog-removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog.removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog-removeAppliedPrice': { 'price': string | number | Date };
+  'Catalog.removeAppliedPrice': { 'price': string | number | Date };
+  'Catalog-removeBrandFilter'?: Record<string, never>;
+  'Catalog.removeBrandFilter'?: Record<string, never>;
+  'Catalog-removeTagFilter'?: Record<string, never>;
+  'Catalog.removeTagFilter'?: Record<string, never>;
   'Catalog-resetFilters'?: Record<string, never>;
   'Catalog.resetFilters'?: Record<string, never>;
+  'Catalog-resultsRegion'?: Record<string, never>;
+  'Catalog.resultsRegion'?: Record<string, never>;
   'Catalog-saleBadge'?: Record<string, never>;
   'Catalog.saleBadge'?: Record<string, never>;
   'Catalog-searchPlaceholder'?: Record<string, never>;
   'Catalog.searchPlaceholder'?: Record<string, never>;
   'Catalog-searchSubmit'?: Record<string, never>;
   'Catalog.searchSubmit'?: Record<string, never>;
+  'Catalog-shopBrowseCategories'?: Record<string, never>;
+  'Catalog.shopBrowseCategories'?: Record<string, never>;
+  'Catalog-shopCategoriesUnavailable'?: Record<string, never>;
+  'Catalog.shopCategoriesUnavailable'?: Record<string, never>;
+  'Catalog-shopEmpty'?: Record<string, never>;
+  'Catalog.shopEmpty'?: Record<string, never>;
+  'Catalog-shopLanguages'?: Record<string, never>;
+  'Catalog.shopLanguages'?: Record<string, never>;
+  'Catalog-shopOpenCategory': { 'category': string | number | Date };
+  'Catalog.shopOpenCategory': { 'category': string | number | Date };
+  'Catalog-shopPublicationUnavailable'?: Record<string, never>;
+  'Catalog.shopPublicationUnavailable'?: Record<string, never>;
+  'Catalog-shopRetry'?: Record<string, never>;
+  'Catalog.shopRetry'?: Record<string, never>;
+  'Catalog-shopTitle'?: Record<string, never>;
+  'Catalog.shopTitle'?: Record<string, never>;
+  'Catalog-siblingCategories'?: Record<string, never>;
+  'Catalog.siblingCategories'?: Record<string, never>;
   'Catalog-sortBy'?: Record<string, never>;
   'Catalog.sortBy'?: Record<string, never>;
   'Catalog-sortCreated'?: Record<string, never>;
@@ -1264,6 +1580,12 @@ export interface AppMessageArgs {
   'Catalog.unavailable'?: Record<string, never>;
   'Catalog-viewAll'?: Record<string, never>;
   'Catalog.viewAll'?: Record<string, never>;
+  'Catalog-viewGrid'?: Record<string, never>;
+  'Catalog.viewGrid'?: Record<string, never>;
+  'Catalog-viewList'?: Record<string, never>;
+  'Catalog.viewList'?: Record<string, never>;
+  'Catalog-viewMode'?: Record<string, never>;
+  'Catalog.viewMode'?: Record<string, never>;
   'Checkout-address'?: Record<string, never>;
   'Checkout.address'?: Record<string, never>;
   'Checkout-backToCatalog'?: Record<string, never>;
@@ -1278,6 +1600,14 @@ export interface AppMessageArgs {
   'Checkout.contactSection'?: Record<string, never>;
   'Checkout-country'?: Record<string, never>;
   'Checkout.country'?: Record<string, never>;
+  'Checkout-deliveryCountryApply'?: Record<string, never>;
+  'Checkout.deliveryCountryApply'?: Record<string, never>;
+  'Checkout-deliveryCountryApplyHint'?: Record<string, never>;
+  'Checkout.deliveryCountryApplyHint'?: Record<string, never>;
+  'Checkout-deliveryCountryCode'?: Record<string, never>;
+  'Checkout.deliveryCountryCode'?: Record<string, never>;
+  'Checkout-deliveryCountryUnconfirmed'?: Record<string, never>;
+  'Checkout.deliveryCountryUnconfirmed'?: Record<string, never>;
   'Checkout-deliveryGroupsUnavailable'?: Record<string, never>;
   'Checkout.deliveryGroupsUnavailable'?: Record<string, never>;
   'Checkout-deliveryNoOptions'?: Record<string, never>;
@@ -1386,10 +1716,64 @@ export interface AppMessageArgs {
   'Comments.composer.success'?: Record<string, never>;
   'Comments-composer-title'?: Record<string, never>;
   'Comments.composer.title'?: Record<string, never>;
+  'data-table-bulk-error'?: Record<string, never>;
+  'data.table.bulk.error'?: Record<string, never>;
+  'data-table-clear-selection'?: Record<string, never>;
+  'data.table.clear.selection'?: Record<string, never>;
+  'data-table-empty'?: Record<string, never>;
+  'data.table.empty'?: Record<string, never>;
+  'data-table-export-csv'?: Record<string, never>;
+  'data.table.export.csv'?: Record<string, never>;
+  'data-table-export-selection-csv'?: Record<string, never>;
+  'data.table.export.selection.csv'?: Record<string, never>;
+  'data-table-infinite-mode'?: Record<string, never>;
+  'data.table.infinite.mode'?: Record<string, never>;
+  'data-table-load-more'?: Record<string, never>;
+  'data.table.load.more'?: Record<string, never>;
+  'data-table-load-previous'?: Record<string, never>;
+  'data.table.load.previous'?: Record<string, never>;
   'data-table-move-column': { 'column': string | number | Date };
   'data.table.move.column': { 'column': string | number | Date };
+  'data-table-next-page'?: Record<string, never>;
+  'data.table.next.page'?: Record<string, never>;
+  'data-table-page-jump'?: Record<string, never>;
+  'data.table.page.jump'?: Record<string, never>;
+  'data-table-page-jump-error': { 'pages': string | number | Date };
+  'data.table.page.jump.error': { 'pages': string | number | Date };
+  'data-table-page-jump-label'?: Record<string, never>;
+  'data.table.page.jump.label'?: Record<string, never>;
+  'data-table-page-number': { 'page': string | number | Date };
+  'data.table.page.number': { 'page': string | number | Date };
+  'data-table-page-of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data.table.page.of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data-table-paged-mode'?: Record<string, never>;
+  'data.table.paged.mode'?: Record<string, never>;
+  'data-table-pagination'?: Record<string, never>;
+  'data.table.pagination'?: Record<string, never>;
+  'data-table-pagination-mode'?: Record<string, never>;
+  'data.table.pagination.mode'?: Record<string, never>;
+  'data-table-previous-page'?: Record<string, never>;
+  'data.table.previous.page'?: Record<string, never>;
+  'data-table-range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data.table.range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
   'data-table-reset-column-order'?: Record<string, never>;
   'data.table.reset.column.order'?: Record<string, never>;
+  'data-table-reset-layout'?: Record<string, never>;
+  'data.table.reset.layout'?: Record<string, never>;
+  'data-table-resize-column': { 'column': string | number | Date };
+  'data.table.resize.column': { 'column': string | number | Date };
+  'data-table-rows-per-page'?: Record<string, never>;
+  'data.table.rows.per.page'?: Record<string, never>;
+  'data-table-select-filtered': { 'total': string | number | Date };
+  'data.table.select.filtered': { 'total': string | number | Date };
+  'data-table-select-page'?: Record<string, never>;
+  'data.table.select.page'?: Record<string, never>;
+  'data-table-select-row'?: Record<string, never>;
+  'data.table.select.row'?: Record<string, never>;
+  'data-table-selected-rows': { 'total': string | number | Date };
+  'data.table.selected.rows': { 'total': string | number | Date };
+  'data-table-toggle-columns'?: Record<string, never>;
+  'data.table.toggle.columns'?: Record<string, never>;
   'Forum-allTopics'?: Record<string, never>;
   'Forum.allTopics'?: Record<string, never>;
   'Forum-allTopicsHint'?: Record<string, never>;
@@ -1734,6 +2118,8 @@ export interface AppMessageArgs {
   'PageBuilder.cartUnavailable'?: Record<string, never>;
   'PageBuilder-catalogHandoffError'?: Record<string, never>;
   'PageBuilder.catalogHandoffError'?: Record<string, never>;
+  'PageBuilder-productHandoffError'?: Record<string, never>;
+  'PageBuilder.productHandoffError'?: Record<string, never>;
   'Pricing-badge'?: Record<string, never>;
   'Pricing.badge'?: Record<string, never>;
   'Pricing-clearSelection'?: Record<string, never>;
@@ -1762,8 +2148,22 @@ export interface AppMessageArgs {
   'Product.addedToCart'?: Record<string, never>;
   'Product-addToCart'?: Record<string, never>;
   'Product.addToCart'?: Record<string, never>;
+  'Product-availabilityInStock'?: Record<string, never>;
+  'Product.availabilityInStock'?: Record<string, never>;
+  'Product-availabilityOutOfStock'?: Record<string, never>;
+  'Product.availabilityOutOfStock'?: Record<string, never>;
+  'Product-availabilityQuantityUnavailable'?: Record<string, never>;
+  'Product.availabilityQuantityUnavailable'?: Record<string, never>;
+  'Product-availabilityToOrder'?: Record<string, never>;
+  'Product.availabilityToOrder'?: Record<string, never>;
   'Product-backToCatalog'?: Record<string, never>;
   'Product.backToCatalog'?: Record<string, never>;
+  'Product-breadcrumbCatalog'?: Record<string, never>;
+  'Product.breadcrumbCatalog'?: Record<string, never>;
+  'Product-breadcrumbHome'?: Record<string, never>;
+  'Product.breadcrumbHome'?: Record<string, never>;
+  'Product-breadcrumbLabel'?: Record<string, never>;
+  'Product.breadcrumbLabel'?: Record<string, never>;
   'Product-bundleBadge'?: Record<string, never>;
   'Product.bundleBadge'?: Record<string, never>;
   'Product-bundleIncludes'?: Record<string, never>;
@@ -1826,26 +2226,70 @@ export interface AppMessageArgs {
   'Product.description'?: Record<string, never>;
   'Product-details'?: Record<string, never>;
   'Product.details'?: Record<string, never>;
+  'Product-galleryClose'?: Record<string, never>;
+  'Product.galleryClose'?: Record<string, never>;
   'Product-galleryEmpty'?: Record<string, never>;
   'Product.galleryEmpty'?: Record<string, never>;
+  'Product-galleryEnlarge'?: Record<string, never>;
+  'Product.galleryEnlarge'?: Record<string, never>;
   'Product-galleryImage': { 'number': string | number | Date };
   'Product.galleryImage': { 'number': string | number | Date };
+  'Product-galleryNext'?: Record<string, never>;
+  'Product.galleryNext'?: Record<string, never>;
+  'Product-galleryOpenImage'?: Record<string, never>;
+  'Product.galleryOpenImage'?: Record<string, never>;
+  'Product-galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
+  'Product.galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
+  'Product-galleryPrevious'?: Record<string, never>;
+  'Product.galleryPrevious'?: Record<string, never>;
   'Product-galleryTitle'?: Record<string, never>;
   'Product.galleryTitle'?: Record<string, never>;
+  'Product-galleryZoom'?: Record<string, never>;
+  'Product.galleryZoom'?: Record<string, never>;
+  'Product-galleryZoomViewport'?: Record<string, never>;
+  'Product.galleryZoomViewport'?: Record<string, never>;
+  'Product-pageSections'?: Record<string, never>;
+  'Product.pageSections'?: Record<string, never>;
   'Product-pricingUnavailable'?: Record<string, never>;
   'Product.pricingUnavailable'?: Record<string, never>;
   'Product-pricingUnpriced'?: Record<string, never>;
   'Product.pricingUnpriced'?: Record<string, never>;
+  'Product-primaryBrandLabel'?: Record<string, never>;
+  'Product.primaryBrandLabel'?: Record<string, never>;
+  'Product-primaryCategoryLabel'?: Record<string, never>;
+  'Product.primaryCategoryLabel'?: Record<string, never>;
+  'Product-productAccessories'?: Record<string, never>;
+  'Product.productAccessories'?: Record<string, never>;
   'Product-purchaseTitle'?: Record<string, never>;
   'Product.purchaseTitle'?: Record<string, never>;
   'Product-quantity'?: Record<string, never>;
   'Product.quantity'?: Record<string, never>;
+  'Product-quantityDecrease'?: Record<string, never>;
+  'Product.quantityDecrease'?: Record<string, never>;
+  'Product-quantityIncrease'?: Record<string, never>;
+  'Product.quantityIncrease'?: Record<string, never>;
+  'Product-relatedProducts'?: Record<string, never>;
+  'Product.relatedProducts'?: Record<string, never>;
+  'Product-sameBrandProducts'?: Record<string, never>;
+  'Product.sameBrandProducts'?: Record<string, never>;
   'Product-selectVariant'?: Record<string, never>;
   'Product.selectVariant'?: Record<string, never>;
+  'Product-shareCopied'?: Record<string, never>;
+  'Product.shareCopied'?: Record<string, never>;
+  'Product-shareCopy'?: Record<string, never>;
+  'Product.shareCopy'?: Record<string, never>;
+  'Product-shareLabel'?: Record<string, never>;
+  'Product.shareLabel'?: Record<string, never>;
+  'Product-shareManual'?: Record<string, never>;
+  'Product.shareManual'?: Record<string, never>;
+  'Product-shareUnavailable'?: Record<string, never>;
+  'Product.shareUnavailable'?: Record<string, never>;
   'Product-shipping'?: Record<string, never>;
   'Product.shipping'?: Record<string, never>;
   'Product-sku'?: Record<string, never>;
   'Product.sku'?: Record<string, never>;
+  'Product-tagsLabel'?: Record<string, never>;
+  'Product.tagsLabel'?: Record<string, never>;
   'Product-untitled'?: Record<string, never>;
   'Product.untitled'?: Record<string, never>;
   'Product-vendor'?: Record<string, never>;
@@ -1928,6 +2372,8 @@ export interface AppMessageArgs {
   'richText.strike'?: Record<string, never>;
   'richText-undo'?: Record<string, never>;
   'richText.undo'?: Record<string, never>;
+  'SectionIndex-languages'?: Record<string, never>;
+  'SectionIndex.languages'?: Record<string, never>;
   'Storefront-alertDescription'?: Record<string, never>;
   'Storefront.alertDescription'?: Record<string, never>;
   'Storefront-alertTitle'?: Record<string, never>;
@@ -1964,6 +2410,8 @@ export interface AppMessageArgs {
   'Storefront.primaryCta'?: Record<string, never>;
   'Storefront-secondaryCta'?: Record<string, never>;
   'Storefront.secondaryCta'?: Record<string, never>;
+  'Storefront-sectionNavigation'?: Record<string, never>;
+  'Storefront.sectionNavigation'?: Record<string, never>;
   'Storefront-subtitle'?: Record<string, never>;
   'Storefront.subtitle'?: Record<string, never>;
   'Storefront-title'?: Record<string, never>;
@@ -2195,14 +2643,54 @@ export interface AppMessages {
   'Cart.unconfirmedError': Record<string, never>;
   'Cart-unitPrice': Record<string, never>;
   'Cart.unitPrice': Record<string, never>;
+  'Catalog-activeBrandFilter': Record<string, never>;
+  'Catalog.activeBrandFilter': Record<string, never>;
+  'Catalog-activeTagFilter': Record<string, never>;
+  'Catalog.activeTagFilter': Record<string, never>;
   'Catalog-allCategories': Record<string, never>;
   'Catalog.allCategories': Record<string, never>;
+  'Catalog-appliedFilters': Record<string, never>;
+  'Catalog.appliedFilters': Record<string, never>;
+  'Catalog-appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
+  'Catalog.appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
+  'Catalog-appliedSearchLabel': Record<string, never>;
+  'Catalog.appliedSearchLabel': Record<string, never>;
+  'Catalog-applyAttributeFilters': Record<string, never>;
+  'Catalog.applyAttributeFilters': Record<string, never>;
+  'Catalog-attributeFiltersHelp': Record<string, never>;
+  'Catalog.attributeFiltersHelp': Record<string, never>;
+  'Catalog-attributeFiltersLabel': Record<string, never>;
+  'Catalog.attributeFiltersLabel': Record<string, never>;
+  'Catalog-brandDirectoryEmpty': Record<string, never>;
+  'Catalog.brandDirectoryEmpty': Record<string, never>;
+  'Catalog-brandDirectoryMore': Record<string, never>;
+  'Catalog.brandDirectoryMore': Record<string, never>;
+  'Catalog-brandDirectorySearch': Record<string, never>;
+  'Catalog.brandDirectorySearch': Record<string, never>;
+  'Catalog-brandDirectoryTitle': Record<string, never>;
+  'Catalog.brandDirectoryTitle': Record<string, never>;
   'Catalog-bundleBadge': Record<string, never>;
   'Catalog.bundleBadge': Record<string, never>;
+  'Catalog-categoryNavigation': Record<string, never>;
+  'Catalog.categoryNavigation': Record<string, never>;
+  'Catalog-childCategories': Record<string, never>;
+  'Catalog.childCategories': Record<string, never>;
+  'Catalog-clearSearch': Record<string, never>;
+  'Catalog.clearSearch': Record<string, never>;
   'Catalog-empty': Record<string, never>;
   'Catalog.empty': Record<string, never>;
   'Catalog-emptyPage': Record<string, never>;
   'Catalog.emptyPage': Record<string, never>;
+  'Catalog-facetShowFewer': Record<string, never>;
+  'Catalog.facetShowFewer': Record<string, never>;
+  'Catalog-facetShowMore': Record<string, never>;
+  'Catalog.facetShowMore': Record<string, never>;
+  'Catalog-filterDisclosure': Record<string, never>;
+  'Catalog.filterDisclosure': Record<string, never>;
   'Catalog-filtersUnavailable': Record<string, never>;
   'Catalog.filtersUnavailable': Record<string, never>;
   'Catalog-firstPage': Record<string, never>;
@@ -2217,20 +2705,72 @@ export interface AppMessages {
   'Catalog.outOfStock': Record<string, never>;
   'Catalog-pageNavigation': Record<string, never>;
   'Catalog.pageNavigation': Record<string, never>;
+  'Catalog-pageNumber': { 'page': string | number | Date };
+  'Catalog.pageNumber': { 'page': string | number | Date };
+  'Catalog-pageSize': Record<string, never>;
+  'Catalog.pageSize': Record<string, never>;
+  'Catalog-pageSizeOption': { 'size': string | number | Date };
+  'Catalog.pageSizeOption': { 'size': string | number | Date };
   'Catalog-pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog.pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog-previousPage': Record<string, never>;
   'Catalog.previousPage': Record<string, never>;
+  'Catalog-priceRangeApply': Record<string, never>;
+  'Catalog.priceRangeApply': Record<string, never>;
+  'Catalog-priceRangeClear': Record<string, never>;
+  'Catalog.priceRangeClear': Record<string, never>;
+  'Catalog-priceRangeCurrency': Record<string, never>;
+  'Catalog.priceRangeCurrency': Record<string, never>;
+  'Catalog-priceRangeInvalid': Record<string, never>;
+  'Catalog.priceRangeInvalid': Record<string, never>;
+  'Catalog-priceRangeMax': Record<string, never>;
+  'Catalog.priceRangeMax': Record<string, never>;
+  'Catalog-priceRangeMin': Record<string, never>;
+  'Catalog.priceRangeMin': Record<string, never>;
+  'Catalog-priceRangeTitle': Record<string, never>;
+  'Catalog.priceRangeTitle': Record<string, never>;
+  'Catalog-priceRangeUnavailable': Record<string, never>;
+  'Catalog.priceRangeUnavailable': Record<string, never>;
   'Catalog-recentlyPublished': Record<string, never>;
   'Catalog.recentlyPublished': Record<string, never>;
+  'Catalog-recoverEmptyResults': Record<string, never>;
+  'Catalog.recoverEmptyResults': Record<string, never>;
+  'Catalog-removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog.removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog-removeAppliedPrice': { 'price': string | number | Date };
+  'Catalog.removeAppliedPrice': { 'price': string | number | Date };
+  'Catalog-removeBrandFilter': Record<string, never>;
+  'Catalog.removeBrandFilter': Record<string, never>;
+  'Catalog-removeTagFilter': Record<string, never>;
+  'Catalog.removeTagFilter': Record<string, never>;
   'Catalog-resetFilters': Record<string, never>;
   'Catalog.resetFilters': Record<string, never>;
+  'Catalog-resultsRegion': Record<string, never>;
+  'Catalog.resultsRegion': Record<string, never>;
   'Catalog-saleBadge': Record<string, never>;
   'Catalog.saleBadge': Record<string, never>;
   'Catalog-searchPlaceholder': Record<string, never>;
   'Catalog.searchPlaceholder': Record<string, never>;
   'Catalog-searchSubmit': Record<string, never>;
   'Catalog.searchSubmit': Record<string, never>;
+  'Catalog-shopBrowseCategories': Record<string, never>;
+  'Catalog.shopBrowseCategories': Record<string, never>;
+  'Catalog-shopCategoriesUnavailable': Record<string, never>;
+  'Catalog.shopCategoriesUnavailable': Record<string, never>;
+  'Catalog-shopEmpty': Record<string, never>;
+  'Catalog.shopEmpty': Record<string, never>;
+  'Catalog-shopLanguages': Record<string, never>;
+  'Catalog.shopLanguages': Record<string, never>;
+  'Catalog-shopOpenCategory': { 'category': string | number | Date };
+  'Catalog.shopOpenCategory': { 'category': string | number | Date };
+  'Catalog-shopPublicationUnavailable': Record<string, never>;
+  'Catalog.shopPublicationUnavailable': Record<string, never>;
+  'Catalog-shopRetry': Record<string, never>;
+  'Catalog.shopRetry': Record<string, never>;
+  'Catalog-shopTitle': Record<string, never>;
+  'Catalog.shopTitle': Record<string, never>;
+  'Catalog-siblingCategories': Record<string, never>;
+  'Catalog.siblingCategories': Record<string, never>;
   'Catalog-sortBy': Record<string, never>;
   'Catalog.sortBy': Record<string, never>;
   'Catalog-sortCreated': Record<string, never>;
@@ -2249,6 +2789,12 @@ export interface AppMessages {
   'Catalog.unavailable': Record<string, never>;
   'Catalog-viewAll': Record<string, never>;
   'Catalog.viewAll': Record<string, never>;
+  'Catalog-viewGrid': Record<string, never>;
+  'Catalog.viewGrid': Record<string, never>;
+  'Catalog-viewList': Record<string, never>;
+  'Catalog.viewList': Record<string, never>;
+  'Catalog-viewMode': Record<string, never>;
+  'Catalog.viewMode': Record<string, never>;
   'Checkout-address': Record<string, never>;
   'Checkout.address': Record<string, never>;
   'Checkout-backToCatalog': Record<string, never>;
@@ -2263,6 +2809,14 @@ export interface AppMessages {
   'Checkout.contactSection': Record<string, never>;
   'Checkout-country': Record<string, never>;
   'Checkout.country': Record<string, never>;
+  'Checkout-deliveryCountryApply': Record<string, never>;
+  'Checkout.deliveryCountryApply': Record<string, never>;
+  'Checkout-deliveryCountryApplyHint': Record<string, never>;
+  'Checkout.deliveryCountryApplyHint': Record<string, never>;
+  'Checkout-deliveryCountryCode': Record<string, never>;
+  'Checkout.deliveryCountryCode': Record<string, never>;
+  'Checkout-deliveryCountryUnconfirmed': Record<string, never>;
+  'Checkout.deliveryCountryUnconfirmed': Record<string, never>;
   'Checkout-deliveryGroupsUnavailable': Record<string, never>;
   'Checkout.deliveryGroupsUnavailable': Record<string, never>;
   'Checkout-deliveryNoOptions': Record<string, never>;
@@ -2371,10 +2925,64 @@ export interface AppMessages {
   'Comments.composer.success': Record<string, never>;
   'Comments-composer-title': Record<string, never>;
   'Comments.composer.title': Record<string, never>;
+  'data-table-bulk-error': Record<string, never>;
+  'data.table.bulk.error': Record<string, never>;
+  'data-table-clear-selection': Record<string, never>;
+  'data.table.clear.selection': Record<string, never>;
+  'data-table-empty': Record<string, never>;
+  'data.table.empty': Record<string, never>;
+  'data-table-export-csv': Record<string, never>;
+  'data.table.export.csv': Record<string, never>;
+  'data-table-export-selection-csv': Record<string, never>;
+  'data.table.export.selection.csv': Record<string, never>;
+  'data-table-infinite-mode': Record<string, never>;
+  'data.table.infinite.mode': Record<string, never>;
+  'data-table-load-more': Record<string, never>;
+  'data.table.load.more': Record<string, never>;
+  'data-table-load-previous': Record<string, never>;
+  'data.table.load.previous': Record<string, never>;
   'data-table-move-column': { 'column': string | number | Date };
   'data.table.move.column': { 'column': string | number | Date };
+  'data-table-next-page': Record<string, never>;
+  'data.table.next.page': Record<string, never>;
+  'data-table-page-jump': Record<string, never>;
+  'data.table.page.jump': Record<string, never>;
+  'data-table-page-jump-error': { 'pages': string | number | Date };
+  'data.table.page.jump.error': { 'pages': string | number | Date };
+  'data-table-page-jump-label': Record<string, never>;
+  'data.table.page.jump.label': Record<string, never>;
+  'data-table-page-number': { 'page': string | number | Date };
+  'data.table.page.number': { 'page': string | number | Date };
+  'data-table-page-of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data.table.page.of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data-table-paged-mode': Record<string, never>;
+  'data.table.paged.mode': Record<string, never>;
+  'data-table-pagination': Record<string, never>;
+  'data.table.pagination': Record<string, never>;
+  'data-table-pagination-mode': Record<string, never>;
+  'data.table.pagination.mode': Record<string, never>;
+  'data-table-previous-page': Record<string, never>;
+  'data.table.previous.page': Record<string, never>;
+  'data-table-range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data.table.range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
   'data-table-reset-column-order': Record<string, never>;
   'data.table.reset.column.order': Record<string, never>;
+  'data-table-reset-layout': Record<string, never>;
+  'data.table.reset.layout': Record<string, never>;
+  'data-table-resize-column': { 'column': string | number | Date };
+  'data.table.resize.column': { 'column': string | number | Date };
+  'data-table-rows-per-page': Record<string, never>;
+  'data.table.rows.per.page': Record<string, never>;
+  'data-table-select-filtered': { 'total': string | number | Date };
+  'data.table.select.filtered': { 'total': string | number | Date };
+  'data-table-select-page': Record<string, never>;
+  'data.table.select.page': Record<string, never>;
+  'data-table-select-row': Record<string, never>;
+  'data.table.select.row': Record<string, never>;
+  'data-table-selected-rows': { 'total': string | number | Date };
+  'data.table.selected.rows': { 'total': string | number | Date };
+  'data-table-toggle-columns': Record<string, never>;
+  'data.table.toggle.columns': Record<string, never>;
   'Forum-allTopics': Record<string, never>;
   'Forum.allTopics': Record<string, never>;
   'Forum-allTopicsHint': Record<string, never>;
@@ -2719,6 +3327,8 @@ export interface AppMessages {
   'PageBuilder.cartUnavailable': Record<string, never>;
   'PageBuilder-catalogHandoffError': Record<string, never>;
   'PageBuilder.catalogHandoffError': Record<string, never>;
+  'PageBuilder-productHandoffError': Record<string, never>;
+  'PageBuilder.productHandoffError': Record<string, never>;
   'Pricing-badge': Record<string, never>;
   'Pricing.badge': Record<string, never>;
   'Pricing-clearSelection': Record<string, never>;
@@ -2747,8 +3357,22 @@ export interface AppMessages {
   'Product.addedToCart': Record<string, never>;
   'Product-addToCart': Record<string, never>;
   'Product.addToCart': Record<string, never>;
+  'Product-availabilityInStock': Record<string, never>;
+  'Product.availabilityInStock': Record<string, never>;
+  'Product-availabilityOutOfStock': Record<string, never>;
+  'Product.availabilityOutOfStock': Record<string, never>;
+  'Product-availabilityQuantityUnavailable': Record<string, never>;
+  'Product.availabilityQuantityUnavailable': Record<string, never>;
+  'Product-availabilityToOrder': Record<string, never>;
+  'Product.availabilityToOrder': Record<string, never>;
   'Product-backToCatalog': Record<string, never>;
   'Product.backToCatalog': Record<string, never>;
+  'Product-breadcrumbCatalog': Record<string, never>;
+  'Product.breadcrumbCatalog': Record<string, never>;
+  'Product-breadcrumbHome': Record<string, never>;
+  'Product.breadcrumbHome': Record<string, never>;
+  'Product-breadcrumbLabel': Record<string, never>;
+  'Product.breadcrumbLabel': Record<string, never>;
   'Product-bundleBadge': Record<string, never>;
   'Product.bundleBadge': Record<string, never>;
   'Product-bundleIncludes': Record<string, never>;
@@ -2811,26 +3435,70 @@ export interface AppMessages {
   'Product.description': Record<string, never>;
   'Product-details': Record<string, never>;
   'Product.details': Record<string, never>;
+  'Product-galleryClose': Record<string, never>;
+  'Product.galleryClose': Record<string, never>;
   'Product-galleryEmpty': Record<string, never>;
   'Product.galleryEmpty': Record<string, never>;
+  'Product-galleryEnlarge': Record<string, never>;
+  'Product.galleryEnlarge': Record<string, never>;
   'Product-galleryImage': { 'number': string | number | Date };
   'Product.galleryImage': { 'number': string | number | Date };
+  'Product-galleryNext': Record<string, never>;
+  'Product.galleryNext': Record<string, never>;
+  'Product-galleryOpenImage': Record<string, never>;
+  'Product.galleryOpenImage': Record<string, never>;
+  'Product-galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
+  'Product.galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
+  'Product-galleryPrevious': Record<string, never>;
+  'Product.galleryPrevious': Record<string, never>;
   'Product-galleryTitle': Record<string, never>;
   'Product.galleryTitle': Record<string, never>;
+  'Product-galleryZoom': Record<string, never>;
+  'Product.galleryZoom': Record<string, never>;
+  'Product-galleryZoomViewport': Record<string, never>;
+  'Product.galleryZoomViewport': Record<string, never>;
+  'Product-pageSections': Record<string, never>;
+  'Product.pageSections': Record<string, never>;
   'Product-pricingUnavailable': Record<string, never>;
   'Product.pricingUnavailable': Record<string, never>;
   'Product-pricingUnpriced': Record<string, never>;
   'Product.pricingUnpriced': Record<string, never>;
+  'Product-primaryBrandLabel': Record<string, never>;
+  'Product.primaryBrandLabel': Record<string, never>;
+  'Product-primaryCategoryLabel': Record<string, never>;
+  'Product.primaryCategoryLabel': Record<string, never>;
+  'Product-productAccessories': Record<string, never>;
+  'Product.productAccessories': Record<string, never>;
   'Product-purchaseTitle': Record<string, never>;
   'Product.purchaseTitle': Record<string, never>;
   'Product-quantity': Record<string, never>;
   'Product.quantity': Record<string, never>;
+  'Product-quantityDecrease': Record<string, never>;
+  'Product.quantityDecrease': Record<string, never>;
+  'Product-quantityIncrease': Record<string, never>;
+  'Product.quantityIncrease': Record<string, never>;
+  'Product-relatedProducts': Record<string, never>;
+  'Product.relatedProducts': Record<string, never>;
+  'Product-sameBrandProducts': Record<string, never>;
+  'Product.sameBrandProducts': Record<string, never>;
   'Product-selectVariant': Record<string, never>;
   'Product.selectVariant': Record<string, never>;
+  'Product-shareCopied': Record<string, never>;
+  'Product.shareCopied': Record<string, never>;
+  'Product-shareCopy': Record<string, never>;
+  'Product.shareCopy': Record<string, never>;
+  'Product-shareLabel': Record<string, never>;
+  'Product.shareLabel': Record<string, never>;
+  'Product-shareManual': Record<string, never>;
+  'Product.shareManual': Record<string, never>;
+  'Product-shareUnavailable': Record<string, never>;
+  'Product.shareUnavailable': Record<string, never>;
   'Product-shipping': Record<string, never>;
   'Product.shipping': Record<string, never>;
   'Product-sku': Record<string, never>;
   'Product.sku': Record<string, never>;
+  'Product-tagsLabel': Record<string, never>;
+  'Product.tagsLabel': Record<string, never>;
   'Product-untitled': Record<string, never>;
   'Product.untitled': Record<string, never>;
   'Product-vendor': Record<string, never>;
@@ -2913,6 +3581,8 @@ export interface AppMessages {
   'richText.strike': Record<string, never>;
   'richText-undo': Record<string, never>;
   'richText.undo': Record<string, never>;
+  'SectionIndex-languages': Record<string, never>;
+  'SectionIndex.languages': Record<string, never>;
   'Storefront-alertDescription': Record<string, never>;
   'Storefront.alertDescription': Record<string, never>;
   'Storefront-alertTitle': Record<string, never>;
@@ -2949,6 +3619,8 @@ export interface AppMessages {
   'Storefront.primaryCta': Record<string, never>;
   'Storefront-secondaryCta': Record<string, never>;
   'Storefront.secondaryCta': Record<string, never>;
+  'Storefront-sectionNavigation': Record<string, never>;
+  'Storefront.sectionNavigation': Record<string, never>;
   'Storefront-subtitle': Record<string, never>;
   'Storefront.subtitle': Record<string, never>;
   'Storefront-title': Record<string, never>;

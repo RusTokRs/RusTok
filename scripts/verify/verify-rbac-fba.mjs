@@ -26,7 +26,7 @@ try {
   validateProviderRegistryBaseline({
     registry,
     expectedModule: 'rbac',
-    expectedContractVersion: 'rbac.permission_decision.v1',
+    expectedContractId: 'rbac.permission_decision',
     allowedStatuses: ['in_progress', 'boundary_ready'],
   });
 } catch (error) {
@@ -36,7 +36,7 @@ const [port] = registry.ports ?? [];
 if (!port || port.name !== 'RbacPermissionDecisionPort') fail('RbacPermissionDecisionPort missing');
 if (!port.operations.includes('check_permissions')) fail('port lacks check_permissions');
 if (port.deadline_required !== true || port.idempotency_required !== false) fail('permission decision must be read-like with deadline semantics');
-if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/rbac-fba-registry.json"') || !manifest.includes('contract_version = "rbac.permission_decision.v1"')) fail('manifest metadata drift');
+if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/rbac-fba-registry.json"') || !manifest.includes('contract_id = "rbac.permission_decision"') || /^[ 	]*contract_version\s*=/m.test(manifest)) fail('manifest metadata drift');
 if (!cargo.includes('rustok-api.workspace = true')) fail('Cargo.toml must depend on rustok-api');
 {
   // The registry names the ports consumers import; the crate root has to publish exactly those,
@@ -63,13 +63,13 @@ if (!contractDependencies.includes('rustok-core = { workspace = true, optional =
 if (!plan.includes('- FBA status: `boundary_ready`') || !plan.includes(registryPath) || !plan.includes('RbacPermissionDecisionPort') || !plan.includes('rbac-contract-test-static-matrix.json') || !plan.includes(registry.evidence.runtime_order_smoke)) fail('local plan FBA evidence drift');
 if (!central.includes('| `rbac` |') || !central.includes(registryPath) || !central.includes(registry.evidence.runtime_order_smoke) || !central.includes('`in_progress` | `boundary_ready`')) fail('central readiness board drift');
 if (evidence.schema_version !== 1 || evidence.module !== 'rbac' || evidence.status !== 'static_matrix_locked') fail('evidence identity drift');
-if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-rbac-fba.mjs' || evidence.contract_version !== registry.contract_version) fail('evidence source/runner/version drift');
+if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-rbac-fba.mjs' || evidence.contract_id !== registry.contract_id || Object.hasOwn(evidence, 'contract_version')) fail('evidence source/runner/contract identity drift');
 if (!sameSet(evidence.profiles, registry.contract_tests.profiles)) fail('evidence profile drift');
 const registryCase = registry.contract_tests.cases.find((entry) => entry.operation === 'check_permissions');
 const evidenceCase = evidence.cases.find((entry) => entry.operation === 'check_permissions');
 if (!registryCase || !evidenceCase || evidenceCase.execution_status !== 'static_locked_runtime_pending' || !sameSet(evidenceCase.assertions, registryCase.assertions)) fail('check_permissions evidence case drift');
 if (!sameSet(evidence.fallback_smoke.profiles, registry.contract_tests.fallback_smoke.profiles)) fail('fallback profile drift');
-if (runtimeSmoke.generated_from !== registryPath || runtimeSmoke.runner !== registry.evidence.runtime_order_smoke_runner || runtimeSmoke.status !== 'executable_no_compile' || runtimeSmoke.contract_version !== registry.contract_version) fail('runtime order smoke header drift');
+if (runtimeSmoke.generated_from !== registryPath || runtimeSmoke.runner !== registry.evidence.runtime_order_smoke_runner || runtimeSmoke.status !== 'executable_no_compile' || runtimeSmoke.contract_id !== registry.contract_id || Object.hasOwn(runtimeSmoke, 'contract_version')) fail('runtime order smoke header drift');
 if (!sameSet(runtimeSmoke.fallback_profiles, registry.contract_tests.fallback_smoke.profiles)) fail('runtime order fallback profile drift');
 if (!sameSet(runtimeSmoke.degraded_modes, registry.contract_tests.fallback_smoke.degraded_modes)) fail('runtime order degraded mode drift');
 const runtimeCase = runtimeSmoke.cases.find((entry) => entry.operation === 'check_permissions');

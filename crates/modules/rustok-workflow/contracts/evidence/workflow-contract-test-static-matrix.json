@@ -4,7 +4,7 @@
   "status": "static_matrix_locked",
   "generated_from": "crates/modules/rustok-workflow/contracts/workflow-fba-registry.json",
   "runner": "scripts/verify/verify-workflow-fba.mjs",
-  "contract_version": "workflow.read_projection.v1",
+  "contract_id": "workflow.read_projection",
   "profiles": ["in_process", "remote_adapter_placeholder"],
   "cases": [
     {
