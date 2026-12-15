@@ -331,6 +331,20 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
             || a.zip(b).is_some_and(|(a, b)| !a.is_disjoint(b))
     }
 
+    /// Require both bindings to have known, disjoint local reference sets.
+    /// Unknown aliases are not interpreted as proof that two receivers differ.
+    /// This is syntactic local-place evidence, not runtime object identity.
+    pub(super) fn observed_reference_disjoint(&self, left: BindingId, right: BindingId) -> bool {
+        let Some(entries) = &self.facts else { return false; };
+        let (Some(a), Some(b)) = (entries.get(&left), entries.get(&right)) else { return false; };
+        let (Aliases::Local(a_targets), Aliases::Local(b_targets)) = (&a.aliases, &b.aliases)
+            else { return false; };
+        a_targets.is_disjoint(b_targets)
+            && !a_targets.contains(&right)
+            && !b_targets.contains(&left)
+            && a.possible_aliases.is_disjoint(&b.possible_aliases)
+    }
+
     pub(super) fn entries(&self) -> usize {
         self.entries
     }
@@ -417,6 +431,35 @@ mod tests {
         let mut result = TestState::entry();
         result.replace(binding, facts).unwrap();
         result
+    }
+
+    #[test]
+    fn reference_disjointness_requires_known_local_nonoverlapping_alias_sets() {
+        let (first, second) = bindings();
+        let third = BindingId(2);
+        let fourth = BindingId(3);
+        let unknown = BindingId(4);
+        let mut flow = TestState::entry();
+
+        let mut first_ref = BindingFacts::new(Origins::definition(DefinitionId(0)), Constant::Unknown);
+        first_ref.aliases = Aliases::local(first);
+        first_ref.possible_aliases.insert(first);
+        flow.replace(second, first_ref).unwrap();
+
+        let mut same_ref = BindingFacts::new(Origins::definition(DefinitionId(1)), Constant::Unknown);
+        same_ref.aliases = Aliases::local(first);
+        same_ref.possible_aliases.insert(first);
+        flow.replace(third, same_ref).unwrap();
+
+        let mut other_ref = BindingFacts::new(Origins::definition(DefinitionId(2)), Constant::Unknown);
+        other_ref.aliases = Aliases::local(fourth);
+        other_ref.possible_aliases.insert(fourth);
+        flow.replace(fourth, other_ref).unwrap();
+
+        assert!(!flow.observed_reference_disjoint(second, third));
+        assert!(flow.observed_reference_disjoint(second, fourth));
+        flow.replace(unknown, BindingFacts::unknown()).unwrap();
+        assert!(!flow.observed_reference_disjoint(second, unknown));
     }
 
     #[test]

@@ -1756,7 +1756,7 @@ pub(crate) fn visit_success_before_mutations(
                     if work.charge(source_state.entries() + 1).is_err() { return true; }
                     let Some(origins) = source_state.origins_for(receiver_binding) else { continue; };
                     if origins.known() != Some(receiver_definition)
-                        || source_state.observed_reference_overlap(base_binding, receiver_binding) {
+                        || !source_state.observed_reference_disjoint(base_binding, receiver_binding) {
                         continue;
                     }
                 }
