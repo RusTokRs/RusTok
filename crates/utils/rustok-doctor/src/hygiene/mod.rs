@@ -1582,7 +1582,8 @@ fn check_rules(
     if has_unprepared_sql
         && !test_context
         && !scan.migration
-        && (syntax.contains("execute_unprepared") || text.contains('='))
+        && (syntax.contains("execute_unprepared") || text.contains('=')
+            || syntax.contains("push_str") || syntax.contains("clear"))
     {
         let code_window = scan.code_window(index, 16);
         let syntax_window = scan.syntax_window(index, 16);

@@ -3342,6 +3342,46 @@ fn select_review_requires_a_call_in_a_tokio_shaped_macro() {
 }
 
 #[test]
+fn sql_interpolation_tracks_direct_appends_and_scope_sensitive_clears() {
+    let source = r#"fn run(db: Db, input: &str) {
+    let mut sql = String::new();
+    {
+        sql.push_str(&format!("SELECT {}", input));
+    }
+    db.execute_unprepared(&sql);
+    if condition {
+        sql.clear();
+    }
+    db.execute_unprepared(&sql);
+    sql.clear();
+    db.execute_unprepared(&sql);
+    let fragment = format!(" WHERE id = {}", input);
+    sql += &fragment;
+    db.execute_unprepared(&sql);
+    {
+        let mut sql = String::new();
+        sql.push_str(&fragment);
+        db.execute_unprepared(&sql);
+        sql.clear();
+        db.execute_unprepared(&sql);
+    }
+    db.execute_unprepared(&sql);
+    sql.clear();
+    sql += "SELECT 1";
+    db.execute_unprepared(&sql);
+    sql += &format!(" WHERE id = {}", input);
+    db.execute_unprepared(&sql);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/sql.rs"), source);
+    let lines: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-RAW-SQL-INTERP")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [6, 10, 15, 19, 23, 28]);
+}
+
+#[test]
 fn sql_interpolation_follows_direct_aliases_and_nearest_shadow() {
     let source = r#"fn run(db: Db, input: &str) {
     let sql = format!("SELECT {}", input);

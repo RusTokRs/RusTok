@@ -127,7 +127,8 @@ pub(super) fn check(
                 .and_then(|capture| {
                     bindings.values().rev().find_map(|scope| scope.get(&capture[1]).copied())
                 });
-            if format.is_some() || existing_depth.is_some() || alias.is_some() {
+            // Keep declaration ownership even for initially unknown values.
+            if is_declaration || format.is_some() || existing_depth.is_some() || alias.is_some() {
                 let dynamic = format.map_or_else(
                     || alias.unwrap_or(false),
                     |found| dynamic_format(code, syntax, found.end() - 1),
@@ -146,6 +147,47 @@ pub(super) fn check(
                     bindings.entry(depth).or_default().insert(name.to_owned(), dynamic);
                 }
             }
+        }
+    }
+    // Track only direct, leading string-shaped mutations. In particular,
+    // an append in a nested scope can add dynamic evidence to an outer
+    // binding, but a conditional clear cannot prove it is gone.
+    let push = re!(r"^\s*([A-Za-z_]\w*)\s*\.\s*push_str\s*\(\s*&?\s*").captures(syntax);
+    let append = re!(r"^\s*([A-Za-z_]\w*)\s*\+=\s*&?\s*").captures(syntax);
+    let is_push = push.is_some();
+    if let Some(mutation) = push.or(append) {
+        let name = &mutation[1];
+        // INVARIANT: a matched capture has group zero.
+        let after = mutation.get(0).expect("mutation exists").end();
+        let value = &syntax[after..];
+        let dynamic = format_call.find_at(syntax, after)
+            .filter(|found| found.start() == after)
+            .is_some_and(|found| dynamic_format(code, syntax, found.end() - 1))
+            || {
+                let alias = if is_push {
+                    re!(r"^([A-Za-z_]\w*)\s*,?\s*\)\s*;").captures(value)
+                } else {
+                    re!(r"^([A-Za-z_]\w*)\s*;").captures(value)
+                };
+                alias.is_some_and(|capture| {
+                    bindings.values().rev().find_map(|scope| scope.get(&capture[1]))
+                        .copied().unwrap_or(false)
+                })
+            };
+        if dynamic {
+            let owner = bindings.iter().rev()
+                .find_map(|(scope_depth, scope)| scope.contains_key(name).then_some(*scope_depth))
+                .unwrap_or(depth);
+            bindings.entry(owner).or_default().insert(name.to_owned(), true);
+        }
+    }
+    if let Some(clear) = re!(r"^\s*([A-Za-z_]\w*)\s*\.\s*clear\s*\(\s*\)\s*;").captures(syntax) {
+        let name = &clear[1];
+        if let Some((owner, scope)) = bindings.iter_mut().rev()
+            .find(|(_, scope)| scope.contains_key(name))
+            && *owner == depth
+        {
+            scope.insert(name.to_owned(), false);
         }
     }
     let first_line_end = syntax.find('\n').unwrap_or(syntax.len());
