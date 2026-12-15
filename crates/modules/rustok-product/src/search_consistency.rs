@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 use rustok_core::{Error, Result};
 use rustok_search_ports::embedded::{
@@ -30,11 +32,13 @@ pub struct ProductSearchVariantAxisFacts {
 
 /// Check complete canonical membership before reducing to the filterable
 /// subset. Missing/ambiguous/detached assignments must not be hidden by an
-/// effective visibility override.
+/// effective visibility override. Reject duplicate actual combinations before
+/// reducing the tuple: distinct SKUs may share the same filterable subset.
 pub(crate) fn filter_complete_search_axis_tuple(
     configured: &[Uuid],
     values: Vec<VariantAxisValueResponse>,
-    filterable: &std::collections::HashSet<Uuid>,
+    filterable: &HashSet<Uuid>,
+    seen: &mut HashSet<Vec<(Uuid, Uuid)>>,
 ) -> CommerceResult<Vec<VariantAxisValueResponse>> {
     if values.len() != configured.len()
         || values.iter().zip(configured).any(|(value, attribute)| {
@@ -44,13 +48,31 @@ pub(crate) fn filter_complete_search_axis_tuple(
     {
         return Err(CommerceError::Validation("Incomplete or ambiguous Search SKU axis tuple".into()));
     }
+    let canonical = values
+        .iter()
+        .map(|value| (value.attribute_id, value.option_id))
+        .collect::<Vec<_>>();
+    if !seen.insert(canonical) {
+        return Err(CommerceError::Validation("Duplicate Search SKU axis tuple".into()));
+    }
     Ok(values.into_iter().filter(|value| filterable.contains(&value.attribute_id)).collect())
+}
+
+/// An admitted Product must have SKUs, and an axis-free Product has exactly
+/// one default SKU. An incomplete source graph is not an empty public result.
+pub(crate) fn validate_search_variant_cardinality(
+    axis_count: usize,
+    variant_count: usize,
+) -> CommerceResult<()> {
+    if variant_count == 0 || (axis_count == 0 && variant_count != 1) {
+        return Err(CommerceError::Validation("Invalid Search SKU cardinality".into()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod axis_facts_tests {
     use super::*;
-    use std::collections::HashSet;
 
     fn pair(attribute: u128, option: u128) -> VariantAxisValueResponse {
         VariantAxisValueResponse {
@@ -67,19 +89,49 @@ mod axis_facts_tests {
         let visible = HashSet::from([configured[1]]);
         let red = pair(1, 11);
         let medium = pair(2, 21);
+        let mut seen = HashSet::new();
         assert_eq!(filter_complete_search_axis_tuple(
-            &configured, vec![red.clone(), medium.clone()], &visible,
+            &configured, vec![red.clone(), medium.clone()], &visible, &mut seen,
         ).unwrap(), vec![medium.clone()]);
         assert!(filter_complete_search_axis_tuple(
-            &configured, vec![medium.clone()], &visible,
+            &configured, vec![medium.clone()], &visible, &mut seen,
         ).is_err());
         assert!(filter_complete_search_axis_tuple(
-            &configured, vec![red.clone(), pair(1, 12)], &visible,
+            &configured, vec![red.clone(), pair(1, 12)], &visible, &mut seen,
         ).is_err());
         assert!(filter_complete_search_axis_tuple(
-            &configured, vec![red, pair(2, 0)], &visible,
+            &configured, vec![red, pair(2, 0)], &visible, &mut seen,
         ).is_err());
-        assert!(filter_complete_search_axis_tuple(&[], vec![], &visible).unwrap().is_empty());
+        assert!(filter_complete_search_axis_tuple(&[], vec![], &visible, &mut seen).unwrap().is_empty());
+    }
+
+    #[test]
+    fn distinct_actual_tuples_can_share_the_same_filterable_subset() {
+        let configured = [Uuid::from_u128(1), Uuid::from_u128(2)];
+        let visible = HashSet::from([configured[1]]);
+        let mut seen = HashSet::new();
+        let red = vec![pair(1, 11), pair(2, 21)];
+        let blue = vec![pair(1, 12), pair(2, 21)];
+        let first = filter_complete_search_axis_tuple(
+            &configured, red.clone(), &visible, &mut seen,
+        ).unwrap();
+        let second = filter_complete_search_axis_tuple(
+            &configured, blue, &visible, &mut seen,
+        ).unwrap();
+        assert_eq!(first, second);
+        assert!(filter_complete_search_axis_tuple(
+            &configured, red, &visible, &mut seen,
+        ).is_err());
+    }
+
+    #[test]
+    fn search_requires_a_complete_sku_graph() {
+        assert!(validate_search_variant_cardinality(0, 0).is_err());
+        assert!(validate_search_variant_cardinality(0, 2).is_err());
+        assert!(validate_search_variant_cardinality(2, 0).is_err());
+        assert!(validate_search_variant_cardinality(0, 1).is_ok());
+        assert!(validate_search_variant_cardinality(2, 1).is_ok());
+        assert!(validate_search_variant_cardinality(2, 3).is_ok());
     }
 }
 

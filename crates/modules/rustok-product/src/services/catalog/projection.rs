@@ -292,6 +292,7 @@ pub async fn load_variant_axis_values<C: ConnectionTrait>(
 #[derive(FromQueryResult)]
 struct SearchAxisDefinitionRow {
     attribute_id: Uuid,
+    definition_present: bool,
     is_filterable: bool,
 }
 
@@ -317,6 +318,7 @@ impl super::CatalogService {
     ) -> CommerceResult<Option<crate::ProductSearchAxisFacts>> {
         use crate::search_consistency::{
             ProductSearchAxisFacts, ProductSearchVariantAxisFacts, filter_complete_search_axis_tuple,
+            validate_search_variant_cardinality,
         };
         if tenant_id.is_nil() || product_id.is_nil() {
             return Err(CommerceError::Validation("Invalid Search Product identity".into()));
@@ -338,7 +340,8 @@ impl super::CatalogService {
         let configured = SearchAxisDefinitionRow::find_by_statement(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
-                "SELECT axis.attribute_id, COALESCE(a.is_filterable, FALSE) AS is_filterable
+                "SELECT axis.attribute_id, (a.id IS NOT NULL) AS definition_present,
+                        COALESCE(a.is_filterable, FALSE) AS is_filterable
                  FROM product_variant_axes axis
                  LEFT JOIN product_attributes a ON a.tenant_id = axis.tenant_id
                     AND a.id = axis.attribute_id AND a.archived_at IS NULL
@@ -350,7 +353,7 @@ impl super::CatalogService {
             [tenant_id.into(), product_id.into()],
         )).all(txn).await?;
         if configured.len() > MAX_VARIANT_AXES
-            || configured.iter().any(|row| row.attribute_id.is_nil())
+            || configured.iter().any(|row| row.attribute_id.is_nil() || !row.definition_present)
             || configured.windows(2).any(|pair| pair[0].attribute_id >= pair[1].attribute_id)
         {
             return Err(CommerceError::Validation("Invalid Search axis configuration".into()));
@@ -368,6 +371,7 @@ impl super::CatalogService {
         if variants.len() > variant_limit {
             return Err(CommerceError::Validation("Search SKU projection exceeds its read bound".into()));
         }
+        validate_search_variant_cardinality(configured.len(), variants.len())?;
         let configured_ids = configured.iter().map(|row| row.attribute_id).collect::<Vec<_>>();
         let mut filterable = HashSet::new();
         if let Some(category_id) = product.primary_category_id.filter(|_| !configured.is_empty()) {
@@ -385,6 +389,7 @@ impl super::CatalogService {
             txn, tenant_id, &variant_ids, locale, fallback_locale, true,
         ).await?;
         let mut projected = Vec::with_capacity(variants.len());
+        let mut seen = HashSet::with_capacity(variants.len());
         for variant in variants {
             let source_version = u64::try_from(variant.index_revision).ok()
                 .filter(|revision| *revision > 0)
@@ -394,6 +399,7 @@ impl super::CatalogService {
             }
             let axis_values = filter_complete_search_axis_tuple(
                 &configured_ids, values.remove(&variant.id).unwrap_or_default(), &filterable,
+                &mut seen,
             )?;
             projected.push(ProductSearchVariantAxisFacts {
                 variant_id: variant.id, source_version, axis_values,

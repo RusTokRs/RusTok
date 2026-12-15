@@ -156,6 +156,22 @@ Record the result of each step here, including tests actually run, remaining ris
 and the next action. Preserve the separate category review and downstream checkout
 work.
 
+#### Step 1 — Search owner-read graph admission (2026-12-15)
+
+Owner-read graph admission continuation (2026-12-15): reject missing,
+archived or incompatible configured definitions instead of treating them as
+non-filterable; reject empty SKU graphs and multiple no-axis defaults.
+Validate actual canonical tuple uniqueness before filtering by effective
+category policy. Distinct tuples with the same filterable subset remain
+separate SKUs. Two focused unit regression definitions added; no Cargo or
+PostgreSQL execution (local tools unavailable). Existing Product and Variant
+events already refetch the parent through the direct projector; the neutral
+driver still reserves the direct product keys and excludes those rows from
+scope replacement. Do not register a second writer or switch the serving path
+until the complete owner document contract, scope ownership and query cutover
+are implemented together. Root attributes, memberships, price/stock,
+channel overrides and retired Index table removal remain open.
+
 #### Step 1 checkpoint — scoped selection contract (2026-12-15)
 
 - Starting main: `4a13f8cac02f65f624d587ee220f2093c959a994`.

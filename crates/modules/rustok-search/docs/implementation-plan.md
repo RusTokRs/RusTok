@@ -32,6 +32,20 @@ memberships, price/stock or channel overrides, and does not remove the retired
 table references below. No public query or existing document writer changes,
 and no runtime verification (Cargo unavailable).
 
+Owner-read graph admission continuation (2026-12-15): reject missing,
+archived or incompatible configured definitions instead of treating them as
+non-filterable; reject empty SKU graphs and multiple no-axis defaults.
+Validate actual canonical tuple uniqueness before filtering by effective
+category policy. Distinct tuples with the same filterable subset remain
+separate SKUs. Two focused unit regression definitions added; no Cargo or
+PostgreSQL execution (local tools unavailable). Existing Product and Variant
+events already refetch the parent through the direct projector; the neutral
+driver still reserves the direct product keys and excludes those rows from
+scope replacement. Do not register a second writer or switch the serving path
+until the complete owner document contract, scope ownership and query cutover
+are implemented together. Root attributes, memberships, price/stock,
+channel overrides and retired Index table removal remain open.
+
 - [ ] Record the source of each supported category membership, including
       Taxonomy changes. Product resolves schema and channel overrides,
       explicit false flags, localized values and typed numeric sort keys.
