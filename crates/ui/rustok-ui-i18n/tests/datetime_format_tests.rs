@@ -1279,7 +1279,9 @@ nested = { DATETIME(DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycl
         ("long", "2025-11-02T01:30:00-05:00", "01:30 GMT-05:00"),
         ("india", "2025-01-15T04:00:00Z", "09:30 GMT+05:30"),
         ("nested", "2025-01-15T04:00:00Z", "09:30 GMT+05:30"),
-        ("utc", "2025-01-15T04:00:00Z", "04:00 GMT"),
+        // ICU4X 2.2 uses a numeric localized offset even for zero.
+        // Intl uses the locale's zero-offset name ("GMT" in en-US).
+        ("utc", "2025-01-15T04:00:00Z", "04:00 GMT+0"),
     ] {
         let args = fluent_args!(date = instant);
         for result in [

@@ -227,6 +227,9 @@ Explicit time-only components can also include `timeZoneName: "shortOffset"`
 or `"longOffset"`. These require an instant, even when the zone defaults to UTC.
 The effective IANA offset is calculated from the original instant, including
 DST overlaps and gaps; ICU4X owns localized offset text and layout. The
+pinned ICU4X 2.2 formatter uses a numeric zero offset (en-US `GMT+0` for
+shortOffset) instead of Intl's zero-offset name (`GMT`). The regression suite
+records this explicit engine difference; localized output is not rewritten. The
 formatter cache includes the offset display style, not the date or zone.
 The same time-only field sets support `short`, `long`, `shortGeneric`
 and `longGeneric` zone names. ICU4X receives the IANA identity and the

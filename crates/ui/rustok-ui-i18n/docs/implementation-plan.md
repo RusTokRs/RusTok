@@ -1148,3 +1148,12 @@ custom list carriers in Fluent. All three list kinds and widths are exposed;
 static admission and runtime validation reject unsupported options and
 numeric operands. Shared vectors cover empty, singleton and contextual
 Spanish conjunctions. Runtime verification remains pending.
+
+### Verification: zero-offset presentation
+
+UI I18n Verify run 49584434277 compiled the crate and passed 34 of 35
+DATETIME tests. The remaining vector exposed ICU4X 2.2's numeric zero-offset
+presentation (en-US GMT+0), unlike Intl's GMT. Keep separate expected
+strings for this documented engine difference rather than rewriting localized
+text. The offset and instant semantics still agree; exact text parity does not.
+Full verification must continue through the remaining test binaries.
