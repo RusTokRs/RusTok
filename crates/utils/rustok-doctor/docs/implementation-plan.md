@@ -28,9 +28,11 @@ target work and evidence, not functionality that already exists.
 - D02.1 initial implementation slice: bounded graph representation, entry/exit,
   normal/cfg/unknown-exit edges and straight-line AST lowering; four fixtures
   added, not executed. No external graph dependency.
-- Next task: D02.2 explicit branching, short-circuiting, match, let-else and
-  early exits; then D02.3 loops. Opaque nodes are not reachability proofs.
-  D01 verification remains blocked; no production cutover.
+- D02.2 implementation slice: explicit if/else, short-circuit conditions,
+  let chains, match/guards, let-else, return and question-mark edges;
+  five regression fixtures added (not executed).
+- Next task: D02.3 loop headers, backedges, labels and break/continue.
+  Opaque expression internals remain unresolved; D01/D02 verification pending.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -761,6 +763,16 @@ with explicit control flow; D02.4 adds queries. Integrating per-file CFG
 budgets, binding/effect correspondence and production status is still open.
 The graph is test-compiled only and no verification has been claimed.
 
+D02.2 adds explicit if/else, short-circuit conditions and let chains,
+ordered match pattern and guard alternatives, let-else success/failure,
+return and question-mark residual edges. A terminator has no edge to its
+detached source continuation; unreachable nodes may remain in the graph.
+Only a plain wildcard is treated as an irrefutable match pattern. A failed
+let-else continuation cannot enter its successful binding. Opaque nested
+expression effects, type-dependent exhaustiveness, cfg condition removal and
+loop/label semantics remain conservative. Five fixtures cover these paths;
+actual Rust verification is pending. No production scanner change.
+
 ### D03 — Shared data-flow facts and transfer engine
 
 - [ ] D03.1 — Implement def-use/use-def links and reaching definitions over
@@ -1001,7 +1013,8 @@ be grounded in actual command output.
 | D01.4 | Implementation slice integrated; verification pending | Input main 4b630fe0a63de2b5da5db05799f02437d038ca60. Shared syntax policy, conditional subtree provenance and checked original UTF-8 range mapping; four fixtures. Span mapping is on-demand, not yet consumed by production reports. |
 | D01.5 | Source review slice integrated; verification pending | Input main abc889534410c06047543f2687b18a2c48f6541b. Corrected optional scope-local binding resolution; shared cfg predicate recursion is bounded and malformed multi-predicate cfg is not treated as test-only. Three regression fixtures. Environment rechecked: no cargo/rustc/rustfmt or checkout; tests/gates not run. |
 | D02.1 | Initial implementation slice; verification pending | Input main f8422522157968c58d2d266387049cc73a259bf7. Dense root-local graph IDs, bounded adjacency, source spans/borrowed AST, straight-line lowering and explicit cfg bypass; unsupported flow has unknown exit. Four fixtures; no runtime checks. |
-| D02.2 | Next implementation task | Lower branching, short-circuit, guards, let-else and returns/question mark explicitly. |
+| D02.2 | Implementation slice; verification pending | Input main 3c1ecd27da036901ded6e13d89178b85f302280f. Explicit conditional/guard/pattern/return/residual paths and detached continuations; five fixtures. No type-based exhaustiveness or nested opaque expression semantics. |
+| D02.3 | Next implementation task | Lower loops and labeled control transfers; preserve unknown effects. |
 | D03–D09 redesign | Not started | Follow ordered tasks above; D01/D02 execution evidence remains pending. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.

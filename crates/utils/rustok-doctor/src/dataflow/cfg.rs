@@ -2,7 +2,7 @@
 //! through supported syntax, not proofs of runtime feasibility.
 
 use proc_macro2::Span;
-use syn::{Block, Expr, Local, Stmt, spanned::Spanned};
+use syn::{BinOp, Block, Expr, Local, Pat, Stmt, spanned::Spanned};
 
 use crate::syntax::{conditional_attributes, expression_attributes, is_test_item, statement_attributes};
 
@@ -18,6 +18,13 @@ enum EdgeKind {
     Normal,
     CfgEnabled,
     CfgDisabled,
+    True,
+    False,
+    Match,
+    NoMatch,
+    TrySuccess,
+    TryResidual,
+    Return,
     UnknownExit,
 }
 
@@ -33,6 +40,11 @@ enum NodeKind<'ast> {
     Evaluate(&'ast Expr),
     Bind(&'ast Local),
     Deferred(&'ast Expr),
+    Condition(&'ast Expr),
+    Pattern(&'ast Pat),
+    PatternBind(&'ast Pat),
+    Return,
+    Try,
     Cfg,
     Join,
     /// The operation may have effects or internal control flow not modeled
@@ -122,10 +134,10 @@ impl<'ast> Graph<'ast> {
     }
 }
 
-/// The initial lowering supports straight-line blocks, simple expressions,
-/// local declarations and cfg alternatives. Unsupported control-flow shapes
-/// are opaque, with a possible normal continuation AND an unknown exit.
-/// A later slice expands these into explicit branches and terminators.
+/// Lower supported syntax into possible execution paths. Unsupported effects
+/// retain a possible normal continuation and an unknown exit. A detached
+/// continuation after a terminator preserves source nodes without making them
+/// reachable from that terminator.
 struct Lower<'ast> {
     graph: Graph<'ast>,
 }
@@ -165,6 +177,18 @@ impl<'ast> Lower<'ast> {
         let exit = self.graph.exit;
         self.graph.connect(node, exit, EdgeKind::UnknownExit)?;
         Ok(node)
+    }
+
+    fn join(&mut self, origin: Span) -> Result<NodeId, GraphError> {
+        self.graph.add(NodeKind::Join, Some(origin))
+    }
+
+    fn terminate(&mut self, from: NodeId, kind: EdgeKind, origin: Span) -> Result<NodeId, GraphError> {
+        let exit = self.graph.exit;
+        self.graph.connect(from, exit, kind)?;
+        // No edge to the detached continuation. It can only become reachable
+        // through another genuine predecessor in later lowering.
+        self.join(origin)
     }
 
     fn optional(
@@ -220,10 +244,19 @@ impl<'ast> Lower<'ast> {
 
     fn local(&mut self, local: &'ast Local, mut tail: NodeId, depth: usize) -> Result<NodeId, GraphError> {
         if let Some(init) = &local.init {
-            if init.diverge.is_some() {
-                return self.opaque(tail, local.span());
-            }
             tail = self.expr(&init.expr, tail, depth)?;
+            if let Some((_, alternative)) = &init.diverge {
+                let success = self.join(local.span())?;
+                let failure = self.join(alternative.span())?;
+                self.pattern(&local.pat, tail, success, failure)?;
+                let failed_tail = self.expr(alternative, failure, depth)?;
+                // Valid Rust requires this branch to diverge. If the
+                // syntax-only model cannot establish how, never let it
+                // reach the successful binding.
+                let exit = self.graph.exit;
+                self.graph.connect(failed_tail, exit, EdgeKind::UnknownExit)?;
+                tail = success;
+            }
         }
         self.append(tail, NodeKind::Bind(local), local.span())
     }
@@ -241,6 +274,112 @@ impl<'ast> Lower<'ast> {
         }
     }
 
+    fn pattern(
+        &mut self,
+        pat: &'ast Pat,
+        from: NodeId,
+        success: NodeId,
+        failure: NodeId,
+    ) -> Result<(), GraphError> {
+        let test = self.append(from, NodeKind::Pattern(pat), pat.span())?;
+        self.graph.connect(test, success, EdgeKind::Match)?;
+        // A plain wildcard cannot reject a value. Other patterns may
+        // require type/item resolution, so preserve both alternatives.
+        if !matches!(pat, Pat::Wild(wild) if wild.attrs.is_empty()) {
+            self.graph.connect(test, failure, EdgeKind::NoMatch)?;
+        }
+        Ok(())
+    }
+
+    fn condition(
+        &mut self,
+        expr: &'ast Expr,
+        from: NodeId,
+        yes: NodeId,
+        no: NodeId,
+        depth: usize,
+    ) -> Result<(), GraphError> {
+        let depth = depth.checked_sub(1).ok_or(GraphError::Nesting)?;
+        let attrs = expression_attributes(expr);
+        if is_test_item(attrs) || conditional_attributes(attrs) {
+            // Removal of a condition or its operands is configuration
+            // dependent. Neither truth value nor a binding is established.
+            let unknown = self.opaque(from, expr.span())?;
+            self.graph.connect(unknown, yes, EdgeKind::True)?;
+            return self.graph.connect(unknown, no, EdgeKind::False);
+        }
+        match expr {
+            Expr::Paren(value) => self.condition(&value.expr, from, yes, no, depth),
+            Expr::Group(value) => self.condition(&value.expr, from, yes, no, depth),
+            Expr::Binary(value) if matches!(&value.op, BinOp::And(_) | BinOp::Or(_)) => {
+                let rhs = self.join(value.right.span())?;
+                if matches!(&value.op, BinOp::And(_)) {
+                    self.condition(&value.left, from, rhs, no, depth)?;
+                } else {
+                    self.condition(&value.left, from, yes, rhs, depth)?;
+                }
+                self.condition(&value.right, rhs, yes, no, depth)
+            }
+            Expr::Let(value) => {
+                let tail = self.expr(&value.expr, from, depth)?;
+                let matched = self.join(value.pat.span())?;
+                self.pattern(&value.pat, tail, matched, no)?;
+                let bound = self.append(matched, NodeKind::PatternBind(&value.pat), value.pat.span())?;
+                self.graph.connect(bound, yes, EdgeKind::Normal)
+            }
+            _ => {
+                let tail = self.expr(expr, from, depth)?;
+                let test = self.append(tail, NodeKind::Condition(expr), expr.span())?;
+                // Do not infer truth from names or unresolved calls.
+                self.graph.connect(test, yes, EdgeKind::True)?;
+                self.graph.connect(test, no, EdgeKind::False)
+            }
+        }
+    }
+
+    fn match_arms(
+        &mut self,
+        value: &'ast syn::ExprMatch,
+        from: NodeId,
+        depth: usize,
+    ) -> Result<NodeId, GraphError> {
+        let mut next = self.expr(&value.expr, from, depth)?;
+        let join = self.join(value.span())?;
+        for arm in &value.arms {
+            if is_test_item(&arm.attrs) {
+                continue;
+            }
+            let rejected = self.join(arm.span())?;
+            let matched = self.join(arm.pat.span())?;
+            let start = if conditional_attributes(&arm.attrs) {
+                let cfg = self.append(next, NodeKind::Cfg, arm.span())?;
+                let enabled = self.join(arm.span())?;
+                self.graph.connect(cfg, enabled, EdgeKind::CfgEnabled)?;
+                self.graph.connect(cfg, rejected, EdgeKind::CfgDisabled)?;
+                enabled
+            } else {
+                next
+            };
+            self.pattern(&arm.pat, start, matched, rejected)?;
+            let bound = self.append(matched, NodeKind::PatternBind(&arm.pat), arm.pat.span())?;
+            let body_start = if let Some((_, guard)) = &arm.guard {
+                let accepted = self.join(arm.body.span())?;
+                self.condition(guard, bound, accepted, rejected, depth)?;
+                accepted
+            } else {
+                bound
+            };
+            let tail = self.expr(&arm.body, body_start, depth)?;
+            self.graph.connect(tail, join, EdgeKind::Normal)?;
+            next = rejected;
+        }
+        // Exhaustiveness generally requires type resolution. Do not
+        // pretend an unmatched path successfully evaluated the match.
+        let exit = self.graph.exit;
+        self.graph.connect(next, exit, EdgeKind::UnknownExit)?;
+        Ok(join)
+    }
+
     fn expr_body(&mut self, expr: &'ast Expr, from: NodeId, depth: usize) -> Result<NodeId, GraphError> {
         match expr {
             Expr::Block(value) if value.label.is_none() => self.statements(&value.block, from, depth),
@@ -248,6 +387,49 @@ impl<'ast> Lower<'ast> {
             Expr::Group(value) => self.expr(&value.expr, from, depth),
             Expr::Lit(_) | Expr::Path(_) => self.append(from, NodeKind::Evaluate(expr), expr.span()),
             Expr::Closure(_) | Expr::Async(_) => self.append(from, NodeKind::Deferred(expr), expr.span()),
+            Expr::If(value) => {
+                let yes = self.join(value.then_branch.span())?;
+                let no = self.join(value.span())?;
+                let join = self.join(value.span())?;
+                self.condition(&value.cond, from, yes, no, depth)?;
+                let then_tail = self.statements(&value.then_branch, yes, depth)?;
+                self.graph.connect(then_tail, join, EdgeKind::Normal)?;
+                let else_tail = if let Some((_, alternative)) = &value.else_branch {
+                    self.expr(alternative, no, depth)?
+                } else {
+                    no
+                };
+                self.graph.connect(else_tail, join, EdgeKind::Normal)?;
+                Ok(join)
+            }
+            Expr::Binary(value) if matches!(&value.op, BinOp::And(_) | BinOp::Or(_)) => {
+                let yes = self.join(expr.span())?;
+                let no = self.join(expr.span())?;
+                let join = self.join(expr.span())?;
+                self.condition(expr, from, yes, no, depth)?;
+                self.graph.connect(yes, join, EdgeKind::Normal)?;
+                self.graph.connect(no, join, EdgeKind::Normal)?;
+                Ok(join)
+            }
+            Expr::Match(value) => self.match_arms(value, from, depth),
+            Expr::Return(value) => {
+                let tail = if let Some(operand) = &value.expr {
+                    self.expr(operand, from, depth)?
+                } else {
+                    from
+                };
+                let returned = self.append(tail, NodeKind::Return, expr.span())?;
+                self.terminate(returned, EdgeKind::Return, expr.span())
+            }
+            Expr::Try(value) => {
+                let tail = self.expr(&value.expr, from, depth)?;
+                let tried = self.append(tail, NodeKind::Try, expr.span())?;
+                let success = self.join(expr.span())?;
+                self.graph.connect(tried, success, EdgeKind::TrySuccess)?;
+                let exit = self.graph.exit;
+                self.graph.connect(tried, exit, EdgeKind::TryResidual)?;
+                Ok(success)
+            }
             _ => self.opaque(from, expr.span()),
         }
     }
@@ -300,7 +482,7 @@ mod tests {
 
     #[test]
     fn unsupported_flow_has_unknown_exit_but_deferred_body_is_not_executed() {
-        let block = block("{\n let f = || { return 1; };\n if flag { return; }\n 2\n}");
+        let block = block("{\n let f = || { return 1; };\n loop { break; }\n 2\n}");
         let graph = Lower::block(&block, Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
         let NodeKind::Deferred(expr) = &graph.nodes[2].kind else { panic!("deferred node"); };
         assert!(matches!(expr, Expr::Closure(_)));
@@ -310,6 +492,105 @@ mod tests {
             Edge { target: NodeId(5), kind: EdgeKind::Normal },
         ]);
         assert_eq!(graph.nodes.len(), 6);
+    }
+
+    fn reachable_from(graph: &Graph<'_>, start: NodeId) -> Vec<bool> {
+        let mut reached = vec![false; graph.nodes.len()];
+        let mut pending = vec![start];
+        while let Some(id) = pending.pop() {
+            if std::mem::replace(&mut reached[id.0], true) {
+                continue;
+            }
+            pending.extend(graph.nodes[id.0].successors.iter().map(|edge| edge.target));
+        }
+        reached
+    }
+
+    fn evaluation(graph: &Graph<'_>, name: &str) -> NodeId {
+        graph.nodes.iter().enumerate().find_map(|(index, node)| {
+            match &node.kind {
+                NodeKind::Evaluate(Expr::Path(path)) if path.path.is_ident(name) => Some(NodeId(index)),
+                _ => None,
+            }
+        }).expect("named evaluation fixture")
+    }
+
+    #[test]
+    fn terminating_branches_do_not_reach_following_code() {
+        let source = block("{ if flag { return left; } else { return right; } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let reached = reachable_from(&graph, graph.entry);
+        assert!(reached[evaluation(&graph, "left").0]);
+        assert!(reached[evaluation(&graph, "right").0]);
+        assert!(!reached[evaluation(&graph, "after").0]);
+        let source = block("{ if flag { return left; } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        assert!(reachable_from(&graph, graph.entry)[evaluation(&graph, "after").0]);
+        for node in &graph.nodes {
+            if matches!(&node.kind, NodeKind::Return) {
+                assert_eq!(node.successors, [Edge { target: graph.exit, kind: EdgeKind::Return }]);
+            }
+        }
+    }
+
+    #[test]
+    fn short_circuit_routes_only_the_required_operand() {
+        for (operator, rhs_edge) in [("&&", EdgeKind::True), ("||", EdgeKind::False)] {
+            let source = block(&format!("{{ if lhs {operator} rhs {{ yes; }} else {{ no; }} }}"));
+            let graph = Lower::block(&source, Limits::default()).expect("graph");
+            let lhs = evaluation(&graph, "lhs");
+            let rhs = evaluation(&graph, "rhs");
+            let test = graph.nodes[lhs.0].successors[0].target;
+            assert!(matches!(&graph.nodes[test.0].kind, NodeKind::Condition(_)));
+            for edge in &graph.nodes[test.0].successors {
+                assert_eq!(reachable_from(&graph, edge.target)[rhs.0], edge.kind == rhs_edge);
+            }
+        }
+    }
+
+    #[test]
+    fn match_guard_rejection_reaches_next_arm_not_the_guarded_body() {
+        let source = block("{ match input { Some(x) if guard => chosen, _ => fallback }; after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let guard = evaluation(&graph, "guard");
+        let test = graph.nodes[guard.0].successors[0].target;
+        let rejection = graph.nodes[test.0].successors.iter().find(|edge| edge.kind == EdgeKind::False).unwrap();
+        let reached = reachable_from(&graph, rejection.target);
+        assert!(!reached[evaluation(&graph, "chosen").0]);
+        assert!(reached[evaluation(&graph, "fallback").0]);
+        assert!(reached[evaluation(&graph, "after").0]);
+        let success = graph.nodes[test.0].successors.iter().find(|edge| edge.kind == EdgeKind::True).unwrap();
+        assert!(!reachable_from(&graph, success.target)[evaluation(&graph, "fallback").0]);
+    }
+
+    #[test]
+    fn let_else_and_question_mark_preserve_success_and_failure_paths() {
+        let source = block("{ let Some(value) = input else { return failure; }; let result = value?; after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let pattern = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Pattern(_))).unwrap();
+        let failure = pattern.successors.iter().find(|edge| edge.kind == EdgeKind::NoMatch).unwrap();
+        let reached = reachable_from(&graph, failure.target);
+        assert!(reached[evaluation(&graph, "failure").0]);
+        assert!(!reached[evaluation(&graph, "after").0]);
+        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try)).unwrap();
+        let residual = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TryResidual).unwrap();
+        assert_eq!(residual.target, graph.exit);
+        let success = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TrySuccess).unwrap();
+        assert!(reachable_from(&graph, success.target)[evaluation(&graph, "after").0]);
+    }
+
+    #[test]
+    fn cfg_return_retains_bypass_and_let_chain_binds_only_on_match() {
+        let source = block("{ #[cfg(feature = \"extra\")] return; if let Some(x) = input && guard { yes; } else { no; } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let cfg = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Cfg)).unwrap();
+        for edge in &cfg.successors {
+            assert_eq!(reachable_from(&graph, edge.target)[evaluation(&graph, "after").0], edge.kind == EdgeKind::CfgDisabled);
+        }
+        let pattern = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Pattern(_))).unwrap();
+        let rejected = pattern.successors.iter().find(|edge| edge.kind == EdgeKind::NoMatch).unwrap();
+        assert!(!reachable_from(&graph, rejected.target)[evaluation(&graph, "guard").0]);
+        assert!(graph.nodes.iter().any(|node| matches!(&node.kind, NodeKind::PatternBind(_))));
     }
 
     #[test]
