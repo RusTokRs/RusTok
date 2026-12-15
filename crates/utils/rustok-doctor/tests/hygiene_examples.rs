@@ -3026,3 +3026,91 @@ fn unsafe_rationale_requires_a_real_comment_at_the_correct_block() {
         .collect();
     assert_eq!(missing, [2, 5]);
 }
+
+#[test]
+fn production_ast_visitors_exclude_nested_test_only_expressions() {
+    let source = r#"extern "C" fn test_only_panic() {
+    #[cfg(test)]
+    { panic!("fixture"); }
+    match value {
+        #[cfg(test)]
+        0 => maybe().unwrap(),
+        _ => (),
+    }
+}
+extern "C" fn production_panic() {
+    #[cfg(any(test, feature = "optional"))]
+    panic!("also production");
+}
+impl Drop for Resource {
+    fn drop(&mut self) {
+        #[cfg(test)]
+        { std::thread::sleep(duration); panic!("fixture"); }
+        match value {
+            #[cfg(test)]
+            0 => std::thread::sleep(duration),
+            _ => (),
+        }
+        std::thread::sleep(duration);
+    }
+}
+async fn select_review() {
+    #[cfg(test)]
+    { tokio::select! { _ = writer.write_all(bytes) => {} } }
+    tokio::select! { _ = writer.write_all(bytes) => {} }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    for (rule, lines) in [
+        ("P-RUST-FFI-UNWIND-BOUNDARY", &[10][..]),
+        ("P-RUST-DROP-BLOCKING", &[23][..]),
+        ("P-RUST-DROP-PANIC", &[][..]),
+        ("P-RUST-SELECT-CANCEL-UNSAFE", &[29][..]),
+    ] {
+        let actual: Vec<_> = findings.iter().filter(|f| f.pattern_id == rule)
+            .map(|f| f.line).collect();
+        assert_eq!(actual, lines, "{rule}");
+    }
+}
+
+#[test]
+fn lock_order_index_uses_earlier_methods_and_respects_conditional_barriers() {
+    let source = r#"impl Store {
+    fn first(&self) {
+        let a = self.a.lock();
+        let b = self.b.lock();
+    }
+    fn same_order(&self) {
+        let a = self.a.lock();
+        let b = self.b.lock();
+    }
+    fn conditional(&self) {
+        let b = self.b.lock();
+        #[cfg(feature = "release")]
+        drop(b);
+        let a = self.a.lock();
+    }
+    fn shadow(&self) {
+        let b = self.b.lock();
+        let b = 0;
+        drop(b);
+        let a = self.a.lock();
+    }
+    #[cfg(feature = "other")]
+    fn conditional_method(&self) {
+        let b = self.b.lock();
+        let a = self.a.lock();
+    }
+    fn reverse(&self) {
+        let b = self.b.lock();
+        let a = self.a.lock();
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/store.rs"), source);
+    let cycles: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RUST-LOCK-ORDER-CYCLE").collect();
+    assert_eq!(cycles.len(), 1);
+    assert_eq!(cycles[0].line, 29);
+    assert!(cycles[0].message.contains("'first'"));
+    assert!(cycles[0].message.contains("'reverse'"));
+}

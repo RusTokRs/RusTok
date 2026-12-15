@@ -3,7 +3,7 @@ use crate::catalog::{Rule, rule::*};
 mod rust_patterns;
 mod suppressions;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::{Spacing, TokenTree};
 use syn::parse::Parser;
@@ -16,6 +16,9 @@ use syn::{
 };
 
 use super::Severity;
+use rust_patterns::{
+    conditional_attributes, conditional_statement, expression_attributes, statement_attributes,
+};
 
 pub(super) struct AstFinding {
     pub line: usize,
@@ -119,13 +122,16 @@ impl AstVisitor {
     }
 
     fn check_lock_order(&mut self, item: &ItemImpl) {
-        let mut methods = Vec::<(String, Vec<LockEdge>)>::new();
-
+        // Index the first witness of each directed edge from earlier methods.
+        // Do not compare an edge with another edge from the same method.
+        let mut prior = BTreeMap::<(String, String), String>::new();
+        let mut reported = BTreeSet::new();
         for impl_item in &item.items {
             let ImplItem::Fn(method) = impl_item else {
                 continue;
             };
             if is_test_item(&method.attrs)
+                || conditional_attributes(&method.attrs)
                 || !method
                     .sig
                     .inputs
@@ -136,46 +142,34 @@ impl AstVisitor {
             }
 
             let edges = lock_order_edges(&method.block);
-            if !edges.is_empty() {
-                methods.push((method.sig.ident.to_string(), edges));
-            }
-        }
-
-        let mut reported = BTreeSet::new();
-        for left_index in 0..methods.len() {
-            for right_index in (left_index + 1)..methods.len() {
-                let (left_method, left_edges) = &methods[left_index];
-                let (right_method, right_edges) = &methods[right_index];
-
-                for left in left_edges {
-                    let Some(right) = right_edges
-                        .iter()
-                        .find(|right| right.from == left.to && right.to == left.from)
-                    else {
-                        continue;
-                    };
-
-                    let (first, second) = if left.from <= left.to {
-                        (left.from.clone(), left.to.clone())
-                    } else {
-                        (left.to.clone(), left.from.clone())
-                    };
-                    if !reported.insert((right.line, first, second)) {
-                        continue;
-                    }
-
-                    self.add(
-                        right.line,
-                        RUST_LOCK_ORDER_CYCLE,
-                        "Opposite Lock Acquisition Order",
-                        Severity::High,
-                        format!(
-                            "Methods '{left_method}' and '{right_method}' use lock-like methods on the same self-owned fields in opposite orders: '{}' before '{}' versus '{}' before '{}'. Confirm the receiver types and that the guards overlap on a concurrent execution path.",
-                            left.from, left.to, right.from, right.to
-                        ),
-                        "Use one canonical order for acquiring these locks. If atomic overlap is unnecessary, release the first guard before acquiring the second.",
-                    );
+            let name = method.sig.ident.to_string();
+            for edge in &edges {
+                let reverse = (edge.to.clone(), edge.from.clone());
+                let Some(earlier) = prior.get(&reverse) else {
+                    continue;
+                };
+                let (first, second) = if edge.from <= edge.to {
+                    (edge.from.clone(), edge.to.clone())
+                } else {
+                    (edge.to.clone(), edge.from.clone())
+                };
+                if !reported.insert((edge.line, first, second)) {
+                    continue;
                 }
+                self.add(
+                    edge.line,
+                    RUST_LOCK_ORDER_CYCLE,
+                    "Opposite Lock Acquisition Order",
+                    Severity::High,
+                    format!(
+                        "Methods '{earlier}' and '{name}' use lock-like methods on the same self-owned fields in opposite orders: '{}' before '{}' versus '{}' before '{}'. Confirm the receiver types and that the guards overlap on a concurrent execution path.",
+                        edge.to, edge.from, edge.from, edge.to
+                    ),
+                    "Use one canonical order for acquiring these locks. If atomic overlap is unnecessary, release the first guard before acquiring the second.",
+                );
+            }
+            for edge in edges {
+                prior.entry((edge.from, edge.to)).or_insert_with(|| name.clone());
             }
         }
     }
@@ -215,6 +209,51 @@ impl AstVisitor {
 }
 
 impl<'ast> Visit<'ast> for AstVisitor {
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        if !is_test_item(expression_attributes(expression)) {
+            visit::visit_expr(self, expression);
+        }
+    }
+
+    fn visit_stmt(&mut self, statement: &'ast Stmt) {
+        if !is_test_item(statement_attributes(statement)) {
+            visit::visit_stmt(self, statement);
+        }
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        if !is_test_item(&arm.attrs) {
+            visit::visit_arm(self, arm);
+        }
+    }
+
+    fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_item_const(self, item);
+        }
+    }
+
+    fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_item_static(self, item);
+        }
+    }
+
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_item_trait(self, item);
+        }
+    }
+
+    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+        if !is_test_item(&item.attrs) {
+            if let Some(block) = &item.default {
+                self.check_ffi_boundary(&item.sig, block);
+            }
+            visit::visit_trait_item_fn(self, item);
+        }
+    }
+
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         let name = item.ident.to_string();
         if is_test_item(&item.attrs) || name == "test" || name == "tests" {
@@ -274,6 +313,24 @@ struct PanicRiskVisitor {
 }
 
 impl<'ast> Visit<'ast> for PanicRiskVisitor {
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        if self.operation.is_none() && !is_test_item(expression_attributes(expression)) {
+            visit::visit_expr(self, expression);
+        }
+    }
+
+    fn visit_stmt(&mut self, statement: &'ast Stmt) {
+        if self.operation.is_none() && !is_test_item(statement_attributes(statement)) {
+            visit::visit_stmt(self, statement);
+        }
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        if self.operation.is_none() && !is_test_item(&arm.attrs) {
+            visit::visit_arm(self, arm);
+        }
+    }
+
     fn visit_item(&mut self, _item: &'ast syn::Item) {}
 
     fn visit_item_fn(&mut self, _item: &'ast syn::ItemFn) {}
@@ -518,19 +575,28 @@ fn lock_order_edges(block: &Block) -> Vec<LockEdge> {
     let mut edges = Vec::new();
 
     for statement in &block.stmts {
+        if conditional_statement(statement) {
+            // Without an active cfg, a guard may or may not have been acquired or dropped.
+            held.clear();
+            continue;
+        }
         match statement {
             Stmt::Local(local) => {
+                let Some(guard) = binding_name(&local.pat) else {
+                    // A destructuring binding can hide a previously tracked name.
+                    held.clear();
+                    continue;
+                };
+                if held.iter().any(|(name, _)| name == &guard) {
+                    // Shadowing is not a drop; the old guard's lifetime is now ambiguous.
+                    held.clear();
+                }
                 let Some(initializer) = local.init.as_ref() else {
                     continue;
                 };
                 let Some(target) = lock_target(&initializer.expr) else {
                     continue;
                 };
-                let Some(guard) = binding_name(&local.pat) else {
-                    continue;
-                };
-
-                held.retain(|(name, _)| name != &guard);
                 for (_, held_target) in &held {
                     if held_target != &target {
                         edges.push(LockEdge {
@@ -646,7 +712,22 @@ fn dropped_guard(expression: &Expr) -> Option<String> {
     let Expr::Path(function) = call.func.as_ref() else {
         return None;
     };
-    if last_segment(&function.path).as_deref() != Some("drop") {
+    if function.qself.is_some() || call.args.len() != 1 {
+        return None;
+    }
+    let mut segments = function.path.segments.iter();
+    let Some(first) = segments.next() else {
+        return None;
+    };
+    let recognized = if first.ident == "drop" {
+        segments.next().is_none()
+    } else {
+        (first.ident == "std" || first.ident == "core")
+            && segments.next().is_some_and(|segment| segment.ident == "mem")
+            && segments.next().is_some_and(|segment| segment.ident == "drop")
+            && segments.next().is_none()
+    };
+    if !recognized {
         return None;
     }
 

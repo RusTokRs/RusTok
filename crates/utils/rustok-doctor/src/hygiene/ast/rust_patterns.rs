@@ -35,7 +35,7 @@ struct RustPatternVisitor<'a> {
 // Inspect outer attributes on the expression shapes used by the local
 // sequence rules. Do not walk a subtree here: nested cfg inside a closure or
 // block is not a cfg on the enclosing statement.
-fn expression_attributes(expr: &Expr) -> &[syn::Attribute] {
+pub(super) fn expression_attributes(expr: &Expr) -> &[syn::Attribute] {
     match expr {
         Expr::Assign(expr) => &expr.attrs,
         Expr::Async(expr) => &expr.attrs,
@@ -69,7 +69,7 @@ fn expression_attributes(expr: &Expr) -> &[syn::Attribute] {
     }
 }
 
-fn statement_attributes(statement: &syn::Stmt) -> &[syn::Attribute] {
+pub(super) fn statement_attributes(statement: &syn::Stmt) -> &[syn::Attribute] {
     match statement {
         syn::Stmt::Local(local) => &local.attrs,
         syn::Stmt::Expr(expr, _) => expression_attributes(expr),
@@ -78,7 +78,7 @@ fn statement_attributes(statement: &syn::Stmt) -> &[syn::Attribute] {
     }
 }
 
-fn conditional_attributes(attrs: &[syn::Attribute]) -> bool {
+pub(super) fn conditional_attributes(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
 }
 
@@ -103,7 +103,7 @@ fn conditional_expression(mut expr: &Expr) -> bool {
     }
 }
 
-fn conditional_statement(statement: &syn::Stmt) -> bool {
+pub(super) fn conditional_statement(statement: &syn::Stmt) -> bool {
     conditional_attributes(statement_attributes(statement))
         || match statement {
             syn::Stmt::Local(local) => local.init.as_ref().is_some_and(|init| conditional_expression(&init.expr)),
@@ -539,6 +539,12 @@ impl RustPatternVisitor<'_> {
 }
 
 impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        if !is_test_item(expression_attributes(expression)) {
+            visit::visit_expr(self, expression);
+        }
+    }
+
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         let name = item.ident.to_string();
         if is_test_item(&item.attrs) || name == "test" || name == "tests" {
@@ -2290,6 +2296,24 @@ struct DropRisks {
 }
 
 impl<'ast> Visit<'ast> for DropRisks {
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        if !is_test_item(expression_attributes(expression)) {
+            visit::visit_expr(self, expression);
+        }
+    }
+
+    fn visit_stmt(&mut self, statement: &'ast syn::Stmt) {
+        if !is_test_item(statement_attributes(statement)) {
+            visit::visit_stmt(self, statement);
+        }
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        if !is_test_item(&arm.attrs) {
+            visit::visit_arm(self, arm);
+        }
+    }
+
     // A nested item, closure or future is not necessarily executed by Drop.
     fn visit_item(&mut self, _: &'ast syn::Item) {}
     fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}

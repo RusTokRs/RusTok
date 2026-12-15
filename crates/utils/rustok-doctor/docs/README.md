@@ -143,8 +143,13 @@ those also identify cancellation-safe I/O methods), manual unsafe Send/Sync
 impls, panic-capable operations in non-unwinding extern functions, and reversed
 self-field lock acquisition order across methods in one impl. The lock-order
 check only models direct top-level local guard bindings and explicit
-drop(guard); it does not prove lock types or overlapping lifetimes. Test-only
-files, build scripts, vendored files, and inline test scopes are excluded from
+drop(guard); it does not prove lock types or overlapping lifetimes. It indexes
+opposite directed edges from earlier methods instead of comparing every
+method pair. Conditional statements and ambiguous binding shadowing stop the
+current guard sequence, and cfg/cfg_attr methods are excluded from cross-method
+comparison because their coexistence is not established. Test-only files,
+build scripts, vendored files, and inline test scopes (including nested
+expression blocks and match arms in FFI/destructor visitors) are excluded from
 these production findings.
 
 The lint exception rules inspect Rust `allow` and `expect` attributes, including
