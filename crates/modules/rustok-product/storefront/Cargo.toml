@@ -26,7 +26,7 @@ ssr = [
   "rustok-product-relations-storefront/ssr",
   "dep:rustok-product-relations",
   "dep:leptos_axum",
-  "dep:rustok-channel",
+  "dep:rustok-channel-ports",
   "dep:rustok-brand",
   "dep:rustok-product",
   "dep:rustok-pricing",
@@ -52,7 +52,7 @@ rustok-api = { workspace = true, default-features = false }
 
 rustok-ui-i18n.workspace = true
 rustok-ui-transport.workspace = true
-rustok-channel = { workspace = true, optional = true }
+rustok-channel-ports = { workspace = true, optional = true }
 rustok-brand = { workspace = true, optional = true }
 rustok-product-relations = { workspace = true, optional = true }
 rustok-product-relations-storefront = { workspace = true, default-features = false }
@@ -65,6 +65,9 @@ serde = { workspace = true, features = ["derive"] }
 uuid.workspace = true
 
 serde_json.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3", features = ["Document", "Element", "HtmlElement", "History", "Location", "Window"] }

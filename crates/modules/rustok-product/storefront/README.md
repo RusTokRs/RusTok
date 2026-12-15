@@ -17,6 +17,13 @@ buyer view can render without Commerce; it stays read-only without the
 host's Cart buyer capability. The selected Commerce storefront composition
 wires Cart SSR and the optional buyer assets explicitly.
 
+For requests with a resolved channel, the native backend checks the exact
+tenant, channel ID and slug through the host-selected
+`ChannelPublicModuleReadPort`. Missing or denied admission never falls back to
+Channel SQL. Optional Brand, Pricing, Media, and recommendations use the
+same provider and existing request deadline; they retain their existing
+unavailable behavior. Requests without a channel keep tenant-only admission.
+
 ## Responsibilities
 
 - On the SSR catalog route, the Product navigation asset submits discovery GET

@@ -295,14 +295,8 @@ async fn shop_category_images(
         }) {
             return None;
         }
-        if let Some(channel_id) = scope.request.channel_id {
-            let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
-            for slug in required {
-                if !channels.is_module_enabled_for_tenant(scope.tenant.id, channel_id, slug)
-                    .await.ok()? {
-                    return None;
-                }
-            }
+        if !scope.channel_modules_available(&required).await.ok()? {
+            return None;
         }
         let remaining = scope.deadline.saturating_duration_since(tokio::time::Instant::now());
         Some(resolve_shop_category_image_urls(&media, context.with_deadline(remaining), categories).await)
@@ -393,6 +387,7 @@ async fn admit_product_buyer_request(
     host: &rustok_api::HostRuntimeContext,
     tenant_id: uuid::Uuid,
     request: &rustok_api::RequestContext,
+    deadline: tokio::time::Instant,
 ) -> Result<(), ()> {
     if tenant_id.is_nil() || request.tenant_id != tenant_id {
         return Err(());
@@ -403,13 +398,10 @@ async fn admit_product_buyer_request(
     if !enabled {
         return Err(());
     }
-    let Some(channel_id) = request.channel_id else {
-        return Ok(());
-    };
-    let channel_enabled = rustok_channel::ChannelService::new(host.db_clone())
-        .is_module_enabled_for_tenant(request.tenant_id, channel_id, "commerce")
-        .await
-        .map_err(|_| ())?;
+    let channel_enabled =
+        super::channel_admission::modules_available(host, tenant_id, request, &["commerce"], deadline)
+            .await
+            .map_err(|_| ())?;
     if !channel_enabled {
         return Err(());
     }
@@ -429,6 +421,13 @@ pub(super) struct ProductBuyerScope {
 
 #[cfg(feature = "ssr")]
 impl ProductBuyerScope {
+    async fn channel_modules_available(&self, modules: &[&str]) -> Result<bool, rustok_api::PortError> {
+        super::channel_admission::modules_available(
+            &self.host, self.tenant.id, &self.request, modules, self.deadline,
+        )
+        .await
+    }
+
     pub(super) fn locale(&self, requested: Option<&str>) -> String {
         rustok_api::SiteLocaleAdmission::resolve(
             self.site_locales.as_ref(),
@@ -451,7 +450,7 @@ pub(super) async fn product_buyer_scope(
         let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
             .map_err(|_| map_product_internal_error())?;
-        admit_product_buyer_request(&host, tenant.id, &request)
+        admit_product_buyer_request(&host, tenant.id, &request, deadline)
             .await
             .map_err(|_| map_product_internal_error())?;
         let events = host
@@ -621,16 +620,8 @@ async fn read_recommendations_for_detail(
         }) {
             return (ProductRecommendations::default(), false);
         }
-        if let Some(channel_id) = scope.request.channel_id {
-            let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
-            for slug in REQUIRED_MODULES {
-                if !channels.is_module_enabled_for_tenant(scope.tenant.id, channel_id, slug)
-                    .await
-                    .unwrap_or(false)
-                {
-                    return (ProductRecommendations::default(), false);
-                }
-            }
+        if !scope.channel_modules_available(&REQUIRED_MODULES).await.unwrap_or(false) {
+            return (ProductRecommendations::default(), false);
         }
         let pricing_enabled = policy.decisions.iter().any(|decision| {
             decision.module_slug == "pricing" && decision.enabled
@@ -665,10 +656,7 @@ async fn read_recommendations_for_detail(
             scope.request.channel_id.filter(|id| !id.is_nil()),
             scope.request.channel_slug.as_deref().filter(|slug| !slug.trim().is_empty()),
         ) else { return None; };
-        let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
-        if !channels.is_module_enabled_for_tenant(scope.tenant.id, channel_id, "pricing")
-            .await.ok()?
-        {
+        if !scope.channel_modules_available(&["pricing"]).await.ok()? {
             return None;
         }
         let pricing = rustok_pricing::in_process_pricing_read_port(
@@ -737,22 +725,9 @@ async fn storefront_catalog_module_enabled(scope: &ProductBuyerScope, owner: &st
         return Ok(false);
     }
 
-    match (scope.request.channel_id, scope.request.channel_slug.as_deref()) {
-        (Some(channel_id), Some(channel_slug)) if !channel_id.is_nil() && !channel_slug.trim().is_empty() => {
-            let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
-            for slug in required {
-                if !channels.is_module_enabled_for_tenant(scope.tenant.id, channel_id, slug)
-                    .await.map_err(|_| map_product_internal_error())?
-                {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
-        (None, None) => Ok(true),
-        // Never fall back to the unscoped directory for incomplete trusted context.
-        _ => Err(map_product_internal_error()),
-    }
+    scope.channel_modules_available(&required)
+        .await
+        .map_err(|_| map_product_internal_error())
 }
 
 #[cfg(feature = "ssr")]

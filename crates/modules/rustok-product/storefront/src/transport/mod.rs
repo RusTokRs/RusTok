@@ -1,3 +1,5 @@
+#[cfg(feature = "ssr")]
+mod channel_admission;
 mod catalog_facets_native;
 mod catalog_list_native;
 mod graphql_adapter;
