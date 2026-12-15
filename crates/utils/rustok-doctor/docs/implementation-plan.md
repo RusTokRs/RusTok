@@ -273,6 +273,14 @@ target work and evidence, not functionality that already exists.
   admission functions and unresolved method receivers cannot discharge it.
   Four regression tests authored, unrun. Input main:
   `8a7e6745f396cb37af2f750ffc0354b98e9bf189`.
+- D04.3 evidence integrity slice: preserve projected anchor byte offset,
+  conditional status and guarded-receiver uncertainty on each witness.
+  Assert original UTF-8 ranges and exact key/conditional partitions in the
+  comparison runner. Preserve raw legacy same-line multiplicity and
+  distinguish multiple SQL origins from multiple sinks. Block corpus review
+  and per-rule rehearsal on unresolved guard uncertainty, legacy multiplicity
+  or multiple SQL origins. Three regression tests authored, unrun. Input main:
+  `9367a2eea40b0c5c07cb3f939823a11baa5e30fd`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -281,7 +289,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 negative coverage and semantic reconciliation (see above).
+- Latest implementation slice: D04.3 evidence integrity (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1222,6 +1230,9 @@ domain-specific logic in the engine. Resource and uncertainty behavior is tested
   synthetic positives do not count as production corpus evidence.
   The paired negative-control test pins the absence of selected-rule keys
   and witnesses without upgrading incomplete analysis to a safety proof.
+  Retain original anchor offsets, guarded-receiver uncertainty, raw legacy
+  multiplicity and SQL-origin multiplicity separately from sink counts;
+  unresolved evidence blocks review and test-only rehearsal.
   Expand the selected corpus with representative known production positives
   before acceptance. No corpus execution or measured parity is recorded yet.
   Cutover contract (proposed, test-only rehearsal): one producer owns each

@@ -15,11 +15,16 @@ pub(super) struct Witness {
     pub(super) source: Range<usize>,
     pub(super) sink: Range<usize>,
     pub(super) excluded: bool,
+    pub(super) anchor: usize,
+    pub(super) conditional: bool,
+    // Some only for guarded-receiver evidence; None is not a safety claim.
+    pub(super) guard_uncertain: Option<bool>,
 }
 
 fn ordered_witnesses(witnesses: &mut [Witness]) {
     witnesses.sort_by_key(|value| (value.key, value.source.start, value.source.end,
-        value.sink.start, value.sink.end, value.excluded));
+        value.sink.start, value.sink.end, value.excluded, value.anchor,
+        value.conditional, value.guard_uncertain));
 }
 
 fn alternate_anchors(original: &str, witnesses: &[Witness],
@@ -43,6 +48,7 @@ fn alternate_anchors(original: &str, witnesses: &[Witness],
 /// Observe exactly one legacy scan for both fixture producers.
 pub(super) struct Observed {
     pub(super) legacy: BTreeSet<Key>,
+    legacy_multiple: BTreeMap<Key, usize>,
     pub(super) sql: BTreeSet<usize>,
     pub(super) lexical_guard: BTreeSet<usize>,
     pub(super) ast: BTreeSet<usize>,
@@ -52,7 +58,7 @@ pub(super) struct Observed {
 impl Observed {
     pub(super) fn scan(path: &Path, original: &str) -> Self {
         let mut result = Self {
-            legacy: BTreeSet::new(), sql: BTreeSet::new(),
+            legacy: BTreeSet::new(), legacy_multiple: BTreeMap::new(), sql: BTreeSet::new(),
             lexical_guard: BTreeSet::new(), ast: BTreeSet::new(),
             parse_failed: false,
         };
@@ -62,10 +68,15 @@ impl Observed {
                 if guard { result.lexical_guard.insert(line); }
                 if ast { result.ast.insert(line); }
             });
-        result.legacy = findings.into_iter()
-            .filter(|finding| finding.pattern_id == RAW_SQL_INTERP.id()
+        for finding in findings.into_iter().filter(|finding|
+            finding.pattern_id == RAW_SQL_INTERP.id()
                 || validation_preview::RULES.contains(&finding.pattern_id))
-            .map(|finding| (finding.pattern_id, finding.line)).collect();
+        {
+            let key = (finding.pattern_id, finding.line);
+            result.legacy.insert(key);
+            *result.legacy_multiple.entry(key).or_insert(0) += 1;
+        }
+        result.legacy_multiple.retain(|_, count| *count > 1);
         result.parse_failed = parse_error.is_some();
         result
     }
@@ -81,6 +92,9 @@ struct Report {
     preview_only: BTreeSet<Key>,
     excluded: BTreeSet<Key>,
     multiple_evidence: Vec<(Key, usize)>,
+    legacy_multiple: BTreeMap<Key, usize>,
+    multiple_sql_origins: BTreeSet<Key>,
+    uncertain_guards: BTreeSet<Key>,
     witnesses: Vec<Witness>,
     possible_anchor_deltas: BTreeSet<(Key, Key)>,
     conditional_sql: Vec<usize>,
@@ -92,6 +106,46 @@ struct Report {
 }
 
 impl Report {
+    // Validate the actual original bytes before projecting evidence to a
+    // rule/line. Keep sink multiplicity distinct from multiple SQL origins.
+    fn reconcile_witnesses(&mut self, original: &str) {
+        let starts: Vec<_> = std::iter::once(0)
+            .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+        let mut eligible = BTreeSet::new();
+        let mut excluded = BTreeSet::new();
+        let mut sql_origins = BTreeMap::<_, BTreeSet<_>>::new();
+        for witness in &self.witnesses {
+            assert!(witness.anchor < original.len() && original.is_char_boundary(witness.anchor));
+            assert_eq!(witness.key.1, starts.partition_point(|start| *start <= witness.anchor));
+            for range in [&witness.source, &witness.sink] {
+                assert!(original.get(range.clone()).is_some_and(|text| !text.is_empty()),
+                    "invalid original evidence: {witness:?}");
+            }
+            if witness.excluded {
+                excluded.insert(witness.key);
+                continue;
+            }
+            eligible.insert(witness.key);
+            if witness.guard_uncertain == Some(true) {
+                self.uncertain_guards.insert(witness.key);
+            }
+            if witness.key.0 == RAW_SQL_INTERP.id() {
+                sql_origins.entry((witness.key, witness.sink.start, witness.sink.end))
+                    .or_default().insert((witness.source.start, witness.source.end));
+            }
+        }
+        self.multiple_sql_origins = sql_origins.into_iter()
+            .filter(|(_, origins)| origins.len() > 1)
+            .map(|((key, _, _), _)| key).collect();
+        assert_eq!(eligible, self.shared.union(&self.preview_only).copied().collect());
+        assert_eq!(excluded, self.excluded);
+        let conditional: BTreeSet<_> = self.witnesses.iter()
+            .filter(|witness| !witness.excluded && witness.conditional)
+            .map(|witness| witness.key).collect();
+        assert_eq!(conditional, self.conditional_validation.iter().copied()
+            .chain(self.conditional_sql.iter().map(|line| (RAW_SQL_INTERP.id(), *line))).collect());
+    }
+
     fn record_missing(&mut self, keys: impl IntoIterator<Item = Key>, incomplete: bool) {
         if incomplete {
             self.unassessed_legacy.extend(keys);
@@ -127,8 +181,11 @@ impl Report {
             } else {
                 self.conditional_validation.iter().any(|(id, _)| *id == rule)
             };
-            let multiple = self.multiple_evidence.iter().any(|((id, _), _)| *id == rule);
-            let producer = if approved.contains(rule) && !incomplete && !has_delta && !conditional && !multiple {
+            let multiple = self.multiple_evidence.iter().any(|((id, _), _)| *id == rule)
+                || self.legacy_multiple.keys().any(|(id, _)| *id == rule)
+                || self.multiple_sql_origins.iter().any(|(id, _)| *id == rule);
+            let uncertain = self.uncertain_guards.iter().any(|(id, _)| *id == rule);
+            let producer = if approved.contains(rule) && !incomplete && !has_delta && !conditional && !multiple && !uncertain {
                 Producer::Preview
             } else {
                 Producer::Legacy
@@ -150,7 +207,8 @@ impl Report {
 
 fn compare(path: &Path, original: &str) -> Report {
     let observed = Observed::scan(path, original);
-    let mut report = Report { parse_failed: observed.parse_failed, ..Report::default() };
+    let mut report = Report { parse_failed: observed.parse_failed,
+        legacy_multiple: observed.legacy_multiple.clone(), ..Report::default() };
     let sql_rule = RAW_SQL_INTERP.id();
     match flow_preview::compare_observed(original, &observed) {
         Ok(sql) => {
@@ -183,6 +241,7 @@ fn compare(path: &Path, original: &str) -> Report {
     report.witnesses.extend(validation.witnesses);
     report.multiple_evidence.sort_unstable();
     ordered_witnesses(&mut report.witnesses);
+    report.reconcile_witnesses(original);
     // Hints never move keys between categories, including incomplete groups.
     let missing = report.legacy_only.union(&report.unassessed_legacy).copied().collect();
     report.possible_anchor_deltas = alternate_anchors(original, &report.witnesses,
@@ -268,6 +327,9 @@ struct CorpusRow {
     excluded: usize,
     conditional: usize,
     multiple: usize,
+    legacy_multiple: usize,
+    multiple_sql_origins: usize,
+    uncertain_guards: usize,
     incomplete_files: usize,
 }
 
@@ -287,6 +349,9 @@ impl CorpusRow {
         };
         self.multiple += report.multiple_evidence.iter()
             .filter(|((id, _), _)| *id == rule).count();
+        self.legacy_multiple += report.legacy_multiple.keys().filter(|(id, _)| *id == rule).count();
+        self.multiple_sql_origins += count(&report.multiple_sql_origins);
+        self.uncertain_guards += count(&report.uncertain_guards);
         self.incomplete_files += usize::from(report.parse_failed
             || if sql { report.sql_incomplete } else { report.validation_incomplete });
     }
@@ -299,6 +364,9 @@ impl CorpusRow {
         if self.preview_only != 0 { blockers.push("preview-only keys"); }
         if self.conditional != 0 { blockers.push("conditional evidence"); }
         if self.multiple != 0 { blockers.push("multiple witnesses"); }
+        if self.legacy_multiple != 0 { blockers.push("multiple legacy findings"); }
+        if self.multiple_sql_origins != 0 { blockers.push("multiple SQL origins"); }
+        if self.uncertain_guards != 0 { blockers.push("uncertain guard evidence"); }
         if self.incomplete_files != 0 { blockers.push("incomplete files"); }
         blockers
     }
@@ -344,6 +412,7 @@ fn alternate_anchor_hints_do_not_merge_or_hide_semantic_deltas() {
     let added = BTreeSet::from([key]);
     let witnesses = [Witness {
         key, source: 0..7, sink: 9..20, excluded: false,
+        anchor: 9, conditional: false, guard_uncertain: None,
     }];
     assert_eq!(alternate_anchors(source, &witnesses, &missing, &added),
         BTreeSet::from([(old, key)]));
@@ -611,4 +680,58 @@ fn every_migrated_rule_has_a_negative_comparison_control() {
         }
     }
     assert_eq!(covered, std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES).collect());
+}
+
+#[test]
+fn evidence_retains_guard_uncertainty_and_original_multiline_anchor() {
+    let source = "fn f(value: Result<(), E>) -> Result<(), E> {\n    if\n        value.is_err()\n    { return Ok(()); }\n    Err(error)\n}";
+    let rule = "P-RUST-INVERTED-RESULT-GUARD";
+    let key = (rule, 2);
+    let report = compare(Path::new("src/service.rs"), source);
+    assert!(report.shared.contains(&key), "{report:?}");
+    assert!(report.witnesses.iter().any(|witness| witness.key == key
+        && &source[witness.anchor..witness.anchor + 2] == "if"
+        && &source[witness.source.clone()] == "value.is_err()"
+        && witness.guard_uncertain == Some(true)));
+    assert!(report.uncertain_guards.contains(&key));
+    let (owners, keys) = report.rehearsal(&BTreeSet::from([rule]));
+    assert_eq!(owners[rule], Producer::Legacy);
+    assert!(keys.contains(&key));
+}
+
+#[test]
+fn multiple_sql_origins_are_not_multiple_sink_occurrences() {
+    let source = r#"fn f(db: Db, flag: bool, value: i32) {
+    let sql;
+    if flag { sql = format!("SELECT {}", value); }
+    else { sql = format!("DELETE {}", value); }
+    db.execute_unprepared(&sql);
+}"#;
+    let rule = RAW_SQL_INTERP.id();
+    let report = compare(Path::new("src/service.rs"), source);
+    assert!(report.multiple_sql_origins.contains(&(rule, 5)), "{report:?}");
+    assert!(!report.multiple_evidence.iter().any(|(key, _)| *key == (rule, 5)));
+    assert_eq!(report.witnesses.iter().filter(|w| w.key == (rule, 5) && !w.excluded).count(), 2);
+    let mut row = CorpusRow::default();
+    row.observe(rule, &report, false);
+    assert!(row.blockers().contains(&"multiple SQL origins"));
+}
+
+#[test]
+fn legacy_multiplicity_and_guard_uncertainty_independently_block_rehearsal() {
+    let rule = "P-RUST-IGNORED-VALIDATION-RESULT";
+    let source = "fn f() { validate(); authorize(); }";
+    let report = compare(Path::new("src/service.rs"), source);
+    assert_eq!(report.legacy_multiple.get(&(rule, 1)), Some(&2));
+    let mut synthetic = Report {
+        shared: BTreeSet::from([(rule, 1)]),
+        legacy_multiple: report.legacy_multiple,
+        ..Report::default()
+    };
+    let approved = BTreeSet::from([rule]);
+    assert_eq!(synthetic.rehearsal(&approved).0[rule], Producer::Legacy);
+    synthetic.legacy_multiple.clear();
+    assert_eq!(synthetic.rehearsal(&approved).0[rule], Producer::Preview);
+    synthetic.uncertain_guards.insert((rule, 1));
+    assert_eq!(synthetic.rehearsal(&approved).0[rule], Producer::Legacy);
 }

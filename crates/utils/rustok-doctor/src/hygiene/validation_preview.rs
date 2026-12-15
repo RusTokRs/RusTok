@@ -407,29 +407,31 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
     let mut excluded = BTreeSet::new();
     let mut witnesses = Vec::new();
     let mut conditional_keys = BTreeSet::new();
-    let mut record = |rule, offset, source: Range<usize>, sink: Range<usize>, conditional| {
+    let mut record = |rule, offset, source: Range<usize>, sink: Range<usize>, conditional, guard_uncertain| {
         let line = line_at(offset);
         let key = (rule, line);
         let eligible = if rule == CHECK_THEN_UNWRAP.id() { lexical } else { ast };
         let is_excluded = !eligible.contains(&line);
-        witnesses.push(Witness { key, source, sink, excluded: is_excluded });
+        witnesses.push(Witness { key, source, sink, excluded: is_excluded,
+            anchor: offset, conditional, guard_uncertain });
         if !is_excluded {
             if conditional { conditional_keys.insert(key); }
             *counts.entry(key).or_insert(0usize) += 1;
         } else { excluded.insert(key); }
     };
     for candidate in preview.candidates {
-        record(candidate.rule_id, candidate.anchor, candidate.guard, candidate.sink, candidate.conditional);
+        record(candidate.rule_id, candidate.anchor, candidate.guard, candidate.sink,
+            candidate.conditional, Some(candidate.uncertain));
     }
     for candidate in preview.lifecycle.into_iter().chain(preview.replacements) {
         let sink = candidate.success.unwrap_or_else(|| candidate.source.clone());
-        record(candidate.rule_id, candidate.anchor, candidate.source, sink, candidate.conditional);
+        record(candidate.rule_id, candidate.anchor, candidate.source, sink, candidate.conditional, None);
     }
     for candidate in preview.targets {
         let anchor = if candidate.rule_id == RUST_MUTATION_BEFORE_VALIDATION.id() {
             candidate.guard.start
         } else { candidate.operation.start };
-        record(candidate.rule_id, anchor, candidate.guard, candidate.operation, candidate.conditional);
+        record(candidate.rule_id, anchor, candidate.guard, candidate.operation, candidate.conditional, None);
     }
     let projected: BTreeSet<_> = counts.keys().copied().collect();
     Parity {

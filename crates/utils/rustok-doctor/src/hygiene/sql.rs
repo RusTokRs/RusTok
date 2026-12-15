@@ -605,6 +605,8 @@ pub(super) mod flow_preview {
                 witnesses.push(super::super::parity_preview::Witness {
                     key: (candidate.rule_id, line), source: source.clone(),
                     sink: candidate.sink.clone(), excluded: is_excluded,
+                    anchor: candidate.call_anchor, conditional: candidate.conditional,
+                    guard_uncertain: None,
                 });
             }
             if is_excluded {
