@@ -112,7 +112,7 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
             }
             Self::FunctionReference { id, arguments } => {
                 match scope.resolve_function(id.name, arguments) {
-                    Some(FluentValue::Error) if scope.work_limit_hit || scope.output_limit_hit => {
+                    Some(FluentValue::Error) if scope.limit_hit() => {
                         Ok(())
                     }
                     Some(FluentValue::Error) => self.write_error(w),

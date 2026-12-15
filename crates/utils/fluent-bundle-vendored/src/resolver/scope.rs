@@ -69,6 +69,7 @@ pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     pub(crate) output_limit_hit: bool,
     remaining_steps: usize,
     pub(crate) work_limit_hit: bool,
+    placeable_limit_hit: bool,
     /// Makes the resolver bail.
     pub dirty: bool,
 }
@@ -91,6 +92,7 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             output_limit_hit: false,
             remaining_steps: MAX_RESOLUTION_STEPS,
             work_limit_hit: false,
+            placeable_limit_hit: false,
             dirty: false,
         }
     }
@@ -138,6 +140,11 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         true
     }
 
+    /// Every resource limit is fatal for both buffered and streaming output.
+    pub(crate) fn limit_hit(&self) -> bool {
+        self.output_limit_hit || self.work_limit_hit || self.placeable_limit_hit
+    }
+
     /// Charge both pattern and nested inline placeables to the same budget.
     /// After exhaustion, do not increment again or emit duplicate errors.
     pub(super) fn consume_placeable(&mut self) -> bool {
@@ -146,6 +153,7 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         }
         if self.placeables >= MAX_PLACEABLES {
             self.dirty = true;
+            self.placeable_limit_hit = true;
             self.add_error(ResolverError::TooManyPlaceables);
             return false;
         }
@@ -173,7 +181,7 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             self.traveled.push(pattern);
         }
         exp.write(w, self)?;
-        if self.work_limit_hit || self.output_limit_hit {
+        if self.limit_hit() {
             return Ok(());
         }
         if self.dirty {

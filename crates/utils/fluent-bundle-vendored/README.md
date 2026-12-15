@@ -157,3 +157,8 @@ Term lookup now resolves the precise value/attribute target before evaluating
 arguments, with the existing counted attribute scan. Failed attribute lookup
 cannot invoke a callback supplied as an argument. Each successful nested term
 still installs its own parameters and restores the caller's frame on return.
+
+Placeable exhaustion is now fatal for raw formatting as well as facade
+lookups: buffered output is discarded and streaming returns a write error
+(already written bytes cannot be recalled). The same single-diagnostic and
+fresh-per-resolution guarantees apply to all three resolver budgets.

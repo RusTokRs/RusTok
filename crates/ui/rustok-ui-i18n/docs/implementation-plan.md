@@ -626,3 +626,10 @@ comparison only once. Missing attribute selectors cannot execute callbacks
 through discarded arguments. Existing local-frame restoration remains intact;
 regression sources cover parent-local and external values after failure and
 successful attribute selection. Scoped verification is pending.
+
+Resolver resource limit follow-up: placeable exhaustion now joins work and
+UTF-8 output exhaustion in the common fatal-limit predicate. Buffered raw
+formatting discards its partial result; streaming reports a write failure
+without attempting subsequent callbacks. The regression source covers the
+100/101 boundary, both raw paths and independent subsequent resolution.
+Scoped verification is pending.

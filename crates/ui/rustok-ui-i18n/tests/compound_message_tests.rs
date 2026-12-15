@@ -1463,3 +1463,47 @@ good = { -valid(name: "Local") } { $name }
     assert_eq!(strip_bidi_isolates(&output), "Named Local External");
     assert_eq!(calls.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn placeable_limit_discards_buffered_output_and_fails_streaming() {
+    use fluent_bundle::{FluentBundle, FluentError, FluentResource, resolver::ResolverError};
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    let source = format!(
+        "at-limit = {}\nover-limit = {}{{ TOUCH() }}\nsafe = {{ TOUCH() }}\n",
+        "{ \"x\" }".repeat(100),
+        "{ \"x\" }".repeat(100),
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.set_use_isolating(false);
+    bundle.add_function("TOUCH", {
+        let calls = Arc::clone(&calls);
+        move |_, _| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            "safe".into()
+        }
+    }).unwrap();
+    bundle.add_resource(FluentResource::try_new(source).unwrap()).unwrap();
+
+    let at = bundle.get_message("at-limit").unwrap();
+    let over = bundle.get_message("over-limit").unwrap();
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(at.value().unwrap(), None, &mut errors), "x".repeat(100));
+    assert!(errors.is_empty());
+
+    let expected = FluentError::ResolverError(ResolverError::TooManyPlaceables);
+    assert_eq!(bundle.format_pattern(over.value().unwrap(), None, &mut errors), "");
+    assert_eq!(errors, vec![expected.clone()]);
+    errors.clear();
+    let mut streamed = String::new();
+    assert!(bundle.write_pattern(&mut streamed, over.value().unwrap(), None, &mut errors).is_err());
+    assert_eq!(errors, vec![expected]);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+    errors.clear();
+    let safe = bundle.get_message("safe").unwrap();
+    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "safe");
+    assert!(errors.is_empty());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
