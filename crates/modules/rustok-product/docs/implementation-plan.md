@@ -7,6 +7,33 @@
 
 ## Current state
 
+### Catalog functional review (2026-12-15)
+
+Scope: inspect existing Next and Leptos clients without modifying frontend source; repair
+owner/backend defects directly on main. Base: `aed2a0bdb537a696a7610ab416a8f6966bc0c20e`.
+No compilation, tests, database or browser runs in this pass. Source presence is not certification.
+
+| Capability | Owner / review boundary | Current review result |
+| --- | --- | --- |
+| Category create, localized name/description, slug and parent | Product schema service → transactional Taxonomy sync | Entry path inspected; further validation and integration review pending |
+| Category SEO at creation | Product category SEO storage | Blank copy omitted; unsupported nonblank writes refused before any owner write; two regression definitions unrun (`5fff2ad4c0796d53b3603aee91a20b105d7b71ec`) |
+| Category tree and ordering | Taxonomy hierarchy → Product directory | Snapshot, ordering and cycle checks inspected; mutation review pending |
+| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Trace current UI and owner command coverage; verify cycle, inherited schema, product membership, media, SEO and deletion policy |
+| Category image set/replace/remove | Product admission → Taxonomy presentation → Media | Admission source inspected; owner retention, revision and delivery review pending |
+| Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Translation owner source partially inspected; direct admin operations, route metadata and sitemap review pending |
+| Product create/update/delete, publish/unpublish/archive | CatalogService, command port, receipts, events | Entry points identified; full mutation chain pending |
+| Variant create/update/delete, axes, sparse combinations | Product SKU/axis owner, Pricing, Inventory | Entry points identified; full mutation and combination review pending |
+| Product images, attributes, categories, tags, brands, related items, bundles | Product and selected owner ports | Pending |
+| Price, stock, channels, localized copy, fulfillment and shipping | Selected owner ports | Pending |
+| Admin Next / Leptos and storefront API parity | Existing clients, GraphQL, native and selected runtime profiles | Leptos transport facade identified; complete source comparison pending; no UI edits |
+
+Continue vertically: category CRUD and destructive invariants first, then Product document
+CRUD and publication, variants and axis changes, ancillary catalog operations, and finally
+cross-client payload/response/error parity. For every mutation trace tenant admission,
+validation, revision/receipt, transaction, related owner effects, events and readback.
+Do not change UI code; record any client-only defect separately for maintainer review.
+
+
 ### Accepted variant-axis target
 
 [Unified variant axis architecture](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md)
