@@ -275,6 +275,8 @@ struct LocalIngressConfig {
     receipt_file: std::path::PathBuf,
     #[serde(default)]
     serving_handoff_file: Option<std::path::PathBuf>,
+    #[serde(default)]
+    recovery_exit_file: Option<std::path::PathBuf>,
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -298,6 +300,18 @@ impl rustok_artifact_node_agent::NativeIngressExchange for LocalIngressConfig {
         receipt: rustok_modules::ModuleStaticNativeIngressObservationReceipt,
     ) -> Result<(), String> {
         publish_local_record(&self.receipt_file, receipt).await
+    }
+
+    fn recovery_stop_enabled(&self) -> bool {
+        self.recovery_exit_file.is_some()
+    }
+
+    async fn record_recovery_exit(
+        &self,
+        exit: rustok_artifact_node_agent::NativeRecoveryExit,
+    ) -> Result<(), String> {
+        let path = self.recovery_exit_file.as_deref().ok_or("no local Recovery exit path")?;
+        publish_local_record(path, exit).await
     }
 
     async fn await_serving(
@@ -369,6 +383,19 @@ impl LocalSuccessorConfig {
                     &ingress.receipt_file,
                 ]);
                 paths.extend(ingress.serving_handoff_file.iter());
+                if let Some(exit) = &ingress.recovery_exit_file {
+                    if ingress.serving_handoff_file.is_none()
+                        || !exit.is_absolute()
+                        || exit.parent().is_none_or(|parent| !parent.is_dir())
+                        || !matches!(
+                            std::fs::symlink_metadata(exit),
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                        )
+                    {
+                        return Err("Recovery stop requires renewable serving and a fresh exit path".into());
+                    }
+                    paths.push(exit);
+                }
             }
             if paths
                 .iter()

@@ -7,7 +7,8 @@ use rustok_modules::{
     ModuleCommandContext, ModuleReconciliationPhase, ModuleStaticDistributionAssignmentWorkItem,
     ModuleStaticDistributionRole, ModuleStaticDistributionRollout,
     ModuleStaticDistributionRolloutStatus, ModuleStaticDistributionTransitionKind,
-    ModuleStaticNativeDrainWorkItem, ModuleStaticNativePredecessorDrainReceipt,
+    ModuleStaticNativeDrainWorkItem, ModuleStaticNativeLaunchBootReceipt,
+    ModuleStaticNativePredecessorDrainReceipt, ModuleStaticNativeRecoveryDrainWorkItem,
 };
 use std::time::Duration;
 use tokio::time::{Instant, sleep, timeout};
@@ -227,6 +228,149 @@ impl NativeDrainReporter {
         )?;
         Ok(receipt)
     }
+}
+
+/// Uses the execution certificate of the incumbent supervisor, never the
+/// Update drain credential. Claiming a plan cannot stop the process.
+pub struct NativeRecoveryDrainClient {
+    controller: NativeClient,
+}
+
+pub struct NativeRecoveryDrainPlan {
+    work: ModuleStaticNativeRecoveryDrainWorkItem,
+    deadline: Instant,
+}
+
+impl NativeRecoveryDrainClient {
+    pub(super) fn from_authenticated(controller: NativeClient) -> Self {
+        Self { controller }
+    }
+
+    pub async fn connect(endpoint: Endpoint, tls: ClientTlsConfig) -> Result<Self, String> {
+        Ok(Self {
+            controller: connect(endpoint, tls).await?,
+        })
+    }
+
+    pub(super) async fn claim(
+        &mut self,
+        boot: &ModuleStaticNativeLaunchBootReceipt,
+        dispatch_key: Uuid,
+    ) -> Result<Option<NativeRecoveryDrainPlan>, String> {
+        if dispatch_key.is_nil() || boot.rollout_id.is_nil() || boot.process_id == 0 {
+            return Err("recovery drain requires the owned boot and dispatch key".into());
+        }
+        let sent = Instant::now();
+        let response = timeout(
+            RPC_TIMEOUT,
+            self.controller
+                .claim_recovery_drain(ClaimPredecessorDrainRequest {
+                    protocol_revision: REVISION,
+                    predecessor_rollout_id: boot.rollout_id.to_string(),
+                    dispatch_key: dispatch_key.to_string(),
+                }),
+        )
+        .await
+        .map_err(|_| "native recovery drain claim timed out".to_string())?
+        .map_err(rpc_error)?
+        .into_inner();
+        validate_protocol(response.protocol_revision)?;
+        let work: ModuleStaticNativeRecoveryDrainWorkItem = match response.result {
+            Some(claim_predecessor_drain_response::Result::WorkItemJson(bytes)) => {
+                serde_json::from_slice(&bytes)
+                    .map_err(|_| "invalid native recovery drain work".to_string())?
+            }
+            Some(claim_predecessor_drain_response::Result::NoAssignment(_)) => return Ok(None),
+            None => return Err("native recovery drain claim omitted its result".into()),
+        };
+        validate_recovery_drain_work(&work, boot, dispatch_key)?;
+        let deadline = drain_dispatch_deadline(sent, Instant::now(), &work.work)
+            .ok_or("native recovery drain has no usable time remaining")?;
+        Ok(Some(NativeRecoveryDrainPlan { work, deadline }))
+    }
+}
+
+impl NativeRecoveryDrainPlan {
+    pub(super) fn exit_identity(&self) -> (Uuid, Uuid, String) {
+        let work = &self.work.work;
+        (
+            work.candidate.rollout_id,
+            work.dispatch_key,
+            work.candidate.assignments[0].candidate_artifact_digest.clone(),
+        )
+    }
+
+    pub(super) fn is_live(&self) -> bool {
+        Instant::now() < self.deadline
+    }
+
+    /// Re-read owner authority with the original key and keep the earlier
+    /// local deadline. This does not revalidate the migration journal or
+    /// authorize a local stop.
+    pub(super) async fn revalidate(
+        &mut self,
+        client: &mut NativeRecoveryDrainClient,
+        boot: &ModuleStaticNativeLaunchBootReceipt,
+    ) -> Result<(), String> {
+        let current = client
+            .claim(boot, self.work.work.dispatch_key)
+            .await?
+            .ok_or("owner no longer authorizes the recovery drain")?;
+        self.accept_revalidation(current)
+    }
+
+    fn accept_revalidation(&mut self, mut current: Self) -> Result<(), String> {
+        // The database sets issued_at to the time of each reply, not a new grant.
+        current.work.work.issued_at = self.work.work.issued_at;
+        if current.work != self.work {
+            return Err("native recovery drain changed during revalidation".into());
+        }
+        self.deadline = self.deadline.min(current.deadline);
+        if Instant::now() >= self.deadline {
+            return Err("native recovery drain dispatch expired".into());
+        }
+        Ok(())
+    }
+}
+
+fn validate_recovery_drain_work(
+    recovery: &ModuleStaticNativeRecoveryDrainWorkItem,
+    boot: &ModuleStaticNativeLaunchBootReceipt,
+    dispatch_key: Uuid,
+) -> Result<(), String> {
+    let work = &recovery.work;
+    let ([candidate], [incumbent]) = (
+        work.candidate.assignments.as_slice(),
+        work.predecessor.assignments.as_slice(),
+    ) else {
+        return Err("native recovery drain is not a monolith".into());
+    };
+    if recovery.predecessor_pid != boot.process_id
+        || boot.process_id == 0
+        || dispatch_key.is_nil()
+        || work.dispatch_key != dispatch_key
+        || work.rollout_state_revision == 0
+        || work.predecessor.rollout_id != boot.rollout_id
+        || work.candidate.rollout_id.is_nil()
+        || work.candidate.rollout_id == boot.rollout_id
+        || work.candidate.predecessor_rollout_id != Some(boot.rollout_id)
+        || work.candidate.transition_kind != ModuleStaticDistributionTransitionKind::Recovery
+        || work.candidate.status != ModuleStaticDistributionRolloutStatus::Preparing
+        || work.predecessor.status != ModuleStaticDistributionRolloutStatus::Converged
+        || candidate.node_id != boot.node_id
+        || incumbent.node_id != boot.node_id
+        || candidate.role != ModuleStaticDistributionRole::Monolith
+        || incumbent.role != ModuleStaticDistributionRole::Monolith
+        || candidate.phase != ModuleReconciliationPhase::Prepared
+        || incumbent.phase != ModuleReconciliationPhase::Active
+        || incumbent.candidate_artifact_digest != boot.artifact_digest
+        || incumbent.predecessor_artifact_digest.as_deref()
+            != Some(candidate.candidate_artifact_digest.as_str())
+        || work.predecessor.rollout_revision.checked_add(1) != Some(work.candidate.rollout_revision)
+    {
+        return Err("native recovery drain does not match the owned serving process".into());
+    }
+    Ok(())
 }
 
 fn drain_dispatch_deadline(

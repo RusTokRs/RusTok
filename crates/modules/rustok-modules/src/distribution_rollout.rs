@@ -46,6 +46,7 @@ pub use native_drain::{
     ModuleStaticNativeDrainAuthorizationCommand, ModuleStaticNativeDrainClaimCommand,
     ModuleStaticNativeDrainPlan, ModuleStaticNativeDrainWorkItem,
     ModuleStaticNativePredecessorDrainCommand, ModuleStaticNativePredecessorDrainReceipt,
+    ModuleStaticNativeRecoveryDrainWorkItem,
 };
 pub use agent::{ModuleStaticDistributionAgentPort, SeaOrmModuleStaticDistributionAgentService};
 
@@ -4332,6 +4333,26 @@ mod tests {
                     .await.unwrap();
                 continue;
             }
+            if scenario == "workers-active" {
+                // The journal is deliberately read in public, never from a
+                // spoofable search_path. Give this owner-only fixture its own
+                // database, rather than adding a journal to the admin target.
+                let database = format!("native_boot_test_{}", Uuid::new_v4().simple());
+                db.execute_unprepared(&format!("CREATE DATABASE {database}")).await.unwrap();
+                let mut endpoint = url::Url::parse(&url).unwrap();
+                endpoint.set_path(&format!("/{database}"));
+                let local = Database::connect(endpoint.as_str()).await.unwrap();
+                local.execute_unprepared(
+                    "CREATE TABLE public.seaql_migrations (version TEXT PRIMARY KEY, applied_at BIGINT NOT NULL);
+                     INSERT INTO public.seaql_migrations VALUES ('fixture_version', 1);
+                     CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
+                     CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
+                ).await.unwrap();
+                verify_native_drain_gate(&local, scenario, None).await;
+                local.close().await.unwrap();
+                db.execute_unprepared(&format!("DROP DATABASE {database} WITH (FORCE)")).await.unwrap();
+                continue;
+            }
             let schema = format!("native_drain_test_{}", Uuid::new_v4().simple());
             db.execute_unprepared(&format!(
                 "CREATE SCHEMA {schema}; SET search_path TO {schema}"
@@ -4803,6 +4824,8 @@ mod tests {
                 }
                 gate.authorize_native_drain(intent.clone()).await.unwrap();
                 gate.authorize_native_drain(intent.clone()).await.unwrap();
+                assert!(service.claim_native_recovery_drain(dispatch.clone()).await.unwrap().is_none(),
+                    "Recovery must not dispatch Update maintenance");
                 if scenario == "maintenance-window" {
                     // Simulate a still-undispatched authorization from the
                     // published pre-deadline schema. It cannot issue a stop.
@@ -5989,6 +6012,13 @@ mod tests {
         assert_eq!(plan.predecessor.rollout_id, incumbent.rollout_id);
         assert!(owner.inspect_native_recovery_drain_plan(recovery.rollout_id, "other-node").await.is_err());
 
+        let dispatch = ModuleStaticNativeDrainClaimCommand {
+            predecessor_rollout_id: incumbent.rollout_id, node_id: node.clone(),
+            actor_id: executor_id, dispatch_key: Uuid::new_v4(),
+        };
+        assert!(executor.claim_native_recovery_drain(dispatch.clone()).await.unwrap().is_none(),
+            "a prepared Recovery without a signed decision must not dispatch");
+
         let mut approval = ModuleStaticNativeDrainAuthorizationCommand {
             rollout_id: recovery.rollout_id, node_id: node.clone(),
             expected_plan_digest: plan.plan_digest.clone(), maintenance_evidence_digest: digest('a'),
@@ -6027,10 +6057,35 @@ mod tests {
             predecessor_rollout_id: incumbent.rollout_id,
             node_id: node.clone(), actor_id: executor_id, dispatch_key: Uuid::new_v4(),
         }).await.unwrap().is_none(), "legacy Update drain cannot dispatch a Recovery grant");
+        for invalid in [
+            ModuleStaticNativeDrainClaimCommand { actor_id: Uuid::new_v4(), ..dispatch.clone() },
+            ModuleStaticNativeDrainClaimCommand { node_id: "another-node".into(), ..dispatch.clone() },
+            ModuleStaticNativeDrainClaimCommand { predecessor_rollout_id: retained.rollout_id, ..dispatch.clone() },
+        ] {
+            assert!(executor.claim_native_recovery_drain(invalid).await.unwrap().is_none());
+        }
+        let work = executor.claim_native_recovery_drain(dispatch.clone()).await.unwrap().unwrap();
+        assert_eq!(work.predecessor_pid, serving.bridge.boot.process_id);
+        assert_eq!(work.work.candidate.rollout_id, recovery.rollout_id);
+        assert_eq!(work.work.predecessor.rollout_id, incumbent.rollout_id);
+        assert_eq!(work.work.dispatch_key, dispatch.dispatch_key);
+        assert!(work.work.remaining_window().is_some());
+        assert!(work.work.expires_at <= renewed.expires_at);
+        assert!(work.work.predecessor.assignments[0].active_claim_id.is_none());
+        assert!(work.work.predecessor.assignments[0].health_evidence.is_none());
+        let replay = executor.claim_native_recovery_drain(dispatch.clone()).await.unwrap().unwrap();
+        assert_eq!(replay.work.expires_at, work.work.expires_at);
+        let second = ModuleStaticNativeDrainClaimCommand { dispatch_key: Uuid::new_v4(), ..dispatch.clone() };
+        assert!(executor.claim_native_recovery_drain(second.clone()).await.unwrap().is_none());
         assert!(owner.inspect_native_launch_plan(recovery.rollout_id, node).await.is_err());
         assert_eq!(load_release_state(db, false).await.unwrap(), release);
         assert_eq!(verify_native_serving_lease(db, &serving.bridge.boot,
             serving.bridge.backend_port, serving.lease_key).await.unwrap().generation, renewed.generation);
+        db.execute_unprepared("UPDATE module_static_native_drain_authorizations SET dispatch_expires_at = '2000-01-01T00:00:00Z' WHERE dispatch_key IS NOT NULL")
+            .await.unwrap();
+        assert!(executor.claim_native_recovery_drain(dispatch).await.unwrap().is_none());
+        assert!(executor.claim_native_recovery_drain(second).await.unwrap().is_none(),
+            "an expired Recovery dispatch cannot be re-issued");
     }
 
     async fn verify_activation_cutover(

@@ -320,14 +320,41 @@ performed afterwards.
 
 ## First production distribution scenario
 
-- [ ] Use an admitted `content` distribution bundle to verify the existing
-  rollout hand-off on clean PostgreSQL. Exercise plan, preflight, apply and
-  status through the production CLI and setup HTTP paths. Retain proof of the
-  exact bundle receipt, recovery after interruption and the supported update
-  and rollback outcome under the
+- [x] Verify the production CLI apply path locally with a signed Content
+  fixture and clean PostgreSQL: exact server artifact, 30 modules, 817 journal
+  entries verified by the running server with migration disabled, Active role,
+  administrator login, and matching durable deployment receipt. See
+  [Content build evidence](../../../../docs/architecture/distribution-profiles.md#content-build-input).
+- [ ] Repeat admission and first-install acceptance with a published Content
+  bundle; verify plan, preflight, apply and status through the production CLI
+  and setup HTTP paths. Include a durable interruption/recovery run.
+- [x] Exercise a compatible Content update on disposable PostgreSQL with the
+  stock CLI and node agent. Restore the post-update backup to a separate
+  database, rehearse the retained artifact, reject a mismatched attestation,
+  and record the correctly signed Recovery grant without dispatch.
+  See [compatible update evidence](../../../../docs/architecture/distribution-profiles.md#compatible-content-update).
+- [x] Prove a separately authorized, bounded Recovery stop dispatch at the
+  owner boundary for the exact serving executor and incumbent PID. The
+  Update path cannot consume the Recovery grant, and replay does not extend
+  the window. Verified with SQLite guards and the Content PostgreSQL fixture.
+- [x] Add an execution-only Recovery claim over mTLS and an explicit agent
+  pre-stop check for the retained artifact, PID, listener and bounded deadline.
+  Verified by the transport and agent suites, including loopback mTLS.
+- [x] Bind the signed Recovery stop plan to the exact live PostgreSQL
+  journal and recheck it on each initial or repeated dispatch request.
+  In the disposable Content fixture, changing only one applied timestamp
+  denied both requests without stopping the incumbent or advancing the
+  observed release.
+- [x] Use the journal and exact-process checks in the opted-in supervisor.
+  The disposable Content fixture verified withdrawal of loopback ingress,
+  clean exit of the exact PID and a one-use local exit record.
+- [ ] Record the exact exit with the owner, then verify authorized launch
+  and observed cutover to the retained artifact with user data preserved. A registered grant, a dispatch receipt, or a fixture restart
+  alone is not a rollback. Follow the
   [module release and rollback plan](../../../../docs/modules/module-release-rollback-plan.md).
-  Record the [developer quickstart scenario](../../rustok-cli/docs/implementation-plan.md#first-developer-scenario)
-  separately because it provisions a working tree for development.
+
+Record the [developer quickstart scenario](../../rustok-cli/docs/implementation-plan.md#first-developer-scenario)
+separately because it provisions a working tree for development.
 
 ## Non-goals
 

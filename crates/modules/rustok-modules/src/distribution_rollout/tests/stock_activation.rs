@@ -27,6 +27,10 @@ pub(super) fn with_recovery_cli() -> bool {
     std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_CLI").is_some()
 }
 
+pub(super) fn with_recovery_execution() -> bool {
+    std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_EXECUTE").is_some()
+}
+
 pub(super) fn with_agent_cutover() -> bool {
     std::env::var_os("RUSTOK_NATIVE_STOCK_AGENT_CUTOVER").is_some()
 }
@@ -356,6 +360,13 @@ impl StockActivation {
         });
         let exchange = with_agent_cutover()
             .then(|| AgentExchange::provision(self, &mut agent_config["successor"]));
+        let recovery_exit = self.target.join("recovery-exit.json");
+        if with_recovery_execution() {
+            assert!(with_recovery_cli() && predecessor_binary().is_some() && exchange.is_some());
+            assert!(std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_OWNER_DISPATCH").is_none(),
+                "only the running agent may consume the Recovery dispatch");
+            agent_config["successor"]["ingress"]["recovery_exit_file"] = json!(&recovery_exit);
+        }
         std::fs::write(&config, agent_config.to_string()).unwrap();
         let test = std::env::var_os("RUSTOK_NATIVE_STOCK_PAUSED_AGENT_TEST").unwrap();
         let mut agent = Command::new(std::fs::canonicalize(test).unwrap())
@@ -490,24 +501,54 @@ impl StockActivation {
                         (handoff.rollout_id, pid),
                     )
                     .await;
-                    assert!(
-                        agent.try_wait().unwrap().is_none(),
-                        "grant stopped the active supervisor"
-                    );
-                    let ready = reqwest::Client::builder()
-                        .no_proxy()
-                        .timeout(Duration::from_secs(3))
-                        .build()
-                        .unwrap()
-                        .get(format!("http://127.0.0.1:{}/health/ready", exchange.port))
-                        .send()
-                        .await
-                        .unwrap();
-                    assert!(
-                        ready.status().is_success(),
-                        "Recovery grant closed public readiness"
-                    );
-                    release_migration::verify_account(fixture, exchange.port).await;
+                    if with_recovery_execution() {
+                        assert!(
+                            tokio::time::timeout(Duration::from_secs(20), agent.wait())
+                                .await.unwrap().unwrap().success(),
+                            "signed Recovery did not stop the active supervisor cleanly",
+                        );
+                        let record: Value = serde_json::from_slice(&std::fs::read(&recovery_exit).unwrap()).unwrap();
+                        let incumbent = load_rollout(db, handoff.rollout_id, false).await.unwrap();
+                        let heads = load_rollout_state(db, false).await.unwrap();
+                        let pending = load_rollout(db, heads.desired_id.unwrap(), false).await.unwrap();
+                        assert_eq!(heads.observed_id, Some(handoff.rollout_id));
+                        assert_eq!(record["incumbent"]["rollout_id"], json!(handoff.rollout_id));
+                        assert_eq!(record["incumbent"]["process_id"], json!(pid));
+                        assert_eq!(record["incumbent"]["artifact_digest"], json!(artifact));
+                        assert_eq!(record["recovery_rollout_id"], json!(pending.rollout_id));
+                        assert_eq!(record["retained_artifact_digest"], file_digest(&predecessor));
+                        assert_eq!(incumbent.status, ModuleStaticDistributionRolloutStatus::Converged);
+                        assert_eq!(pending.status, ModuleStaticDistributionRolloutStatus::Preparing);
+                        let row = db.query_one_raw(Statement::from_sql_and_values(
+                            DbBackend::Postgres,
+                            "SELECT dispatch_key FROM module_static_native_drain_authorizations WHERE rollout_id = $1",
+                            [pending.rollout_id.into()],
+                        )).await.unwrap().unwrap();
+                        let key = row.try_get::<uuid::Uuid>("", "dispatch_key").unwrap();
+                        assert_eq!(record["recovery_dispatch_key"], json!(key));
+                        assert!(TcpStream::connect(endpoint).await.is_err());
+                        assert!(TcpStream::connect(("127.0.0.1", exchange.port)).await.is_err());
+                        println!("PASS: real Recovery closed ingress and cleanly stopped the exact Content PID; owner heads did not cut over");
+                    } else {
+                        assert!(
+                            agent.try_wait().unwrap().is_none(),
+                            "grant stopped the active supervisor"
+                        );
+                        let ready = reqwest::Client::builder()
+                            .no_proxy()
+                            .timeout(Duration::from_secs(3))
+                            .build()
+                            .unwrap()
+                            .get(format!("http://127.0.0.1:{}/health/ready", exchange.port))
+                            .send()
+                            .await
+                            .unwrap();
+                        assert!(
+                            ready.status().is_success(),
+                            "Recovery grant closed public readiness"
+                        );
+                        release_migration::verify_account(fixture, exchange.port).await;
+                    }
                 }
                 Some((probe, predecessor, exchange.port))
             } else {
@@ -516,7 +557,9 @@ impl StockActivation {
         } else {
             None
         };
-        std::fs::write(shutdown, b"fixture shutdown").unwrap();
+        if !with_recovery_execution() {
+            std::fs::write(shutdown, b"fixture shutdown").unwrap();
+        }
         assert!(
             tokio::time::timeout(Duration::from_secs(17), agent.wait())
                 .await

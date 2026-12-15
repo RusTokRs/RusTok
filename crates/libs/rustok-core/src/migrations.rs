@@ -1,4 +1,32 @@
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use sea_orm_migration::MigrationTrait;
+
+/// Read the exact installed PostgreSQL journal in bytewise version order,
+/// including applied timestamps. This is an observation, not an inventory or
+/// schema compatibility decision. It neither creates nor writes the journal.
+pub async fn observe_postgres_migration_journal(
+    connection: &impl ConnectionTrait,
+) -> Result<Vec<(String, i64)>, sea_orm::DbErr> {
+    const MAX_JOURNAL_ROWS: usize = 4096;
+    if connection.get_database_backend() != DbBackend::Postgres {
+        return Err(sea_orm::DbErr::Migration(
+            "migration journal observation requires PostgreSQL".into(),
+        ));
+    }
+    let rows = connection.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT version, applied_at FROM public.seaql_migrations ORDER BY version COLLATE \"C\" LIMIT $1",
+        [((MAX_JOURNAL_ROWS as i64) + 1).into()],
+    )).await?;
+    if rows.is_empty() || rows.len() > MAX_JOURNAL_ROWS {
+        return Err(sea_orm::DbErr::Migration(
+            "migration journal is empty or exceeds observation bounds".into(),
+        ));
+    }
+    rows.into_iter()
+        .map(|row| Ok((row.try_get("", "version")?, row.try_get("", "applied_at")?)))
+        .collect()
+}
 
 /// Migration facts shared by schema tooling and release preflight.
 ///

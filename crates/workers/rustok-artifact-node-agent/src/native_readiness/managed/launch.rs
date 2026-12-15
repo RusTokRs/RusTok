@@ -59,6 +59,15 @@ pub trait NativeIngressExchange: Send + Sync {
         receipt: ModuleStaticNativeIngressObservationReceipt,
     ) -> Result<(), String>;
 
+    /// The node operator must provision a local, one-use exit record.
+    fn recovery_stop_enabled(&self) -> bool {
+        false
+    }
+
+    async fn record_recovery_exit(&self, _exit: NativeRecoveryExit) -> Result<(), String> {
+        Err("no local recovery exit recorder is configured".into())
+    }
+
     /// Optional independent serving offer. With no configured delivery,
     /// remain on the original grant until it expires without trying Q.
     async fn await_serving(
@@ -66,6 +75,22 @@ pub trait NativeIngressExchange: Send + Sync {
     ) -> Result<rustok_modules::ModuleStaticNativeServingHandoff, String> {
         std::future::pending().await
     }
+}
+
+/// Local evidence of clean exit, not a rollout-owner receipt or permission
+/// to start the retained artifact.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeRecoveryExit {
+    pub incumbent: ModuleStaticNativeLaunchBootReceipt,
+    pub recovery_rollout_id: Uuid,
+    pub recovery_dispatch_key: Uuid,
+    pub retained_artifact_digest: String,
+}
+
+enum IngressExit {
+    Ordinary,
+    Recovery(Result<NativeRecoveryExit, String>),
 }
 
 struct ServingOffer {
@@ -212,6 +237,46 @@ pub struct ManagedSuccessorBoot {
 impl ManagedSuccessorBoot {
     pub fn receipt(&self) -> &ModuleStaticNativeLaunchBootReceipt {
         &self.receipt
+    }
+
+    /// Obtain the exact owner's Recovery plan without changing ingress or
+    /// sending process control. Journal verification is a separate gate.
+    pub async fn claim_recovery_stop_plan(
+        &mut self,
+        client: &mut super::NativeRecoveryDrainClient,
+        dispatch_key: Uuid,
+    ) -> Result<Option<super::NativeRecoveryDrainPlan>, String> {
+        let before = self.recovery_listener().await?;
+        let plan = client.claim(&self.receipt, dispatch_key).await?;
+        if let Some(plan) = &plan
+            && (before != self.recovery_listener().await? || !plan.is_live())
+        {
+            return Err("recovery process, listener, or dispatch is no longer current".into());
+        }
+        Ok(plan)
+    }
+
+    /// Check the exact child on both sides of the owner round trip.
+    pub async fn revalidate_recovery_stop_plan(
+        &mut self,
+        client: &mut super::NativeRecoveryDrainClient,
+        plan: &mut super::NativeRecoveryDrainPlan,
+    ) -> Result<(), String> {
+        let before = self.recovery_listener().await?;
+        plan.revalidate(client, &self.receipt).await?;
+        if before != self.recovery_listener().await? || !plan.is_live() {
+            return Err("recovery process, listener, or dispatch is no longer current".into());
+        }
+        Ok(())
+    }
+
+    async fn recovery_listener(&mut self) -> Result<ListeningSocket, String> {
+        if self.child.id() != Some(self.receipt.process_id)
+            || self.child.try_wait().map_err(|_| "could not check owned recovery process")?.is_some()
+        {
+            return Err("native recovery drain requires the live owned process".into());
+        }
+        exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await
     }
 
     /// Submit one already-authorized request over the owned process pipe.
@@ -485,9 +550,11 @@ impl ManagedSuccessorBoot {
                     initial_expires_at: None,
                 })
             },
+            None,
             shutdown,
         )
         .await
+        .map(|_| ())
     }
 
     /// Run the shared bridge while its exact owner publication is live.
@@ -502,8 +569,9 @@ impl ManagedSuccessorBoot {
         bound: Option<(Instant, chrono::DateTime<chrono::Utc>)>,
         bind: B,
         offer_serving_key: F,
+        recovery: Option<&dyn NativeIngressExchange>,
         shutdown: impl std::future::Future<Output = ()>,
-    ) -> Result<(), String>
+    ) -> Result<IngressExit, String>
     where
         F: FnOnce(ModuleStaticNativeIngressObservationReceipt) -> Offer,
         Offer: std::future::Future<Output = Result<ServingOffer, String>>,
@@ -534,7 +602,7 @@ impl ManagedSuccessorBoot {
         tokio::pin!(shutdown);
         let work = tokio::select! {
             biased;
-            _ = &mut shutdown => return Ok(()),
+            _ = &mut shutdown => return Ok(IngressExit::Ordinary),
             result = observer.claim_successor_ingress(self.receipt.rollout_id, publication_key, dispatch_key) => result?,
         }.ok_or("owner denied successor ingress")?;
         if work.publication_key != publication_key
@@ -561,7 +629,7 @@ impl ManagedSuccessorBoot {
         }
         let listener = tokio::select! {
             biased;
-            _ = &mut shutdown => return Ok(()),
+            _ = &mut shutdown => return Ok(IngressExit::Ordinary),
             result = timeout_at(deadline, bind()) => result.map_err(|_| "successor ingress expired before binding")??,
         };
         if listener.local_addr().ok() != Some(address) || Instant::now() >= deadline {
@@ -579,7 +647,7 @@ impl ManagedSuccessorBoot {
         let running = async {
             let observation = tokio::select! {
                 biased;
-                _ = &mut shutdown => return Ok(()),
+                _ = &mut shutdown => return Ok(IngressExit::Ordinary),
                 measurement = timeout_at(
                     deadline.min(Instant::now() + INGRESS_IO_BUDGET),
                     self.measure_ingress(&work, &ingress, original_socket),
@@ -587,7 +655,7 @@ impl ManagedSuccessorBoot {
             };
             let receipt = tokio::select! {
                 biased;
-                _ = &mut shutdown => return Ok(()),
+                _ = &mut shutdown => return Ok(IngressExit::Ordinary),
                 receipt = timeout_at(
                     deadline.min(Instant::now() + INGRESS_IO_BUDGET),
                     observer.record_successor_ingress(&work, observation),
@@ -599,12 +667,15 @@ impl ManagedSuccessorBoot {
             let offer = offer_serving_key(receipt);
             tokio::pin!(offer);
             let mut lease: Option<ModuleStaticNativeServingLease> = None;
+            let mut recovery_client = recovery
+                .filter(|exchange| exchange.recovery_stop_enabled())
+                .map(|_| (super::NativeRecoveryDrainClient::from_authenticated(observer.controller.clone()), Uuid::new_v4()));
 
             loop {
                 let offered = tokio::select! {
                     biased;
-                    _ = &mut shutdown => return Ok(()),
-                    _ = sleep_until(deadline) => return Ok(()),
+                    _ = &mut shutdown => return Ok(IngressExit::Ordinary),
+                    _ = sleep_until(deadline) => return Ok(IngressExit::Ordinary),
                     key = &mut offer, if lease.is_none() => Some(key?),
                     _ = sleep(INGRESS_RECHECK) => None,
                 };
@@ -615,7 +686,7 @@ impl ManagedSuccessorBoot {
                 if let Some(offered) = offered {
                     let adopted = tokio::select! {
                         biased;
-                        _ = &mut shutdown => return Ok(()),
+                        _ = &mut shutdown => return Ok(IngressExit::Ordinary),
                         result = timeout_at(deadline, async {
                             let sent = Instant::now();
                             let granted = timeout(INGRESS_IO_BUDGET, observer.read_successor_serving(&work, offered.key))
@@ -647,9 +718,37 @@ impl ManagedSuccessorBoot {
                     continue;
                 }
 
+                if lease.is_some()
+                    && let Some((client, key)) = &mut recovery_client
+                {
+                    // A denied, unreachable, or expired owner decision is
+                    // not a shutdown signal. Keep serving under the old lease.
+                    let checked = timeout_at(deadline.min(Instant::now() + INGRESS_IO_BUDGET), async {
+                        let Some(mut plan) = self.claim_recovery_stop_plan(client, *key).await? else {
+                            return Ok::<_, String>(None);
+                        };
+                        self.revalidate_recovery_stop_plan(client, &mut plan).await?;
+                        self.check_ingress_listener(&ingress, original_socket).await?;
+                        Ok(Some(plan))
+                    }).await;
+                    if let Ok(Ok(Some(plan))) = checked
+                        && plan.is_live()
+                        && Instant::now() < deadline
+                        && let Some(pipe) = self.child.stdin.take()
+                    {
+                        // No await between the last local check, withdrawing
+                        // ingress and closing the exact owned control pipe.
+                        // From this point no fallback shutdown or second stop.
+                        ingress.withdraw();
+                        drop(pipe);
+                        let result = self.observe_recovery_exit(plan).await;
+                        return Ok(IngressExit::Recovery(result));
+                    }
+                }
+
                 let update = tokio::select! {
                     biased;
-                    _ = &mut shutdown => return Ok(()),
+                    _ = &mut shutdown => return Ok(IngressExit::Ordinary),
                     result = timeout_at(deadline.min(Instant::now() + INGRESS_IO_BUDGET), async {
                         self.check_ingress_listener(&ingress, original_socket).await?;
                         let sent = Instant::now();
@@ -974,11 +1073,16 @@ impl ManagedSuccessorBoot {
                                 initial_expires_at: Some(handoff.initial_expires_at),
                             })
                         },
+                        Some(exchange),
                         &mut shutdown,
                     )
                     .await;
                 return match result {
-                    Ok(()) => self.drain().await,
+                    Ok(IngressExit::Ordinary) => self.drain().await,
+                    Ok(IngressExit::Recovery(result)) => {
+                        exchange.record_recovery_exit(result?).await?;
+                        self.fence.release()
+                    }
                     Err(error) => self.drain_after_successor_failure(error).await,
                 };
             }
@@ -1000,6 +1104,24 @@ impl ManagedSuccessorBoot {
                 hold_expired.into()
             ).await,
         }
+    }
+
+    async fn observe_recovery_exit(
+        &mut self,
+        plan: super::NativeRecoveryDrainPlan,
+    ) -> Result<NativeRecoveryExit, String> {
+        let status = timeout(Duration::from_secs(15), self.child.wait())
+            .await
+            .map_err(|_| "Recovery stop exit was not confirmed; local fence retained")?
+            .map_err(|_| "could not confirm Recovery stop exit; local fence retained")?;
+        if !status.success() {
+            return Err("Recovery process did not exit cleanly; local fence retained".into());
+        }
+        let (recovery_rollout_id, recovery_dispatch_key, retained_artifact_digest) = plan.exit_identity();
+        Ok(NativeRecoveryExit {
+            incumbent: self.receipt.clone(), recovery_rollout_id, recovery_dispatch_key,
+            retained_artifact_digest,
+        })
     }
 
     async fn drain_after_successor_failure(self, error: String) -> Result<(), String> {

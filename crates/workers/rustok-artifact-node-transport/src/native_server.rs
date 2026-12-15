@@ -493,33 +493,23 @@ where
                 "native drain requires a configured supervisor identity",
             ));
         }
-        let parse = |raw: &str| {
-            Uuid::parse_str(raw)
-                .map_err(|_| Status::invalid_argument("native drain command identifier is invalid"))
-        };
-        let command = ModuleStaticNativeDrainClaimCommand {
-            predecessor_rollout_id: parse(&request.predecessor_rollout_id)?,
-            dispatch_key: parse(&request.dispatch_key)?,
-            node_id: principal.node_id,
-            actor_id: principal.actor_id,
-        };
+        let command = native_drain_claim(request, principal)?;
         let _permit = self.admission.acquire().await?;
-        let work = self
-            .port
-            .claim_native_drain(command)
-            .await
-            .map_err(native_owner_status)?;
-        let result = match work {
-            Some(work) => claim_predecessor_drain_response::Result::WorkItemJson(
-                serde_json::to_vec(&work)
-                    .map_err(|_| Status::internal("could not encode native drain work"))?,
-            ),
-            None => claim_predecessor_drain_response::Result::NoAssignment(NoAssignment {}),
-        };
-        Ok(Response::new(ClaimPredecessorDrainResponse {
-            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
-            result: Some(result),
-        }))
+        let work = self.port.claim_native_drain(command).await.map_err(native_owner_status)?;
+        encode_native_drain_claim(work.as_ref().map(serde_json::to_vec).transpose())
+    }
+
+    async fn claim_recovery_drain(
+        &self,
+        request: Request<ClaimPredecessorDrainRequest>,
+    ) -> Result<Response<ClaimPredecessorDrainResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        validate_protocol_revision(request.get_ref().protocol_revision)?;
+        require_serving_executor(&principal)?;
+        let command = native_drain_claim(request.into_inner(), principal)?;
+        let _permit = self.admission.acquire().await?;
+        let work = self.port.claim_native_recovery_drain(command).await.map_err(native_owner_status)?;
+        encode_native_drain_claim(work.as_ref().map(serde_json::to_vec).transpose())
     }
 
     async fn record_predecessor_drain(
@@ -542,6 +532,35 @@ where
                 .map_err(|_| Status::internal("could not encode native drain receipt"))?,
         }))
     }
+}
+
+fn native_drain_claim(
+    request: ClaimPredecessorDrainRequest,
+    principal: NativePrincipal,
+) -> Result<ModuleStaticNativeDrainClaimCommand, Status> {
+    let parse = |raw: &str| {
+        Uuid::parse_str(raw)
+            .map_err(|_| Status::invalid_argument("native drain command identifier is invalid"))
+    };
+    Ok(ModuleStaticNativeDrainClaimCommand {
+        predecessor_rollout_id: parse(&request.predecessor_rollout_id)?,
+        dispatch_key: parse(&request.dispatch_key)?,
+        node_id: principal.node_id,
+        actor_id: principal.actor_id,
+    })
+}
+
+fn encode_native_drain_claim(
+    work: Result<Option<Vec<u8>>, serde_json::Error>,
+) -> Result<Response<ClaimPredecessorDrainResponse>, Status> {
+    let result = match work.map_err(|_| Status::internal("could not encode native drain work"))? {
+        Some(bytes) => claim_predecessor_drain_response::Result::WorkItemJson(bytes),
+        None => claim_predecessor_drain_response::Result::NoAssignment(NoAssignment {}),
+    };
+    Ok(Response::new(ClaimPredecessorDrainResponse {
+        protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+        result: Some(result),
+    }))
 }
 
 fn validate_protocol_revision(revision: u32) -> Result<(), Status> {

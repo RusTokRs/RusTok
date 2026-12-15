@@ -497,7 +497,7 @@ pub use distribution_rollout::{
     ModuleStaticNativeLaunchBootCommand, ModuleStaticNativeLaunchBootReceipt,
     ModuleStaticNativeLaunchPlan, ModuleStaticNativeLaunchWorkItem,
     ModuleStaticNativePredecessorDrainCommand,
-    ModuleStaticNativePredecessorDrainReceipt,
+    ModuleStaticNativePredecessorDrainReceipt, ModuleStaticNativeRecoveryDrainWorkItem,
     ModuleStaticNativeWorkerAuthorizationCommand, ModuleStaticNativeWorkerConsumeCommand,
     ModuleStaticNativeWorkerPlan, consume_native_worker_admission, record_native_launch_boot,
     ModuleStaticNativeReadinessObservation, ModuleStaticNativeReadinessStatus,

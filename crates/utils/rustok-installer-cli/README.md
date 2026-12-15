@@ -283,6 +283,22 @@ CLI plan, and verifies that the correct decision records one undispatched
 grant while an attestation testing the wrong artifact is refused. It
 does not execute the stop through the Recovery grant.
 
+Set `RUSTOK_NATIVE_STOCK_RECOVERY_OWNER_DISPATCH=1` in that same fixture to
+also exercise the internal owner port. It requires the exact current serving
+executor and PID and checks that issuing the bounded Recovery dispatch leaves
+the incumbent serving. It invokes the internal owner port, not the separate
+execution-only mTLS Recovery claim.
+
+Instead, set `RUSTOK_NATIVE_STOCK_RECOVERY_EXECUTE=1` (without the owner
+dispatch flag) with a current controller and agent test binary to exercise
+the real stop. The local successor's ingress config opts in through a fresh
+absolute `recovery_exit_file` and renewable serving handoff. The agent
+revalidates the granted stop, withdraws loopback ingress, waits for its exact
+child to exit cleanly, and writes the one-use local record. The fixture
+verifies the PID, artifact and dispatch key and does not move owner rollout
+heads. This local record is not a durable owner exit authorization or
+permission to launch the retained binary.
+
 ## Commands
 
 Every `install plan`, `install preflight`, and `install apply` invocation

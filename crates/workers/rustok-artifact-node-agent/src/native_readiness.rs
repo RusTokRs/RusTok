@@ -35,7 +35,8 @@ pub use candidate::{NativeCandidatePreflight, NativeCandidateStatus};
 pub use managed::{
     ManagedFirstInstall, ManagedFirstInstallTermination, ManagedNativeDrain, ManagedNativeExit,
     ManagedSuccessorBoot, NativeDrainRecordContext, NativeDrainReporter, NativeIngressExchange,
-    NativePlannedDrain, NativeSuccessorBootConfig, NativeSuccessorIngress, NativeSuccessorLaunch,
+    NativePlannedDrain, NativeRecoveryDrainClient, NativeRecoveryDrainPlan, NativeRecoveryExit, NativeSuccessorBootConfig,
+    NativeSuccessorIngress, NativeSuccessorLaunch,
     PlannedDrainOutcome,
 };
 

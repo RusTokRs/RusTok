@@ -1,7 +1,7 @@
 //! Owner journal for cold native monolith replacement. Recording an observed
 //! clean exit is deliberately not a worker/traffic admission decision.
 use super::native_activation::load_native_activation;
-use super::native_serving::{current_serving_time, load_serving_lease};
+use super::native_serving::{StoredServingLease, current_serving_time, load_serving_lease};
 use super::*;
 
 const NATIVE_DRAIN_DISPATCH_SECONDS: i64 = 15;
@@ -39,6 +39,15 @@ impl ModuleStaticNativeDrainWorkItem {
             && remaining <= std::time::Duration::from_secs(NATIVE_DRAIN_DISPATCH_SECONDS as u64))
         .then_some(remaining)
     }
+}
+
+/// Recovery binds the stop to the live incumbent boot, not an Update lease
+/// or a locally chosen PID. It grants no exit, launch, or ingress authority.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeRecoveryDrainWorkItem {
+    pub work: ModuleStaticNativeDrainWorkItem,
+    pub predecessor_pid: u32,
 }
 
 /// Host-only identity of an exact, currently eligible maintenance action.
@@ -179,6 +188,25 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         let tx = native_drain_transaction(&self.db).await?;
         let heads = lock_native_drain_heads(&tx).await?;
         let work = claim_native_drain_with_heads(&tx, &heads, &command).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(work)
+    }
+
+    pub(super) async fn claim_authenticated_native_recovery_drain(
+        &self,
+        command: ModuleStaticNativeDrainClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError>
+    {
+        if command.predecessor_rollout_id.is_nil()
+            || command.dispatch_key.is_nil()
+            || command.actor_id.is_nil()
+            || !valid_text(&command.node_id, MAX_NODE_ID_BYTES)
+        {
+            return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+        }
+        let tx = native_drain_transaction(&self.db).await?;
+        let heads = lock_native_drain_heads(&tx).await?;
+        let work = claim_native_recovery_drain_with_heads(&tx, &heads, &command).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(work)
     }
@@ -363,6 +391,23 @@ async fn load_native_recovery_drain_plan(
     rollout_id: Uuid,
     node_id: &str,
 ) -> Result<ModuleStaticNativeDrainPlan, ModuleStaticDistributionRolloutError> {
+    let (plan, _, _) = load_native_recovery_drain_context(tx, heads, rollout_id, node_id).await?;
+    Ok(plan)
+}
+
+async fn load_native_recovery_drain_context(
+    tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
+    rollout_id: Uuid,
+    node_id: &str,
+) -> Result<
+    (
+        ModuleStaticNativeDrainPlan,
+        StoredServingLease,
+        DateTime<Utc>,
+    ),
+    ModuleStaticDistributionRolloutError,
+> {
     if rollout_id.is_nil() || !valid_text(node_id, MAX_NODE_ID_BYTES) {
         return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
     }
@@ -389,10 +434,16 @@ async fn load_native_recovery_drain_plan(
         .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
     // Uses the same exact continuity and direct predecessor rules as the
     // incumbent's renewable serving path, not the first-install claim fields.
-    current_serving_time(tx, heads, &serving).await?;
+    let journal = read_recovery_journal(tx).await?;
+    // Sample the lease after the journal I/O, so a slow observation cannot
+    // turn an expired lease into a usable dispatch window.
+    let now = current_serving_time(tx, heads, &serving).await?;
     let bridge = &serving.lease.bridge;
     let plan_digest = digest_json(&(
-        "rustok.static_distribution.native_recovery_drain",
+        (
+            "rustok.static_distribution.native_recovery_drain.v2",
+            journal,
+        ),
         heads.state.revision,
         heads.release_state.revision,
         heads.security_epoch,
@@ -409,13 +460,35 @@ async fn load_native_recovery_drain_plan(
         serving.executor_id,
     ))
     .map_err(promotion_error)?;
-    Ok(ModuleStaticNativeDrainPlan {
-        rollout_state_revision: heads.state.revision,
-        plan_digest,
-        predecessor_pid: Some(bridge.boot.process_id),
-        candidate,
-        predecessor,
-    })
+    Ok((
+        ModuleStaticNativeDrainPlan {
+            rollout_state_revision: heads.state.revision,
+            plan_digest,
+            predecessor_pid: Some(bridge.boot.process_id),
+            candidate,
+            predecessor,
+        },
+        serving,
+        now,
+    ))
+}
+
+async fn read_recovery_journal(
+    tx: &DatabaseTransaction,
+) -> Result<Vec<(String, i64)>, ModuleStaticDistributionRolloutError> {
+    // The SQLite owner simulation exercises leases and fences without a
+    // physical migration journal. Production does not accept that bypass.
+    #[cfg(test)]
+    if tx.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
+        return Ok(Vec::new());
+    }
+    rustok_core::migrations::observe_postgres_migration_journal(tx)
+        .await
+        .map_err(|_| {
+            ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                "could not verify the live PostgreSQL migration journal for Recovery".into(),
+            )
+        })
 }
 
 fn validate_drain_authorization(
@@ -498,8 +571,7 @@ async fn claim_native_drain_with_heads(
     {
         return Ok(None);
     }
-    let mut plan = match load_native_drain_plan(tx, heads, rollout_id, &command.node_id, true).await
-    {
+    let plan = match load_native_drain_plan(tx, heads, rollout_id, &command.node_id, true).await {
         Ok(plan) if plan.plan_digest == grant.plan_digest => plan,
         Ok(_)
         | Err(
@@ -518,11 +590,84 @@ async fn claim_native_drain_with_heads(
     if active_expiry <= now {
         return Ok(None);
     }
-    let expiry = match grant.dispatch {
+    let Some(expiry) = dispatch_window(tx, rollout_id, command, &grant, now, active_expiry).await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(drain_work(
+        plan,
+        command.dispatch_key,
+        grant,
+        now,
+        expiry,
+    )))
+}
+
+async fn claim_native_recovery_drain_with_heads(
+    tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
+    command: &ModuleStaticNativeDrainClaimCommand,
+) -> Result<Option<ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError> {
+    let Some(rollout_id) = heads.state.desired_id.filter(|id| {
+        *id != command.predecessor_rollout_id
+            && heads.state.observed_id == Some(command.predecessor_rollout_id)
+    }) else {
+        return Ok(None);
+    };
+    let Some(grant) = load_authorization(tx, rollout_id).await? else {
+        return Ok(None);
+    };
+    if grant.node_id != command.node_id || native_predecessor_drain_recorded(tx, rollout_id).await?
+    {
+        return Ok(None);
+    }
+    let (plan, serving, now) =
+        match load_native_recovery_drain_context(tx, heads, rollout_id, &command.node_id).await {
+            Ok(context) => context,
+            Err(
+                ModuleStaticDistributionRolloutError::StaleRollout
+                | ModuleStaticDistributionRolloutError::InvalidTransition
+                | ModuleStaticDistributionRolloutError::InvalidTopology
+                | ModuleStaticDistributionRolloutError::ClaimConflict
+                | ModuleStaticDistributionRolloutError::AuthorizationDenied(_),
+            ) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+    if plan.plan_digest != grant.plan_digest || serving.executor_id != command.actor_id {
+        return Ok(None);
+    }
+    let Some(expiry) = dispatch_window(
+        tx,
+        rollout_id,
+        command,
+        &grant,
+        now,
+        serving.lease.expires_at,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(ModuleStaticNativeRecoveryDrainWorkItem {
+        predecessor_pid: serving.lease.bridge.boot.process_id,
+        work: drain_work(plan, command.dispatch_key, grant, now, expiry),
+    }))
+}
+
+async fn dispatch_window(
+    tx: &DatabaseTransaction,
+    rollout_id: Uuid,
+    command: &ModuleStaticNativeDrainClaimCommand,
+    grant: &DrainAuthorization,
+    now: DateTime<Utc>,
+    active_expiry: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, ModuleStaticDistributionRolloutError> {
+    let expiry = match &grant.dispatch {
         Some(dispatch)
             if dispatch.key == command.dispatch_key
                 && dispatch.actor_id == command.actor_id
-                && dispatch.expires_at > now =>
+                && dispatch.expires_at > now
+                && dispatch.expires_at <= active_expiry =>
         {
             dispatch.expires_at
         }
@@ -545,6 +690,16 @@ async fn claim_native_drain_with_heads(
             expiry
         }
     };
+    Ok(Some(expiry))
+}
+
+fn drain_work(
+    mut plan: ModuleStaticNativeDrainPlan,
+    dispatch_key: Uuid,
+    grant: DrainAuthorization,
+    now: DateTime<Utc>,
+    expiry: DateTime<Utc>,
+) -> ModuleStaticNativeDrainWorkItem {
     for assignment in plan
         .candidate
         .assignments
@@ -558,8 +713,8 @@ async fn claim_native_drain_with_heads(
         assignment.reported_by = None;
         assignment.last_report_digest = None;
     }
-    Ok(Some(ModuleStaticNativeDrainWorkItem {
-        dispatch_key: command.dispatch_key,
+    ModuleStaticNativeDrainWorkItem {
+        dispatch_key,
         rollout_state_revision: plan.rollout_state_revision,
         candidate: plan.candidate,
         predecessor: plan.predecessor,
@@ -567,7 +722,7 @@ async fn claim_native_drain_with_heads(
         expires_at: expiry,
         trace_id: grant.trace_id,
         correlation_id: grant.correlation_id,
-    }))
+    }
 }
 
 async fn persist_dispatch(

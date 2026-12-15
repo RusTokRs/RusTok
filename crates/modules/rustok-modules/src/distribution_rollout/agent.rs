@@ -13,6 +13,7 @@ use super::{
     ModuleStaticDistributionRecoveryRequest, ModuleStaticDistributionRolloutAuthorizer,
     ModuleStaticDistributionRolloutError, ModuleStaticDistributionRolloutRequest,
     ModuleStaticNativeDrainClaimCommand, ModuleStaticNativeDrainWorkItem,
+    ModuleStaticNativeRecoveryDrainWorkItem,
     ModuleStaticNativeLaunchClaimCommand, ModuleStaticNativeLaunchWorkItem,
     ModuleStaticNativeIngressClaimCommand, ModuleStaticNativeIngressWorkItem,
     ModuleStaticNativePredecessorDrainCommand, ModuleStaticNativePredecessorDrainReceipt,
@@ -84,6 +85,17 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
     ) -> Result<Option<ModuleStaticNativeDrainWorkItem>, ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native predecessor stop dispatch is not configured".into(),
+        ))
+    }
+
+    /// Recovery is a separate opt-in for the exact serving executor. The
+    /// Update-only transport and supervisors must not call this port.
+    async fn claim_native_recovery_drain(
+        &self,
+        _command: ModuleStaticNativeDrainClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native recovery stop dispatch is not configured".into(),
         ))
     }
 
@@ -241,6 +253,13 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
         command: ModuleStaticNativeDrainClaimCommand,
     ) -> Result<Option<ModuleStaticNativeDrainWorkItem>, ModuleStaticDistributionRolloutError> {
         self.inner.claim_authenticated_native_drain(command).await
+    }
+
+    async fn claim_native_recovery_drain(
+        &self,
+        command: ModuleStaticNativeDrainClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError> {
+        self.inner.claim_authenticated_native_recovery_drain(command).await
     }
 
     async fn record_attested_native_predecessor_drain(

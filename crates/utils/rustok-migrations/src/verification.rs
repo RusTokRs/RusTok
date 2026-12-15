@@ -46,28 +46,11 @@ pub enum VerificationError {
 
 type Result<T> = std::result::Result<T, VerificationError>;
 
-/// Read the exact installed PostgreSQL journal in bytewise version order,
-/// including applied timestamps. This is an observation, not an inventory or
-/// schema compatibility decision. It neither creates nor writes the journal.
+/// Observe the exact installed PostgreSQL journal without creating it.
 pub async fn observe_postgres_migration_journal(
     connection: &impl ConnectionTrait,
 ) -> Result<Vec<(String, i64)>> {
-    const MAX_JOURNAL_ROWS: usize = 4096;
-    if connection.get_database_backend() != DbBackend::Postgres {
-        return Err(VerificationError::Incomplete("migration journal observation requires PostgreSQL".into()));
-    }
-    let rows = connection.query_all_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT version, applied_at FROM public.seaql_migrations ORDER BY version COLLATE \"C\" LIMIT $1",
-        [((MAX_JOURNAL_ROWS as i64) + 1).into()],
-    )).await?;
-    if rows.is_empty() || rows.len() > MAX_JOURNAL_ROWS {
-        return Err(VerificationError::Incomplete("migration journal is empty or exceeds observation bounds".into()));
-    }
-    rows.into_iter().map(|row| Ok((
-        row.try_get::<String>("", "version")?,
-        row.try_get::<i64>("", "applied_at")?,
-    ))).collect()
+    Ok(rustok_core::migrations::observe_postgres_migration_journal(connection).await?)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]

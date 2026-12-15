@@ -208,8 +208,66 @@ The 30-module input passed the release-selector tests, the Profiles/Media
 provider composition guard, and server `cargo check` locally on base
 `a02072b47e`. The Cargo graph includes the full orchestration bridge, with
 Checkout and Digital Keys present only as migration dependencies.
-The next installation gate is a matching Content CLI and migration inventory,
-then one admitted signed bundle tested through the production installer.
+Build the matching CLI and server separately so Cargo feature unification
+cannot mask a mismatch between their migration inventories:
+
+```sh
+export RUSTOK_MODULES_MANIFEST="$PWD/modules.content.toml"
+features="$(cargo run --locked --quiet -p rustok-manifest --bin rustok-release-composition -- server "$RUSTOK_MODULES_MANIFEST" apps/server/Cargo.toml)"
+cargo build --locked -p rustok-cli --no-default-features --features content --bin rustok-cli
+cargo build --locked -p rustok-server --no-default-features --features "$features" --bin rustok-server
+```
+
+The installer applies the scoped Standard plan; the server must verify that
+exact journal read-only before reporting readiness. Run the existing stock
+installer fixture with `--content-install-binary SERVER` and the Content CLI
+as `RUSTOK_STOCK_INSTALL_CLI_BINARY`. It prints the verified PostgreSQL journal
+as JSON, checks the live module catalog and administrator login, and rejects
+a second first-install apply. Use `--other-profile-server CORE_SERVER` to
+also prove that Content rejects a foreign signed receipt before writing.
+
+On Linux at `3c1ecd27da`, the Content stock installer accepted an exact signed
+fixture bundle on disposable PostgreSQL 16.13. The live catalog contained all
+30 modules; the server reached `Active` and authenticated the administrator
+after verifying all 817 entries in the scoped Standard migration journal with
+auto-migration disabled. The deployment receipt matched the signed fixture,
+native artifact and Active role. A foreign Core receipt was rejected before
+the first write, and a repeated apply preserved the serving installation.
+The CLI SHA-256 was
+`9b8808b790791de72fcc9868c86de56f2138742b29f90ebea07de01044ec86ca`;
+the server SHA-256 was
+`02c82f91529db50f1f27694b1349e0ccfacb871b68fb17b84aeb1a649066af5e`.
+This is local acceptance evidence, not a published release or a verification
+of production update and rollback.
+
+#### Compatible Content update
+
+On Linux at `3c1ecd27da`, the stock CLI and node-agent fixtures exercised a
+compatible Content update on disposable PostgreSQL 16.13. Both separately
+linked binaries used the same source and migration inventory; the successor
+had a distinct link-time build ID and SHA-256
+`7bc21dbc8eadbfcd57c0c13ea376f4333c04b0ef2e7464459f55e690102b0dd0`.
+The signed maintenance decision stopped the exact predecessor PID before
+successor launch. The stock CLI admitted the successor through workers,
+traffic, ingress, serving renewal and explicit activation. The fixture used
+test release/admission state, not a production release.
+
+A fresh post-update backup was restored to a separate rehearsal database. The
+Recovery CLI rejected a rehearsal for the wrong artifact and accepted and
+replayed the exact signed grant without dispatching a stop. After fixture
+shutdown of the successor, a test-only restart of the retained binary read
+accounts created before and after the update, made a new write, and did not
+change the journal or owner release pointers. Readiness stayed at the
+fixture's pre-update `degraded` level; this was not a healthy production
+rollout or an owner-controlled rollback. The PostgreSQL fixture and the
+SQLite guard for predecessor serving continuity passed.
+
+To repeat, follow the [stock CLI update fixture](../../crates/utils/rustok-installer-cli/README.md#stage-a-signed-native-update):
+use two different-digest Content binaries with the same inventory, the
+matching Content CLI, and set `RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST`
+to the absolute path of `modules.content.toml`. Enable the stock agent,
+cutover, real predecessor, and Recovery CLI modes. Do not set
+`RUSTOK_NATIVE_STOCK_VERSION_MIGRATION` for this compatible rehearsal.
 
 ### Marketplace build
 

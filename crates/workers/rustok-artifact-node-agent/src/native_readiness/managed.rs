@@ -14,11 +14,14 @@ mod ingress;
 pub use first_install::{ManagedFirstInstall, ManagedFirstInstallTermination, PlannedDrainOutcome};
 mod launch;
 pub use launch::{
-    ManagedSuccessorBoot, NativeIngressExchange, NativeSuccessorBootConfig, NativeSuccessorIngress,
+    ManagedSuccessorBoot, NativeIngressExchange, NativeRecoveryExit, NativeSuccessorBootConfig, NativeSuccessorIngress,
     NativeSuccessorLaunch,
 };
 mod report;
-pub use report::{NativeDrainRecordContext, NativeDrainReporter, NativePlannedDrain};
+pub use report::{
+    NativeDrainRecordContext, NativeDrainReporter, NativePlannedDrain, NativeRecoveryDrainClient,
+    NativeRecoveryDrainPlan,
+};
 
 /// Holds the exact serving child and prevents its handle being substituted
 /// between verification, the shutdown request and exit observation.

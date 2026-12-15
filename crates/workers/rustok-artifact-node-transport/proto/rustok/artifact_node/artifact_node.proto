@@ -24,6 +24,8 @@ service NativeDistributionAgentService {
   rpc ReadSuccessorServing(ReadSuccessorServingRequest) returns (SuccessorServingResponse);
   rpc RenewSuccessorServing(RenewSuccessorServingRequest) returns (SuccessorServingResponse);
   rpc ClaimPredecessorDrain(ClaimPredecessorDrainRequest) returns (ClaimPredecessorDrainResponse);
+  // Separate from Update drain. Only the live execution principal is eligible.
+  rpc ClaimRecoveryDrain(ClaimPredecessorDrainRequest) returns (ClaimPredecessorDrainResponse);
   rpc RecordPredecessorDrain(RecordPredecessorDrainRequest) returns (RecordPredecessorDrainResponse);
 }
 

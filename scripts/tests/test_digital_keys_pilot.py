@@ -37,14 +37,14 @@ class StockInstallPilotTests(unittest.TestCase):
             "RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY": str(self.files["agent"]),
         }
 
-    def run_stock(self, fixture_output):
+    def run_stock(self, fixture_output, profile="core"):
         with (
             patch.dict(os.environ, self.process_env, clear=True),
             patch.object(pilot, "run", return_value=fixture_output) as run,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             pilot.stock_install(
-                "core", self.files["core"], self.work, "postgres://fixture@127.0.0.1:1",
+                profile, self.files["core"], self.work, "postgres://fixture@127.0.0.1:1",
                 self.host_env, self.work, self.work / "test-binary", self.work,
                 other_server=self.files["digital_case"],
             )
@@ -70,6 +70,15 @@ class StockInstallPilotTests(unittest.TestCase):
             call.kwargs["env"]["RUSTOK_STOCK_INSTALL_OTHER_PROFILE_SERVER"],
             str(self.files["digital_case"]),
         )
+
+    def test_content_requires_its_scoped_migration_journal(self):
+        evidence = "\n".join((STOCK_EVIDENCE, RECEIPT_EVIDENCE.replace("core", "content"),
+                              CROSS_EVIDENCE.replace("core", "content")))
+        with self.assertRaisesRegex(RuntimeError, "did not provide the Content migration journal"):
+            self.run_stock(evidence, "content")
+        call = self.run_stock(evidence + '\nContent Standard journal: ["m20250101_000000_bind_standard_scope_content"]',
+                              "content")
+        self.assertEqual(call.kwargs["env"]["RUSTOK_STOCK_INSTALL_PROFILE"], "content")
 
     def test_stock_core_mode_requires_the_test_and_tls_fixtures(self):
         args = [str(SCRIPT), "--core-install-binary", str(self.files["core"])]

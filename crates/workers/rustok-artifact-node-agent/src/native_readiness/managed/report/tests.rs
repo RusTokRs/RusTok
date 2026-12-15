@@ -175,3 +175,108 @@ fn a_receipt_for_another_node_or_identity_is_rejected() {
     receipt.evidence_digest = "not-a-digest".into();
     assert!(validate_receipt(&receipt, candidate, predecessor, node, key).is_err());
 }
+
+fn recovery_dispatch_fixture() -> (
+    ModuleStaticNativeRecoveryDrainWorkItem,
+    ModuleStaticNativeLaunchBootReceipt,
+) {
+    let node = Uuid::new_v4();
+    let mut old = rollout(node);
+    old.status = ModuleStaticDistributionRolloutStatus::Converged;
+    old.assignments[0].phase = ModuleReconciliationPhase::Active;
+    let mut next = rollout(node);
+    next.status = ModuleStaticDistributionRolloutStatus::Preparing;
+    next.transition_kind = ModuleStaticDistributionTransitionKind::Recovery;
+    next.rollout_revision = old.rollout_revision + 1;
+    next.predecessor_rollout_id = Some(old.rollout_id);
+    next.assignments[0].phase = ModuleReconciliationPhase::Prepared;
+    next.assignments[0].candidate_artifact_digest = format!("sha256:{}", "f".repeat(64));
+    old.assignments[0].predecessor_artifact_digest =
+        Some(next.assignments[0].candidate_artifact_digest.clone());
+    let boot = ModuleStaticNativeLaunchBootReceipt {
+        rollout_id: old.rollout_id,
+        node_id: node.to_string(),
+        dispatch_key: Uuid::new_v4(),
+        signed_evidence_digest: format!("sha256:{}", "a".repeat(64)),
+        artifact_digest: old.assignments[0].candidate_artifact_digest.clone(),
+        process_id: 42,
+    };
+    let issued = chrono::Utc::now();
+    let work = ModuleStaticNativeDrainWorkItem {
+        dispatch_key: Uuid::new_v4(),
+        rollout_state_revision: 3,
+        candidate: next,
+        predecessor: old,
+        issued_at: issued,
+        expires_at: issued + chrono::Duration::seconds(3),
+        trace_id: "recovery-dispatch-test".into(),
+        correlation_id: Uuid::new_v4(),
+    };
+    (
+        ModuleStaticNativeRecoveryDrainWorkItem {
+            work,
+            predecessor_pid: 42,
+        },
+        boot,
+    )
+}
+
+#[test]
+fn recovery_dispatch_must_match_the_owned_boot_and_the_retained_artifact() {
+    let (recovery, boot) = recovery_dispatch_fixture();
+    let key = recovery.work.dispatch_key;
+    assert!(validate_recovery_drain_work(&recovery, &boot, key).is_ok());
+    assert!(validate_recovery_drain_work(&recovery, &boot, Uuid::new_v4()).is_err());
+    let mut invalid = recovery.clone();
+    invalid.predecessor_pid += 1;
+    assert!(validate_recovery_drain_work(&invalid, &boot, key).is_err());
+    let mut wrong = boot.clone();
+    wrong.node_id = Uuid::new_v4().to_string();
+    assert!(validate_recovery_drain_work(&recovery, &wrong, key).is_err());
+    wrong = boot.clone();
+    wrong.artifact_digest = format!("sha256:{}", "b".repeat(64));
+    assert!(validate_recovery_drain_work(&recovery, &wrong, key).is_err());
+    let mut invalid = recovery.clone();
+    invalid.work.candidate.assignments[0].candidate_artifact_digest =
+        format!("sha256:{}", "1".repeat(64));
+    assert!(validate_recovery_drain_work(&invalid, &boot, key).is_err());
+    let mut invalid = recovery.clone();
+    invalid.work.candidate.transition_kind = ModuleStaticDistributionTransitionKind::Update;
+    assert!(validate_recovery_drain_work(&invalid, &boot, key).is_err());
+}
+
+#[test]
+fn recovery_dispatch_revalidation_cannot_replace_or_extend_the_original() {
+    let (work, _) = recovery_dispatch_fixture();
+    let original_deadline = Instant::now() + Duration::from_secs(1);
+    let mut plan = NativeRecoveryDrainPlan {
+        work: work.clone(),
+        deadline: original_deadline,
+    };
+    let mut replay = work.clone();
+    replay.work.issued_at += chrono::Duration::milliseconds(300);
+    assert!(
+        plan.accept_revalidation(NativeRecoveryDrainPlan {
+            work: replay,
+            deadline: original_deadline + Duration::from_secs(1),
+        })
+        .is_ok()
+    );
+    assert_eq!(plan.deadline, original_deadline);
+    let mut changed = work.clone();
+    changed.work.expires_at += chrono::Duration::seconds(1);
+    assert!(
+        plan.accept_revalidation(NativeRecoveryDrainPlan {
+            work: changed,
+            deadline: original_deadline,
+        })
+        .is_err()
+    );
+    assert!(
+        plan.accept_revalidation(NativeRecoveryDrainPlan {
+            work,
+            deadline: Instant::now(),
+        })
+        .is_err()
+    );
+}

@@ -97,8 +97,12 @@ impl LocalIngress {
         self.task.is_finished()
     }
 
-    pub(super) async fn close(&mut self) {
+    pub(super) fn withdraw(&self) {
         self.task.abort();
+    }
+
+    pub(super) async fn close(&mut self) {
+        self.withdraw();
         if let Err(error) = (&mut self.task).await
             && !error.is_cancelled()
         {

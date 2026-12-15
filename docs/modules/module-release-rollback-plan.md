@@ -2016,8 +2016,30 @@ backend preflight.
   separate operator signature and signed rehearsal of the retained artifact.
   It compares the rehearsal journal against the live PostgreSQL journal
   before recording the decision; it does not run the rehearsal or dispatch.
-  Evidence production and Recovery dispatch (including revalidation), exit,
-  launch and traffic cutover remain open.
+  The internal owner port can now issue one bounded Recovery dispatch to the
+  exact live serving executor and PID. It rechecks the desired and observed
+  rollouts, current serving lease, security epoch, prepared retained artifact
+  and signed stop decision; an exact replay cannot extend the deadline.
+  The SQLite guard and the disposable PostgreSQL Content fixture cover this
+  boundary. The separate `ClaimRecoveryDrain` RPC derives the node and actor
+  from the serving executor's mTLS certificate; the Update drain identity
+  cannot call it. The agent exposes an explicit pre-stop check that verifies
+  the retained digest, exact owned child and listener and revalidates against
+  the owner without extending the original deadline. It is not invoked as a
+  stop trigger by the supervisor. Recovery drain plan v2 commits to the
+  bytewise ordered PostgreSQL migration versions and applied timestamps
+  through the existing plan digest, without a schema change. An initial
+  claim or a replay with a changed or unreadable journal yields no work.
+  Existing signed plans must be freshly inspected and signed; old grants are
+  not reinterpreted. Tests changed only a journal timestamp on a disposable
+  Content target and verified refusal before initial dispatch and on replay.
+  An opted-in successor supervisor now revalidates the dispatch and exact
+  PID/listener before withdrawing local ingress and closing only its owned
+  child's control pipe. It writes a one-use local record only after clean
+  exit and releases the local fence only after recording that evidence.
+  The Content PostgreSQL fixture observed this exact stop and closed ingress;
+  owner heads did not move. Importing that exit into the owner, authorized
+  Recovery launch, and traffic cutover remain open.
   The signed first-install `install apply` route remains fresh-target-only.
   It checks the prepared PostgreSQL primary before starting an installer
   session or applying schema and must reject an installed target, not use
