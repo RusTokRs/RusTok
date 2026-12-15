@@ -70,6 +70,8 @@ pub use access::{
     pages_editor_capability_policy_from_effective, pages_editor_permissions_from_effective,
     pages_editor_provider_state,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use shop_catalog_settings::{ShopCategoryDirectory, ShopCategoryDirectoryFuture, ShopCategoryOption};
 pub use browser_intent::{
     PagesBrowserIntentError, PagesBrowserIntentResponse, pages_browser_default_durable_store,
     pages_browser_draft_store, set_pages_browser_draft_store,

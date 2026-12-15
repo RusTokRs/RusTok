@@ -25,7 +25,5 @@ runtime_data_factory = "graphql::attach_schema_data"
 
 [fba.provider]
 registry = "contracts/newsletter-fba-registry.json"
-contract_version = "newsletter.campaign.v1"
-runtime_profile = "embedded_native"
-fallback_profiles = ["embedded_disabled_noop"]
-degraded_modes = ["skip_disabled_provider"]
+contract_id = "newsletter.campaign"
+status = "in_progress"

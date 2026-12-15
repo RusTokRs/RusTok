@@ -329,7 +329,7 @@ impl AdminProductListQueryExt for AdminProductListQuery {
 
 #[derive(Debug, Clone)]
 pub struct ProductTagState {
-    pub tags: Vec<String>,
+    pub tags: Vec<crate::dto::StorefrontCatalogTag>,
 }
 
 pub(crate) fn effective_product_title_search(search: Option<&str>) -> Option<&str> {

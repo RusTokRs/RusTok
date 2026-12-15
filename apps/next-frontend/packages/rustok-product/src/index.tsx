@@ -79,7 +79,7 @@ export {
   loadStorefrontCatalog,
 } from "./api/products";
 
-export { normalizeCatalogSort, parseCatalogPage } from "./catalog/pagination";
+export { normalizeCatalogSort, parseCatalogPage, parseCatalogTagId, parseCatalogBrandId, catalogNavigationParams } from "./catalog/pagination";
 
 export { CatalogSection } from "./components/catalog-section";
 export { ShopLanding } from "./components/shop-landing";
@@ -87,12 +87,13 @@ export { ShopCatalog, ShopCatalogCategories, ShopCatalogNewProducts, ShopOvervie
 export { CatalogCategoryHeader } from "./components/catalog-category-header";
 export { ProductCard } from "./components/product-card";
 export { SameBrandProductsSection } from "./components/same-brand-products-section";
-export { ProductBreadcrumbs } from "./components/product-breadcrumbs";
+export { ProductBreadcrumbs, ProductCategoryMetadata, readVerifiedProductCategory } from "./components/product-breadcrumbs";
 export {
   ProductDetailView,
   type ProductDetailViewProps,
 } from "./components/product-detail-view";
 export { ProductFilters } from "./components/product-filters";
+export { CatalogReadUnavailable } from "./components/catalog-read-unavailable";
 export { ProductGrid } from "./components/product-grid";
 
 // Register module in storefront slot: home:afterHero

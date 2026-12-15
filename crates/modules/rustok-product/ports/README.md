@@ -14,7 +14,10 @@ Publishes:
   embedded and authenticated gRPC profiles.
 - `ProductAttachedValuesWritePort`: Update and delete Product attached fields
   with a deadline and a stable key. Writes require owner-transaction lifecycle admission.
-- Canonical DTOs, requests, and domain models.
+- Canonical DTOs, requests, and domain models. Storefront facets can share the
+  list's exact Brand membership predicate. Each nonempty facet reply confirms
+  the applied scope, so an older remote provider cannot return unscoped counts
+  for a Brand-filtered grid.
 - Optional `grpc-client` and `grpc-server` tonic adapters.
 
 ## Deployment Configuration

@@ -88,7 +88,7 @@ export async function renderShop(locale: string, segment: string) {
               fallback={<ShopCatalog {...catalog} />}
               shopCatalog={{
                 categories: <ShopCatalogCategories {...catalog} />,
-                newProducts: (count, fetchLimit) => <ShopCatalogNewProducts {...catalog} count={count} fetchLimit={fetchLimit} />,
+                newProducts: ({ count, categoryId }) => <ShopCatalogNewProducts {...catalog} count={count} categoryId={categoryId} />,
               }}
               unavailable={<ShopOverviewUnavailable locale={locale} retryHref={publicHref} />}
             />

@@ -78,9 +78,16 @@ pub struct BuyerAxisView {
     pub options: Vec<BuyerAxisOptionView>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuyerPriceView {
+    pub current: String,
+    pub compare_at: Option<(String, String)>,
+    pub discount: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuyerView {
     pub currencies: Vec<String>,
-    pub price: Option<String>,
+    pub price: Option<BuyerPriceView>,
     pub observed_at: Option<String>,
     pub status: String,
     pub can_purchase: bool,
@@ -531,17 +538,21 @@ impl Availability {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SelectedAvailability {
-    pub sku: Option<String>,
-    pub availability: Availability,
+/// Exact article identifier, never the internal SKU UUID. Like other buyer
+/// selections, callers supply a tuple from the verified Product input.
+pub(crate) fn selected_sku<'a>(
+    product: &'a ProductDetail,
+    values: &BTreeMap<String, String>,
+) -> Option<&'a str> {
+    selected_variant(product, values)?.sku.as_deref()
+        .map(str::trim).filter(|sku| !sku.is_empty())
 }
 
 /// A display-only snapshot, independent of Pricing and the Cart purchase gate.
 pub(crate) fn selected_availability(
     product: &ProductDetail,
     input: &BuyerInput,
-) -> Option<SelectedAvailability> {
+) -> Option<Availability> {
     let variant = selected_variant(product, &input.values)?;
     let quantity = parse_pricing_route_quantity(Some(&input.quantity_text))
         .ok()
@@ -558,10 +569,7 @@ pub(crate) fn selected_availability(
     } else {
         Availability::QuantityUnavailable
     };
-    Some(SelectedAvailability {
-        sku: variant.sku.clone(),
-        availability,
-    })
+    Some(availability)
 }
 
 pub fn build_view(
@@ -633,13 +641,24 @@ pub fn build_view(
     BuyerView {
         currencies,
         price: price.map(|price| {
-            super::format_product_price(
-                locale,
-                &price.currency_code,
-                &price.amount,
-                price.compare_at_amount.as_deref(),
-                price.discount_percent.as_deref(),
-            )
+            let compare_at = price.compare_at_amount.as_deref()
+                .filter(|amount| price.on_sale && !amount.trim().is_empty())
+                .map(|amount| {
+                    let amount = format!("{} {amount}", price.currency_code);
+                    let label = crate::i18n::format(
+                        locale,
+                        "product.selected.compareAt",
+                        Some(&rustok_ui_i18n::fluent_args!("value" => amount.clone())),
+                        &format!("Compare-at price: {amount}"),
+                    );
+                    (amount, label)
+                });
+            BuyerPriceView {
+                current: format!("{} {}", price.currency_code, price.amount),
+                compare_at,
+                discount: price.discount_percent.as_deref().filter(|value| price.on_sale && !value.trim().is_empty())
+                    .map(|value| format!("-{value}%")),
+            }
         }),
         observed_at: quote.and_then(|quote| quote.resolved_at.clone()),
         status: t(
@@ -1102,7 +1121,7 @@ mod tests {
         let mut input = build_input(&product, &route, &route_input(&route).unwrap()).unwrap();
         assert!(input.request.currency_code.is_none());
         let availability = |product: &ProductDetail, input: &BuyerInput| {
-            selected_availability(product, input).map(|view| view.availability)
+            selected_availability(product, input)
         };
 
         input.quantity_text = "4".into();
@@ -1130,7 +1149,7 @@ mod tests {
     }
 
     #[test]
-    fn availability_never_exposes_variant_id_as_a_missing_sku() {
+    fn selected_article_sku_is_exact_trimmed_and_never_invents_a_missing_code() {
         let mut product = product();
         let input = BuyerInput {
             values: BTreeMap::from([(id(10), id(11)), (id(20), id(21))]),
@@ -1148,12 +1167,13 @@ mod tests {
             },
         };
 
-        assert_eq!(selected_availability(&product, &input).unwrap().sku, None);
+        assert_eq!(selected_sku(&product, &input.values), None);
+        product.variants[0].sku = Some("   ".into());
+        assert_eq!(selected_sku(&product, &input.values), None);
 
-        product.variants[0].sku = Some("SKU-003".into());
-        assert_eq!(
-            selected_availability(&product, &input).unwrap().sku.as_deref(),
-            Some("SKU-003"),
-        );
+        product.variants[0].sku = Some(" SKU-003 ".into());
+        product.variants[0].in_stock = false;
+        assert_eq!(selected_sku(&product, &input.values), Some("SKU-003"));
+        assert_eq!(selected_sku(&product, &BTreeMap::from([(id(10), id(11))])), None);
     }
 }

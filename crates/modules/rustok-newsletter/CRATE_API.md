@@ -3,17 +3,34 @@
 ## Public surface
 
 - Modules: `domain`, `dto`, `entities`, `error`, `graphql`, `migrations`, `model`, `module`, `ports`, `provider`, `services`.
-- Types: `NewsletterModule`, `SubscriberService`, `CampaignService`, `SubscriberPortImpl`, `CampaignPortImpl`, `ContentProviderRegistry`, `NewsletterError`, `NewsletterResult<T>`.
+- Types: `NewsletterModule`, `SubscriberService`, `CampaignService`, `SubscriberPortImpl`, `ContentProviderRegistry`, `NewsletterError`, `NewsletterResult<T>`.
 - Core DTOs & Models: `SubscriberStatus`, `CampaignStatus`, `SubscribeInput`, `CreateCampaignInput`, `ScheduleCampaignInput`, `NewsletterContentItem`, `ContentFetchRequest`.
 
 ## Platform Capability Bindings
-- **Core Module Registration**: Exposes `NewsletterModule` implementing `RusToKModule` (slug `"newsletter"`, kind `ModuleKind::Optional`, dependencies `["email"]`) and `MigrationSource`.
+- **Core Module Registration**: Exposes `NewsletterModule` implementing `RusToKModule` (slug `"newsletter"`, kind `ModuleKind::Optional`, dependencies `["email"]`) and `MigrationSource`. The owner declares the canonical Newsletter grant keys so the host can associate them with effective module availability.
 - **Subscriber & List Management**:
   - `SubscriberService`: Double opt-in confirmation tokens, subscription lists, status transitions (`Pending`, `Active`, `Unsubscribed`, `Suppressed`).
   - `NewsletterSubscriberPort`: Neutral port for subscribing, unsubscribing, and status inspection.
 - **Campaign Lifecycle & Delivery**:
   - `CampaignService`: Campaign creation, content assembly, scheduling, dispatch, cancellation, and metrics.
-  - `NewsletterCampaignPort`: Cross-module campaign scheduling and management.
+  - `NewsletterCampaignPort`: Embedded campaign scheduling and management.
+    All operations take the tenant from trusted `PortContext`, not a separate
+    parameter. The adapter requires a valid user and an effective Newsletter
+    grant: CREATE for draft creation, UPDATE for schedule/cancel, READ for
+    content. The host still needs to verify the tenant-bound principal and
+    supply current grants before dispatch. Resolve through `rustok_newsletter_ports::embedded::campaign_port_from_host`:
+    it requires the Newsletter runtime extension and the host's effective
+    module-policy reader. A disabled tenant is denied before service access.
+    Content reads require `Arc<ContentProviderRegistry>` in the host runtime.
+    All three port writes require a non-empty `PortContext.idempotency_key`.
+    For the same tenant, actor and operation, an exact retry replays the
+    original draft ID or transition acknowledgement while the platform receipt
+    is retained. A different subject or input under the same key conflicts.
+    The campaign mutation and its success receipt commit together.
+    All operations require a positive `deadline_ms` remaining budget,
+    capped at 30 seconds. The budget includes policy, storage and provider
+    work. A write timeout during commit does not prove rollback: retry the
+    exact command with the same key and a fresh budget.
 - **Content Aggregation**:
   - `ContentProviderRegistry` / `NewsletterContentProvider`: Dynamic digest content aggregator for Blog, Forum, and Products.
 
@@ -32,6 +49,9 @@
 
 ### Domain Invariants
 - Campaign lifecycle transitions: Only `Draft` is editable; `Draft` -> `Scheduled` -> `Sending` -> `Sent`; `Draft`/`Scheduled` -> `Cancelled`. `Sent` and `Cancelled` are terminal.
+- Campaign updates, schedule/cancel transitions and deletions check the observed
+  status and tenant at write time. A stale transition returns a conflict instead
+  of writing over the newer state. Only draft and cancelled campaigns can be deleted.
 - Subscriber lifecycle transitions: `Pending` -> `Active` -> `Unsubscribed` / `Suppressed`. Same state is not a valid transition.
 - Tenant isolation: All subscriber, list, campaign, and dispatch records are strictly partitioned by `tenant_id`.
 - Email format & uniqueness: Emails must be valid format and unique per tenant. Duplicate active subscriptions return conflict / idempotent existing ID.

@@ -25,6 +25,8 @@ import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   SameBrandProductsSection,
   ProductBreadcrumbs,
+  ProductCategoryMetadata,
+  readVerifiedProductCategory,
   fetchStorefrontProduct,
   fetchStorefrontProductPricing,
   assertBuyerQuote,
@@ -58,7 +60,9 @@ export async function generateMetadata({
   const query = searchParams ? await searchParams : {};
   const subject = routeSubject(slug, query.product_id);
   const tenantSlug = getStorefrontTenantSlug();
-  const product = await fetchStorefrontProduct(storefrontGraphql, subject, locale, tenantSlug);
+  const product = await fetchStorefrontProduct(storefrontGraphql, subject, locale, tenantSlug, {
+    includePrimaryBrand: false,
+  });
   if (!product) notFound();
 
   const translation =
@@ -104,6 +108,7 @@ export default async function ProductDetailPage({
     notFound();
   }
 
+  const primaryCategory = readVerifiedProductCategory(product.primaryCategoryId, locale, tenantSlug);
   const token = (await cookies()).get(ADMIN_TOKEN_KEY)?.value ?? null;
   const buyerPath = storefrontProductPath(locale, slug);
   const publicBuyerPath = (await readStorefrontLocaleMode()) === "shopper"
@@ -156,7 +161,7 @@ export default async function ProductDetailPage({
   return (
     <main className="min-h-screen bg-background">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10">
-        <ProductBreadcrumbs product={product} locale={locale} tenantSlug={tenantSlug} />
+        <ProductBreadcrumbs product={product} locale={locale} category={primaryCategory} />
         <ProductRouteClient
           key={JSON.stringify([tenantSlug, buyerPath, product.id, originalSearch.toString()])}
           product={product}
@@ -177,24 +182,25 @@ export default async function ProductDetailPage({
           initialRoute={buyerRoute}
           initialError={buyerError}
           initialQuote={pricingData}
+          categoryMetadata={
+            <Suspense fallback={null}>
+              <ProductCategoryMetadata category={primaryCategory} locale={locale} />
+            </Suspense>
+          }
+          sameBrand={
+            <Suspense fallback={null}>
+              <SameBrandProductsSection product={product} locale={locale} tenantSlug={tenantSlug} />
+            </Suspense>
+          }
           recommendations={
-            <div className="space-y-6">
-              <Suspense fallback={null}>
-                <RelatedProductsSection
-                  productId={product.id}
-                  locale={locale}
-                  tenantSlug={tenantSlug}
-                  routeCurrency={query.currency}
-                />
-              </Suspense>
-              <Suspense fallback={null}>
-                <SameBrandProductsSection
-                  product={product}
-                  locale={locale}
-                  tenantSlug={tenantSlug}
-                />
-              </Suspense>
-            </div>
+            <Suspense fallback={null}>
+              <RelatedProductsSection
+                productId={product.id}
+                locale={locale}
+                tenantSlug={tenantSlug}
+                routeCurrency={query.currency}
+              />
+            </Suspense>
           }
         />
       </div>

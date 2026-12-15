@@ -21,22 +21,12 @@ Newsletter is a standalone bounded context, not a sub-feature of any source modu
 
 ### Cross-Module Integration
 
-Source modules integrate through typed ports, not direct dependencies:
-
-```
-rustok-newsletter-api  ← contracts (ContentProvider trait, ports)
-       ↑
-rustok-newsletter      ← implementation (subscribers, campaigns, delivery)
-       ↑
-rustok-blog            ← implements NewsletterContentProvider
-rustok-forum           ← implements NewsletterContentProvider
-rustok-commerce        ← implements NewsletterContentProvider
-```
-
-### Dependencies
-
-- `rustok-email` — transport (`EmailDeliveryPort`)
-- `rustok-newsletter-api` — cross-boundary contracts
+The [ports package](ports/README.md) exposes `NewsletterCampaignPort` and
+`NewsletterContentProvider`. The subscriber adapter remains in the owner crate. Resolve the embedded campaign port with
+`rustok_newsletter_ports::embedded::campaign_port_from_host` after the host applies module extensions. The port
+requires the effective module-policy reader and trusted tenant-bound user
+grants. Campaign content also requires a configured provider registry. See the
+[campaign registry](contracts/newsletter-fba-registry.json) for verification scope.
 
 ## Module Layout
 

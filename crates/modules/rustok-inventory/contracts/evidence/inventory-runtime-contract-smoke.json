@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-inventory/contracts/inventory-fba-registry.json",
   "runner": "scripts/verify/verify-commerce-domain-fba-runtime-smoke.mjs",
   "status": "executable_no_compile",
-  "contract_version": "inventory.reservation.v1",
+  "contract_id": "inventory.reservation",
   "fallback_profiles": [
     "embedded_native",
     "graphql_checkout_compat",

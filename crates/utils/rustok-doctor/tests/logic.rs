@@ -1,0 +1,713 @@
+use std::path::Path;
+
+use rustok_doctor::{Confidence, scan_source};
+
+#[test]
+fn reports_narrow_logic_candidates() {
+    let source = r#"
+fn logic(a: bool, b: bool, x: i32, y: i32) {
+    let _ = a && a;
+    let _ = a || !a;
+    let _ = (x == y) && (x != y);
+    let _ = x == x;
+    if a { first(); } else if a { second(); }
+    let _ = if a { x } else { x };
+    validate_input(x);
+    let _ = auth.can_access(x);
+    x + y;
+    let limit = config.limit;
+    let limit = 42;
+    state = 1;
+    state = 2;
+}
+fn failure(result: Result<(), Error>) -> Result<(), Error> {
+    if result.is_err() { return Ok(()); }
+    if result.is_ok() { return Err(Error); }
+    result
+}
+async fn admission() {
+    let _ = validate_input(1).await;
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-REPEATED-CONDITION", &[3, 7][..]),
+        ("P-RUST-CONTRADICTORY-CONDITION", &[4, 5][..]),
+        ("P-RUST-SELF-COMPARISON", &[6][..]),
+        ("P-RUST-IDENTICAL-VALUE-BRANCHES", &[8][..]),
+        ("P-RUST-IGNORED-VALIDATION-RESULT", &[9, 10, 23][..]),
+        ("P-RUST-DISCARDED-CALCULATION", &[11][..]),
+        ("P-RUST-CONFIG-SHADOWED-BY-LITERAL", &[13][..]),
+        ("P-RUST-IMMEDIATE-STATE-OVERWRITE", &[15][..]),
+        ("P-RUST-INVERTED-RESULT-GUARD", &[18, 19][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn preserves_distinct_effectful_and_handled_expressions() {
+    let source = r#"
+fn logic(a: bool, b: bool, x: i32, y: i32) {
+    let _ = a && b;
+    let _ = check() && check();
+    let _ = check() == check();
+    let _ = x == y;
+    if a { first(); } else if b { second(); }
+    if check() { first(); } else if check() { second(); }
+    let _ = if a { x } else { y };
+    let _ = if a { mutate(); x } else { x };
+    validate_input(x)?;
+    if auth.can_access(x) { execute(); }
+    let _valid = validate_input(x);
+    let value = x + y;
+    state = 1;
+    observe(state);
+    state = 2;
+    let limit = config.limit;
+    observe(limit);
+    let limit = 42;
+}
+fn failure(result: Result<(), Error>) -> Result<(), Error> {
+    if result.is_err() { return Err(Error); }
+    if result.is_ok() { return Ok(()); }
+    result
+}
+#[cfg(test)]
+mod tests {
+    fn example(a: bool) { let _ = a && a; validate_input(1); }
+}
+"#;
+    let ids = [
+        "P-RUST-REPEATED-CONDITION", "P-RUST-CONTRADICTORY-CONDITION",
+        "P-RUST-SELF-COMPARISON", "P-RUST-IDENTICAL-VALUE-BRANCHES",
+        "P-RUST-IGNORED-VALIDATION-RESULT", "P-RUST-DISCARDED-CALCULATION",
+        "P-RUST-CONFIG-SHADOWED-BY-LITERAL", "P-RUST-IMMEDIATE-STATE-OVERWRITE",
+        "P-RUST-INVERTED-RESULT-GUARD",
+    ];
+    for path in ["src/service.rs", "tests/logic.rs"] {
+        assert!(scan_source(Path::new(path), source).iter().all(|f| !ids.contains(&f.pattern_id)));
+    }
+    assert!(scan_source(Path::new("tests/logic.rs"), "fn sample(a: bool) { let _ = a && a; }")
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}
+
+
+#[test]
+fn reports_local_data_flow_and_ordering_candidates() {
+    let source = r#"
+fn arithmetic(x: i32, y: i32) {
+    let mut total: i32 = x + y;
+    total = 0;
+    let count = x * y;
+    let count = 10;
+    amount = x - y;
+    amount = 0;
+}
+fn validation(input: Input) -> Result<(), Error> {
+    let valid = validate(input);
+    Ok(())
+}
+async fn ignored(input: Input) -> Result<(), Error> {
+    let _ = repo.save(input).await;
+    Ok(())
+}
+fn mismatch(a: Id, b: Id) -> Result<(), Error> {
+    if !auth.can_access(a) { return Err(Error); }
+    repo.update(b)?;
+    if first.is_none() { return Err(Error); }
+    let value = second.unwrap();
+    Ok(())
+}
+fn ordered(input: Input) -> Result<(), Error> {
+    repo.save(input)?;
+    if !validate(input) { return Err(Error); }
+    repo.insert(input)?;
+    repo.insert(input)?;
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-CALCULATION-OVERWRITTEN", &[4, 6, 8][..]),
+        ("P-RUST-VALIDATION-BEFORE-SUCCESS", &[12][..]),
+        ("P-RUST-MUTATION-BEFORE-SUCCESS", &[16][..]),
+        ("P-RUST-GUARD-TARGET-MISMATCH", &[20, 22][..]),
+        ("P-RUST-MUTATION-BEFORE-VALIDATION", &[27][..]),
+        ("P-RUST-REPEATED-MUTATION", &[29][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn local_flow_rules_preserve_consumers_and_explicit_propagation() {
+    let source = r#"
+fn arithmetic(x: i32, y: i32) {
+    let mut total: i32 = x + y;
+    consume(total);
+    total = 0;
+    let count = x * y;
+    let count = count + 1;
+    amount = x - y;
+    amount = amount + 1;
+}
+fn validation(input: Input) -> Result<(), Error> {
+    let valid = validate(input);
+    if !valid { return Err(Error); }
+    Ok(())
+}
+async fn checked(input: Input) -> Result<(), Error> {
+    let _ = repo.save(input).await?;
+    Ok(())
+}
+fn ordered(a: Id, b: Id) -> Result<(), Error> {
+    if !auth.can_access(a) { return Err(Error); }
+    repo.update(a)?;
+    if first.is_none() { return Err(Error); }
+    let value = first.unwrap();
+    if !validate(b) { return Err(Error); }
+    repo.insert(b)?;
+    repo.insert(a)?;
+    other.insert(a)?;
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    fn sample(input: Input) -> Result<(), Error> {
+        let valid = validate(input);
+        Ok(())
+    }
+}
+"#;
+    let ids = [
+        "P-RUST-CALCULATION-OVERWRITTEN",
+        "P-RUST-VALIDATION-BEFORE-SUCCESS",
+        "P-RUST-MUTATION-BEFORE-SUCCESS",
+        "P-RUST-GUARD-TARGET-MISMATCH",
+        "P-RUST-MUTATION-BEFORE-VALIDATION",
+        "P-RUST-REPEATED-MUTATION",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    assert!(findings.iter().all(|f| !ids.contains(&f.pattern_id)));
+    let test_source = "fn sample(x: i32) { let n = x + 1; let n = 0; }";
+    assert!(scan_source(Path::new("tests/flow.rs"), test_source)
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}
+
+#[test]
+fn typed_config_shadowing_is_detected() {
+    let source = "fn sample() {\n let limit: u32 = config.limit;\n let limit: u32 = 5;\n}";
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    assert!(findings.iter().any(|f| f.pattern_id == "P-RUST-CONFIG-SHADOWED-BY-LITERAL" && f.line == 3));
+}
+
+
+#[test]
+fn local_flow_distinguishes_await_and_propagation_shapes() {
+    let source = r#"
+async fn distinct(input: Input) -> Result<(), Error> {
+    repo.save(input).await?;
+    repo.save(input)?;
+    let saved = repo.insert(input).await?;
+    Ok(())
+}
+fn named(input: Input) -> Result<(), Error> {
+    let outcome = repo.save(input);
+    return Ok(());
+}
+fn explicit(input: Input) -> Result<(), Error> {
+    let valid = validate(input);
+    return Ok(());
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    assert!(findings.iter().all(|f| f.pattern_id != "P-RUST-REPEATED-MUTATION"));
+    for (id, expected) in [
+        ("P-RUST-MUTATION-BEFORE-SUCCESS", 10),
+        ("P-RUST-VALIDATION-BEFORE-SUCCESS", 14),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, [expected], "{id}");
+    }
+}
+
+
+#[test]
+fn detects_bounded_flow_and_effect_lifecycle_candidates() {
+    let source = r#"
+fn lost(input: Input, x: i32) -> Result<(), Error> {
+    let total = x + 1;
+    let label = "total";
+    let total = 0;
+    let valid = validate(input);
+    let marker = 1;
+    let mode = false;
+    Ok(())
+}
+fn dropped(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input);
+    let marker = 1;
+    Ok(())
+}
+fn replaced(input: Input) {
+    let valid = validate(input);
+    let valid = true;
+}
+fn stale(mut input: Input, other: Input) -> Result<(), Error> {
+    if !validate(input) { return Err(Error); }
+    input = other;
+    repo.save(input)?;
+    let valid = validate(input);
+    input = other;
+    if !valid { return Err(Error); }
+    repo.update(input)?;
+    Ok(())
+}
+fn partial(input: Input) -> Result<(), Error> {
+    repo.save(input)?;
+    index.update(input)?;
+    tx.commit()?;
+    tx.insert(input)?;
+    txn.rollback()?;
+    txn.commit()?;
+    Ok(())
+}
+async fn retry(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input).await;
+    if saved.is_err() { repo.save(input).await?; }
+    state.completed = true;
+    repo.update(input).await?;
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-CALCULATION-OVERWRITTEN", &[5][..]),
+        ("P-RUST-VALIDATION-BEFORE-SUCCESS", &[9][..]),
+        ("P-RUST-MUTATION-BEFORE-SUCCESS", &[14][..]),
+        ("P-RUST-VALIDATION-RESULT-REPLACED", &[18][..]),
+        ("P-RUST-STALE-VALIDATION", &[23, 27][..]),
+        ("P-RUST-PARTIAL-MUTATION-SEQUENCE", &[32][..]),
+        ("P-RUST-TRANSACTION-AFTER-FINALIZATION", &[34, 36][..]),
+        ("P-RUST-RETRY-UNCLASSIFIED-MUTATION", &[41][..]),
+        ("P-RUST-SUCCESS-BEFORE-MUTATION", &[43][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn bounded_flow_stops_at_uses_unknown_effects_and_new_validation() {
+    let source = r#"
+fn lost(input: Input, x: i32) -> Result<(), Error> {
+    let total = x + 1;
+    let label = "total";
+    consume(total);
+    let total = 0;
+    let valid = validate(input);
+    let marker = 1;
+    if !valid { return Err(Error); }
+    Ok(())
+}
+fn long_gap(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input);
+    let a = 1;
+    let b = 2;
+    let c = 3;
+    let d = 4;
+    Ok(())
+}
+fn stale(mut input: Input, other: Input) -> Result<(), Error> {
+    if !validate(input) { return Err(Error); }
+    input = other;
+    if !validate(input) { return Err(Error); }
+    repo.save(input)?;
+    let valid = validate(input);
+    input = other;
+    let valid = validate(input);
+    if !valid { return Err(Error); }
+    repo.update(input)?;
+    Ok(())
+}
+fn partial(input: Input, other: Input) -> Result<(), Error> {
+    repo.save(input)?;
+    index.update(other)?;
+    tx.save(input)?;
+    tx.update(input)?;
+    tx.commit()?;
+    repo.save(input)?;
+    Ok(())
+}
+async fn retry(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input).await;
+    if saved.is_err() { classify(); repo.save(input).await?; }
+    state.completed = false;
+    repo.update(input).await?;
+    state.completed = true;
+    state.update(input).await?;
+    Ok(())
+}
+"#;
+    let ids = [
+        "P-RUST-CALCULATION-OVERWRITTEN",
+        "P-RUST-VALIDATION-BEFORE-SUCCESS",
+        "P-RUST-MUTATION-BEFORE-SUCCESS",
+        "P-RUST-VALIDATION-RESULT-REPLACED",
+        "P-RUST-STALE-VALIDATION",
+        "P-RUST-PARTIAL-MUTATION-SEQUENCE",
+        "P-RUST-TRANSACTION-AFTER-FINALIZATION",
+        "P-RUST-RETRY-UNCLASSIFIED-MUTATION",
+        "P-RUST-SUCCESS-BEFORE-MUTATION",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    let test_source = "fn sample() { tx.commit()?; tx.rollback()?; }";
+    assert!(scan_source(Path::new("tests/flow.rs"), test_source)
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}
+
+
+#[test]
+fn detects_local_branch_and_invariant_candidates() {
+    let source = r#"
+fn fallback() {
+    let count = match load() {
+        Ok(value) => value,
+        Err(_) => 0,
+    };
+    let result = match write() {
+        Ok(()) => Ok(()),
+        Err(_) => Ok(Default::default()),
+    };
+    let permitted = authorize(user).unwrap_or(true);
+    let valid = items.iter().all(|_| true);
+    let exists = items.iter().any(|_| { false });
+    let empty = items.iter().filter_map(|_| None);
+}
+fn bounds(index: usize, items: Vec<i32>) -> Result<(), Error> {
+    if index > items.len() { return Err(Error); }
+    let item = &items[index];
+    Ok(())
+}
+fn stale(input: Input) -> Result<State, Error> {
+    let previous = state.clone();
+    state.update(input)?;
+    Ok(previous)
+}
+fn first(items: Vec<Input>) -> Result<(), Error> {
+    for item in items {
+        repo.save(item)?;
+        return Ok(());
+    }
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-MATCH-ERROR-FALLBACK", &[5, 9][..]),
+        ("P-RUST-VALIDATION-FAIL-OPEN", &[11][..]),
+        ("P-RUST-CONSTANT-QUANTIFIER", &[12, 13][..]),
+        ("P-RUST-FILTER-MAP-ALWAYS-NONE", &[14][..]),
+        ("P-RUST-INDEX-UPPER-BOUND-GAP", &[18][..]),
+        ("P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED", &[24][..]),
+        ("P-RUST-LOOP-FIRST-SUCCESS", &[29][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn branch_and_invariant_rules_preserve_distinct_behaviors() {
+    let source = r#"
+fn fallback() {
+    let count = match load() {
+        Ok(value) => value,
+        Err(error) => return Err(error),
+    };
+    let count = match load() {
+        Ok(value) => value,
+        Err(_) => { record_failure(); 0 },
+    };
+    let permitted = authorize(user).unwrap_or(false);
+    let ready = optional.unwrap_or(true);
+    let valid = items.iter().all(|item| validate(item));
+    let exists = items.iter().any(|_| ready);
+    let selected = items.iter().filter_map(|item| Some(item));
+}
+fn bounds(index: usize, items: Vec<i32>) -> Result<(), Error> {
+    if index >= items.len() { return Err(Error); }
+    let item = &items[index];
+    if index > items.len() { return Err(Error); }
+    let other = items.get(index);
+    Ok(())
+}
+fn fresh(input: Input) -> Result<State, Error> {
+    let previous = state.clone();
+    state.update(input)?;
+    Ok(state)
+}
+fn all(items: Vec<Input>) -> Result<(), Error> {
+    for item in items {
+        repo.save(item)?;
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    fn example() { let _ = items.iter().all(|_| true); }
+}
+"#;
+    let ids = [
+        "P-RUST-MATCH-ERROR-FALLBACK",
+        "P-RUST-VALIDATION-FAIL-OPEN",
+        "P-RUST-CONSTANT-QUANTIFIER",
+        "P-RUST-FILTER-MAP-ALWAYS-NONE",
+        "P-RUST-INDEX-UPPER-BOUND-GAP",
+        "P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED",
+        "P-RUST-LOOP-FIRST-SUCCESS",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    assert!(scan_source(Path::new("tests/branches.rs"), "fn example() { let _ = items.iter().all(|_| true); }")
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}
+
+
+#[test]
+fn detects_unit_success_replacing_match_error() {
+    let source = r#"
+fn save() -> Result<(), Error> {
+    match write() {
+        Ok(()) => Ok(()),
+        Err(_) => Ok(()),
+    }
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let lines: Vec<_> = findings.iter()
+        .filter(|f| f.pattern_id == "P-RUST-MATCH-ERROR-FALLBACK")
+        .map(|f| f.line)
+        .collect();
+    assert_eq!(lines, [5]);
+}
+
+
+#[test]
+fn detects_local_domain_invariant_candidates() {
+    let source = r#"
+fn validate(request: Request, count: u32) -> Result<(), Error> {
+    if request.email.is_empty() && request.name.is_empty() { return Err(Error); }
+    if count < 1u32 && count > 100u32 { return Err(Error); }
+    if count > 100 && count < 1 { return Err(Error); }
+    if request.tenant_id != request.tenant_id { return Err(Error); }
+    Ok(())
+}
+fn map(source: Source, previous: Entity) {
+    let swapped = Target {
+        minimum: source.maximum,
+        maximum: source.minimum,
+    };
+    let updated = Entity {
+        owner_id: Default::default(),
+        tenant_id: Uuid::nil(),
+        ..previous
+    };
+    let scoped = Scope {
+        tenant_id: source.user_id,
+    };
+}
+fn first(items: Vec<Input>) -> Result<(), Error> {
+    if !items.is_empty() { return Err(Error); }
+    let first = &items[0];
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-REQUIRED-FIELDS-CONJUNCTION", &[3][..]),
+        ("P-RUST-IMPOSSIBLE-RANGE-REJECTION", &[4, 5][..]),
+        ("P-RUST-IDENTITY-FIELD-SELF-CHECK", &[6][..]),
+        ("P-RUST-RECIPROCAL-FIELD-MAPPING", &[11][..]),
+        ("P-RUST-IDENTITY-RESET-ON-UPDATE", &[15, 16][..]),
+        ("P-RUST-TENANT-FIELD-IDENTITY-MISMATCH", &[20][..]),
+        ("P-RUST-INVERTED-EMPTY-GUARD", &[25][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn domain_invariant_rules_preserve_independent_checks_and_mappings() {
+    let source = r#"
+fn validate(request: Request, count: u32) -> Result<(), Error> {
+    if request.email.is_empty() || request.name.is_empty() { return Err(Error); }
+    if request.email.is_empty() && other.name.is_empty() { return Err(Error); }
+    if count < 1 || count > 100 { return Err(Error); }
+    if count < 100 && count > 1 { return Err(Error); }
+    if request.tenant_id != context.tenant_id { return Err(Error); }
+    Ok(())
+}
+fn map(source: Source, other: Source, previous: Entity) {
+    let direct = Target {
+        minimum: source.minimum,
+        maximum: source.maximum,
+    };
+    let distinct = Target {
+        minimum: source.maximum,
+        maximum: other.minimum,
+    };
+    let updated = Entity {
+        owner_id: source.owner_id,
+        tenant_id: source.tenant_id,
+        count: Default::default(),
+        ..previous
+    };
+    let fresh = Entity { owner_id: Default::default() };
+}
+fn first(items: Vec<Input>) -> Result<(), Error> {
+    if items.is_empty() { return Err(Error); }
+    let first = &items[0];
+    if !items.is_empty() { return Err(Error); }
+    let another = &other[0];
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    fn example(source: Source) { let x = Scope { tenant_id: source.user_id }; }
+}
+"#;
+    let ids = [
+        "P-RUST-REQUIRED-FIELDS-CONJUNCTION",
+        "P-RUST-IMPOSSIBLE-RANGE-REJECTION",
+        "P-RUST-IDENTITY-FIELD-SELF-CHECK",
+        "P-RUST-RECIPROCAL-FIELD-MAPPING",
+        "P-RUST-IDENTITY-RESET-ON-UPDATE",
+        "P-RUST-TENANT-FIELD-IDENTITY-MISMATCH",
+        "P-RUST-INVERTED-EMPTY-GUARD",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    let test_source = "fn sample(source: Source) { let x = Scope { tenant_id: source.user_id }; }";
+    assert!(scan_source(Path::new("tests/domain.rs"), test_source)
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}
+
+
+#[test]
+fn domain_rules_distinguish_bounds_and_conventional_identity_roles() {
+    let source = r#"
+fn limits(value: i32) -> Result<(), Error> {
+    if value < 5 && value > 5 { return Err(Error); }
+    if value > 1 && value < 5 { return Err(Error); }
+    if value < 1 && other > 10 { return Err(Error); }
+    Ok(())
+}
+fn mapping(source: Source, existing: Entity) {
+    let scope = Scope { tenant_id: source.tenant_id };
+    let mapped = Scope { tenant_id: source.external_key };
+    let copy = Entity { tenant_id: uuid::Uuid::nil(), ..existing };
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-IMPOSSIBLE-RANGE-REJECTION", &[3][..]),
+        ("P-RUST-IDENTITY-RESET-ON-UPDATE", &[11][..]),
+        ("P-RUST-TENANT-FIELD-IDENTITY-MISMATCH", &[][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}
+
+
+#[test]
+fn detects_local_numeric_business_candidates() {
+    let source = r#"
+fn arithmetic() {
+    let total_time = timeout_ms + delay_seconds;
+    let exceeds = size_mib > limit_bytes;
+    let display = price_cents as f64;
+    let fraction = (discount_percent / 100) as f64;
+    let price_cents = (price.round() * 100.0) as i64;
+    let tax_amount = subtotal * tax_percent;
+    let remaining = stock + reserved;
+    let offset = page / page_size;
+    let page_offset = (page - 1) + per_page;
+    let elapsed_ms = start_ms - end_ms;
+    let amount = total.checked_mul(quantity).unwrap_or(0);
+    let result = total.checked_sub(used).unwrap_or_default();
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-MIXED-NAMED-UNITS", &[3, 4][..]),
+        ("P-RUST-MONEY-MINOR-UNITS-FLOAT", &[5][..]),
+        ("P-RUST-PERCENT-DIVISION-BEFORE-FLOAT", &[6][..]),
+        ("P-RUST-MONEY-ROUNDED-BEFORE-SCALING", &[7][..]),
+        ("P-RUST-PERCENT-SCALE-OMITTED", &[8][..]),
+        ("P-RUST-REMAINING-ADDS-CONSUMPTION", &[9][..]),
+        ("P-RUST-PAGINATION-OFFSET-OPERATOR", &[10, 11][..]),
+        ("P-RUST-REVERSED-ELAPSED-SUBTRACTION", &[12][..]),
+        ("P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK", &[13, 14][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn numeric_business_rules_preserve_explicit_conversions_and_error_handling() {
+    let source = r#"
+fn arithmetic() {
+    let total_time = timeout_ms + delay_seconds * 1000;
+    let same_units = timeout_secs + delay_seconds;
+    let distinct = size_mib * duration_ms;
+    let display = unrelated as f64;
+    let fraction = discount_percent as f64 / 100.0;
+    let price_cents = (price * 100.0).round() as i64;
+    let tax_amount = subtotal * tax_rate;
+    let remaining = stock - reserved;
+    let offset = page * page_size;
+    let page_offset = (page - 1) * per_page;
+    let elapsed_ms = end_ms - start_ms;
+    let amount = total.checked_mul(quantity).ok_or(Error)?;
+    let default = total.checked_sub(used).unwrap_or(1);
+    let unrelated = optional.unwrap_or_default();
+}
+#[cfg(test)]
+mod tests {
+    fn arithmetic() { let offset = page / page_size; }
+}
+"#;
+    let ids = [
+        "P-RUST-MIXED-NAMED-UNITS",
+        "P-RUST-MONEY-MINOR-UNITS-FLOAT",
+        "P-RUST-PERCENT-DIVISION-BEFORE-FLOAT",
+        "P-RUST-MONEY-ROUNDED-BEFORE-SCALING",
+        "P-RUST-PERCENT-SCALE-OMITTED",
+        "P-RUST-REMAINING-ADDS-CONSUMPTION",
+        "P-RUST-PAGINATION-OFFSET-OPERATOR",
+        "P-RUST-REVERSED-ELAPSED-SUBTRACTION",
+        "P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    assert!(scan_source(Path::new("tests/numeric.rs"), "fn sample() { let offset = page / page_size; }")
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}

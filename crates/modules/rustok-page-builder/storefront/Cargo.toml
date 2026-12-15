@@ -23,12 +23,16 @@ hydrate = [
   "fly-leptos?/wasm-client",
 ]
 ssr = [
+  "dep:html5ever",
+  "dep:markup5ever_rcdom",
   "leptos/ssr",
   "fly-leptos?/ssr",
 ]
 inline-edit = ["dep:fly-leptos"]
 
 [dependencies]
+html5ever = { version = "=0.40.1", optional = true }
+markup5ever_rcdom = { version = "=0.40.1", optional = true }
 fly = { path = "../../../ui/fly" }
 fly-browser = { path = "../../../ui/fly/browser" }
 fly-leptos = { path = "../../../ui/fly/leptos", optional = true, default-features = false }
@@ -38,4 +42,3 @@ rustok-ui-core.workspace = true
 rustok-ui-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-

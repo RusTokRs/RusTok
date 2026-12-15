@@ -404,6 +404,7 @@ impl ProductCatalogReadPort for crate::CatalogService {
             request.public_channel_slug.as_deref(),
             &request.query,
             &request.facet_codes,
+            request.brand_id,
             Some(&context),
         )
         .await

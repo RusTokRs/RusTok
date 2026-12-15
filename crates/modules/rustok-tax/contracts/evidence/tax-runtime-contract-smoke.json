@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-tax/contracts/tax-fba-registry.json",
   "runner": "scripts/verify/verify-commerce-domain-fba-runtime-smoke.mjs",
   "status": "executable_no_compile",
-  "contract_version": "tax.calculation.v1",
+  "contract_id": "tax.calculation",
   "fallback_profiles": ["embedded_native"],
   "degraded_modes": ["block_checkout_with_tax_refresh"],
   "cases": [

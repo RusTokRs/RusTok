@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "module": "newsletter",
+  "role": "provider",
+  "status": "in_progress",
+  "contract_id": "newsletter.campaign",
+  "ports": [
+    {
+      "name": "NewsletterCampaignPort",
+      "owner": "newsletter",
+      "source": "crates/modules/rustok-newsletter/ports/src/lib.rs",
+      "package": "rustok-newsletter-ports",
+      "implementation_source": "crates/modules/rustok-newsletter/src/ports/mod.rs",
+      "implementation": "CampaignPortImpl",
+      "operations": [
+        "create_campaign",
+        "schedule_campaign",
+        "cancel_campaign",
+        "fetch_campaign_content"
+      ],
+      "context": "rustok_api::PortContext",
+      "error": "rustok_api::PortError"
+    }
+  ],
+  "consumers": [],
+  "runtime_evidence": {
+    "status": "embedded_host_tested",
+    "host_registration": "module_runtime_extension",
+    "port_context_policy": "tenant_user_permissions_module_policy_and_deadline"
+  },
+  "evidence": {
+    "local_plan": "crates/modules/rustok-newsletter/docs/implementation-plan.md",
+    "verifier": "scripts/verify/verify-newsletter-fba.mjs"
+  }
+}

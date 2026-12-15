@@ -8,6 +8,8 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import { parsePricingUuid } from "@rustok/pricing-frontend/core";
+
 const MAX_CATALOG_PAGE = 2_147_483_647;
 export const newestPublishedCatalogSort = {
   sortBy: "published_at",
@@ -15,6 +17,17 @@ export const newestPublishedCatalogSort = {
 } as const;
 // Reserve the other half of Product's 16 KiB buyer URL budget for SKU and pricing selectors.
 const MAX_CATALOG_CONTEXT_LENGTH = 8 * 1024;
+
+/** A tag is an owner UUID, never a fuzzy label or multi-value selector. */
+function parseCatalogExactId(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length !== 36 ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ||
+      value === "00000000-0000-0000-0000-000000000000") return undefined;
+  return value.toLowerCase();
+}
+
+export const parseCatalogTagId = parseCatalogExactId;
+export const parseCatalogBrandId = parseCatalogExactId;
 
 /** Only whole ASCII decimals within the GraphQL Int range are routable. */
 export function parseCatalogPage(value: string | string[] | undefined): number {
@@ -64,11 +77,16 @@ function catalogHref(path: string, params: URLSearchParams): string {
 export function storefrontCatalogContext(query: CatalogQuery | URLSearchParams): URLSearchParams {
   const source = catalogQueryParams(query);
   const result = new URLSearchParams();
-  for (const key of ["search", "category_id", "sort_by", "sort_direction", "attribute_filters", "currency"]) {
+  for (const key of ["search", "category_id", "tag_id", "brand_id", "sort_by", "sort_direction", "attribute_filters", "currency"]) {
     const values = source.getAll(key);
     if (values.length !== 1) continue;
     const value = values[0].trim();
     if (!value) continue;
+    if (key === "tag_id" || key === "brand_id") {
+      const id = parseCatalogExactId(values[0]);
+      if (id) result.set(key, id);
+      continue;
+    }
     if (key === "search" && (value.length > 1022 || new TextEncoder().encode(value).length > 1022)) continue;
     if (key === "category_id" && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) continue;
     if (key === "sort_by" && value !== "published_at" && value !== "created_at") continue;
@@ -90,10 +108,11 @@ export function storefrontCatalogReturnHref(locale: string, search: string): str
   return catalogHref(path, storefrontCatalogContext(new URLSearchParams(search)));
 }
 
-/** Start at page one without carrying a landing, SKU or category selection into the catalog. */
-export function newestPublishedCatalogHref(locale: string): string {
+/** Start at page one with newest-first ordering and only the optional authored category. */
+export function newestPublishedCatalogHref(locale: string, categoryId: string | null = null): string {
   const { sortBy, sortDirection } = newestPublishedCatalogSort;
   return storefrontCatalogReturnHref(locale, new URLSearchParams({
+    ...(categoryId ? { category_id: categoryId } : {}),
     sort_by: sortBy,
     sort_direction: sortDirection,
   }).toString());
@@ -106,11 +125,61 @@ export function catalogPageHref(path: string, query: CatalogQuery, page: number)
   return catalogHref(path, params);
 }
 
+export interface CatalogRecoveryContext {
+  categoryId: string;
+  tagId?: string;
+  brandId?: string;
+  currencyCode?: string;
+  sortBy: string;
+  sortDirection: string;
+}
+
+function catalogRecoveryParams(context: CatalogRecoveryContext, search?: string) {
+  let categoryId: string | undefined;
+  try {
+    if (context.categoryId) categoryId = parsePricingUuid(context.categoryId);
+  } catch {
+    // A malformed selection cannot provide the scope for a new catalog URL.
+  }
+  return storefrontCatalogContext({
+    search,
+    category_id: categoryId,
+    tag_id: context.tagId,
+    brand_id: context.brandId,
+    currency: context.currencyCode,
+    sort_by: context.sortBy,
+    sort_direction: context.sortDirection,
+  });
+}
+
+/** Recover an empty filtered result without leaving its category or currency context. */
+export function recoverEmptyCatalogHref(path: string, context: CatalogRecoveryContext): string {
+  return catalogHref(path, catalogRecoveryParams(context));
+}
+
+/** Clear only search and pagination; the caller supplies the applied filter serialization. */
+export function clearCatalogSearchHref(path: string, context: CatalogRecoveryContext, attributeFilters: string): string {
+  return catalogAppliedAttributesHref(path, context, attributeFilters);
+}
+
+/** Keep clean scoped discovery controls; omit page to start a fresh result set. */
+export function catalogNavigationParams(context: CatalogRecoveryContext, attributeFilters: string, search?: string, page = 1): URLSearchParams {
+  const params = catalogRecoveryParams(context, search);
+  if (attributeFilters) params.set("attribute_filters", attributeFilters);
+  const selectedPage = parseCatalogPage(String(page));
+  if (selectedPage > 1) params.set("page", String(selectedPage));
+  return params;
+}
+
+export function catalogAppliedAttributesHref(path: string, context: CatalogRecoveryContext, attributeFilters: string, search?: string, page = 1): string {
+  return catalogHref(path, catalogNavigationParams(context, attributeFilters, search, page));
+}
+
 // Clearing discovery controls must not discard currency or other unrelated route context.
 export function resetCatalogFilters(path: string, query: CatalogQuery | URLSearchParams): string {
   const params = catalogQueryParams(query);
   for (const key of [
-    "search", "category_id", "sort_by", "sort_direction", "attribute_filters", "page",
+    "search", "category_id", "tag_id", "brand_id", "sort_by", "sort_direction", "attribute_filters", "page",
   ]) {
     params.delete(key);
   }

@@ -29,7 +29,7 @@ type BreadcrumbsProps = {
 };
 
 function Breadcrumbs({ homeHref, catalogHref, homeLabel, catalogLabel, navLabel, title, category }: BreadcrumbsProps & {
-  category?: { id: string; label: string };
+  category?: VerifiedProductCategory;
 }) {
   const separator = <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 rtl:rotate-180" />;
   const linkClass = "min-w-0 break-words rounded hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
@@ -47,7 +47,8 @@ function Breadcrumbs({ homeHref, catalogHref, homeLabel, catalogLabel, navLabel,
           <li className="flex min-w-0 items-center gap-2">
             {separator}
             <Link
-              href={catalogHref + "?" + new URLSearchParams({ category_id: category.id })}
+              href={category.href}
+              prefetch={false}
               className={linkClass}
             >
               {category.label}
@@ -63,27 +64,61 @@ function Breadcrumbs({ homeHref, catalogHref, homeLabel, catalogLabel, navLabel,
   );
 }
 
-async function VerifiedCategoryBreadcrumbs({ categoryId, locale, tenantSlug, ...props }: BreadcrumbsProps & {
-  categoryId: string;
-  locale: string;
-  tenantSlug: string | null;
-}) {
-  let label: string | undefined;
-  try {
-    const options = await fetchCatalogSearchOptions(storefrontGraphql, locale, tenantSlug);
-    const matches = options.categoryOptions.filter((option) => option?.value === categoryId);
-    const value = matches.length === 1 ? matches[0].label : undefined;
-    label = typeof value === "string" ? value.trim() || undefined : undefined;
-  } catch {
-    // The basic Product path remains useful if taxonomy is unavailable.
-  }
-  return <Breadcrumbs {...props} category={label ? { id: categoryId, label } : undefined} />;
+interface VerifiedProductCategory {
+  href: string;
+  label: string;
 }
 
-export async function ProductBreadcrumbs({ product, locale, tenantSlug }: {
-  product: Pick<StorefrontProductDetail, "translations" | "handle" | "primaryCategoryId">;
+/** Single directory read shared by both Product detail navigation surfaces. */
+export async function readVerifiedProductCategory(
+  primaryCategoryId: string | null | undefined,
+  locale: string,
+  tenantSlug: string | null,
+): Promise<VerifiedProductCategory | null> {
+  if (!primaryCategoryId) return null;
+  try {
+    const id = parsePricingUuid(primaryCategoryId);
+    const options = await fetchCatalogSearchOptions(storefrontGraphql, locale, tenantSlug);
+    const matches = options.categoryOptions.filter((option) => option?.value === id);
+    if (matches.length !== 1) return null;
+    const label = typeof matches[0].label === "string" ? matches[0].label.trim() : "";
+    if (!label || label.toLowerCase() === id) return null;
+    return {
+      href: localizedPath(locale, "/products") + "?" + new URLSearchParams({ category_id: id }),
+      label,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function VerifiedCategoryBreadcrumbs({ category, ...props }: BreadcrumbsProps & {
+  category: Promise<VerifiedProductCategory | null>;
+}) {
+  return <Breadcrumbs {...props} category={await category ?? undefined} />;
+}
+
+export async function ProductCategoryMetadata({ category, locale }: {
+  category: Promise<VerifiedProductCategory | null>;
   locale: string;
-  tenantSlug: string | null;
+}) {
+  const verified = await category;
+  if (!verified) return null;
+  const t = await forLocale(locale, "Product");
+  return (
+    <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+      {t("primaryCategoryLabel")}{" "}
+      <Link href={verified.href} prefetch={false} className="rounded text-foreground underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+        <bdi>{verified.label}</bdi>
+      </Link>
+    </p>
+  );
+}
+
+export async function ProductBreadcrumbs({ product, locale, category }: {
+  product: Pick<StorefrontProductDetail, "translations" | "handle">;
+  locale: string;
+  category: Promise<VerifiedProductCategory | null>;
 }) {
   const t = await forLocale(locale, "Product");
   const props: BreadcrumbsProps = {
@@ -94,19 +129,9 @@ export async function ProductBreadcrumbs({ product, locale, tenantSlug }: {
     navLabel: t("breadcrumbLabel"),
     title: storefrontProductTranslation(product, locale)?.title || product.handle || t("untitled"),
   };
-  let categoryId: string | undefined;
-  if (product.primaryCategoryId) {
-    try {
-      categoryId = parsePricingUuid(product.primaryCategoryId);
-    } catch {
-      // Only an owner-issued, non-nil ID may start a category lookup.
-    }
-  }
-
-  if (!categoryId) return <Breadcrumbs {...props} />;
   return (
     <Suspense fallback={<Breadcrumbs {...props} />}>
-      <VerifiedCategoryBreadcrumbs {...props} locale={locale} tenantSlug={tenantSlug} categoryId={categoryId} />
+      <VerifiedCategoryBreadcrumbs {...props} category={category} />
     </Suspense>
   );
 }

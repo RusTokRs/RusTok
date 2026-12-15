@@ -142,6 +142,12 @@ pub struct SameBrandCard {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductDetail {
+    /// Exact identity of the admitted sole active primary Brand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_brand_id: Option<uuid::Uuid>,
+    /// Display name from the admitted sole active primary Brand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_brand_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub same_brand: Vec<SameBrandCard>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -158,6 +164,8 @@ pub struct ProductDetail {
     #[serde(rename = "productType")]
     pub product_type: Option<String>,
     pub tags: Vec<String>,
+    #[serde(rename = "catalogTags", default, skip_serializing_if = "Vec::is_empty")]
+    pub catalog_tags: Vec<CatalogProductTag>,
     #[serde(rename = "publishedAt")]
     pub published_at: Option<String>,
     /// Locale-resolved product gallery; empty until the product has media.
@@ -172,6 +180,13 @@ pub struct ProductDetail {
     /// storefront.
     #[serde(default)]
     pub attributes: Vec<ProductAttribute>,
+}
+
+/// Exact Product-owned catalog relation, separate from free-text tags.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CatalogProductTag {
+    pub id: String,
+    pub name: String,
 }
 
 /// One display-ready product specification.

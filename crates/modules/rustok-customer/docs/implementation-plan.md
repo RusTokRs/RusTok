@@ -21,7 +21,7 @@ The public customer-admin transport facade applies a second fail-closed client b
 - FFA status: `in_progress`
 - FBA status: `boundary_ready`
 - Structural shape: `core_transport_ui`
-- FBA provider contract: `CustomerReadPort` / `customer.read_projection.v1` in `crates/modules/rustok-customer/contracts/customer-fba-registry.json`.
+- FBA provider contract: `CustomerReadPort` / `customer.read_projection` in `crates/modules/rustok-customer/contracts/customer-fba-registry.json`.
 - `read_customer_projection_by_user` is the owner boundary for storefront authenticated-customer lookup; commerce must not construct `CustomerService`.
 - Canonical root construction is `InProcessCustomerReadPort` / `in_process_customer_read_port`; `rustok_customer::ports` remains a compatibility path rather than the covered root entrypoint.
 - Customer read diagnostic safety: `source_ready_unvalidated`; evidence is `crates/modules/rustok-customer/contracts/evidence/customer-read-diagnostic-safety-source.json` with reviewed source handoff in `crates/modules/rustok-customer/contracts/evidence/customer-read-diagnostic-safety-source-review.json`.

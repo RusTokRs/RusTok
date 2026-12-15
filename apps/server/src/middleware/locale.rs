@@ -15,10 +15,11 @@ use axum::{
 };
 use rustok_cache::LocalCache;
 use rustok_api::{
-    PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, request::resolve_request_locale,
+    PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, locale::RuntimeLocalePreferences,
+    request::resolve_request_locale_with_preferences,
 };
 use rustok_core::i18n::Locale;
-use rustok_tenant::{TenantLocalePolicyPort, TenantService};
+use rustok_tenant::{TenantLocalePolicyPort, TenantLocalePolicyProjection, TenantService};
 use rustok_web::HttpError;
 use uuid::Uuid;
 
@@ -283,7 +284,7 @@ pub async fn resolve_locale(
 ) -> Result<Response, axum::http::StatusCode> {
     let (mut parts, body) = request.into_parts();
     let tenant_context = parts.extensions.tenant_context().cloned();
-    let mut resolved = resolve_request_locale(
+    let (mut resolved, preferences) = resolve_request_locale_with_preferences(
         &parts,
         tenant_context
             .as_ref()
@@ -298,7 +299,7 @@ pub async fn resolve_locale(
         let (effective, admission) = match resolve_tenant_locale_snapshot(
             &ctx,
             tenant.id,
-            resolved.requested_locale.as_deref(),
+            &preferences,
         )
         .await
         {
@@ -331,12 +332,12 @@ pub async fn resolve_locale(
     Ok(response)
 }
 
-/// HTTP requests and deferred GraphQL handshakes use the same policy generation
-/// for both the requested language and the site default used for owner reads.
+/// HTTP requests use one cached policy snapshot for the negotiated language
+/// and site default. Deferred transports bind a fresh owner policy below.
 pub(crate) async fn resolve_tenant_locale_snapshot(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
-    requested: Option<&str>,
+    requested: &RuntimeLocalePreferences,
 ) -> Result<(String, rustok_api::SiteLocaleAdmission), sea_orm::DbErr> {
     let policy = get_tenant_locales_cached(ctx, tenant_id).await?;
     Ok(locale_snapshot(&policy, requested))
@@ -344,19 +345,14 @@ pub(crate) async fn resolve_tenant_locale_snapshot(
 
 fn locale_snapshot(
     policy: &TenantLocaleSnapshot,
-    requested: Option<&str>,
+    requested: &RuntimeLocalePreferences,
 ) -> (String, rustok_api::SiteLocaleAdmission) {
     let locales = &policy.locales;
     let tenant_default = policy.default_locale.as_str();
     // The default is independent of the requested language, including older
     // sites without explicit locale policy rows.
     let site_default = policy.default_locale.clone();
-    let effective = requested
-        .and_then(rustok_api::normalize_locale_tag)
-        .map_or_else(
-            || site_default.clone(),
-            |locale| constrain_locale_to_tenant(Some(&locale), locales, tenant_default),
-        );
+    let effective = constrain_locale_to_tenant(requested, locales, tenant_default);
     let admission = rustok_api::SiteLocaleAdmission::new(
         locales
             .iter()
@@ -384,10 +380,10 @@ pub async fn tenant_locale_cache_stats(ctx: &ServerRuntimeContext) -> TenantLoca
         .unwrap_or_default()
 }
 
-async fn load_tenant_locales(
+async fn read_tenant_locale_policy(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
-) -> Result<TenantLocaleSnapshot, sea_orm::DbErr> {
+) -> Result<TenantLocalePolicyProjection, sea_orm::DbErr> {
     let service = TenantService::new(ctx.db_clone());
     let context = PortContext::new(
         tenant_id.to_string(),
@@ -396,14 +392,26 @@ async fn load_tenant_locales(
         format!("tenant-locale-policy:{tenant_id}"),
     )
     .with_deadline(TENANT_LOCALE_PORT_TIMEOUT);
-    let policy = service.read_locale_policy(context).await.map_err(|error| {
-        sea_orm::DbErr::Custom(format!(
-            "tenant locale policy port failed [{}]: {}",
-            error.code, error.message
-        ))
-    })?;
+    tokio::time::timeout(TENANT_LOCALE_PORT_TIMEOUT, service.read_locale_policy(context))
+        .await
+        .map_err(|_| sea_orm::DbErr::Custom("tenant locale policy read timed out".into()))?
+        .map_err(|error| {
+            sea_orm::DbErr::Custom(format!(
+                "tenant locale policy port failed [{}]: {}",
+                error.code, error.message
+            ))
+        })
+}
 
-    Ok(TenantLocaleSnapshot {
+async fn load_tenant_locales(
+    ctx: &ServerRuntimeContext,
+    tenant_id: Uuid,
+) -> Result<TenantLocaleSnapshot, sea_orm::DbErr> {
+    Ok(snapshot_from_owner(read_tenant_locale_policy(ctx, tenant_id).await?))
+}
+
+fn snapshot_from_owner(policy: TenantLocalePolicyProjection) -> TenantLocaleSnapshot {
+    TenantLocaleSnapshot {
         default_locale: policy.default_locale.into_inner(),
         locales: policy
             .locales
@@ -417,11 +425,74 @@ async fn load_tenant_locales(
                     .map(|fallback| fallback.as_str().to_string()),
             })
             .collect(),
-    })
+    }
+}
+
+/// A deferred transport must bind the owner policy and the local invalidation
+/// fence to the same read. Unlike HTTP, it retains the admission across calls.
+pub(crate) struct WsLocalePolicyLease {
+    policy: TenantLocalePolicyProjection,
+    local_version: u64,
+}
+
+impl WsLocalePolicyLease {
+    pub(crate) fn is_current_locally(&self, ctx: &ServerRuntimeContext) -> bool {
+        ctx.shared_get::<Arc<TenantLocaleCache>>()
+            .is_some_and(|cache| cache.tenant_version(self.policy.tenant_id) == Some(self.local_version))
+    }
+
+    pub(crate) async fn revalidate(
+        &self,
+        ctx: &ServerRuntimeContext,
+        remaining: Duration,
+    ) -> Result<(), ()> {
+        let budget = remaining.min(TENANT_LOCALE_PORT_TIMEOUT);
+        if budget.is_zero() || !self.is_current_locally(ctx) {
+            return Err(());
+        }
+        // The owner revision and the complete projection are checked together.
+        // Redis/event delivery and cache TTL are not durable policy authority.
+        let observed = tokio::time::timeout(
+            budget,
+            read_tenant_locale_policy(ctx, self.policy.tenant_id),
+        )
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())?;
+        if observed != self.policy || !self.is_current_locally(ctx) {
+            return Err(());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) async fn resolve_ws_locale_policy(
+    ctx: &ServerRuntimeContext,
+    tenant_id: Uuid,
+    preferences: &RuntimeLocalePreferences,
+) -> Result<(String, rustok_api::SiteLocaleAdmission, WsLocalePolicyLease), sea_orm::DbErr> {
+    let cache = tenant_locale_cache(ctx);
+    for _ in 0..TENANT_LOCALE_CACHE_READ_ATTEMPTS {
+        let Some(local_version) = cache.tenant_version(tenant_id) else {
+            break;
+        };
+        let policy = read_tenant_locale_policy(ctx, tenant_id).await?;
+        if cache.tenant_version(tenant_id) != Some(local_version) {
+            continue;
+        }
+        let (effective, admission) = locale_snapshot(&snapshot_from_owner(policy.clone()), preferences);
+        let lease = WsLocalePolicyLease { policy, local_version };
+        if lease.is_current_locally(ctx) {
+            return Ok((effective, admission, lease));
+        }
+    }
+    Err(sea_orm::DbErr::Custom(
+        "tenant locale policy changed during deferred admission".into(),
+    ))
 }
 
 fn constrain_locale_to_tenant(
-    requested_locale: Option<&str>,
+    preferences: &RuntimeLocalePreferences,
     locales: &[TenantLocaleRecord],
     tenant_default_locale: &str,
 ) -> String {
@@ -430,10 +501,27 @@ fn constrain_locale_to_tenant(
         .map(|record| (record.locale.as_str(), record))
         .collect::<HashMap<_, _>>();
 
-    if let Some(requested_locale) = requested_locale {
-        if locale_map
-            .get(requested_locale)
-            .is_some_and(|record| record.is_enabled)
+    // Try positive ranges against one cached snapshot. A wildcard is a
+    // ranked range, not a literal locale or permission to override q=0.
+    let permitted = |locale: &str| preferences.allows(locale);
+    for requested in preferences.ranked() {
+        let Some(requested_locale) = requested else {
+            if let Some(record) = locales
+                .iter()
+                .filter(|record| record.is_enabled && preferences.matches_wildcard(&record.locale))
+                .min_by_key(|record| (!record.is_default, record.locale.as_str()))
+            {
+                return record.locale.clone();
+            }
+            if locales.is_empty() && preferences.matches_wildcard(tenant_default_locale) {
+                return tenant_default_locale.to_owned();
+            }
+            continue;
+        };
+        if permitted(requested_locale)
+            && locale_map
+                .get(requested_locale)
+                .is_some_and(|record| record.is_enabled)
         {
             return requested_locale.to_string();
         }
@@ -442,52 +530,63 @@ fn constrain_locale_to_tenant(
             .get(requested_locale)
             .and_then(|record| record.fallback_locale.as_deref())
             .and_then(|fallback_locale| locale_map.get(fallback_locale))
-            .filter(|record| record.is_enabled)
+            .filter(|record| record.is_enabled && permitted(&record.locale))
             .map(|record| record.locale.clone())
         {
             return fallback;
         }
 
-        if let Some(primary) = rustok_api::locale_primary_language(requested_locale)
-            && locale_map
-                .get(primary.as_str())
-                .is_some_and(|record| record.is_enabled)
-        {
-            return primary;
+        for candidate in rustok_api::build_locale_candidates([Some(requested_locale)], true) {
+            if permitted(&candidate)
+                && locale_map
+                    .get(candidate.as_str())
+                    .is_some_and(|record| record.is_enabled)
+            {
+                return candidate;
+            }
         }
     }
 
     if let Some(default_locale) = locales
         .iter()
-        .find(|record| record.is_default && record.is_enabled)
+        .find(|record| record.is_default && record.is_enabled && permitted(&record.locale))
         .map(|record| record.locale.clone())
     {
         return default_locale;
     }
 
-    if locale_map
-        .get(tenant_default_locale)
-        .is_some_and(|record| record.is_enabled)
+    if permitted(tenant_default_locale)
+        && locale_map
+            .get(tenant_default_locale)
+            .is_some_and(|record| record.is_enabled)
     {
         return tenant_default_locale.to_string();
     }
 
-    if let Some(primary_default) = rustok_api::locale_primary_language(tenant_default_locale)
-        && locale_map
-            .get(primary_default.as_str())
-            .is_some_and(|record| record.is_enabled)
-    {
-        return primary_default;
+    for candidate in rustok_api::build_locale_candidates([Some(tenant_default_locale)], true) {
+        if permitted(&candidate)
+            && locale_map
+                .get(candidate.as_str())
+                .is_some_and(|record| record.is_enabled)
+        {
+            return candidate;
+        }
     }
 
-    locales
+    if let Some(record) = locales
         .iter()
-        .find(|record| record.is_enabled)
-        .map(|record| record.locale.clone())
-        .unwrap_or_else(|| {
-            rustok_api::normalize_locale_tag(tenant_default_locale)
-                .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string())
-        })
+        .filter(|record| record.is_enabled && permitted(&record.locale))
+        .min_by_key(|record| record.locale.as_str())
+    {
+        return record.locale.clone();
+    }
+
+    // Language negotiation is advisory: when every installed language is
+    // excluded, serve the site default rather than making the site unusable.
+    // Do not fabricate another language or change the admission snapshot.
+    rustok_api::RuntimeLocale::new(tenant_default_locale)
+        .map(rustok_api::RuntimeLocale::into_inner)
+        .unwrap_or_else(|_| PLATFORM_FALLBACK_LOCALE.to_owned())
 }
 
 /// Invalidate every process-local tenant-locale entry after an unverified or gapped durable
@@ -506,7 +605,7 @@ mod tests {
         TenantLocaleSnapshot, constrain_locale_to_tenant, locale_snapshot,
         tenant_locale_entry_weight,
     };
-    use rustok_api::request::ResolvedRequestLocale;
+    use rustok_api::{locale::RuntimeLocalePreferences, request::ResolvedRequestLocale};
     use std::sync::Arc;
     use uuid::Uuid;
 
@@ -529,7 +628,10 @@ mod tests {
                 },
             ],
         };
-        let (effective, admission) = locale_snapshot(&policy, Some("fr-CA"));
+        let (effective, admission) = locale_snapshot(
+            &policy,
+            &RuntimeLocalePreferences::explicit(Some("fr-CA")),
+        );
         assert_eq!(effective, "fr");
         assert_eq!(admission.default_locale(), "en");
 
@@ -537,7 +639,10 @@ mod tests {
             default_locale: "en".into(),
             locales: vec![],
         };
-        let (effective, admission) = locale_snapshot(&legacy, Some("fr"));
+        let (effective, admission) = locale_snapshot(
+            &legacy,
+            &RuntimeLocalePreferences::explicit(Some("fr")),
+        );
         assert_eq!(effective, "en");
         assert_eq!(admission.default_locale(), "en");
     }
@@ -779,7 +884,11 @@ mod tests {
         };
 
         assert_eq!(
-            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &[], "en"),
+            constrain_locale_to_tenant(
+                &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
+                &[],
+                "en",
+            ),
             "en"
         );
     }
@@ -806,7 +915,11 @@ mod tests {
         ];
 
         assert_eq!(
-            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "en"),
+            constrain_locale_to_tenant(
+                &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
+                &locales,
+                "en",
+            ),
             "ru"
         );
     }
@@ -833,7 +946,11 @@ mod tests {
         ];
 
         assert_eq!(
-            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "en"),
+            constrain_locale_to_tenant(
+                &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
+                &locales,
+                "en",
+            ),
             "en"
         );
     }
@@ -852,9 +969,119 @@ mod tests {
         }];
 
         assert_eq!(
-            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "ru"),
+            constrain_locale_to_tenant(
+                &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
+                &locales,
+                "ru",
+            ),
             "en"
         );
+    }
+
+    #[test]
+    fn ranked_browser_preferences_are_admitted_before_site_default() {
+        let policy = TenantLocaleSnapshot {
+            default_locale: "en".into(),
+            locales: ["en", "fr", "zh-Hant"]
+                .into_iter()
+                .map(|locale| TenantLocaleRecord {
+                    locale: locale.into(),
+                    is_enabled: true,
+                    is_default: locale == "en",
+                    fallback_locale: None,
+                })
+                .chain(std::iter::once(TenantLocaleRecord {
+                    locale: "de".into(),
+                    is_enabled: false,
+                    is_default: false,
+                    fallback_locale: None,
+                }))
+                .collect(),
+        };
+        assert_eq!(
+            locale_snapshot(&policy, &RuntimeLocalePreferences::from_accept_language("de, fr")).0,
+            "fr"
+        );
+        assert_eq!(
+            locale_snapshot(&policy, &RuntimeLocalePreferences::from_accept_language("de, zh-Hant-TW, fr")).0,
+            "zh-Hant"
+        );
+        assert_eq!(
+            locale_snapshot(&policy, &RuntimeLocalePreferences::from_accept_language("de, und, ja")).0,
+            "en"
+        );
+        assert_eq!(
+            locale_snapshot(&policy, &RuntimeLocalePreferences::explicit(Some("de"))).0,
+            "en"
+        );
+    }
+
+    #[test]
+    fn tenant_negotiation_respects_exclusions_and_ranked_wildcards() {
+        let policy = TenantLocaleSnapshot {
+            default_locale: "en".into(),
+            locales: ["en", "fr", "fr-CA", "ru"]
+                .into_iter()
+                .map(|locale| TenantLocaleRecord {
+                    locale: locale.into(),
+                    is_enabled: true,
+                    is_default: locale == "en",
+                    fallback_locale: None,
+                })
+                .chain(std::iter::once(TenantLocaleRecord {
+                    locale: "de".into(),
+                    is_enabled: false,
+                    is_default: false,
+                    fallback_locale: Some("fr".into()),
+                }))
+                .collect(),
+        };
+        for (header, expected) in [
+            ("de, fr;q=0, ru;q=0.8", "ru"),
+            ("fr-FR, fr;q=0, ru;q=0.8", "ru"),
+            ("fr;q=0, fr-CA", "fr-CA"),
+            ("*;q=1, ru;q=0.5", "en"),
+            ("en;q=0, fr;q=0, *", "ru"),
+            ("*;q=0, ru;q=0.8", "ru"),
+            ("en;q=0, fr;q=0, ru;q=0", "en"),
+            ("*;q=0", "en"),
+        ] {
+            let (effective, admission) =
+                locale_snapshot(&policy, &RuntimeLocalePreferences::from_accept_language(header));
+            assert_eq!(effective, expected, "{header}");
+            assert_eq!(admission.default_locale(), "en");
+        }
+    }
+
+    #[test]
+    fn tenant_locale_snapshot_preserves_script_and_regional_parents() {
+        for (requested, parent, generic) in [
+            ("zh-Hant-TW", "zh-Hant", "zh"),
+            ("es-MX", "es-419", "es"),
+        ] {
+            let policy = TenantLocaleSnapshot {
+                default_locale: "en".into(),
+                locales: ["en", generic, parent]
+                    .into_iter()
+                    .map(|locale| TenantLocaleRecord {
+                        locale: locale.into(),
+                        is_enabled: true,
+                        is_default: locale == "en",
+                        fallback_locale: None,
+                    })
+                    .collect(),
+            };
+            let (effective, admission) = locale_snapshot(
+                &policy,
+                &RuntimeLocalePreferences::explicit(Some(requested)),
+            );
+            assert_eq!(effective, parent);
+            assert_eq!(admission.default_locale(), "en");
+            assert_eq!(
+                locale_snapshot(&policy, &RuntimeLocalePreferences::explicit(Some("und"))).0,
+                "en"
+            );
+        }
     }
 
     #[test]
@@ -871,7 +1098,11 @@ mod tests {
         }];
 
         assert_eq!(
-            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "en-US"),
+            constrain_locale_to_tenant(
+                &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
+                &locales,
+                "en-US",
+            ),
             "en"
         );
     }
@@ -904,7 +1135,11 @@ mod tests {
         ];
 
         assert_eq!(
-            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "en"),
+            constrain_locale_to_tenant(
+                &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
+                &locales,
+                "en",
+            ),
             "es"
         );
     }
@@ -931,7 +1166,11 @@ mod tests {
         ];
 
         assert_eq!(
-            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "de"),
+            constrain_locale_to_tenant(
+                &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
+                &locales,
+                "de",
+            ),
             "es"
         );
     }
@@ -950,7 +1189,11 @@ mod tests {
         }];
 
         assert_eq!(
-            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "it"),
+            constrain_locale_to_tenant(
+                &RuntimeLocalePreferences::explicit(resolved.requested_locale.as_deref()),
+                &locales,
+                "it",
+            ),
             "it"
         );
     }

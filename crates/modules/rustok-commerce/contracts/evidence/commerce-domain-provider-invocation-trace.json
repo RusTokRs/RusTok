@@ -72,7 +72,7 @@
       "consumer_module": "commerce",
       "provider_registry": "crates/modules/rustok-inventory/contracts/inventory-fba-registry.json",
       "runtime_contract_smoke": "crates/modules/rustok-inventory/contracts/evidence/inventory-runtime-contract-smoke.json",
-      "contract_id": "inventory.reservation.v1",
+      "contract_id": "inventory.reservation",
       "ports": [
         "InventoryReservationPort",
         "InventoryReservationIdentityPort"
@@ -110,7 +110,7 @@
       "consumer_module": "commerce",
       "provider_registry": "crates/modules/rustok-customer/contracts/customer-fba-registry.json",
       "runtime_contract_smoke": "crates/modules/rustok-customer/contracts/evidence/customer-runtime-contract-smoke.json",
-      "contract_id": "customer.read_projection.v1",
+      "contract_id": "customer.read_projection",
       "ports": ["CustomerReadPort"],
       "operations": [
         "read_customer_projection",
@@ -138,7 +138,7 @@
       "consumer_module": "commerce",
       "provider_registry": "crates/modules/rustok-cart/contracts/cart-fba-registry.json",
       "runtime_contract_smoke": "crates/modules/rustok-cart/contracts/evidence/cart-runtime-contract-smoke.json",
-      "contract_id": "cart.checkout.v2",
+      "contract_id": "cart.checkout",
       "ports": ["CartCheckoutPort", "CartStorefrontPort", "CartPromotionPort"],
       "operations": [
         "read_cart_checkout_snapshot",
@@ -180,7 +180,7 @@
       "consumer_module": "cart",
       "provider_registry": "crates/modules/rustok-tax/contracts/tax-fba-registry.json",
       "runtime_contract_smoke": "crates/modules/rustok-tax/contracts/evidence/tax-runtime-contract-smoke.json",
-      "contract_id": "tax.calculation.v1",
+      "contract_id": "tax.calculation",
       "ports": ["TaxCalculationPort"],
       "operations": ["calculate_tax"],
       "fallback_profiles": ["embedded_native"],

@@ -2,6 +2,64 @@
 // action, and progressive information tabs. Never changes buyer or Cart state.
 const galleries = new WeakMap();
 
+const inlineGalleries = new WeakSet();
+
+function enhanceInlineGallery(root) {
+    if (inlineGalleries.has(root)) return;
+    const rail = root.querySelector("[data-product-gallery-rail]");
+    const controls = root.querySelector("[data-product-gallery-inline-controls]");
+    if (!rail || !controls) return;
+    const previous = controls.querySelector("[data-product-gallery-inline-prev]");
+    const next = controls.querySelector("[data-product-gallery-inline-next]");
+    const status = controls.querySelector("[data-product-gallery-inline-position]");
+    const radios = Array.from(rail.querySelectorAll("input[data-product-gallery-radio]"));
+    if (!previous || !next || radios.length < 2) return;
+
+    function reveal(radio) {
+        const label = radio.labels?.[0];
+        if (!label || !rail.contains(label)) return;
+        const outer = rail.getBoundingClientRect();
+        const inner = label.getBoundingClientRect();
+        const left = outer.left + rail.clientLeft;
+        const top = outer.top + rail.clientTop;
+        const right = left + rail.clientWidth;
+        const bottom = top + rail.clientHeight;
+        // Adjust only this scroll container: scrollIntoView could also move
+        // the storefront document. Physical deltas work for RTL scrollLeft.
+        if (inner.left < left) rail.scrollLeft += inner.left - left;
+        else if (inner.right > right) rail.scrollLeft += inner.right - right;
+        if (inner.top < top) rail.scrollTop += inner.top - top;
+        else if (inner.bottom > bottom) rail.scrollTop += inner.bottom - bottom;
+    }
+
+    function move(step) {
+        const current = radios.findIndex((radio) => radio.checked);
+        const origin = current < 0 ? (step > 0 ? radios.length - 1 : 0) : current;
+        const target = radios[(origin + step + radios.length) % radios.length];
+        // The visible inline photo is the native radio projection. Keep
+        // existing buyer/lightbox handoffs without creating selection state.
+        target.click();
+    }
+
+    function announce(radio) {
+        const position = radio.nextElementSibling?.dataset.productGalleryPosition;
+        if (status && position && status.textContent !== position) status.textContent = position;
+    }
+
+    previous.addEventListener("click", () => move(-1));
+    next.addEventListener("click", () => move(1));
+    rail.addEventListener("change", (event) => {
+        if (!radios.includes(event.target) || !event.target.checked) return;
+        reveal(event.target);
+        announce(event.target);
+    });
+    inlineGalleries.add(root);
+    const active = radios.find((radio) => radio.checked);
+    if (active) announce(active);
+    controls.hidden = false;
+    if (active) reveal(active);
+}
+
 function enhance(root) {
     if (galleries.has(root)) return galleries.get(root);
     const dialog = root.querySelector("[data-product-gallery-lightbox]");
@@ -9,14 +67,42 @@ function enhance(root) {
 
     const frames = Array.from(root.querySelectorAll("[data-product-gallery-frame]"));
     const image = dialog.querySelector("[data-lightbox-image]");
+    const viewport = dialog.querySelector("[data-lightbox-viewport]");
+    const zoomButton = dialog.querySelector("[data-lightbox-zoom]");
     const status = dialog.querySelector("[data-lightbox-position]");
+    const counter = dialog.querySelector("[data-lightbox-counter]");
     const close = dialog.querySelector("[data-lightbox-close]");
     const original = dialog.querySelector("[data-lightbox-original]");
     const originalShell = original?.parentElement;
-    if (!frames.length || !image || !status || !close) return null;
+    if (!frames.length || !image || !viewport || !zoomButton || !status || !close) return null;
 
     let selected = 0;
     let opener = null;
+    let zoomed = false;
+    let swipe = null;
+
+    function setZoom(value) {
+        swipe = null;
+        zoomed = value;
+        viewport.dataset.zoomed = String(value);
+        zoomButton.setAttribute("aria-pressed", String(value));
+        viewport.tabIndex = value ? 0 : -1;
+        if (value) {
+            viewport.setAttribute("role", "region");
+            viewport.setAttribute("aria-label", image.dataset.lightboxPanLabel || "");
+            // Center the doubled canvas. An RTL scrollport grows toward the left.
+            const direction = getComputedStyle(viewport).direction === "rtl" ? -1 : 1;
+            viewport.scrollLeft = direction * (viewport.scrollWidth - viewport.clientWidth) / 2;
+            viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
+        } else {
+            viewport.removeAttribute("role");
+            viewport.removeAttribute("aria-label");
+            viewport.scrollLeft = 0;
+            viewport.scrollTop = 0;
+            if (dialog.open && document.activeElement === viewport) zoomButton.focus({ preventScroll: true });
+        }
+    }
+
     function select(index) {
         const next = (index + frames.length) % frames.length;
         const frame = frames[next];
@@ -24,9 +110,11 @@ function enhance(root) {
         const src = photo?.getAttribute("src");
         if (!src) return false;
 
+        setZoom(false);
         image.alt = photo.alt;
         image.setAttribute("src", src);
         status.textContent = frame.dataset.productGalleryPosition ?? "";
+        if (counter) counter.textContent = frame.dataset.productGalleryCounter ?? "";
         const href = frame.querySelector("[data-product-gallery-open]")?.getAttribute("href");
         if (original && originalShell) {
             if (href) original.setAttribute("href", href);
@@ -35,6 +123,45 @@ function enhance(root) {
         }
         selected = next;
         return true;
+    }
+
+    function navigateHorizontally(direction) {
+        const rtl = getComputedStyle(dialog).direction === "rtl";
+        select(selected + (rtl ? -direction : direction));
+    }
+
+    if (frames.length > 1) {
+        // Touch-only, scoped to the photo. Native vertical scrolling and pinch
+        // remain available; zoomed photos keep their ordinary two-axis pan.
+        viewport.addEventListener("pointerdown", (event) => {
+            if (event.pointerType !== "touch" || !dialog.open || zoomed) return;
+            if (!event.isPrimary || event.button !== 0 || swipe) {
+                swipe = null;
+                return;
+            }
+            swipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        });
+        viewport.addEventListener("pointerup", (event) => {
+            if (event.pointerId !== swipe?.id) return;
+            const start = swipe;
+            swipe = null;
+            if (!dialog.open || zoomed || event.pointerType !== "touch" || !event.isPrimary) return;
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            if (Math.abs(dx) >= 48 && Math.abs(dx) > 1.5 * Math.abs(dy)) {
+                navigateHorizontally(dx < 0 ? 1 : -1);
+            }
+        });
+        // A second finger anywhere in this modal cancels the stage gesture,
+        // including when the second finger lands on the header or controls.
+        dialog.addEventListener("pointerdown", (event) => {
+            if (event.pointerType === "touch" && swipe && swipe.id !== event.pointerId) swipe = null;
+        });
+        const cancelSwipe = (event) => {
+            if (event.pointerId === swipe?.id) swipe = null;
+        };
+        viewport.addEventListener("pointercancel", cancelSwipe);
+        viewport.addEventListener("lostpointercapture", cancelSwipe);
     }
 
     const controls = {
@@ -54,22 +181,43 @@ function enhance(root) {
 
     dialog.addEventListener("click", (event) => {
         const button = event.target instanceof Element
-            ? event.target.closest("[data-lightbox-close], [data-lightbox-prev], [data-lightbox-next]")
+            ? event.target.closest("[data-lightbox-close], [data-lightbox-prev], [data-lightbox-next], [data-lightbox-zoom]")
             : null;
         if (!button || !dialog.contains(button)) return;
         if (button.hasAttribute("data-lightbox-close")) dialog.close();
         if (button.hasAttribute("data-lightbox-prev")) select(selected - 1);
         if (button.hasAttribute("data-lightbox-next")) select(selected + 1);
+        if (button === zoomButton) setZoom(!zoomed);
     });
     dialog.addEventListener("keydown", (event) => {
+        // Keep native keyboard panning when the zoomable scrollport holds focus.
+        if (zoomed && viewport.contains(event.target)) return;
         if (frames.length < 2 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
             || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
         event.preventDefault();
-        const rtl = getComputedStyle(dialog).direction === "rtl";
-        const forward = (event.key === "ArrowRight") !== rtl;
-        select(selected + (forward ? 1 : -1));
+        navigateHorizontally(event.key === "ArrowRight" ? 1 : -1);
     });
+    function syncSelectedPhoto(event) {
+        // Manual gallery selection and the existing SKU owner both use the
+        // same native radio. This does not dispatch buyer/Cart mutations.
+        const radio = event.target;
+        if (!dialog.open || !(radio instanceof HTMLInputElement)
+            || radio.type !== "radio" || !radio.checked) return;
+        const next = frames.indexOf(radio.nextElementSibling);
+        if (next >= 0 && (next !== selected || zoomed)) select(next);
+    }
+    // The SKU owner can click an already checked radio; that still resets zoom.
+    root.addEventListener("click", syncSelectedPhoto);
+    root.addEventListener("change", syncSelectedPhoto);
+    if (frames.length === 1) {
+        const singlePhotoSku = new MutationObserver(() => {
+            if (dialog.open && zoomed) setZoom(false);
+        });
+        singlePhotoSku.observe(root, { attributes: true, attributeFilter: ["data-product-gallery-sku"] });
+    }
+
     dialog.addEventListener("close", () => {
+        setZoom(false);
         if (opener?.isConnected && opener.getClientRects().length) {
             opener.focus({ preventScroll: true });
         } else {
@@ -83,7 +231,8 @@ function enhance(root) {
     for (const link of root.querySelectorAll("[data-product-gallery-open]")) {
         const label = root.dataset.productGalleryLabel;
         if (label) {
-            link.setAttribute("aria-label", label);
+            const alt = link.querySelector("img")?.alt.trim();
+            link.setAttribute("aria-label", alt ? `${label}: ${alt}` : label);
             link.title = label;
         }
         link.setAttribute("aria-haspopup", "dialog");
@@ -283,6 +432,9 @@ if (!document.getElementById("app")) {
                 const root = node.closest(detailTabRoots);
                 if (root) enhanceDetailTabs(root);
                 else for (const nested of node.querySelectorAll(detailTabRoots)) enhanceDetailTabs(nested);
+                const gallery = node.closest("[data-product-gallery]");
+                if (gallery) enhanceInlineGallery(gallery);
+                else for (const nested of node.querySelectorAll("[data-product-gallery]")) enhanceInlineGallery(nested);
             }
         }
     });
@@ -293,8 +445,9 @@ window.addEventListener("hashchange", () => {
 });
 
 const dialogAvailable = typeof HTMLDialogElement !== "undefined";
-if (dialogAvailable) {
-    for (const root of document.querySelectorAll("[data-product-gallery]")) enhance(root);
+for (const root of document.querySelectorAll("[data-product-gallery]")) {
+    enhanceInlineGallery(root);
+    if (dialogAvailable) enhance(root);
 }
 for (const root of document.querySelectorAll("[data-product-share]")) enhanceShare(root);
 
@@ -303,7 +456,10 @@ document.addEventListener("focusin", (event) => {
     const tabs = event.target.closest(detailTabRoots);
     if (tabs) enhanceDetailTabs(tabs);
     const gallery = event.target.closest("[data-product-gallery]");
-    if (dialogAvailable && gallery) enhance(gallery);
+    if (gallery) {
+        enhanceInlineGallery(gallery);
+        if (dialogAvailable) enhance(gallery);
+    }
     const share = event.target.closest("[data-product-share]");
     if (share) enhanceShare(share);
 });

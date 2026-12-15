@@ -8,7 +8,7 @@
   "provider_dependencies": [
     {
       "module": "order",
-      "contract_version": "ai.order_status_reader.v1",
+      "contract_id": "ai.order_status_reader",
       "port": "AiOrderStatusReader",
       "operations": [
         "read_order_status"

@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-customer/contracts/customer-fba-registry.json",
   "runner": "scripts/verify/verify-commerce-domain-fba-runtime-smoke.mjs",
   "status": "executable_no_compile",
-  "contract_version": "customer.read_projection.v1",
+  "contract_id": "customer.read_projection",
   "fallback_profiles": ["embedded_native", "graphql_checkout_compat"],
   "degraded_modes": ["use_checkout_customer_snapshot", "show_customer_refresh_required", "use_order_customer_snapshot"],
   "cases": [

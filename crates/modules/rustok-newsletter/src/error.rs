@@ -1,4 +1,4 @@
-use crate::model::NewsletterApiError;
+use rustok_newsletter_ports::NewsletterApiError;
 use thiserror::Error;
 
 /// Domain errors for the newsletter module.

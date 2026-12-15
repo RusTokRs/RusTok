@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "contract_version": "payment.checkout_compensation.v1",
+  "contract_id": "payment.checkout_compensation",
   "owner": "payment",
   "consumer": "commerce",
   "status": "source_ready_unvalidated",

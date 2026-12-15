@@ -13,10 +13,8 @@ import { fetchEnabledModules } from "@/shared/api/modules";
 import { getRequestCspNonce } from "@/shared/security/nonce";
 import { fetchPublishedSectionHome, type StorefrontSection } from "../api/pages";
 import { PageBuilderContent } from "./page-builder-content";
-import {
-  SHOP_CATALOG_ATTRIBUTE, SHOP_CATALOG_MARKERS, SHOP_NEW_PRODUCT_SLOTS,
-  type PublishedShopCatalogSlots, type ShopCatalogBlocks,
-} from "./shop-catalog-slots";
+import { readShopCatalogPlan } from "./shop-catalog-marker-plan";
+import type { PublishedShopCatalogSlots, ShopCatalogBlocks } from "./shop-catalog-slots";
 
 const sectionModules: Record<StorefrontSection, readonly string[]> = {
   SHOP: ["commerce", "product"],
@@ -24,26 +22,14 @@ const sectionModules: Record<StorefrontSection, readonly string[]> = {
   FORUM: ["forum"],
 };
 
-// Match canonical compiler tokens as a cheap prefilter, not DOM admission.
-// Keep both blocks available when an older combined marker might be needed;
-// the browser decides whether real empty dedicated markers supersede it.
-function catalogSlots(html: string, locale: string, content: ShopCatalogBlocks): PublishedShopCatalogSlots | null {
-  if (!html.includes(SHOP_CATALOG_ATTRIBUTE)) return null;
-  const markup = html.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
-  const has = (value: string) => markup.includes(`${SHOP_CATALOG_ATTRIBUTE}="${value}"`);
-  const allowCombined = has(SHOP_CATALOG_MARKERS.combined);
-  const categories = allowCombined || has(SHOP_CATALOG_MARKERS.categories) ? content.categories : null;
-  const candidates = SHOP_NEW_PRODUCT_SLOTS.filter(({ marker, count }) =>
-    has(marker) || (allowCombined && count === 8),
-  );
-  const largest = candidates.at(-1)?.count;
-  const newProducts: PublishedShopCatalogSlots["newProducts"] = {};
-  if (largest && content.newProducts) {
-    for (const { count } of candidates) newProducts[count] = content.newProducts(count, largest);
-  }
-  return categories || Object.keys(newProducts).length
-    ? { locale, allowCombined, categories, newProducts }
-    : null;
+function catalogSlots(markup: string, locale: string, content: ShopCatalogBlocks): PublishedShopCatalogSlots | null {
+  const plan = readShopCatalogPlan(markup);
+  const allowCombined = !plan.categories && !plan.arrivals && plan.combined;
+  const categories = (plan.categories || allowCombined) ? content.categories : null;
+  const arrival = plan.arrivals;
+  const productPlan = arrival ?? (allowCombined ? { count: 8 as const, categoryId: null } : null);
+  const newProducts = productPlan && content.newProducts?.(productPlan);
+  return categories || newProducts ? { locale, allowCombined, categories, newProducts, arrival } : null;
 }
 
 /** Optional Pages-owned publication for an admitted module's base overview. */

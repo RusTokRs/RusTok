@@ -1052,7 +1052,13 @@ impl CatalogService {
                 .or_else(|| extract_shipping_profile_slug(&product.metadata)),
             primary_category_id: product.primary_category_id,
             brands: brand_responses,
-            tags: product_tags.tags,
+            tags: product_tags.tags.iter().map(|tag| tag.name.clone()).collect(),
+            // Only the bounded published projection supplies storefront link identities.
+            storefront_catalog_tags: if variant_limit.is_some() {
+                product_tags.tags
+            } else {
+                Vec::new()
+            },
             metadata: resolved_metadata,
             created_at: product.created_at.into(),
             updated_at: product.updated_at.into(),

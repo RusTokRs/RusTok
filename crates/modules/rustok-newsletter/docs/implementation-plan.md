@@ -12,7 +12,7 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 
 - **Slug:** `newsletter`
 - **Crate:** `rustok-newsletter`
-- **API crate:** `rustok-newsletter-api`
+- **Public campaign and content types:** [`rustok-newsletter-ports`](../ports/README.md)
 - **Kind:** Optional
 - **Category:** Communication / Marketing
 
@@ -20,7 +20,7 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 
 | Dimension | Status |
 |---|---|
-| FFA/FBA gate | ✅ Passed |
+| FBA readiness | `in_progress` — embedded host binding tested; no production or remote evidence |
 | Canonical domain contract | ✅ Defined |
 | Request context | ✅ `PortContext` from `rustok-api` |
 | Data ownership | ✅ 3 tables owned |
@@ -28,6 +28,35 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 | Central board row | ⏳ Pending |
 | Transport adapters | ✅ GraphQL complete |
 | Module-owned UI | ⏳ Pending (admin package) |
+
+The [campaign registry](../contracts/newsletter-fba-registry.json) records
+`newsletter.campaign` and the current Rust operations. The adapter takes the
+tenant only from trusted `PortContext` and rejects malformed or nil tenant
+IDs before invoking a service. It expects an authenticated user with an
+effective Newsletter grant from the host: CREATE for draft creation, UPDATE for
+schedule/cancel, READ for content. The platform MANAGE grant covers those
+operations. Service and system actors are not admitted by this adapter.
+The module publishes a factory through `ModuleRuntimeExtensions`; no host
+special case or new transport is needed. `campaign_port_from_host` fails to
+resolve without the owner or the policy reader. Every admitted operation checks
+the tenant's current module-policy decision before calling the owner service.
+Content reads fail explicitly if the host has no content registry.
+
+Tests through the registered port use SQLite, a policy fixture and a content
+provider fixture. No installed deployment, live grant issuance or remote
+profile was verified. Consumers must supply trusted tenant-bound grants.
+Draft creation, scheduling and cancellation require the caller to retain
+one key per command across retries. They commit success receipts with
+their campaign changes through the platform's owner-operation storage.
+Authorization and module policy are checked before every replay. An exact
+retry does not reapply a past transition, even if the campaign has since
+changed. A receipt completion failure rolls back the campaign change.
+The embedded port requires a positive remaining deadline, capped at 30
+seconds, from entry to completion. It checks the budget again before
+committing. A timeout during commit leaves the caller without a confirmed
+outcome; retry with the same key. An interrupted receipt may remain in
+processing until the platform can reclaim the lease. These guarantees
+do not apply to the GraphQL surface. No fallback provider exists.
 
 ## Release and Data Rollback Readiness
 
@@ -46,7 +75,7 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 
 ### Phase 1: Core Infrastructure ✅
 
-- [x] API crate with contracts
+- [x] Owner crate exposes source-level contracts
 - [x] Domain state machines (subscriber, campaign)
 - [x] DTO layer
 - [x] Entity mappings

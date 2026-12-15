@@ -73,6 +73,7 @@ verifySupportAdapter({
   planMarkers: ['content_ai_policy_matrix', 'require_operator_review']
 });
 
+const aiOrderStatusContractId = 'ai.order_status_reader';
 const aiOrder = verifySupportAdapter({
   module: 'ai-order',
   registryPath: 'crates/modules/rustok-ai-order/contracts/ai-order-fba-registry.json',
@@ -86,11 +87,13 @@ const aiOrder = verifySupportAdapter({
   ],
   bindingMarkers: ['register_order_ai_vertical_handlers', 'ORDER_ANALYTICS_TASK_SLUG', 'ORDER_OPS_ASSISTANT_TASK_SLUG'],
   forbiddenBindingMarkers: ['"order_analytics"', '"order_ops_assistant"'],
-  planMarkers: ['AiOrderStatusReader', 'generate_summary_without_live_status']
+  planMarkers: [`\`AiOrderStatusReader\` (\`${aiOrderStatusContractId}\`)`, 'generate_summary_without_live_status']
 });
 const orderDependency = aiOrder.provider_dependencies?.[0];
-if (orderDependency?.module !== 'order'
-  || orderDependency?.contract_version !== 'ai.order_status_reader.v1'
+if (aiOrder.provider_dependencies?.length !== 1
+  || orderDependency?.module !== 'order'
+  || orderDependency?.contract_id !== aiOrderStatusContractId
+  || Object.hasOwn(orderDependency, 'contract_version')
   || orderDependency?.port !== 'AiOrderStatusReader') fail('ai-order binding dependency drift');
 sameSet(orderDependency.operations ?? [], ['read_order_status'], 'ai-order exposed operations');
 sameSet(orderDependency.required_profiles ?? [], ['in_process'], 'ai-order binding profiles');

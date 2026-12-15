@@ -6,6 +6,26 @@
 //! any executable behavior.
 
 pub const SHOP_CATALOG_SLOT_ATTRIBUTE: &str = "data-rustok-shop-catalog";
+pub const SHOP_CATALOG_CATEGORY_ATTRIBUTE: &str = "data-rustok-shop-category";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("Invalid Shop catalog category marker")]
+pub struct InvalidShopCatalogCategory;
+
+/// Only dedicated arrivals consume this optional structural category ID.
+/// A malformed value is not the same as an unfiltered selection.
+pub fn parse_shop_catalog_category(
+    value: Option<&str>,
+) -> Result<Option<uuid::Uuid>, InvalidShopCatalogCategory> {
+    let Some(value) = value.filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    uuid::Uuid::parse_str(value)
+        .ok()
+        .filter(|id| !id.is_nil() && id.hyphenated().to_string() == value)
+        .map(Some)
+        .ok_or(InvalidShopCatalogCategory)
+}
 /// Original combined slot; kept readable in already-published artifacts.
 pub const SHOP_CATALOG_SLOT_VERSION: &str = "v1";
 
@@ -102,6 +122,17 @@ mod tests {
         assert_eq!(ShopCatalogSlot::from_marker("new-products-v1"), Some(ShopCatalogSlot::NewProducts));
         assert_eq!(ShopCatalogSlot::from_marker("new-products-50-v1"), None);
         assert_eq!(ShopCatalogSlot::Overview.product_count(), None);
+    }
+
+    #[test]
+    fn category_marker_only_accepts_an_exact_non_nil_uuid_or_no_filter() {
+        let category = "deadbeef-0000-4000-8000-000000000001";
+        assert_eq!(parse_shop_catalog_category(None), Ok(None));
+        assert_eq!(parse_shop_catalog_category(Some("")), Ok(None));
+        assert_eq!(parse_shop_catalog_category(Some(category)), Ok(uuid::Uuid::parse_str(category).ok()));
+        for invalid in [" ", "DEADBEEF-0000-4000-8000-000000000001", "00000000-0000-0000-0000-000000000000", "/catalog"] {
+            assert_eq!(parse_shop_catalog_category(Some(invalid)), Err(InvalidShopCatalogCategory));
+        }
     }
 
     #[test]

@@ -49,7 +49,15 @@
     var body = bodies[0];
     var staging = stagingNodes[0];
 
-    function firstEmptySlot(kinds) {
+    function slotCategory(slot) {
+      var raw = slot.getAttribute("data-rustok-shop-category");
+      if (raw === null || raw === "") return "";
+      if (raw.length !== 36 || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(raw)
+          || raw === "00000000-0000-0000-0000-000000000000") return null;
+      return raw;
+    }
+
+    function firstEmptySlot(kinds, checkCategory) {
       var selector = kinds.map(function (kind) {
         return "div[data-rustok-shop-catalog='" + kind + "']";
       }).join(",");
@@ -57,25 +65,28 @@
       for (var i = 0; i < slots.length; i++) {
         var slot = slots[i];
         if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host) continue;
-        if (slot.children.length || slot.textContent.trim()) continue;
+        if (slot.namespaceURI !== "http://www.w3.org/1999/xhtml" || slot.children.length
+            || slot.textContent.trim() || (checkCategory && slotCategory(slot) === null)) continue;
         return slot;
       }
       return null;
     }
 
-    function sourceFor(kind) {
+    function sourceFor(kind, category) {
       var sources = staging.querySelectorAll(":scope > div[data-rustok-shop-catalog-source='" + kind + "']");
-      return sources.length === 1 ? sources[0] : null;
+      return sources.length === 1
+        && (sources[0].getAttribute("data-rustok-shop-category") || "") === (category || "")
+        ? sources[0] : null;
     }
 
-    // Decide precedence from actual empty elements, not the server's text prefilter.
+    // Verify exact DOM placement independently of the server artifact analysis.
     var categories = firstEmptySlot(["categories-v1"]);
-    var newProducts = firstEmptySlot(["new-products-4-v1", "new-products-v1", "new-products-12-v1"]);
+    var newProducts = firstEmptySlot(["new-products-4-v1", "new-products-v1", "new-products-12-v1"], true);
     var categorySource = sourceFor("categories-v1");
     if (categories || newProducts) {
       // Move existing host-rendered nodes only. A dedicated slot always suppresses overview.
       if (categories && categorySource) categories.appendChild(categorySource);
-      var arrivalSource = newProducts && sourceFor(newProducts.getAttribute("data-rustok-shop-catalog"));
+      var arrivalSource = newProducts && sourceFor(newProducts.getAttribute("data-rustok-shop-catalog"), slotCategory(newProducts));
       if (arrivalSource) newProducts.appendChild(arrivalSource);
       return;
     }

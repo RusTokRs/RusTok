@@ -1,30 +1,12 @@
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::{ContentFetchRequest, ContentSourceSlug, NewsletterContentItem};
-
-/// Trait that source modules (blog, forum, commerce) implement to supply
-/// content for newsletter campaigns.
-///
-/// The newsletter module calls this trait when building campaign content,
-/// without knowing the internal structure of the source module.
-#[async_trait]
-pub trait NewsletterContentProvider: Send + Sync {
-    /// Source identifier (e.g., "blog", "forum", "commerce").
-    fn source_slug(&self) -> ContentSourceSlug;
-
-    /// Fetch recent content items suitable for newsletter inclusion.
-    async fn fetch_content(
-        &self,
-        request: ContentFetchRequest,
-    ) -> Result<Vec<NewsletterContentItem>, crate::NewsletterApiError>;
-
-    /// Check if this provider has any content available for the given tenant.
-    async fn has_content(&self, tenant_id: Uuid) -> bool;
-}
+use rustok_newsletter_ports::{
+    ContentFetchRequest, ContentSourceSlug, NewsletterApiError, NewsletterContentItem,
+    NewsletterContentProvider,
+};
 
 /// Registry of content providers, keyed by source slug.
 ///
@@ -74,9 +56,9 @@ impl ContentProviderRegistry {
         locale: Option<String>,
         since: Option<DateTime<Utc>>,
         limit_per_source: usize,
-    ) -> Result<Vec<NewsletterContentItem>, crate::NewsletterApiError> {
+    ) -> Result<Vec<NewsletterContentItem>, NewsletterApiError> {
         if tenant_id.is_nil() {
-            return Err(crate::NewsletterApiError::ContentFetchFailed(
+            return Err(NewsletterApiError::ContentFetchFailed(
                 "tenant_id must not be nil".to_string(),
             ));
         }

@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { maskRustNonCode } from "./native-module-layout.mjs";
 import "./verify-cart-storefront-native-error-safety.mjs";
 import "./verify-cart-storefront-graphql-error-safety.mjs";
 
@@ -270,11 +271,50 @@ if (
   );
 }
 
-assertContains(
-  nativeServerAdapter,
-  "#[server",
-  `${files.nativeServerAdapter}: native server adapter must keep server functions`,
+// Check the shared Leptos signatures as well as the SSR dispatch path. A
+// commented or quoted copy of an attribute is not evidence of a binding.
+function assertRustBinding(source, pattern, description) {
+  const code = maskRustNonCode(source);
+  if (![...source.matchAll(pattern)].some(({ index }) => code[index] === source[index])) {
+    fail(description);
+  }
+}
+
+assertRustBinding(
+  transport,
+  /#\[cfg\(feature\s*=\s*"ssr"\)\]\s*mod\s+native_server_adapter_ssr\s*;/g,
+  `${files.transport}: transport must wire the SSR-only native handlers`,
 );
+for (const [name, endpoint] of [
+  ["storefront_cart_native", "cart/storefront-data"],
+  ["storefront_cart_decrement_line_item", "cart/decrement-line-item"],
+  ["storefront_cart_remove_line_item", "cart/remove-line-item"],
+]) {
+  const attribute = [
+    String.raw`#\[cfg_attr\(\s*any\(feature\s*=\s*"ssr",\s*all\(feature\s*=\s*"hydrate",\s*target_arch\s*=\s*"wasm32"\)\),`,
+    String.raw`\s*server\(\s*prefix\s*=\s*"/api/fn",\s*endpoint\s*=\s*"${endpoint}",`,
+    String.raw`\s*client\s*=\s*rustok_auth_ui::ui::leptos::AuthorizedBrowserClient\s*\)\s*\)\]\s*async\s+fn\s+${name}\s*\(`,
+  ].join("");
+  const delegation = [
+    String.raw`async\s+fn\s+${name}\s*\([^{}]*\{\s*#\[cfg\(feature\s*=\s*"ssr"\)\]\s*\{`,
+    String.raw`\s*super::native_server_adapter_ssr::${name}\([^{}]*?\)\s*\.await\s*\}`,
+  ].join("");
+  assertRustBinding(
+    nativeServerAdapter,
+    new RegExp(attribute, "g"),
+    `${files.nativeServerAdapter}: ${name} must expose its authenticated SSR/hydrate server function`,
+  );
+  assertRustBinding(
+    nativeServerAdapter,
+    new RegExp(delegation, "g"),
+    `${files.nativeServerAdapter}: ${name} must delegate to its SSR handler`,
+  );
+  assertContains(
+    maskRustNonCode(nativeHandlers),
+    new RegExp(String.raw`\bpub\(super\)\s+async\s+fn\s+${name}\s*\(`),
+    `${files.nativeServerAdapter}: ${name} must have an SSR handler implementation`,
+  );
+}
 assertContains(
   nativeHandlers,
   "HostRuntimeContext",
@@ -309,11 +349,6 @@ assertContains(
   nativeHandlers,
   "read_storefront_cart(",
   `${files.nativeServerAdapter}: restore must use the guarded read-only owner port`,
-);
-assertContains(
-  nativeServerAdapter,
-  "client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient",
-  `${files.nativeServerAdapter}: common native contract must forward canonical auth metadata`,
 );
 assertNotContains(
   model,

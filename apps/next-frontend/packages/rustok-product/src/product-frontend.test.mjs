@@ -23,8 +23,8 @@ import {
   storefrontProductSubject,
 } from "./api/products.ts";
 import {
-  catalogPageHref, catalogPageTargets, newestPublishedCatalogHref, newestPublishedCatalogSort,
-  normalizeCatalogSort, parseCatalogPage, storefrontCatalogReturnHref,
+  catalogAppliedAttributesHref, catalogPageHref, catalogPageTargets, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
+  normalizeCatalogSort, parseCatalogPage, recoverEmptyCatalogHref, storefrontCatalogReturnHref,
 } from "./catalog/pagination.ts";
 import {
   buildProductSpecificationLabels,
@@ -32,7 +32,111 @@ import {
   formatSpecificationValue,
 } from "./catalog/specifications.ts";
 
+import { appliedCatalogAttributeChips, buildCatalogFacetCodes, serializeAttributeFilters, toggleAttributeFilter } from "./catalog/facets.ts";
 import { productShareUrl } from "./catalog/share.ts";
+
+test("catalog retry preserves the requested bounded page and normalized controls", () => {
+  const category = "aaaaaaaa-1111-4444-abcd-111111111111";
+  const context = {
+    categoryId: category.toUpperCase(),
+    currencyCode: "eur",
+    sortBy: "created_at",
+    sortDirection: "asc",
+  };
+  const attrs = "color=blue;size=m";
+  for (const path of ["/ru/products", "/products"]) {
+    const href = catalogAppliedAttributesHref(path, context, attrs, "winter boots", 4);
+    const url = new URL(href, "https://shop.example");
+    assert.equal(url.pathname, path);
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      search: "winter boots",
+      category_id: category,
+      sort_by: "created_at",
+      sort_direction: "asc",
+      currency: "EUR",
+      attribute_filters: attrs,
+      page: "4",
+    });
+    assert.equal(catalogAppliedAttributesHref(path, context, attrs, "winter boots", 2_147_483_648),
+                 catalogAppliedAttributesHref(path, context, attrs, "winter boots"));
+  }
+});
+
+test("storefront facet discovery sends at most eight valid, unique owner codes", () => {
+  const attributeOptions = [" Color ", "COLOR", "", "color=blue", "x".repeat(129),
+    ...Array.from({ length: 10 }, (_, index) => `size${index}`),
+  ].map((value) => ({ value, label: value }));
+  assert.deepEqual(buildCatalogFacetCodes({ categoryOptions: [], attributeOptions }),
+    ["color", "size0", "size1", "size2", "size3", "size4", "size5", "size6"]);
+});
+
+test("applied attribute chips use unique labels and remove only one semantic pair", () => {
+  const filters = [" Color = red ", "color=red", "color=Red", "size=m", "stale=x"];
+  const options = [{ value: "size", label: "Размер" }];
+  const facets = [{ code: "color", label: "Цвет", values: [{ value: "red", label: "Красный" }] }];
+  const chips = appliedCatalogAttributeChips(filters, facets, options);
+  assert.deepEqual(chips.map(({ attributeLabel, valueLabel }) => [attributeLabel, valueLabel]), [
+    ["Цвет", "Красный"], ["Цвет", "Red"], ["Размер", "m"], ["stale", "x"],
+  ]);
+  const remaining = serializeAttributeFilters(toggleAttributeFilter(filters, chips[0].code, chips[0].value));
+  const url = new URL(catalogAppliedAttributesHref("/ru/products", {
+    categoryId: "aaaaaaaa-1111-4444-abcd-111111111111",
+    currencyCode: "eur",
+    sortBy: "created_at",
+    sortDirection: "asc",
+  }, remaining, "boots"), "https://shop.example");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    search: "boots",
+    category_id: "aaaaaaaa-1111-4444-abcd-111111111111",
+    currency: "EUR",
+    sort_by: "created_at",
+    sort_direction: "asc",
+    attribute_filters: "color=Red;size=m;stale=x",
+  });
+  assert.equal(appliedCatalogAttributeChips(filters, [{ code: "color" }], options)[0].valueLabel, "red");
+});
+
+test("clear search retains applied catalog filters without imposing the buyer URL budget", () => {
+  const category = "aaaaaaaa-1111-4444-abcd-111111111111";
+  const attributeFilters = "style=" + "é".repeat(1500) + ";size=m";
+  const url = new URL(clearCatalogSearchHref("/ru/products", {
+    categoryId: category.toUpperCase(),
+    currencyCode: "eur",
+    sortBy: "created_at",
+    sortDirection: "asc",
+  }, attributeFilters), "https://shop.example");
+  assert.equal(url.pathname, "/ru/products");
+  assert.ok(url.search.length > 8192);
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    attribute_filters: attributeFilters,
+    category_id: category,
+    currency: "EUR",
+    sort_by: "created_at",
+    sort_direction: "asc",
+  });
+});
+
+test("empty catalog recovery preserves only the category, currency, and sort", () => {
+  const category = "aaaaaaaa-1111-4444-abcd-111111111111";
+  assert.equal(
+    recoverEmptyCatalogHref("/ru/products", {
+      categoryId: category.toUpperCase(),
+      currencyCode: "eur",
+      sortBy: "created_at",
+      sortDirection: "asc",
+    }),
+    `/ru/products?category_id=${category}&sort_by=created_at&sort_direction=asc&currency=EUR`,
+  );
+  assert.equal(
+    recoverEmptyCatalogHref("/products", {
+      categoryId: "00000000-0000-0000-0000-000000000000",
+      currencyCode: "not a currency",
+      sortBy: "invalid",
+      sortDirection: "invalid",
+    }),
+    "/products",
+  );
+});
 
 test("Product share links carry only the public identity and an exact SKU", () => {
   const origin = "https://store.example.com";

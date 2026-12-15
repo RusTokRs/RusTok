@@ -175,9 +175,11 @@ export type StorefrontProductDetail = {
   vendor?: string | null;
   productType?: string | null;
   tags: string[];
+  catalogTags?: { id: string; name: string }[] | null;
   publishedAt?: string | null;
   primaryCategoryId?: string | null;
   brands?: Array<{ brandId: string; isPrimary: boolean }>;
+  primaryBrand?: { id: string; name: string | null } | null;
   images: StorefrontProductImage[];
   translations: StorefrontProductTranslation[];
   variantAxes: StorefrontVariantAxis[];
@@ -189,6 +191,8 @@ export type StorefrontProductDetail = {
 export type StorefrontCatalogFilter = {
   search?: string;
   categoryId?: string;
+  tagId?: string;
+  brandId?: string;
   sortBy?: string;
   sortDirection?: string;
   attributeFilters?: string[];

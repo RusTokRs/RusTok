@@ -22,7 +22,7 @@ use crate::model::{
     ProductPricingDetail, ProductTranslation,
 };
 
-const MAX_PRODUCT_CATALOG_FACET_CODES: usize = 8;
+const MAX_PRODUCT_CATALOG_FACET_CODES: usize = rustok_grid::MAX_GRID_FACETS;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RouteInput {
@@ -239,11 +239,9 @@ pub struct SelectedProductEmptyViewModel {
 pub struct SelectedProductViewModel {
     /// Owner-resolved product gallery for the detail panel.
     pub gallery: Vec<SelectedProductImageViewModel>,
-    pub product_type: String,
-    pub vendor: String,
-    pub published_at: String,
-    pub metadata_items: Vec<String>,
-    pub seller_boundary: String,
+    pub vendor: Option<String>,
+    pub primary_brand_name: Option<String>,
+    pub tags: Vec<SelectedProductTagViewModel>,
     pub title: String,
     pub description: Option<String>,
     /// Header of the specifications block ("Specifications").
@@ -251,6 +249,12 @@ pub struct SelectedProductViewModel {
     /// Storefront-safe specifications: already localized by the Product owner, so the view only
     /// prints them. Empty when the cataloguer filled nothing for the storefront.
     pub attributes: Vec<SelectedProductAttributeViewModel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SelectedProductTagViewModel {
+    pub name: String,
+    pub tag_id: Option<uuid::Uuid>,
 }
 
 /// One specification row of the product detail panel.
@@ -415,24 +419,27 @@ pub(super) fn product_category_breadcrumb(
     });
     let category = matches.next()?;
     let label = category.label.trim();
-    if matches.next().is_some() || label.is_empty() {
+    let id = primary_category_id.to_string();
+    if matches.next().is_some() || label.is_empty() || label.eq_ignore_ascii_case(&id) {
         return None;
     }
     let route = product_breadcrumb_route(route);
     let catalog = route.module_route_base(route.route_segment.as_deref().unwrap_or("products"));
     Some(UiBreadcrumb {
         label: label.to_owned(),
-        href: Some(apply_ui_query_pairs(&catalog, &[("category_id", Some(primary_category_id.to_string()))])),
+        href: Some(apply_ui_query_pairs(&catalog, &[("category_id", Some(id))])),
         is_current: false,
     })
 }
 
 pub(crate) struct CatalogCategoryNavigation {
     pub title: String,
-    pub all_categories: UiBreadcrumb,
-    pub parent: Option<UiBreadcrumb>,
+    pub breadcrumb_label: String,
+    pub breadcrumbs: Vec<UiBreadcrumb>,
     pub child_label: String,
     pub children: Vec<UiBreadcrumb>,
+    pub sibling_label: String,
+    pub siblings: Vec<UiBreadcrumb>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -513,6 +520,78 @@ pub(crate) fn build_shop_category_cards(
     cards
 }
 
+fn catalog_category_option_id(value: &str) -> Option<uuid::Uuid> {
+    uuid::Uuid::parse_str(value).ok().filter(|id| !id.is_nil())
+}
+
+fn catalog_category_option_name(option: &ProductCatalogCategoryOption) -> &str {
+    let name = option.name.trim();
+    if name.is_empty() { option.label.trim() } else { name }
+}
+
+fn catalog_category_href(catalog_base: &str, id: Option<uuid::Uuid>, currency: Option<&str>) -> String {
+    apply_ui_query_pairs(catalog_base, &[
+        ("category_id", id.map(|id| id.to_string())),
+        ("currency", currency.map(str::to_owned)),
+    ])
+}
+
+type IndexedCatalogCategories<'a> =
+    std::collections::HashMap<uuid::Uuid, Option<&'a ProductCatalogCategoryOption>>;
+
+fn indexed_catalog_categories(
+    options: &[ProductCatalogCategoryOption],
+) -> IndexedCatalogCategories<'_> {
+    let mut indexed = std::collections::HashMap::new();
+    for option in options {
+        if let Some(id) = catalog_category_option_id(&option.value) {
+            indexed.entry(id).and_modify(|existing| *existing = None).or_insert(Some(option));
+        }
+    }
+    indexed
+}
+
+/// Verify the full chain or return no path at all. Walking owner IDs
+/// (not display paths) preserves order and rejects orphaned or cyclic data.
+fn verified_category_ancestors<'a>(
+    id: uuid::Uuid,
+    category: &'a ProductCatalogCategoryOption,
+    indexed: &IndexedCatalogCategories<'a>,
+) -> Option<Vec<(uuid::Uuid, &'a str)>> {
+    let mut ancestors = Vec::new();
+    let mut current = category;
+    let mut visited = std::collections::HashSet::from([id]);
+    while let Some(parent_id) = current.parent_id.as_deref() {
+        let parent_id = catalog_category_option_id(parent_id)?;
+        if !visited.insert(parent_id) { return None; }
+        current = indexed.get(&parent_id).copied().flatten()?;
+        let label = catalog_category_option_name(current);
+        if label.is_empty() { return None; }
+        ancestors.push((parent_id, label));
+    }
+    ancestors.reverse();
+    Some(ancestors)
+}
+
+/// Resolve a dedicated arrivals slot only against the admitted structural
+/// directory, then link to the normal category catalog without arrival sorting.
+pub(crate) fn shop_arrivals_category_link(
+    catalog_href: &str,
+    category_id: &str,
+    categories: &[ProductCatalogCategoryOption],
+) -> Option<ShopCategoryLink> {
+    let id = catalog_category_option_id(category_id)?;
+    let indexed = indexed_catalog_categories(categories);
+    let category = indexed.get(&id).copied().flatten()?;
+    let label = catalog_category_option_name(category);
+    if label.is_empty() { return None; }
+    verified_category_ancestors(id, category, &indexed)?;
+    Some(ShopCategoryLink {
+        label: label.to_owned(),
+        href: catalog_category_href(catalog_href, Some(id), None),
+    })
+}
+
 pub(crate) fn build_catalog_category_navigation(
     catalog_base: &str,
     category_id: &str,
@@ -520,56 +599,69 @@ pub(crate) fn build_catalog_category_navigation(
     locale: Option<&str>,
     options: &[ProductCatalogCategoryOption],
 ) -> Option<CatalogCategoryNavigation> {
-    let parse_id = |value: &str| uuid::Uuid::parse_str(value).ok().filter(|id| !id.is_nil());
+    let parse_id = catalog_category_option_id;
     let category_id = parse_id(category_id)?;
-    let mut indexed = std::collections::HashMap::<uuid::Uuid, Option<&ProductCatalogCategoryOption>>::new();
-    for option in options {
-        if let Some(id) = parse_id(&option.value) {
-            indexed.entry(id).and_modify(|existing| *existing = None).or_insert(Some(option));
-        }
-    }
+    let indexed = indexed_catalog_categories(options);
     let verified = |id| indexed.get(&id).copied().flatten();
     let category = verified(category_id)?;
-    let label = |option: &ProductCatalogCategoryOption| {
-        let name = option.name.trim();
-        if name.is_empty() { option.label.trim().to_owned() } else { name.to_owned() }
-    };
-    let title = label(category);
+    let title = catalog_category_option_name(category).to_owned();
     if title.is_empty() {
         return None;
     }
-    let href = |id: Option<uuid::Uuid>| apply_ui_query_pairs(catalog_base, &[
-        ("category_id", id.map(|id| id.to_string())),
-        ("currency", currency.map(str::to_owned)),
-    ]);
+    let href = |id| catalog_category_href(catalog_base, id, currency);
     let link = |id, option: &ProductCatalogCategoryOption| {
-        let name = label(option);
+        let name = catalog_category_option_name(option);
         (!name.is_empty()).then(|| UiBreadcrumb {
-            label: name,
+            label: name.to_owned(),
             href: Some(href(Some(id))),
             is_current: false,
         })
     };
-    let parent = category.parent_id.as_deref().and_then(parse_id)
-        .filter(|id| *id != category_id)
-        .and_then(|id| link(id, verified(id)?));
-    let children = options.iter().filter_map(|option| {
+    let mut breadcrumbs = vec![UiBreadcrumb {
+        label: t(locale, "product-list-allCategories", "All categories"),
+        href: Some(href(None)),
+        is_current: false,
+    }];
+    let ancestors = verified_category_ancestors(category_id, category, &indexed);
+    let safe_hierarchy = ancestors.is_some();
+    let immediate_parent = ancestors.as_ref().and_then(|chain| chain.last()).map(|(id, _)| *id);
+    if let Some(ancestors) = ancestors {
+        breadcrumbs.extend(ancestors.into_iter().map(|(id, label)| UiBreadcrumb {
+            label: label.to_owned(),
+            href: Some(href(Some(id))),
+            is_current: false,
+        }));
+    }
+    breadcrumbs.push(UiBreadcrumb {
+        label: title.clone(),
+        href: None,
+        is_current: true,
+    });
+    let links_under = |parent_id| options.iter().filter_map(move |option| {
         let id = parse_id(&option.value)?;
-        (id != category_id && option.parent_id.as_deref().and_then(parse_id) == Some(category_id))
+        (id != category_id && option.parent_id.as_deref().and_then(parse_id) == Some(parent_id))
             .then_some(())?;
         link(id, verified(id)?)
-    }).collect();
+    });
+    let children = if safe_hierarchy {
+        links_under(category_id).collect()
+    } else {
+        Vec::new()
+    };
+    let siblings = immediate_parent.filter(|_| {
+        // A child declaration makes leaf status unsafe even if that child
+        // has an invalid identity, blank label, or duplicate directory row.
+        !options.iter().any(|option| option.parent_id.as_deref().and_then(parse_id) == Some(category_id))
+    }).map_or_else(Vec::new, |parent_id| links_under(parent_id).take(8).collect());
 
     Some(CatalogCategoryNavigation {
         title,
-        all_categories: UiBreadcrumb {
-            label: t(locale, "product-list-allCategories", "All categories"),
-            href: Some(href(None)),
-            is_current: false,
-        },
-        parent,
+        breadcrumb_label: t(locale, "product.selected.breadcrumbLabel", "Breadcrumb"),
+        breadcrumbs,
         child_label: t(locale, "product-list-subcategories", "Subcategories"),
         children,
+        sibling_label: t(locale, "product-list-sibling-categories", "Other categories in this section"),
+        siblings,
     })
 }
 
@@ -609,22 +701,11 @@ pub fn build_selected_product_view_model(
         .and_then(|item| item.description.as_deref())
         .filter(|text| !text.trim().is_empty())
         .map(str::to_owned);
-    let product_type = product
-        .product_type
-        .clone()
-        .unwrap_or_else(|| t(locale, "product.selected.catalog", "catalog"));
-    let vendor = product.vendor.clone().unwrap_or_else(|| {
-        t(
-            locale,
-            "product.selected.vendorFallback",
-            "independent label",
-        )
-    });
-    let published_at = product
-        .published_at
-        .clone()
-        .unwrap_or_else(|| t(locale, "product.selected.unscheduled", "scheduled later"));
-    let metadata_items = vec![product_type.clone(), vendor.clone(), published_at.clone()];
+    let primary_brand_name = product.primary_brand_name.as_deref()
+        .map(str::trim).filter(|name| !name.is_empty());
+    // Vendor is not a surrogate Brand; do not repeat an identical name.
+    let vendor = product.vendor.as_deref().map(str::trim)
+        .filter(|name| !name.is_empty() && Some(*name) != primary_brand_name).map(str::to_owned);
     // The owner sends display-ready values; only the boolean vocabulary needs the locale, because
     // it is the one value the owner cannot phrase (its i18n lives with the storefronts).
     let attributes = product
@@ -670,13 +751,38 @@ pub fn build_selected_product_view_model(
         })
         .collect::<Vec<_>>();
 
+    // Only an unambiguous relation from the same Product projection can turn
+    // an actual display tag into an exact catalog filter. Keep unmatched text.
+    let mut names = std::collections::HashMap::new();
+    let mut id_counts = std::collections::HashMap::new();
+    for tag in &product.catalog_tags {
+        let id = crate::catalog_controls::parse_catalog_tag_id(Some(&tag.id)).ok().flatten();
+        if let Some(id) = id {
+            *id_counts.entry(id).or_insert(0usize) += 1;
+        }
+        let key = tag.name.trim().to_ascii_lowercase();
+        if !key.is_empty() {
+            names.entry(key).and_modify(|existing| *existing = None).or_insert(id);
+        }
+    }
+    // Mirror Product owner tag identity without adding an SSR-only dependency.
+    let mut seen_tags = std::collections::HashSet::new();
+    let tags = product.tags.iter().map(|tag| tag.trim())
+        .filter_map(|name| {
+            let key = name.to_ascii_lowercase();
+            if key.is_empty() || !seen_tags.insert(key.clone()) {
+                return None;
+            }
+            let tag_id = names.get(&key).copied().flatten()
+                .filter(|id| id_counts.get(id) == Some(&1));
+            Some(SelectedProductTagViewModel { name: name.to_owned(), tag_id })
+        }).collect();
+
     SelectedProductViewModel {
         gallery,
-        product_type,
         vendor,
-        published_at,
-        metadata_items,
-        seller_boundary: format_seller_boundary(locale, product.seller_id.as_deref()),
+        primary_brand_name: primary_brand_name.map(str::to_owned),
+        tags,
         title,
         description,
         attributes_label: t(locale, "product.selected.attributes", "Specifications"),
@@ -709,36 +815,6 @@ pub fn format_seller_boundary(locale: Option<&str>, seller_id: Option<&str>) -> 
             "seller id: unassigned",
         ),
     }
-}
-
-pub fn format_product_price(
-    locale: Option<&str>,
-    currency_code: &str,
-    amount: &str,
-    compare_at_amount: Option<&str>,
-    discount_percent: Option<&str>,
-) -> String {
-    let mut label = if let Some(compare_at_amount) = compare_at_amount {
-        format!(
-            "{} {} ({})",
-            currency_code,
-            amount,
-            crate::i18n::format(
-                locale,
-                "product.selected.compareAt",
-                Some(&rustok_ui_i18n::fluent_args!("value" => compare_at_amount.to_string())),
-                "compare-at {value}",
-            ),
-        )
-    } else {
-        format!("{currency_code} {amount}")
-    };
-
-    if let Some(discount_percent) = discount_percent.filter(|value| !value.trim().is_empty()) {
-        label.push_str(format!(" (-{discount_percent}%)").as_str());
-    }
-
-    label
 }
 
 #[allow(dead_code)]
@@ -865,14 +941,18 @@ pub struct CatalogFacetFiltersViewModel {
 pub fn build_catalog_facet_codes(options: &ProductCatalogSearchOptions) -> Vec<String> {
     let mut codes: Vec<String> = Vec::new();
     for option in &options.attribute_options {
-        let code = option.value.trim();
-        if code.is_empty() || codes.iter().any(|existing| existing == code) {
+        let code = option.value.trim().to_ascii_lowercase();
+        if code.is_empty()
+            || code.len() > 128
+            || !code.bytes().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, b'_' | b'-'))
+            || codes.contains(&code)
+        {
             continue;
         }
         if codes.len() == MAX_PRODUCT_CATALOG_FACET_CODES {
             break;
         }
-        codes.push(code.to_string());
+        codes.push(code);
     }
     codes
 }
@@ -929,6 +1009,15 @@ pub fn parse_catalog_page(raw: Option<&str>) -> u64 {
 
 pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> String {
     let mut params = route.query.clone();
+    let tag_id = crate::catalog_controls::parse_catalog_tag_id(route.query_value("tag_id")).ok().flatten();
+    let brand_id = crate::catalog_controls::parse_catalog_brand_id(route.query_value("brand_id")).ok().flatten();
+    if tag_id.is_some() || brand_id.is_some() {
+        // A tag-scoped catalog visit is discovery state, not a buyer handoff.
+        params.retain(|key, _| matches!(key.as_str(),
+            "search" | "category_id" | "tag_id" | "brand_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency"));
+        if let Some(id) = tag_id { params.insert("tag_id".to_owned(), id.to_string()); }
+        if let Some(id) = brand_id { params.insert("brand_id".to_owned(), id.to_string()); }
+    }
     if page <= 1 {
         params.remove("page");
     } else {
@@ -942,6 +1031,148 @@ pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> Strin
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
     format!("{base}?{}", encode_ui_query_pairs(&pairs))
+}
+
+/// Reissue only the failed list request's normalized discovery state on the
+/// host's mounted catalog path, never the raw route query or buyer selectors.
+pub(crate) fn catalog_list_retry_href(
+    catalog_base: &str,
+    controls: &CatalogListInput,
+    page: u64,
+) -> String {
+    let mut canonical = controls.clone();
+    canonical.category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    let mut filters = std::mem::take(&mut canonical.attribute_filters);
+    filters.retain(|entry| rustok_grid::facet_panel::split_selection(entry).is_some());
+    let href = build_catalog_query_with_filters(catalog_base, &canonical, filters);
+    apply_ui_query_pairs(&href, &[("page", (2..=MAX_CATALOG_PAGE).contains(&page).then(|| page.to_string()))])
+}
+
+/// Remove only the explicit tag scope; search and the ordinary filters stay.
+pub(crate) fn clear_catalog_tag_href(catalog_base: &str, controls: &CatalogListInput) -> Option<String> {
+    controls.tag_id?;
+    let mut cleared = controls.clone();
+    cleared.tag_id = None;
+    cleared.category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    let filters = std::mem::take(&mut cleared.attribute_filters);
+    Some(build_catalog_query_with_filters(catalog_base, &cleared, filters))
+}
+
+pub(crate) fn clear_catalog_brand_href(catalog_base: &str, controls: &CatalogListInput) -> Option<String> {
+    controls.brand_id?;
+    let mut cleared = controls.clone();
+    cleared.brand_id = None;
+    cleared.category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    let filters = std::mem::take(&mut cleared.attribute_filters);
+    Some(build_catalog_query_with_filters(catalog_base, &cleared, filters))
+}
+
+pub(crate) fn catalog_brand_href(catalog_base: &str, brand_id: uuid::Uuid) -> String {
+    apply_ui_query_pairs(catalog_base, &[("brand_id", Some(brand_id.to_string()))])
+}
+
+pub(crate) fn catalog_tag_href(catalog_base: &str, tag_id: uuid::Uuid) -> String {
+    apply_ui_query_pairs(catalog_base, &[("tag_id", Some(tag_id.to_string()))])
+}
+
+/// Recover from a confirmed zero-match catalog, not a failed read or an
+/// out-of-range page. Only normalized catalog scope and ordering survive.
+pub(crate) fn catalog_zero_match_reset_href(
+    catalog_base: &str,
+    controls: &CatalogListInput,
+    total: u64,
+) -> Option<String> {
+    let has_attribute_filter = controls.attribute_filters.iter()
+        .any(|filter| rustok_grid::facet_panel::split_selection(filter).is_some());
+    if total != 0 || (controls.search.is_none() && !has_attribute_filter) {
+        return None;
+    }
+    let category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    Some(apply_ui_query_pairs(catalog_base, &[
+        ("category_id", category_id),
+        ("tag_id", controls.tag_id.map(|id| id.to_string())),
+        ("brand_id", controls.brand_id.map(|id| id.to_string())),
+        ("currency", controls.currency_code.clone()),
+        ("sort_by", controls.sort_by.clone()),
+        ("sort_direction", controls.sort_direction.clone()),
+    ]))
+}
+
+pub(crate) struct AppliedCatalogSearch {
+    pub query: String,
+    pub clear_href: String,
+}
+
+/// Display and clear only the accepted text query. The same catalog state
+/// builder as the facet actions retains discovery settings, never buyer data.
+pub(crate) fn applied_catalog_search(
+    catalog_base: &str,
+    controls: &CatalogListInput,
+) -> Option<AppliedCatalogSearch> {
+    let query = controls.search.as_deref()?.trim();
+    if query.is_empty() {
+        return None;
+    }
+    let mut cleared = controls.clone();
+    cleared.search = None;
+    cleared.category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    let filters = std::mem::take(&mut cleared.attribute_filters);
+    Some(AppliedCatalogSearch {
+        query: query.to_owned(),
+        clear_href: build_catalog_query_with_filters(catalog_base, &cleared, filters),
+    })
+}
+
+pub(crate) struct ActiveCatalogAttributeFilter {
+    pub code_label: String,
+    pub value_label: String,
+    pub remove_href: String,
+}
+
+/// An active filter is one shared semantic selection: case-insensitive code
+/// and exact trimmed value. Missing, stale, or ambiguous metadata must not
+/// prevent removing an otherwise valid selection.
+pub(crate) fn active_catalog_attribute_filters(
+    catalog_base: &str,
+    controls: &CatalogListInput,
+    facets: &[ProductCatalogFacet],
+    options: &[crate::model::ProductCatalogSearchOption],
+) -> Vec<ActiveCatalogAttributeFilter> {
+    use rustok_grid::facet_panel::split_selection;
+    let mut seen = std::collections::HashSet::new();
+    let mut normalized = controls.clone();
+    normalized.category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    controls.attribute_filters.iter().filter_map(|entry| {
+        let (code, value) = split_selection(entry)?;
+        if !seen.insert((code.to_ascii_lowercase(), value)) {
+            return None;
+        }
+        let mut matching_facets = facets.iter().filter(|facet| facet.code.trim().eq_ignore_ascii_case(code));
+        let facet = matching_facets.next().filter(|_| matching_facets.next().is_none());
+        let code_label = facet.map(|facet| facet.label.trim()).filter(|label| !label.is_empty())
+            .or_else(|| {
+                let mut matching_options = options.iter().filter(|option| option.value.trim().eq_ignore_ascii_case(code));
+                let option = matching_options.next()?;
+                let label = option.label.trim();
+                (matching_options.next().is_none() && !label.is_empty()).then_some(label)
+            }).unwrap_or(code);
+        let value_label = facet.and_then(|facet| {
+            let mut matches = facet.values.iter().filter(|bucket| bucket.value.trim() == value);
+            let label = matches.next()?.label.trim();
+            (matches.next().is_none() && !label.is_empty()).then_some(label)
+        }).unwrap_or(value);
+        Some(ActiveCatalogAttributeFilter {
+            code_label: code_label.to_owned(),
+            value_label: value_label.to_owned(),
+            remove_href: build_catalog_facet_toggle_query(catalog_base, &normalized, code, value),
+        })
+    }).collect()
 }
 
 pub(crate) struct CatalogPaginationLabels {
@@ -1024,6 +1255,8 @@ fn build_catalog_query_with_filters(
         &[
             ("search", controls.search.clone()),
             ("category_id", controls.category_id.clone()),
+            ("tag_id", controls.tag_id.map(|id| id.to_string())),
+            ("brand_id", controls.brand_id.map(|id| id.to_string())),
             ("sort_by", controls.sort_by.clone()),
             ("sort_direction", controls.sort_direction.clone()),
             (
@@ -1148,6 +1381,15 @@ pub(super) fn sole_primary_brand(
         return None;
     }
     id.filter(|id| !id.is_nil())
+}
+
+pub(super) fn verified_primary_brand_name(
+    primary_id: uuid::Uuid,
+    received_id: uuid::Uuid,
+    name: &str,
+) -> Option<String> {
+    let name = name.trim();
+    (!primary_id.is_nil() && primary_id == received_id && !name.is_empty()).then(|| name.to_owned())
 }
 
 pub(super) fn same_brand_cards(
@@ -1315,6 +1557,9 @@ mod tests {
         };
         assert!(product_category_breadcrumb(&route, primary, &[]).is_none());
         assert!(product_category_breadcrumb(&route, primary, &[admitted.clone(), admitted.clone()]).is_none());
+        let id_only = ProductCatalogCategoryOption { label: primary.to_string(), ..admitted.clone() };
+        assert!(product_category_breadcrumb(&route, primary, &[id_only]).is_none());
+
 
         let category = product_category_breadcrumb(
             &route,
@@ -1399,8 +1644,11 @@ mod tests {
             base, &id(2).to_string(), Some("RUB"), Some("ru"), &options,
         ).unwrap();
         assert_eq!(navigation.title, "Обувь");
-        assert_eq!(navigation.all_categories.href.as_deref(), Some("/ru/modules/products?currency=RUB"));
-        assert_eq!(navigation.parent.unwrap().label, "Одежда");
+        assert_eq!(navigation.breadcrumbs[0].href.as_deref(), Some("/ru/modules/products?currency=RUB"));
+        assert_eq!(navigation.breadcrumbs[1].label, "Одежда");
+        assert_eq!(navigation.breadcrumbs[2].label, "Обувь");
+        assert!(navigation.breadcrumbs[2].is_current);
+        assert_eq!(navigation.breadcrumbs[2].href, None);
         assert_eq!(navigation.children.len(), 1);
         assert_eq!(navigation.children[0].label, "Ботинки");
         assert_eq!(
@@ -1410,6 +1658,106 @@ mod tests {
         assert!(build_catalog_category_navigation(
             base, &id(8).to_string(), None, None, &options,
         ).is_none());
+    }
+
+    #[test]
+    fn category_breadcrumb_orders_full_ancestry_and_hides_the_entire_broken_chain() {
+        let id = |value| uuid::Uuid::from_u128(value).to_string();
+        let row = |own, parent, name: &str| ProductCatalogCategoryOption {
+            image_url: None,
+            value: id(own),
+            parent_id: parent,
+            name: name.into(),
+            label: name.into(),
+        };
+        let root = row(1, None, "Root");
+        let ancestor = row(2, Some(id(1)), "Ancestor");
+        let parent = row(3, Some(id(2)), "Parent");
+        let current = row(4, Some(id(3)), "Current");
+        let base = "/modules/products";
+        let full = [parent.clone(), root.clone(), current.clone(), ancestor.clone()];
+        let nav = build_catalog_category_navigation(base, &id(4), Some("EUR"), None, &full).unwrap();
+        assert_eq!(nav.breadcrumbs.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>(),
+            ["All categories", "Root", "Ancestor", "Parent", "Current"]);
+        for (index, category) in (1..=3).enumerate() {
+            assert_eq!(nav.breadcrumbs[index + 1].href,
+                Some(format!("{base}?category_id={}&currency=EUR", id(category))));
+        }
+
+        let cyclic_root = row(1, Some(id(4)), "Root");
+        let malformed_root = row(1, Some("invalid".into()), "Root");
+        let blank_root = row(1, None, "");
+        let broken = [
+            vec![parent.clone(), current.clone(), ancestor.clone()],
+            vec![parent.clone(), current.clone(), ancestor.clone(), root.clone(), root.clone()],
+            vec![parent.clone(), current.clone(), ancestor.clone(), cyclic_root],
+            vec![parent.clone(), current.clone(), ancestor.clone(), malformed_root],
+            vec![parent, current, ancestor, blank_root],
+        ];
+        for mut options in broken {
+            options.push(row(5, Some(id(4)), "Child"));
+            let nav = build_catalog_category_navigation(base, &id(4), None, None, &options).unwrap();
+            assert_eq!(nav.breadcrumbs.len(), 2);
+            assert_eq!(nav.breadcrumbs[1].label, "Current");
+            assert!(nav.breadcrumbs[1].is_current);
+            assert!(nav.breadcrumbs[1].href.is_none());
+            assert!(nav.children.is_empty());
+            assert!(shop_arrivals_category_link(base, &id(4), &options).is_none());
+        }
+    }
+
+    #[test]
+    fn category_leaf_links_only_verified_same_parent_in_directory_order() {
+        let id = |value| uuid::Uuid::from_u128(value).to_string();
+        let row = |own, parent, name: &str| ProductCatalogCategoryOption {
+            image_url: None,
+            value: id(own),
+            parent_id: parent,
+            name: name.into(),
+            label: name.into(),
+        };
+        let root = row(1, None, "Root");
+        let current = row(2, Some(id(1)), "Current");
+        let mut rows = vec![
+            row(3, Some(id(1)), "First"),
+            current.clone(),
+            row(4, Some(id(1)), "Duplicate"),
+            row(4, Some(id(1)), "Duplicate again"),
+            row(5, Some(id(1)), ""),
+            row(6, None, "Other root"),
+            row(19, None, "Root leaf"),
+            row(7, Some(id(6)), "Other section"),
+            root,
+            row(8, Some(id(1)), "Second"),
+        ];
+        rows.extend((9..=16).map(|n| row(n, Some(id(1)), "Later")));
+        let base = "/modules/products";
+        let nav = build_catalog_category_navigation(base, &id(2), Some("EUR"), None, &rows).unwrap();
+        assert!(nav.children.is_empty());
+        assert_eq!(nav.siblings.len(), 8);
+        assert_eq!(nav.siblings[0].label, "First");
+        assert_eq!(nav.siblings[0].href, Some(format!("{base}?category_id={}&currency=EUR", id(3))));
+        assert_eq!(nav.siblings[1].label, "Second");
+        assert_eq!(nav.siblings[7].href, Some(format!("{base}?category_id={}&currency=EUR", id(14))));
+        assert!(build_catalog_category_navigation(base, &id(19), None, None, &rows).unwrap().siblings.is_empty());
+
+        rows.push(ProductCatalogCategoryOption {
+            value: "invalid".into(),
+            ..row(17, Some(id(2)), "Uncertain child")
+        });
+        let nav = build_catalog_category_navigation(base, &id(2), None, None, &rows).unwrap();
+        assert!(nav.children.is_empty());
+        assert!(nav.siblings.is_empty());
+
+        rows.push(row(18, Some(id(2)), "Child"));
+        let nav = build_catalog_category_navigation(base, &id(2), None, None, &rows).unwrap();
+        assert_eq!(nav.children.len(), 1);
+        assert_eq!(nav.children[0].label, "Child");
+        assert!(nav.siblings.is_empty());
+
+        let invalid_hierarchy = [current, row(3, Some(id(1)), "Sibling without parent")];
+        let nav = build_catalog_category_navigation(base, &id(2), None, None, &invalid_hierarchy).unwrap();
+        assert!(nav.siblings.is_empty());
     }
 
     #[test]
@@ -1492,6 +1840,140 @@ mod tests {
     }
 
     #[test]
+    fn catalog_list_retry_rebuilds_only_admitted_catalog_controls_and_page() {
+        use crate::catalog_controls::build_catalog_list_input;
+
+        let controls = build_catalog_list_input(
+            Some(" winter boots ".into()), Some("AAAAAAAA-1111-4444-ABCD-111111111111".into()),
+            Some("created_at".into()), Some("asc".into()), Some("color=blue;size=m".into()),
+        ).with_currency_code(Some("eur".into()));
+        for base in ["/ru/modules/products", "/modules/products"] {
+            let expected = format!(
+                "{base}?search=winter+boots&category_id=aaaaaaaa-1111-4444-abcd-111111111111&sort_by=created_at&sort_direction=asc&attribute_filters=color%3Dblue%3Bsize%3Dm&currency=EUR"
+            );
+            assert_eq!(catalog_list_retry_href(base, &controls, 4), format!("{expected}&page=4"));
+            assert_eq!(catalog_list_retry_href(base, &controls, 1), expected);
+            assert_eq!(catalog_list_retry_href(base, &controls, MAX_CATALOG_PAGE + 1), expected);
+        }
+        assert_eq!(catalog_list_retry_href("/modules/products", &CatalogListInput::default(), 1),
+            "/modules/products");
+    }
+
+    #[test]
+    fn exact_tag_scope_is_preserved_by_catalog_actions_until_explicitly_removed() {
+        let tag_id = uuid::Uuid::from_u128(7);
+        let controls = CatalogListInput {
+            search: Some("shoe".into()),
+            tag_id: Some(tag_id),
+            currency_code: Some("USD".into()),
+            attribute_filters: vec!["color=red".into()],
+            ..Default::default()
+        };
+        for base in ["/ru/modules/products", "/modules/products"] {
+            assert_eq!(catalog_tag_href(base, tag_id), format!("{base}?tag_id={tag_id}"));
+            assert_eq!(clear_catalog_tag_href(base, &controls), Some(format!(
+                "{base}?search=shoe&attribute_filters=color%3Dred&currency=USD"
+            )));
+            assert_eq!(catalog_list_retry_href(base, &controls, 2), format!(
+                "{base}?search=shoe&tag_id={tag_id}&attribute_filters=color%3Dred&currency=USD&page=2"
+            ));
+            let reset = catalog_zero_match_reset_href(base, &controls, 0).unwrap();
+            assert_eq!(reset, format!("{base}?tag_id={tag_id}&currency=USD"));
+            assert!(applied_catalog_search(base, &controls).unwrap().clear_href.contains(&format!("tag_id={tag_id}")));
+        }
+    }
+
+    #[test]
+    fn zero_match_recovery_preserves_category_currency_and_valid_sort_only() {
+        use crate::catalog_controls::build_catalog_list_input;
+
+        let category = "aaaaaaaa-1111-4444-abcd-111111111111";
+        let input = build_catalog_list_input(
+            Some("boots".into()), Some(category.to_ascii_uppercase()), Some("created_at".into()),
+            Some("asc".into()), Some("color=red".into()),
+        ).with_currency_code(Some("eur".into()));
+
+        for base in ["/ru/modules/products", "/modules/products"] {
+            assert_eq!(catalog_zero_match_reset_href(base, &input, 0),
+                Some(format!("{base}?category_id={category}&currency=EUR&sort_by=created_at&sort_direction=asc")));
+            assert!(catalog_zero_match_reset_href(base, &input, 21).is_none());
+        }
+        let unconstrained = CatalogListInput { search: None, attribute_filters: Vec::new(), ..input.clone() };
+        assert!(catalog_zero_match_reset_href("/modules/products", &unconstrained, 0).is_none());
+        let facet_only = CatalogListInput { search: None, ..input };
+        assert!(catalog_zero_match_reset_href("/modules/products", &facet_only, 0).is_some());
+
+        let no_effective_filters = build_catalog_list_input(
+            Some("  ".into()), None, Some("invalid".into()), None, Some("invalid".into()),
+        );
+        assert!(catalog_zero_match_reset_href("/modules/products", &no_effective_filters, 0).is_none());
+    }
+
+    #[test]
+    fn clear_applied_catalog_search_preserves_normalized_discovery_filters() {
+        use crate::catalog_controls::build_catalog_list_input;
+
+        let category = "aaaaaaaa-1111-4444-abcd-111111111111";
+        let controls = build_catalog_list_input(
+            Some("  Ботинки <&>  ".into()),
+            Some(category.to_ascii_uppercase()),
+            Some("created_at".into()),
+            Some("asc".into()),
+            Some("color=blue;size=m".into()),
+        ).with_currency_code(Some("eur".into()));
+        for base in ["/ru/modules/products", "/modules/products"] {
+            let applied = applied_catalog_search(base, &controls).unwrap();
+            assert_eq!(applied.query, "Ботинки <&>");
+            assert_eq!(applied.clear_href,
+                format!("{base}?category_id={category}&sort_by=created_at&sort_direction=asc&attribute_filters=color%3Dblue%3Bsize%3Dm&currency=EUR"));
+        }
+
+        let blank = CatalogListInput { search: Some("  ".into()), ..controls.clone() };
+        assert!(applied_catalog_search("/modules/products", &blank).is_none());
+        let no_query = CatalogListInput { search: None, ..controls };
+        assert!(applied_catalog_search("/modules/products", &no_query).is_none());
+    }
+
+    #[test]
+    fn active_catalog_filters_remove_one_semantic_pair_and_keep_discovery_context() {
+        let controls = CatalogListInput {
+            search: Some("boots".into()),
+            category_id: Some("AAAAAAAA-1111-4444-ABCD-111111111111".into()),
+            tag_id: None,
+            brand_id: None,
+            sort_by: Some("created_at".into()),
+            sort_direction: Some("asc".into()),
+            attribute_filters: [" Color = red ", "color=red", "color=Red", "size=m", "stale=x"]
+                .into_iter().map(str::to_owned).collect(),
+            currency_code: Some("EUR".into()),
+        };
+        let red = crate::model::ProductCatalogFacetValue {
+            value: "red".into(),
+            label: "Красный".into(),
+            count: 0,
+        };
+        let facet = ProductCatalogFacet {
+            code: "color".into(), label: "Цвет".into(), value_type: "select".into(),
+            is_localized: true, is_enumerable: true, is_truncated: false, total_products: 0,
+            values: vec![red.clone()],
+        };
+        let options = [crate::model::ProductCatalogSearchOption { value: "size".into(), label: "Размер".into() }];
+        let base = "/ru/modules/products";
+        let chips = active_catalog_attribute_filters(base, &controls, std::slice::from_ref(&facet), &options);
+        assert_eq!(chips.len(), 4);
+        assert_eq!((&*chips[0].code_label, &*chips[0].value_label), ("Цвет", "Красный"));
+        assert_eq!(chips[0].remove_href, format!(
+            "{base}?search=boots&category_id=aaaaaaaa-1111-4444-abcd-111111111111&sort_by=created_at&sort_direction=asc&attribute_filters=color%3DRed%3Bsize%3Dm%3Bstale%3Dx&currency=EUR"
+        ));
+        assert_eq!((&*chips[1].code_label, &*chips[1].value_label), ("Цвет", "Red"));
+        assert_eq!((&*chips[2].code_label, &*chips[2].value_label), ("Размер", "m"));
+        assert_eq!((&*chips[3].code_label, &*chips[3].value_label), ("stale", "x"));
+        let ambiguous_values = ProductCatalogFacet { values: vec![red.clone(), red], ..facet.clone() };
+        assert_eq!(active_catalog_attribute_filters(base, &controls, &[ambiguous_values], &options)[0].value_label, "red");
+        assert_eq!(active_catalog_attribute_filters(base, &controls, &[facet.clone(), facet], &options)[0].code_label, "Color");
+    }
+
+    #[test]
     fn catalog_page_links_change_only_page_and_keep_cart_and_filters() {
         let route = UiRouteContext {
             query: [
@@ -1519,6 +2001,8 @@ mod tests {
         CatalogListInput {
             search: Some("bag".to_string()),
             category_id: Some("category-1".to_string()),
+            tag_id: None,
+            brand_id: None,
             sort_by: Some("created_at".to_string()),
             sort_direction: Some("asc".to_string()),
             attribute_filters: filters.iter().map(|value| (*value).to_string()).collect(),
@@ -1536,12 +2020,16 @@ mod tests {
                     label: "Color".to_string(),
                 },
                 crate::model::ProductCatalogSearchOption {
-                    value: " color ".to_string(),
+                    value: " COLOR ".to_string(),
                     label: "Color again".to_string(),
                 },
                 crate::model::ProductCatalogSearchOption {
                     value: "   ".to_string(),
                     label: "Blank".to_string(),
+                },
+                crate::model::ProductCatalogSearchOption {
+                    value: "x".repeat(129),
+                    label: "Invalid code".to_string(),
                 },
                 crate::model::ProductCatalogSearchOption {
                     value: "size".to_string(),
@@ -1942,7 +2430,10 @@ mod tests {
     #[test]
     fn selected_product_view_model_is_built_without_ui_runtime() {
         let mut product = ProductDetail {
+            primary_brand_name: None,
+            primary_brand_id: None,
             primary_category_id: None,
+            catalog_tags: Vec::new(),
             same_brand: Vec::new(),
             related_products: Vec::new(),
             accessories: Vec::new(),
@@ -1952,7 +2443,7 @@ mod tests {
             seller_id: Some("seller-1".to_string()),
             vendor: Some("Acme".to_string()),
             product_type: Some("Boots".to_string()),
-            tags: vec!["featured".to_string()],
+            tags: [" Featured ", " ", "outdoor", "featured", "FEATURED"].map(str::to_owned).to_vec(),
             published_at: Some("2026-05-29T00:00:00Z".to_string()),
             images: vec![
                 ProductImage {
@@ -2022,8 +2513,7 @@ mod tests {
         };
         let view_model = build_selected_product_view_model(&product, Some("en"));
 
-        assert_eq!(view_model.product_type, "Boots");
-        assert_eq!(view_model.vendor, "Acme");
+        assert_eq!(view_model.vendor.as_deref(), Some("Acme"));
         assert_eq!(view_model.gallery.len(), 2);
         assert_eq!(
             view_model.gallery[0].url,
@@ -2040,18 +2530,21 @@ mod tests {
         assert!(view_model.gallery[0].is_primary);
         assert!(!view_model.gallery[1].is_primary);
         assert_eq!(view_model.gallery[1].alt_text, "Trail boot 2".to_string());
-        assert_eq!(view_model.published_at, "2026-05-29T00:00:00Z");
-        assert_eq!(
-            view_model.metadata_items,
-            vec![
-                "Boots".to_string(),
-                "Acme".to_string(),
-                "2026-05-29T00:00:00Z".to_string(),
-            ],
-        );
         assert_eq!(view_model.title, "Trail boot");
+        assert_eq!(view_model.tags.iter().map(|tag| tag.name.as_str()).collect::<Vec<_>>(), ["Featured", "outdoor"]);
+        assert!(view_model.tags.iter().all(|tag| tag.tag_id.is_none()));
+        let featured = uuid::Uuid::from_u128(7);
+        let outdoor = uuid::Uuid::from_u128(8);
+        product.catalog_tags = vec![
+            crate::model::CatalogProductTag { id: featured.to_string(), name: "FEATURED".into() },
+            crate::model::CatalogProductTag { id: outdoor.to_string(), name: "outdoor".into() },
+            crate::model::CatalogProductTag { id: outdoor.to_string(), name: "aliased".into() },
+        ];
+        let tagged = build_selected_product_view_model(&product, Some("en"));
+        assert_eq!(tagged.tags[0].tag_id, Some(featured));
+        assert_eq!(tagged.tags[1].tag_id, None);
+
         assert_eq!(view_model.description.as_deref(), Some("Ready for mud"));
-        assert_eq!(view_model.seller_boundary, "seller id: seller-1");
         assert_eq!(view_model.attributes_label, "Specifications");
         assert_eq!(view_model.attributes.len(), 2);
         assert_eq!(view_model.attributes[0].code, "material");
@@ -2087,7 +2580,10 @@ mod tests {
     #[test]
     fn storefront_attributes_are_dropped_when_the_owner_sent_none() {
         let mut product = ProductDetail {
+            primary_brand_name: None,
+            primary_brand_id: None,
             primary_category_id: None,
+            catalog_tags: Vec::new(),
             same_brand: Vec::new(),
             related_products: Vec::new(),
             accessories: Vec::new(),
@@ -2174,4 +2670,38 @@ mod tests {
         }
     }
 
+}
+
+#[cfg(test)]
+mod arrival_category_link_tests {
+    use super::*;
+
+    #[test]
+    fn verifies_one_localized_category_and_links_without_arrivals_sort() {
+        let id = "aaaaaaaa-1111-4444-abcd-111111111111";
+        let category = ProductCatalogCategoryOption {
+            value: id.to_owned(),
+            label: "Родитель / Одежда".to_owned(),
+            name: "Одежда".to_owned(),
+            parent_id: None,
+            image_url: None,
+        };
+        for base in ["/ru/modules/products", "/modules/products"] {
+            let link = shop_arrivals_category_link(base, id, std::slice::from_ref(&category)).unwrap();
+            assert_eq!(link.label, "Одежда");
+            assert_eq!(link.href, format!("{base}?category_id={id}"));
+            assert!(shop_arrivals_category_link(base, id, &[]).is_none());
+            assert!(shop_arrivals_category_link(base, "invalid", std::slice::from_ref(&category)).is_none());
+            let parent_id = "bbbbbbbb-1111-4444-abcd-111111111111";
+            let orphan = ProductCatalogCategoryOption { parent_id: Some(parent_id.into()), ..category.clone() };
+            let cycle = ProductCatalogCategoryOption {
+                value: parent_id.into(), parent_id: Some(id.into()), ..category.clone()
+            };
+            assert!(shop_arrivals_category_link(base, id, std::slice::from_ref(&orphan)).is_none());
+            assert!(shop_arrivals_category_link(base, id, &[orphan, cycle]).is_none());
+            let blank = ProductCatalogCategoryOption { label: " ".into(), name: " ".into(), ..category.clone() };
+            assert!(shop_arrivals_category_link(base, id, &[blank]).is_none());
+            assert!(shop_arrivals_category_link(base, id, &[category.clone(), category.clone()]).is_none());
+        }
+    }
 }

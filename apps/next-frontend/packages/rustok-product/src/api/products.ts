@@ -93,7 +93,7 @@ const STOREFRONT_PRODUCTS_QUERY = `
 `;
 
 const STOREFRONT_PRODUCT_QUERY = `
-  query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String) {
+  query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String, $includePrimaryBrand: Boolean!) {
     storefrontProduct(locale: $locale, id: $id, handle: $handle) {
       id
       status
@@ -101,9 +101,11 @@ const STOREFRONT_PRODUCT_QUERY = `
       vendor
       productType
       tags
+      catalogTags { id name }
       publishedAt
       primaryCategoryId
       brands { brandId isPrimary }
+      primaryBrand @include(if: $includePrimaryBrand) { id name }
       images {
         id
         mediaId
@@ -246,6 +248,8 @@ const STOREFRONT_CATALOG_FACETS_QUERY = `
 type CatalogFilterVariables = {
   search?: string;
   categoryId?: string;
+  tagId?: string;
+  brandId?: string;
   sortBy?: string;
   sortDirection?: string;
   attributeFilters?: string[];
@@ -262,6 +266,8 @@ function toCatalogFilterVariables(
   const variables: CatalogFilterVariables = {
     search: filter.search?.trim() || undefined,
     categoryId: filter.categoryId?.trim() || undefined,
+    tagId: filter.tagId,
+    brandId: filter.brandId,
     sortBy: filter.sortBy || undefined,
     sortDirection: filter.sortDirection || undefined,
     attributeFilters: filter.attributeFilters?.length
@@ -465,6 +471,7 @@ export async function fetchStorefrontProduct(
   subject: StorefrontProductSubject,
   locale?: string,
   tenantSlug?: string | null,
+  options: { includePrimaryBrand?: boolean } = {},
 ): Promise<StorefrontProductDetail | null> {
   const selector = "id" in subject
     ? { id: parsePricingUuid(subject.id) }
@@ -479,12 +486,14 @@ export async function fetchStorefrontProduct(
       locale?: string;
       id?: string;
       handle?: string;
+      includePrimaryBrand: boolean;
     }
   >({
     query: STOREFRONT_PRODUCT_QUERY,
     variables: {
       ...selector,
       locale: locale?.trim() || undefined,
+      includePrimaryBrand: options.includePrimaryBrand ?? true,
     },
     tenant: tenantSlug ?? undefined,
   });

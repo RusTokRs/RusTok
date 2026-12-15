@@ -43,7 +43,7 @@ pub fn ProductView() -> impl IntoView {
             .into_any();
         }
     };
-    let catalog_input = build_catalog_list_input(
+    let mut catalog_input = build_catalog_list_input(
         read_route_query_value(&route_context, "search"),
         read_route_query_value(&route_context, "category_id"),
         read_route_query_value(&route_context, "sort_by"),
@@ -51,6 +51,46 @@ pub fn ProductView() -> impl IntoView {
         read_route_query_value(&route_context, "attribute_filters"),
     )
     .with_currency_code(read_route_query_value(&route_context, "currency"));
+    let tag_id = match crate::catalog_controls::parse_catalog_tag_id(route_context.query_value("tag_id")) {
+        Ok(tag_id) => tag_id,
+        Err(_) => {
+            let locale = route_input.locale.as_deref();
+            let label = t(locale, "product-list-invalid-tag", "This tag filter is invalid.");
+            let clear = t(locale, "product-list-remove-tag", "Remove tag");
+            let base = route_context.module_route_base(
+                resolve_route_segment(route_context.route_segment.as_deref()).as_str(),
+            );
+            let href = crate::core::catalog_list_retry_href(&base, &catalog_input, 1);
+            return view! {
+                <div class="space-y-2">
+                    <rustok_ui_leptos::Alert>{label}</rustok_ui_leptos::Alert>
+                    <a href=href class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{clear}</a>
+                </div>
+            }.into_any();
+        }
+    };
+    catalog_input.tag_id = tag_id;
+    let brand_id = match crate::catalog_controls::parse_catalog_brand_id(route_context.query_value("brand_id")) {
+        Ok(brand_id) => brand_id,
+        Err(_) => {
+            let locale = route_input.locale.as_deref();
+            let label = t(locale, "product-list-invalid-brand", "This brand filter is invalid.");
+            let clear = t(locale, "product-list-remove-brand", "Remove brand");
+            let base = route_context.module_route_base(
+                resolve_route_segment(route_context.route_segment.as_deref()).as_str(),
+            );
+            let href = crate::core::catalog_list_retry_href(&base, &catalog_input, 1);
+            return view! {
+                <div class="space-y-2">
+                    <rustok_ui_leptos::Alert>{label}</rustok_ui_leptos::Alert>
+                    <a href=href class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{clear}</a>
+                </div>
+            }.into_any();
+        }
+    };
+    catalog_input.brand_id = brand_id;
+    let current_brand_id = brand_id.map(|id| id.to_string());
+    let current_tag_id = tag_id.map(|id| id.to_string());
     let control_labels = build_catalog_search_labels(route_input.locale.as_deref());
     let current_search = catalog_input.search.clone().unwrap_or_default();
     let current_category_id = catalog_input.category_id.clone().unwrap_or_default();
@@ -78,11 +118,15 @@ pub fn ProductView() -> impl IntoView {
         .then(|| {
             apply_ui_query_pairs(
                 &facet_route_base,
-                &[("currency", catalog_input.currency_code.clone())],
+                &[
+                    ("currency", catalog_input.currency_code.clone()),
+                    ("tag_id", current_tag_id.clone()),
+                    ("brand_id", current_brand_id.clone()),
+                ],
             )
         });
     let category_navigation_context = StoredValue::new((
-        facet_route_base.clone(),
+        apply_ui_query_pairs(&facet_route_base, &[("tag_id", current_tag_id.clone()), ("brand_id", current_brand_id.clone())]),
         current_category_id.clone(),
         catalog_input.currency_code.clone(),
         route_input.locale.clone(),
@@ -90,9 +134,12 @@ pub fn ProductView() -> impl IntoView {
     let show_category_navigation = !current_category_id.is_empty()
         && route_input.product_id.is_none()
         && route_input.handle.is_none();
-    let category_decoration = StoredValue::new(use_context::<CatalogCategoryDecoration>());
+    let category_decoration = StoredValue::new(
+        use_context::<CatalogCategoryDecoration>().filter(|_| tag_id.is_none() && brand_id.is_none()),
+    );
     let facet_controls = catalog_input.clone();
     let support_controls = catalog_input.clone();
+    let results_controls = StoredValue::new(catalog_input.clone());
     let catalog_options_resource = Resource::new_blocking(
         {
             let options_locale = options_locale.clone();
@@ -142,6 +189,16 @@ pub fn ProductView() -> impl IntoView {
 
     let breadcrumb_route = StoredValue::new(route_context.clone());
     let page = parse_catalog_page(route_context.query_value("page"));
+    let catalog_retry = StoredValue::new(
+        (route_input.product_id.is_none() && route_input.handle.is_none()).then(|| {
+            (
+                crate::core::catalog_list_retry_href(&facet_route_base, &catalog_input, page),
+                t(route_input.locale.as_deref(), "product-shop-retry", "Try again"),
+                crate::core::clear_catalog_brand_href(&facet_route_base, &catalog_input)
+                    .map(|href| (href, t(route_input.locale.as_deref(), "product-list-remove-brand", "Remove brand"))),
+            )
+        }),
+    );
     let resource = Resource::new_blocking(
         move || (fetch_request.clone(), catalog_input.clone(), page),
         move |(request, controls, page)| async move {
@@ -150,8 +207,23 @@ pub fn ProductView() -> impl IntoView {
     );
 
     let shell_title = shell.title;
+    let ajax_catalog = cfg!(feature = "ssr")
+        && route_input.product_id.is_none() && route_input.handle.is_none();
+    let updating = t(route_input.locale.as_deref(), "product-list-ajax-updating", "Updating products…");
+    let update_failed = t(route_input.locale.as_deref(), "product-list-ajax-error", "Could not update the catalog. The previous results are still shown.");
+    let try_again = t(route_input.locale.as_deref(), "product-shop-retry", "Try again");
     view! {
-        <section class="rounded-[2rem] border border-border bg-card p-4 shadow-sm sm:p-6 lg:p-8">
+        <section data-product-catalog-navigation=ajax_catalog.then_some("true")
+            class="rounded-[2rem] border border-border bg-card p-4 shadow-sm sm:p-6 lg:p-8">
+            {ajax_catalog.then(|| view! {
+                <p role="status" class="sr-only" data-product-catalog-pending=updating></p>
+                <div role="alert" data-product-catalog-error="" hidden
+                    class="mb-4 rounded-lg border border-destructive/30 p-3 text-sm text-foreground">
+                    <p>{update_failed}</p>
+                    <a href=facet_route_base.clone() data-product-catalog-link=""
+                        class="mt-2 inline-block underline underline-offset-2">{try_again}</a>
+                </div>
+            })}
             <div class="space-y-3">
                 <span class="inline-flex items-center rounded-full border border-border px-3 py-1 text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">{shell.badge}</span>
                 <Suspense fallback=|| ()>
@@ -230,9 +302,11 @@ pub fn ProductView() -> impl IntoView {
                     })
                 }}
             </Suspense>
-            <div class="mt-6 grid min-w-0 items-start gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] xl:gap-6">
+            <div data-product-catalog-controls=""
+                class="mt-6 grid min-w-0 items-start gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] xl:gap-6">
                 <aside aria-label=filters_label class="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4">
-                    <form method="get" class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-1">
+                    <form method="get" data-product-catalog-form=ajax_catalog.then_some("true")
+                        class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-1">
                         <div class="min-w-0 space-y-2">
                             <label for="product-catalog-search" class="text-sm font-medium text-foreground">
                                 {search_label}
@@ -304,6 +378,8 @@ pub fn ProductView() -> impl IntoView {
                             />
                             <p class="text-xs text-muted-foreground">{attribute_filters_help}</p>
                         </div>
+                        {current_brand_id.map(|value| view! { <input type="hidden" name="brand_id" value=value /> })}
+                        {current_tag_id.map(|value| view! { <input type="hidden" name="tag_id" value=value /> })}
                         <input type="hidden" name="sort_by" value=current_sort_by />
                         <input type="hidden" name="sort_direction" value=current_sort_direction />
                         {currency.map(|value| view! { <input type="hidden" name="currency" value=value /> })}
@@ -320,7 +396,7 @@ pub fn ProductView() -> impl IntoView {
                                 {submit_label}
                             </button>
                             {reset_href.map(|href| view! {
-                                <a class="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground" href=href>{reset_label}</a>
+                                <a data-product-catalog-link="" class="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground" href=href>{reset_label}</a>
                             })}
                         </div>
                     </form>
@@ -347,15 +423,36 @@ pub fn ProductView() -> impl IntoView {
                         }}
                     </Suspense>
                 </aside>
-                <div id="product-results" tabindex="-1" class="min-w-0 scroll-mt-24">
+                <div id="product-results" tabindex="-1" class="min-w-0 scroll-mt-24 aria-busy:opacity-60">
                     <Suspense fallback=|| view! { <div class="grid grid-cols-2 gap-3 sm:grid-cols-3"><div class="h-48 animate-pulse rounded-lg bg-muted"></div><div class="h-48 animate-pulse rounded-lg bg-muted"></div></div> }>
                         {move || {
                             let resource = resource;
                             let load_error = shell.load_error.clone();
                             Suspend::new(async move {
                                 match resource.await {
-                                    Ok(data) => view! { <CatalogRail catalog=data.products /> }.into_any(),
-                                    Err(err) => view! { <ProductTransportErrorMessage context=load_error error=err /> }.into_any(),
+                                    Ok(data) => view! {
+                                        <CatalogRail catalog=data.products controls=results_controls.get_value()
+                                            catalog_options=catalog_options_resource catalog_facets=catalog_facets_resource />
+                                    }.into_any(),
+                                    Err(err) => if let Some((href, label, remove_brand)) = catalog_retry.get_value() {
+                                        view! {
+                                            <div class="space-y-2">
+                                                <ProductTransportErrorMessage context=load_error error=err />
+                                                <a href=href rel="external"
+                                                    class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
+                                                    {label}
+                                                </a>
+                                                {remove_brand.map(|(href, label)| view! {
+                                                    <a data-product-catalog-link="" href=href
+                                                        class=button_classes(ButtonVariant::Outline, Size::Sm, Some("ms-2"))>
+                                                        {label}
+                                                    </a>
+                                                })}
+                                            </div>
+                                        }.into_any()
+                                    } else {
+                                        view! { <ProductTransportErrorMessage context=load_error error=err /> }.into_any()
+                                    },
                                 }
                             })
                         }}
@@ -371,20 +468,19 @@ fn CatalogCategoryHeader(
     navigation: CatalogCategoryNavigation,
     #[prop(optional_no_strip)] decoration: Option<AnyView>,
 ) -> impl IntoView {
-    let all_label = navigation.all_categories.label;
-    let parent = navigation.parent.map(|parent| view! {
-        <li>
-            <a href=parent.href class=button_classes(ButtonVariant::Ghost, Size::Sm, None)>{parent.label}</a>
-        </li>
-    });
-    let child_links = (!navigation.children.is_empty()).then(|| view! {
-        <nav aria-label=navigation.child_label.clone() class="space-y-2">
-            <p class="text-sm font-medium text-foreground">{navigation.child_label}</p>
+    let (section_label, links) = if navigation.children.is_empty() {
+        (navigation.sibling_label, navigation.siblings)
+    } else {
+        (navigation.child_label, navigation.children)
+    };
+    let category_links = (!links.is_empty()).then(|| view! {
+        <nav aria-label=section_label.clone() class="space-y-2">
+            <p class="text-sm font-medium text-foreground">{section_label}</p>
             <ul class="flex flex-wrap gap-2">
-                {navigation.children.into_iter().map(|child| view! {
+                {links.into_iter().map(|link| view! {
                     <li>
-                        <a href=child.href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start"))>
-                            {child.label}
+                        <a data-product-catalog-link="" href=link.href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start"))>
+                            {link.label}
                         </a>
                     </li>
                 }).collect_view()}
@@ -393,17 +489,10 @@ fn CatalogCategoryHeader(
     });
     view! {
         <div class="space-y-3">
-            <nav aria-label=all_label.clone()>
-                <ul class="flex flex-wrap gap-2">
-                    <li>
-                        <a href=navigation.all_categories.href class=button_classes(ButtonVariant::Ghost, Size::Sm, None)>{all_label}</a>
-                    </li>
-                    {parent}
-                </ul>
-            </nav>
+            <ProductBreadcrumbs label=navigation.breadcrumb_label crumbs=navigation.breadcrumbs />
             <h2 class="text-3xl font-semibold text-card-foreground">{navigation.title}</h2>
-            {child_links}
-            {decoration}
+            {category_links}
+            {decoration.map(|layout| view! { <div data-product-catalog-decoration="">{layout}</div> })}
         </div>
     }
 }
@@ -434,7 +523,7 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
                     view! {
                         <a
                             class="text-xs font-medium text-muted-foreground underline-offset-2 transition hover:text-foreground hover:underline"
-                            href=href
+                            data-product-catalog-link="" href=href
                         >
                             {clear_label}
                         </a>
@@ -456,7 +545,7 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
                                 {facet_clear_href.map(|href| view! {
                                     <a
                                         class="shrink-0 text-xs text-muted-foreground transition hover:text-foreground"
-                                        href=href
+                                        data-product-catalog-link="" href=href
                                     >
                                         {facet_clear_label.clone()}
                                     </a>
@@ -470,7 +559,7 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
                                     <li>
                                         <a
                                             class="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm text-foreground transition hover:bg-muted"
-                                            href=value.href
+                                            data-product-catalog-link="" href=value.href
                                             aria-pressed=value.selected.to_string()
                                         >
                                             <span class="flex min-w-0 items-center gap-2">
@@ -545,7 +634,11 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
         &resolve_route_segment(route_context.route_segment.as_deref()),
     );
     let same_brand = std::mem::take(&mut product.same_brand);
+    let has_same_brand = !same_brand.is_empty();
     let brand_base = related_base.clone();
+    let primary_brand_href = product.primary_brand_id.filter(|id| !id.is_nil())
+        .map(|id| crate::core::catalog_brand_href(&related_base, id));
+    let tag_base = related_base.clone();
     let related_currency = crate::core::buyer::route_input(&route_context)
         .ok()
         .and_then(|input| input.currency_code);
@@ -558,7 +651,10 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
         .flatten();
     let has_recommendations = !recommendations.related.is_empty() || !recommendations.accessories.is_empty();
     let view_model = build_selected_product_view_model(&product, locale.as_deref());
-    let breadcrumbs = crate::core::build_product_breadcrumbs(&route_context, category, view_model.title.clone());
+    let breadcrumbs = crate::core::build_product_breadcrumbs(&route_context, category.clone(), view_model.title.clone());
+    let purchase_category = category.and_then(|category| category.href.map(|href| (category.label, href)));
+    let category_label = t(locale.as_deref(), "product.list.categoryLabel", "Category");
+    let tags_label = t(locale.as_deref(), "product-selected-tags-label", "Tags");
     let breadcrumb_label = t(locale.as_deref(), "product.selected.breadcrumbLabel", "Breadcrumb");
     #[cfg(feature = "ssr")]
     let tenant = use_context::<rustok_api::TenantContext>().map(|tenant| tenant.slug);
@@ -582,6 +678,9 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
         .and_then(|input| crate::core::buyer::build_input(&product, &route_context, &input).ok());
     let initial_availability = initial_input.as_ref()
         .and_then(|input| crate::core::buyer::selected_availability(&product, input));
+    let initial_sku = initial_input.as_ref()
+        .and_then(|input| crate::core::buyer::selected_sku(&product, &input.values))
+        .map(str::to_owned);
     let initial_photo = initial_input.as_ref()
         .map(|input| crate::core::variant_gallery_index(
             &product, crate::core::buyer::selected_variant(&product, &input.values),
@@ -595,6 +694,8 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
         &product.id, share_variant,
     );
     let bundle_label = crate::i18n::t(locale.as_deref(), "product.selected.bundle", "Bundle");
+    let brand_label = t(locale.as_deref(), "product-selected-brand-label", "Brand");
+    let has_primary_brand = view_model.primary_brand_name.is_some();
     let purchase_label = crate::i18n::t(
         locale.as_deref(),
         "product.selected.purchase",
@@ -616,45 +717,103 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
     view! {
         <article data-product-detail-id=product.id.clone() class="min-w-0 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6">
             <ProductBreadcrumbs label=breadcrumb_label crumbs=breadcrumbs />
-            <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-x-8">
-                <header class="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
-                    <div class="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
-                        {view_model.metadata_items.into_iter().map(|item| view! {
-                            <span>{item}</span>
-                        }).collect_view()}
-                        {is_bundle.then(|| view! {
-                            <span class="rounded bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
-                                {bundle_label}
-                            </span>
+            <div class=if has_same_brand {
+                "grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_14rem] xl:gap-6"
+            } else {
+                "min-w-0"
+            }>
+                <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-8 lg:gap-y-3">
+                    <header class="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
+                        <h3 class="break-words text-2xl font-medium text-foreground">{view_model.title}</h3>
+                        {(has_primary_brand || view_model.vendor.is_some() || is_bundle || share_href.is_some()).then(|| view! {
+                            <div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                                {view_model.primary_brand_name.map(|name| view! {
+                                    <span class="min-w-0 [overflow-wrap:anywhere]">
+                                        {brand_label}": "{match primary_brand_href {
+                                        Some(href) => view! {
+                                            <a href=href class=button_classes(ButtonVariant::Link, Size::Md,
+                                                Some("h-auto min-w-0 max-w-full whitespace-normal p-0 text-start underline [overflow-wrap:anywhere]"))>
+                                                <bdi dir="auto">{name}</bdi>
+                                            </a>
+                                        }.into_any(),
+                                        None => view! { <bdi dir="auto" class="font-medium text-foreground">{name}</bdi> }.into_any(),
+                                    }}
+                                    </span>
+                                })}
+                                {view_model.vendor.map(|vendor| view! {
+                                    <bdi dir="auto" class=if has_primary_brand {
+                                        "min-w-0 break-words border-s border-border ps-2"
+                                    } else { "min-w-0 break-words" }>{vendor}</bdi>
+                                })}
+                                {is_bundle.then(|| view! {
+                                    <span class="rounded bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
+                                        {bundle_label}
+                                    </span>
+                                })}
+                                {share_href.map(|href| view! { <ProductShare href locale=locale.clone() /> })}
+                            </div>
+                        })}
+                    </header>
+                    <div class="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
+                        <ProductGallery images=view_model.gallery product_id=gallery_product_id selected=initial_photo locale=locale.clone() />
+                    </div>
+                    <div class="min-w-0 space-y-3 self-start border-t border-border pt-4 lg:col-start-2 lg:row-start-2">
+                        <h4 class="sr-only">{purchase_label}</h4>
+                        {match buyer {
+                            Some(snapshot) => view! { <super::buyer::ProductBuyerIsland snapshot /> }.into_any(),
+                            None => {
+                                let loc = locale.as_deref();
+                                let msg = crate::core::buyer::error_message(crate::core::buyer::BuyerError::Projection, loc);
+                                let labels = crate::core::buyer::labels(loc);
+                                let href = crate::core::buyer::reset_href(&route_context);
+                                view! {
+                                    <super::buyer::ProductAvailability
+                                        availability=Signal::derive(move || initial_availability)
+                                        locale=locale.clone()
+                                    />
+                                    <rustok_ui_leptos::Alert>{msg}</rustok_ui_leptos::Alert>
+                                    <super::buyer::ProductSku
+                                        sku=Signal::derive(move || initial_sku.clone())
+                                        locale=locale.clone()
+                                    />
+                                    <a class="text-sm underline" href=href>{labels.reset}</a>
+                                }.into_any()
+                            }
+                        }}
+                        {purchase_category.map(|(name, href)| view! {
+                            <p class="flex min-w-0 flex-wrap items-baseline gap-x-1 text-sm text-muted-foreground">
+                                <span>{category_label}":"</span>
+                                <a href=href class=button_classes(
+                                    ButtonVariant::Link, Size::Md,
+                                    Some("h-auto min-w-0 max-w-full whitespace-normal p-0 text-start underline [overflow-wrap:anywhere]"),
+                                )>
+                                    <bdi dir="auto">{name}</bdi>
+                                </a>
+                            </p>
+                        })}
+                        {(!view_model.tags.is_empty()).then(|| view! {
+                            <p class="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                                {tags_label}": "
+                                {view_model.tags.into_iter().enumerate().map(|(index, tag)| view! {
+                                    {(index > 0).then_some(", ")}
+                                    {match tag.tag_id {
+                                        Some(id) => view! {
+                                            <a href=crate::core::catalog_tag_href(&tag_base, id)
+                                                class=button_classes(ButtonVariant::Link, Size::Md,
+                                                    Some("h-auto min-w-0 max-w-full whitespace-normal p-0 text-start underline [overflow-wrap:anywhere]"))>
+                                                <bdi dir="auto">{tag.name}</bdi>
+                                            </a>
+                                        }.into_any(),
+                                        None => view! { <bdi dir="auto" class="text-foreground">{tag.name}</bdi> }.into_any(),
+                                    }}
+                                }).collect_view()}
+                            </p>
                         })}
                     </div>
-                    <h3 class="break-words text-2xl font-bold text-foreground sm:text-3xl">{view_model.title}</h3>
-                    <p class="break-words text-xs font-medium text-muted-foreground">{view_model.seller_boundary}</p>
-                    {share_href.map(|href| view! { <ProductShare href locale=locale.clone() /> })}
-                </header>
-                <div class="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-                    <ProductGallery images=view_model.gallery product_id=gallery_product_id selected=initial_photo locale=locale.clone() />
                 </div>
-                <div class="min-w-0 space-y-3 self-start rounded-xl border border-border bg-card p-4 sm:p-6 lg:col-start-2 lg:row-start-2">
-                    <h4 class="text-lg font-semibold text-foreground">{purchase_label}</h4>
-                    {match buyer {
-                        Some(snapshot) => view! { <super::buyer::ProductBuyerIsland snapshot /> }.into_any(),
-                        None => {
-                            let loc = locale.as_deref();
-                            let msg = crate::core::buyer::error_message(crate::core::buyer::BuyerError::Projection, loc);
-                            let labels = crate::core::buyer::labels(loc);
-                            let href = crate::core::buyer::reset_href(&route_context);
-                            view! {
-                                <super::buyer::ProductAvailability
-                                    availability=Signal::derive(move || initial_availability.clone())
-                                    locale=locale.clone()
-                                />
-                                <rustok_ui_leptos::Alert>{msg}</rustok_ui_leptos::Alert>
-                                <a class="text-sm underline" href=href>{labels.reset}</a>
-                            }.into_any()
-                        }
-                    }}
-                </div>
+                {has_same_brand.then(|| view! {
+                    <SameBrandRail cards=same_brand route_base=brand_base locale=locale.clone() />
+                })}
             </div>
 
             {(has_description || has_specs).then(|| view! {
@@ -696,9 +855,6 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
                 <div data-product-recommendations-seed=recommendation_seed class="space-y-6">
                     {super::recommendations::rails(related_base, locale.clone(), related_currency, recommendations)}
                 </div>
-            })}
-            {(!same_brand.is_empty()).then(|| view! {
-                <SameBrandRail cards=same_brand route_base=brand_base locale=locale.clone() />
             })}
         </article>
     }.into_any()
@@ -752,7 +908,7 @@ fn ProductBreadcrumbs(label: String, crumbs: Vec<UiBreadcrumb>) -> impl IntoView
                         })}
                         {match crumb.href {
                             Some(href) => view! {
-                                <a href=href class="min-w-0 break-words rounded underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                                <a data-product-catalog-link="" href=href class="min-w-0 break-words rounded underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                                     {crumb.label}
                                 </a>
                             }.into_any(),
@@ -777,32 +933,32 @@ fn SameBrandRail(
 ) -> impl IntoView {
     let title = t(locale.as_deref(), "product.selected.sameBrand", "Same Brand");
     view! {
-        <section aria-label=title.clone() class="min-w-0 space-y-4 border-t border-border pt-6">
-            <h4 class="text-xl font-semibold text-foreground">{title}</h4>
-            <ul role="list" class="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
+        <aside aria-label=title.clone() class="min-w-0 space-y-3 rounded-lg border border-border bg-card p-3 sm:p-4">
+            <h4 class="text-base font-semibold text-foreground">{title}</h4>
+            <ul role="list" class="grid list-none gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-1">
                 {cards.into_iter().map(|card| {
                     let href = apply_ui_query_pairs(&route_base, &[("product_id", Some(card.id.to_string()))]);
                     view! {
                         <li class="min-w-0">
                             <Card class="h-full gap-0! overflow-hidden py-0!">
-                                <a href=href class="group block h-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
-                                    <div class="flex aspect-square items-center justify-center overflow-hidden bg-muted/30 p-3 sm:p-5">
+                                <a href=href class="group flex h-full items-center gap-2 rounded-xl p-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+                                    <div class="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded bg-muted/30">
                                         {if let Some(image) = card.primary_image.filter(|image| !image.url.trim().is_empty()) {
                                             view! { <img src=image.url alt=image.alt_text.unwrap_or_default() loading="lazy" class="h-full w-full object-contain" /> }.into_any()
                                         } else {
-                                            view! { <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Package class="size-10 text-muted-foreground" /> }.into_any()
+                                            view! { <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Package size=24 class="text-muted-foreground" /> }.into_any()
                                         }}
                                     </div>
-                                    <CardContent class="px-3! py-3">
-                                        <p class="break-words text-sm font-semibold text-foreground group-hover:underline">{card.title}</p>
-                                    </CardContent>
+                                    <span class="min-w-0 line-clamp-2 text-sm font-semibold text-foreground [overflow-wrap:anywhere] group-hover:underline group-focus-visible:underline">
+                                        {card.title}
+                                    </span>
                                 </a>
                             </Card>
                         </li>
                     }
                 }).collect_view()}
             </ul>
-        </section>
+        </aside>
     }
 }
 
@@ -860,13 +1016,13 @@ fn ProductGallery(
     selected: usize,
     locale: Option<String>,
 ) -> impl IntoView {
-    const FRAME: &str = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/30 p-4 sm:p-6";
+    const FRAME: &str = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-lg";
     let locale = locale.as_deref();
     let enlarge_label = t(locale, "product.selected.galleryEnlarge", "Open full-size photo (new tab)");
     if images.is_empty() {
         let empty = crate::i18n::t(locale, "product.selected.galleryEmpty", "No product photo");
         return view! {
-            <div class=format!("flex flex-col gap-3 text-sm text-muted-foreground {FRAME}")>
+            <div class=format!("flex flex-col gap-3 border border-border bg-muted/30 p-4 text-sm text-muted-foreground {FRAME}")>
                 <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Package class="size-12" />
                 <span>{empty}</span>
             </div>
@@ -881,7 +1037,7 @@ fn ProductGallery(
         let position = gallery_position(locale, 1, count);
         return view! {
             <div data-product-gallery=can_enlarge.then_some("true") data-product-gallery-label=open_label>
-                <ProductGalleryImage image=image.clone() frame=format!("flex {FRAME}") eager=true enlarge_label position />
+                <ProductGalleryImage image=image.clone() frame=format!("flex bg-card {FRAME}") eager=true enlarge_label position counter=format!("1 / {count}") />
                 {can_enlarge.then(|| view! {
                     <ProductGalleryDialog id=dialog_id locale=dialog_locale multiple=false />
                 })}
@@ -891,31 +1047,59 @@ fn ProductGallery(
 
     let title = crate::i18n::t(locale, "product.selected.galleryTitle", "Product photos");
     let image_label = crate::i18n::t(locale, "product.selected.galleryImage", "Image");
+    use rustok_ui_leptos::{Button, Icon, IconName};
+    let previous = t(locale, "product.selected.galleryPrevious", "Previous photo");
+    let next = t(locale, "product.selected.galleryNext", "Next photo");
+    const INLINE_ARROW: &str = "pointer-events-auto size-10 shrink-0 rounded-full bg-card/95";
     let group = format!("product-gallery-{product_id}");
-    // Native radios work in the SSR host before any buyer assets load. Each radio,
-    // full image and thumbnail label are siblings so the peer selectors stay local.
+    // The rail stays static: its overflow clips the thumbnails, not the
+    // absolute photo whose containing block is the outer fieldset. The grid
+    // spacer reserves that photo's square, even when the desktop rail is long.
+    // Each radio remains the photo's immediate sibling for native peer CSS and
+    // the existing SKU/lightbox bridge. Place it in-flow with its label so
+    // native keyboard selection can scroll the correct thumbnail into view.
     view! {
-        <div data-product-gallery=can_enlarge.then_some("true") data-product-gallery-label=open_label>
-        <fieldset class="grid min-w-0 grid-cols-4 gap-2 sm:grid-cols-6">
+        <div data-product-gallery="true" data-product-gallery-label=open_label>
+        <fieldset class="relative grid min-w-0 grid-cols-1 gap-2 md:grid-cols-[5rem_minmax(0,1fr)]">
             <legend class="sr-only">{title}</legend>
-            {images.into_iter().enumerate().map(|(index, image)| {
-                let id = crate::core::gallery_radio_id(&product_id, index);
-                let label = format!("{image_label} {}: {}", index + 1, image.alt_text);
-                let thumb_url = image.url.clone();
-                let featured = selected == index;
-                let enlarge_label = enlarge_label.clone();
-                let position = gallery_position(locale, index + 1, count);
-                view! {
-                    <div class="contents">
-                        <input id=id.clone() name=group.clone() type="radio" class="peer sr-only" checked=featured />
-                        <ProductGalleryImage image frame=format!("col-span-full row-start-1 hidden peer-checked:flex {FRAME}") eager=featured enlarge_label position />
-                        <label for=id class="flex aspect-square min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1.5 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
-                            <span class="sr-only">{label}</span>
-                            <img src=thumb_url alt="" loading="lazy" class="h-full w-full object-contain" />
-                        </label>
-                    </div>
-                }
-            }).collect_view()}
+            <div aria-hidden="true" class="pointer-events-none col-start-1 row-start-1 aspect-square w-full md:col-start-2"></div>
+            <div data-product-gallery-rail="true" class="col-start-1 row-start-2 flex min-h-0 min-w-0 gap-2 overflow-x-auto overflow-y-hidden p-1 md:row-start-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:[contain:size]">
+                {images.into_iter().enumerate().map(|(index, image)| {
+                    let id = crate::core::gallery_radio_id(&product_id, index);
+                    let label = format!("{image_label} {}: {}", index + 1, image.alt_text);
+                    let thumb_url = image.url.clone();
+                    let featured = selected == index;
+                    let enlarge_label = enlarge_label.clone();
+                    let position = gallery_position(locale, index + 1, count);
+                    view! {
+                        <div class="grid shrink-0">
+                            <input id=id.clone() name=group.clone() type="radio" data-product-gallery-radio="true"
+                                class="peer col-start-1 row-start-1 size-px self-center justify-self-center opacity-0" checked=featured />
+                            <ProductGalleryImage image
+                                frame=format!("absolute inset-x-0 top-0 hidden peer-checked:flex bg-card md:start-22 {FRAME}")
+                                eager=featured enlarge_label position counter=format!("{} / {count}", index + 1) />
+                            <label for=id class="col-start-1 row-start-1 flex size-16 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-border bg-card p-1 hover:border-primary peer-checked:border-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring md:size-14">
+                                <span class="sr-only">{label}</span>
+                                <img src=thumb_url alt="" loading="lazy" class="h-full w-full object-contain" />
+                            </label>
+                        </div>
+                    }
+                }).collect_view()}
+            </div>
+            <div data-product-gallery-inline-controls="true" hidden
+                class="pointer-events-none absolute inset-x-0 top-0 z-10 aspect-square md:start-22">
+                <p data-product-gallery-inline-position="true" role="status" aria-live="polite" aria-atomic="true" class="sr-only"></p>
+                <div class="absolute inset-x-0 top-1/2 flex -translate-y-1/2 items-center justify-between px-2 sm:px-3">
+                    <Button variant=ButtonVariant::Outline size=Size::Icon class=INLINE_ARROW
+                        aria_label=previous attr:data-product-gallery-inline-prev="true">
+                        <Icon name=IconName::ChevronLeft size=20 class="rtl:rotate-180" />
+                    </Button>
+                    <Button variant=ButtonVariant::Outline size=Size::Icon class=INLINE_ARROW
+                        aria_label=next attr:data-product-gallery-inline-next="true">
+                        <Icon name=IconName::ChevronRight size=20 class="rtl:rotate-180" />
+                    </Button>
+                </div>
+            </div>
         </fieldset>
         {can_enlarge.then(|| view! {
             <ProductGalleryDialog id=dialog_id locale=dialog_locale multiple=true />
@@ -931,29 +1115,41 @@ fn ProductGalleryImage(
     eager: bool,
     enlarge_label: String,
     position: String,
+    counter: String,
 ) -> impl IntoView {
+    let accessible_enlarge = if image.alt_text.trim().is_empty() {
+        enlarge_label.clone()
+    } else {
+        format!("{enlarge_label}: {}", image.alt_text)
+    };
+    let photo = view! {
+        <img
+            src=image.url
+            alt=image.alt_text
+            loading=if eager { "eager" } else { "lazy" }
+            attr:fetchpriority=if eager { "high" } else { "auto" }
+            class="h-full w-full object-contain"
+        />
+    };
     view! {
-        <figure data-product-gallery-frame="true" data-product-gallery-position=position class=format!("relative {frame}")>
-            <img
-                src=image.url
-                alt=image.alt_text
-                loading=if eager { "eager" } else { "lazy" }
-                attr:fetchpriority=if eager { "high" } else { "auto" }
-                class="h-full w-full object-contain"
-            />
-            {image.enlarge_href.map(|href| view! {
-                <a
-                    data-product-gallery-open="true"
-                    href=href
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label=enlarge_label.clone()
-                    title=enlarge_label
-                    class=button_classes(ButtonVariant::Outline, Size::Sm, Some("absolute end-3 bottom-3"))
-                >
-                    <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Search />
-                </a>
-            })}
+        <figure data-product-gallery-frame="true" data-product-gallery-position=position
+            data-product-gallery-counter=counter class=frame>
+            {match image.enlarge_href {
+                Some(href) => view! {
+                    <a
+                        data-product-gallery-open="true"
+                        href=href
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label=accessible_enlarge
+                        title=enlarge_label
+                        class="flex h-full w-full min-w-0 cursor-zoom-in items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                    >
+                        {photo}
+                    </a>
+                }.into_any(),
+                None => photo.into_any(),
+            }}
         </figure>
     }
 }
@@ -977,46 +1173,71 @@ fn ProductGalleryDialog(id: String, locale: Option<String>, multiple: bool) -> i
     let locale = locale.as_deref();
     let title = t(locale, "product.selected.galleryTitle", "Product photos");
     let title_id = format!("{id}-title");
+    let viewport_id = format!("{id}-viewport");
     let close = t(locale, "product.selected.galleryClose", "Close photo viewer");
     let previous = t(locale, "product.selected.galleryPrevious", "Previous photo");
     let next = t(locale, "product.selected.galleryNext", "Next photo");
     let original = t(locale, "product.selected.galleryOriginal", "Open original in new tab");
+    let zoom = t(locale, "product-selected-galleryZoom", "2× zoom");
+    let pan = t(locale, "product-selected-galleryPan", "Zoomed photo. Use the arrow keys to pan.");
+    let swipe_class = if multiple { "data-[zoomed=false]:[touch-action:pan-y_pinch-zoom]" } else { "" };
+    const TOOL: &str = "text-white hover:bg-white/15! hover:text-white! focus-visible:ring-white!";
+    const NAV: &str = "pointer-events-auto rounded-full bg-black/45 text-white hover:bg-black/70! hover:text-white! focus-visible:ring-white!";
     view! {
         <dialog
             id=id
             data-product-gallery-lightbox="true"
             aria-labelledby=title_id.clone()
-            class="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overflow-hidden overscroll-contain border-0 bg-background p-0 text-foreground backdrop:bg-black/80 [&:not([open])]:hidden"
+            class="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overflow-hidden overscroll-none border-0 bg-black p-0 text-white backdrop:bg-black [&:not([open])]:hidden"
         >
-            <div class="flex h-full min-h-0 flex-col gap-2">
-                <header class="flex min-w-0 items-center justify-between gap-2 border-b border-border px-3 py-2 sm:px-5">
-                    <h2 id=title_id class="min-w-0 truncate font-semibold">{title}</h2>
-                    <Button variant=ButtonVariant::Outline size=Size::Sm aria_label=close attr:data-lightbox-close="true">
-                        <Icon name=IconName::X size=20 />
-                    </Button>
+            <div class="flex h-full min-h-0 flex-col">
+                <header class="flex min-w-0 shrink-0 items-center justify-between gap-2 px-3 py-2 sm:px-5">
+                    <h2 id=title_id class="sr-only">{title}</h2>
+                    <span data-lightbox-counter="true" dir="ltr" aria-hidden="true" class="text-sm tabular-nums text-white/80"></span>
+                    <p data-lightbox-position="true" role="status" aria-live="polite" aria-atomic="true" class="sr-only"></p>
+                    <div class="flex shrink-0 items-center gap-1">
+                        <Button variant=ButtonVariant::Ghost size=Size::Icon aria_label=zoom.clone()
+                            class=format!("{TOOL} aria-pressed:bg-white/20")
+                            attr:title=zoom attr:data-lightbox-zoom="true" attr:aria-pressed="false" attr:aria-controls=viewport_id.clone()>
+                            <Icon name=IconName::Search size=20 />
+                        </Button>
+                        <span hidden>
+                            <a data-lightbox-original="true" target="_blank" rel="noopener noreferrer"
+                                aria-label=original.clone() title=original
+                                class=button_classes(ButtonVariant::Ghost, Size::Icon, Some(TOOL))>
+                                <Icon name=IconName::Eye size=20 />
+                            </a>
+                        </span>
+                        <Button variant=ButtonVariant::Ghost size=Size::Icon aria_label=close.clone()
+                            class=TOOL attr:title=close attr:data-lightbox-close="true">
+                            <Icon name=IconName::X size=20 />
+                        </Button>
+                    </div>
                 </header>
-                <div class="flex min-h-0 flex-1 items-center justify-center overflow-hidden px-2 sm:px-4">
-                    <img data-lightbox-image="true" alt="" class="h-full w-full object-contain" />
+                <div class="relative min-h-0 flex-1">
+                    <div
+                        id=viewport_id
+                        data-lightbox-viewport="true"
+                        attr:data-zoomed="false"
+                        tabindex="-1"
+                        class=format!("group relative h-full w-full overflow-hidden overscroll-none data-[zoomed=true]:overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white {swipe_class}")
+                    >
+                        <img data-lightbox-image="true" data-lightbox-pan-label=pan alt=""
+                            class="block h-full w-full max-w-none object-contain group-data-[zoomed=true]:h-[200%] group-data-[zoomed=true]:w-[200%]" />
+                    </div>
+                    {multiple.then(|| view! {
+                        <div class="pointer-events-none absolute inset-x-0 top-1/2 flex -translate-y-1/2 items-center justify-between px-2 sm:px-4">
+                            <Button variant=ButtonVariant::Ghost size=Size::Icon class=NAV
+                                aria_label=previous attr:data-lightbox-prev="true">
+                                <Icon name=IconName::ChevronLeft size=20 class="rtl:rotate-180" />
+                            </Button>
+                            <Button variant=ButtonVariant::Ghost size=Size::Icon class=NAV
+                                aria_label=next attr:data-lightbox-next="true">
+                                <Icon name=IconName::ChevronRight size=20 class="rtl:rotate-180" />
+                            </Button>
+                        </div>
+                    })}
                 </div>
-                <footer class="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border px-3 py-2">
-                    {multiple.then(|| view! {
-                        <Button variant=ButtonVariant::Outline size=Size::Sm aria_label=previous attr:data-lightbox-prev="true">
-                            <Icon name=IconName::ChevronLeft size=20 class="rtl:rotate-180" />
-                        </Button>
-                    })}
-                    <p data-lightbox-position="true" role="status" aria-live="polite" aria-atomic="true" class="min-w-24 text-center text-sm tabular-nums text-muted-foreground"></p>
-                    {multiple.then(|| view! {
-                        <Button variant=ButtonVariant::Outline size=Size::Sm aria_label=next attr:data-lightbox-next="true">
-                            <Icon name=IconName::ChevronRight size=20 class="rtl:rotate-180" />
-                        </Button>
-                    })}
-                    <span hidden>
-                        <a data-lightbox-original="true" target="_blank" rel="noopener noreferrer"
-                            class=button_classes(ButtonVariant::Ghost, Size::Sm, None)>
-                            {original}
-                        </a>
-                    </span>
-                </footer>
             </div>
         </dialog>
     }
@@ -1060,7 +1281,7 @@ fn CatalogSortMenu(route_context: UiRouteContext, catalog_base: String) -> impl 
                             &[("sort_by", Some(by.to_owned())), ("sort_direction", Some(direction.to_owned()))],
                         );
                         view! {
-                            <a href=href class="block rounded px-2 py-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">{label}</a>
+                            <a data-product-catalog-link="" href=href class="block rounded px-2 py-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">{label}</a>
                         }.into_any()
                     };
                     view! { <li>{choice}</li> }
@@ -1071,7 +1292,12 @@ fn CatalogSortMenu(route_context: UiRouteContext, catalog_base: String) -> impl 
 }
 
 #[component]
-fn CatalogRail(catalog: ProductList) -> impl IntoView {
+fn CatalogRail(
+    catalog: ProductList,
+    controls: crate::catalog_controls::CatalogListInput,
+    catalog_options: Resource<transport::TransportResult<crate::model::ProductCatalogSearchOptions>>,
+    catalog_facets: Resource<Option<transport::TransportResult<Vec<crate::model::ProductCatalogFacet>>>>,
+) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let route_segment = resolve_route_segment(route_context.route_segment.as_deref());
@@ -1095,6 +1321,76 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
         previous.map(|target| catalog_page_href(&route_context, &module_route_base, target));
     let next = next.map(|target| catalog_page_href(&route_context, &module_route_base, target));
     let pagination = catalog_pagination_labels(locale.as_deref());
+    let reset_filters = crate::core::catalog_zero_match_reset_href(&module_route_base, &controls, catalog.total);
+    let applied_search = crate::core::applied_catalog_search(&module_route_base, &controls).map(|applied| {
+        let label = t(locale.as_deref(), "product-list-applied-search", "Search");
+        let clear = t(locale.as_deref(), "product-list-clear-search", "Clear search");
+        view! {
+            <div class="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
+                <p class="min-w-0 max-w-full text-sm text-foreground [overflow-wrap:anywhere]">
+                    <span class="font-medium">{label}": "</span>
+                    <bdi dir="auto" class="break-words">{applied.query}</bdi>
+                </p>
+                <a data-product-catalog-link="" href=applied.clear_href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start"))>
+                    {clear}
+                </a>
+            </div>
+        }
+    });
+
+    let tag_filter = crate::core::clear_catalog_tag_href(&module_route_base, &controls).map(|href| {
+        let label = t(locale.as_deref(), "product-list-tag-filter", "Tag");
+        let remove = t(locale.as_deref(), "product-list-remove-tag", "Remove tag");
+        view! {
+            <a data-product-catalog-link="" href=href aria-label=remove
+                class=button_classes(ButtonVariant::Outline, Size::Sm,
+                    Some("h-auto max-w-full whitespace-normal text-start"))>
+                {label}
+                <Icon name=IconName::X size=14 class="shrink-0" />
+            </a>
+        }
+    });
+    let brand_filter = crate::core::clear_catalog_brand_href(&module_route_base, &controls).map(|href| {
+        let label = t(locale.as_deref(), "product-list-brand-filter", "Brand");
+        let remove = t(locale.as_deref(), "product-list-remove-brand", "Remove brand");
+        view! {
+            <a data-product-catalog-link="" href=href aria-label=remove
+                class=button_classes(ButtonVariant::Outline, Size::Sm,
+                    Some("h-auto max-w-full whitespace-normal text-start"))>
+                {label}
+                <Icon name=IconName::X size=14 class="shrink-0" />
+            </a>
+        }
+    });
+    let active_filters = if controls.attribute_filters.is_empty() {
+        None
+    } else {
+        let input = StoredValue::new((module_route_base.clone(), controls, locale.clone()));
+        let fallback = move || input.with_value(|(base, controls, locale)| {
+            active_attribute_filter_links(
+                crate::core::active_catalog_attribute_filters(base, controls, &[], &[]),
+                locale.as_deref(),
+            )
+        });
+        Some(view! {
+            <Suspense fallback=fallback>
+                {move || {
+                    let options = catalog_options.get().and_then(Result::ok);
+                    let facets = catalog_facets.get().flatten().and_then(Result::ok);
+                    input.with_value(|(base, controls, locale)| {
+                        active_attribute_filter_links(
+                            crate::core::active_catalog_attribute_filters(
+                                base, controls,
+                                facets.as_deref().unwrap_or_default(),
+                                options.as_ref().map(|options| options.attribute_options.as_slice()).unwrap_or_default(),
+                            ),
+                            locale.as_deref(),
+                        )
+                    })
+                }}
+            </Suspense>
+        })
+    };
 
     let results_title = view_model.title;
     let total_label = view_model.total_label;
@@ -1109,6 +1405,7 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
     };
 
     if view_model.show_empty_state {
+        let previous = if reset_filters.is_some() { None } else { previous };
         let empty_message = if previous.is_some() {
             pagination.empty_page
         } else {
@@ -1116,10 +1413,19 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
         };
         return view! {
             <div class="space-y-4">
+                {applied_search}
+                {tag_filter}
+                {brand_filter}
+                {active_filters}
                 {toolbar}
                 <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                     <p>{empty_message}</p>
-                    {previous.map(|href| view! { <a class="underline" href=href>{pagination.first_page}</a> })}
+                    {previous.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href>{pagination.first_page}</a> })}
+                    {reset_filters.map(|href| view! {
+                        <a data-product-catalog-link="" href=href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal"))>
+                            {t(locale.as_deref(), "product-list-reset-search-and-filters", "Reset search and filters")}
+                        </a>
+                    })}
                 </article>
             </div>
         }.into_any();
@@ -1137,24 +1443,74 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
         "page",
         "currency",
     ]
-    .map(|key| (key, read_route_query_value(&route_context, key)));
+    .map(|key| (key, read_route_query_value(&route_context, key)))
+    .into_iter()
+    .chain([("tag_id", route_context.query_value("tag_id").and_then(|tag| {
+        crate::catalog_controls::parse_catalog_tag_id(Some(tag)).ok().flatten().map(|id| id.to_string())
+    }))])
+    .chain([("brand_id", crate::catalog_controls::parse_catalog_brand_id(route_context.query_value("brand_id"))
+        .ok().flatten().map(|id| id.to_string()))])
+    .collect::<Vec<_>>();
 
     view! {
         <div class="space-y-4">
+            {applied_search}
+            {tag_filter}
+            {brand_filter}
+            {active_filters}
             {toolbar}
             <CatalogCardGrid items=view_model.items locale price_missing_label
                 catalog_query=catalog_query.to_vec() />
             {has_links.then(|| view! {
                 <nav aria-label=pagination.navigation class="flex items-center gap-4 text-sm">
-                    {previous.map(|href| view! { <a class="underline" href=href rel="prev">{pagination.previous_page}</a> })}
+                    {previous.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href rel="prev">{pagination.previous_page}</a> })}
                     <span>{catalog.page}</span>
-                    {next.map(|href| view! { <a class="underline" href=href rel="next">{pagination.next_page}</a> })}
+                    {next.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href rel="next">{pagination.next_page}</a> })}
                 </nav>
             })}
         </div>
     }.into_any()
 }
 
+
+fn active_attribute_filter_links(
+    filters: Vec<crate::core::ActiveCatalogAttributeFilter>,
+    locale: Option<&str>,
+) -> AnyView {
+    if filters.is_empty() {
+        return ().into_any();
+    }
+    let locale = locale.map(str::to_owned);
+    let heading = t(locale.as_deref(), "product-list-active-filters", "Active filters");
+    view! {
+        <nav aria-label=heading.clone() class="min-w-0 space-y-2">
+            <p class="text-sm font-medium text-foreground">{heading}</p>
+            <ul class="flex flex-wrap gap-2">
+                {filters.into_iter().map(|filter| {
+                    let label = format!("{}: {}", filter.code_label, filter.value_label);
+                    let remove = crate::i18n::format(
+                        locale.as_deref(), "product-list-remove-filter",
+                        Some(&rustok_ui_i18n::fluent_args!("filter" => label.clone())),
+                        &format!("Remove filter: {label}"),
+                    );
+                    view! {
+                        <li class="min-w-0 max-w-full">
+                            <a data-product-catalog-link="" href=filter.remove_href aria-label=remove
+                                class=button_classes(ButtonVariant::Outline, Size::Sm,
+                                    Some("h-auto max-w-full whitespace-normal text-start [overflow-wrap:anywhere]"))>
+                                <span class="min-w-0">
+                                    <bdi dir="auto">{filter.code_label}</bdi>": "
+                                    <bdi dir="auto">{filter.value_label}</bdi>
+                                </span>
+                                <Icon name=IconName::X size=14 class="shrink-0" />
+                            </a>
+                        </li>
+                    }
+                }).collect_view()}
+            </ul>
+        </nav>
+    }.into_any()
+}
 
 #[component]
 fn CatalogCardGrid(
@@ -1353,77 +1709,102 @@ pub fn ShopCatalogCategories(locale: String, catalog_href: String) -> impl IntoV
     }
 }
 
-/// One bounded Product owner read shared by the variants staged for this landing.
-#[derive(Clone, Copy)]
-pub struct ShopNewProductsSource(Resource<transport::TransportResult<ProductList>>);
-
-impl ShopNewProductsSource {
-    pub fn new(locale: String, limit: u64) -> Self {
-        let limit = crate::core::normalize_shop_preview_limit(limit);
-        Self(Resource::new_blocking(
-            move || (locale.clone(), limit),
-            |(locale, limit)| transport::fetch_shop_catalog(locale, limit),
-        ))
-    }
-}
-
-/// Newest published cards, without category, detail or quote reads.
+/// Newest published cards (optionally scoped to a category), without detail or quote reads.
 #[component]
 pub fn ShopNewProducts(
     locale: String,
     catalog_href: String,
     #[prop(default = crate::core::SHOP_PREVIEW_LIMIT)] limit: u64,
-    #[prop(optional_no_strip)] source: Option<ShopNewProductsSource>,
+    #[prop(optional_no_strip)] category_id: Option<String>,
 ) -> impl IntoView {
     let limit = crate::core::normalize_shop_preview_limit(limit);
-    let products = source.unwrap_or_else(|| ShopNewProductsSource::new(locale.clone(), limit)).0;
+    let request_key = (locale.clone(), limit, category_id.clone());
+    let products = Resource::new_blocking(
+        move || request_key.clone(),
+        |(locale, limit, category_id)| transport::fetch_shop_catalog(locale, limit, category_id),
+    );
+    // The optional directory lookup uses the same scoped Product owner as the
+    // Shop category cards. It never runs for an unfiltered or legacy block.
+    let category_directory = category_id.as_ref().map(|_| {
+        let category_locale = locale.clone();
+        Resource::new_blocking(move || category_locale.clone(), transport::fetch_shop_categories)
+    });
+    let category_id = StoredValue::new(category_id);
     let locale = StoredValue::new(locale);
     let catalog_href = StoredValue::new(catalog_href);
+    let title = locale.with_value(|locale| t(Some(locale), "product-shop-new-products", "New products"));
     let loading = move || locale.with_value(|locale| t(Some(locale), "product-shop-loading", "Loading catalog…"));
     view! {
-        <Suspense fallback=move || view! { <p role="status" class="text-sm text-muted-foreground">{loading()}</p> }>
-            {move || Suspend::new(async move {
-                let locale = locale.get_value();
-                match products.await {
-                    Ok(mut catalog) => {
-                        catalog.items.truncate(limit as usize);
-                        let view_model = catalog_href.with_value(|href| build_catalog_rail_view_model(
-                            href, &catalog.items, catalog.total, Some(&locale),
-                            build_product_catalog_rail_labels(Some(&locale)),
-                        ));
-                        let title = t(Some(&locale), "product-shop-new-products", "New products");
-                        let browse_catalog = (!view_model.items.is_empty()).then(|| {
+        <section class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-lg font-semibold text-foreground">{title}</h2>
+                <div class="flex flex-wrap items-center gap-2">
+                    {category_directory.map(|directory| view! {
+                        <Suspense fallback=|| ()>
+                            {move || Suspend::new(async move {
+                                let options = directory.await.ok()?;
+                                let id = category_id.get_value()?;
+                                let link = catalog_href.with_value(|href| {
+                                    crate::core::shop_arrivals_category_link(href, &id, &options)
+                                })?;
+                                let locale = locale.get_value();
+                                let label = crate::i18n::format(
+                                    Some(&locale),
+                                    "product-shop-browse-category",
+                                    Some(&rustok_ui_i18n::fluent_args!("category" => link.label.clone())),
+                                    &format!("Category: {}", link.label),
+                                );
+                                Some(view! {
+                                    <a href=link.href class=button_classes(ButtonVariant::Outline, Size::Sm,
+                                        Some("h-auto whitespace-normal text-start"))>
+                                        {label}
+                                    </a>
+                                })
+                            })}
+                        </Suspense>
+                    })}
+                    <Suspense fallback=|| ()>
+                        {move || Suspend::new(async move {
+                            let catalog = products.await.ok()?;
+                            if catalog.items.is_empty() { return None; }
                             let href = catalog_href.with_value(|href| {
-                                crate::catalog_controls::newest_published_catalog_href(href)
+                                crate::catalog_controls::newest_published_catalog_href(href, category_id.get_value())
                             });
-                            let label = t(Some(&locale), "product-shop-view-all-products", "View all products");
-                            view! {
+                            let label = locale.with_value(|locale| {
+                                t(Some(locale), "product-shop-view-all-products", "View all products")
+                            });
+                            Some(view! {
                                 <a href=href class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
                                     {label}
                                     <Icon name=IconName::ChevronRight class="rtl:rotate-180" />
                                 </a>
+                            })
+                        })}
+                    </Suspense>
+                </div>
+            </div>
+            <Suspense fallback=move || view! { <p role="status" class="text-sm text-muted-foreground">{loading()}</p> }>
+                {move || Suspend::new(async move {
+                    let locale = locale.get_value();
+                    match products.await {
+                        Ok(mut catalog) => {
+                            catalog.items.truncate(limit as usize);
+                            let view_model = catalog_href.with_value(|href| build_catalog_rail_view_model(
+                                href, &catalog.items, catalog.total, Some(&locale),
+                                build_product_catalog_rail_labels(Some(&locale)),
+                            ));
+                            if view_model.show_empty_state {
+                                view! { <p class="text-sm text-muted-foreground">{view_model.empty_message}</p> }.into_any()
+                            } else {
+                                view! { <CatalogCardGrid items=view_model.items locale=Some(locale)
+                                    price_missing_label=view_model.price_missing_label preview=true /> }.into_any()
                             }
-                        });
-                        let content = if view_model.show_empty_state {
-                            view! { <p class="text-sm text-muted-foreground">{view_model.empty_message}</p> }.into_any()
-                        } else {
-                            view! { <CatalogCardGrid items=view_model.items locale=Some(locale)
-                                price_missing_label=view_model.price_missing_label preview=true /> }.into_any()
-                        };
-                        view! {
-                            <section class="space-y-3">
-                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <h2 class="text-lg font-semibold text-foreground">{title}</h2>
-                                    {browse_catalog}
-                                </div>
-                                {content}
-                            </section>
-                        }.into_any()
+                        }
+                        Err(error) => view! { <ShopPreviewError locale categories=false error /> }.into_any(),
                     }
-                    Err(error) => view! { <ShopPreviewError locale categories=false error /> }.into_any(),
-                }
-            })}
-        </Suspense>
+                })}
+            </Suspense>
+        </section>
     }
 }
 

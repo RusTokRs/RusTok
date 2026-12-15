@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "contract_version": "order.checkout_payment_settlement.v1",
+  "contract_id": "order.checkout_payment_settlement",
   "owner": "order",
   "consumer": "commerce",
   "status": "source_ready_unvalidated",

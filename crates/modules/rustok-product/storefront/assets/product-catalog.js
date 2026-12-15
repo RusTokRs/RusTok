@@ -1,0 +1,185 @@
+// Progressive enhancement for the document-rendered Product catalog.
+// Server-rendered GET forms and links remain the source of discovery URLs.
+const catalogSelector = '[data-product-catalog-navigation="true"]';
+const formSelector = "form[data-product-catalog-form]";
+const linkSelector = "a[data-product-catalog-link]";
+const controlsSelector = "[data-product-catalog-controls]";
+const allowedKeys = new Set([
+    "search", "category_id", "tag_id", "brand_id", "attribute_filters", "sort_by", "sort_direction", "page", "currency",
+]);
+
+const route = new URL(location.href);
+let renderedUrl = route;
+let pending;
+
+function isCatalogUrl(url) {
+    if (url.origin !== route.origin || url.pathname !== route.pathname || url.username || url.password) return false;
+    const seen = new Set();
+    for (const key of url.searchParams.keys()) {
+        if (!allowedKeys.has(key) || seen.has(key)) return false;
+        seen.add(key);
+    }
+    return true;
+}
+
+function catalogRoot() {
+    const roots = document.querySelectorAll(catalogSelector);
+    return roots.length === 1 ? roots[0] : null;
+}
+
+function decoration(root) {
+    const slot = root.querySelector("[data-product-catalog-decoration]");
+    return slot?.childElementCount ? slot : null;
+}
+
+function sameDecorationScope(a, b) {
+    return ["category_id", "tag_id", "brand_id", "currency"].every(
+        (key) => a.searchParams.get(key) === b.searchParams.get(key),
+    );
+}
+
+function busy(root, loading) {
+    const results = root.querySelector("#product-results");
+    if (loading) results?.setAttribute("aria-busy", "true");
+    else results?.removeAttribute("aria-busy");
+    const status = root.querySelector("[data-product-catalog-pending]");
+    if (status) status.textContent = loading ? status.dataset.productCatalogPending : "";
+}
+
+async function visit(url, root, fromHistory = false) {
+    pending?.abort();
+    const controller = new AbortController();
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+    }, 15_000);
+    pending = controller;
+    const error = root.querySelector("[data-product-catalog-error]");
+    if (error) error.hidden = true;
+    busy(root, true);
+
+    try {
+        const request = new URL(url);
+        request.hash = "";
+        const response = await fetch(request, {
+            credentials: "same-origin",
+            headers: { Accept: "text/html" },
+            cache: "no-store",
+            redirect: "error",
+            signal: controller.signal,
+        });
+        if (!response.ok || response.url !== request.href ||
+            !/^text\/html(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
+            throw new Error("Catalog document unavailable");
+        }
+        const page = new DOMParser().parseFromString(await response.text(), "text/html");
+        if (controller.signal.aborted || pending !== controller || !root.isConnected) return;
+        const regions = page.querySelectorAll(catalogSelector);
+        const incoming = regions.length === 1 ? regions[0] : null;
+        const controls = root.querySelector(controlsSelector);
+        const nextControls = incoming?.querySelector(controlsSelector);
+        if (!controls || !nextControls || page.documentElement.lang !== document.documentElement.lang ||
+            !nextControls.querySelector("#product-results")) {
+            throw new Error("Catalog region unavailable");
+        }
+        const existingLayout = decoration(root);
+        const nextLayout = decoration(incoming);
+        // Published Page Builder layouts may contain per-document CSP styles or
+        // live blocks. Keep the mounted layout for ordinary filtering. Opening
+        // another published layout is document navigation, not a facet refresh.
+        if ((existingLayout || nextLayout) &&
+            (!existingLayout || !nextLayout || !sameDecorationScope(renderedUrl, url))) {
+            if (fromHistory) location.reload();
+            else location.assign(url.href);
+            return;
+        }
+        if (Array.from(incoming.querySelectorAll("script")).some((script) => !nextLayout?.contains(script))) {
+            throw new Error("Unexpected executable catalog content");
+        }
+
+        const replacement = existingLayout ? nextControls : incoming;
+        const replaced = existingLayout ? controls : root;
+        const restoreFocus = replaced.contains(document.activeElement);
+        if (!fromHistory && url.href !== location.href) history.pushState(null, "", url.href);
+        replaced.replaceWith(replacement);
+        renderedUrl = url;
+        document.title = page.title || document.title;
+        if (restoreFocus) nextControls.querySelector("#product-results").focus({ preventScroll: true });
+    } catch {
+        if ((controller.signal.aborted && !timedOut) || pending !== controller || !root.isConnected) return;
+        const retry = error?.querySelector(linkSelector);
+        if (retry) retry.href = url.href;
+        if (error) error.hidden = false;
+    } finally {
+        clearTimeout(timeout);
+        if (pending === controller) {
+            pending = undefined;
+            if (root.isConnected) busy(root, false);
+        }
+    }
+}
+
+if (isCatalogUrl(route) && catalogRoot()) {
+    document.addEventListener("click", (event) => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+            event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
+        const link = event.target.closest(linkSelector);
+        const root = catalogRoot();
+        if (!link || !root?.contains(link) || (link.target && link.target !== "_self") ||
+            link.hasAttribute("download")) return;
+        const url = new URL(link.href);
+        if (!isCatalogUrl(url) || url.hash) return;
+        event.preventDefault();
+        if (!pending) void visit(url, root);
+    });
+
+    document.addEventListener("submit", (event) => {
+        const form = event.target;
+        const root = catalogRoot();
+        if (event.defaultPrevented || !(form instanceof HTMLFormElement) ||
+            !form.matches(formSelector) || !root?.contains(form) || form.method !== "get" ||
+            (form.target && form.target !== "_self")) return;
+        const url = new URL(form.action);
+        url.search = new URLSearchParams(new FormData(form)).toString();
+        url.hash = "";
+        if (!isCatalogUrl(url)) return;
+        event.preventDefault();
+        if (!pending) void visit(url, root);
+    });
+
+    document.addEventListener("change", (event) => {
+        const select = event.target;
+        if (select instanceof HTMLSelectElement && select.name === "category_id" &&
+            select.form?.matches(formSelector) && catalogRoot()?.contains(select.form)) {
+            select.form.requestSubmit();
+        }
+    });
+
+    addEventListener("popstate", () => {
+        const root = catalogRoot();
+        const url = new URL(location.href);
+        if (!root) return;
+        if (!isCatalogUrl(url)) {
+            location.reload();
+            return;
+        }
+        if (url.search === renderedUrl.search) {
+            pending?.abort();
+            pending = undefined;
+            busy(root, false);
+            const error = root.querySelector("[data-product-catalog-error]");
+            if (error) error.hidden = true;
+            renderedUrl = url;
+            return;
+        }
+        void visit(url, root, true);
+    });
+
+    addEventListener("pagehide", () => {
+        pending?.abort();
+        pending = undefined;
+        const root = catalogRoot();
+        if (root) busy(root, false);
+    });
+}

@@ -137,7 +137,17 @@ the original combined **Live catalog**. Commerce and Product must be effectively
 enabled for the tenant, including at the authenticated insert/drop intent. Each
 block is a movable editor container without live buyer data. Publish the page and
 assign it to Shop to activate these blocks on either storefront. Dedicated
-blocks take precedence over the combined block.
+blocks take precedence over the combined block. The classic inspector lets
+authors set each dedicated New arrivals block's limit (4, 8, or 12) and
+optional structural category. The directory is supplied by the admitted
+Product owner, with Product Read and the document locale. A missing saved
+category is shown explicitly. Applying or clearing the filter edits only the
+Fly draft; save and publish before it reaches either storefront. Both
+storefronts use the selected category and its descendants, and the catalog link
+keeps that filter. The linked category name separately opens the category in
+the regular catalog without imposing the newest sort. Clearing returns to all
+categories. The combined block still
+uses eight unfiltered arrivals.
 
 ## Shared symbol review list
 

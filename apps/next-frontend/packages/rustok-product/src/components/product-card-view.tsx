@@ -18,13 +18,14 @@ export interface ProductCardProps {
   product: Pick<StorefrontProductListItem, "id" | "title" | "handle" | "primaryImage"> &
     Partial<Pick<StorefrontProductListItem, "vendor" | "productType" | "tags" | "priceFrom">>;
   showPrice?: boolean;
+  layout?: "grid" | "rail";
   locale: string;
   currencyCode?: string;
   catalogQuery?: CatalogQuery;
 }
 
 export function ProductCardView({
-  product, locale, currencyCode, catalogQuery, showPrice = true, labels,
+  product, locale, currencyCode, catalogQuery, showPrice = true, layout = "grid", labels,
 }: ProductCardProps & {
   labels: { saleBadge: string; bundleBadge: string; fromPrice: string; unpriced: string };
 }) {
@@ -34,14 +35,15 @@ export function ProductCardView({
     tags.some((tag) => tag.toLowerCase() === "bundle");
   const productUrl = storefrontProductHref(locale, product.handle, product.id, currencyCode, catalogQuery);
   const price = showPrice ? product.priceFrom : null;
+  const rail = layout === "rail";
 
   return (
     <article className="relative h-full min-w-0 overflow-hidden rounded-lg border border-border bg-card transition-colors hover:border-primary/50 focus-within:border-primary">
       <Link
         href={productUrl}
-        className="group flex h-full flex-col rounded-lg outline-offset-[-3px] focus-visible:outline-2 focus-visible:outline-ring"
+        className={`group flex h-full rounded-lg outline-offset-[-3px] focus-visible:outline-2 focus-visible:outline-ring ${rail ? "items-center gap-2 p-2" : "flex-col"}`}
       >
-        <div className="relative flex aspect-square items-center justify-center bg-muted/30 p-3 sm:p-5">
+        <div className={`relative flex aspect-square items-center justify-center bg-muted/30 ${rail ? "size-12 shrink-0 overflow-hidden rounded" : "p-3 sm:p-5"}`}>
           {product.primaryImage?.url ? (
             // Product media is resolved by the owner and may use a tenant-specific CDN.
             // eslint-disable-next-line @next/next/no-img-element
@@ -52,7 +54,7 @@ export function ProductCardView({
               className="h-full w-full object-contain"
             />
           ) : (
-            <Package aria-hidden="true" className="size-10 text-muted-foreground" />
+            <Package aria-hidden="true" className={rail ? "size-6 text-muted-foreground" : "size-10 text-muted-foreground"} />
           )}
           {(price?.onSale || isBundle) && (
             <div className="absolute inset-s-2 top-2 flex flex-wrap gap-1">
@@ -69,7 +71,7 @@ export function ProductCardView({
             </div>
           )}
         </div>
-        <div className="flex flex-1 flex-col gap-1 p-3 sm:p-4">
+        <div className={rail ? "flex min-w-0 flex-1 flex-col gap-1" : "flex flex-1 flex-col gap-1 p-3 sm:p-4"}>
           {product.vendor && (
             <p className="break-words text-xs text-muted-foreground">{product.vendor}</p>
           )}

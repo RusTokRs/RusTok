@@ -138,6 +138,7 @@ mod tests {
                 "success" => Ok(full_page(&request)),
                 _ => Ok(StorefrontProductList {
                     applied_brand_id: request.brand_id,
+                    applied_tag_id: request.query.tag_id,
                     items: vec![],
                     total: 0,
                     page: request.query.page,
@@ -151,6 +152,7 @@ mod tests {
     fn full_page(request: &FilteredPublishedProductsRequest) -> StorefrontProductList {
         StorefrontProductList {
             applied_brand_id: request.brand_id,
+            applied_tag_id: request.query.tag_id,
             items: vec![StorefrontProductListItem {
                 id: Uuid::from_u128(36),
                 status: ProductStatus::Active,
@@ -203,6 +205,7 @@ mod tests {
                 page: 835,
                 search: Some("50%".into()),
                 currency_code: Some("EUR".into()),
+                tag_id: Some(Uuid::from_u128(36)),
                 ..Default::default()
             },
         }
@@ -225,6 +228,7 @@ mod tests {
             .unwrap();
         assert_eq!(page.page, input.query.page);
         assert_eq!(page.applied_brand_id, input.brand_id);
+        assert_eq!(page.applied_tag_id, input.query.tag_id);
         assert_eq!(page.total, 0);
         assert!(page.items.is_empty());
 

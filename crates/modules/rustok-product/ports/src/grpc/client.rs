@@ -573,6 +573,7 @@ impl ProductCatalogReadPort for GrpcProductCatalogReadProvider {
         context: PortContext,
         request: StorefrontCatalogFacetsRequest,
     ) -> Result<Vec<StorefrontCatalogFacet>, PortError> {
+        let expected_brand_id = request.brand_id;
         let request = self.read_request(&context, &request)?;
         let response = self
             .client
@@ -581,7 +582,14 @@ impl ProductCatalogReadPort for GrpcProductCatalogReadProvider {
             .await
             .map_err(status_to_port_error)?
             .into_inner();
-        decode(&response.output_json)
+        let facets: Vec<StorefrontCatalogFacet> = decode(&response.output_json)?;
+        if facets.iter().any(|facet| facet.applied_brand_id != expected_brand_id) {
+            return Err(PortError::unavailable(
+                "product.brand_scope_unconfirmed",
+                "Product did not confirm the requested brand scope",
+            ));
+        }
+        Ok(facets)
     }
 
     async fn list_legacy_storefront_products(

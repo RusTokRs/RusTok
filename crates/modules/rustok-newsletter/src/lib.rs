@@ -50,20 +50,15 @@ mod contract_tests;
 
 // Deliberate public re-exports for crate consumers.
 pub use error::{NewsletterError, NewsletterResult};
-pub use model::{
-    CampaignStatus, ContentFetchRequest, ContentSourceSlug, NewsletterApiError,
-    NewsletterContentItem, SubscriberStatus,
-};
+pub use model::{CampaignStatus, SubscriberStatus};
 
 #[cfg(feature = "server")]
 pub use graphql::{NewsletterGraphqlRuntimeData, NewsletterGraphqlRuntimeError};
 #[cfg(feature = "server")]
 pub use module::NewsletterModule;
 #[cfg(feature = "server")]
-pub use ports::{
-    CampaignPortImpl, NewsletterCampaignPort, NewsletterSubscriberPort, SubscriberPortImpl,
-};
+pub use ports::{NewsletterSubscriberPort, SubscriberPortImpl};
 #[cfg(feature = "server")]
-pub use provider::{ContentProviderRegistry, NewsletterContentProvider};
+pub use provider::ContentProviderRegistry;
 #[cfg(feature = "server")]
 pub use services::{CampaignService, SubscriberService};

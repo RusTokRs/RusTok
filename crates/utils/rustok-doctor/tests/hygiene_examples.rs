@@ -1420,14 +1420,17 @@ fn run(value: String, bytes: &[u8]) {
     consume(&value.clone());
     consume(&value.to_owned());
     consume(&bytes.to_vec());
-    consume(&value.to_string());
     consume(value.to_owned().as_str());
     consume(bytes.to_vec().as_slice());
     consume(value.clone().as_ref());
     consume(value.clone());
     consume(value.to_owned());
     consume(value.to_owned().into_bytes());
+    consume(value.to_owned().len());
     consume(&value);
+}
+fn format_error(error: impl std::fmt::Display) {
+    consume(error.to_string().as_str());
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), source);
@@ -1437,14 +1440,14 @@ fn run(value: String, bytes: &[u8]) {
         .filter(|finding| finding.pattern_id == "P-RUST-UNNECESSARY-CLONE")
         .map(|finding| finding.line)
         .collect();
-    assert_eq!(clones, [3, 9]);
+    assert_eq!(clones, [3, 8]);
 
     let owned: Vec<_> = findings
         .iter()
         .filter(|finding| finding.pattern_id == "P-RUST-UNNECESSARY-OWNED-CONVERSION")
         .map(|finding| finding.line)
         .collect();
-    assert_eq!(owned, [4, 5, 6, 7, 8]);
+    assert_eq!(owned, [4, 5, 6, 7]);
 }
 
 #[test]
@@ -1694,6 +1697,18 @@ where
 {
     decode(input)
 }
+struct Parser;
+impl Parser {
+    fn parse_from_self<T: serde::de::DeserializeOwned>(&self) -> Result<T, Error> {
+        decode(self)
+    }
+    fn parse_from_typed_input<T: serde::de::DeserializeOwned>(
+        &self,
+        input: &str,
+    ) -> Result<T, Error> {
+        decode(input)
+    }
+}
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/serde_zero_copy.rs"), source);
     let lines: Vec<_> = findings
@@ -1701,7 +1716,7 @@ where
         .filter(|finding| finding.pattern_id == "P-RUST-ZERO-COPY-OPPORTUNITY")
         .map(|finding| finding.line)
         .collect();
-    assert_eq!(lines, [2, 5, 23, 26]);
+    assert_eq!(lines, [2, 5, 23, 26, 40]);
     assert!(
         findings
             .iter()
@@ -1730,4 +1745,1069 @@ fn run(value: String) {
         .map(|finding| finding.line)
         .collect();
     assert_eq!(lines, [3, 4]);
+}
+
+#[test]
+fn ast_rust_engineering_reports_packed_structs_and_unions_only() {
+    let source = r#"
+#[repr(packed)]
+struct Packed {
+    byte: u8,
+    word: u32,
+}
+#[repr(C, packed(2))]
+struct PackedC {
+    word: u16,
+    tail: u32,
+}
+#[repr(C)]
+struct NaturallyAligned {
+    byte: u8,
+    word: u32,
+}
+#[repr(align(64))]
+struct CacheAligned {
+    word: u64,
+}
+#[repr(C, packed)]
+union PackedUnion {
+    word: u32,
+    bytes: [u8; 4],
+}
+#[cfg(test)]
+#[repr(packed)]
+struct TestOnlyPacked {
+    value: u32,
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/layout.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-PACKED-LAYOUT-MISUSE")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [2, 7, 21]);
+    assert!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-PACKED-LAYOUT-MISUSE")
+            .all(
+                |finding| finding.confidence == rustok_doctor::Confidence::Heuristic
+                    && finding.evidence == rustok_doctor::Evidence::Ast
+            )
+    );
+}
+
+#[test]
+fn ast_rust_engineering_reviews_explicit_temporary_vec_collects() {
+    let source = r#"
+fn run(items: &[u32]) {
+    let count = items.iter().collect::<Vec<_>>().len();
+    let empty = items.iter().collect::<std::vec::Vec<_>>().is_empty();
+    let iter = items.iter().collect::<Vec<_>>().into_iter();
+    let materialized = items.iter().collect::<Vec<_>>();
+    let map = items.iter().collect::<HashSet<_>>().len();
+    let custom = items.iter().collect().len();
+    let slice = items.iter().collect::<Vec<_>>().as_slice();
+    let direct = items.iter().count();
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/collection.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [3, 4, 5]);
+}
+
+#[test]
+fn ast_rust_engineering_tracks_only_repeated_loop_regions() {
+    let source = r#"
+fn run(items: &mut Vec<u32>) {
+    items.shrink_to_fit();
+    for _ in { items.shrink_to_fit(); 0..2 } {
+        items.shrink_to_fit();
+        let later = || { items.shrink_to_fit(); items.remove(0); };
+        let future = async { items.shrink_to_fit(); items.remove(0); };
+        fn nested(items: &mut Vec<u32>) { items.shrink_to_fit(); items.remove(0); }
+        let repeated = || { for _ in 0..2 { items.shrink_to_fit(); } };
+        items.remove(0);
+    }
+    while { items.shrink_to_fit(); false } {}
+    items.shrink_to_fit();
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/buffers.rs"), source);
+    let shrinks: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-REPEATED-SHRINK-TO-FIT")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(shrinks, [5, 9, 12]);
+    let removals: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-VEC-FRONT-REMOVE")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(removals, [10]);
+}
+
+#[test]
+fn ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks() {
+    let source = r#"
+fn inspect(value: String) -> usize { value.len() }
+fn inspect_vec(value: Vec<u8>) -> bool { value.is_empty() }
+fn transfer(value: String) -> String { value }
+fn unknown(value: String) { consume(value); }
+fn shadow(value: String) { let value = 3; value.to_string(); }
+fn captured(value: String) { let later = move || value.len(); }
+fn opaque(value: String) { log!(value); value.len(); }
+pub fn api(value: String) -> usize { value.len() }
+async fn future(value: String) -> usize { value.len() }
+fn run() {
+    let owner = std::sync::Arc::new(String::new());
+    owner.as_ref();
+    let immediate = std::rc::Rc::new(3).as_ref().to_owned();
+    let shared = Arc::new(3);
+    shared.clone();
+    shared.as_ref();
+}
+fn stack() {
+    let buffer = [0u8; 65536];
+    let words: [u32; 16384] = make();
+    let small = [0u8; 65535];
+    let dynamic = [0u8; LIMIT];
+    let heap = vec![0u8; 100000];
+}
+type Nested = Arc<Box<u32>>;
+type Single = Arc<Mutex<Vec<u8>>>;
+type Custom = custom::Arc<Box<u32>>;
+type Scalar = std::sync::Mutex<bool>;
+type Counter = tokio::sync::Mutex<u64>;
+type Compound = Mutex<(bool, bool)>;
+type Wide = Mutex<u128>;
+#[repr(align(64))]
+struct Aligned(u8);
+#[repr(align(8))]
+struct Natural(u8);
+#[cfg(test)]
+struct TestOnly(Arc<Box<u8>>, Mutex<bool>);
+#[cfg(any(test, feature = "production"))]
+struct Mixed(Arc<Box<u8>>);
+#[cfg(all(test, feature = "optional"))]
+struct TestConditional(Arc<Box<u8>>);
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-OWNED-ARGUMENT-NOT-CONSUMED", &["fn inspect(", "fn inspect_vec("][..]),
+        ("P-RUST-REFERENCE-COUNTING-OVERUSE", &["let owner =", "let immediate ="][..]),
+        ("P-RUST-LARGE-STACK-ALLOCATION", &["let buffer =", "let words:"][..]),
+        ("P-RUST-UNNECESSARY-NESTED-INDIRECTION", &["type Nested", "struct Mixed"][..]),
+        ("P-RUST-LOCK-FOR-ATOMIC", &["type Scalar", "type Counter"][..]),
+        ("P-RUST-OVERALIGNMENT", &["#[repr(align(64))]"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_capacity_and_async_boundaries() {
+    let source = r#"
+type Large = smallvec::SmallVec<[u32; 256]>;
+type Small = SmallVec<[u8; 1023]>;
+type Unknown = SmallVec<[usize; 10000]>;
+type Custom = custom::SmallVec<[u8; 2048]>;
+fn buffers() {
+    let mut items = Vec::new();
+    for i in 0..64 { items.push(i); }
+    let mut small = Vec::new();
+    for i in 0..8 { small.push(i); }
+    let mut conditional = Vec::new();
+    for i in 0..64 { if ready(i) { conditional.push(i); } }
+    for _ in 0..10 {
+        let fresh = Vec::with_capacity(256);
+        let text = String::with_capacity(16);
+        let empty = Vec::with_capacity(0);
+        let lazy = || { let delayed = Vec::with_capacity(16); };
+    }
+}
+async fn run() {
+    futures::executor::block_on(work());
+    let later = || futures::executor::block_on(work());
+    tokio::task::spawn_blocking(|| pollster::block_on(work())).await;
+    fn sync() { pollster::block_on(work()); }
+    let future = async { pollster::block_on(work()); };
+    tokio::spawn(work()).await;
+    tokio::task::spawn(work()).await?;
+    let handle = tokio::spawn(work());
+    handle.await?;
+    let mut handles = Vec::new();
+    for item in items {
+        handles.push(tokio::spawn(work(item)));
+        custom::spawn(work(item)).await;
+    }
+}
+#[cfg(test)]
+trait Fixture {
+    async fn run() { pollster::block_on(work()); }
+}
+fn custom_methods(value: Custom) {
+    let borrowed = &value.clone(3);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/capacity.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-SMALLVEC-OVERUSE", &["type Large"][..]),
+        ("P-RUST-UNPLANNED-COLLECTION-GROWTH", &["let mut items ="][..]),
+        ("P-RUST-REUSE-HOT-ALLOCATIONS", &["let fresh =", "let text ="][..]),
+        ("P-RUST-BLOCK-ON-IN-ASYNC", &["futures::executor::block_on", "let future = async"][..]),
+        ("P-RUST-UNNECESSARY-TASK-SPAWN", &["tokio::spawn(work()).await", "tokio::task::spawn(work()).await"][..]),
+        ("P-RUST-UNBOUNDED-TASK-FANOUT", &["handles.push(tokio::spawn"][..]),
+        ("P-RUST-UNNECESSARY-CLONE", &[][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_api_and_async_mutex_candidates() {
+    let source = r#"
+fn dispatch(mode: &str) -> u8 {
+    match mode { // finite dispatch candidate
+        "read" => 1,
+        "write" => 2,
+        "delete" => 3,
+        _ => 0,
+    }
+}
+fn parse(value: &str) -> u8 {
+    match value { "yes" => 1, "no" => 2, _ => 0 }
+}
+pub fn external(mode: &str) -> u8 {
+    match mode { "read" => 1, "write" => 2, "delete" => 3, _ => 0 }
+}
+async fn count(state: &tokio::sync::Mutex<Vec<u8>>) -> usize {
+    state.lock().await.len() // short lock candidate
+}
+async fn other(state: &custom::Mutex<Vec<u8>>) -> usize {
+    state.lock().await.len()
+}
+async fn retain(state: &tokio::sync::Mutex<Vec<u8>>) {
+    let guard = state.lock().await;
+    use_guard(&guard).await;
+}
+async fn direct(state: &tokio::sync::Mutex<Vec<u8>>) -> bool {
+    tokio::sync::Mutex::lock(state).await.is_empty()
+}
+fn calls() {
+    execute(true, false);
+    config.set(false, true);
+    execute(true, 3, false);
+    execute(true);
+    let erased = load().map_err(|error| error.to_string());
+    let retained = load().map_err(|error| DomainError::from(error));
+    let unrelated = load().map_err(|error| other.to_string());
+    let custom = value.clone().as_str(1);
+    for item in items {
+        tracing::info!("{}", format!("item {item}"));
+        log::debug!("{}", format!("item {item}"));
+        tracing::info!("item {item}");
+        custom::info!("{}", format!("item {item}"));
+        let delayed = || { tracing::info!("{}", format!("item {item}")); };
+    }
+    tracing::info!("{}", format!("outside loop"));
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/api.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-STRINGLY-TYPED-API", &["match mode { // finite dispatch candidate"][..]),
+        ("P-RUST-ASYNC-MUTEX-OVERUSE", &["state.lock().await.len() // short lock candidate", "tokio::sync::Mutex::lock(state).await.is_empty()"][..]),
+        ("P-RUST-BOOLEAN-PARAMETER-TRAP", &["execute(true, false);", "config.set(false, true);"][..]),
+        ("P-RUST-ERROR-TYPE-ERASURE", &["let erased ="][..]),
+        ("P-RUST-ALLOCATING-TELEMETRY-HOTPATH", &["tracing::info!(\"{}\", format!(\"item {item}\"));", "log::debug!(\"{}\", format!(\"item {item}\"));"][..]),
+        ("P-RUST-UNNECESSARY-CLONE", &[][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers() {
+    let source = r#"
+fn duplicates<T: Send + Send, U: Clone>(value: T, other: U)
+where
+    T: Send + Sync,
+    U: Clone,
+{}
+fn lifetimes<T: 'static + 'static>(value: T) {}
+fn different<T: Send + Sync, U: Send>(value: T, other: U) {}
+fn associated<T: Iterator<Item = u8>>(value: T) where T: Iterator<Item = u8> {}
+fn qualified<T: std::marker::Send + core::marker::Send>(value: T) {}
+fn wrappers() {
+    let owned = std::borrow::Cow::<str>::Owned(String::new()).into_owned();
+    let borrowed = std::borrow::Cow::Borrowed("text").into_owned();
+    let custom = custom::Cow::Owned(value).into_owned();
+    let cell = std::cell::RefCell::new(value).into_inner();
+    let ufcs = core::cell::RefCell::into_inner(RefCell::new(value));
+    let shared = RefCell::new(value);
+    shared.borrow();
+    let extracted = shared.into_inner();
+    let custom_cell = custom::RefCell::new(value).into_inner();
+    let pinned = std::pin::Pin::into_inner(core::pin::Pin::new(pointer));
+    let used = Pin::new(pointer);
+    let extracted = Pin::into_inner(used);
+    let unsafe_pin = Pin::into_inner_unchecked(Pin::new_unchecked(pointer));
+    let same = u64::from(1u64);
+    let same_bool = core::primitive::bool::from(true);
+    let widened = u64::from(1u32);
+    let inferred = u64::from(value);
+    let custom_from = custom::u64::from(1u64);
+    let clone = &value.clone::<u32>();
+}
+#[cfg(test)]
+fn excluded<T: Send + Send>() { let c = RefCell::new(1).into_inner(); }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/wrappers.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-OVERGENERALIZED-GENERICS", &["fn duplicates", "T: Send + Sync,", "U: Clone,", "fn lifetimes"][..]),
+        ("P-RUST-REDUNDANT-COW", &["let owned ="][..]),
+        ("P-RUST-REDUNDANT-REFCELL", &["let cell =", "let ufcs ="][..]),
+        ("P-RUST-REDUNDANT-PIN", &["let pinned ="][..]),
+        ("P-RUST-IDENTITY-CONVERSION", &["let same =", "let same_bool ="][..]),
+        ("P-RUST-UNNECESSARY-CLONE", &[][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_concurrency_and_resource_bounds() {
+    let source = r#"
+fn channels() {
+    let unbounded = tokio::sync::mpsc::unbounded_channel::<u8>();
+    let standard = std::sync::mpsc::channel::<u8>();
+    let futures = futures::channel::mpsc::unbounded::<u8>();
+    let bounded = tokio::sync::mpsc::channel::<u8>(32);
+    let sync = std::sync::mpsc::sync_channel::<u8>(32);
+    let custom = custom::unbounded_channel::<u8>();
+    let recovered = std::sync::Mutex::lock(&state).unwrap_or_else(std::sync::PoisonError::into_inner);
+    let repaired = std::sync::Mutex::lock(&state).unwrap_or_else(|error| repair(error.into_inner()));
+    let unrelated = custom::Mutex::lock(&state).unwrap_or_else(PoisonError::into_inner);
+}
+fn resources() {
+    let once = tokio::runtime::Runtime::new();
+    for item in items {
+        let runtime = tokio::runtime::Runtime::new();
+        let thread = std::thread::spawn(move || work(item));
+        let delayed = || { let later = tokio::runtime::Runtime::new(); };
+        let fake = custom::thread::spawn(|| {});
+    }
+    for item in { let once = tokio::runtime::Runtime::new(); items } {}
+    loop { match attempt() { Ok(_) => break, Err(_) => continue } } // retry
+    loop { match attempt() { Ok(_) => break, Err(_) => { delay(); continue; } } }
+    for _ in 0..3 { match attempt() { Ok(_) => break, Err(_) => continue } }
+}
+async fn waiting() {
+    while pending() {} // busy
+    while pending() { core::hint::spin_loop(); } // busy
+    loop { std::hint::spin_loop(); } // busy
+    while pending() { notify().await; }
+    while pending().await {}
+    while ready!() {}
+    let delayed = || { while pending() {} };
+    #[cfg(test)]
+    while pending() {}
+}
+fn synchronous() { while pending() { std::hint::spin_loop(); } }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/concurrency.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-UNBOUNDED-CHANNEL", &["let unbounded =", "let standard =", "let futures ="][..]),
+        ("P-RUST-POISON-RECOVERY", &["let recovered ="][..]),
+        ("P-RUST-RUNTIME-CREATION-IN-LOOP", &["let runtime ="][..]),
+        ("P-RUST-THREAD-SPAWN-IN-LOOP", &["let thread ="][..]),
+        ("P-RUST-RETRY-WITHOUT-BOUND", &["loop { match attempt() { Ok(_) => break, Err(_) => continue } } // retry"][..]),
+        ("P-RUST-ASYNC-BUSY-WAIT", &["while pending() {} // busy", "while pending() { core::hint::spin_loop(); } // busy", "loop { std::hint::spin_loop(); } // busy"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_drop_cancellation_and_fallbacks() {
+    let source = r#"
+impl std::ops::Drop for Resource {
+    fn drop(&mut self) {
+        std::thread::sleep(duration);
+        std::fs::write(path, data);
+        futures::executor::block_on(close());
+        assert!(ready);
+        std::panic::panic_any(error);
+        let delayed = || { std::thread::sleep(duration); panic!("later"); };
+        fn nested() { std::thread::sleep(duration); panic!("later"); }
+        let future = async { std::thread::sleep(duration); };
+        custom::sleep(duration);
+        custom::panic!("custom");
+        #[cfg(test)]
+        std::thread::sleep(test_duration);
+        #[cfg(test)]
+        panic!("test only");
+    }
+}
+impl custom::Drop for Other {
+    fn drop(&mut self) { std::thread::sleep(duration); panic!("custom trait"); }
+}
+fn normal() { std::thread::sleep(duration); panic!("not a destructor"); }
+#[cfg(test)]
+impl Drop for Fixture {
+    fn drop(&mut self) { std::thread::sleep(duration); panic!("fixture"); }
+}
+async fn jobs() {
+    tokio::time::timeout(duration, tokio::task::spawn_blocking(work)).await;
+    tokio::task::spawn_blocking(work).abort();
+    tokio::time::timeout_at(deadline, tokio::runtime::Handle::spawn_blocking(&handle, work)).await;
+    let mut handle = tokio::task::spawn_blocking(work);
+    tokio::time::timeout(duration, &mut handle).await;
+    tokio::time::timeout(duration, tokio::spawn(future)).await;
+    custom::timeout(duration, tokio::task::spawn_blocking(work)).await;
+}
+fn fallbacks() {
+    let absent = std::fs::read_to_string(path).ok();
+    let ignored = std::fs::File::open(path).ok();
+    let kept = std::fs::read_to_string(path)?;
+    let custom = custom::fs::read(path).ok();
+    let eager = option.unwrap_or(Vec::with_capacity(64));
+    let eager_text = result.unwrap_or(format!("fallback {value}"));
+    let lazy = option.unwrap_or_else(|| Vec::with_capacity(64));
+    let cheap = option.unwrap_or(Vec::with_capacity(0));
+    let ordinary = option.unwrap_or(0);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/lifecycle.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-DROP-BLOCKING", &["std::thread::sleep(duration);", "std::fs::write(path, data);", "futures::executor::block_on(close());"][..]),
+        ("P-RUST-DROP-PANIC", &["assert!(ready);", "std::panic::panic_any(error);"][..]),
+        ("P-RUST-BLOCKING-TASK-CANCELLATION", &["tokio::time::timeout(duration, tokio::task::spawn_blocking", "tokio::task::spawn_blocking(work).abort()", "tokio::time::timeout_at(deadline, tokio::runtime::Handle::spawn_blocking"][..]),
+        ("P-RUST-IO-ERROR-DISCARDED", &["let absent =", "let ignored ="][..]),
+        ("P-RUST-EAGER-FALLBACK-ALLOCATION", &["let eager =", "let eager_text ="][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_iterator_and_conversion_candidates() {
+    let source = r#"
+fn iterators() {
+    let early = items.iter().cloned().filter(|value| keep(value));
+    let late = items.iter().filter(|value| keep(value)).cloned();
+    let copied = items.iter().copied().filter(|value| keep(value));
+    let exists = items.iter().filter(|value| keep(value)).count() > 0;
+    let empty = 0 == items.iter().count();
+    let exact = items.iter().count() > 4;
+    let unsupported = custom.count() == 0;
+    let chain = a.iter().chain(b.iter().collect::<Vec<_>>());
+    let zip = a.iter().zip(b.iter().collect::<std::vec::Vec<_>>());
+    let custom = b.iter().collect::<custom::Vec<_>>().into_iter();
+    let ordinary = a.iter().chain(b.iter());
+    values.sort();
+    values.sort(); // repeat
+    other.sort();
+    values.sort();
+    values.sort_unstable();
+}
+fn minimum() -> Option<u32> {
+    let mut values: Vec<u32> = load();
+    values.sort(); // endpoint
+    values.into_iter().next()
+}
+fn maximum() -> Option<u32> {
+    let mut values: std::vec::Vec<u32> = load();
+    values.sort_unstable(); // endpoint
+    values.into_iter().next_back()
+}
+fn retained() {
+    let mut values: Vec<u32> = load();
+    values.sort();
+    inspect(&values);
+    values.into_iter().next();
+}
+fn conversions() {
+    let value = serde_json::from_value(serde_json::to_value(source)?);
+    let text = serde_json::from_str(&serde_json::to_string(source)?);
+    let bytes = serde_json::from_slice(&serde_json::to_vec(source)?);
+    let custom = custom::from_value(serde_json::to_value(source)?);
+    let separate = serde_json::from_value(value);
+    for part in parts {
+        result = format!("{}{}", result, part); // rebuild
+        result = format!("{}{}", other, part);
+        result.push_str(part);
+        let delayed = || { result = format!("{}{}", result, part); };
+    }
+    result = format!("{}{}", result, part);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/iterators.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-CLONE-BEFORE-FILTER", &["let early ="][..]),
+        ("P-RUST-COUNT-FOR-EXISTENCE", &["let exists =", "let empty ="][..]),
+        ("P-RUST-INTERMEDIATE-COLLECT", &["let chain =", "let zip ="][..]),
+        ("P-RUST-REPEATED-SORT", &["values.sort(); // repeat"][..]),
+        ("P-RUST-SORT-FOR-EXTREMUM", &["values.sort(); // endpoint", "values.sort_unstable(); // endpoint"][..]),
+        ("P-RUST-JSON-ROUND-TRIP", &["let value = serde_json::from_value", "let text = serde_json::from_str", "let bytes = serde_json::from_slice"][..]),
+        ("P-RUST-STRING-REBUILD-IN-LOOP", &["result = format!(\"{}{}\", result, part); // rebuild"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_raw_ownership_and_initialization() {
+    let source = r#"
+fn ownership() {
+    Box::into_raw(value); // discarded
+    let _ = std::sync::Arc::into_raw(shared);
+    let retained = Box::into_raw(value);
+    custom::Box::into_raw(value);
+    std::mem::forget(Box::new(value));
+    core::mem::forget(std::rc::Rc::new(value));
+    custom::forget(Box::new(value));
+    std::mem::forget(existing);
+    let value = std::mem::ManuallyDrop::into_inner(core::mem::ManuallyDrop::new(value));
+    let manual = ManuallyDrop::new(value);
+    let retained = ManuallyDrop::into_inner(manual);
+    let custom = custom::ManuallyDrop::into_inner(ManuallyDrop::new(value));
+    let recovered = unsafe { Box::from_raw(alloc::boxed::Box::into_raw(value)) };
+    let reconstructed = unsafe { Arc::from_raw(retained) };
+    let other = unsafe { custom::Box::from_raw(Box::into_raw(value)) };
+}
+fn memory() {
+    let mut bytes = [0u8; 128];
+    bytes.fill(0); // duplicate
+    let mut needed = [0u8; 128];
+    use_buffer(&mut needed);
+    needed.fill(0);
+    let mut nonzero = [1u8; 128];
+    nonzero.fill(0);
+    let mut unknown = [0u8; LENGTH];
+    unknown.fill(0);
+    let immediate = unsafe { std::mem::MaybeUninit::<u32>::uninit().assume_init() };
+    let direct = unsafe { core::mem::MaybeUninit::assume_init(MaybeUninit::<u32>::uninit()) };
+    let initialized = unsafe { MaybeUninit::new(42u32).assume_init() };
+    let literal = unsafe { 42u32 };
+    unsafe {} // empty
+    unsafe { operation() };
+}
+#[cfg(test)]
+fn fixture() { Box::into_raw(value); }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/raw_memory.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-DISCARDED-RAW-OWNER", &["Box::into_raw(value); // discarded", "let _ = std::sync::Arc::into_raw"][..]),
+        ("P-RUST-FORGOTTEN-FRESH-OWNER", &["std::mem::forget(Box::new", "core::mem::forget(std::rc::Rc::new"][..]),
+        ("P-RUST-REDUNDANT-MANUALLYDROP", &["let value = std::mem::ManuallyDrop::into_inner"][..]),
+        ("P-RUST-RAW-OWNER-ROUND-TRIP", &["let recovered ="][..]),
+        ("P-RUST-REDUNDANT-ZERO-FILL", &["bytes.fill(0); // duplicate"][..]),
+        ("P-RUST-REDUNDANT-UNSAFE-BLOCK", &["let literal =", "unsafe {} // empty"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+    let immediate: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-MAYBEUNINIT-PROOF"
+            && finding.rule_name == "Fresh Uninitialized Storage Assumed Initialized")
+        .map(|finding| finding.line)
+        .collect();
+    let expected: Vec<_> = source.lines().enumerate()
+        .filter(|(_, line)| line.trim_start().starts_with("let immediate =")
+            || line.trim_start().starts_with("let direct ="))
+        .map(|(index, _)| index + 1).collect();
+    assert_eq!(immediate, expected);
+}
+
+#[test]
+fn ast_rust_engineering_reviews_numeric_integrity() {
+    let source = r#"
+fn numbers() {
+    let nan = value == f64::NAN;
+    let unordered = core::f32::NAN < value;
+    let correct = value.is_nan();
+    let custom = value == custom::f64::NAN;
+    let fraction = (3u32 / 2) as f64;
+    let fraction2 = (5u8 / 2u8) as f32;
+    let exact = (4u32 / 2) as f64;
+    let floating = 3f64 / 2f64;
+    let inferred = (3 / 2) as f64;
+    let dynamic = (count / total) as f64;
+    let wrapped = 255u8.wrapping_add(1);
+    let clamped = 0u16.saturating_sub(1);
+    let product = 200u8.saturating_mul(2);
+    let huge = 340282366920938463463374607431768211455u128.wrapping_add(1);
+    let fits = 5u8.wrapping_add(1);
+    let intentional = counter.wrapping_add(1);
+    let target_dependent = 0usize.saturating_sub(1);
+    let signed = 127i8.saturating_add(1);
+    for _ in 10..2 {} // reversed
+    for _ in 10u32..=2u32 {} // reversed
+    for _ in (2..10).rev() {}
+    for _ in 2..2 {}
+    for _ in start..end {}
+    let layout = std::alloc::Layout::from_size_align(count * std::mem::size_of::<T>(), alignment);
+    let layout2 = core::alloc::Layout::from_size_align(core::mem::size_of::<T>() * count, alignment);
+    let checked = std::alloc::Layout::from_size_align(count.checked_mul(std::mem::size_of::<T>())?, alignment);
+    let typed = std::alloc::Layout::array::<T>(count);
+    let custom = custom::Layout::from_size_align(count * std::mem::size_of::<T>(), alignment);
+    let seconds = std::time::Duration::from_secs(std::time::Duration::as_millis(&delay) as u64);
+    let nanos = core::time::Duration::from_nanos(core::time::Duration::as_secs(&delay));
+    let matching = std::time::Duration::from_millis(std::time::Duration::as_millis(&delay) as u64);
+    let converted = std::time::Duration::from_secs((std::time::Duration::as_millis(&delay) / 1000) as u64);
+    let custom = std::time::Duration::from_secs(custom::Duration::as_millis(&delay) as u64);
+    text.push_str(&custom::format!("x"));
+    text.push_str(&format!("x"), 1);
+    text.push_str::<u8>(&format!("x"));
+    text.push_str(&std::format!("x")); // real append
+}
+#[cfg(test)]
+fn fixture() {
+    let _ = value == f64::NAN;
+    let _ = 255u8.wrapping_add(1);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/numeric.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-NAN-COMPARISON", &["let nan =", "let unordered ="][..]),
+        ("P-RUST-INTEGER-DIVISION-BEFORE-FLOAT", &["let fraction =", "let fraction2 ="][..]),
+        ("P-RUST-LITERAL-OVERFLOW-POLICY", &["let wrapped =", "let clamped =", "let product =", "let huge ="][..]),
+        ("P-RUST-REVERSED-LITERAL-RANGE", &["for _ in 10..2", "for _ in 10u32..=2u32"][..]),
+        ("P-RUST-UNCHECKED-ALLOCATION-SIZE", &["let layout =", "let layout2 ="][..]),
+        ("P-RUST-DURATION-UNIT-MISMATCH", &["let seconds =", "let nanos ="][..]),
+        ("P-RUST-STRING-FORMAT-ALLOCATION", &["text.push_str(&std::format!"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_io_and_timer_boundaries() {
+    let source = r#"
+async fn io() {
+    let pattern = regex::Regex::new("fixed");
+    let mut interval = tokio::time::interval(period);
+    for input in inputs {
+        let compiled = regex::Regex::new("fixed");
+        let byte_pattern = regex::bytes::Regex::new(r"fixed");
+        let dynamic = regex::Regex::new(input);
+        let custom = custom::Regex::new("fixed");
+        let client = reqwest::Client::builder();
+        let blocking_client = reqwest::blocking::Client::builder();
+        std::io::Write::flush(&mut writer)?;
+        tokio::io::AsyncWriteExt::flush(&mut writer).await?;
+        let timer = tokio::time::interval(period);
+        let timer_at = tokio::time::interval_at(start, period);
+        interval.tick().await;
+        let delayed = || { regex::Regex::new("later"); };
+    }
+    for input in { let once = regex::Regex::new("once"); inputs } {}
+    let bytes = std::io::Read::bytes(std::fs::File::open(path)?);
+    let bytes2 = std::fs::File::open(path)?.bytes();
+    let buffered = std::io::Read::bytes(std::io::BufReader::new(std::fs::File::open(path)?));
+    let memory = std::io::Read::bytes(cursor);
+    let custom = custom::File::open(path)?.bytes();
+    let body = reqwest::get(url).await?.bytes().await?;
+    let text = reqwest::get(url).await?.text().await?;
+    let json = reqwest::get(url).await?.json::<Payload>().await?;
+    let stream = reqwest::get(url).await?.bytes_stream();
+    let elsewhere = response.bytes().await?;
+    let custom = custom::get(url).await?.bytes().await?;
+    #[cfg(test)]
+    regex::Regex::new("fixture");
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/io_review.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-REGEX-COMPILE-IN-LOOP", &["let compiled =", "let byte_pattern ="][..]),
+        ("P-CLIENT-PER-REQUEST", &["let client =", "let blocking_client ="][..]),
+        ("P-RUST-FLUSH-IN-LOOP", &["std::io::Write::flush", "tokio::io::AsyncWriteExt::flush"][..]),
+        ("P-RUST-INTERVAL-RECREATED-IN-LOOP", &["let timer =", "let timer_at ="][..]),
+        ("P-RUST-UNBUFFERED-FILE-BYTES", &["let bytes =", "let bytes2 ="][..]),
+        ("P-RUST-HTTP-FULL-BODY-BUFFER", &["let body =", "let text =", "let json ="][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_trivial_abstraction_boundaries() {
+    let source = r#"
+async fn constant() -> u32 { 42 }
+async fn unit() { () }
+pub async fn public_contract() -> u32 { 42 }
+#[allow(dead_code)]
+async fn attributed() -> u32 { 42 }
+async fn captures(value: u32) -> u32 { value }
+async fn actual() -> u32 { work().await }
+async fn generic<T>() -> u32 { 42 }
+async fn inferred() -> u32 { compute() }
+fn save(_value: Data) -> Result<(), Error> { Ok(()) }
+fn reset(_: Data, _mode: Mode) -> std::result::Result<(), Error> { Ok(()) }
+fn intentional(value: Data) -> Result<(), Error> { Ok(()) }
+fn no_input() -> Result<(), Error> { Ok(()) }
+pub fn public_noop(_value: Data) -> Result<(), Error> { Ok(()) }
+fn uses_input(_value: Data) -> Result<(), Error> { check(_value)?; Ok(()) }
+fn custom(_value: Data) -> custom::Result<(), Error> { Ok(()) }
+async fn wrappers(value: u32) {
+    let literal = async { 42u32 }.await;
+    let unit = async { () }.await;
+    let moving = async move { 42u32 }.await;
+    let work = async { load().await }.await;
+    let boxed = Box::pin(async { load().await }).await;
+    let boxed_move = std::boxed::Box::pin(async move { value }).await;
+    let stored = Box::pin(async { load().await });
+    let result = stored.await;
+    let custom = custom::Box::pin(async { load().await }).await;
+    let future = Box::pin(other_future).await;
+    let equal = if condition() { 42u32 } else { 42u32 };
+    let same_text = if ready { "same" } else { "same" };
+    let different = if ready { 1 } else { 2 };
+    let effects = if ready { work(); 1 } else { 1 };
+    let binding = if let Some(value) = value { 1 } else { 1 };
+}
+#[cfg(test)]
+async fn fixture() -> u32 { 42 }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/abstraction.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-CONSTANT-ASYNC-FUNCTION", &["async fn constant()", "async fn unit()"][..]),
+        ("P-RUST-IGNORED-ARGUMENT-SUCCESS", &["fn save(", "fn reset("][..]),
+        ("P-RUST-IMMEDIATE-CONSTANT-ASYNC", &["let literal =", "let unit ="][..]),
+        ("P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT", &["let boxed =", "let boxed_move ="][..]),
+        ("P-RUST-IDENTICAL-CONSTANT-BRANCHES", &["let equal =", "let same_text ="][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_stream_limits_and_repeated_io() {
+    let source = r#"
+async fn fetch() {
+    let first = reqwest::get("https://example.invalid/a").await?;
+    let second = reqwest::get("https://example.invalid/b").await?;
+    observe(&first, &second);
+    let repeated1 = reqwest::get("https://example.invalid/a").await?;
+    let repeated2 = reqwest::get("https://example.invalid/a").await?;
+    observe(&repeated1, &repeated2);
+    let dynamic1 = reqwest::get(url).await?;
+    let dynamic2 = reqwest::get(other_url).await?;
+    for item in items {
+        let same_file = tokio::fs::read("config.json").await?;
+        let same_open = std::fs::File::open("cache.bin")?;
+        let dynamic = tokio::fs::read(item).await?;
+        let custom = custom::fs::read("config.json").await?;
+        std::fs::File::sync_all(&file)?;
+        tokio::fs::File::sync_data(&file).await?;
+        let request = reqwest::get(url).await?;
+        let blocking_request = reqwest::blocking::get(url)?;
+        let delayed = || { std::fs::read("later"); };
+        let custom = custom::File::sync_all(&file);
+    }
+    for item in { let once = std::fs::read("once"); items } {}
+    std::fs::File::sync_all(&file)?; // outside
+    let count = std::io::Read::read_to_end(&mut std::fs::File::open(path)?, &mut buffer);
+    let socket = std::net::TcpStream::connect(address)?.read_to_string(&mut text);
+    let async_file = tokio::io::AsyncReadExt::read_to_end(&mut tokio::fs::File::open(path).await?, &mut buffer).await?;
+    let async_socket = tokio::net::TcpStream::connect(address).await?.read_to_end(&mut buffer).await?;
+    let bounded = std::fs::File::open(path)?.take(4096).read_to_end(&mut buffer);
+    let bounded_async = tokio::net::TcpStream::connect(address).await?.take(4096).read_to_end(&mut buffer).await?;
+    let stored = reader.read_to_end(&mut buffer);
+    let custom = custom::File::open(path)?.read_to_end(&mut buffer);
+    let custom = custom::Read::read_to_end(&mut std::fs::File::open(path)?, &mut buffer);
+    let odd = reqwest::get(url).await?.bytes::<u8>().await?;
+    let json = reqwest::get(url).await?.json::<Payload>().await?;
+}
+#[cfg(test)]
+async fn fixture() {
+    for item in items { let _ = tokio::fs::read("fixture").await; }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/io_limits.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-SEQUENTIAL-HTTP-GET", &["let second ="][..]),
+        ("P-RUST-REPEATED-FILE-READ", &["let same_file =", "let same_open ="][..]),
+        ("P-RUST-FILE-SYNC-IN-LOOP", &["std::fs::File::sync_all(&file)?;", "tokio::fs::File::sync_data(&file).await?;"][..]),
+        ("P-RUST-FULL-STREAM-BUFFER", &["let count =", "let socket =", "let async_file =", "let async_socket ="][..]),
+        ("P-CLIENT-PER-REQUEST", &["let request =", "let blocking_request ="][..]),
+        ("P-RUST-HTTP-FULL-BODY-BUFFER", &["let json ="][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| !line.contains("// outside") && expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup() {
+    let source = r#"
+fn collections() {
+    for key in keys {
+        let found = values.as_slice().contains(&key);
+        let indexed = set.contains(&key);
+        let deferred = || values.as_slice().contains(&key);
+    }
+    let once = values.as_slice().contains(&key);
+    let overlap = left.iter().filter(|item| right.as_slice().contains(*item));
+    let indexed = left.iter().filter(|item| set.contains(*item));
+    let unrelated = left.iter().filter(|item| right.as_slice().contains(&other));
+    let found = values.clone().into_iter().find(|item| matches(item));
+    let exists = values.clone().into_iter().any(|item| matches(item));
+    let borrowed = values.iter().find(|item| matches(item));
+    let needed = values.clone().into_iter().collect::<Vec<_>>();
+    values.sort_by_key(|item| item.to_string());
+    values.sort_unstable_by_key(|item| item.to_string());
+    values.sort_by_cached_key(|item| item.to_string());
+    values.sort_by_key(|item| item.id);
+    for item in source {
+        if !unique.contains(&item) { unique.push(item); } // dedup
+    }
+    for item in source {
+        if !unique.contains(&item) { other.push(item); }
+    }
+    for item in source {
+        if !unique.contains(&other) { unique.push(item); }
+    }
+    for item in source {
+        if seen.insert(item) { unique.push(item); }
+    }
+    if !map.contains_key(&key) { map.insert(key.clone(), value); } // same key
+    if !map.contains_key(&key) { map.insert(other_key, value); }
+    if !map.contains_key(&key) { mutate(); map.insert(key, value); }
+    if !map.contains_key(&key) { if ready { map.insert(key, value); } }
+    if !map.contains_key("literal") { map.insert("literal", value); } // same literal
+    if !map.contains_key("literal") { map.insert("different", value); }
+    if !map.contains_key(&key) { other.insert(key, value); }
+    if !map.as_ref().contains_key(&key) { map.as_mut().insert(key, value); }
+    if !map.contains_key(&key) { map.insert(key, value); } else { notify(); }
+}
+#[cfg(test)]
+fn fixture() {
+    for key in keys { values.as_slice().contains(&key); }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/algorithms.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-SLICE-MEMBERSHIP-IN-LOOP", &["let found = values.as_slice()"][..]),
+        ("P-RUST-LINEAR-MEMBERSHIP-FILTER", &["let overlap ="][..]),
+        ("P-RUST-CLONE-BEFORE-SEARCH", &["let found = values.clone()", "let exists ="][..]),
+        ("P-RUST-ALLOCATING-SORT-KEY", &["values.sort_by_key(|item| item.to_string())", "values.sort_unstable_by_key(|item| item.to_string())"][..]),
+        ("P-RUST-LINEAR-DEDUP-LOOP", &["if !unique.contains(&item) { unique.push(item); } // dedup"][..]),
+        ("P-RUST-HASHMAP-DOUBLE-LOOKUP", &["if !map.contains_key(&key) { map.insert(key.clone(), value); } // same key", "if !map.contains_key(\"literal\") { map.insert(\"literal\", value); } // same literal"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
+
+#[test]
+fn ast_rust_engineering_reviews_input_independent_contracts_and_forwarding() {
+    let source = r#"
+fn validate_payload(_payload: &Data) -> bool { true }
+fn authorize(_: User, _: Action) -> bool { false }
+fn validate_real(payload: &Data) -> bool { payload.is_valid() }
+fn validate_named(payload: &Data) -> bool { true }
+fn feature_disabled() -> bool { false }
+fn unrelated(_payload: &Data) -> bool { true }
+pub fn validate_public(_payload: &Data) -> bool { true }
+#[allow(dead_code)]
+fn validate_attributed(_payload: &Data) -> bool { true }
+fn lookup_record(_key: Key) -> Option<Data> { None }
+fn list_records(_: Query) -> Vec<Data> { Vec::new() }
+fn search_records(_query: Query) -> std::vec::Vec<Data> { vec![] }
+fn lookup_real(key: Key) -> Option<Data> { store.get(key) }
+fn lookup_custom(_key: Key) -> custom::Option<Data> { None }
+fn empty_default(_key: Key) -> Option<Data> { None }
+fn forwarding(value: Data, mode: Mode) -> Result<Data, Error> { backend::run(value, mode) }
+fn swapped(value: Data, mode: Mode) -> Result<Data, Error> { backend::run(mode, value) }
+fn changed(value: Data) -> Result<Data, Error> { backend::run(value.clone()) }
+fn local_call(value: Data) -> Result<Data, Error> { run(value) }
+pub fn public_forward(value: Data) -> Result<Data, Error> { backend::run(value) }
+impl Store for Adapter {
+    fn save(&self, _value: Data) -> Result<(), Error> { Ok(()) }
+    fn update(&mut self, _: Key, _: Data) -> Result<(), Error> { Ok(()) }
+    fn find_record(&self, _key: Key) -> Option<Data> { None }
+    fn validate_record(&self, _: &Data) -> bool { true }
+    fn flush(&self) -> Result<(), Error> { Ok(()) }
+    fn unrelated(&self, _: Data) -> Result<(), Error> { Ok(()) }
+    fn remove(&self, key: Key) -> Result<(), Error> { backend::remove(key) }
+}
+fn errors() {
+    let constant = operation().map_err(|_| "failed");
+    let variant = operation().map_err(|_| DomainError::Unavailable);
+    let sourced = operation().map_err(|error| DomainError::from(error));
+    let recorded = operation().map_err(|error| { record(error); DomainError::Unavailable });
+    let dynamic = operation().map_err(|_| classify());
+    let generic = operation().map_err::<Other>(|_| DomainError::Unavailable);
+}
+#[cfg(test)]
+fn validate_fixture(_: Data) -> bool { true }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/contracts.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-CONSTANT-VALIDATION", &["fn validate_payload(", "fn authorize(", "fn validate_record("][..]),
+        ("P-RUST-EMPTY-LOOKUP-CONTRACT", &["fn lookup_record(", "fn list_records(", "fn search_records(", "fn find_record("][..]),
+        ("P-RUST-PASSTHROUGH-FUNCTION", &["fn forwarding("][..]),
+        ("P-RUST-IGNORED-ARGUMENT-SUCCESS", &["fn save(", "fn update("][..]),
+        ("P-RUST-ERROR-CAUSE-DISCARDED", &["let constant =", "let variant ="][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
 }

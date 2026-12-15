@@ -3,7 +3,7 @@
   "module": "commerce",
   "role": "orchestrator_consumer",
   "status": "boundary_ready",
-  "contract_version": "commerce.checkout_orchestration.fba.v1",
+  "contract_id": "commerce.checkout_orchestration",
   "providers": [
     {
       "module": "pricing",
@@ -27,7 +27,7 @@
     },
     {
       "module": "inventory",
-      "contract_id": "inventory.reservation.v1",
+      "contract_id": "inventory.reservation",
       "registry": "crates/modules/rustok-inventory/contracts/inventory-fba-registry.json",
       "ports": [
         "InventoryReservationPort",
@@ -47,7 +47,7 @@
     },
     {
       "module": "order",
-      "contract_id": "order.checkout_completion.v1",
+      "contract_id": "order.checkout_completion",
       "registry": "crates/modules/rustok-order/contracts/order-fba-registry.json",
       "ports": [
         "CheckoutCompletionPort",
@@ -73,7 +73,7 @@
     },
     {
       "module": "payment",
-      "contract_id": "payment.checkout.v1+provider_spi.v1+provider_webhook_inbox.v1+refund_creation.v1+provider_outcome.v1+stripe_runtime.v1",
+      "contract_id": "payment.checkout",
       "registry": "crates/modules/rustok-payment/contracts/payment-fba-registry.json",
       "ports": [
         "PaymentCollectionPort",
@@ -103,7 +103,7 @@
     },
     {
       "module": "fulfillment",
-      "contract_id": "fulfillment.shipping_selection.v1+provider_spi.v1",
+      "contract_id": "fulfillment.shipping_selection",
       "registry": "crates/modules/rustok-fulfillment/contracts/fulfillment-fba-registry.json",
       "ports": [
         "ShippingSelectionPort",
@@ -145,7 +145,7 @@
     },
     {
       "module": "customer",
-      "contract_id": "customer.read_projection.v1",
+      "contract_id": "customer.read_projection",
       "registry": "crates/modules/rustok-customer/contracts/customer-fba-registry.json",
       "ports": [
         "CustomerReadPort"
@@ -164,7 +164,7 @@
     },
     {
       "module": "cart",
-      "contract_id": "cart.checkout.v2",
+      "contract_id": "cart.checkout",
       "registry": "crates/modules/rustok-cart/contracts/cart-fba-registry.json",
       "ports": [
         "CartCheckoutPort",
@@ -190,8 +190,8 @@
   "workflow_contracts": [
     {
       "owner": "order",
-      "contract_version": "order.checkout_compensation.v1",
-      "contract": "crates/modules/rustok-order/contracts/order-checkout-compensation-v1.json",
+      "contract_id": "order.checkout_compensation",
+      "contract": "crates/modules/rustok-order/contracts/order-checkout-compensation.json",
       "port": "CheckoutOrderCompensationPort",
       "operation": "compensate_checkout_order",
       "profile": "checkout_compensation_orchestration",
@@ -199,8 +199,8 @@
     },
     {
       "owner": "payment",
-      "contract_version": "payment.checkout_compensation.v1",
-      "contract": "crates/modules/rustok-payment/contracts/payment-checkout-compensation-v1.json",
+      "contract_id": "payment.checkout_compensation",
+      "contract": "crates/modules/rustok-payment/contracts/payment-checkout-compensation.json",
       "port": "CheckoutPaymentCompensationPort",
       "operation": "compensate_checkout_payment",
       "profile": "checkout_compensation_orchestration",
@@ -208,8 +208,8 @@
     },
     {
       "owner": "payment",
-      "contract_version": "payment.checkout_execution.v1",
-      "contract": "crates/modules/rustok-payment/contracts/payment-checkout-execution-v1.json",
+      "contract_id": "payment.checkout_execution",
+      "contract": "crates/modules/rustok-payment/contracts/payment-checkout-execution.json",
       "port": "CheckoutPaymentExecutionPort",
       "operations": [
         "prepare_checkout_collection",
@@ -222,8 +222,8 @@
     },
     {
       "owner": "fulfillment",
-      "contract_version": "fulfillment.checkout_execution.v1",
-      "contract": "crates/modules/rustok-fulfillment/contracts/fulfillment-checkout-execution-v1.json",
+      "contract_id": "fulfillment.checkout_execution",
+      "contract": "crates/modules/rustok-fulfillment/contracts/fulfillment-checkout-execution.json",
       "port": "CheckoutFulfillmentExecutionPort",
       "operations": [
         "ensure_checkout_fulfillments",
@@ -234,8 +234,8 @@
     },
     {
       "owner": "order",
-      "contract_version": "order.checkout_payment_settlement.v1",
-      "contract": "crates/modules/rustok-order/contracts/order-checkout-payment-settlement-v1.json",
+      "contract_id": "order.checkout_payment_settlement",
+      "contract": "crates/modules/rustok-order/contracts/order-checkout-payment-settlement.json",
       "port": "CheckoutOrderPaymentSettlementPort",
       "operation": "settle_checkout_payment",
       "profile": "checkout_payment_settlement",

@@ -25,12 +25,53 @@ Native Rust engineering checks are implemented in Doctor's own syn AST pass:
 borrowed clone/owned-conversion candidates (including immediate
 read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy
 opportunities, Box::leak lifetime escapes, temporary format! append,
-front-removal inside loops, a narrow contains_key/insert branch pattern,
-redundant collection boxing, LinkedList use, and unsafe memory/pinning
-operations. These are heuristic candidates, not type-resolved proofs. The
+explicit temporary Vec collection, front-removal and shrinking inside loops,
+a narrow contains_key/insert branch pattern,
+redundant collection boxing, LinkedList use, packed struct/union layout
+risks, and unsafe memory/pinning operations. These are heuristic candidates, not type-resolved proofs. The
 native checks do not invoke Clippy. The existing explicit Cargo-diagnostics
 input remains a separate optional adapter.
 
+Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
+
+
+Additional native candidates cover large SmallVec inline storage, repeated positive-capacity scratch-buffer construction, literal range Vec growth, qualified synchronous executor entry inside async bodies, immediately awaited Tokio tasks, and task handles accumulated in loops. They do not establish actual allocations, runtime bounds, or task cancellation equivalence.
+
+Native API and synchronization review also covers adjacent positional boolean literals, direct map_err-to-string closures, private borrowed-string dispatch over finite literal alternatives, immediate scalar inspection through explicitly spelled Tokio Mutex guards, and nested format! arguments in qualified log/tracing macros inside loops. These source candidates do not establish domain intent, cross-caller lock semantics, or measured telemetry cost.
+
+Native type-system review also detects exact repeated simple generic bounds (including repeated lifetimes), immediate Cow::Owned/into_owned, RefCell::new/into_inner and safe Pin::new/into_inner round trips, and primitive From calls on literals explicitly of the same type. These checks do not infer whether distinct bounds, dynamic dispatch, interior mutability, or pinning are necessary elsewhere.
+
+Native concurrency review also detects qualified unbounded channel constructors, immediate PoisonError::into_inner recovery on qualified standard lock acquisitions, runtime and OS thread construction in repeated loop regions, empty or spin-only async loop bodies, and a narrow immediate Result retry loop. These candidates do not prove absent backpressure, invalid protected state, unbounded concurrency, or lack of an operation-internal retry budget.
+
+Native lifecycle and failure review also recognizes qualified blocking calls and explicit panic/assertion sites in Drop bodies, direct abort or by-value timeout of a qualified spawn_blocking handle, direct ok() conversion of qualified standard filesystem results, and eager allocating unwrap_or fallbacks. These are local review candidates; deferred bodies, general cancellation ownership, external deadlines and error recovery require more context.
+
+Native iterator and transformation review also recognizes cloning before filtering, count comparisons used only for existence, adjacent same-receiver sorts, local typed Vec sorting immediately before endpoint consumption, direct serde_json round trips, and formatted string-prefix rebuilding in loops. Intermediate Vec collection review includes direct chain/zip arguments. These are local candidates; iterator effects, tie ordering, conversion validation and actual costs must be preserved.
+
+Native memory review also recognizes directly discarded Box/Rc/Arc into_raw results, immediately forgotten fresh owners, immediate raw ownership and ManuallyDrop round trips, repeated literal byte-array zero fills, and empty or literal-only unsafe blocks. The MaybeUninit proof rule distinguishes immediate uninit/assume_init from other initialization audit candidates. These checks do not resolve allocator contracts, pointer provenance, aliasing, type validity or arbitrary ownership flow.
+
+Native numeric review also detects direct NaN comparisons, non-integral literal unsigned division cast to float, literal arithmetic that exercises wrapping or saturation, direct count-times-size_of allocation layout products, reversed literal forward ranges in for loops, and mismatched units in qualified Duration accessor/constructor pairs. General overflow, inferred types, financial semantics, target widths and numeric precision remain owner or compiler review topics.
+
+Native I/O and timer review also detects repeated qualified literal regex compilation, qualified writer flush in loops, direct byte iteration over freshly opened standard files, repeated Tokio interval construction, and immediate full-body consumption of direct reqwest::get responses. The existing client lifecycle rule includes qualified reqwest builders in loops. Actual I/O cost, response limits, independent await ordering and connection ownership require additional context.
+
+Native abstraction review also recognizes attribute-free private argument-free constant async functions, immediately awaited non-move constant async blocks, directly awaited boxed concrete async blocks, identical literal/unit conditional branches, and private unit-result functions with explicitly ignored inputs and unconditional Ok(()). These candidates do not establish that a future contract, recursive boxing, condition evaluation or intentional no-op is unnecessary.
+
+Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
+
+Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures, and a narrow contains-before-push deduplication loop. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
+
+Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, private direct forwarding functions, and constant map_err replacements that discard the source. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
+
+Native logical review also recognizes direct self-comparisons, repeated and complementary simple predicates, repeated adjacent else-if conditions, same-name branch tails, discarded validation-like call results and arithmetic, opposite result guard outcomes, immediately shadowed configuration reads, and adjacent literal assignments to the same name. These remain heuristic: custom operators, intentional recovery, unit-returning validators, configuration precedence, and general state-transition ordering require owner evidence.
+
+Native local data-flow review additionally recognizes immediately overwritten arithmetic results, named validation results followed by unit success, discarded or named mutation results followed by unit success, guard/target mismatches, mutation before a rejecting validation on the same argument, and adjacent identical fallible mutation calls. It examines neighboring statements and bounded literal-binding gaps only; it does not infer binding aliases, receiver types, transaction ownership, compensating effects, or general control-flow reachability. Multi-step atomicity and compensation remain owner-review topics.
+
+Native lifecycle review additionally recognizes validation decisions replaced by boolean constants, stale checks before mutation, adjacent fallible mutations of one named target across distinct receivers, immediate reuse of a transaction-named receiver after finalization, direct retries on any error, and success-shaped fields set before fallible mutations. Existing overwritten-calculation and ignored-result-before-success checks also look across at most three unrelated literal bindings; all other intervening statements stop that scan. These patterns do not establish atomicity, compensation, idempotency, resolved types or actual external effects.
+
+Native branch and invariant review additionally recognizes direct match error-to-default/success fallback, validation-like unwrap_or(true), constant all/any predicates, filter_map closures that always discard elements, a narrow exclusive-upper-bound indexing gap, a pre-mutation clone returned after mutation, and a two-statement loop that returns success after its first mutation. Intentional fallback, predecessor return, empty-collection behavior, custom indexing, and complete multi-field validation remain owner-review topics; the checks do not infer type or domain invariants.
+
+Native domain-invariant review additionally recognizes rejecting guards that require two missing fields simultaneously, incompatible literal range rejection, same-field identity guards, explicit identity reset during named struct update, tenant_id initialized from another identity role, reciprocal field mappings, and inverted emptiness rejection followed by index zero. These checks do not establish mandatory fields, canonical identity types, tenant query isolation, domain-specific defaults or intentional adapter contracts.
+
+Native numerical review additionally recognizes mixed conventional time/storage suffixes, minor-unit money float casts, percentage division before float conversion, money rounding before cents scaling, direct unscaled percentage amount calculations, remaining-stock addition of consumption, unusual pagination offset operators, reversed elapsed subtraction, and checked arithmetic failure mapped to zero/default. Named roles, actual types, currencies, sign conventions and rounding policies are unresolved; intentional display conversions, signed deltas and normalized rates remain valid.
 
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
@@ -56,4 +97,9 @@ Imported findings cover the selected files and the build's active targets,
 features, and enabled lints. The input provides the lines of emitted diagnostics
 only. Run a fresh capture from the exact working tree when gating changes.
 Owner-aware data flow, dependency policy, API compatibility, and evidence from
-runtime or mutation tests remain separate verification steps.
+runtime or mutation tests remain separate verification steps. The local ownership
+checks do not resolve aliases, macro uses, caller contracts, or escaping borrows;
+actual stack and cache behavior remain outside the AST scanner. General async
+mutex guard lifetimes, generic abstraction cost, Deref intent, Default domain
+invariants, dynamic dispatch hotness, CPU-bound workload cost, and error type
+erasure across owner boundaries remain owner-review topics.

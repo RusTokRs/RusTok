@@ -21,7 +21,7 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use crate::error::{CommerceError, CommerceResult};
-use crate::ports::AsTaxonomyConnection;
+use crate::ports::{AsTaxonomyConnection, TaxonomyConnection};
 use crate::services::write_transaction::{
     ProductWriteTransaction, current_product_operation_id, record_product_operation_result,
 };
@@ -774,7 +774,10 @@ pub async fn product_category_image_owner_key(
     }
 
     async fn read<C: ConnectionTrait>(
-        conn: &C, tenant_id: Uuid, category_id: Uuid, lock: bool,
+        conn: &C,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        lock: bool,
     ) -> CommerceResult<Option<Uuid>> {
         let backend = conn.get_database_backend();
         let base = "SELECT id FROM catalog_categories WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL AND kind = 'structural'";
@@ -783,9 +786,16 @@ pub async fn product_category_image_owner_key(
         } else {
             base.to_owned()
         };
-        Ok(CategoryIdentity::find_by_statement(Statement::from_sql_and_values(
-            backend, sql, vec![tenant_id.into(), category_id.into()],
-        )).one(conn).await?.map(|row| row.id))
+        Ok(
+            CategoryIdentity::find_by_statement(Statement::from_sql_and_values(
+                backend,
+                sql,
+                vec![tenant_id.into(), category_id.into()],
+            ))
+            .one(conn)
+            .await?
+            .map(|row| row.id),
+        )
     }
 
     let id = match conn {

@@ -9,9 +9,13 @@
  */
 
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PublishedCategoryLayout } from "@rustok/pages-frontend";
 import { forLocale, getTranslations } from "@rustok/next-fluent/server";
+import { cleanStorefrontHref } from "@/shared/locale/public-path";
+import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
+import { localizedPath } from "@/shared/seo/site";
 import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
 import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
@@ -19,11 +23,16 @@ import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   buildCatalogFacetCodes,
   CatalogCategoryHeader,
+  CatalogReadUnavailable,
   fetchStorefrontCatalogFacets,
   loadStorefrontCatalog,
   normalizeCatalogSort,
   parseAttributeFilters,
   parseCatalogPage,
+  parseCatalogTagId,
+  parseCatalogBrandId,
+  catalogNavigationParams,
+  serializeAttributeFilters,
   ProductGrid,
 } from "@rustok/product-frontend";
 import type { ProductCatalogFacet } from "@rustok/product-frontend";
@@ -66,6 +75,10 @@ export default async function ProductsCatalogPage({
   const search = typeof query.search === "string" ? query.search : undefined;
   const categoryId =
     typeof query.category_id === "string" ? query.category_id : undefined;
+  const tagId = parseCatalogTagId(query.tag_id);
+  if (query.tag_id !== undefined && !tagId) notFound();
+  const brandId = parseCatalogBrandId(query.brand_id);
+  if (query.brand_id !== undefined && !brandId) notFound();
   const { sortBy, sortDirection } = normalizeCatalogSort(query.sort_by, query.sort_direction);
   const page = parseCatalogPage(query.page);
   const perPage = 12;
@@ -82,6 +95,8 @@ export default async function ProductsCatalogPage({
   const filter = {
     search,
     categoryId,
+    tagId,
+    brandId,
     sortBy,
     sortDirection,
     currencyCode,
@@ -94,6 +109,13 @@ export default async function ProductsCatalogPage({
     tenantSlug,
   );
   const catalogText = await getTranslations("Catalog");
+  const catalogPath = localizedPath(locale, "/products");
+  const catalogQuery = catalogNavigationParams({
+    categoryId: categoryId ?? "", tagId, brandId, currencyCode, sortBy, sortDirection,
+  }, serializeAttributeFilters(attributeFilters), search);
+  const retryPath = products.status === "rejected" && await readStorefrontLocaleMode() === "shopper"
+    ? cleanStorefrontHref(catalogPath, locale)
+    : catalogPath;
   const options = searchOptions.status === "fulfilled" ? searchOptions.value : null;
 
   // Facets describe the whole filtered catalog, so they are requested once per page render with
@@ -117,9 +139,11 @@ export default async function ProductsCatalogPage({
         <CatalogCategoryHeader
           locale={locale}
           categoryId={categoryId}
+          tagId={tagId}
+          brandId={brandId}
           categoryOptions={options?.categoryOptions}
           currencyCode={currencyCode}
-          decoration={products.status === "fulfilled" ? (
+          decoration={!tagId && !brandId && products.status === "fulfilled" ? (
             <Suspense fallback={null}>
               <PublishedCategoryLayout locale={locale} tenantSlug={tenantSlug} />
             </Suspense>
@@ -140,19 +164,23 @@ export default async function ProductsCatalogPage({
               perPage={products.value.perPage}
               hasNext={products.value.hasNext}
               locale={locale}
-              pagination={{ path: `/${encodeURIComponent(locale)}/products`, query }}
+              pagination={{ path: catalogPath, query: Object.fromEntries(catalogQuery) }}
               categoryOptions={options?.categoryOptions}
+              attributeOptions={options?.attributeOptions}
               currentSearch={search}
               currentCategory={categoryId}
+              currentTag={tagId}
+              currentBrand={brandId}
               currentSortBy={sortBy}
               currentSortDirection={sortDirection}
               currentAttributeFilters={attributeFilters}
               facets={facets}
+              facetsUnavailable={filtersUnavailable}
               currencyCode={currencyCode}
             />
           </>
         ) : (
-          <p role="alert">{catalogText("unavailable")}</p>
+          <CatalogReadUnavailable locale={locale} path={retryPath} page={page} controls={filter} />
         )}
       </div>
     </main>

@@ -69,7 +69,144 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["patterns"]["P-LINT-SUPPRESSION"], "source");
     assert_eq!(report["patterns"]["P-RUST-LOSSY-NUMERIC-CAST"], "compiler");
-    assert_eq!(report["patterns"]["P-RUST-POISON-RECOVERY"], "owner_review");
+    for rule in [
+        "P-RUST-UNBOUNDED-CHANNEL",
+        "P-RUST-POISON-RECOVERY",
+        "P-RUST-ASYNC-BUSY-WAIT",
+        "P-RUST-RETRY-WITHOUT-BOUND",
+        "P-RUST-RUNTIME-CREATION-IN-LOOP",
+        "P-RUST-THREAD-SPAWN-IN-LOOP",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    for rule in [
+        "P-RUST-DROP-BLOCKING",
+        "P-RUST-DROP-PANIC",
+        "P-RUST-BLOCKING-TASK-CANCELLATION",
+        "P-RUST-IO-ERROR-DISCARDED",
+        "P-RUST-EAGER-FALLBACK-ALLOCATION",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    for rule in [
+        "P-RUST-CLONE-BEFORE-FILTER",
+        "P-RUST-REPEATED-SORT",
+        "P-RUST-SORT-FOR-EXTREMUM",
+        "P-RUST-COUNT-FOR-EXISTENCE",
+        "P-RUST-JSON-ROUND-TRIP",
+        "P-RUST-STRING-REBUILD-IN-LOOP",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    for rule in [
+        "P-RUST-REDUNDANT-ZERO-FILL",
+        "P-RUST-DISCARDED-RAW-OWNER",
+        "P-RUST-FORGOTTEN-FRESH-OWNER",
+        "P-RUST-REDUNDANT-MANUALLYDROP",
+        "P-RUST-RAW-OWNER-ROUND-TRIP",
+        "P-RUST-REDUNDANT-UNSAFE-BLOCK",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    assert_eq!(report["patterns"]["P-RUST-RAW-POINTER-ALIASING"], "owner_review");
+    assert_eq!(report["patterns"]["P-RUST-UNBOUNDED-RAW-LIFETIME"], "owner_review");
+    for rule in [
+        "P-RUST-NAN-COMPARISON",
+        "P-RUST-INTEGER-DIVISION-BEFORE-FLOAT",
+        "P-RUST-LITERAL-OVERFLOW-POLICY",
+        "P-RUST-UNCHECKED-ALLOCATION-SIZE",
+        "P-RUST-REVERSED-LITERAL-RANGE",
+        "P-RUST-DURATION-UNIT-MISMATCH",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    for rule in [
+        "P-RUST-REGEX-COMPILE-IN-LOOP",
+        "P-RUST-FLUSH-IN-LOOP",
+        "P-RUST-UNBUFFERED-FILE-BYTES",
+        "P-RUST-INTERVAL-RECREATED-IN-LOOP",
+        "P-RUST-HTTP-FULL-BODY-BUFFER",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    for rule in [
+        "P-RUST-CONSTANT-ASYNC-FUNCTION",
+        "P-RUST-IMMEDIATE-CONSTANT-ASYNC",
+        "P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT",
+        "P-RUST-IDENTICAL-CONSTANT-BRANCHES",
+        "P-RUST-IGNORED-ARGUMENT-SUCCESS",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    for rule in [
+        "P-RUST-SEQUENTIAL-HTTP-GET",
+        "P-RUST-REPEATED-FILE-READ",
+        "P-RUST-FILE-SYNC-IN-LOOP",
+        "P-RUST-FULL-STREAM-BUFFER",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    for rule in [
+        "P-RUST-SLICE-MEMBERSHIP-IN-LOOP",
+        "P-RUST-LINEAR-MEMBERSHIP-FILTER",
+        "P-RUST-CLONE-BEFORE-SEARCH",
+        "P-RUST-ALLOCATING-SORT-KEY",
+        "P-RUST-LINEAR-DEDUP-LOOP",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    for rule in [
+        "P-RUST-CONSTANT-VALIDATION",
+        "P-RUST-EMPTY-LOOKUP-CONTRACT",
+        "P-RUST-PASSTHROUGH-FUNCTION",
+        "P-RUST-ERROR-CAUSE-DISCARDED",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
+    for rule in [
+        "P-RUST-LARGE-STACK-ALLOCATION",
+        "P-RUST-LOCK-FOR-ATOMIC",
+        "P-RUST-OVERALIGNMENT",
+        "P-RUST-OWNED-ARGUMENT-NOT-CONSUMED",
+        "P-RUST-REFERENCE-COUNTING-OVERUSE",
+        "P-RUST-UNNECESSARY-NESTED-INDIRECTION",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    for rule in [
+        "P-RUST-SMALLVEC-OVERUSE",
+        "P-RUST-REUSE-HOT-ALLOCATIONS",
+        "P-RUST-UNPLANNED-COLLECTION-GROWTH",
+        "P-RUST-BLOCK-ON-IN-ASYNC",
+        "P-RUST-UNNECESSARY-TASK-SPAWN",
+        "P-RUST-UNBOUNDED-TASK-FANOUT",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    for rule in [
+        "P-RUST-ASYNC-MUTEX-OVERUSE",
+        "P-RUST-BOOLEAN-PARAMETER-TRAP",
+        "P-RUST-STRINGLY-TYPED-API",
+        "P-RUST-ERROR-TYPE-ERASURE",
+        "P-RUST-ALLOCATING-TELEMETRY-HOTPATH",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    assert_eq!(report["patterns"]["P-RUST-DEFAULT-INVALID-STATE"], "owner_review");
+    for rule in [
+        "P-RUST-OVERGENERALIZED-GENERICS",
+        "P-RUST-REDUNDANT-COW",
+        "P-RUST-REDUNDANT-REFCELL",
+        "P-RUST-REDUNDANT-PIN",
+        "P-RUST-IDENTITY-CONVERSION",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    assert_eq!(report["patterns"]["P-RUST-DEREF-ABUSE"], "owner_review");
+    assert_eq!(report["patterns"]["P-RUST-DYNAMIC-DISPATCH-HOTPATH"], "owner_review");
+    assert_eq!(report["patterns"]["P-RUST-FALSE-SHARING"], "owner_review");
+    assert_eq!(report["patterns"]["P-RUST-STRUCT-LAYOUT-PADDING"], "owner_review");
     let total: u64 = ["source_rules", "compiler_rules", "owner_review"]
         .iter()
         .map(|&field| report[field].as_u64().unwrap())

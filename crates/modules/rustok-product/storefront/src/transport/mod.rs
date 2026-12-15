@@ -69,9 +69,10 @@ pub(crate) async fn fetch_shop_categories(
     ).await
 }
 
-pub(crate) async fn fetch_shop_catalog(locale: String, limit: u64) -> TransportResult<ProductList> {
+pub(crate) async fn fetch_shop_catalog(locale: String, limit: u64, category_id: Option<String>) -> TransportResult<ProductList> {
     let request = FetchRequest { locale: Some(locale), ..Default::default() };
-    fetch_catalog_list(&request, CatalogListInput::newest_published(), 1, limit).await
+    let controls = CatalogListInput { category_id, ..CatalogListInput::newest_published() };
+    fetch_catalog_list(&request, controls, 1, limit).await
 }
 
 pub async fn fetch_products(
@@ -111,10 +112,11 @@ pub async fn fetch_products(
                         native_locale,
                         native_currency,
                         false,
+                        true,
                     )
                 },
                 move || async move {
-                    graphql_adapter::fetch_product_detail(product_id, handle, request.locale, request.currency_code, false)
+                    graphql_adapter::fetch_product_detail(product_id, handle, request.locale, request.currency_code, false, true)
                         .await
                         .map_err(|error| preview_context.map_error(error))
                 },
@@ -151,10 +153,10 @@ pub(super) async fn refresh_recommendation_prices(
         "product",
         selected_transport_path(),
         move || native_server_adapter::fetch_product_detail(
-            Some(product_id), None, native_locale, native_currency, true,
+            Some(product_id), None, native_locale, native_currency, true, false,
         ),
         move || graphql_adapter::fetch_product_detail(
-            Some(product_id), None, locale, currency, true,
+            Some(product_id), None, locale, currency, true, false,
         ),
     ).await?;
     let Some(product) = detail else {

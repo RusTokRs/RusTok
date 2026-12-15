@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn capability_descriptor_fails_closed() {
         let descriptor = GroupCapabilityDescriptor::default();
-        assert_eq!(descriptor.contract_version, "groups.access.v1");
+        assert_eq!(descriptor.contract_id, "groups.access");
         assert_eq!(descriptor.private_content_fallback, "deny");
         assert!(!descriptor.implicit_transport_fallback);
         assert!(

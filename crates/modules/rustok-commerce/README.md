@@ -30,6 +30,23 @@ checkout orchestration or its Order runtime dependency. The
 through `marketplace-financial-migrations`. Historical DDL and dependency
 ordering are shared by both build paths.
 
+## Public Product brand identity
+
+The published `storefrontProduct` projection can select `primaryBrand { id name }`.
+The field resolves the product's sole primary association through Brand's localized
+owner read. Disabled, foreign, inactive, missing, and unavailable Brands yield
+`null` without interrupting Product detail. A channel must enable both Product
+and Brand. The field exposes no Brand metadata or media.
+
+## Exact storefront tag filter
+
+`storefrontProductCatalog` and `storefrontProductCatalogFacets` accept
+`filter: { tagId: UUID }`. The Product owner matches the exact tag attachment
+within the current tenant and normal storefront visibility. The filter
+intersects with category, text and attribute filters. It is not a tag-name
+search. `storefrontProduct.catalogTags { id name }` supplies the exact public
+attachments and localized labels for storefront links, without a second read.
+
 ## Purpose
 
 `rustok-commerce` is the `Ecommerce` umbrella/root module for RusToK's commerce family.

@@ -32,6 +32,7 @@
  */
 
 import {
+  MAX_GRID_FACETS,
   applyQueryPairs,
   buildFacetPanel,
   countLabel,
@@ -65,6 +66,8 @@ export const CATALOG_ATTRIBUTE_FILTERS_PARAM = "attribute_filters";
 export type CatalogFacetControls = {
   search?: string | null;
   categoryId?: string | null;
+  tagId?: string | null;
+  brandId?: string | null;
   sortBy?: string | null;
   sortDirection?: string | null;
   attributeFilters: readonly string[];
@@ -156,16 +159,18 @@ export function clearAttributeFilterCode(
  * Attribute codes the panel asks the owner to count, in catalog search-option order.
  *
  * The owner counts only the facets a client asks for, so the request is derived from the same
- * search options the storefront offers as filter inputs; blank codes and duplicates are dropped.
+ * search options the storefront offers as filter inputs. Normalize like the owner and cap the
+ * number sent, rather than sending a request the owner rejects for the whole catalog.
  */
 export function buildCatalogFacetCodes(
   options: ProductCatalogSearchOptions,
 ): string[] {
   const codes: string[] = [];
   for (const option of options.attributeOptions ?? []) {
-    const code = (option.value ?? "").trim();
-    if (code.length === 0 || codes.includes(code)) continue;
+    const code = normalizedAttributeCode(option.value);
+    if (!/^[a-z0-9_-]{1,128}$/.test(code) || codes.includes(code)) continue;
     codes.push(code);
+    if (codes.length === MAX_GRID_FACETS) break;
   }
   return codes;
 }
@@ -201,6 +206,46 @@ export function catalogFacetToSource(
     ...source,
     isTruncated: source.isTruncated || (facet.isTruncated ?? false)
   };
+}
+
+function displayFacetText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizedAttributeCode(code: unknown) {
+  return displayFacetText(code).replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+type ProductAttributeOptionLabel = { value: string; label: string };
+
+export function appliedCatalogAttributeChips(
+  filters: readonly string[],
+  facets: readonly ProductCatalogFacet[],
+  attributeOptions: readonly ProductAttributeOptionLabel[],
+) {
+  const chips: { code: string; value: string; attributeLabel: string; valueLabel: string }[] = [];
+  const seen = new Set<string>();
+  for (const entry of filters) {
+    const pair = parseAttributeFilter(entry);
+    if (!pair) continue;
+    const code = normalizedAttributeCode(pair.code);
+    const key = JSON.stringify([code, pair.value]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const matches = facets.filter((facet) => normalizedAttributeCode(facet?.code) === code);
+    const facet = matches.length === 1 ? matches[0] : null;
+    const options = attributeOptions.filter((option) => normalizedAttributeCode(option?.value) === code);
+    const buckets = Array.isArray(facet?.values)
+      ? facet.values.filter((bucket) => displayFacetText(bucket?.value) === pair.value)
+      : [];
+    chips.push({
+      code,
+      value: pair.value,
+      attributeLabel: displayFacetText(facet?.label) || (options.length === 1 ? displayFacetText(options[0].label) : "") || pair.code,
+      valueLabel: (buckets.length === 1 ? displayFacetText(buckets[0].label) : "") || pair.value,
+    });
+  }
+  return chips;
 }
 
 /** Query of the current catalog page without any attribute-filter selection. */
@@ -247,6 +292,8 @@ function buildCatalogQueryWithFilters(
   return applyQueryPairs(routeBase, [
     ["search", controls.search],
     ["category_id", controls.categoryId],
+    ["tag_id", controls.tagId],
+    ["brand_id", controls.brandId],
     ["sort_by", controls.sortBy],
     ["sort_direction", controls.sortDirection],
     [CATALOG_ATTRIBUTE_FILTERS_PARAM, serialized.length > 0 ? serialized : null],

@@ -213,3 +213,54 @@ async fn recovering_locale_listener_rotates_cache_even_at_same_generation() {
     assert!(health.is_ready());
     assert_eq!(request_locale(&app, &tenant_context).await, "fr");
 }
+
+#[tokio::test]
+#[serial_test::serial]
+async fn global_and_unknown_generation_keys_clear_all_locale_policies() {
+    let db = rustok_test_utils::db::setup_test_db_with_migrations::<Migrator>().await;
+    let tenant_a = insert_tenant(&db, "Global invalidation A").await;
+    let tenant_b = insert_tenant(&db, "Global invalidation B").await;
+    insert_locale(&db, tenant_a.id, "en", true, true).await;
+    insert_locale(&db, tenant_b.id, "en", true, true).await;
+    let tenant_a_context = tenant_context(&tenant_a);
+    let tenant_b_context = tenant_context(&tenant_b);
+    let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+    let app = locale_router(ctx.clone());
+    let cache = CacheService::from_url(None);
+    let health = Arc::new(TenantLocaleGenerationHealth::default());
+    let listener = TenantLocaleGenerationListener::new(ctx, cache.clone(), Arc::clone(&health));
+    listener.recover_if_advanced().await.unwrap();
+
+    for (key, before, after) in [
+        (PLATFORM_POLICY_INVALIDATION_KEY, "en", "fr"),
+        ("malformed-tenant-id", "fr", "de"),
+        ("00000000-0000-0000-0000-000000000000", "de", "es"),
+    ] {
+        assert_eq!(request_locale(&app, &tenant_a_context).await, before);
+        assert_eq!(request_locale(&app, &tenant_b_context).await, before);
+        replace_default_locale(&db, tenant_a.id, after).await;
+        replace_default_locale(&db, tenant_b.id, after).await;
+        let generation = cache
+            .bump_cache_backend_generation(TENANT_CACHE_BACKEND_PREFIX)
+            .await
+            .unwrap()
+            .generation;
+        let message = VersionedCacheInvalidation::new(
+            TENANT_CACHE_GENERATION_CHANNEL,
+            key,
+            generation,
+            generation,
+        )
+        .unwrap()
+        .to_message()
+        .unwrap();
+        listener.handle_message(message).await.unwrap();
+        assert_eq!(request_locale(&app, &tenant_a_context).await, after);
+        assert_eq!(request_locale(&app, &tenant_b_context).await, after);
+        assert_eq!(
+            listener.tracker.last_generation(TENANT_CACHE_GENERATION_CHANNEL),
+            Some(generation)
+        );
+        assert!(health.is_ready());
+    }
+}

@@ -11,13 +11,15 @@ pub(super) fn ProductBuyerIsland(snapshot: ProductBuyerSnapshot) -> impl IntoVie
     let encoded = match buyer::encode_snapshot(&snapshot) {
         Ok(encoded) => encoded,
         Err(error) => {
-            let availability = buyer::build_input(&snapshot.product, &snapshot.route, &snapshot.input)
-                .ok()
-                .and_then(|input| buyer::selected_availability(&snapshot.product, &input));
+            let input = buyer::build_input(&snapshot.product, &snapshot.route, &snapshot.input).ok();
+            let availability = input.as_ref().and_then(|input| buyer::selected_availability(&snapshot.product, input));
+            let sku = input.as_ref().and_then(|input| buyer::selected_sku(&snapshot.product, &input.values))
+                .map(str::to_owned);
             let message = buyer::error_message(error, locale.as_deref());
             return view! {
-                <ProductAvailability availability=Signal::derive(move || availability.clone()) locale />
+                <ProductAvailability availability=Signal::derive(move || availability) locale=locale.clone() />
                 <Alert>{message}</Alert>
+                <ProductSku sku=Signal::derive(move || sku.clone()) locale />
             }.into_any();
         }
     };
@@ -52,6 +54,9 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
     let snapshot = StoredValue::new(snapshot);
     let input = RwSignal::new(initial);
     let selected_axes = Memo::new(move |_| input.with(|input| input.values.clone()));
+    let sku = Signal::derive(move || snapshot.with_value(|snapshot| {
+        selected_axes.with(|values| buyer::selected_sku(&snapshot.product, values).map(str::to_owned))
+    }));
     let buyer_axes = Memo::new(move |_| {
         snapshot.with_value(|snapshot| buyer::axis_views(&snapshot.product, &selected_axes.get()))
     });
@@ -88,6 +93,21 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                         .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
                     {
                         radio.click();
+                    } else if let Some(section) = buyer_section.get_untracked() {
+                        // A single-photo gallery has no radio to emit the usual
+                        // gallery change. Signal only the matching Product mount.
+                        if let Ok(Some(article)) = section.closest("[data-product-detail-id]") {
+                            if article.get_attribute("data-product-detail-id").as_deref()
+                                == Some(snapshot.product.id.as_str())
+                            {
+                                if let Ok(Some(gallery)) = article.query_selector("[data-product-gallery]") {
+                                    let _ = gallery.set_attribute(
+                                        "data-product-gallery-sku",
+                                        selected.as_deref().unwrap_or(""),
+                                    );
+                                }
+                            }
+                        }
                     }
                 });
             }
@@ -359,24 +379,52 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
         });
     };
     view! {
-        <ProductAvailability availability=availability locale=availability_locale />
-        <section node_ref=buyer_section class="mt-6 space-y-4 border-t border-border pt-5" data-product-buyer="true" aria-busy=move || quote.get().is_none() || cart.busy.try_get().unwrap_or(true)>
+        <section node_ref=buyer_section class="min-w-0 space-y-4" data-product-buyer="true">
+            <div aria-busy=move || quote.get().is_none()>
+                <Suspense fallback=|| view! { <p id="product-buyer-status" aria-live="polite">"…"</p> }>
+                    {move || Suspend::new(async move {
+                        quote.await;
+                        view! {
+                            <div aria-live="polite" aria-atomic="true" class="space-y-2">
+                                {move || view_model.get().price.map(|price| view! {
+                                    <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                                        <p class="text-3xl font-bold text-foreground tabular-nums">{price.current}</p>
+                                        {price.compare_at.map(|(amount, label)| view! {
+                                            <span class="sr-only">{label}</span>
+                                            <del aria-hidden="true" class="text-base text-muted-foreground tabular-nums">{amount}</del>
+                                        })}
+                                        {price.discount.map(|discount| view! {
+                                            <span class="text-sm font-semibold text-foreground tabular-nums">{discount}</span>
+                                        })}
+                                    </div>
+                                })}
+                                <p id="product-buyer-status" class="text-sm text-muted-foreground">{move || view_model.get().status}</p>
+                                {move || view_model.get().observed_at.map(|time| view! {
+                                    <p class="text-xs text-muted-foreground">{labels.get_value().observation}" "<time datetime=time.clone()>{time.clone()}</time></p>
+                                })}
+                            </div>
+                        }
+                    })}
+                </Suspense>
+            </div>
+            <ProductAvailability availability=availability locale=availability_locale.clone() />
             {move || (!interactive.get()).then(|| view! { <Alert>{labels.get_value().javascript}</Alert> })}
             <div class="space-y-3">
                 <For each=move || snapshot.with_value(|snapshot| snapshot.product.variant_axes.clone()) key=|axis| axis.attribute_id.clone()
                     children=move |axis| view! { <BuyerAxisControl snapshot input generation attribute_id=axis.attribute_id label=axis.name locked sync_share_link buyer_axes /> } />
             </div>
-            <div class="grid gap-3 sm:grid-cols-2">
-                <div class="space-y-2" on:change=move |event| {
+            <div class="max-w-xs space-y-2" on:change=move |event| {
                     let next = buyer::change_currency(&input.get_untracked(), event_target_value(&event));
                     if let Some(refresh) = refresh_recommendations {
                         refresh.run(next.request.currency_code.clone());
                     }
                     change_input(input, generation, next);
                 }>
-                    <Label r#for="product-buyer-currency">{labels.get_value().currency}</Label>
-                    <Select id="product-buyer-currency" options=currency_options value=currency set_value=set_currency disabled=locked />
-                </div>
+                <Label r#for="product-buyer-currency">{labels.get_value().currency}</Label>
+                <Select id="product-buyer-currency" options=currency_options value=currency set_value=set_currency disabled=locked />
+            </div>
+            <div class="flex flex-col items-start gap-3 border-t border-border pt-4 sm:flex-row sm:flex-wrap sm:items-end"
+                aria-busy=move || cart.busy.try_get().unwrap_or(true)>
                 <div class="min-w-0 space-y-2">
                     <Label r#for="product-buyer-quantity">{labels.get_value().quantity}</Label>
                     <div class="grid max-w-52 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1">
@@ -404,17 +452,9 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                         ><span aria-hidden="true">"+"</span></Button>
                     </div>
                 </div>
+                <Button class="h-11!" on_click=Box::new(add) disabled=purchase_disabled
+                    loading=Signal::derive(move || cart.busy.try_get().unwrap_or(true))>{labels.get_value().add}</Button>
             </div>
-            <Suspense fallback=|| view! { <p aria-live="polite">"…"</p> }>
-                {move || Suspend::new(async move {
-                    quote.await;
-                    view! { <div aria-live="polite" aria-atomic="true" class="space-y-2">
-                    {move || view_model.get().price.map(|price| view! { <p class="text-2xl font-semibold">{price}</p> })}
-                    <p id="product-buyer-status" class="text-sm text-muted-foreground">{move || view_model.get().status}</p>
-                    {move || view_model.get().observed_at.map(|time| view! { <p class="text-xs text-muted-foreground">{labels.get_value().observation}" "<time datetime=time.clone()>{time.clone()}</time></p> })}
-                </div> }
-                })}
-            </Suspense>
             {move || {
                 let session = cart.session.get();
                 let is_added = session.phase == rustok_cart_storefront::core::BuyerCartPhase::Added;
@@ -454,9 +494,9 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                     view! { <Alert>{notice}</Alert> }.into_any()
                 })
             }}
+            <ProductSku sku=sku locale=availability_locale />
             {move || (cart.quote_context_ready() && link_error.get()).then(|| view! { <Alert>{labels.get_value().link_error}</Alert> })}
             <div class="flex flex-wrap gap-2">
-                <Button on_click=Box::new(add) disabled=purchase_disabled loading=Signal::derive(move || cart.busy.try_get().unwrap_or(true))>{labels.get_value().add}</Button>
                 {move || view_model.get().unavailable.then(|| view! { <Button variant=ButtonVariant::Outline disabled=locked on_click=Box::new(move || generation.update(|value| *value = value.saturating_add(1)))>{labels.get_value().retry}</Button> })}
                 {move || view_model.get().preview.then(|| view! { <Button variant=ButtonVariant::Outline disabled=locked on_click=Box::new(move || change_input(input, generation, buyer::ordinary_context(&input.get_untracked())))>{labels.get_value().ordinary}</Button> })}
                 {move || cart.session.get().cart.map(|cart| {
@@ -491,32 +531,36 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
 
 #[component]
 pub(super) fn ProductAvailability(
-    #[prop(into)] availability: Signal<Option<buyer::SelectedAvailability>>,
+    #[prop(into)] availability: Signal<Option<buyer::Availability>>,
     locale: Option<String>,
 ) -> impl IntoView {
-    let sku_label = buyer::labels(locale.as_deref()).sku;
     view! {
         <div role="status" aria-atomic="true">
-            {move || availability.get().map(|selection| {
-                let variant = match selection.availability {
+            {move || availability.get().map(|availability| {
+                let variant = match availability {
                     buyer::Availability::InStock => BadgeVariant::Success,
                     buyer::Availability::OutOfStock => BadgeVariant::Destructive,
                     buyer::Availability::AvailableToOrder => BadgeVariant::Info,
                     buyer::Availability::QuantityUnavailable => BadgeVariant::Warning,
                 };
-                let sku_label = sku_label.clone();
-                let label = selection.availability.label(locale.as_deref());
-                view! {
-                    <div class="flex flex-wrap items-center gap-2">
-                        {selection.sku.map(|sku| view! {
-                            <p class="text-sm">{sku_label}": "<span class="font-mono">{sku}</span></p>
-                        })}
-                        <Badge variant=variant size=Size::Sm>{label}</Badge>
-                    </div>
-                }
+                let label = availability.label(locale.as_deref());
+                view! { <Badge variant=variant size=Size::Sm>{label}</Badge> }
             })}
         </div>
     }
+}
+
+#[component]
+pub(super) fn ProductSku(
+    #[prop(into)] sku: Signal<Option<String>>,
+    locale: Option<String>,
+) -> impl IntoView {
+    let label = StoredValue::new(buyer::labels(locale.as_deref()).sku);
+    move || sku.get().map(|sku| view! {
+        <p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {label.get_value()}": "<bdi dir="auto" class="font-mono text-foreground">{sku}</bdi>
+        </p>
+    })
 }
 
 #[component]

@@ -119,6 +119,11 @@ For the published Shop home only, Pages may pass a trusted Product preview to
 landing body. The nonce-bearing bridge moves the appropriate sections into
 the first usable dedicated slots in document order. New arrivals recognizes
 `new-products-4-v1`, `new-products-v1` (8), and `new-products-12-v1` as
-one slot kind. Without a dedicated slot, legacy `v1` still mounts categories
-and eight arrivals. The bridge does not interpret marker content as host data;
-no other landing, editor, or disabled owner can supply this composition.
+one slot kind. A dedicated slot may carry the inert
+`data-rustok-shop-category` attribute with a canonical non-nil category UUID.
+An absent or empty attribute means no filter; malformed dedicated slots are
+ineligible. Product resolves that category and its descendants in the current
+catalog scope; the marker grants no access or change of scope. Without a
+dedicated slot, legacy `v1` still mounts categories and eight unfiltered
+arrivals. No other landing, editor, or disabled owner can supply this
+composition.

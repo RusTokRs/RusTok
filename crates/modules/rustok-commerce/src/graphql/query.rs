@@ -2508,7 +2508,7 @@ impl CommerceQuery {
                 port_context.clone(),
                 rustok_product::StorefrontProductProjectionRequest {
                     subject,
-                    locale: Some(locale),
+                    locale: Some(locale.clone()),
                     fallback_locale: Some(tenant.default_locale.clone()),
                     public_channel_slug,
                 },
@@ -2522,7 +2522,27 @@ impl CommerceQuery {
                 ))
             })?;
 
-        Ok(product.map(Into::into))
+        Ok(product.map(|mut product| {
+            let admitted = product.tenant_id == tenant_id
+                && product.status == rustok_product::ProductStatus::Active
+                && product.published_at.is_some()
+                && id.is_none_or(|expected| product.id == expected);
+            let tags = if admitted {
+                std::mem::take(&mut product.storefront_catalog_tags)
+            } else {
+                Vec::new()
+            };
+            let mut view = GqlProduct::from(product);
+            view.storefront_brand_locale = admitted.then_some(locale);
+            view.catalog_tags = tags.into_iter().filter_map(|tag| {
+                let name = tag.name.trim();
+                (!tag.id.is_nil() && !name.is_empty()).then(|| super::GqlStorefrontCatalogTag {
+                    id: tag.id,
+                    name: name.to_owned(),
+                })
+            }).collect();
+            view
+        }))
     }
 
     async fn storefront_products(
