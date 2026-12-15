@@ -363,3 +363,13 @@ scalar values. The accepted escaped opening brace decodes to a literal brace.
 produces `ResolverError::ResolutionLimitExceeded`; raw formatting discards the
 result, streaming returns an error, and strict UI rendering reports
 `FormattingFailed`. The count is a work proxy, not a timing guarantee.
+
+### Unit display
+
+Use `UNIT($value, unit: "meter", unitDisplay: "long")` or
+`NUMBER($value, style: "unit", unit: "meter")`. The shared bounded unit
+set is documented in the README. `unitDisplay` accepts long/short/narrow;
+`signDisplay` accepts the five dimension modes. Exact decimal strings and
+safe Fluent numbers preserve scale without rounding or conversion. Missing
+data produces the numeric formatting error. Unit output is display-only
+and cannot be used as a direct selector or nested numeric operand.

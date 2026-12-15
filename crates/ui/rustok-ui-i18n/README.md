@@ -479,3 +479,15 @@ Raw Rust function calls reject non-finite numeric arguments and results with
 an enclosing callback or selecting a default variant. This also applies to
 raw bundle use outside the checked UI facade. Finite custom numeric values
 retain the existing formatting and selector-specific admission rules.
+
+### Measurement units in Fluent
+
+`UNIT($amount, unit: "meter", unitDisplay: "long")` and the display-only
+`NUMBER($amount, style: "unit", unit: "meter")` alias use ICU4X unit data.
+The shared simple-unit set is byte, celsius, centimeter, day, fahrenheit,
+gigabyte, gram, hour, kilobyte, kilogram, kilometer, liter, megabyte, meter,
+milliliter, millimeter, millisecond, minute, second and week. Widths are
+long/short/narrow (default short). Exact decimal strings and bounded numeric
+operands preserve scale; `signDisplay` is supported. Unit display does not
+convert units, round, disable grouping, or serve as a selector. Unit data
+is loaded on demand without a retained unit-keyed cache.

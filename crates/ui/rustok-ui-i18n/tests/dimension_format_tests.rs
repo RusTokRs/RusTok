@@ -1061,3 +1061,66 @@ money-negative = { CURRENCY($n, currency: "USD", signDisplay: "negative") }
         }
     }
 }
+
+#[test]
+fn unit_display_preserves_scale_and_plural_forms() {
+    const SOURCE: &str = r#"
+long = { UNIT($n, unit: "meter", unitDisplay: "long") }
+short = { UNIT($n, unit: "meter", unitDisplay: "short") }
+narrow = { UNIT($n, unit: "meter", unitDisplay: "narrow") }
+alias = { NUMBER($n, style: "unit", unit: "meter", unitDisplay: "long") }
+signed = { UNIT($n, unit: "meter", signDisplay: "always") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, value, expected) in [
+        ("long", "1", "1 meter"),
+        ("long", "2.00", "2.00 meters"),
+        ("short", "12345.6700", "12,345.6700 m"),
+        ("narrow", "2", "2m"),
+        ("alias", "9007199254740993.2500", "9,007,199,254,740,993.2500 meters"),
+        ("signed", "2.00", "+2.00 m"),
+    ] {
+        let args = fluent_args!(n = value);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(
+                result.unwrap().replace(['\u{2068}', '\u{2069}'], ""),
+                expected,
+                "{key}"
+            );
+        }
+    }
+    let args = fluent_args!(n = 2);
+    assert_eq!(
+        prepared.try_format(Some("en-US"), "long", Some(&args)).unwrap(),
+        "2 meters"
+    );
+}
+
+#[test]
+fn unit_catalog_admission_rejects_unsupported_options_and_compositions() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        r#"value = { UNIT($n) }"#,
+        r#"value = { UNIT($n, unit: "unknown") }"#,
+        r#"value = { UNIT($n, unit: "meter", unitDisplay: "invalid") }"#,
+        r#"value = { UNIT($n, unit: "meter", maximumFractionDigits: 2) }"#,
+        r#"value = { NUMBER(UNIT($n, unit: "meter")) }"#,
+        "value = { UNIT($n, unit: \"meter\") ->\n   *[other] other\n}\n",
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en-US", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en-US", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+    }
+}

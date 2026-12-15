@@ -29,6 +29,7 @@ use icu_experimental::dimension::currency::{
 };
 use icu_experimental::dimension::percent::formatter::{PercentFormatter, PercentFormatterPreferences};
 use icu_experimental::dimension::percent::options::Display;
+use icu_experimental::dimension::units::{formatter::UnitsFormatter, options::Width as UnitWidth};
 use icu_locale::Locale;
 
 use crate::decimal::{
@@ -239,7 +240,24 @@ fn parse_currency_code(currency: &str) -> Result<CurrencyCode, DecimalFormatErro
         .map_err(|_| DecimalFormatError::InvalidCurrencyCode)
 }
 
+// Shared simple ECMA-402 units with native ICU4X display data. Compound
+// units and conversion are deliberately outside this formatting contract.
+const SUPPORTED_UNITS: &[&str] = &[
+    "byte", "celsius", "centimeter", "day", "fahrenheit", "gigabyte", "gram",
+    "hour", "kilobyte", "kilogram", "kilometer", "liter", "megabyte", "meter",
+    "milliliter", "millimeter", "millisecond", "minute", "second", "week",
+];
+
+fn unit_identifier(value: &str) -> Option<&'static str> {
+    SUPPORTED_UNITS.iter().copied().find(|unit| *unit == value)
+}
+
 enum DimensionOptions {
+    Unit {
+        unit: &'static str,
+        width: UnitWidth,
+        sign_display: SignDisplay,
+    },
     Percent {
         minimum_fraction: Option<i16>,
         maximum_fraction: Option<i16>,
@@ -252,7 +270,7 @@ enum DimensionOptions {
 pub(crate) fn dimension_style(named: &FluentArgs<'_>) -> bool {
     matches!(
         named.get("style"),
-        Some(FluentValue::String(style)) if matches!(style.as_ref(), "percent" | "currency")
+        Some(FluentValue::String(style)) if matches!(style.as_ref(), "percent" | "currency" | "unit")
     )
 }
 
@@ -266,6 +284,8 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
         _ => return None,
     };
     let mut currency = None;
+    let mut unit = None;
+    let mut unit_width = UnitWidth::Short;
     let mut currency_display = UiCurrencyDisplay::Symbol;
     let mut grouping = true;
     let mut sign_display = SignDisplay::Auto;
@@ -295,6 +315,17 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
                     _ => return None,
                 };
             }
+            ("unit", "unit", FluentValue::String(value)) => {
+                unit = Some(unit_identifier(value)?);
+            }
+            ("unit", "unitDisplay", FluentValue::String(value)) => {
+                unit_width = match value.as_ref() {
+                    "long" => UnitWidth::Long,
+                    "short" => UnitWidth::Short,
+                    "narrow" => UnitWidth::Narrow,
+                    _ => return None,
+                };
+            }
             ("currency", "currency", FluentValue::String(value)) => {
                 currency = Some(parse_currency_code(value).ok()?);
             }
@@ -321,6 +352,11 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
     }
 
     match style {
+        "unit" => Some(DimensionOptions::Unit {
+            unit: unit?,
+            width: unit_width,
+            sign_display,
+        }),
         "currency" => Some(DimensionOptions::Currency(
             currency?,
             currency_display,
@@ -346,7 +382,10 @@ fn parse_input(value: &FluentValue<'_>, options: &DimensionOptions) -> Option<De
     match value {
         FluentValue::String(value) => parse_exact_decimal(value).ok(),
         FluentValue::Number(number)
-            if matches!(options, DimensionOptions::Percent { .. })
+            if matches!(
+                options,
+                DimensionOptions::Percent { .. } | DimensionOptions::Unit { .. }
+            )
                 && is_shared_number_operand(number) =>
         {
             let mut decimal = parse_exact_decimal(&number.value.to_string()).ok()?;
@@ -392,13 +431,16 @@ pub(crate) fn is_display_number_selector(selector: &ast::InlineExpression<&str>)
     let ast::InlineExpression::FunctionReference { id, arguments } = selector else {
         return false;
     };
-    matches!(id.name, crate::bundle::CURRENCY_FUNCTION | crate::bundle::PERCENT_FUNCTION)
+    matches!(
+        id.name,
+        crate::bundle::CURRENCY_FUNCTION | crate::bundle::PERCENT_FUNCTION | crate::bundle::UNIT_FUNCTION
+    )
         || (id.name == crate::bundle::NUMBER_FUNCTION
             && arguments.named.iter().any(|argument| {
                 argument.name.name == "style"
                     && matches!(&argument.value,
                         ast::InlineExpression::StringLiteral { value }
-                            if matches!(unescape_unicode_to_string(value).as_ref(), "currency" | "percent"))
+                            if matches!(unescape_unicode_to_string(value).as_ref(), "currency" | "percent" | "unit"))
             }))
 }
 
@@ -430,6 +472,18 @@ impl DimensionCache {
             let options = parse_options(named, implicit_style)?;
             let decimal = parse_input(value, &options)?;
             match options {
+                DimensionOptions::Unit {
+                    unit,
+                    width,
+                    sign_display,
+                } => {
+                    let locale = display_locale(&self.locale).ok()?;
+                    let formatter =
+                        UnitsFormatter::try_new((&locale).into(), unit, width.into()).ok()?;
+                    let mut decimal = decimal.with_sign_display(sign_display);
+                    decimal.trim_start();
+                    Some(formatter.format_fixed_decimal(&decimal).to_string())
+                }
                 DimensionOptions::Percent {
                     minimum_fraction,
                     maximum_fraction,

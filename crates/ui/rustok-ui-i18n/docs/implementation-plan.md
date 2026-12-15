@@ -1121,3 +1121,12 @@ patterns are not exposed by the pinned formatter API. Decimal NUMBER must
 retain numeric selector identity; arbitrary sign metadata remains pending.
 Shared regression vectors exercise rounded negative zero and grouping.
 Compilation and full runtime verification remain pending.
+
+### Measurement unit display
+
+UNIT and NUMBER unit aliases use the pinned ICU4X unit formatter with a
+shared simple-unit allowlist and three widths. Exact scale and plural forms
+are preserved; sign modes reuse fixed_decimal. Admission rejects unsupported
+options, direct selectors and incompatible compositions. No new dependency
+or unbounded unit cache is introduced. Compound units, conversion and unit
+rounding remain outside this first portable subset. Tests pending.
