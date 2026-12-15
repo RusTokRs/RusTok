@@ -65,7 +65,7 @@
 
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context and errors.
-- **`rustok-email`**: Transports confirmation emails, unsubscribe notices, and batched newsletter deliveries.
+- **Email**: Retained as an installation dependency. Newsletter does not link the Email implementation crate. Future delivery uses the owner’s `rustok-email-ports` contract.
 
 ## Minimum Contract Set
 

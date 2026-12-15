@@ -17,7 +17,8 @@ pub struct SharedSmtpEmailService(pub Arc<rustok_email::SmtpEmailSender>);
 use crate::models::{_entities::tenants as tenant_rows, users};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use rustok_email::{EmailError, RenderedEmail};
+use rustok_email::EmailError;
+use rustok_email_ports::RenderedEmail;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 use crate::common::settings::EmailProvider;

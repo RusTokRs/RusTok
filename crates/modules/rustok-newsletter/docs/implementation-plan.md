@@ -5,7 +5,7 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 ## Scope
 
 - Manage subscribers, opt-in/opt-out status, and confirmation tokens.
-- Orchestrate campaign drafts, scheduling, and email delivery via `rustok-email`.
+- Orchestrate campaign drafts, scheduling, and email delivery via `rustok-email-ports`.
 - Aggregate content from multiple sources via `NewsletterContentProvider`.
 
 ## Module Identity
@@ -228,7 +228,7 @@ impl NewsletterContentProvider for CommerceContentProvider {
 
 ### Required
 
-- `rustok-email` — email transport
+- `rustok-email-ports` — target delivery boundary (not wired); Email is a module installation dependency
 - Campaign and subscriber state are authoritative in Newsletter. Email delivery uses the Email port.
 
 ### Optional

@@ -15988,7 +15988,6 @@ dependencies = [
  "hex",
  "rustok-api",
  "rustok-core",
- "rustok-email",
  "rustok-events",
  "rustok-newsletter-ports",
  "rustok-outbox-storage",

@@ -19,7 +19,7 @@ Newsletter is NOT a sub-feature of any source module:
 - **Subscriber management** — subscription state, confirmation and suppression; confirmation tokens are checked, but delivery is not yet wired
 - **Campaign lifecycle** — draft → scheduled → sending → sent / cancelled
 - **Content aggregation** — source modules implement `NewsletterContentProvider` trait
-- **Delivery** — uses `EmailDeliveryPort` from `rustok-email` as transport
+- **Delivery** — not wired; future delivery goes through `rustok-email-ports`, not the Email implementation
 
 ### Cross-Module Integration
 
@@ -31,7 +31,7 @@ The server does not need to know the source's implementation.
 
 ### Dependencies
 
-- `rustok-email` — transport (`EmailDeliveryPort`)
+- Email remains a module installation dependency, not a Rust dependency on the Email engine.
 - `rustok-newsletter-ports` — cross-boundary contracts
 
 ## Database Schema
@@ -188,7 +188,7 @@ src/
 - Integration tests
 ## Integration
 
-- Uses `EmailDeliveryPort` from `rustok-email` for email delivery transport.
+- Planned delivery uses `EmailDeliveryPort` and `EmailTemplateProvider` from `rustok-email-ports`. Confirmation email still requires a trusted tenant-bound link and delivery admission/recovery; public signup does not send email.
 - Subscriber and campaign publication through the shared Events writer remains pending.
 - Reads content from enabled, registered native sources via `NewsletterContentProvider`. Blog registers the `blog` source for tenant-wide public posts. Forum and Commerce providers are not yet implemented.
 

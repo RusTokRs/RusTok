@@ -25,7 +25,6 @@ server = [
     "dep:hex",
     "dep:rustok-api",
     "dep:rustok-core",
-    "dep:rustok-email",
     "dep:rustok-events",
     "rustok-newsletter-ports/embedded",
     "dep:rustok-outbox-storage",
@@ -42,7 +41,6 @@ chrono.workspace = true
 hex = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true, features = ["server"] }
 rustok-core = { workspace = true, optional = true }
-rustok-email = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-newsletter-ports.workspace = true
 rustok-outbox-storage = { workspace = true, optional = true }
@@ -60,6 +58,3 @@ uuid.workspace = true
 [dev-dependencies]
 rustok-core = { workspace = true, features = ["server"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-
-[package.metadata.cargo-udeps.ignore]
-normal = ["rustok-email"]

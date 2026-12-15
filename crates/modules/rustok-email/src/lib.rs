@@ -19,7 +19,4 @@ pub use config::{EmailConfig, SmtpConfig};
 pub use error::EmailError;
 pub use module::EmailModule;
 pub use service::{EmailService, PasswordResetEmail, PasswordResetEmailSender, SmtpEmailSender};
-pub use template::{
-    EmailTemplateProvider, FORUM_MENTION_EMAIL_TEMPLATE_ID, ForumMentionEmailTemplate,
-    RenderedEmail,
-};
+pub use template::{FORUM_MENTION_EMAIL_TEMPLATE_ID, ForumMentionEmailTemplate};
