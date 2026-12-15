@@ -7,11 +7,11 @@ target work and evidence, not functionality that already exists.
 
 ## Resume here
 
-- Active phase: **D00 — establish the verified baseline and migration inventory**.
-- D00.1: environment/blockers recorded; D00.2: source inventory recorded below.
-- Next dependency-ready task: D00.4 — specify the bounded core contract,
-  resource limits, uncertainty and evidence. D00.3 remains blocked on a
-  checkout/toolchain for real report and performance evidence.
+- Active implementation phase: **D01 — binding identity and execution scopes**.
+- D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
+  for real report and performance evidence. D00 is not fully verified.
+- Next dependency-ready task: D01.1 — implement private binding IDs, lexical
+  scopes and supported pattern declarations using the D00.4 contract.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Implementation of the new common data-flow core and security selection has not
@@ -468,6 +468,150 @@ representative corpus output, owner exemption cases and performance numbers
 when the project checkout/toolchain is available. D00.4 can proceed independently
 without claiming those measurements.
 
+### D00.4 — Internal data-flow contract (approved target, not shipped behavior)
+
+Source review revision: `0e5f59db2b40bdac4b2d0c8deb0b5ba185e825cb`. The core is private to
+Doctor; start with binding resolution in D01 and introduce the graph and
+solver only when their respective tasks need them. Do not publish a generic
+framework API or build speculative extensibility. Keep analysis per execution
+root, reusing one parsed Syn file and the existing source views.
+
+**Identity and supported syntax.** A binding has a deterministic dense local
+ID scoped to its execution root, not a name or line number. Each definition
+has a separate identity (including initial parameter values and subsequent
+writes). Record scope entry/exit, reads/writes and source origin. A use resolves
+to the innermost visible binding only for a simple unqualified local path;
+qualified paths, fields, indexing, unresolved names and indirect writes are
+not assumed to identify that binding. Handle parameters including self,
+ordinary let/pattern bindings, destructuring, match/for/if-let/while-let
+bindings, and let-else. Evaluate the initializer before adding its new
+bindings; bindings from a let-else exist only on its successful continuation.
+Alternative patterns share an identity only when their binding sets agree.
+Conditional declarations preserve alternatives: an optional shadow cannot
+hide an outer binding on every configuration. Unsupported binding constructs
+must not accidentally resolve to a same-named outer binding.
+
+**Execution and control flow.** Functions, methods, closures, async and
+const/static bodies are separate execution roots. Discover nested roots once,
+not on every solver iteration. Captures have conservative external/unknown
+provenance until a supported capture model exists; future/closure construction
+does not execute their bodies. Scope exit removes local bindings but not writes
+to an outer binding. Respect evaluation order, including same-line statements,
+assignment RHS before its write, short-circuit conditions, match guards and
+possible early exit through ?. Model zero-iteration loops where applicable,
+break/continue to the correct label, return, and reachable branch joins.
+Do not assume arbitrary calls return normally, diverge, or preserve mutable
+state; the supported normal continuation is a may-path. No branch is discarded
+because of a name-shaped condition. Only supported literal facts may prune a
+path. Treat cfg/cfg_attr as unknown alternatives unless the existing test-only
+contract excludes that code from production review; do not evaluate Cargo
+features or claim that macro-generated paths have been resolved.
+
+**Facts and uncertainty.** Keep reachability separate from data facts.
+Unreachable means no modeled predecessor path; unknown means insufficient
+knowledge on a reachable path. For each tracked fact distinguish:
+
+| Domain | Transfer and join contract |
+| --- | --- |
+| Reaching definitions | Strong write to a resolved local replaces its previous definitions; join unions reaching definition IDs. Unknown definitions are explicit, not an empty set. |
+| Constant value | Known literal survives a join only if all reachable inputs agree; differing or unknown input produces unknown. No arithmetic/type inference beyond explicitly supported operations. |
+| Must property (e.g. validated value) | Established only on relevant successful edges; retain only if every reachable predecessor establishes it for the same value/definition, or equivalent supported proof. |
+| May property (e.g. dynamic SQL) | Union supported positive evidence across paths; unknown is not a negative proof. Keep possible-positive evidence distinct from unknown-only state. |
+| Aliases | Direct local transfers can copy value facts; shared references may alias a tracked place. Clone is a modeled operation only for a rule's supported contract, not general alias proof. Unknown/escaping mutable aliases conservatively invalidate dependent must/constant facts. |
+
+A strong reset requires a resolved destination and supported replacement.
+Unknown assignment, compound write, mutable borrow, indirect mutation or
+call with potential access to a tracked place kills stale must/constant facts;
+it must not establish clean/sanitized data. Preserve possible hazard evidence
+where it can still reach the sink, and mark uncertain origins. Do not
+invalidate unrelated locals solely because an unrelated call exists; if the
+affected set cannot be bounded, widen the relevant facts or abandon the proof.
+Unknown macro semantics are an opaque effect, not an empty block. Rules own
+semantic source/sink/guard/sanitizer recognition and must not treat a spelling
+such as validate, clone, or clear as a universal type-resolved contract.
+
+**Initial deterministic resource budgets.** These are conservative engineering
+starting limits for D01–D03, not measured performance targets. Keep centralized
+private constants, allow lower limits in tests, and tune only with D09 evidence.
+
+| Resource (per execution root unless noted) | Initial ceiling |
+| --- | ---: |
+| Tracked bindings / scopes | 4,096 / 4,096 |
+| AST traversal nesting | 128 |
+| Lowered CFG nodes / edges | 8,192 / 32,768 |
+| Reaching definitions retained per binding fact | 32 |
+| Stored non-default fact entries across program points | 131,072 |
+| Worklist node visits / total transfer-and-join fact operations | 65,536 / 2,000,000 |
+| Evidence origins retained per reported fact | 8 |
+| Aggregate flow work per file | 500,000 node visits and 10,000,000 fact operations |
+
+Use checked accounting before allocations, growth or recursion; avoid a dense
+nodes-times-bindings matrix and cloned AST/source buffers. Stable traversal,
+ordered IDs/sets and a deduplicated worklist must yield deterministic results
+regardless of worker count. Per-file limits include nested roots. Bound the
+core's traversal independently of Syn parsing (parser recursion remains a
+separate D09 robustness concern). Widen a saturated individual fact to an
+explicit unknown/possible state. If an analysis cannot finish within a budget,
+stop that root, retain unrelated completed results and record incomplete
+coverage; never use a partial fixpoint to establish a must property, a
+definitely clean sink, or a high-confidence absence claim. Do not silently
+truncate graph edges or binding definitions and continue as if complete.
+
+**Evidence and integration.** Carry compact references to original source
+locations (root, definition, guard, transfer/invalidation and use/sink as
+needed), not copied source text or enumerated paths. Validate Syn location
+conversion against original UTF-8 source, including Unicode, BOM and CRLF;
+do not assume span column units without tests. Preserve diagnostic IDs and
+existing source/impact/confidence fields. Incomplete flow coverage is distinct
+from an ordinary unsupported local expression and from AST parse failure:
+surface it in text/JSON/Markdown and gate status when required by a selected
+flow rule. When integrated, a strict/threshold run that requires incomplete
+current or baseline flow analysis must return operational exit code 2, not
+a clean pass or a misleading new-finding count; non-gating scans can report
+completed findings alongside explicit coverage gaps. Preserve existing
+public library signatures through an internal status-bearing scan result
+where possible; document any additive report fields before shipping them.
+Do not include absolute source line numbers, local IDs, or unstable evidence
+paths in baseline diagnostic identity. Keep stable cause identity separate
+from human-readable provenance when migrating rules.
+
+**Tests and migration acceptance.** Unit-test binding resolution, transfer
+and join semantics independently, plus table-driven supported/unknown cases
+with exact IDs, spans and facts. Test evaluation order, lexical scope versus
+execution roots, conditional shadows, may/must joins, early exits, loops,
+opaque effects, failed parsing and each low injected budget. Verify monotone
+joins (commutative, associative, idempotent), convergence and order
+independence; use small hand-checked graph fixtures rather than requiring a
+new property-testing dependency. Then compare rule-level positive/negative
+fixtures, old/new corpus differences, baseline identity and serial/parallel
+report bytes. Do not remove an old producer until actual parity evidence
+exists. Document justified precision improvements instead of freezing every
+old false positive or false negative.
+
+**Known migration defects from source inspection (not runtime-tested).**
+
+- D04.1: SQL updates only the leading declaration/assignment/mutation of a
+  physical line and conflates unknown with false. Later writes on the same
+  line, conditional alternatives and unknown calls can lose or retain stale
+  evidence. Regressions must include same-line set/clear/execute ordering,
+  unknown RHS, and a clean-versus-dynamic branch merge.
+- D04.2/D05: neighboring-statement/name comparisons and lexical depth cannot
+  establish definition identity or dominance. Cover rebinds, intervening
+  mutations and partially terminating branches before claiming higher confidence.
+- D04.3/D09: baseline matching currently includes the full diagnostic message;
+  the lexical guard-across-await message includes a source line number.
+  A line shift may therefore change baseline identity without changing the
+  cause. Add a shifted-guard baseline regression and separate stable cause
+  from display provenance; do not globally discard diagnostic causes.
+- D05.5/D09: AST pattern visitors currently deduplicate by rule and line.
+  Repeated independent same-line findings require an explicit stable
+  occurrence policy, not a blanket deduplication removal.
+
+These are explicit migration acceptance cases, not new standalone heuristic
+projects. D00.3 remains pending actual toolchain execution; the contract
+permits D01 implementation and focused tests while that independent evidence
+is blocked, but not verified cutover.
+
 ## Ordered work breakdown
 
 ### D00 — Verified baseline and migration inventory
@@ -485,7 +629,7 @@ without claiming those measurements.
   incomplete AST, and positive/negative owner exemptions. Capture a representative
   repository report without exposing secrets. Run the benchmark and record
   elapsed time, peak RSS, worker count, build profile, input and machine.
-- [ ] D00.4 — Specify the core's supported subset, unknown/incomplete semantics,
+- [x] D00.4 — Specify the core's supported subset, unknown/incomplete semantics,
   resource budgets, test strategy and evidence contract. Identify known bugs
   and intentional report differences so later comparisons are explainable.
 
@@ -768,8 +912,9 @@ be grounded in actual command output.
 | Existing Doctor stabilization | Integrated, verification pending | Source history includes `b3c5cfa`, `ac83c88`, `23bdb2e`, `f8c40e6`, `0c659e2`, `1b08edb`, `3c80763`, `0c9c539`. Review current main, not historical snapshots. |
 | D00.1–D00.2 | Source inventory complete; verification blocked | Environment inspected; 217 native rule dispositions and fixture references recorded above. No Rust checks run. |
 | D00.3 | Pending execution | Capture actual parity and benchmark evidence when toolchain is available. |
-| D00.4 | Next dependency-ready task | Specify supported core semantics, uncertainty and resource budgets. |
-| D01–D09 redesign | Not started | Follow ordered tasks above and update this checkpoint as slices land. |
+| D00.4 | Contract recorded | Supported semantics, initial resource ceilings, uncertainty, evidence and migration regressions specified; no code shipped. |
+| D01.1 | Next dependency-ready task | Implement binding identity and lexical scopes; D00.3 remains blocked, no verified cutover. |
+| D02–D09 redesign | Not started | Follow ordered tasks above and update this checkpoint as slices land. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.
 The GitHub connector permits source and diff review but the project toolchain
