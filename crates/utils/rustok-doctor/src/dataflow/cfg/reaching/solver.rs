@@ -426,11 +426,12 @@ pub(crate) fn visit_guarded_receivers(
         // to an unrelated if merely because their source ranges overlap.
         let mut if_anchors = BTreeMap::new();
         for node in &analysis.graph.nodes {
-            if work.charge(129).is_err() { return true; }
-            if let NodeKind::IfFalse(value) = &node.kind
-                && let Some(condition) = transparent(&value.cond, 128)
-            {
-                if_anchors.insert(std::ptr::from_ref(condition), value.if_token.span);
+            if work.charge(1).is_err() { return true; }
+            if let NodeKind::IfFalse(value) = &node.kind {
+                if work.charge(128).is_err() { return true; }
+                if let Some(condition) = transparent(&value.cond, 128) {
+                    if_anchors.insert(std::ptr::from_ref(condition), value.if_token.span);
+                }
             }
         }
         let mut guards = BTreeMap::<BindingId, Vec<_>>::new();
