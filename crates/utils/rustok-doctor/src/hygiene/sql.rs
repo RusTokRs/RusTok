@@ -1,11 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use regex::Regex;
-
 macro_rules! re {
     ($pattern:expr) => {{
-        static REGEX: std::sync::LazyLock<Regex> =
-            std::sync::LazyLock::new(|| Regex::new($pattern).expect("valid SQL rule"));
+        static REGEX: std::sync::LazyLock<::regex::Regex> =
+            std::sync::LazyLock::new(|| ::regex::Regex::new($pattern).expect("valid SQL rule"));
         &*REGEX
     }};
 }

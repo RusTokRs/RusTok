@@ -302,6 +302,13 @@ target work and evidence, not functionality that already exists.
   Doctor job already runs the crate test suite; the explicitly ignored
   corpus runner still requires a separate invocation. No new workflow or
   scheduled checks introduced. Input main: `b8aa0b361dca0a32ebcdd738faae5dd6a47d7791`.
+- D04.3 compiler remediation: maintainer reported cargo exit 101 with seven
+  compile errors before the corpus ran. Qualify Regex in the SQL macro at
+  expansion sites, adapt guarded match arms to syn 3 Pat::Guard using the
+  same inner pattern identity in CFG and binding traversal, and end the
+  graph borrow before attaching a borrow occurrence. Add a guarded-match
+  reaching-definition regression. Source fixes authored; compilation and
+  tests must be rerun. Input main: `eb7a5a859eca12c3e246014f1202f245ab9d02a2`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -310,7 +317,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 public-contract verification (see above).
+- Latest implementation slice: D04.3 compiler remediation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

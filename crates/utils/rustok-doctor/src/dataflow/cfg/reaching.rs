@@ -176,9 +176,10 @@ impl<'ast> Analysis<'ast> {
                     let Some(syn::Expr::Path(path)) = super::transparent(&reference.expr, super::MAX_DEPTH) else {
                         return Err(Error::Identity);
                     };
+                    let mutable = reference.mutability.is_some();
                     if let Some(&usage) = paths.get(&std::ptr::from_ref(path)) {
                         self.attach(usage, node)?;
-                        barrier[index] = reference.mutability.is_some();
+                        barrier[index] = mutable;
                     } else {
                         barrier[index] = true;
                     }
@@ -386,6 +387,22 @@ mod tests {
         let UseLink::Reached { definitions, .. } = link else { panic!("reached"); };
         assert_eq!(analysis.def_uses[definitions[0].0], [usage]);
         assert_ne!(analysis.definitions[0].binding, analysis.definitions[definitions[0].0].binding);
+    }
+
+    #[test]
+    fn guarded_match_binds_the_same_pattern_in_cfg_and_resolution() {
+        let item = syn::parse_str("fn f(input: Option<bool>) {\n match input {\n Some(value) if value => {\n value;\n }\n _ => {}\n }\n}").unwrap();
+        let analysis = function(&item);
+        let (_, guard) = read(&analysis, 3);
+        let (_, body) = read(&analysis, 4);
+        for link in [guard, body] {
+            assert_eq!(kinds(&analysis, link).0, [DefinitionKind::Pattern]);
+        }
+        let (UseLink::Reached { definitions: guard, .. },
+            UseLink::Reached { definitions: body, .. }) = (guard, body) else {
+                panic!("guard and body must reach the matched binding");
+            };
+        assert_eq!(guard, body);
     }
 
     #[test]

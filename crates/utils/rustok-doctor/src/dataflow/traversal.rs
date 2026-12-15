@@ -112,6 +112,16 @@ fn direct_ident(expression: &Expr, limit: usize) -> Option<&Ident> {
     path.path.get_ident()
 }
 
+// Syn 3 represents a match guard inside the arm pattern. Use the
+// same inner pattern reference for binding discovery and CFG construction;
+// pointer identity, not the span of the wrapper, links the two.
+pub(super) fn match_arm_pattern(arm: &syn::Arm) -> (&Pat, Option<&Expr>) {
+    match &arm.pat {
+        Pat::Guard(guard) => (guard.pat.as_ref(), Some(guard.guard.as_ref())),
+        pattern => (pattern, None),
+    }
+}
+
 pub(super) fn direct_pattern(mut pattern: &Pat, limit: usize) -> Option<&Ident> {
     for _ in 0..limit {
         match pattern {
@@ -481,9 +491,10 @@ impl<'ast> Visit<'ast> for Root {
                         break;
                     }
                     this.with_attrs(&arm.attrs, |this| this.scoped(ScopeKey::Arm(std::ptr::from_ref(arm)), |this| {
-                        this.declare(&arm.pat, false, true);
-                        if let Some((_, guard)) = &arm.guard {
-                            this.visit_expr(guard);
+                        let (pattern, guard) = match_arm_pattern(arm);
+                        this.declare(pattern, false, true);
+                        if let Some(guard) = guard {
+                            this.condition(guard);
                         }
                         this.visit_expr(&arm.body);
                     }));

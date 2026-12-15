@@ -6,7 +6,7 @@ pub(super) mod reaching;
 use proc_macro2::Span;
 use syn::{BinOp, Block, Expr, Local, Pat, Stmt, spanned::Spanned};
 
-use super::traversal::{ScopeKey, transparent};
+use super::traversal::{ScopeKey, match_arm_pattern, transparent};
 
 use crate::syntax::{conditional_attributes, expression_attributes, is_test_item, statement_attributes};
 
@@ -706,7 +706,8 @@ impl<'ast> Lower<'ast> {
             }
             let rejected = self.join(arm.span())?;
             self.with_scope(ScopeKey::Arm(std::ptr::from_ref(arm)), |this| {
-                let matched = this.join(arm.pat.span())?;
+                let (pattern, guard) = match_arm_pattern(arm);
+                let matched = this.join(pattern.span())?;
                 let start = if conditional_attributes(&arm.attrs) {
                     let cfg = this.append(next, NodeKind::Cfg, arm.span())?;
                     let enabled = this.join(arm.span())?;
@@ -716,9 +717,9 @@ impl<'ast> Lower<'ast> {
                 } else {
                     next
                 };
-                this.pattern(&arm.pat, start, matched, rejected)?;
-                let bound = this.append(matched, NodeKind::PatternBind(&arm.pat), arm.pat.span())?;
-                let body_start = if let Some((_, guard)) = &arm.guard {
+                this.pattern(pattern, start, matched, rejected)?;
+                let bound = this.append(matched, NodeKind::PatternBind(pattern), pattern.span())?;
+                let body_start = if let Some(guard) = guard {
                     let accepted = this.join(arm.body.span())?;
                     this.condition(guard, bound, accepted, rejected, depth)?;
                     accepted
