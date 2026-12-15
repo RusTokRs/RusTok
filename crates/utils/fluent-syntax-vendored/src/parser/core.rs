@@ -23,9 +23,12 @@ where
 {
     pub fn new(source: S) -> Self {
         let length = source.as_ref().len();
+        // Accept one file-leading UTF-8 BOM without shifting source spans.
+        // All later offsets still refer to the original input.
+        let ptr = if source.as_ref().starts_with('\u{feff}') { 3 } else { 0 };
         Self {
             source,
-            ptr: 0,
+            ptr,
             length,
             nesting_depth: 0,
         }
@@ -360,5 +363,44 @@ where
         }
 
         Ok(exp)
+    }
+}
+
+#[cfg(test)]
+mod bom_tests {
+    use crate::ast::Entry;
+    use crate::parser::{parse, parse_runtime};
+
+    #[test]
+    fn leading_bom_is_ignored_without_shifting_diagnostic_offsets() {
+        let source = "\u{feff}first = First\r\nsecond = Second\r\n";
+        for parsed in [parse(source), parse_runtime(source)] {
+            let resource = parsed.unwrap();
+            assert!(matches!(
+                &resource.body[0],
+                Entry::Message(message) if message.id.name == "first"
+            ));
+            assert_eq!(resource.body.len(), 2);
+        }
+
+        let broken = "\u{feff}bad = { 😀 }\r\nsafe = Safe\r\n";
+        for parsed in [parse(broken), parse_runtime(broken)] {
+            let (resource, errors) = parsed.unwrap_err();
+            assert_eq!(errors.len(), 1);
+            assert_eq!(broken.get(errors[0].pos.clone()), Some("😀"));
+            assert_eq!(errors[0].slice.as_ref().unwrap().start, 3);
+            assert!(resource.body.iter().any(|entry| matches!(
+                entry, Entry::Message(message) if message.id.name == "safe"
+            )));
+        }
+
+        for source in ["\u{feff}", "\u{feff}# Comment\r\n"] {
+            assert!(parse(source).is_ok());
+            assert!(parse_runtime(source).is_ok());
+        }
+        for source in ["\u{feff}\u{feff}first = First\n", "first = First\n\u{feff}second = Second\n"] {
+            assert!(parse(source).is_err());
+            assert!(parse_runtime(source).is_err());
+        }
     }
 }

@@ -753,3 +753,12 @@ attribute parsing; later entries remain recoverable. This is diagnostic-only
 hardening, not a change to valid FTL escape syntax or user text sanitization.
 Regression sources cover ASCII, multibyte, truncated and attribute escapes.
 Verification pending.
+
+### Leading BOM and catalog admission parity
+
+Both Rust parser modes accept a single file-leading BOM without changing
+original diagnostic offsets or source-byte accounting. Catalog construction
+and schema extraction therefore share the Next adapter's leading-BOM policy.
+Regression sources cover LF/CRLF, first-entry retention, empty/comment-only
+resources, attributes and strict duplicate rejection. Next resource overrides
+remain a distinct last-wins contract. Scoped verification pending.

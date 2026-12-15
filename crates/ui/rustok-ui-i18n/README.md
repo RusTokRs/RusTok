@@ -379,3 +379,8 @@ contract through a private, version-pinned ICU4X raw-operands bridge; unsupporte
 plural locales continue to use English rules rather than the generic `und`
 fallback. Arabic six-category cardinal and English ordinal behavior are covered
 by integration regressions.
+
+FTL resources may start with one UTF-8 BOM; LF and CRLF files are supported.
+The leading BOM counts toward the original source-byte limit, and parser
+error offsets retain their original positions. Duplicate-entry rejection is
+unchanged.
