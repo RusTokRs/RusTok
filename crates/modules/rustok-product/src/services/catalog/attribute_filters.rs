@@ -186,13 +186,16 @@ pub(super) async fn load_catalog_axis_conditions(
     let categories = crate::ProductCatalogSchemaService::catalog_axis_categories_in(
         db, taxonomy, tenant_id, selection,
     ).await?;
-    if categories.is_empty() {
-        return Ok(Some(Condition::all().add(Expr::cust("1 = 0"))));
-    }
+    Ok(Some(assignments.add(catalog_axis_category_condition(categories))))
+}
+
+pub(super) fn catalog_axis_category_condition(categories: Vec<Uuid>) -> Condition {
     use sea_orm::ColumnTrait;
-    Ok(Some(assignments.add(
-        crate::entities::product::Column::PrimaryCategoryId.is_in(categories),
-    )))
+    if categories.is_empty() {
+        Condition::all().add(Expr::cust("1 = 0"))
+    } else {
+        Condition::all().add(crate::entities::product::Column::PrimaryCategoryId.is_in(categories))
+    }
 }
 
 #[derive(FromQueryResult)]

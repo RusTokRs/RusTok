@@ -25,12 +25,22 @@ struct CatalogAxisCategoryId {
     id: Uuid,
 }
 
+#[cfg(test)]
 fn catalog_axis_eligible_categories(
     policies: &AxisPolicySnapshot,
     selection: &rustok_product_ports::ProductVariantAxisSelection,
 ) -> Vec<Uuid> {
     let attributes = selection.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
     catalog_axis_categories_for_attributes(policies, &attributes)
+}
+
+/// Request-local effective policy snapshot. Never persisted or reused across reads.
+pub(crate) struct CatalogAxisCategoryAdmission(AxisPolicySnapshot);
+
+impl CatalogAxisCategoryAdmission {
+    pub(crate) fn categories_for_attributes(&self, attribute_ids: &[Uuid]) -> Vec<Uuid> {
+        catalog_axis_categories_for_attributes(&self.0, attribute_ids)
+    }
 }
 
 fn catalog_axis_categories_for_attributes(
@@ -383,20 +393,20 @@ impl ProductCatalogSchemaService {
         selection: &rustok_product_ports::ProductVariantAxisSelection,
     ) -> CommerceResult<Vec<Uuid>> {
         let attribute_ids = selection.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
-        Self::catalog_axis_categories_for_attributes_in(txn, taxonomy_port, tenant_id, &attribute_ids).await
-    }
-
-    pub(crate) async fn catalog_axis_categories_for_attributes_in(
-        txn: &DatabaseTransaction,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
-        tenant_id: Uuid,
-        attribute_ids: &[Uuid],
-    ) -> CommerceResult<Vec<Uuid>> {
         if attribute_ids.is_empty() {
             return Err(CommerceError::Validation(
                 "Catalog axis category admission requires a nonempty selection".into(),
             ));
         }
+        let admission = Self::catalog_axis_category_admission_in(txn, taxonomy_port, tenant_id).await?;
+        Ok(admission.categories_for_attributes(&attribute_ids))
+    }
+
+    pub(crate) async fn catalog_axis_category_admission_in(
+        txn: &DatabaseTransaction,
+        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        tenant_id: Uuid,
+    ) -> CommerceResult<CatalogAxisCategoryAdmission> {
         let limit = rustok_taxonomy_ports::MAX_PRODUCT_CATEGORY_PARENT_IDS;
         // Reuse the catalog hierarchy budget before resolving tenant-wide forms.
         // Read one extra identity; never return a truncated eligible category set.
@@ -421,7 +431,7 @@ impl ProductCatalogSchemaService {
                 "Product axis eligibility returned a category outside the read snapshot",
             ));
         }
-        Ok(catalog_axis_categories_for_attributes(&policies, attribute_ids))
+        Ok(CatalogAxisCategoryAdmission(policies))
     }
 
     async fn axis_policy_snapshot_with_visibility_in(

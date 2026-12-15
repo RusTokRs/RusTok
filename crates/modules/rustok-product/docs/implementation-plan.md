@@ -224,6 +224,18 @@ work.
   visibility/stock/price, bounded schema resolver cost, and public adapters
   remain open. No compilation or runtime evidence; Cargo/PG unavailable and
   Git DNS access failed. No checkbox is closed.
+- Shared facet snapshot continuation (2026-12-15): adds the owner-only
+  `StorefrontScopedCatalogFacets` response and `storefront_scoped_catalog_facets`
+  operation. Product facets keep all selected axes while excluding only their
+  own product filter; axis facets keep all product filters and remove only their
+  own axis. Both execute within one read transaction, using one category subtree
+  and one effective axis policy snapshot, rather than resolving tenant forms per
+  facet. Combined requests share the eight-facet budget. Existing unscoped
+  requests keep the original price and remote-provider path. Scope-specific
+  price/stock and remote Taxonomy remain explicitly unsupported; no public
+  adapter or index admission changed. A focused source regression covers independent
+  self-exclusion with the same attribute in both scopes. Cargo check and lib test failed to start
+  (exit 127, Cargo missing); PostgreSQL unavailable. Source-only checkpoint.
 - Next: verify effective category admission from the existing schema resolver,
   verify selected channel/Variant visibility and the owner list with real
   PostgreSQL fixtures, then connect scope-specific facet operations before totals,
