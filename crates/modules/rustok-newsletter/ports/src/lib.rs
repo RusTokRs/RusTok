@@ -46,6 +46,9 @@ pub trait NewsletterCampaignPort: Send + Sync {
     ) -> Result<(), PortError>;
 
     /// Fetch content items for a campaign from registered providers.
+    ///
+    /// Uses the caller's valid, canonicalized request locale for the preview.
+    /// Sources choose their own fallback and report the effective item locale.
     async fn fetch_campaign_content(
         &self,
         context: PortContext,
@@ -137,6 +140,7 @@ pub struct NewsletterContentItem {
 pub struct ContentFetchRequest {
     pub tenant_id: Uuid,
     pub source_slug: ContentSourceSlug,
+    /// Preferred locale, if provided. Providers retain their normal fallback policy.
     pub locale: Option<String>,
     pub since: Option<DateTime<Utc>>,
     pub limit: usize,

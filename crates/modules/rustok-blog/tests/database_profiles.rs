@@ -529,6 +529,9 @@ async fn newsletter_content_contract(db: DatabaseConnection) {
     ] {
         let mut input = draft_post(title);
         input.publish = published;
+        if title == "Newest public post" {
+            input.locale = "fr".into();
+        }
         input.channel_slugs = restricted.then(|| vec!["web".into()]);
         input.excerpt = Some("Public excerpt".into());
         let id = posts
@@ -582,7 +585,8 @@ async fn newsletter_content_contract(db: DatabaseConnection) {
         items.iter().map(|item| item.source_id).collect::<Vec<_>>(),
         [created[1], created[0]]
     );
-    assert_eq!(items[0].locale, "en");
+    assert_eq!(items[0].locale, "fr");
+    assert_eq!(items[1].locale, "en");
     assert_eq!(items[0].summary.as_deref(), Some("Public excerpt"));
     assert!(items[0].url.is_none());
 

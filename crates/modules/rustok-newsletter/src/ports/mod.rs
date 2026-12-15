@@ -5,7 +5,7 @@ use std::{future::Future, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use rustok_api::{
     HostRuntimeContext, Permission, PortActorKind, PortContext, PortError, PortErrorKind,
-    has_effective_permission,
+    RuntimeLocale, has_effective_permission,
     module_policy::{ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader},
 };
 use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope};
@@ -533,6 +533,12 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                         "Campaign ID must not be nil",
                     ));
                 }
+                let locale = RuntimeLocale::new(&context.locale).map_err(|_| {
+                    PortError::validation(
+                        "newsletter.invalid_content_locale",
+                        "Campaign content requires a valid request locale",
+                    )
+                })?;
                 let service = CampaignService::new(self.db.clone());
                 let campaign = service
                     .get(tenant_id, campaign_id)
@@ -552,7 +558,8 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
 
-                crate::provider::fetch_for_sources(&self.host, &policy, tenant_id, &slugs).await
+                crate::provider::fetch_for_sources(&self.host, &policy, tenant_id, &slugs, &locale)
+                    .await
             })
             .await
     }
@@ -1021,7 +1028,7 @@ mod campaign_port_tests {
                 url: None,
                 image_url: None,
                 published_at: chrono::Utc::now(),
-                locale: "en".into(),
+                locale: request.locale.expect("campaign preview supplies a locale"),
                 metadata: None,
             }])
         }
@@ -1155,12 +1162,24 @@ mod campaign_port_tests {
             0
         );
 
-        let items = port
-            .fetch_campaign_content(operator(tenant), id)
-            .await
-            .unwrap();
+        for invalid_locale in ["", "und", "invalid locale!"] {
+            let mut caller = operator(tenant);
+            caller.locale = invalid_locale.into();
+            let error = port.fetch_campaign_content(caller, id).await.unwrap_err();
+            assert_eq!(error.kind, PortErrorKind::Validation);
+            assert_eq!(error.code, "newsletter.invalid_content_locale");
+        }
+        assert_eq!(
+            initializations.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+        );
+
+        let mut caller = operator(tenant);
+        caller.locale = "FR-ca-u-nu-latn".into();
+        let items = port.fetch_campaign_content(caller, id).await.unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Fixture article");
+        assert_eq!(items[0].locale, "fr-CA");
         source_enabled.store(false, std::sync::atomic::Ordering::Relaxed);
         let revoked = port
             .fetch_campaign_content(operator(tenant), id)

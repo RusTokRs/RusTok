@@ -1,4 +1,6 @@
-use rustok_api::{HostRuntimeContext, PortError, module_policy::ModuleEffectivePolicyView};
+use rustok_api::{
+    HostRuntimeContext, PortError, RuntimeLocale, module_policy::ModuleEffectivePolicyView,
+};
 use rustok_newsletter_ports::{
     ContentFetchRequest, ContentSourceSlug, NewsletterContentItem,
     embedded::NewsletterContentSources,
@@ -12,6 +14,7 @@ pub(crate) async fn fetch_for_sources(
     policy: &ModuleEffectivePolicyView,
     tenant_id: Uuid,
     slugs: &[ContentSourceSlug],
+    locale: &RuntimeLocale,
 ) -> Result<Vec<NewsletterContentItem>, PortError> {
     let sources = host
         .shared_get::<NewsletterContentSources>()
@@ -56,7 +59,7 @@ pub(crate) async fn fetch_for_sources(
             .fetch_content(ContentFetchRequest {
                 tenant_id,
                 source_slug: slug.clone(),
-                locale: None,
+                locale: Some(locale.as_str().to_owned()),
                 since: None,
                 limit: LIMIT_PER_SOURCE,
             })

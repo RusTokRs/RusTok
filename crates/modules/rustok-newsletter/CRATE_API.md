@@ -26,6 +26,9 @@
     `newsletter.content_source_unavailable`; a source without an enabled
     owner returns `newsletter.content_source_disabled`. Newsletter does not
     return a partial digest. A campaign with no sources returns an empty list.
+    Preview reads validate and canonicalize the caller's request locale before
+    invoking providers. Sources select translations and report their effective
+    locale; this does not set a campaign or subscriber delivery language.
     All three port writes require a non-empty `PortContext.idempotency_key`.
     For the same tenant, actor and operation, an exact retry replays the
     original draft ID or transition acknowledgement while the platform receipt
