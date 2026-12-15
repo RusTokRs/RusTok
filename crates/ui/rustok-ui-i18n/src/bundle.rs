@@ -9,6 +9,7 @@
  */
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use fluent_bundle::FluentResource;
 use fluent_bundle::concurrent::FluentBundle;
@@ -67,6 +68,8 @@ pub(crate) fn check_catalog_limits(bundles: &[(&str, &str)]) -> Result<(), Bundl
 /// Registered function identities shared with strict catalog schema validation.
 pub(crate) const NUMBER_FUNCTION: &str = "NUMBER";
 pub(crate) const DATETIME_FUNCTION: &str = "DATETIME";
+pub(crate) const CURRENCY_FUNCTION: &str = "CURRENCY";
+pub(crate) const PERCENT_FUNCTION: &str = "PERCENT";
 
 /// A thread-safe, sorted map of normalized locale tags to their concurrent `FluentBundle`.
 pub type FluentCatalog = BTreeMap<String, FluentBundle<FluentResource>>;
@@ -131,15 +134,27 @@ fn build_fluent_bundle_with_schema(
     let mut bundle = FluentBundle::new_concurrent(vec![langid]);
     bundle.set_use_isolating(true);
     bundle.set_formatter(Some(format_fluent_value));
-    let dimensions = DimensionCache::new(normalized_locale);
+    let dimensions = Arc::new(DimensionCache::new(normalized_locale));
+    let number_dimensions = Arc::clone(&dimensions);
     bundle
         .add_function(NUMBER_FUNCTION, move |positional, named| {
-            checked_number(&dimensions, positional, named)
+            checked_number(&number_dimensions, positional, named)
         })
         .map_err(|error| BundleBuildError::AddResource {
             locale: normalized_locale.to_string(),
             errors: vec![error],
         })?;
+    for (name, style) in [(CURRENCY_FUNCTION, "currency"), (PERCENT_FUNCTION, "percent")] {
+        let dimensions = Arc::clone(&dimensions);
+        bundle
+            .add_function(name, move |positional, named| {
+                dimensions.format(positional, named, Some(style))
+            })
+            .map_err(|error| BundleBuildError::AddResource {
+                locale: normalized_locale.to_string(),
+                errors: vec![error],
+            })?;
+    }
     let datetime = DateTimeCache::new(normalized_locale);
     bundle
         .add_function(DATETIME_FUNCTION, move |positional, named| {

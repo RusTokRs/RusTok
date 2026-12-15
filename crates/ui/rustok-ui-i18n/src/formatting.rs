@@ -137,7 +137,10 @@ pub(crate) fn validate_pattern_formatting(
             Pending::Inline(ast::InlineExpression::FunctionReference { id, arguments }) => {
                 if !matches!(
                     id.name,
-                    crate::bundle::NUMBER_FUNCTION | crate::bundle::DATETIME_FUNCTION
+                    crate::bundle::NUMBER_FUNCTION
+                        | crate::bundle::DATETIME_FUNCTION
+                        | crate::bundle::CURRENCY_FUNCTION
+                        | crate::bundle::PERCENT_FUNCTION
                 ) {
                     return Err(BundleBuildError::UnsupportedFunction {
                         locale: locale.to_string(),
@@ -145,7 +148,13 @@ pub(crate) fn validate_pattern_formatting(
                         function: id.name.to_string(),
                     });
                 }
-                if id.name == crate::bundle::NUMBER_FUNCTION && !valid_number_call(arguments) {
+                let valid_numeric_call = match id.name {
+                    crate::bundle::NUMBER_FUNCTION => valid_number_call(arguments, None),
+                    crate::bundle::CURRENCY_FUNCTION => valid_number_call(arguments, Some("currency")),
+                    crate::bundle::PERCENT_FUNCTION => valid_number_call(arguments, Some("percent")),
+                    _ => true,
+                };
+                if !valid_numeric_call {
                     return Err(error(FormattingFailure::Number));
                 }
                 if id.name == crate::bundle::DATETIME_FUNCTION && !valid_datetime_call(arguments) {

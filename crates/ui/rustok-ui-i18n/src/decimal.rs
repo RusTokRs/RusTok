@@ -181,7 +181,7 @@ pub(crate) fn checked_number<'a>(
     named: &FluentArgs,
 ) -> FluentValue<'a> {
     if dimension_style(named) {
-        return dimensions.format(positional, named);
+        return dimensions.format(positional, named, None);
     }
     let [FluentValue::Number(input)] = positional else {
         mark_format_failure(FormattingFailure::Number);
@@ -441,7 +441,10 @@ pub(crate) fn valid_number_literal(raw: &str) -> bool {
     decimal_parts(raw) == decimal_parts(&number.value.to_string())
 }
 
-pub(crate) fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
+pub(crate) fn valid_number_call(
+    arguments: &ast::CallArguments<&str>,
+    implicit_style: Option<&str>,
+) -> bool {
     let [positional] = arguments.positional.as_slice() else {
         return false;
     };
@@ -458,8 +461,8 @@ pub(crate) fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
         };
         named.set(argument.name.name, value);
     }
-    if dimension_style(&named) {
-        return valid_dimension_call(positional, &named);
+    if implicit_style.is_some() || dimension_style(&named) {
+        return valid_dimension_call(positional, &named, implicit_style);
     }
     !matches!(positional, ast::InlineExpression::StringLiteral { .. })
         && valid_number_options(&named)

@@ -80,10 +80,11 @@ Exact percentage and currency display uses `UiPercentFormatter` and `UiCurrencyF
 with the experimental ICU dependency pinned and private. Preserve the domain's supplied scale;
 never send monetary values through Fluent's f64 numeric argument path.
 
-Fluent NUMBER currency and percent styles use the same exact display adapters with a finite
+Fluent NUMBER currency and percent styles and the direct CURRENCY/PERCENT functions
+use the same exact display adapters with a finite
 per-catalog cache. Currency accepts strings only, while percent accepts strings or bounded
 numeric ratios and optional fractional rounding after scaling. The percent maximum
 preserves the input's scaled fractional zeroes up to that maximum, and the minimum
 sets a padding floor. Signed zero is valid where zero precision is allowed.
 They produce display text;
-use a separate numeric selector. Direct dimension-style selectors fail catalog validation.
+use a separate numeric selector. Direct display-function and dimension-style selectors fail catalog validation.

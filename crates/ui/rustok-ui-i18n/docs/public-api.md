@@ -221,6 +221,9 @@ validation. Use the canonical money owner for validation, minor-unit conversion 
 Both return display strings. Use them directly or use
 `NUMBER($amount, style: "currency", currency: "EUR")` and
 `NUMBER($ratio, style: "percent", maximumFractionDigits: 2)` in FTL.
+The direct forms `CURRENCY($amount, currency: "EUR")` and
+`PERCENT($ratio, maximumFractionDigits: 2)` use the same implementation and options,
+except that an explicit `style` option is rejected.
 Currency requires an exact decimal string and rejects rounding options. Percent accepts
 an exact ratio string or a bounded Fluent numeric ratio; optional fraction precision
 applies after scaling. The maximum clamps the scaled input's visible fractional

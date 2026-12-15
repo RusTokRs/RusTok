@@ -461,3 +461,72 @@ ratio = { NUMBER($ratio, style: "percent", minimumFractionDigits: 2, maximumFrac
         }
     }
 }
+
+#[test]
+fn direct_display_functions_share_number_dimension_contract() {
+    const SOURCE: &str = r#"
+money = { CURRENCY($amount, currency: "USD") }
+money-style = { NUMBER($amount, style: "currency", currency: "USD") }
+ratio = { PERCENT($ratio, minimumFractionDigits: 2, maximumFractionDigits: 2) }
+ratio-style = { NUMBER($ratio, style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2) }
+nested = { PERCENT(NUMBER($n, minimumFractionDigits: 4)) }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE), ("de-DE", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(amount = "9007199254740993.25", ratio = "-0.12505", n = 0.125);
+    for locale in ["en-US", "de-DE"] {
+        for (direct, style) in [("money", "money-style"), ("ratio", "ratio-style")] {
+            let expected = eager.try_format(Some(locale), style, Some(&args)).unwrap();
+            for result in [
+                eager.try_format(Some(locale), direct, Some(&args)),
+                lazy.try_format(Some(locale), direct, Some(&args)),
+                prepared.try_format(Some(locale), direct, Some(&args)),
+            ] {
+                assert_eq!(result.unwrap(), expected, "{locale}: {direct}");
+            }
+        }
+    }
+    assert_eq!(prepared.try_format(Some("en-US"), "money", Some(&args)).unwrap(),
+        "$9,007,199,254,740,993.25");
+    assert_eq!(prepared.try_format(Some("en-US"), "ratio", Some(&args)).unwrap(), "-12.51%");
+    assert_eq!(prepared.try_format(Some("en-US"), "nested", Some(&args)).unwrap(), "12.50%");
+    for (key, invalid) in [
+        ("money", fluent_args!(amount = 12.5)),
+        ("money", fluent_args!(amount = "NaN")),
+        ("ratio", fluent_args!(ratio = "1e2")),
+    ] {
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&invalid)),
+            lazy.try_format(Some("en-US"), key, Some(&invalid)),
+            prepared.try_format(Some("en-US"), key, Some(&invalid)),
+        ] {
+            assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })));
+        }
+        assert_eq!(eager.format(Some("en-US"), key, Some(&invalid), "fallback"), "fallback");
+    }
+}
+
+#[test]
+fn direct_display_functions_reject_invalid_catalog_options_and_selectors() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        r#"value = { CURRENCY($n) }"#,
+        r#"value = { CURRENCY(12.5, currency: "USD") }"#,
+        r#"value = { CURRENCY($n, currency: "usd") }"#,
+        r#"value = { CURRENCY($n, currency: "USD", maximumFractionDigits: 2) }"#,
+        r#"value = { CURRENCY($n, currency: "USD", style: "currency") }"#,
+        r#"value = { PERCENT($n, style: "currency") }"#,
+        r#"value = { PERCENT($n, minimumFractionDigits: 3, maximumFractionDigits: 2) }"#,
+        r#"value = { PERCENT($n, maximumFractionDigits: 20) }"#,
+        r#"value = { PERCENT($n, 1) }"#,
+        r#"value = { PERCENT("1e2") }"#,
+        "value = { PERCENT($n) ->\n    [one] one\n   *[other] other\n}",
+        "value = { CURRENCY($n, currency: \"USD\") ->\n    [one] one\n   *[other] other\n}",
+    ] {
+        let source = format!("{source}\n");
+        assert!(matches!(build_fluent_bundle("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+        assert!(matches!(extract_locale_entry_schemas("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+    }
+}

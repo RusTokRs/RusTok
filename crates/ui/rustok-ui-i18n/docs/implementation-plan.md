@@ -836,3 +836,16 @@ Do not claim byte-for-byte locale parity across different CLDR/ICU versions
 without cross-runtime evidence. Next source changes require regeneration of its
 tracked `dist/`; no generated output was edited for this test-only continuation.
 Scoped builds, tests, and parity verification remain pending.
+
+### Direct currency and percent FTL functions
+
+Rust registers `CURRENCY` and `PERCENT` alongside `NUMBER` and `DATETIME`.
+The direct forms and NUMBER dimension styles share the same option parser,
+strict catalog admission, numeric failure classification and per-catalog
+formatter cache. They cannot override their style or serve as direct selectors.
+Currency still requires a domain-scaled exact decimal string and explicit
+uppercase currency; percent retains its exact ratio and bounded precision
+contract. This closes the function-name mismatch without changing the money
+domain or introducing a second implementation. The Next package still has
+different default precision, input coercion and fallback semantics; complete
+cross-runtime parity is not established. Scoped verification remains pending.
