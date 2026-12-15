@@ -5094,6 +5094,51 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Logic and admission completeness. **Failure:** a constant predicate ignoring its explicit inputs can silently accept invalid data or reject valid data.
 - **Canonical review:** implement the required validation or explicitly document a deliberate constant policy. Names alone do not establish an authorization contract.
 
+### P-RUST-SELF-COMPARISON — Value compared with itself
+
+- **Category:** Local logical correctness. **Review:** Direct comparisons of the same simple name; NaN and overloaded comparisons can be intentional.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-REPEATED-CONDITION — Repeated condition
+
+- **Category:** Local logical correctness. **Review:** Adjacent identical simple short-circuit operands or adjacent if/else-if predicates; no call expressions.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-CONTRADICTORY-CONDITION — Complementary conditions
+
+- **Category:** Local logical correctness. **Review:** Simple names or ordered name equality predicates with opposite polarity under && or ||; custom operators are unresolved.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-IDENTICAL-VALUE-BRANCHES — Identical named branch values
+
+- **Category:** Local logical correctness. **Review:** Ordinary simple-predicate if/else with sole same-name tails; distinct from literal branch detection.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-INVERTED-RESULT-GUARD — Opposite result guard outcome
+
+- **Category:** Local logical correctness. **Review:** Direct named-receiver is_err returning Ok(()) or is_ok returning Err(...) in a sole explicit return; intentional recovery is possible.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-IGNORED-VALIDATION-RESULT — Discarded validation-like result
+
+- **Category:** Local logical correctness. **Review:** Direct validation/admission-named calls, including await, used as statements or wildcard initializers; explicit ? is excluded; unit-returning calls can be intentional.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-DISCARDED-CALCULATION — Discarded arithmetic calculation
+
+- **Category:** Local logical correctness. **Review:** Discarded ordinary arithmetic over names/literals; overloaded operators and deliberate checks require review.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-CONFIG-SHADOWED-BY-LITERAL — Configuration shadowed by literal
+
+- **Category:** Local logical correctness. **Review:** Adjacent same-name local bindings from a direct config/settings field followed by a literal; configuration precedence remains owner review.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
+### P-RUST-IMMEDIATE-STATE-OVERWRITE — Immediate state overwrite
+
+- **Category:** Local logical correctness. **Review:** Adjacent literal assignments to the same simple name; no state graph or external observation is inferred.
+- **Correction:** verify the actual owner invariant and intended operands, effects or result contract before changing behavior. This is an advisory source candidate, not a proof.
+
 ### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
 
 - **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
@@ -5343,6 +5388,15 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-ALLOCATING-SORT-KEY: detects sort_by_key/sort_unstable_by_key closures returning binding.to_string(). Cached keys, other key expressions and actual allocation costs are unresolved.
 - P-RUST-LINEAR-DEDUP-LOOP: detects a direct for body with a sole if !output.contains(&item) and sole output.push(item). Does not resolve output type, input cardinality or equality semantics.
 
+- P-RUST-SELF-COMPARISON: Direct comparisons of the same simple name; NaN and overloaded comparisons can be intentional.
+- P-RUST-REPEATED-CONDITION: Adjacent identical simple short-circuit operands or adjacent if/else-if predicates; no call expressions.
+- P-RUST-CONTRADICTORY-CONDITION: Simple names or ordered name equality predicates with opposite polarity under && or ||; custom operators are unresolved.
+- P-RUST-IDENTICAL-VALUE-BRANCHES: Ordinary simple-predicate if/else with sole same-name tails; distinct from literal branch detection.
+- P-RUST-INVERTED-RESULT-GUARD: Direct named-receiver is_err returning Ok(()) or is_ok returning Err(...) in a sole explicit return; intentional recovery is possible.
+- P-RUST-IGNORED-VALIDATION-RESULT: Direct validation/admission-named calls, including await, used as statements or wildcard initializers; explicit ? is excluded; unit-returning calls can be intentional.
+- P-RUST-DISCARDED-CALCULATION: Discarded ordinary arithmetic over names/literals; overloaded operators and deliberate checks require review.
+- P-RUST-CONFIG-SHADOWED-BY-LITERAL: Adjacent same-name local bindings from a direct config/settings field followed by a literal; configuration precedence remains owner review.
+- P-RUST-IMMEDIATE-STATE-OVERWRITE: Adjacent literal assignments to the same simple name; no state graph or external observation is inferred.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
 - P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.

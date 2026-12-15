@@ -61,6 +61,8 @@ Native algorithmic review additionally recognizes repeated as_slice().contains s
 
 Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, private direct forwarding functions, and constant map_err replacements that discard the source. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
 
+Native logical review also recognizes direct self-comparisons, repeated and complementary simple predicates, repeated adjacent else-if conditions, same-name branch tails, discarded validation-like call results and arithmetic, opposite result guard outcomes, immediately shadowed configuration reads, and adjacent literal assignments to the same name. These remain heuristic: custom operators, intentional recovery, unit-returning validators, configuration precedence, and general state-transition ordering require owner evidence.
+
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
 

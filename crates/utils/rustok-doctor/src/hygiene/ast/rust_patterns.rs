@@ -1,4 +1,6 @@
 use super::{AstFinding, Severity, is_test_item};
+
+mod logic;
 use crate::catalog::rule::*;
 use std::collections::BTreeSet;
 
@@ -698,6 +700,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
+        self.check_logic_block(block);
         for pair in block.stmts.windows(2) {
             if self.async_context
                 && let (Some((first_binding, first_url, _)), Some((second_binding, second_url, line))) =
@@ -781,6 +784,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_stmt(&mut self, statement: &'ast syn::Stmt) {
+        self.check_logic_statement(statement);
         let discarded = match statement {
             syn::Stmt::Expr(expression, Some(_)) => Some(expression),
             syn::Stmt::Local(local) if local.attrs.is_empty() && matches!(&local.pat, syn::Pat::Wild(_)) =>
@@ -1815,6 +1819,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_binary(&mut self, item: &'ast syn::ExprBinary) {
+        self.check_logic_binary(item);
         if item.attrs.is_empty()
             && matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_))
             && (explicit_nan(&item.left) || explicit_nan(&item.right))
@@ -1859,6 +1864,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if is_test_item(&item.attrs) {
             return;
         }
+        self.check_logic_if(item);
         if identical_constant_branches(item) {
             self.add(
                 item.span().start().line,
