@@ -238,9 +238,8 @@ assignments. Ancestor expansion, virtual-rule evaluation, category/channel
 policy parity and related-owner invalidation are not established by this read.
 A SQLite regression definition covers duplicate, inactive, deleted, virtual,
 foreign and stale primary-mirror assignments; unrun. Cargo/rustc unavailable.
-Root attribute terms/sort keys, selected Pricing/Inventory facts, per-SKU
-channel overlays, document paging, driver ownership transfer and retired
-Index SQL removal remain open. No serving route or document writer changed.
+Root attribute terms/sort keys, selected Pricing/Inventory facts, per-SKU channel visibility beyond stock/backorder, document paging,
+driver ownership transfer and retired Index SQL removal remain open. No serving route or document writer changed.
 
 #### Step 1 — Search owner-read graph admission (2026-12-15)
 

@@ -106,9 +106,8 @@ currency; no product-wide minimum, unrelated channel, price list, region or
 quantity tier. Bounded reads refuse overflow and ambiguous selected currency
 rows. The document calls the result channel_base_prices instead of unscoped
 base_prices. Missing capability is an explicit error. Two Pricing test definitions
-cover per-SKU/currency selection and ambiguity; uncompiled/unrun. Full quote
-resolution, SKU channel admission, event invalidation, driver cutover and Index
-query retirement remain open. No schema, dependencies or legacy adapter added.
+cover per-SKU/currency selection and ambiguity; uncompiled/unrun. Full quote resolution, per-SKU channel visibility beyond stock/backorder,
+event invalidation, driver cutover and Index query retirement remain open. No schema, dependencies or legacy adapter added.
 
 Owner per-SKU channel availability continuation (2026-12-15):
 the Product Search input now carries the Product-owned backorder decision from
