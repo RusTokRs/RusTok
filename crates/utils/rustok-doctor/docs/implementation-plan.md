@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.1 identity field snapshot preview and release-mode rule review (see D05.1; D04 verification remains pending).
+- Latest implementation slice: D05.2 mutation result before success preview; D05.1 inventory reviewed (see D05; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1449,10 +1449,23 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   an owner-location restriction on cfg!(debug_assertions), not a local
   value-flow claim. Three regression fixtures authored, unrun; no rule
   activation or resolved-type claims. Input main: `9500bfe10b94dec10753704770799c76c039879f`.
+  Eighth implementation slice: NIL-UUID-COMPARE remains lexical because
+  its current contract is direct idiom review, not an identity or value-flow
+  guarantee. The initial inventory of 13 D05.1 rules is reviewed: ten have
+  preview consumers (some partial), three retain independent checks. No
+  activation or acceptance claimed; tenant post-hoc/destination-binding
+  coverage and corpus reconciliation remain outstanding.
 - [ ] D05.2 — Transaction lifetime/finalization, outbox, event and cache
   ordering, retries, state transitions and mutation/result propagation:
   distinguish deferred execution and changed identities; do not claim actual
   transaction atomicity or external side effects from syntax.
+  First implementation slice: test-only mutation-before-success preview
+  reuses result lifecycle projection, adding an opt-in discarded-result
+  pairing with dominated successful exits. Existing D04 behavior remains
+  unchanged. Named results retain the existing consumer checks. Propagated
+  errors, inspected results, failure-only paths, nondominating branches,
+  deferred roots and cfg/test scope are regression controls. Three fixtures
+  authored, unrun; no activation. Input main: `bacc46fbaa913404829152b373c20dd2983f287f`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.

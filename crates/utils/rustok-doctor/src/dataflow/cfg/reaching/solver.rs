@@ -575,8 +575,33 @@ pub(crate) fn visit_guarded_receivers(
 /// consumer is advisory, not proof that a call has a non-unit result.
 pub(crate) fn visit_result_lifecycle(
     file: &syn::File,
+    select: impl FnMut(&syn::Expr) -> bool,
+    success: impl FnMut(&syn::Expr) -> bool,
+    visit: impl FnMut(&syn::Expr, Option<&syn::Expr>, bool, Option<proc_macro2::Span>),
+) -> bool {
+    project_result_lifecycle(file, select, success, false, visit)
+}
+
+// D05.2: the mutation-result rule requires an explicit successful exit even
+// for discarded calls. Keep the D04 validation-only behavior unchanged.
+#[cfg(test)]
+pub(crate) fn visit_results_before_success(
+    file: &syn::File,
+    select: impl FnMut(&syn::Expr) -> bool,
+    success: impl FnMut(&syn::Expr) -> bool,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, bool, Option<proc_macro2::Span>),
+) -> bool {
+    project_result_lifecycle(file, select, success, true,
+        |source, exit, conditional, anchor| {
+            if let Some(exit) = exit { visit(source, exit, conditional, anchor); }
+        })
+}
+
+fn project_result_lifecycle(
+    file: &syn::File,
     mut select: impl FnMut(&syn::Expr) -> bool,
     mut success: impl FnMut(&syn::Expr) -> bool,
+    pair_discarded: bool,
     mut visit: impl FnMut(&syn::Expr, Option<&syn::Expr>, bool, Option<proc_macro2::Span>),
 ) -> bool {
     use super::NodeKind;
@@ -613,6 +638,7 @@ pub(crate) fn visit_result_lifecycle(
         let root_tail = tail(root.body);
         let mut exits = Vec::new();
         let mut definitions = Vec::new();
+        let mut discarded = Vec::new();
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
             if work.charge(129).is_err() { return true; }
             let id = NodeId(index);
@@ -622,7 +648,11 @@ pub(crate) fn visit_result_lifecycle(
                     if let Some(&anchor) = analysis.root.discarded_expressions.get(&std::ptr::from_ref(*expression))
                         && select(expression)
                     {
-                        visit(expression, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*expression)), Some(anchor));
+                        if pair_discarded {
+                            discarded.push((id, *expression));
+                        } else {
+                            visit(expression, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*expression)), Some(anchor));
+                        }
                     }
                     if let Some((_, anchor)) = root_tail.filter(|(tail, _)| std::ptr::eq(*tail, *expression))
                         && success(expression)
@@ -635,12 +665,40 @@ pub(crate) fn visit_result_lifecycle(
                     let Some(init) = local.init.as_ref().filter(|init| init.diverge.is_none()) else { continue; };
                     if !select(&init.expr) { continue; }
                     if matches!(&local.pat, syn::Pat::Wild(value) if value.attrs.is_empty()) {
-                        visit(&init.expr, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(init.expr.as_ref())), None);
+                        if pair_discarded {
+                            discarded.push((id, init.expr.as_ref()));
+                        } else {
+                            visit(&init.expr, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(init.expr.as_ref())), None);
+                        }
                     } else if direct_pattern(&local.pat, 128).is_some() {
                         definitions.push((id, init.expr.as_ref()));
                     }
                 }
                 _ => {}
+            }
+        }
+        if pair_discarded {
+            for (node, expression) in discarded {
+                let reached = match analysis.graph.reachable(node, None, &mut work) {
+                    Ok(reached) => reached,
+                    Err(_) => return true,
+                };
+                for &(exit, exit_expression, exit_anchor) in &exits {
+                    if work.charge(1).is_err() { return true; }
+                    if !reached[exit.0] { continue; }
+                    match analysis.graph.dominates(node, exit, &mut work) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(_) => return true,
+                    }
+                    match analysis.graph.hidden_consumer_on_route(node, exit, &reached, &mut work) {
+                        Ok(false) => visit(expression, Some(exit_expression),
+                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))
+                                || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression)), exit_anchor),
+                        Ok(true) => incomplete = true,
+                        Err(_) => return true,
+                    }
+                }
             }
         }
         if exits.is_empty() || definitions.is_empty() { continue; }
