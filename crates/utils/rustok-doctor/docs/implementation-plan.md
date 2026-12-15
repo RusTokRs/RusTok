@@ -309,6 +309,20 @@ target work and evidence, not functionality that already exists.
   graph borrow before attaching a borrow occurrence. Add a guarded-match
   reaching-definition regression. Source fixes authored; compilation and
   tests must be rerun. Input main: `eb7a5a859eca12c3e246014f1202f245ab9d02a2`.
+- D04.3 regression remediation: maintainer reported six failures after the
+  syn 3 compiler fix. Follow-up changes: make the guarded-match fixture use an
+  explicit `ref` binding (the resolver intentionally leaves ambiguous bare
+  refutable identifiers unknown); record lexical shadow predecessors across
+  nested scopes; suppress a later compatible same-binding guard when an
+  earlier successful guard already dominates the operation; retain per-call
+  AST occurrence multiplicity separately from deduplicated public findings;
+  remove unused CFG pattern payload and root-origin metadata that failed CI
+  under `-Dwarnings`. Changes are in commits `8e3fbd03` and `4d82615a`.
+  These address the reported cases but remain unverified: the Doctor CI job
+  was repeatedly cancelled by later parallel pushes to `main`, and no local
+  Rust toolchain is available in this environment. The conventional-return
+  and independent-exclusion regressions require a completed test run before
+  acceptance. Input main: `e2e9e91fd44d8f8a696f4459b0eb5c314ec52109`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -317,7 +331,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 compiler remediation (see above).
+- Latest implementation slice: D04.3 reported regression remediation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
