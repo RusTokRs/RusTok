@@ -540,3 +540,75 @@ fn corpus_readiness_keeps_all_blockers_and_rule_groups_independent() {
     sql_row.observe(sql, &failed, false);
     assert_eq!(sql_row.blockers(), ["incomplete files"]);
 }
+
+#[test]
+fn every_migrated_rule_has_a_negative_comparison_control() {
+    let cases = [
+        (RAW_SQL_INTERP.id(), r#"fn f(db: Db, input: i32) {
+    db.execute_prepared("SELECT * FROM items WHERE id = ?", input);
+    db.execute_unprepared("SELECT 1");
+}"#),
+        ("P-CHECK-THEN-UNWRAP", r#"fn f(value: Option<u8>) {
+    if let Some(item) = value { consume(item); }
+}"#),
+        ("P-RUST-INVERTED-RESULT-GUARD", r#"fn f(value: Result<(), E>) -> Result<(), E> {
+    if value.is_err() { return Err(error); }
+    Ok(())
+}"#),
+        ("P-RUST-IGNORED-VALIDATION-RESULT", r#"fn f(input: Input) -> Result<(), E> {
+    validate(&input)?;
+    Ok(())
+}"#),
+        ("P-RUST-VALIDATION-BEFORE-SUCCESS", r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(&input);
+    if !decision { return Err(error); }
+    Ok(())
+}"#),
+        ("P-RUST-GUARD-TARGET-MISMATCH", r#"fn f(actor: Input, target: Input) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    if !authorize(target) { return Err(error); }
+    save(target)?;
+    Ok(())
+}"#),
+        ("P-RUST-MUTATION-BEFORE-VALIDATION", r#"fn f(input: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    save(input)?;
+    Ok(())
+}"#),
+        ("P-RUST-VALIDATION-RESULT-REPLACED", r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    consume(decision);
+    decision = true;
+}"#),
+        ("P-RUST-STALE-VALIDATION", r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    input = other;
+    if !validate(input) { return Err(error); }
+    save(input)?;
+    Ok(())
+}"#),
+    ];
+    let mut covered = BTreeSet::new();
+    for (rule, source) in cases {
+        assert!(covered.insert(rule), "duplicate negative control: {rule}");
+        let report = compare(Path::new("src/service.rs"), source);
+        assert!(!report.parse_failed, "{rule}: {report:?}");
+        assert!(report.shared.iter().chain(&report.legacy_only)
+            .chain(&report.unassessed_legacy).chain(&report.preview_only)
+            .chain(&report.excluded).all(|(id, _)| *id != rule),
+            "{rule}: unexpected finding: {report:?}");
+        assert!(report.witnesses.iter().all(|witness| witness.key.0 != rule),
+            "{rule}: unexpected witness: {report:?}");
+        // A negative control is not a proof of total coverage. Incomplete
+        // files must remain blocked even when neither producer has a key.
+        let mut row = CorpusRow::default();
+        row.observe(rule, &report, false);
+        assert!(row.blockers().contains(&"no non-control shared positive"));
+        if report.sql_incomplete && rule == RAW_SQL_INTERP.id()
+            || report.validation_incomplete && rule != RAW_SQL_INTERP.id()
+        {
+            assert!(row.blockers().contains(&"incomplete files"));
+        }
+    }
+    assert_eq!(covered, std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES).collect());
+}

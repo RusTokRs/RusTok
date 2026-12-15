@@ -277,6 +277,12 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
     let targets_incomplete = dataflow::visit_ordered_targets(&file,
         |guard| rejecting_target(guard).map(|(_, target)| target),
         rejecting_decision, validation_target, operation_target,
+        // A validation-shaped check is not interchangeable with an
+        // admission check or Option/Result rejection.
+        |first, second| match (rejecting_target(first), rejecting_target(second)) {
+            (Some((left, _)), Some((right, _))) => left == right,
+            _ => false,
+        },
         |guard, operation, relation, conditional| {
             let kind = if let Some((kind, _)) = rejecting_target(guard) { kind }
                 else if rejecting_decision(guard).is_some() { CheckKind::Validation }
@@ -1081,4 +1087,42 @@ fn parenthesized_discard_retains_outer_anchor_and_inner_call_evidence() {
     assert!(parity.shared.contains(&key), "{parity:?}");
     assert!(parity.witnesses.iter().any(|witness| witness.key == key
         && &text[witness.source.clone()] == "validate(input)"));
+}
+
+#[test]
+fn independently_checked_target_is_not_paired_with_unrelated_admission_guard() {
+    let text = r#"fn f(actor: Input, target: Input) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    if !authorize(target) { return Err(error); }
+    save(target)?;
+    Ok(())
+}
+fn g(checked: Option<u8>, actual: Option<u8>) -> Result<(), E> {
+    if checked.is_none() { return Err(error); }
+    if actual.is_none() { return Err(error); }
+    actual.unwrap();
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.targets.iter().all(|candidate|
+        candidate.rule_id != RUST_GUARD_TARGET_MISMATCH.id()));
+}
+
+#[test]
+fn unrelated_or_branch_local_check_cannot_discharge_target_mismatch() {
+    let text = r#"fn f(actor: Input, target: Input) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    if !validate(target) { return Err(error); }
+    save(target)?;
+    Ok(())
+}
+fn g(actor: Input, target: Input, flag: bool) -> Result<(), E> {
+    if !authorize(actor) { return Err(error); }
+    if flag { if !authorize(target) { return Err(error); } }
+    save(target)?;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.targets.iter().filter(|candidate|
+        candidate.rule_id == RUST_GUARD_TARGET_MISMATCH.id()).count(), 2);
 }

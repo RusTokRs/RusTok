@@ -261,6 +261,15 @@ target work and evidence, not functionality that already exists.
   visible for manual review. Three regression tests authored, unrun. No
   evidence of real production positives or approval yet. Input main:
   `508298d799541ce6b507725186ae5df85aeaaf18`.
+- D04.3 negative coverage and semantic reconciliation slice: nine rule-level
+  negative controls require no legacy/preview key or witness for the selected
+  rule. A clean control never establishes positive coverage; incomplete
+  analysis still blocks review. Guard-target mismatch now ignores an earlier
+  different-target guard when a compatible rejecting guard checks the actual
+  current target definition and dominates the operation without a repeated
+  definition. Branch-local checks and different kinds do not discharge the
+  candidate. Three regression tests authored, unrun. Input main:
+  `8a7e6745f396cb37af2f750ffc0354b98e9bf189`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -269,7 +278,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 positive coverage and acceptance gate (see above).
+- Latest implementation slice: D04.3 negative coverage and semantic reconciliation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1208,6 +1217,8 @@ domain-specific logic in the engine. Resource and uncertainty behavior is tested
   The separate `every_migrated_rule_retains_a_known_legacy_positive` unit
   fixture pins a shared rule/line and original evidence for all nine rules;
   synthetic positives do not count as production corpus evidence.
+  The paired negative-control test pins the absence of selected-rule keys
+  and witnesses without upgrading incomplete analysis to a safety proof.
   Expand the selected corpus with representative known production positives
   before acceptance. No corpus execution or measured parity is recorded yet.
   Cutover contract (proposed, test-only rehearsal): one producer owns each

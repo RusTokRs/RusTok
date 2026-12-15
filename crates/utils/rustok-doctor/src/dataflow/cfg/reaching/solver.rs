@@ -679,6 +679,7 @@ pub(crate) fn visit_ordered_targets(
     mut select_decision: impl for<'a> FnMut(&'a syn::ExprIf) -> Option<&'a syn::Expr>,
     mut select_validation: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     mut select_operation: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut compatible_guard: impl FnMut(&syn::ExprIf, &syn::ExprIf) -> bool,
     mut visit: impl FnMut(&syn::ExprIf, &syn::Expr, TargetRelation, bool),
 ) -> bool {
     use super::NodeKind;
@@ -834,6 +835,30 @@ pub(crate) fn visit_ordered_targets(
                     let Some(ids) = origins.candidates() else { incomplete = true; continue; };
                     if ids.len() != 1 || !ids.contains(&checked_definition) { continue; }
                     if state.observed_reference_overlap(checked, target) { continue; }
+                    // A separate compatible rejecting check of the actual
+                    // target can make the earlier different-target check
+                    // irrelevant. Require the same current definition and
+                    // dominance of the successful continuation, not merely
+                    // a possible check on one path.
+                    let Some(actual_definition) = analysis.definitions.get(target_definition.0) else { return true; };
+                    let mut matched = false;
+                    for &(fresh, fresh_guard, (binding, version, _), _, fresh_named) in &guards {
+                        if work.charge(1).is_err() { return true; }
+                        if fresh_named || binding != target || version != target_definition
+                            || !compatible_guard(guard, fresh_guard)
+                        { continue; }
+                        match analysis.graph.dominates(fresh, operation, &mut work) {
+                            Ok(true) => {}
+                            Ok(false) => continue,
+                            Err(_) => return true,
+                        }
+                        match analysis.graph.definition_may_repeat(fresh, actual_definition.node, target_node, &mut work) {
+                            Ok(false) => { matched = true; break; }
+                            Ok(true) => incomplete = true,
+                            Err(_) => return true,
+                        }
+                    }
+                    if matched { continue; }
                     let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
                     match analysis.graph.definition_may_repeat(continuation, definition.node, target_node, &mut work) {
                         Ok(false) => visit(guard, expression, TargetRelation::GuardBeforeDifferentBinding,
