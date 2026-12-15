@@ -1745,6 +1745,14 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
     }
 }
 
+#[cfg(test)]
+fn assert_rule_parity(parity: &super::parity_preview::Parity, rule: &str) {
+    assert!(!parity.incomplete, "{parity:?}");
+    assert!(parity.legacy_only.iter().all(|(id, _)| *id != rule), "{parity:?}");
+    assert!(parity.preview_only.iter().all(|(id, _)| *id != rule), "{parity:?}");
+    assert!(parity.multiple_evidence.iter().all(|((id, _), _)| *id != rule), "{parity:?}");
+}
+
 #[test]
 fn direct_check_then_unwrap_preserves_rule_and_source_ranges() {
     let text = r#"fn f(value: Option<u8>) {
@@ -2156,7 +2164,6 @@ fn separate_execution_roots_do_not_share_target_identities() {
 fn validation_result_replacement_tracks_assignment_and_same_scope_shadow() {
     let text = r#"fn f(input: Input) {
     let mut decision = validate(input);
-    let gap = 1;
     decision = true;
 }
 fn g(input: Input) {
@@ -2169,6 +2176,33 @@ fn g(input: Input) {
         candidate.rule_id == RUST_VALIDATION_RESULT_REPLACED.id()));
     assert_eq!(&text[result.replacements[0].success.clone().unwrap()], "true");
     assert_eq!(&text[result.replacements[1].success.clone().unwrap()], "false");
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_VALIDATION_RESULT_REPLACED.id());
+    assert!(parity.shared.contains(&(RUST_VALIDATION_RESULT_REPLACED.id(), 3)), "{parity:?}");
+    assert!(parity.shared.contains(&(RUST_VALIDATION_RESULT_REPLACED.id(), 6)), "{parity:?}");
+}
+
+#[test]
+fn validation_result_replacement_respects_legacy_statement_boundaries() {
+    let text = r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    let gap = 1;
+    decision = true;
+}
+fn g(input: Input) {
+    let decision = validate(input);
+    { let decision = false; }
+}
+fn h(input: Input) {
+    let decision = validate(input);
+    return;
+    let decision = false;
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.replacements.is_empty());
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_VALIDATION_RESULT_REPLACED.id());
+    assert!(parity.shared.iter().all(|(id, _)| *id != RUST_VALIDATION_RESULT_REPLACED.id()));
 }
 
 #[test]
@@ -2185,6 +2219,8 @@ fn g(input: Input) {
     let decision = true;
 }"#;
     assert!(preview(text).unwrap().replacements.is_empty());
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_VALIDATION_RESULT_REPLACED.id());
 }
 
 #[test]
@@ -2204,6 +2240,10 @@ fn g(input: u8) -> Result<(), E> {
     let result = preview(text).unwrap();
     assert_eq!(result.targets.len(), 2);
     assert!(result.targets.iter().all(|candidate| candidate.rule_id == RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
+    assert!(parity.shared.contains(&(RUST_STALE_VALIDATION.id(), 4)), "{parity:?}");
+    assert!(parity.shared.contains(&(RUST_STALE_VALIDATION.id(), 10)), "{parity:?}");
 }
 
 #[test]
@@ -2238,6 +2278,37 @@ fn same_value_self_assignment_is_not_selected_as_stale() {
 }
 
 #[test]
+fn stale_validation_respects_legacy_statement_boundaries_and_receiver_identity() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    input = other;
+    let gap = 1;
+    save(input)?;
+    Ok(())
+}
+fn g(mut input: Input, other: Input) -> Result<(), E> {
+    if !input.validate(input) { return Err(error); }
+    input = other;
+    save(input)?;
+    Ok(())
+}
+fn h(mut input: Input, other: Input) -> Result<(), E> {
+    let decision = validate(input);
+    let gap = 1;
+    input = other;
+    if !decision { return Err(error); }
+    save(input)?;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.targets.iter().all(|candidate|
+        candidate.rule_id != RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
+    assert!(parity.shared.iter().all(|(id, _)| *id != RUST_STALE_VALIDATION.id()));
+}
+
+#[test]
 fn named_validation_decision_retains_original_target_version() {
     let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
     let decision = validate(input);
@@ -2249,6 +2320,7 @@ fn named_validation_decision_retains_original_target_version() {
     let result = preview(text).unwrap();
     assert!(result.targets.iter().any(|candidate| candidate.rule_id == RUST_STALE_VALIDATION.id()));
     let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
     assert!(parity.shared.contains(&(RUST_STALE_VALIDATION.id(), 5)), "{parity:?}");
 }
 
