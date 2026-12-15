@@ -30,8 +30,8 @@ const assertAll = (path, markers) => {
 };
 
 const pagesStorefront = assertAll('crates/modules/rustok-pages/storefront/src/transport/native_server_adapter.rs', [
-  'ChannelService::new',
-  '.is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)',
+  'PagesChannelAvailability::from_host(&runtime_ctx)',
+  '.for_request_or_selected(',
   'normalize_channel_slug',
   '.get_public_by_slug_with_locale_fallback(',
   '.list_public_visible_with_locale_fallback(',
@@ -40,11 +40,16 @@ const pagesStorefront = assertAll('crates/modules/rustok-pages/storefront/src/tr
 assertContains(pagesStorefront, "Module '{MODULE_SLUG}' is not enabled for channel", 'pages storefront must return channel-binding denial context');
 
 assertAll('crates/modules/rustok-pages/src/graphql/query.rs', [
-  'ChannelService::new',
-  '.is_module_enabled_for_tenant(request_context.tenant_id, channel_id, module_slug)',
+  'PagesChannelAvailability::from_host(inputs.host())',
+  '.for_request(tenant_id, Some(request_context), module_slug)',
   'public_channel_slug(ctx)',
   'is_page_visible_for_channel',
   'public_request_rejects_disabled_pages_channel_binding',
+]);
+assertAll('crates/modules/rustok-pages/src/channel_availability.rs', [
+  'ChannelPublicModuleReadPort',
+  '.is_public_module_available(',
+  'CHANNEL_PUBLIC_MODULE_READ_CLAIM',
 ]);
 assertAll('crates/modules/rustok-pages/src/services/page.rs', [
   'apply_public_page_channel_filter',

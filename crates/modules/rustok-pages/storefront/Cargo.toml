@@ -22,7 +22,6 @@ ssr = [
   "leptos/ssr",
   "rustok-page-builder-storefront/ssr",
   "dep:leptos_axum",
-  "dep:rustok-channel",
   "dep:rustok-content",
   "dep:rustok-core",
   "dep:rustok-pages",
@@ -53,7 +52,6 @@ tracing.workspace = true
 rustok-api = { workspace = true, optional = true, default-features = false }
 rustok-ui-i18n.workspace = true
 rustok-page-builder-storefront = { path = "../../rustok-page-builder/storefront" }
-rustok-channel = { workspace = true, optional = true }
 rustok-content = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-pages = { workspace = true, optional = true }
@@ -61,6 +59,7 @@ rustok-tenant = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-channel.workspace = true
 rustok-outbox.workspace = true
 async-trait.workspace = true
 axum.workspace = true

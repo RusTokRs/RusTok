@@ -10,7 +10,6 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use rustok_api::HostRuntimeContext;
 use rustok_api::{Action, Permission, Resource};
 use rustok_api::{AuthContext, RequestContext, TenantContext, has_any_effective_permission};
-use rustok_channel::ChannelService;
 use rustok_core::events::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
@@ -47,6 +46,7 @@ pub struct PagesHttpRuntime {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     cache: Option<PagesCacheReadRuntime>,
+    channel_availability: crate::PagesChannelAvailability,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -76,6 +76,7 @@ impl PagesHttpRuntime {
             db: runtime.db_clone(),
             event_bus,
             cache: runtime.shared_get::<PagesCacheReadRuntime>(),
+            channel_availability: crate::PagesChannelAvailability::from_host(runtime),
         })
     }
 }
@@ -115,7 +116,7 @@ pub async fn get_page(
     // apply. A page author resolves the page on any channel.
     let security = page_security(&auth);
     let is_author = can_read_non_public_pages(&security);
-    if !is_author && !pages_module_enabled_for_channel(&runtime, &request_context).await? {
+    if !is_author && !pages_module_enabled_for_channel(&runtime, tenant.id, &request_context).await? {
         return Err(page_not_found());
     }
 
@@ -169,7 +170,7 @@ pub async fn get_page_artifact(
     Query(params): Query<GetPageArtifactParams>,
     headers: HeaderMap,
 ) -> HttpResult<Response> {
-    ensure_pages_module_enabled_for_channel(&runtime, &request_context).await?;
+    ensure_pages_module_enabled_for_channel(&runtime, tenant.id, &request_context).await?;
 
     let locale = rustok_api::normalize_locale_tag(&params.locale).ok_or_else(|| {
         HttpError::bad_request(
@@ -567,18 +568,17 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<axum::Router, PagesCo
 /// channel id is not restricted by a binding.
 async fn pages_module_enabled_for_channel(
     runtime: &PagesHttpRuntime,
+    tenant_id: Uuid,
     request_context: &RequestContext,
 ) -> HttpResult<bool> {
-    let Some(channel_id) = request_context.channel_id else {
-        return Ok(true);
-    };
-    ChannelService::new(runtime.db_clone())
-        .is_module_enabled_for_tenant(request_context.tenant_id, channel_id, "pages")
+    runtime
+        .channel_availability
+        .for_request(tenant_id, Some(request_context), "pages")
         .await
         .map_err(|error| {
             tracing::error!(
-                channel_id = %channel_id,
-                error = %error,
+                channel_id = ?request_context.channel_id,
+                code = %error.code,
                 "failed to evaluate Pages module availability for the request channel"
             );
             HttpError::internal("Unable to evaluate channel availability")
@@ -587,9 +587,10 @@ async fn pages_module_enabled_for_channel(
 
 async fn ensure_pages_module_enabled_for_channel(
     runtime: &PagesHttpRuntime,
+    tenant_id: Uuid,
     request_context: &RequestContext,
 ) -> HttpResult<()> {
-    if pages_module_enabled_for_channel(runtime, request_context).await? {
+    if pages_module_enabled_for_channel(runtime, tenant_id, request_context).await? {
         Ok(())
     } else {
         Err(HttpError::not_found(

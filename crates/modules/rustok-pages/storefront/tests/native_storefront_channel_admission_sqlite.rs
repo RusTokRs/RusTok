@@ -160,7 +160,10 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
     let host = HostRuntimeContext::new(db.clone())
         .with_shared_value(event_bus)
         .with_shared_value(PagesCacheReadRuntime::new(cache_port));
-    let app = native_server_fn_router(host);
+    let without_provider = native_server_fn_router(host.clone());
+    let app = native_server_fn_router(host.with_shared_value(
+        rustok_channel::in_process_public_module_read_port(db.clone()),
+    ));
     let tenant = tenant_context(tenant_id);
     let web_context = channel_context(&channel);
 
@@ -185,6 +188,11 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
             },
         )
         .await?;
+    let unavailable = call_storefront(&without_provider, &tenant, &web_context).await?;
+    assert_ne!(unavailable.status, StatusCode::OK);
+    assert!(unavailable.body.contains("Pages channel availability is temporarily unavailable"));
+    assert_eq!(cache.snapshot().generation_reads, 0);
+
     let enabled = call_storefront(&app, &tenant, &web_context).await?;
     assert_eq!(enabled.status, StatusCode::OK);
     // The page is admitted. It was published without a reviewed landing, so it has
@@ -373,6 +381,11 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         "INSERT INTO tenants (id) VALUES (?)",
         [tenant_id.into()],
     ))
+    .await?;
+
+    db.execute_unprepared(
+        "CREATE TABLE oauth_apps (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL)",
+    )
     .await?;
 
     let manager = SchemaManager::new(&db);

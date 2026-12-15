@@ -16280,6 +16280,7 @@ dependencies = [
  "percent-encoding",
  "rustok-api",
  "rustok-channel",
+ "rustok-channel-ports",
  "rustok-content",
  "rustok-core",
  "rustok-events",
