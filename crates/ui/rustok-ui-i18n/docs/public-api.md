@@ -229,6 +229,9 @@ validation. Use the canonical money owner for validation, minor-unit conversion 
 Both return display strings. Use them directly or use
 `NUMBER($amount, style: "currency", currency: "EUR")` and
 `NUMBER($ratio, style: "percent", maximumFractionDigits: 2)` in FTL.
+Both spellings are supported in the Next Fluent source as well. For portable
+catalogs use exact currency strings with domain-supplied scale and the common
+percent precision options; Next-specific currency rounding is not portable.
 The direct forms `CURRENCY($amount, currency: "EUR")` and
 `PERCENT($ratio, maximumFractionDigits: 2)` use the same implementation and options,
 except that an explicit `style` option is rejected.

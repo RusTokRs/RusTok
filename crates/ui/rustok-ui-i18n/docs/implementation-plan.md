@@ -1039,3 +1039,18 @@ own formatter, not asserted byte-identical across CLDR versions.
 Next's preceding generated-output sync reached main at
 `68fa3d1f2d6071846e3f15467847eca588c98095`; the new source changes and
 regression corpus still require build and test verification.
+
+### Portable NUMBER dimension style syntax
+
+Next source commit `27b5c55fbb527e4590c091ed8a47dbadd4efba98` adds
+NUMBER style currency and percent using its existing direct display
+formatters. The checker now recognizes these styles for operand probing,
+direct composition checks and display-only selector diagnostics, preserving
+custom-function overrides. The corresponding Rust runtime already supports
+both aliases; a matching corpus covers exact large currency strings,
+leading/trailing zeroes, percent rounding, nested numeric precision and
+decimal NUMBER. The shared subset retains domain-scaled currency strings
+and bounded percent options; Next-specific numeric currency operands,
+currency rounding and alternate currency display options remain extensions.
+This is source-level functional alignment. Generated Next output is owned
+by its build/sync workflow; scoped runtime verification is pending.

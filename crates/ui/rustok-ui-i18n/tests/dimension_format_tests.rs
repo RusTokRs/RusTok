@@ -863,3 +863,81 @@ alias = { NUMBER($n, style: "percent") }
     }
     assert!(build_fluent_bundle("en", "value = { PERCENT(\"9007199254740992\") }\n").is_ok());
 }
+
+#[test]
+fn shared_number_dimension_styles_preserve_exact_display() {
+    const SOURCE: &str = r#"
+money = { NUMBER($n, style: "currency", currency: "USD") }
+money-direct = { CURRENCY($n, currency: "USD") }
+ratio = { NUMBER($n, style: "percent", maximumFractionDigits: 2) }
+ratio-direct = { PERCENT($n, maximumFractionDigits: 2) }
+nested = { NUMBER(NUMBER($n, minimumFractionDigits: 4), style: "percent") }
+decimal = { NUMBER($n, style: "decimal") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE), ("de-DE", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for locale in ["en-US", "de-DE"] {
+        for (alias, direct, values) in [
+            (
+                "money",
+                "money-direct",
+                &["9007199254740993.2500", "-12.3400", "00012.3400"][..],
+            ),
+            (
+                "ratio",
+                "ratio-direct",
+                &["0.12505", "-0.12505", "-0.00004", "0.99995"][..],
+            ),
+        ] {
+            for n in values {
+                let args = fluent_args!(n = *n);
+                let expected = prepared.try_format(Some(locale), direct, Some(&args)).unwrap();
+                for result in [
+                    eager.try_format(Some(locale), alias, Some(&args)),
+                    lazy.try_format(Some(locale), alias, Some(&args)),
+                    prepared.try_format(Some(locale), alias, Some(&args)),
+                ] {
+                    assert_eq!(result.unwrap(), expected, "{locale}: {alias}: {n}");
+                }
+            }
+        }
+        let numeric = fluent_args!(n = 0.125);
+        let exact = fluent_args!(n = "0.1250");
+        let expected = prepared
+            .try_format(Some(locale), "ratio-direct", Some(&exact))
+            .unwrap();
+        for key in ["ratio", "nested"] {
+            for result in [
+                eager.try_format(Some(locale), key, Some(&numeric)),
+                lazy.try_format(Some(locale), key, Some(&numeric)),
+                prepared.try_format(Some(locale), key, Some(&numeric)),
+            ] {
+                let expected = if key == "ratio" {
+                    prepared
+                        .try_format(Some(locale), "ratio-direct", Some(&numeric))
+                        .unwrap()
+                } else {
+                    expected.clone()
+                };
+                assert_eq!(result.unwrap(), expected, "{locale}: {key}");
+            }
+        }
+    }
+    let amount = fluent_args!(n = "9007199254740993.2500");
+    let ratio = fluent_args!(n = "-0.12505");
+    assert_eq!(
+        prepared.try_format(Some("en-US"), "money", Some(&amount)).unwrap(),
+        "$9,007,199,254,740,993.2500"
+    );
+    assert_eq!(
+        prepared.try_format(Some("en-US"), "ratio", Some(&ratio)).unwrap(),
+        "-12.51%"
+    );
+    let number = fluent_args!(n = 1.25);
+    assert_eq!(
+        prepared.try_format(Some("en-US"), "decimal", Some(&number)).unwrap(),
+        "1.25"
+    );
+}
