@@ -315,6 +315,15 @@ fn replacement(statement: &Stmt) -> Option<(&Ident, &Expr)> {
     local_binding(statement).or_else(|| assignment(statement))
 }
 
+pub(super) fn validation_result_replacement(first: &Stmt, second: &Stmt) -> Option<(&Expr, &Expr)> {
+    let (binding, expr) = local_binding(first)?;
+    if !call_name(expr).is_some_and(|method| predicate_method_name(&method.to_string())) {
+        return None;
+    }
+    let (next_binding, value) = replacement(second)?;
+    (binding == next_binding && bool_literal(value)).then_some((expr, value))
+}
+
 fn changed_name(statement: &Stmt) -> Option<&Ident> {
     let (binding, value) = replacement(statement)?;
     (literal(value) || name(value).is_some_and(|other| other != binding))
@@ -334,6 +343,34 @@ fn negative_name_guard(statement: &Stmt) -> Option<&Ident> {
         return None;
     }
     name(&negated.expr)
+}
+
+pub(super) fn stale_validation_pair<'a>(
+    first: &'a Stmt,
+    second: &'a Stmt,
+    rest: &'a [Stmt],
+) -> Option<(&'a Stmt, &'a Stmt)> {
+    let changed = changed_name(second)?;
+    let (guard_statement, target) = if let Some(guard) = negative_validation(first) {
+        if guard.argument != changed || guard.receiver == Some(changed) {
+            return None;
+        }
+        (first, rest.first())
+    } else if let Some((decision, expr)) = local_binding(first)
+        && let Some(check) = validation_call(expr)
+        && check.argument == changed && decision != changed
+        && check.receiver != Some(changed) && check.argument != decision
+        && check.receiver != Some(decision)
+        && rest.first().filter(|stmt| !super::conditional_statement(stmt))
+            .and_then(negative_name_guard) == Some(decision)
+    {
+        (&rest[0], rest.get(1))
+    } else {
+        return None;
+    };
+    let target = target.filter(|stmt| !super::conditional_statement(stmt))?;
+    fallible_mutation(target).is_some_and(|call| call.argument == changed)
+        .then_some((guard_statement, target))
 }
 
 fn transaction_name(receiver: &Ident) -> bool {
@@ -1532,11 +1569,7 @@ impl RustPatternVisitor<'_> {
 
     fn check_effect_pair(&mut self, first: &Stmt, second: &Stmt) {
         let line = second.span().start().line;
-        if let Some((binding, expr)) = local_binding(first)
-            && call_name(expr).is_some_and(|method| predicate_method_name(&method.to_string()))
-            && let Some((next_binding, value)) = replacement(second)
-            && binding == next_binding && bool_literal(value)
-        {
+        if let Some((expr, value)) = validation_result_replacement(first, second) {
             self.add_at(
                 (second.span(), expr.span(), value.span()), flow_diagnostics::VALIDATION_RESULT_REPLACED,
             );
@@ -1593,33 +1626,12 @@ impl RustPatternVisitor<'_> {
     }
 
     fn check_stale_validation(&mut self, first: &Stmt, second: &Stmt, rest: &[Stmt]) {
-        let Some(changed) = changed_name(second) else {
+        let Some((guard_statement, target)) = stale_validation_pair(first, second, rest) else {
             return;
         };
-        let (guard_statement, target) = if let Some(guard) = negative_validation(first) {
-            if guard.argument != changed || guard.receiver == Some(changed) {
-                return;
-            }
-            (first, rest.first())
-        } else if let Some((decision, expr)) = local_binding(first)
-            && let Some(check) = validation_call(expr)
-            && check.argument == changed && decision != changed
-            && check.receiver != Some(changed) && check.argument != decision
-            && check.receiver != Some(decision)
-            && rest.first().filter(|stmt| !super::conditional_statement(stmt)).and_then(negative_name_guard) == Some(decision)
-        {
-            (&rest[0], rest.get(1))
-        } else {
-            return;
-        };
-        let Some(target) = target.filter(|stmt| !super::conditional_statement(stmt)) else {
-            return;
-        };
-        if fallible_mutation(target).is_some_and(|call| call.argument == changed) {
-            self.add_at(
-                (target.span(), guard_statement.span(), target.span()), flow_diagnostics::STALE_VALIDATION,
-            );
-        }
+        self.add_at(
+            (target.span(), guard_statement.span(), target.span()), flow_diagnostics::STALE_VALIDATION,
+        );
     }
 
     // Extend only existing loss-of-result rules across up to three simple
