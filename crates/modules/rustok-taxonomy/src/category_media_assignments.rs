@@ -1,6 +1,6 @@
 //! Owner-only preparation of Category Media assignment generations.
 //! Confirmation is separated from the transaction-bound writer.
-use rustok_api::{PortActorKind, PortContext};
+use rustok_api::{PortActorKind, PortContext, PortErrorKind};
 use rustok_events::TaxonomyCategoryMediaDetachedEvent;
 use uuid::Uuid;
 
@@ -79,11 +79,33 @@ impl Snapshot {
     }
 
     fn desired(self, image: Option<Uuid>, cover: Option<Uuid>) -> TaxonomyResult<Self> {
-        let next = Self {
+        self.check_generations(Self {
             revision: self.revision,
             image: self.image.desired(image)?,
             cover: self.cover.desired(cover)?,
-        };
+        })
+    }
+
+    fn backfill(self) -> TaxonomyResult<Self> {
+        fn protect(slot: Slot) -> TaxonomyResult<Slot> {
+            if let Some(media_id) = slot.media_id
+                && slot.assignment_id.is_none()
+            {
+                if media_id.is_nil() {
+                    return Err(TaxonomyError::validation("Legacy Category Media identity is nil"));
+                }
+                return Ok(Slot { media_id: Some(media_id), assignment_id: Some(Uuid::new_v4()) });
+            }
+            Ok(slot)
+        }
+        self.check_generations(Self {
+            revision: self.revision,
+            image: protect(self.image)?,
+            cover: protect(self.cover)?,
+        })
+    }
+
+    fn check_generations(self, next: Self) -> TaxonomyResult<Self> {
         // UUID collisions must not turn a new generation into an old one.
         for (old, new) in [(self.image, next.image), (self.cover, next.cover)] {
             if new != old && new.assignment_id.is_some()
@@ -117,6 +139,7 @@ pub struct PreparedCategoryMediaAssignments {
     after: Snapshot,
     input: SetTaxonomyCategoryPresentationInput,
     actor_id: Option<Uuid>,
+    backfill: bool,
 }
 
 impl PreparedCategoryMediaAssignments {
@@ -126,6 +149,33 @@ impl PreparedCategoryMediaAssignments {
         input: SetTaxonomyCategoryPresentationInput,
         context: PortContext,
         retention: &dyn TaxonomyCategoryMediaRetentionPort,
+    ) -> TaxonomyResult<Self> {
+        Self::prepare_inner(owner, row, input, context, retention, false).await
+    }
+
+    pub(crate) async fn prepare_backfill(
+        owner: &taxonomy_term::Model,
+        row: &taxonomy_category_presentation::Model,
+        context: PortContext,
+        retention: &dyn TaxonomyCategoryMediaRetentionPort,
+    ) -> TaxonomyResult<Self> {
+        let input = SetTaxonomyCategoryPresentationInput {
+            icon_key: row.icon_key.clone(),
+            color: row.color.clone(),
+            image_media_id: row.image_media_id.map(Into::into),
+            cover_media_id: row.cover_media_id.map(Into::into),
+            expected_revision: Some(row.revision),
+        };
+        Self::prepare_inner(owner, Some(row), input, context, retention, true).await
+    }
+
+    async fn prepare_inner(
+        owner: &taxonomy_term::Model,
+        row: Option<&taxonomy_category_presentation::Model>,
+        input: SetTaxonomyCategoryPresentationInput,
+        context: PortContext,
+        retention: &dyn TaxonomyCategoryMediaRetentionPort,
+        backfill: bool,
     ) -> TaxonomyResult<Self> {
         let tenant_id = owner.tenant_id;
         let term_id = owner.id;
@@ -150,10 +200,11 @@ impl PreparedCategoryMediaAssignments {
             ),
             _ => None,
         };
-        let after = before.desired(
-            input.image_media_id.map(Into::into),
-            input.cover_media_id.map(Into::into),
-        )?;
+        let after = if backfill {
+            before.backfill()?
+        } else {
+            before.desired(input.image_media_id.map(Into::into), input.cover_media_id.map(Into::into))?
+        };
         if before != after && before.revision.checked_add(1).is_none() {
             return Err(TaxonomyError::conflict("Category presentation revision is exhausted"));
         }
@@ -162,7 +213,13 @@ impl PreparedCategoryMediaAssignments {
         for (old, new) in [(before.image, after.image), (before.cover, after.cover)] {
             if old != new && let (Some(media_id), Some(assignment_id)) = (new.media_id, new.assignment_id) {
                 retention.retain_confirmed(context.clone(), media_id.into(), assignment_id)
-                    .await.map_err(|error| TaxonomyError::internal(format!("Category Media retain failed: {}", error.code)))?;
+                     .await.map_err(|error| {
+                        if backfill && error.kind == PortErrorKind::NotFound {
+                            TaxonomyError::validation("Legacy Category Media asset was not found")
+                        } else {
+                            TaxonomyError::internal(format!("Category Media retain failed: {}", error.code))
+                        }
+                    })?;
             }
         }
         // On any error, including an ambiguous Media response, no compensation
@@ -170,7 +227,7 @@ impl PreparedCategoryMediaAssignments {
         Ok(Self {
             tenant_id, term_id, scope_type: owner.scope_type,
             scope_value: owner.scope_value.clone(), canonical_key: owner.canonical_key.clone(),
-            before, after, input, actor_id,
+            before, after, input, actor_id, backfill,
         })
     }
 
@@ -187,6 +244,9 @@ impl PreparedCategoryMediaAssignments {
             || self.tenant_id != tenant_id || self.term_id != term_id
             || row.is_some_and(|row| row.tenant_id != tenant_id || row.term_id != term_id)
             || self.before != Snapshot::from_row(row)?
+            || (self.backfill && row.is_none_or(|row| {
+                row.icon_key != self.input.icon_key || row.color != self.input.color
+            }))
         {
             return Err(TaxonomyError::conflict("Category Media assignment snapshot changed"));
         }
@@ -382,7 +442,7 @@ mod tests {
             tenant_id, term_id, scope_type: owner.scope_type,
             scope_value: owner.scope_value.clone(), canonical_key: owner.canonical_key.clone(),
             before, after: before.desired(None, None).unwrap(),
-            input: input(5, None, None), actor_id: None,
+            input: input(5, None, None), actor_id: None, backfill: false,
         };
         assert!(prepared.verify_current(&owner, Some(&row)).is_ok());
         let mut changed_owner = owner.clone();

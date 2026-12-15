@@ -910,3 +910,129 @@ async fn staged_category_delete_rolls_back_first_detachment_if_second_publicatio
     assert_eq!(taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
         .one(&db).await.unwrap().unwrap(), row);
 }
+
+
+#[tokio::test]
+async fn staged_backfill_protects_legacy_slots_in_bounded_pages_without_replacing_assets() {
+    use sea_orm::EntityTrait;
+    let (db, service) = setup().await;
+    SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    let asset = Uuid::new_v4();
+    let validator = FakeMediaValidator::new(tenant, [asset]);
+    let foreign_validator = FakeMediaValidator::new(foreign, [asset]);
+    let retention = RecordingRetention(Default::default());
+    let context = PortContext::new(tenant.to_string(), PortActor::service("test"), "en", "backfill");
+    let mut ids = Vec::new();
+    for (scope, name, validator) in [
+        (tenant, "LegacyOne", &validator),
+        (tenant, "LegacyTwo", &validator),
+        (foreign, "Foreign", &foreign_validator),
+    ] {
+        let id = create_term(&service, scope, TaxonomyTermKind::Category, name).await;
+        service.set_category_presentation(scope, admin(), id, SetTaxonomyCategoryPresentationInput {
+            icon_key: Some("image".into()), color: Some("#abc".into()),
+            image_media_id: Some(asset.into()), cover_media_id: Some(asset.into()),
+            expected_revision: Some(0),
+        }, Some(validator)).await.unwrap();
+        if scope == tenant { ids.push(id); }
+    }
+    ids.sort();
+    let first = service.backfill_category_media_assignments(
+        tenant, &admin(), context.clone(), None, 1, &retention, &events,
+    ).await.unwrap();
+    assert_eq!(first.completed, vec![ids[0]]);
+    assert_eq!(first.next_after, Some(ids[0]));
+    assert!(first.has_more);
+    let second = service.backfill_category_media_assignments(
+        tenant, &admin(), context.clone(), first.next_after, 1, &retention, &events,
+    ).await.unwrap();
+    assert_eq!(second.completed, vec![ids[1]]);
+    assert!(!second.has_more);
+    for id in ids {
+        let row = taxonomy_category_presentation::Entity::find_by_id((tenant, id))
+            .one(&db).await.unwrap().unwrap();
+        assert_eq!(row.image_media_id, Some(asset));
+        assert_eq!(row.cover_media_id, Some(asset));
+        assert_eq!(row.color.as_deref(), Some("#aabbcc"));
+        assert_eq!(row.revision, 2);
+        assert!(row.image_assignment_id.is_some());
+        assert!(row.cover_assignment_id.is_some());
+        assert_ne!(row.image_assignment_id, row.cover_assignment_id);
+        for assignment in [row.image_assignment_id.unwrap(), row.cover_assignment_id.unwrap()] {
+            assert!(SysEvents::find_by_id(assignment).one(&db).await.unwrap().is_none());
+        }
+    }
+    let replay = service.backfill_category_media_assignments(
+        tenant, &admin(), context, None, 100, &retention, &events,
+    ).await.unwrap();
+    assert!(replay.completed.is_empty());
+    assert!(!replay.has_more);
+    assert_eq!(retention.0.lock().unwrap().len(), 4);
+}
+
+
+struct PartialBackfillRetention {
+    calls: std::sync::Mutex<Vec<Uuid>>,
+    fail_second: bool,
+}
+
+#[async_trait]
+impl TaxonomyCategoryMediaRetentionPort for PartialBackfillRetention {
+    async fn retain_confirmed(
+        &self, _context: PortContext, _media_id: TaxonomyCategoryMediaId, assignment_id: Uuid,
+    ) -> Result<(), PortError> {
+        let mut calls = self.calls.lock().unwrap();
+        calls.push(assignment_id);
+        if self.fail_second && calls.len() == 2 {
+            return Err(PortError::not_found("media.missing", "Missing asset"));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn staged_backfill_stops_at_partial_retain_failure_and_retries_without_skipping() {
+    use sea_orm::EntityTrait;
+    use rustok_taxonomy::CategoryMediaBackfillFailureKind;
+    let (db, service) = setup().await;
+    SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+    let tenant = Uuid::new_v4();
+    let asset = Uuid::new_v4();
+    let validator = FakeMediaValidator::new(tenant, [asset]);
+    let context = PortContext::new(tenant.to_string(), PortActor::service("test"), "en", "backfill-retry");
+    let id = create_term(&service, tenant, TaxonomyTermKind::Category, "LegacyRetry").await;
+    service.set_category_presentation(tenant, admin(), id, SetTaxonomyCategoryPresentationInput {
+        icon_key: None, color: None, image_media_id: Some(asset.into()),
+        cover_media_id: Some(asset.into()), expected_revision: Some(0),
+    }, Some(&validator)).await.unwrap();
+    let before = taxonomy_category_presentation::Entity::find_by_id((tenant, id))
+        .one(&db).await.unwrap().unwrap();
+    let failing = PartialBackfillRetention { calls: Default::default(), fail_second: true };
+    let failure = service.backfill_category_media_assignments(
+        tenant, &admin(), context.clone(), None, 1, &failing, &events,
+    ).await.unwrap();
+    assert!(failure.completed.is_empty());
+    assert_eq!(failure.next_after, None);
+    assert!(failure.has_more);
+    let failed = failure.failed.unwrap();
+    assert_eq!(failed.category_id, id);
+    assert_eq!(failed.kind, CategoryMediaBackfillFailureKind::InvalidLegacyReference);
+    assert_eq!(taxonomy_category_presentation::Entity::find_by_id((tenant, id))
+        .one(&db).await.unwrap().unwrap(), before);
+    let failed_ids = failing.calls.lock().unwrap().clone();
+    let retry = RecordingRetention(Default::default());
+    let success = service.backfill_category_media_assignments(
+        tenant, &admin(), context, failure.next_after, 1, &retry, &events,
+    ).await.unwrap();
+    assert_eq!(success.completed, vec![id]);
+    assert!(success.failed.is_none());
+    let after = taxonomy_category_presentation::Entity::find_by_id((tenant, id))
+        .one(&db).await.unwrap().unwrap();
+    assert_eq!(after.revision, 2);
+    assert!(!failed_ids.contains(&after.image_assignment_id.unwrap()));
+    assert!(!failed_ids.contains(&after.cover_assignment_id.unwrap()));
+}

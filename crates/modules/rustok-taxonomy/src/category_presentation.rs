@@ -5,7 +5,7 @@ use rustok_core::{PermissionScope, SecurityContext, events::{ReliabilityLevel, T
 use rustok_events::{ContractEventEnvelope, TaxonomyCategoryMediaDetachedEvent};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QuerySelect, Set, TransactionTrait, sea_query::{Expr, LockType},
+    Condition, QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::{Expr, LockType},
 };
 use uuid::Uuid;
 
@@ -20,6 +20,30 @@ use crate::error::{TaxonomyError, TaxonomyResult};
 use crate::services::TaxonomyService;
 
 pub const TAXONOMY_CATEGORY_ICON_KEY_MAX_BYTES: usize = 64;
+pub const MAX_CATEGORY_MEDIA_BACKFILL_PAGE: u16 = 100;
+
+/// Progress is bounded to one tenant and one ordered page. A failed candidate
+/// is not consumed by the cursor; retry from the returned last successful ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryMediaBackfillPage {
+    pub completed: Vec<Uuid>,
+    pub next_after: Option<Uuid>,
+    pub has_more: bool,
+    pub failed: Option<CategoryMediaBackfillFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryMediaBackfillFailure {
+    pub category_id: Uuid,
+    pub kind: CategoryMediaBackfillFailureKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CategoryMediaBackfillFailureKind {
+    StaleOrMissingCategory,
+    InvalidLegacyReference,
+    Unavailable,
+}
 
 /// Owner-neutral validation boundary for Media-owned Category image references.
 ///
@@ -203,6 +227,88 @@ impl TaxonomyService {
                 expected_revision: Some(input.expected_revision),
             }, context, retention,
         ).await
+    }
+
+    /// Staged maintenance-window backfill. The trusted host must quiesce old
+    /// Category writers and destructive Media activity before invoking it and
+    /// supply the same admitted Media/Events authority used at cutover.
+    /// No public transport or automatic worker invokes this method.
+    pub async fn backfill_category_media_assignments(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        context: PortContext,
+        after: Option<Uuid>,
+        limit: u16,
+        retention: &dyn TaxonomyCategoryMediaRetentionPort,
+        events: &TransactionalEventBus,
+    ) -> TaxonomyResult<CategoryMediaBackfillPage> {
+        enforce_module_category_presentation_scope(security, Action::Update)?;
+        require_retention_context(tenant_id, &context)?;
+        require_durable_category_media_events(events)?;
+        if limit == 0 || limit > MAX_CATEGORY_MEDIA_BACKFILL_PAGE
+            || after.is_some_and(|id| id.is_nil())
+        {
+            return Err(TaxonomyError::validation("Invalid Category Media backfill page"));
+        }
+        use taxonomy_category_presentation::Column as C;
+        let mut query = taxonomy_category_presentation::Entity::find()
+            .filter(C::TenantId.eq(tenant_id))
+            .filter(Condition::any()
+                .add(Condition::all().add(C::ImageMediaId.is_not_null()).add(C::ImageAssignmentId.is_null()))
+                .add(Condition::all().add(C::CoverMediaId.is_not_null()).add(C::CoverAssignmentId.is_null())))
+            .order_by_asc(C::TermId);
+        if let Some(after) = after {
+            query = query.filter(C::TermId.gt(after));
+        }
+        let mut rows = query.limit(u64::from(limit) + 1).all(self.database()).await?;
+        let has_more = rows.len() > usize::from(limit);
+        rows.truncate(usize::from(limit));
+        let mut result = CategoryMediaBackfillPage {
+            completed: Vec::with_capacity(rows.len()),
+            next_after: after,
+            has_more,
+            failed: None,
+        };
+        for row in rows {
+            let category_id = row.term_id;
+            let attempt = async {
+                let owner = load_category(self.database(), tenant_id, category_id).await?;
+                // Re-read immediately before external I/O. The writer then
+                // repeats this exact snapshot check under the owner lock.
+                if category_presentation_row(self.database(), tenant_id, category_id).await?.as_ref() != Some(&row) {
+                    return Err(TaxonomyError::conflict("Category Media backfill snapshot changed"));
+                }
+                let prepared = PreparedCategoryMediaAssignments::prepare_backfill(
+                    &owner, &row, context.clone(), retention,
+                ).await?;
+                let txn = self.database().begin().await?;
+                apply_prepared_category_media_assignments_in_tx(
+                    &txn, tenant_id, category_id, prepared, events,
+                ).await?;
+                txn.commit().await?;
+                Ok::<(), TaxonomyError>(())
+            }.await;
+            match attempt {
+                Ok(()) => {
+                    result.completed.push(category_id);
+                    result.next_after = Some(category_id);
+                }
+                Err(error) => {
+                    let kind = match error {
+                        TaxonomyError::Conflict(_) | TaxonomyError::TermNotFound(_) =>
+                            CategoryMediaBackfillFailureKind::StaleOrMissingCategory,
+                        TaxonomyError::Validation(_) =>
+                            CategoryMediaBackfillFailureKind::InvalidLegacyReference,
+                        _ => CategoryMediaBackfillFailureKind::Unavailable,
+                    };
+                    result.failed = Some(CategoryMediaBackfillFailure { category_id, kind });
+                    result.has_more = true;
+                    break;
+                }
+            }
+        }
+        Ok(result)
     }
 
     /// Read the image editor's snapshot for the exact module-owned category.

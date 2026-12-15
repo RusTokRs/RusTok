@@ -685,3 +685,18 @@ call is added. The temporary SQL fence still blocks protected deletes in
 deployed schemas. Test-only fence removal exercises the staged path. All
 writer/provider admission and tenant-wide cascade handling, backfill,
 reconciliation, digest regeneration and production verification remain open.
+
+A staged tenant-scoped backfill scans only nonempty slots without assignment
+IDs in bounded UUID order (maximum 100 Categories). It retains and confirms
+only missing generations, preserves the existing asset and presentation fields,
+and commits each Category through the shared locked CAS writer. Failed
+candidates stop the page and are not advanced past the last committed cursor.
+Committed rows are skipped on retry; an uncommitted or ambiguous attempt can
+leave conservative orphan holds. This stage allocates fresh IDs for a new
+attempt; durable resume of uncommitted candidate IDs is not implemented and
+requires reconciliation before activation. No public-image visibility check
+is imposed on historical assets: the selected Media owner must confirm the
+exact hold or the candidate remains unprotected. No runtime caller is wired.
+Only run during the coordinated maintenance window; do not infer readiness
+from a completed page or skip failed candidates. The SQL fence remains.
+Source regression definitions are unrun.

@@ -65,7 +65,8 @@ pub use category_hierarchy::{MAX_TAXONOMY_CATEGORY_DEPTH, lock_category_hierarch
 pub use category_media_assignments::PreparedCategoryMediaAssignments;
 #[cfg(feature = "server")]
 pub use category_presentation::{
-    PreparedModuleCategoryImage, TAXONOMY_CATEGORY_ICON_KEY_MAX_BYTES,
+    CategoryMediaBackfillFailure, CategoryMediaBackfillFailureKind, CategoryMediaBackfillPage,
+    MAX_CATEGORY_MEDIA_BACKFILL_PAGE, PreparedModuleCategoryImage, TAXONOMY_CATEGORY_ICON_KEY_MAX_BYTES,
     TaxonomyCategoryMediaReferenceValidator, TaxonomyCategoryMediaRetentionPort,
     apply_prepared_category_media_assignments_in_tx, apply_prepared_module_category_image_in_tx,
     verify_prepared_category_media_assignments_in_tx,
