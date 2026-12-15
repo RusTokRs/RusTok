@@ -486,23 +486,47 @@ fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
         )
     }
 
+    // Keep normalized guard names and ordinary messages in separate
+    // namespaces, allowing borrowed string lookups in both.
+    fn cause(finding: &Finding) -> (usize, &str) {
+        // Only this exact lexical producer embeds a source coordinate in
+        // its cause text. Keep the guard name, not the acquisition line.
+        // Any unrecognized message retains the full existing identity.
+        if finding.pattern_id == crate::catalog::rule::SYNC_LOCK_AWAIT.id()
+            && matches!(&finding.evidence, crate::Evidence::Lexical)
+            && let Some(body) = finding.message.strip_prefix("Possible synchronous guard '")
+            && let Some((name, location)) = body.split_once("' from line ")
+            && let Some(line) = location.strip_suffix(" across .await.")
+            && !name.is_empty()
+            && !name.contains('\'')
+            && !line.is_empty()
+            && line.bytes().all(|byte| byte.is_ascii_digit())
+            && line.parse::<usize>().is_ok_and(|line| line > 0)
+        {
+            return (1, name);
+        }
+        (0, finding.message.as_str())
+    }
+
     // Keep the diagnostic cause separate from the source text, without copying either.
-    let mut counts = BTreeMap::<_, BTreeMap<&str, BTreeMap<&str, usize>>>::new();
+    let mut counts = BTreeMap::<_, BTreeMap<&str, [BTreeMap<&str, usize>; 2]>>::new();
     for finding in previous {
+        let (category, message) = cause(finding);
         *counts
             .entry(kind(finding))
             .or_default()
             .entry(finding.content.as_str())
-            .or_default()
-            .entry(finding.message.as_str())
+            .or_default()[category]
+            .entry(message)
             .or_default() += 1;
     }
     let before = findings.len();
     findings.retain(|finding| {
+        let (category, message) = cause(finding);
         let Some(count) = counts
             .get_mut(&kind(finding))
             .and_then(|sources| sources.get_mut(finding.content.as_str()))
-            .and_then(|messages| messages.get_mut(finding.message.as_str()))
+            .and_then(|messages| messages[category].get_mut(message))
             .filter(|count| **count > 0)
         else {
             return true;

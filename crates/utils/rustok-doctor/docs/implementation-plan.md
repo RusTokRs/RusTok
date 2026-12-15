@@ -215,16 +215,24 @@ target work and evidence, not functionality that already exists.
   incomplete producer are unassessed rather than confirmed differences.
   Three focused fixtures and an explicit ignored selected-corpus runner
   authored, unrun. Input main: `9c425e0ad1ed734e6b61edb7314064c426807ff3`.
-- Next implementation task: D04.3 — review the corpus selection and known
-  fixture deltas, distinguish anchor-only changes from semantic differences,
-  and reconcile unsupported/fallback coverage and baseline identity.
-  Named decision reassignment, nested success expressions, capture and
-  macro expansion, alias completeness, type and predicate resolution,
-  suspension and arbitrary mutations remain limited. D04.1/D04.2 scoped
-  verification, D03 real-consumer exit evidence and actual corpus results
-  remain outstanding; no verified closure or cutover.
+- D04.3 evidence/baseline slice: retain original source/sink byte ranges
+  with projected rule/line keys and exclusions. Possible anchor-only
+  pairings remain review hints, never merge missing/added diagnostics.
+  Lexical sync-lock-across-await baseline identity excludes only its
+  recognized acquisition-line provenance, retains guard name and existing
+  occurrence accounting; public message and other rule causes unchanged.
+  Add Auth lifecycle, Outbox migration and Taxonomy owner sync to fixed
+  corpus (eight files; production positives not yet measured). Three
+  regression fixtures authored, unrun. Input main: `9cef45cb75742e6bb3c038fccf6ee1e8cd18fa35`.
+- Next implementation task: D04.3 — reconcile known fixture deltas and
+  unsupported/fallback coverage, strengthen SQL format classification,
+  and add known production positive corpus cases. Named decision
+  reassignment, nested success expressions, capture and macro expansion,
+  alias completeness, type resolution and arbitrary mutations remain
+  limited. D04.1/D04.2 scoped verification, D03 real-consumer exit evidence
+  and actual corpus results remain outstanding; no verified closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 unified fixture and corpus comparison (see above).
+- Latest implementation slice: D04.3 evidence and baseline reconciliation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -855,8 +863,9 @@ old false positive or false negative.
 - D04.3/D09: baseline matching currently includes the full diagnostic message;
   the lexical guard-across-await message includes a source line number.
   A line shift may therefore change baseline identity without changing the
-  cause. Add a shifted-guard baseline regression and separate stable cause
-  from display provenance; do not globally discard diagnostic causes.
+  cause. D04.3 source remediation separates this specific recognized
+  acquisition-line provenance from the guard name; shifted/different-name
+  baseline regression authored, unrun. Other message causes remain intact.
 - D05.5/D09: AST pattern visitors currently deduplicate by rule and line.
   Repeated independent same-line findings require an explicit stable
   occurrence policy, not a blanket deduplication removal.

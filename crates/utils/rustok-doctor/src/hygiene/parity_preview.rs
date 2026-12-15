@@ -1,11 +1,44 @@
 //! D04.3 test-only comparison. Never publishes or suppresses findings.
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, ops::Range, path::Path};
 
 use crate::catalog::rule::RAW_SQL_INTERP;
 
 use super::{sql::flow_preview, validation_preview};
 
 pub(super) type Key = (&'static str, usize);
+
+/// Preserve original byte ranges alongside the projected comparison key.
+/// A second location is evidence, not automatic equivalence to a finding.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Witness {
+    pub(super) key: Key,
+    pub(super) source: Range<usize>,
+    pub(super) sink: Range<usize>,
+    pub(super) excluded: bool,
+}
+
+fn ordered_witnesses(witnesses: &mut [Witness]) {
+    witnesses.sort_by_key(|value| (value.key, value.source.start, value.source.end,
+        value.sink.start, value.sink.end, value.excluded));
+}
+
+fn alternate_anchors(original: &str, witnesses: &[Witness],
+    missing: &BTreeSet<Key>, added: &BTreeSet<Key>) -> BTreeSet<(Key, Key)> {
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let line_at = |offset| starts.partition_point(|start| *start <= offset);
+    let mut hints = BTreeSet::new();
+    for witness in witnesses {
+        if witness.excluded || !added.contains(&witness.key) { continue; }
+        for offset in [witness.source.start, witness.sink.start] {
+            let alternate = (witness.key.0, line_at(offset));
+            if alternate != witness.key && missing.contains(&alternate) {
+                hints.insert((alternate, witness.key));
+            }
+        }
+    }
+    hints
+}
 
 /// Observe exactly one legacy scan for both fixture producers.
 pub(super) struct Observed {
@@ -48,6 +81,8 @@ struct Report {
     preview_only: BTreeSet<Key>,
     excluded: BTreeSet<Key>,
     multiple_evidence: Vec<(Key, usize)>,
+    witnesses: Vec<Witness>,
+    possible_anchor_deltas: BTreeSet<(Key, Key)>,
     conditional_sql: Vec<usize>,
     split_sql_anchors: Vec<(usize, usize)>,
     sql_incomplete: bool,
@@ -78,6 +113,7 @@ fn compare(path: &Path, original: &str) -> Report {
             report.excluded.extend(sql.excluded_preview_lines.into_iter().map(|line| (sql_rule, line)));
             report.multiple_evidence.extend(sql.multiple_preview_sinks.into_iter()
                 .map(|(line, count)| ((sql_rule, line), count)));
+            report.witnesses.extend(sql.witnesses);
             report.conditional_sql = sql.conditional_lines;
             report.split_sql_anchors = sql.split_call_lines;
         }
@@ -95,7 +131,13 @@ fn compare(path: &Path, original: &str) -> Report {
     report.preview_only.extend(validation.preview_only);
     report.excluded.extend(validation.excluded);
     report.multiple_evidence.extend(validation.multiple_evidence);
+    report.witnesses.extend(validation.witnesses);
     report.multiple_evidence.sort_unstable();
+    ordered_witnesses(&mut report.witnesses);
+    // Hints never move keys between categories, including incomplete groups.
+    let missing = report.legacy_only.union(&report.unassessed_legacy).copied().collect();
+    report.possible_anchor_deltas = alternate_anchors(original, &report.witnesses,
+        &missing, &report.preview_only);
     // Comparison must partition all old keys exactly once, not just count
     // them. The fixture report has no authority to remove a public finding.
     let partition: BTreeSet<_> = report.shared.iter().chain(&report.legacy_only)
@@ -151,9 +193,12 @@ fn groups_keep_independent_exclusions() {
 // coverage. Read current checkout bytes and print deterministic per-file
 // deltas. Missing or oversized inputs are errors rather than silent skips.
 const CORPUS: &[&str] = &[
+    "apps/server/src/services/auth_lifecycle.rs",
+    "crates/libs/rustok-outbox-storage/src/migration.rs",
     "crates/libs/rustok-outbox-storage/src/transactional.rs",
     "crates/modules/rustok-taxonomy/src/category_delete.rs",
     "crates/modules/rustok-taxonomy/src/category_presentation.rs",
+    "crates/modules/rustok-taxonomy/src/owner_category_sync.rs",
     "crates/modules/rustok-taxonomy/src/migrations/m20260812_000008_add_route_key_registry.rs",
     "crates/utils/rustok-doctor/tests/logic.rs",
 ];
@@ -171,4 +216,37 @@ fn compare_selected_repository_corpus() {
         let report = compare(Path::new(relative), &original);
         println!("{relative}: {report:#?}");
     }
+}
+
+#[test]
+fn alternate_anchor_hints_do_not_merge_or_hide_semantic_deltas() {
+    let source = "guard();\noperation();\nother();\n";
+    let key = ("P-RUST-STALE-VALIDATION", 2);
+    let old = ("P-RUST-STALE-VALIDATION", 1);
+    let missing = BTreeSet::from([old, ("P-RUST-STALE-VALIDATION", 3)]);
+    let added = BTreeSet::from([key]);
+    let witnesses = [Witness {
+        key, source: 0..7, sink: 9..20, excluded: false,
+    }];
+    assert_eq!(alternate_anchors(source, &witnesses, &missing, &added),
+        BTreeSet::from([(old, key)]));
+    assert_eq!(missing.len(), 2);
+    assert_eq!(added.len(), 1);
+}
+
+#[test]
+fn mixed_report_retains_actual_source_witnesses() {
+    let source = r#"fn f(db: Db, value: Option<u8>, input: i32) {
+    db.execute_unprepared(&format!("SELECT {}", input));
+    if value.is_some() { value.unwrap(); }
+}"#;
+    let report = compare(Path::new("src/service.rs"), source);
+    assert!(report.witnesses.iter().any(|witness|
+        witness.key.0 == RAW_SQL_INTERP.id()
+        && source[witness.source.clone()].contains("format!")
+        && &source[witness.sink.clone()] == "execute_unprepared"));
+    assert!(report.witnesses.iter().any(|witness|
+        witness.key.0 == "P-CHECK-THEN-UNWRAP"
+        && &source[witness.source.clone()] == "value.is_some()"
+        && &source[witness.sink.clone()] == "unwrap"));
 }

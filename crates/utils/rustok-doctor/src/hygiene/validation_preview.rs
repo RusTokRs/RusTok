@@ -324,7 +324,7 @@ pub(super) const RULES: [&str; 8] = [
     "P-RUST-VALIDATION-RESULT-REPLACED", "P-RUST-STALE-VALIDATION",
 ];
 
-use super::parity_preview::{Key, Observed};
+use super::parity_preview::{Key, Observed, Witness};
 
 #[derive(Debug, Default)]
 pub(super) struct Parity {
@@ -333,6 +333,7 @@ pub(super) struct Parity {
     pub(super) preview_only: Vec<Key>,
     pub(super) excluded: Vec<Key>,
     pub(super) multiple_evidence: Vec<(Key, usize)>,
+    pub(super) witnesses: Vec<Witness>,
     pub(super) incomplete: bool,
 }
 
@@ -358,25 +359,29 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
     let line_at = |offset| starts.partition_point(|start| *start <= offset);
     let mut counts = BTreeMap::new();
     let mut excluded = BTreeSet::new();
-    let mut record = |rule, offset| {
+    let mut witnesses = Vec::new();
+    let mut record = |rule, offset, source: Range<usize>, sink: Range<usize>| {
         let line = line_at(offset);
         let key = (rule, line);
         let eligible = if rule == CHECK_THEN_UNWRAP.id() { lexical } else { ast };
-        if eligible.contains(&line) {
+        let is_excluded = !eligible.contains(&line);
+        witnesses.push(Witness { key, source, sink, excluded: is_excluded });
+        if !is_excluded {
             *counts.entry(key).or_insert(0usize) += 1;
         } else { excluded.insert(key); }
     };
     for candidate in preview.candidates {
-        record(candidate.rule_id, candidate.guard.start);
+        record(candidate.rule_id, candidate.guard.start, candidate.guard, candidate.sink);
     }
     for candidate in preview.lifecycle.into_iter().chain(preview.replacements) {
-        record(candidate.rule_id, candidate.success.map_or(candidate.source.start, |range| range.start));
+        let sink = candidate.success.unwrap_or_else(|| candidate.source.clone());
+        record(candidate.rule_id, sink.start, candidate.source, sink);
     }
     for candidate in preview.targets {
         let anchor = if candidate.rule_id == RUST_MUTATION_BEFORE_VALIDATION.id() {
             candidate.guard.start
         } else { candidate.operation.start };
-        record(candidate.rule_id, anchor);
+        record(candidate.rule_id, anchor, candidate.guard, candidate.operation);
     }
     let projected: BTreeSet<_> = counts.keys().copied().collect();
     Parity {
@@ -385,6 +390,7 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
         preview_only: projected.difference(&legacy).copied().collect(),
         excluded: excluded.into_iter().collect(),
         multiple_evidence: counts.into_iter().filter(|(_, count)| *count > 1).collect(),
+        witnesses,
         incomplete: preview.incomplete || observed.parse_failed,
     }
 }

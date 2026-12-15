@@ -461,6 +461,7 @@ pub(super) mod flow_preview {
         pub(in crate::hygiene) conditional_lines: Vec<usize>,
         pub(in crate::hygiene) split_call_lines: Vec<(usize, usize)>,
         pub(in crate::hygiene) incomplete: bool,
+        pub(in crate::hygiene) witnesses: Vec<super::super::parity_preview::Witness>,
     }
 
     fn compare_fixture(original: &str) -> Result<Parity, syn::Error> {
@@ -486,13 +487,21 @@ pub(super) mod flow_preview {
         let mut excluded = BTreeSet::new();
         let mut optional = BTreeSet::new();
         let mut split = BTreeSet::new();
+        let mut witnesses = Vec::new();
         let line_at = |offset| starts.partition_point(|start| *start <= offset);
         for candidate in preview.candidates {
             // The lexical regex starts at the dot. Retain the method span
             // separately instead of moving source evidence to fit parity.
             let line = line_at(candidate.call_anchor);
             let method_line = line_at(candidate.sink.start);
-            if !eligible.contains(&line) {
+            let is_excluded = !eligible.contains(&line);
+            for source in &candidate.formats {
+                witnesses.push(super::super::parity_preview::Witness {
+                    key: (candidate.rule_id, line), source: source.clone(),
+                    sink: candidate.sink.clone(), excluded: is_excluded,
+                });
+            }
+            if is_excluded {
                 excluded.insert(line);
                 continue;
             }
@@ -514,6 +523,7 @@ pub(super) mod flow_preview {
             conditional_lines: optional.into_iter().collect(),
             split_call_lines: split.into_iter().collect(),
             incomplete: preview.incomplete || observed.parse_failed,
+            witnesses,
         })
     }
 

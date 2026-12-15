@@ -1941,3 +1941,32 @@ fn markdown_escapes_unusual_source_paths() {
     assert!(markdown.contains("`pipe\\|tick'\\nline.rs:1`"));
     assert!(!markdown.contains(name));
 }
+
+#[test]
+fn shifted_sync_guard_baseline_preserves_cause_but_not_a_different_guard() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let source = "async fn run() {\n    let first = a.lock();\n    let second = b.lock();\n    remote().await;\n}\n";
+    fs::write(root.join("source.rs"), source).unwrap();
+    git(root, &["add", "source.rs"]);
+    git(root, &["-c", "user.name=Doctor", "-c", "user.email=doctor@example.invalid",
+        "commit", "-qm", "baseline"]);
+    let shifted = format!("\n\n{source}");
+    fs::write(root.join("source.rs"), &shifted).unwrap();
+    let output = doctor(root, &["--diff", "HEAD", "--only-new", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["baseline"]["existing_findings"].as_u64().unwrap() >= 2);
+    assert!(report["findings"].as_array().unwrap().iter()
+        .all(|finding| finding["pattern_id"] != "P-SYNC-LOCK-AWAIT"));
+
+    fs::write(root.join("source.rs"), shifted.replace("let second", "let changed")).unwrap();
+    let output = doctor(root, &["--diff", "HEAD", "--only-new", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let guards: Vec<_> = report["findings"].as_array().unwrap().iter()
+        .filter(|finding| finding["pattern_id"] == "P-SYNC-LOCK-AWAIT").collect();
+    assert_eq!(guards.len(), 1);
+    assert!(guards[0]["message"].as_str().unwrap().contains("'changed' from line 5"));
+}
