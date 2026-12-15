@@ -19,7 +19,7 @@ use rustok_api::{
     request::resolve_request_locale_with_preferences,
 };
 use rustok_core::i18n::Locale;
-use rustok_tenant::{TenantLocalePolicyPort, TenantService};
+use rustok_tenant::{TenantLocalePolicyPort, TenantLocalePolicyProjection, TenantService};
 use rustok_web::HttpError;
 use uuid::Uuid;
 
@@ -332,8 +332,8 @@ pub async fn resolve_locale(
     Ok(response)
 }
 
-/// HTTP requests and deferred GraphQL handshakes use the same policy generation
-/// for both the requested language and the site default used for owner reads.
+/// HTTP requests use one cached policy snapshot for the negotiated language
+/// and site default. Deferred transports bind a fresh owner policy below.
 pub(crate) async fn resolve_tenant_locale_snapshot(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
@@ -380,10 +380,10 @@ pub async fn tenant_locale_cache_stats(ctx: &ServerRuntimeContext) -> TenantLoca
         .unwrap_or_default()
 }
 
-async fn load_tenant_locales(
+async fn read_tenant_locale_policy(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
-) -> Result<TenantLocaleSnapshot, sea_orm::DbErr> {
+) -> Result<TenantLocalePolicyProjection, sea_orm::DbErr> {
     let service = TenantService::new(ctx.db_clone());
     let context = PortContext::new(
         tenant_id.to_string(),
@@ -392,14 +392,23 @@ async fn load_tenant_locales(
         format!("tenant-locale-policy:{tenant_id}"),
     )
     .with_deadline(TENANT_LOCALE_PORT_TIMEOUT);
-    let policy = service.read_locale_policy(context).await.map_err(|error| {
+    service.read_locale_policy(context).await.map_err(|error| {
         sea_orm::DbErr::Custom(format!(
             "tenant locale policy port failed [{}]: {}",
             error.code, error.message
         ))
-    })?;
+    })
+}
 
-    Ok(TenantLocaleSnapshot {
+async fn load_tenant_locales(
+    ctx: &ServerRuntimeContext,
+    tenant_id: Uuid,
+) -> Result<TenantLocaleSnapshot, sea_orm::DbErr> {
+    Ok(snapshot_from_owner(read_tenant_locale_policy(ctx, tenant_id).await?))
+}
+
+fn snapshot_from_owner(policy: TenantLocalePolicyProjection) -> TenantLocaleSnapshot {
+    TenantLocaleSnapshot {
         default_locale: policy.default_locale.into_inner(),
         locales: policy
             .locales
@@ -413,7 +422,75 @@ async fn load_tenant_locales(
                     .map(|fallback| fallback.as_str().to_string()),
             })
             .collect(),
-    })
+    }
+}
+
+/// A deferred transport must bind the owner policy and the local invalidation
+/// fence to the same read. Unlike HTTP, it retains the admission across calls.
+pub(crate) struct WsLocalePolicyLease {
+    policy: TenantLocalePolicyProjection,
+    local_version: u64,
+}
+
+impl WsLocalePolicyLease {
+    pub(crate) fn is_current_locally(&self, ctx: &ServerRuntimeContext) -> bool {
+        ctx.shared_get::<Arc<TenantLocaleCache>>()
+            .is_some_and(|cache| cache.tenant_version(self.policy.tenant_id) == Some(self.local_version))
+    }
+
+    pub(crate) async fn revalidate(
+        &self,
+        ctx: &ServerRuntimeContext,
+        remaining: Duration,
+    ) -> Result<(), ()> {
+        let budget = remaining.min(TENANT_LOCALE_PORT_TIMEOUT);
+        if budget.is_zero() || !self.is_current_locally(ctx) {
+            return Err(());
+        }
+        // The owner revision and the complete projection are checked together.
+        // Redis/event delivery and cache TTL are not durable policy authority.
+        let observed = tokio::time::timeout(
+            budget,
+            read_tenant_locale_policy(ctx, self.policy.tenant_id),
+        )
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())?;
+        if observed != self.policy || !self.is_current_locally(ctx) {
+            return Err(());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) async fn resolve_ws_locale_policy(
+    ctx: &ServerRuntimeContext,
+    tenant_id: Uuid,
+    preferences: &RuntimeLocalePreferences,
+) -> Result<(String, rustok_api::SiteLocaleAdmission, WsLocalePolicyLease), sea_orm::DbErr> {
+    let cache = tenant_locale_cache(ctx);
+    for _ in 0..TENANT_LOCALE_CACHE_READ_ATTEMPTS {
+        let Some(local_version) = cache.tenant_version(tenant_id) else {
+            break;
+        };
+        let policy = tokio::time::timeout(
+            TENANT_LOCALE_PORT_TIMEOUT,
+            read_tenant_locale_policy(ctx, tenant_id),
+        )
+        .await
+        .map_err(|_| sea_orm::DbErr::Custom("tenant locale policy read timed out".into()))??;
+        if cache.tenant_version(tenant_id) != Some(local_version) {
+            continue;
+        }
+        let (effective, admission) = locale_snapshot(&snapshot_from_owner(policy.clone()), preferences);
+        let lease = WsLocalePolicyLease { policy, local_version };
+        if lease.is_current_locally(ctx) {
+            return Ok((effective, admission, lease));
+        }
+    }
+    Err(sea_orm::DbErr::Custom(
+        "tenant locale policy changed during deferred admission".into(),
+    ))
 }
 
 fn constrain_locale_to_tenant(
