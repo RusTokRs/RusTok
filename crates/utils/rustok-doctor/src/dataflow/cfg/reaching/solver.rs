@@ -1471,6 +1471,134 @@ pub(crate) fn visit_selected_field_origins<'ast>(
     incomplete || seen.len() != operands.len()
 }
 
+// D05.2: pair propagated operations on the same syntactic target
+// definition. A singleton reaching definition is a may-identity even
+// across the selected first effect; it is not proof of value preservation.
+// Stop at intervening effects and cyclic order rather than infer purity.
+#[cfg(test)]
+pub(crate) fn visit_ordered_mutations(
+    file: &syn::File,
+    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<(&'a syn::Expr, Option<&'a syn::Expr>)>,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, bool, bool),
+) -> bool {
+    use super::NodeKind;
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
+        let operand = |expr: &syn::Expr, work: &mut QueryBudget|
+            -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::GraphError> {
+            work.charge(128)?;
+            let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
+            let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
+            let occurrence = &analysis.root.uses[index];
+            let Resolution::Local(binding) = occurrence.resolution else { return Ok(None); };
+            if occurrence.access != Access::Value { return Ok(None); }
+            let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
+            let UseLink::Reached { definitions, .. } = &analysis.uses[index] else { return Ok(None); };
+            if definitions.len() != 1 { return Ok(None); }
+            Ok(Some((binding, definitions[0], node)))
+        };
+
+        let mut operations = Vec::new();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let id = NodeId(index);
+            if !solution.at(id).is_some_and(State::is_reachable) { continue; }
+            let NodeKind::Try(expression) = &node.kind else { continue; };
+            let Some((target, receiver)) = select(expression) else { continue; };
+            let target = match operand(target, &mut work) {
+                Ok(Some(target)) => target,
+                Ok(None) => { incomplete = true; continue; }
+                Err(_) => return true,
+            };
+            let receiver = match receiver {
+                Some(receiver) => match operand(receiver, &mut work) {
+                    Ok(Some(receiver)) => Some(receiver),
+                    Ok(None) => { incomplete = true; continue; }
+                    Err(_) => return true,
+                },
+                None => None,
+            };
+            operations.push((id, *expression, target, receiver));
+        }
+
+        for &(first_node, first, (binding, definition, _), receiver) in &operations {
+            let reached = match analysis.graph.reachable(first_node, None, &mut work) {
+                Ok(reached) => reached,
+                Err(_) => return true,
+            };
+            for &(second_node, second, (other, version, target_node), other_receiver) in &operations {
+                if work.charge(1).is_err() { return true; }
+                if first_node == second_node || binding != other || definition != version { continue; }
+                let entry = other_receiver.map_or(target_node, |(_, _, node)| node);
+                if !reached[entry.0] { continue; }
+                match analysis.graph.dominates(first_node, entry, &mut work) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(_) => return true,
+                }
+                match analysis.graph.may_reach(second_node, first_node, &mut work) {
+                    Ok(false) => {}
+                    Ok(true) => { incomplete = true; continue; }
+                    Err(_) => return true,
+                }
+                // A potential intervening effect on any route prevents
+                // treating these as consecutive effects, even if the
+                // source code happens to contain only two selected calls.
+                if work.charge(analysis.graph.nodes.len()).is_err() { return true; }
+                let mut pending = vec![entry];
+                let mut seen = vec![false; analysis.graph.nodes.len()];
+                seen[entry.0] = true;
+                let mut intervening = false;
+                while let Some(node) = pending.pop() {
+                    if work.charge(1).is_err() { return true; }
+                    if node == first_node || !reached[node.0] { continue; }
+                    let Some(value) = analysis.graph.node(node) else { return true; };
+                    if node != entry && matches!(&value.kind, NodeKind::Call(_) | NodeKind::Await(_)
+                        | NodeKind::Try(_) | NodeKind::Opaque | NodeKind::Deferred(_)
+                        | NodeKind::Compound(_) | NodeKind::IteratorNext)
+                    {
+                        intervening = true;
+                        break;
+                    }
+                    let Ok(edges) = analysis.graph.predecessors(node) else { return true; };
+                    for edge in edges {
+                        if work.charge(1).is_err() { return true; }
+                        if reached[edge.target.0] && !seen[edge.target.0] {
+                            seen[edge.target.0] = true;
+                            pending.push(edge.target);
+                        }
+                    }
+                }
+                if intervening { continue; }
+                let same_receiver = match (receiver, other_receiver) {
+                    (None, None) => true,
+                    (Some((left, left_version, _)), Some((right, right_version, _))) => {
+                        if left == right && left_version != right_version { continue; }
+                        if left != right {
+                            let Some(state) = solution.at(entry) else { return true; };
+                            if work.charge(state.entries() + 1).is_err() { return true; }
+                            if state.observed_reference_overlap(left, right) { continue; }
+                        }
+                        left == right && left_version == right_version
+                    }
+                    _ => false,
+                };
+                visit(first, second, same_receiver, root.optional
+                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(first))
+                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(second)));
+            }
+        }
+    }
+    incomplete
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

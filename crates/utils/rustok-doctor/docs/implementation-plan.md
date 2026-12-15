@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 mutation result before success preview; D05.1 inventory reviewed (see D05; D04 verification remains pending).
+- Latest implementation slice: D05.2 ordered mutation pair preview (see D05; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1466,6 +1466,16 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   errors, inspected results, failure-only paths, nondominating branches,
   deferred roots and cfg/test scope are regression controls. Three fixtures
   authored, unrun; no activation. Input main: `bacc46fbaa913404829152b373c20dd2983f287f`.
+  Second implementation slice: test-only ordered-mutation query pairs
+  propagated operations using root-local target/receiver definitions,
+  dominance and bounded route checks. REPEATED-MUTATION and
+  PARTIAL-MUTATION-SEQUENCE retain separate shape contracts; changed
+  definitions, intervening effects, cyclic order, reference overlap and
+  transaction-named receivers (partial sequence) limit candidates.
+  Singleton syntactic origins across the selected effect are may-identity,
+  not value preservation, actual I/O or proof of absent atomicity. Three
+  regression fixtures authored, unrun; no activation. Input main:
+  `0d39913753638859decbd1af0374b1291f2f1f23`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.

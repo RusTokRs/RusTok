@@ -943,6 +943,95 @@ fn mutation_before_success_preview(path: &Path, original: &str) -> (Vec<super::p
     (witnesses, flow_incomplete || incomplete.get())
 }
 
+// D05.2: the same pair query serves repeated mutation and partial
+// mutation-sequence candidates. Names do not resolve resource identity.
+#[cfg(test)]
+fn ordered_mutations_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::{RUST_REPEATED_MUTATION, RUST_PARTIAL_MUTATION_SEQUENCE};
+    use std::cell::Cell;
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if !path.attrs.is_empty() || path.qself.is_some() { return None; }
+        path.path.get_ident()
+    }
+    struct Mutation<'a> {
+        method: &'a syn::Ident,
+        target: &'a Expr,
+        receiver: Option<&'a Expr>,
+        awaited: bool,
+    }
+    fn mutation(expr: &Expr) -> Option<Mutation<'_>> {
+        let Expr::Try(value) = peel(expr)? else { return None; };
+        if !value.attrs.is_empty() { return None; }
+        let mut expr = peel(&value.expr)?;
+        let awaited = if let Expr::Await(value) = expr {
+            if !value.attrs.is_empty() { return None; }
+            expr = peel(&value.base)?;
+            true
+        } else { false };
+        let (method, target, receiver) = match expr {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 =>
+                (name(&call.func)?, call.args.first()?, None),
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.args.len() == 1 && name(&call.receiver).is_some() =>
+                (&call.method, call.args.first()?, Some(call.receiver.as_ref())),
+            _ => return None,
+        };
+        name(target)?;
+        operation_name(method, &["save", "insert", "update", "delete", "remove", "persist"])
+            .then_some(Mutation { method, target, receiver, awaited })
+    }
+    fn select(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+        let mutation = mutation(expr)?;
+        Some((mutation.target, mutation.receiver))
+    }
+    fn transaction(receiver: &Expr) -> bool {
+        name(receiver).is_some_and(|name| matches!(name.to_string().as_str(), "tx" | "txn" | "transaction"))
+    }
+
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_ordered_mutations(&file, select,
+        |first, second, same_receiver, conditional| {
+            let (Some(left), Some(right)) = (mutation(first), mutation(second)) else {
+                incomplete.set(true);
+                return;
+            };
+            let rule = if same_receiver && left.method == right.method && left.awaited == right.awaited {
+                RUST_REPEATED_MUTATION
+            } else if !same_receiver && left.receiver.zip(right.receiver)
+                .is_some_and(|(left, right)| name(left) != name(right) && !transaction(left) && !transaction(right)) {
+                RUST_PARTIAL_MUTATION_SEQUENCE
+            } else { return; };
+            let (Some(source), Some(sink)) = (map.range(first.span()), map.range(second.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= sink.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (rule.id(), line), source, anchor: sink.start, sink,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
 // Narrow one-argument call shapes, like the legacy adjacent-statement
 // rules. Select the original AST operand, never a reconstructed name.
 fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
@@ -2686,4 +2775,89 @@ fn f(input: Input) -> Result<(), E> {
     assert_eq!(excluded.len(), 1);
     assert!(excluded[0].excluded);
     assert!(mutation_before_success_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn ordered_mutations_preview_pairs_adjacent_and_separated_effects() {
+    use crate::catalog::rule::{RUST_REPEATED_MUTATION, RUST_PARTIAL_MUTATION_SEQUENCE};
+    let source = r#"fn repeated(repo: Repo, target: Id) -> Result<(), E> {
+    repo.save(target)?;
+    repo.save(target)?;
+    Ok(())
+}
+async fn partial(repo: Repo, mirror: Mirror, target: Id) -> Result<(), E> {
+    repo.save(target).await?;
+    let marker = 1;
+    mirror.update(target).await?;
+    Ok(())
+}
+fn free(target: Id) -> Result<(), E> {
+    save(target)?;
+    let marker = 1;
+    save(target)?;
+    Ok(())
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = ordered_mutations_preview(path, source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key).collect::<BTreeSet<_>>(),
+        BTreeSet::from([(RUST_REPEATED_MUTATION.id(), 3), (RUST_PARTIAL_MUTATION_SEQUENCE.id(), 9),
+            (RUST_REPEATED_MUTATION.id(), 15)]), "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|f| [RUST_REPEATED_MUTATION.id(), RUST_PARTIAL_MUTATION_SEQUENCE.id()].contains(&f.pattern_id))
+        .map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([3]));
+}
+
+#[test]
+fn ordered_mutations_preview_rejects_changed_targets_receivers_and_intervening_effects() {
+    let source = r#"fn changed(repo: Repo, mut target: Id, other: Id) -> Result<(), E> {
+    repo.save(target)?;
+    target = other;
+    repo.save(target)?;
+    Ok(())
+}
+fn shadow(repo: Repo, other: Repo, target: Id) -> Result<(), E> {
+    repo.save(target)?;
+    let repo = other;
+    repo.save(target)?;
+    Ok(())
+}
+fn intervening(repo: Repo, target: Id) -> Result<(), E> {
+    repo.save(target)?;
+    reconcile();
+    repo.save(target)?;
+    Ok(())
+}
+fn branches(repo: Repo, target: Id, flag: bool) -> Result<(), E> {
+    if flag { repo.save(target)?; } else { repo.save(target)?; }
+    Ok(())
+}
+fn transaction(tx: Tx, repo: Repo, target: Id) -> Result<(), E> {
+    tx.save(target)?;
+    repo.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = ordered_mutations_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn ordered_mutations_preview_preserves_optional_scope_and_nearest_effect() {
+    use crate::catalog::rule::RUST_REPEATED_MUTATION;
+    let source = r#"#[cfg(feature = "storage")]
+fn f(repo: Repo, target: Id) -> Result<(), E> {
+    repo.save(target)?;
+    repo.save(target)?;
+    repo.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = ordered_mutations_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.iter().map(|w| w.key).collect::<Vec<_>>(),
+        vec![(RUST_REPEATED_MUTATION.id(), 4), (RUST_REPEATED_MUTATION.id(), 5)]);
+    assert!(witnesses.iter().all(|w| w.conditional && !w.excluded));
+    assert_eq!(witnesses[0].sink, witnesses[1].source);
+    let (excluded, _) = ordered_mutations_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 2);
+    assert!(excluded.iter().all(|w| w.excluded));
+    assert!(ordered_mutations_preview(Path::new("src/service.rs"), "fn broken(").1);
 }
