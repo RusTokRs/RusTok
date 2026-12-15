@@ -70,6 +70,7 @@ pub use rustok_channel_ports::{
     CHANNEL_INDEX_IDENTITY_READ_CLAIM, ChannelIndexIdentityReadPort, ChannelIndexIdentitySelector,
     ChannelIndexIdentitySnapshot,
 };
+pub use services::channel_service::stored_admission::in_process_stored_channel_admission_port;
 pub use services::{
     ChannelService, SalesChannelIndexEventWriter, in_process_public_module_read_port,
     in_process_storefront_module_admission_port,

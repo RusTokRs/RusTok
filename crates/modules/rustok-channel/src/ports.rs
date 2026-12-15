@@ -804,7 +804,7 @@ pub(crate) fn parse_tenant_id(context: &PortContext) -> Result<Uuid, PortError> 
     Ok(id)
 }
 
-fn validate_slug_selector(raw: &str) -> Result<String, PortError> {
+pub(crate) fn validate_slug_selector(raw: &str) -> Result<String, PortError> {
     if raw.trim().is_empty() {
         return Err(PortError::validation(
             "channel.slug_empty",

@@ -155,7 +155,7 @@ unrun regressions, not SQL/runtime certification or completion of Product step 8
   `rustok-inventory`, `rustok-order`, `rustok-payment`, and `rustok-fulfillment` as the default cart,
   customer, product, region, pricing, inventory, order, payment, and fulfillment submodules of the ecommerce family.
 - Depends on `rustok-api` for shared auth/tenant/request GraphQL+HTTP adapter contracts.
-- Storefront REST and GraphQL admission use the host-selected `ChannelPublicModuleReadPort` from `rustok-channel-ports`. A selected channel must match both ID and slug in the current tenant; a partial selection or an unavailable provider never falls back to unscoped access. Saved checkout channel resolution is a separate operation.
+- Storefront REST and GraphQL admission use the host-selected `ChannelPublicModuleReadPort` from `rustok-channel-ports`. A selected channel must match both ID and slug in the current tenant; a partial selection or an unavailable provider never falls back to unscoped access. Saved checkout channel resolution uses Channel's narrow `StoredChannelAdmissionPort` to verify the saved identity and explicit Commerce/Cart denials in one owner read. It never picks the current page or default channel. The local execution adapter is still selected by embedded checkout composition.
 - Publishes checkout and other durable domain facts through the host-selected Events writer. Shared SQL owner-operation receipts remain part of command replay.
 - Used by `apps/server` through thin GraphQL/REST shims and route composition.
 - `apps/admin` consumes `rustok-commerce-admin` through manifest-driven `build.rs` code generation, with a module-owned commerce control room mounted under `/modules/commerce` for shipping-profile operations.
