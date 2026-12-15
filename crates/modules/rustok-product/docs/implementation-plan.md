@@ -18,7 +18,7 @@ No compilation, tests, database or browser runs in this pass. Source presence is
 | Category create, localized name/description, slug and parent | Product schema service → transactional Taxonomy sync | Entry path inspected; further validation and integration review pending |
 | Category SEO at creation | Product category SEO storage | Blank copy omitted; unsupported nonblank writes refused before any owner write; two regression definitions unrun (`5fff2ad4c0796d53b3603aee91a20b105d7b71ec`) |
 | Category tree and ordering | Taxonomy hierarchy → Product directory | Snapshot, ordering and cycle checks inspected; mutation review pending |
-| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move and GraphQL read/write added; embedded exact-locale copy read/write added; native/copy GraphQL transport, hierarchy revision and destructive semantics pending; no UI controls |
+| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move and exact-locale copy read/write exposed through GraphQL; Native transport, hierarchy revision and destructive semantics pending; no UI controls |
 | Category image set/replace/remove | Product admission → Taxonomy presentation → Media | Admission source inspected; owner retention, revision and delivery review pending |
 | Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Translation owner source partially inspected; direct admin operations, route metadata and sitemap review pending |
 | Product create/update/delete, publish/unpublish/archive | CatalogService, command port, receipts, events | Entry points identified; full mutation chain pending |
@@ -82,8 +82,12 @@ Do not change UI code; record any client-only defect separately for maintainer r
   current placement, presentation, Product membership and SEO are preserved. Stale copy
   edits conflict, and an unchanged owner revision does not publish a Product update.
   A Distribution source regression covers exact-locale absence, rename, clear description,
-  new locale, stale revision, unchanged parent and old slug resolution; unrun. Copy GraphQL
-  and Native exposure, direct Product SEO authoring and category deletion remain open.
+  new locale, stale revision, unchanged parent and old slug resolution; unrun. GraphQL now
+  exposes exact-locale copy read and replacement through selected owner ports. Positive i64
+  revisions travel as decimal strings, absence is explicit, and the existing authorization,
+  tenant admission, scoped receipt and public error contracts remain in force. Source tests
+  cover revision bounds, root fields and foreign-tenant/actor denial; unrun. Native exposure,
+  direct Product SEO authoring and category deletion remain open.
 - Next backend slice: establish Product-authorized category mutation admission,
   exact current owner revision, descendant/schema impact under the existing tenant
   fence, dependent membership/deletion refusal, SEO and Media cleanup, and selected

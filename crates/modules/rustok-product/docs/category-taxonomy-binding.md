@@ -468,4 +468,8 @@ and optional description using the observed positive revision and the existing r
 The native Taxonomy adapter compares the locked owner revision before synchronization. The
 Product hierarchy fence keeps the current parent and position stable; the canonical sync retains
 historical routes and presentation. Other locales, Product SEO fields and assignments are not
-rewritten. GraphQL/Native client exposure and runtime verification remain open.
+rewritten. Commerce GraphQL exposes `catalogCategoryCopy` and `updateCatalogCategoryCopy`.
+Owner revisions are positive decimal strings (not GraphQL Int or JavaScript Number);
+`copy: null` denotes an absent exact locale. Name and slug are required, while a null or
+omitted description clears that locale's description. Native transport, UI controls and
+runtime verification remain open.

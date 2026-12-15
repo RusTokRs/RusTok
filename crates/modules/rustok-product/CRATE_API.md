@@ -291,3 +291,10 @@ retention, visibility and delivery path; no additional Media reference is held.
   parentId and position. Selected capability unavailability is not a local fallback.
 - Placement comparison is not a monotonic hierarchy revision or destination sibling-set CAS.
   Native UI transport, remote profile and runtime verification remain pending.
+
+### Category localized copy
+
+- `catalogCategoryCopy(tenantId, categoryId, locale)` requires products:read and delegates to the selected Product schema read port.
+- `updateCatalogCategoryCopy(idempotencyKey, input)` requires products:manage and delegates to the receipt-backed owner write port. Input contains categoryId, locale, expectedOwnerRevision, name, slug and optional description (null/omitted clears).
+- Both return categoryId, canonical locale, ownerRevision as positive decimal text and optional exact-locale copy. Absent copy is null, not fallback. The operation does not change hierarchy, presentation, Product SEO or assignments.
+- Native transport, remote capability, client controls and runtime verification remain pending.

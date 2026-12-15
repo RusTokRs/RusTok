@@ -307,6 +307,40 @@ pub struct GqlCatalogCategorySummary {
 }
 
 #[derive(SimpleObject)]
+pub struct GqlCatalogCategoryCopy {
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+}
+
+#[derive(SimpleObject)]
+pub struct GqlCatalogCategoryCopySnapshot {
+    pub category_id: Uuid,
+    pub locale: String,
+    /// Positive decimal owner revision, encoded as text to retain all i64 bits.
+    pub owner_revision: String,
+    /// Null means the exact locale does not exist. No fallback copy is returned.
+    pub copy: Option<GqlCatalogCategoryCopy>,
+}
+
+impl From<rustok_product::ports::ProductTaxonomyCategoryCopySnapshot>
+    for GqlCatalogCategoryCopySnapshot
+{
+    fn from(value: rustok_product::ports::ProductTaxonomyCategoryCopySnapshot) -> Self {
+        Self {
+            category_id: value.category_id,
+            locale: value.locale,
+            owner_revision: value.owner_revision.to_string(),
+            copy: value.copy.map(|copy| GqlCatalogCategoryCopy {
+                name: copy.name,
+                slug: copy.slug,
+                description: copy.description,
+            }),
+        }
+    }
+}
+
+#[derive(SimpleObject)]
 pub struct GqlCatalogCategoryPlacement {
     pub category_id: Uuid,
     pub parent_id: Option<Uuid>,
@@ -1264,6 +1298,19 @@ pub struct CreateCatalogCategoryInput {
     /// V1 rule as JSON text for virtual categories.
     pub rule_json: Option<String>,
     pub name: String,
+    pub description: Option<String>,
+}
+
+/// Complete replacement of the copy of one exact locale, not a partial patch.
+#[derive(InputObject)]
+pub struct UpdateCatalogCategoryCopyInput {
+    pub category_id: Uuid,
+    pub locale: String,
+    /// Owner revision from catalogCategoryCopy, as positive decimal text.
+    pub expected_owner_revision: String,
+    pub name: String,
+    pub slug: String,
+    /// Null or omitted clears the description for this locale.
     pub description: Option<String>,
 }
 

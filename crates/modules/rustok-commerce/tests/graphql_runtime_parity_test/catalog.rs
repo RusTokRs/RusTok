@@ -22,6 +22,7 @@ async fn admin_graphql_rejects_product_read_tenant_substitution() {
               productAttributes(tenantId: "{substituted_tenant_id}", locale: "en") {{ total }}
               catalogCategories(tenantId: "{substituted_tenant_id}", locale: "en") {{ total }}
               catalogCategoryPlacement(tenantId: "{substituted_tenant_id}", categoryId: "{product_id}") {{ categoryId }}
+              catalogCategoryCopy(tenantId: "{substituted_tenant_id}", categoryId: "{product_id}", locale: "en") {{ ownerRevision copy {{ name }} }}
               productAttributeSchemas(tenantId: "{substituted_tenant_id}", locale: "en") {{ total }}
               productEffectiveForm(tenantId: "{substituted_tenant_id}", productId: "{product_id}", locale: "en") {{ categoryId }}
               productAttributeValues(tenantId: "{substituted_tenant_id}", productId: "{product_id}", locale: "en") {{ attributeId }}
@@ -33,7 +34,7 @@ async fn admin_graphql_rejects_product_read_tenant_substitution() {
         )))
         .await;
 
-    assert_eq!(response.errors.len(), 10, "{:#?}", response.errors);
+    assert_eq!(response.errors.len(), 11, "{:#?}", response.errors);
     let messages = response
         .errors
         .into_iter()
@@ -44,7 +45,7 @@ async fn admin_graphql_rejects_product_read_tenant_substitution() {
             .iter()
             .filter(|message| message.as_str() == "Product reads must use the current tenant")
             .count(),
-        8,
+        9,
         "{messages:#?}"
     );
     assert_eq!(
@@ -145,6 +146,13 @@ async fn admin_graphql_rejects_foreign_actor_for_every_product_mutation() {
                 kind: "structural"
                 name: "Blocked"
               }})
+              updateCategoryCopy: updateCatalogCategoryCopy(idempotencyKey: "foreign-actor-edit-category-all", input: {{
+                categoryId: "{id}"
+                locale: "en"
+                expectedOwnerRevision: "1"
+                name: "Blocked"
+                slug: "blocked"
+              }}) {{ categoryId ownerRevision }}
               moveCategory: moveCatalogCategory(idempotencyKey: "foreign-actor-move-category-all", input: {{
                 categoryId: "{id}"
                 expectedParentId: null
@@ -202,7 +210,7 @@ async fn admin_graphql_rejects_foreign_actor_for_every_product_mutation() {
         )))
         .await;
 
-    assert_eq!(response.errors.len(), 16, "{:#?}", response.errors);
+    assert_eq!(response.errors.len(), 17, "{:#?}", response.errors);
     assert!(
         response
             .errors

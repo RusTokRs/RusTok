@@ -1559,6 +1559,40 @@ impl CommerceCatalogMutation {
         Ok(true)
     }
 
+    /// Replace one exact locale's canonical copy without changing hierarchy, image or SEO.
+    async fn update_catalog_category_copy(
+        &self,
+        ctx: &Context<'_>,
+        idempotency_key: String,
+        input: UpdateCatalogCategoryCopyInput,
+    ) -> Result<GqlCatalogCategoryCopySnapshot> {
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_commerce_permission(
+            ctx,
+            &[Permission::PRODUCTS_MANAGE],
+            "Permission denied: products:manage required",
+        )?;
+        let (tenant_id, user_id) = product_mutation_actor(ctx)?;
+        let expected_owner_revision = parse_category_copy_owner_revision(&input.expected_owner_revision)?;
+        let port_context = product_schema_write_context(
+            ctx, (tenant_id, user_id), Some(input.category_id), idempotency_key,
+            "update_category_copy",
+        )?;
+        let domain_input = rustok_product::services::UpdateCatalogCategoryCopyInput {
+            category_id: input.category_id,
+            locale: input.locale,
+            expected_owner_revision,
+            name: input.name,
+            slug: input.slug,
+            description: input.description,
+        };
+        product_schema_write_port(ctx, &port_context)?
+            .update_category_copy(port_context.clone(), domain_input)
+            .await
+            .map(Into::into)
+            .map_err(|error| product_command_port_error(&port_context, error, "update_category_copy"))
+    }
+
     /// Move a category under the Product schema-policy fence; return the saved placement.
     async fn move_catalog_category(
         &self,
@@ -2056,6 +2090,29 @@ pub(super) fn parse_product_attribute_value_patch(
 fn parse_attribute_value_type(value: &str) -> Result<rustok_product::services::AttributeValueType> {
     rustok_product::services::AttributeValueType::from_storage(value.trim())
         .map_err(invalid_catalog_input)
+}
+
+fn parse_category_copy_owner_revision(value: &str) -> Result<i64> {
+    if value.is_empty() || value.len() > 19 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid_product_idempotency_key("Invalid category owner revision"));
+    }
+    value.parse::<i64>().ok().filter(|revision| *revision > 0)
+        .ok_or_else(|| invalid_product_idempotency_key("Invalid category owner revision"))
+}
+
+#[cfg(test)]
+mod category_copy_revision_tests {
+    use super::parse_category_copy_owner_revision;
+
+    #[test]
+    fn category_copy_revision_preserves_full_positive_i64_range() {
+        for revision in [1, 9_007_199_254_740_993, i64::MAX] {
+            assert_eq!(parse_category_copy_owner_revision(&revision.to_string()).unwrap(), revision);
+        }
+        for invalid in ["", "0", "-1", "+1", " 1", "1 ", "1.0", "9223372036854775808"] {
+            assert!(parse_category_copy_owner_revision(invalid).is_err(), "{invalid}");
+        }
+    }
 }
 
 fn parse_catalog_category_kind(
