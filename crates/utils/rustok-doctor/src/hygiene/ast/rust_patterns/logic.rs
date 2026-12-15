@@ -315,7 +315,10 @@ fn replacement(statement: &Stmt) -> Option<(&Ident, &Expr)> {
     local_binding(statement).or_else(|| assignment(statement))
 }
 
-pub(super) fn validation_result_replacement(first: &Stmt, second: &Stmt) -> Option<(&Expr, &Expr)> {
+pub(super) fn validation_result_replacement<'a>(
+    first: &'a Stmt,
+    second: &'a Stmt,
+) -> Option<(&'a Expr, &'a Expr)> {
     let (binding, expr) = local_binding(first)?;
     if !call_name(expr).is_some_and(|method| predicate_method_name(&method.to_string())) {
         return None;
