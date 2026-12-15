@@ -502,7 +502,7 @@ impl<'ast> Visit<'ast> for Root {
 
 /// A root index is stable within this file, not across source revisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RootKind {
+pub(super) enum RootKind {
     Function,
     Method,
     Closure,
@@ -682,26 +682,27 @@ impl<'ast> Visit<'ast> for Discovery<'ast> {
     fn visit_macro(&mut self, _: &'ast syn::Macro) {}
 }
 
-struct AnalyzedRoot {
-    kind: RootKind,
-    origin: Span,
-    parent: Option<usize>,
-    optional: bool,
-    result: Result<Root, Limit>,
+pub(super) struct AnalyzedRoot<'ast> {
+    pub(super) kind: RootKind,
+    pub(super) origin: Span,
+    pub(super) parent: Option<usize>,
+    pub(super) optional: bool,
+    pub(super) body: Body<'ast>,
+    pub(super) result: Result<Root, Limit>,
 }
 
-struct FileAnalysis {
-    roots: Vec<AnalyzedRoot>,
+pub(super) struct FileAnalysis<'ast> {
+    pub(super) roots: Vec<AnalyzedRoot<'ast>>,
     /// Discovery or aggregate exhaustion can leave further roots unexamined.
-    incomplete: Option<Limit>,
+    pub(super) incomplete: Option<Limit>,
 }
 
-impl FileAnalysis {
-    fn analyze(file: &syn::File, limits: Limits) -> Self {
+impl<'ast> FileAnalysis<'ast> {
+    pub(super) fn analyze(file: &'ast syn::File, limits: Limits) -> Self {
         Self::bounded(file, limits, MAX_FILE_WORK)
     }
 
-    fn bounded(file: &syn::File, limits: Limits, work: usize) -> Self {
+    fn bounded(file: &'ast syn::File, limits: Limits, work: usize) -> Self {
         let mut discovery = Discovery {
             roots: Vec::new(),
             parent: None,
@@ -738,7 +739,7 @@ impl FileAnalysis {
                 None => Ok(root),
             };
             result.roots.push(AnalyzedRoot {
-                kind: spec.kind, origin: spec.origin, parent: spec.parent, optional: spec.optional, result: analysis,
+                kind: spec.kind, origin: spec.origin, parent: spec.parent, optional: spec.optional, body: spec.body, result: analysis,
             });
             if result.incomplete == Some(Limit::FileWork) { break; }
         }

@@ -45,10 +45,14 @@ target work and evidence, not functionality that already exists.
   bounded reverse reaching-definition queries, explicit unreachable, unmapped,
   unresolved and unknown-effect outcomes. Six fixtures authored, not executed.
   Input main: `e72e51cf05246cacf4c92baabb77cd1e9b4d8a3d`.
-- Next implementation task: finish D03.1 integration with file-root discovery
-  and aggregate analysis limits; review unsupported effects and optional paths,
-  then proceed to D03.2 fact states. No verified phase closure or production
-  cutover; D01/D02 checks remain pending.
+- D03.1 file integration: reuse the discovered binding roots and their AST
+  bodies without a second binding pass; preserve root metadata and typed
+  failures. Shared file-wide lowering/node/edge/query budget complements the
+  existing binding traversal budget. Three additional regression fixtures
+  authored, not executed. Input main: `5712ba36765862275b923f8ffa186aee69d70f9d`.
+- Next implementation task: D03.2 — fact states and reachable joins.
+  D03.1 implementation is present; compilation and verification remain pending.
+  No verified phase closure or production cutover; D01/D02 checks remain pending.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -826,15 +830,17 @@ open, but D03 implementation can begin.
 
 - [ ] D03.1 — Implement def-use/use-def links and reaching definitions over
   BindingId, including multiple possible definitions after joins.
-  Initial root-local slice implemented; verification and file-root integration
-  pending. Uses are linked by identity within one live AST, not by spans or
+  Implementation present; verification pending. File root discovery is reused
+  with independent binding traversal and shared graph/query budgets. Completed
+  roots retain local evidence; incomplete discovery and flow budget exhaustion
+  remain explicit. Uses are linked by identity within one live AST, not by spans or
   names. Parameters, initialized/uninitialized declarations, pattern binds and
   direct writes generate definitions; reverse traversal stops at the most
   recent whole-binding definition on each reachable path, handles cycles and
   excludes detached nodes. Unknown effects preserve possible syntactic origins
   but mark uncertainty. Unsupported/unmapped reads do not establish evidence.
   No general mutation, alias, drop, move or type semantics are inferred; D03.2–4
-  own fact preservation, invalidation and the shared fixpoint. Six regression
+  own fact preservation, invalidation and the shared fixpoint. Nine regression
   fixtures are authored, unrun.
 - [ ] D03.2 — Implement a small fact lattice with explicit unknown, known and
   possible states, distinguishing may from must. Join only reachable paths;

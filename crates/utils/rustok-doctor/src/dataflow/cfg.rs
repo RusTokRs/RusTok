@@ -1,7 +1,7 @@
 //! Bounded, root-local control-flow graph. Edges represent possible paths
 //! through supported syntax, not proofs of runtime feasibility.
 
-mod reaching;
+pub(super) mod reaching;
 
 use proc_macro2::Span;
 use syn::{BinOp, Block, Expr, Local, Pat, Stmt, spanned::Spanned};
@@ -276,20 +276,47 @@ struct Lower<'ast> {
 
 impl<'ast> Lower<'ast> {
     fn block(block: &'ast Block, limits: Limits) -> Result<Graph<'ast>, GraphError> {
+        Self::build(limits, |lower, entry| lower.statements(block, entry, limits.depth))
+    }
+
+    fn build(
+        limits: Limits,
+        lower_body: impl FnOnce(&mut Self, NodeId) -> Result<NodeId, GraphError>,
+    ) -> Result<Graph<'ast>, GraphError> {
         let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new(), remaining: limits.work };
         let entry = lower.graph.entry;
-        let tail = lower.statements(block, entry, limits.depth)?;
+        let tail = lower_body(&mut lower, entry)?;
         let exit = lower.graph.exit;
         lower.graph.connect(tail, exit, EdgeKind::Normal)?;
         Ok(lower.graph)
     }
 
     fn expression(expression: &'ast Expr, limits: Limits) -> Result<Graph<'ast>, GraphError> {
+        Self::build(limits, |lower, entry| lower.expr(expression, entry, limits.depth))
+    }
+
+    /// Charge actual lowering work even when a root fails. Node/edge creation
+    /// is bounded independently, then charged by the caller before retention.
+    fn bounded(
+        body: super::traversal::Body<'ast>,
+        work: &mut QueryBudget,
+    ) -> Result<Graph<'ast>, GraphError> {
+        use super::traversal::Body;
+        let limits = Limits { work: work.remaining.min(MAX_LOWERING_WORK), ..Limits::default() };
+        work.charge(1)?;
         let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new(), remaining: limits.work };
         let entry = lower.graph.entry;
-        let tail = lower.expr(expression, entry, limits.depth)?;
+        let tail = match body {
+            Body::Function(_, block) | Body::Block(block) => lower.statements(block, entry, limits.depth),
+            Body::Closure(closure) => lower.expr(&closure.body, entry, limits.depth),
+            Body::Expression(expression) => lower.expr(expression, entry, limits.depth),
+        };
+        work.charge(limits.work - lower.remaining)?;
         let exit = lower.graph.exit;
-        lower.graph.connect(tail, exit, EdgeKind::Normal)?;
+        let result = tail.and_then(|tail| lower.graph.connect(tail, exit, EdgeKind::Normal));
+        work.charge(lower.graph.nodes.len())?;
+        work.charge(lower.graph.edge_count)?;
+        result?;
         Ok(lower.graph)
     }
 

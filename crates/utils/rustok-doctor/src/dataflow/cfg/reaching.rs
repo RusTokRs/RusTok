@@ -5,10 +5,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Graph, GraphError, Limits, Lower, NodeId, NodeKind, QueryBudget};
+use proc_macro2::Span;
+
+use super::{Graph, GraphError, Lower, NodeId, NodeKind, QueryBudget, MAX_QUERY_WORK};
 use crate::dataflow::{
     bindings::{BindingId, Limit, Limits as BindingLimits, Resolution},
-    traversal::{Access, Body, Root},
+    traversal::{Access, Body, FileAnalysis, Root, RootKind},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -68,11 +70,11 @@ struct Analysis<'ast> {
 impl<'ast> Analysis<'ast> {
     fn build(body: Body<'ast>, external: bool, work: &mut QueryBudget) -> Result<Self, Error> {
         let root = Root::for_body(body, external, BindingLimits::default()).map_err(Error::Binding)?;
-        let graph = match body {
-            Body::Function(_, block) | Body::Block(block) => Lower::block(block, Limits::default())?,
-            Body::Closure(closure) => Lower::expression(&closure.body, Limits::default())?,
-            Body::Expression(expression) => Lower::expression(expression, Limits::default())?,
-        };
+        Self::from_root(body, root, work)
+    }
+
+    fn from_root(body: Body<'ast>, root: Root, work: &mut QueryBudget) -> Result<Self, Error> {
+        let graph = Lower::bounded(body, work)?;
         let mut result = Self {
             root,
             graph,
@@ -187,10 +189,10 @@ impl<'ast> Analysis<'ast> {
             work.charge(1)?;
             let occurrence = &self.root.uses[index];
             let link = match (occurrence.access, occurrence.resolution, self.use_nodes[index]) {
-                (Access::Write, _, _) => UseLink::Write,
                 (_, Resolution::Unknown | Resolution::Unbound, _) => UseLink::Unresolved,
                 (_, Resolution::Local(_), None) => UseLink::Unmapped,
                 (_, Resolution::Local(_), Some(node)) if !reachable[node.0] => UseLink::Unreachable,
+                (Access::Write, Resolution::Local(_), Some(_)) => UseLink::Write,
                 (_, Resolution::Local(binding), Some(node)) => {
                     let (definitions, unknown) = self.reaching(node, binding, &at, &barrier, &reachable, work)?;
                     for definition in &definitions {
@@ -253,6 +255,62 @@ impl<'ast> Analysis<'ast> {
         }
         unknown |= definitions.is_empty();
         Ok((definitions.into_iter().collect(), unknown))
+    }
+}
+
+/// Root metadata stays separate from local identity. Failed roots are explicit;
+/// completed roots remain usable for local evidence, never as a complete scan.
+struct RootAnalysis<'ast> {
+    kind: RootKind,
+    origin: Span,
+    parent: Option<usize>,
+    optional: bool,
+    result: Result<Analysis<'ast>, Error>,
+}
+
+struct FileFlow<'ast> {
+    roots: Vec<RootAnalysis<'ast>>,
+    discovery_incomplete: Option<Limit>,
+    flow_incomplete: bool,
+}
+
+impl<'ast> FileFlow<'ast> {
+    fn analyze(file: &'ast syn::File) -> Self {
+        Self::bounded(file, MAX_QUERY_WORK)
+    }
+
+    fn bounded(file: &'ast syn::File, budget: usize) -> Self {
+        let discovered = FileAnalysis::analyze(file, BindingLimits::default());
+        let mut result = Self {
+            roots: Vec::new(),
+            discovery_incomplete: discovered.incomplete,
+            flow_incomplete: false,
+        };
+        let mut work = QueryBudget { remaining: budget };
+        for entry in discovered.roots {
+            // Charge even failed binding roots and stop rather than presenting
+            // an unbounded series of root-local budget failures.
+            if work.charge(1).is_err() {
+                result.flow_incomplete = true;
+                break;
+            }
+            let analysis = entry.result.map_err(Error::Binding)
+                .and_then(|root| Analysis::from_root(entry.body, root, &mut work));
+            let exhausted = matches!(&analysis, Err(Error::Graph(GraphError::QueryWork)));
+            result.flow_incomplete |= analysis.is_err();
+            result.roots.push(RootAnalysis {
+                kind: entry.kind,
+                origin: entry.origin,
+                parent: entry.parent,
+                optional: entry.optional,
+                result: analysis,
+            });
+            if exhausted {
+                result.flow_incomplete = true;
+                break;
+            }
+        }
+        result
     }
 }
 
@@ -324,6 +382,46 @@ mod tests {
         let mut work = QueryBudget { remaining: 1 };
         assert!(matches!(Analysis::build(Body::Function(&item.sig, &item.block), false, &mut work),
             Err(Error::Graph(GraphError::QueryWork))));
+    }
+
+    #[test]
+    fn file_flow_preserves_root_order_optional_metadata_and_capture_isolation() {
+        let file = syn::parse_file("fn f(x: u8) { let y = |z: u8| { x; z }; } #[cfg(feature = \"extra\")] fn g(x: u8) { x; } #[cfg(test)] fn ignored() {}").unwrap();
+        let flow = FileFlow::analyze(&file);
+        assert_eq!(flow.discovery_incomplete, None);
+        assert!(!flow.flow_incomplete);
+        assert_eq!(flow.roots.len(), 3);
+        assert_eq!(flow.roots[1].kind, RootKind::Closure);
+        assert_eq!(flow.roots[1].parent, Some(0));
+        assert!(flow.roots[2].optional);
+        let closure = flow.roots[1].result.as_ref().unwrap();
+        assert_eq!(closure.uses[0], UseLink::Unresolved);
+        assert_eq!(kinds(closure, &closure.uses[1]), (vec![DefinitionKind::Parameter], false));
+    }
+
+    #[test]
+    fn file_flow_budget_is_shared_and_preserves_completed_prefix() {
+        let file = syn::parse_file("fn a() {} fn b() {} fn c() {}").unwrap();
+        let single = syn::parse_file("fn a() {}").unwrap();
+        let allowance = (1..100).find(|&budget| {
+            let flow = FileFlow::bounded(&single, budget);
+            !flow.flow_incomplete && flow.roots.len() == 1 && flow.roots[0].result.is_ok()
+        }).unwrap();
+        let flow = FileFlow::bounded(&file, allowance);
+        assert!(flow.flow_incomplete);
+        assert!(flow.roots[0].result.is_ok());
+        assert!(flow.roots.len() < 3);
+        assert!(FileFlow::bounded(&file, 0).roots.is_empty());
+    }
+
+    #[test]
+    fn conditional_write_keeps_bypass_definition_and_opaque_write_marks_uncertainty() {
+        let item = syn::parse_str("fn f() {\n let mut x = 0;\n #[cfg(feature = \"extra\")] { x = 1; }\n x;\n x += 2;\n x\n}").unwrap();
+        let analysis = function(&item);
+        assert_eq!(kinds(&analysis, read(&analysis, 4).1),
+            (vec![DefinitionKind::Declaration, DefinitionKind::Assignment], false));
+        assert_eq!(kinds(&analysis, read(&analysis, 6).1),
+            (vec![DefinitionKind::Declaration, DefinitionKind::Assignment], true));
     }
 
     #[test]
