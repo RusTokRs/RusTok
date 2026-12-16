@@ -693,6 +693,24 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         .await
         .unwrap();
     assert!(cart.channel_slug.is_none());
+    CartService::new(db.clone())
+        .add_line_item(
+            tenant_id,
+            cart.id,
+            AddCartLineItemInput {
+                product_id: None,
+                variant_id: None,
+                fulfillment_requirement: CartLineFulfillmentRequirement::Physical,
+                shipping_profile_slug: None,
+                sku: None,
+                title: "Physical item".into(),
+                quantity: 1,
+                unit_price: Decimal::ONE,
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
 
     let app = commerce_transport_router_with_context(
         test_app_context(db.clone()), tenant, None, Some(page),
@@ -719,6 +737,24 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         assert_eq!(rows.as_array().unwrap().len(), 1);
         assert_eq!(rows[0]["id"], json!(option.id));
     }
+    let read_cart = || {
+        app.clone().oneshot(
+            Request::builder()
+                .uri(format!("/store/carts/{}", cart.id))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let response = read_cart().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let quotes = json["delivery_groups"][0]["available_shipping_options"]
+        .as_array()
+        .expect("delivery quotes");
+    assert_eq!(quotes.len(), 1);
+    assert_eq!(quotes[0]["id"], json!(options[0].id));
+
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Sqlite,
         "UPDATE channel_module_bindings SET is_enabled = 0 WHERE channel_id = ? AND module_slug = 'commerce'",
@@ -731,4 +767,5 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let failure: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(failure["code"], "commerce_store_shipping_channel_denied");
+    assert_eq!(read_cart().await.unwrap().status(), StatusCode::FORBIDDEN);
 }

@@ -119,19 +119,85 @@ pub(super) async fn enrich_storefront_cart(
 ) -> HttpResult<CartResponse> {
     let public_channel_slug =
         super::super::storefront_public_channel_slug_for_cart(&cart, request_context);
-    let cart_id = cart.id;
-    let context = shipping_read_context(
+    enrich_storefront_cart_in_channel(
+        shipping_option_read_port,
+        tenant_id,
+        shipping_read_context(
+            tenant_id,
+            request_context,
+            auth,
+            cart.id,
+            "shipping-options-list",
+        ),
+        request_context.locale.as_str(),
+        tenant_default_locale,
+        cart,
+        public_channel_slug.as_deref(),
+    )
+    .await
+}
+
+pub(super) async fn enrich_storefront_cart_for_read(
+    shipping_option_read_port: &dyn ShippingOptionReadPort,
+    stored_channel_admission: Option<&dyn StoredChannelAdmissionPort>,
+    tenant_id: Uuid,
+    request_context: &RequestContext,
+    auth: Option<&AuthContext>,
+    tenant_default_locale: &str,
+    cart: CartResponse,
+) -> HttpResult<CartResponse> {
+    // No delivery quote is needed for a cart without physical delivery groups.
+    if cart.delivery_groups.is_empty() {
+        return Ok(cart);
+    }
+    let mut context = shipping_read_context(
         tenant_id,
         request_context,
         auth,
-        cart_id,
-        "shipping-options-list",
+        cart.id,
+        "shipping-channel",
     );
+    let saved_channel = crate::storefront_channel::resolve_cart_channel_with_port(
+        stored_channel_admission,
+        &context,
+        &cart,
+    )
+    .await
+    .map_err(|error| match error.kind {
+        PortErrorKind::Forbidden => HttpError::forbidden(
+            "commerce_store_shipping_channel_denied",
+            "Shipping is not available in the saved cart channel",
+        ),
+        _ => super::super::map_storefront_channel_error(error, request_context),
+    })?;
+    context.channel = saved_channel.clone();
+    enrich_storefront_cart_in_channel(
+        shipping_option_read_port,
+        tenant_id,
+        context,
+        request_context.locale.as_str(),
+        tenant_default_locale,
+        cart,
+        saved_channel.as_deref(),
+    )
+    .await
+}
+
+async fn enrich_storefront_cart_in_channel(
+    shipping_option_read_port: &dyn ShippingOptionReadPort,
+    tenant_id: Uuid,
+    context: PortContext,
+    requested_locale: &str,
+    tenant_default_locale: &str,
+    cart: CartResponse,
+    public_channel_slug: Option<&str>,
+) -> HttpResult<CartResponse> {
+    let cart_id = cart.id;
     let options = shipping_option_read_port
         .list_shipping_option_projections(
             context.clone(),
             ListShippingOptionProjectionsRequest {
-                requested_locale: Some(request_context.locale.clone()),
+                requested_locale: Some(requested_locale.to_owned()),
                 tenant_default_locale: Some(tenant_default_locale.to_string()),
             },
         )
@@ -147,7 +213,7 @@ pub(super) async fn enrich_storefront_cart(
         })?;
 
     let mut cart =
-        enrich_cart_delivery_groups_from_options(cart, options, public_channel_slug.as_deref());
+        enrich_cart_delivery_groups_from_options(cart, options, public_channel_slug);
 
     if cart.delivery_groups.len() == 1 {
         let is_compatible = |opt_id: Uuid| {

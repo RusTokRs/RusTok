@@ -242,8 +242,9 @@ pub async fn get_cart(
     super::ensure_store_cart_access(&cart, customer_id, auth.0.as_ref())?;
     let shipping_option_read_port = runtime.shipping_option_read_port();
     Ok(Json(
-        shipping_owner_reads::enrich_storefront_cart(
+        shipping_owner_reads::enrich_storefront_cart_for_read(
             shipping_option_read_port.as_ref(),
+            runtime.stored_channel_admission.as_deref(),
             tenant.id,
             &request_context,
             auth.0.as_ref(),

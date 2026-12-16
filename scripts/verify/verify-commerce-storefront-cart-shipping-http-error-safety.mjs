@@ -258,7 +258,7 @@ for (const [value, label] of [
   ["context.clone(),", "owner context forwarding"],
   ["ListShippingOptionProjectionsRequest {", "typed owner list request"],
   [
-    "requested_locale: Some(request_context.locale.clone())",
+    "requested_locale: Some(requested_locale.to_owned())",
     "requested locale forwarding",
   ],
   [
@@ -268,7 +268,7 @@ for (const [value, label] of [
   ["map_shipping_port_error(", "typed mapper use"],
   ['"list_shipping_option_projections"', "exact owner operation"],
   [
-    "enrich_cart_delivery_groups_from_options(cart, options, public_channel_slug.as_deref())",
+    "enrich_cart_delivery_groups_from_options(cart, options, public_channel_slug)",
     "option enrichment",
   ],
   ["if cart.delivery_groups.len() == 1 {", "single-group reconciliation"],
@@ -520,8 +520,8 @@ requireCount(
 requireCount(
   helpers,
   /shipping_read_context\(/g,
-  3,
-  "context builder plus two owner calls",
+  4,
+  "context builder, Channel admission, and Fulfillment contexts",
 );
 requireCount(
   shipping,
@@ -538,9 +538,22 @@ requireCount(
 requireCount(
   carts,
   /shipping_owner_reads::enrich_storefront_cart\(/g,
-  5,
-  "five enriched cart routes",
+  4,
+  "four mutation routes using mutation response enrichment",
 );
+const cartRead = between(carts, "pub async fn get_cart(", "/// Update storefront cart context", "cart read route");
+for (const signature of ["enrich_storefront_cart_for_read(", "runtime.stored_channel_admission.as_deref()"]) {
+  requireText(cartRead, signature, "cart read uses server-selected saved Channel");
+}
+const readEnrichment = between(
+  helpers,
+  "pub(super) async fn enrich_storefront_cart_for_read(",
+  "async fn enrich_storefront_cart_in_channel(",
+  "saved cart Channel enrichment",
+);
+for (const signature of ["resolve_cart_channel_with_port(", "context.channel = saved_channel.clone()"]) {
+  requireText(readEnrichment, signature, "read shipping context uses the verified Cart Channel");
+}
 requireCount(
   carts,
   /shipping_owner_reads::apply_cart_context_patch\(/g,

@@ -35,6 +35,8 @@ const between = (source, start, end, label) => {
   return source.slice(startIndex, endIndex);
 };
 
+const cartQuery = between(query, 'async fn storefront_cart(', 'async fn storefront_payment_collection(', 'storefront cart query');
+
 const compatibilityWrapper = between(
   shipping,
   'pub async fn enrich_cart_delivery_groups(',
@@ -125,7 +127,9 @@ for (const [source, value, label] of [
   [helper, 'enrich_cart_delivery_groups(', 'legacy mutation helper enrichment call'],
   [helperFacade, '"Cart shipping details are temporarily unavailable"', 'mutation public message'],
   [helperFacade, '"CART_ENRICHMENT_UNAVAILABLE"', 'mutation public code'],
-  [query, 'let cart = enrich_cart_delivery_groups(', 'storefront cart query enrichment call'],
+  [cartQuery, 'resolve_cart_shipping_channel(ctx, tenant_id, &cart)', 'cart query verifies saved Channel'],
+  [cartQuery, '.list_shipping_option_projections(', 'cart query reads options through the Fulfillment port'],
+  [cartQuery, 'enrich_cart_delivery_groups_from_options(cart, options, channel.as_deref())', 'cart query uses the verified scope'],
   [queryFacade, 'impl From<crate::CommerceError> for BoundaryError', 'query compatibility boundary'],
   [queryFacade, '"COMMERCE_QUERY_TEMPORARILY_UNAVAILABLE"', 'query unavailable code'],
   [queryFacade, '"COMMERCE_QUERY_OPERATION_FAILED"', 'query fail-closed code'],

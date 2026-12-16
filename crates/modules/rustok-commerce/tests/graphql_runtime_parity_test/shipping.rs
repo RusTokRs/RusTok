@@ -1016,6 +1016,24 @@ async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without
         )
         .await
         .unwrap();
+    carts
+        .add_line_item(
+            tenant_id,
+            cart.id,
+            AddCartLineItemInput {
+                product_id: None,
+                variant_id: None,
+                fulfillment_requirement: CartLineFulfillmentRequirement::Physical,
+                shipping_profile_slug: None,
+                sku: None,
+                title: "Physical item".into(),
+                quantity: 1,
+                unit_price: Decimal::ONE,
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
     let option = FulfillmentService::new(db.clone())
         .create_shipping_option(
             tenant_id,
@@ -1056,6 +1074,21 @@ async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without
         serde_json::json!([{"id": option.id}]),
     );
 
+    let cart_query = format!(
+        r#"{{ storefrontCart(id: "{}") {{ deliveryGroups {{ availableShippingOptions {{ id }} }} }} }}"#,
+        cart.id
+    );
+    let response = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        schema.execute(Request::new(cart_query.clone())),
+    )
+    .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap()["storefrontCart"]["deliveryGroups"][0]["availableShippingOptions"],
+        serde_json::json!([{"id": option.id}]),
+    );
+
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Sqlite,
         "UPDATE channels SET is_active = 0 WHERE id = ?",
@@ -1063,12 +1096,16 @@ async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without
     ))
     .await
     .unwrap();
-    let response =
-        rustok_cart::with_guest_cart_request_scope(guest_token, schema.execute(Request::new(query)))
-            .await;
-    assert_eq!(response.errors.len(), 1);
-    assert_eq!(
-        response.errors[0].message,
-        "Shipping is not available in the saved cart channel",
-    );
+    for query in [query, cart_query] {
+        let response = rustok_cart::with_guest_cart_request_scope(
+            guest_token.clone(),
+            schema.execute(Request::new(query)),
+        )
+        .await;
+        assert_eq!(response.errors.len(), 1);
+        assert_eq!(
+            response.errors[0].message,
+            "Shipping is not available in the saved cart channel",
+        );
+    }
 }

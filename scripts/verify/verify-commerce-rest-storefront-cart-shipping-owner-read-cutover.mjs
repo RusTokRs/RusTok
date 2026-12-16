@@ -77,7 +77,7 @@ for (const [value, label] of [
   ["ReadShippingOptionProjectionRequest", "owner detail request"],
   [".read_shipping_option_projection(", "owner detail call"],
   [
-    "requested_locale: Some(request_context.locale.clone())",
+    "requested_locale: Some(requested_locale.to_owned())",
     "requested locale forwarding",
   ],
   [
