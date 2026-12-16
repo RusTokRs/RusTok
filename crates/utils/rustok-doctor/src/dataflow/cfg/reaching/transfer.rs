@@ -183,16 +183,14 @@ impl Transfers {
     }
 
     #[cfg(test)]
-
-    fn apply_node<P: Clone + Ord>(
+    pub(super) fn apply_node<P: Clone + Ord>(
         &self, node: NodeId, state: &mut State<Literal, P>,
     ) -> Result<(), FactError> {
         self.apply_node_metered(node, state, &mut |_| Ok(()))
     }
 
     #[cfg(test)]
-
-    fn apply_node_metered<P: Clone + Ord, E: From<FactError>>(
+    pub(super) fn apply_node_metered<P: Clone + Ord, E: From<FactError>>(
         &self, node: NodeId, state: &mut State<Literal, P>,
         charge: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<(), E> {
@@ -243,7 +241,7 @@ impl Transfers {
     /// Drop locals from scopes actually left by this edge (including early
     /// exits and loop backedges). The common prefix remains in scope.
     #[cfg(test)]
-    fn apply_edge<P: Clone + Ord>(
+    pub(super) fn apply_edge<P: Clone + Ord>(
         &self, analysis: &Analysis<'_>, from: NodeId, to: NodeId,
         state: &mut State<Literal, P>,
     ) -> Result<(), FactError> {
