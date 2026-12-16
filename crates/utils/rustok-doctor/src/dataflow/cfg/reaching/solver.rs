@@ -5,8 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
     Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget, UseLink,
-    evidence::{Evidence, EvidenceError}, transfer::{Mutation, Transfers, rhs},
+    transfer::{Mutation, Transfers, rhs},
 };
+#[cfg(test)]
+use super::evidence::{Evidence, EvidenceError};
 use crate::dataflow::{Classification, GuardOutcome, GuardSink, MutationPolicy, TargetRelation, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
 
@@ -127,22 +129,27 @@ impl Meter<'_> {
 #[derive(Debug)]
 struct Solution<P> {
     incoming: Vec<State<Literal, P>>,
+    #[cfg(test)]
     visits: usize,
+    #[cfg(test)]
     work: usize,
     retained: usize,
 }
 
 impl<P: Clone + Ord> Solution<P> {
+    #[cfg(test)]
     fn at(&self, node: NodeId) -> Option<&State<Literal, P>> {
         self.incoming.get(node.0)
     }
 
+    #[cfg(test)]
     fn solve(
         analysis: &Analysis<'_>, limits: Limits, file: &mut Budget,
     ) -> Result<Self, SolveError> {
         Self::solve_ordered(analysis, limits, file, Order::Fifo)
     }
 
+    #[cfg(test)]
     fn solve_ordered(
         analysis: &Analysis<'_>, limits: Limits, file: &mut Budget, order: Order,
     ) -> Result<Self, SolveError> {
@@ -206,7 +213,9 @@ impl<P: Clone + Ord> Solution<P> {
 
         Ok(Self {
             incoming, retained,
+            #[cfg(test)]
             visits: limits.visits - meter.root.visits,
+            #[cfg(test)]
             work: limits.work - meter.root.work,
         })
     }
@@ -284,6 +293,7 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
 
     /// Request evidence only from a completed root in this exact file.
     /// A failed root or undiscovered suffix cannot supply a partial proof.
+    #[cfg(test)]
     pub(super) fn evidence(&self, root: usize, sink: usize, work: &mut QueryBudget) -> Result<Evidence, EvidenceError> {
         let metadata = self.flow.roots.get(root).ok_or_else(|| {
             if self.incomplete { EvidenceError::RootUnexamined }

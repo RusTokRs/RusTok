@@ -58,7 +58,7 @@ enum NodeKind<'ast> {
     FieldAssign(&'ast syn::ExprAssign),
     Bind(&'ast Local),
     Borrow(&'ast syn::ExprReference),
-    Deferred(&'ast Expr),
+    Deferred,
     Condition(&'ast Expr),
     Pattern,
     PatternBind(&'ast Pat),
@@ -263,7 +263,7 @@ impl<'ast> Graph<'ast> {
             work.charge(1)?;
             if !reached[id.0] || id == from { continue; }
             if id != to && matches!(&self.nodes[id.0].kind,
-                NodeKind::Opaque | NodeKind::Deferred(_) | NodeKind::Compound(_))
+                NodeKind::Opaque | NodeKind::Deferred | NodeKind::Compound(_))
             {
                 return Ok(true);
             }
@@ -361,10 +361,12 @@ struct Lower<'ast> {
 }
 
 impl<'ast> Lower<'ast> {
+    #[cfg(test)]
     fn block(block: &'ast Block, limits: Limits) -> Result<Graph<'ast>, GraphError> {
         Self::build(limits, |lower, entry| lower.statements(block, entry, limits.depth))
     }
 
+    #[cfg(test)]
     fn build(
         limits: Limits,
         lower_body: impl FnOnce(&mut Self, NodeId) -> Result<NodeId, GraphError>,
@@ -377,6 +379,7 @@ impl<'ast> Lower<'ast> {
         Ok(lower.graph)
     }
 
+    #[cfg(test)]
     fn expression(expression: &'ast Expr, limits: Limits) -> Result<Graph<'ast>, GraphError> {
         Self::build(limits, |lower, entry| lower.expr(expression, entry, limits.depth))
     }
@@ -868,7 +871,7 @@ impl<'ast> Lower<'ast> {
             Expr::Reference(value) if matches!(transparent(&value.expr, MAX_DEPTH),
                 Some(Expr::Path(path)) if path.qself.is_none() && path.path.get_ident().is_some() && path.attrs.is_empty()) =>
                 self.append(from, NodeKind::Borrow(value), expr.span()),
-            Expr::Closure(_) | Expr::Async(_) => self.append(from, NodeKind::Deferred(expr), expr.span()),
+            Expr::Closure(_) | Expr::Async(_) => self.append(from, NodeKind::Deferred, expr.span()),
             Expr::If(value) => {
                 let no = self.add(NodeKind::IfFalse(value), value.span())?;
                 let join = self.join(value.span())?;
@@ -987,8 +990,7 @@ mod tests {
     fn unsupported_flow_has_unknown_exit_but_deferred_body_is_not_executed() {
         let block = block("{\n let f = || { return 1; };\n unsupported!();\n 2\n}");
         let graph = Lower::block(&block, Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
-        let NodeKind::Deferred(expr) = &graph.nodes[2].kind else { panic!("deferred node"); };
-        assert!(matches!(expr, Expr::Closure(_)));
+        assert!(matches!(&graph.nodes[2].kind, NodeKind::Deferred));
         assert!(matches!(&graph.nodes[4].kind, NodeKind::Opaque));
         assert_eq!(graph.nodes[4].successors, [
             Edge { target: graph.exit, kind: EdgeKind::UnknownExit },

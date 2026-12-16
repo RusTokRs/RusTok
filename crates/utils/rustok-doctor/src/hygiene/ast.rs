@@ -2,7 +2,6 @@ use crate::catalog::{Rule, rule::*};
 
 mod rust_patterns;
 pub(super) use rust_patterns::predicate_method_name;
-#[cfg(test)]
 pub(super) use rust_patterns::{stale_validation_pair, validation_result_replacement};
 mod suppressions;
 

@@ -3,6 +3,7 @@
 //! A bounded reverse walk stops at whole-binding definitions; unknown effects
 //! remain visible and never erase uncertainty from the returned answer.
 
+#[cfg(test)]
 mod evidence;
 mod solver;
 
@@ -53,6 +54,7 @@ enum UseLink {
 impl UseLink {
     /// Project bounded origin facts without truncating the diagnostic links.
     /// An unreachable use has no incoming state; a write is not a read.
+    #[cfg(test)]
     fn origins(&self) -> Option<Origins> {
         match self {
             Self::Reached { definitions, unknown } => {
@@ -93,6 +95,7 @@ struct Analysis<'ast> {
 }
 
 impl<'ast> Analysis<'ast> {
+    #[cfg(test)]
     fn build(body: Body<'ast>, external: bool, work: &mut QueryBudget) -> Result<Self, Error> {
         let root = Root::for_body(body, external, BindingLimits::default()).map_err(Error::Binding)?;
         Self::from_root(body, root, work)
@@ -301,7 +304,9 @@ impl<'ast> Analysis<'ast> {
 /// Root metadata stays separate from local identity. Failed roots are explicit;
 /// completed roots remain usable for local evidence, never as a complete scan.
 struct RootAnalysis<'ast> {
+    #[cfg(test)]
     kind: RootKind,
+    #[cfg(test)]
     parent: Option<usize>,
     optional: bool,
     body: Body<'ast>,
@@ -339,7 +344,9 @@ impl<'ast> FileFlow<'ast> {
             let exhausted = matches!(&analysis, Err(Error::Graph(GraphError::QueryWork)));
             result.flow_incomplete |= analysis.is_err();
             result.roots.push(RootAnalysis {
+                #[cfg(test)]
                 kind: entry.kind,
+                #[cfg(test)]
                 parent: entry.parent,
                 optional: entry.optional,
                 body: entry.body,

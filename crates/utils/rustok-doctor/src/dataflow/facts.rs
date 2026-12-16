@@ -4,7 +4,9 @@
 
 pub(super) mod transfer;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+use std::collections::VecDeque;
 
 use super::{bindings::BindingId, cfg::reaching::DefinitionId};
 
@@ -192,15 +194,18 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
         Self::new(Origins::unknown(), Constant::Unknown)
     }
 
-    pub(super) fn origins(&self) -> &Origins {
+    #[cfg(test)]
+pub(super) fn origins(&self) -> &Origins {
         &self.origins
     }
 
-    pub(super) fn constant(&self) -> &Constant<T> {
+    #[cfg(test)]
+pub(super) fn constant(&self) -> &Constant<T> {
         &self.constant
     }
 
-    pub(super) fn evidence(&self, definition: DefinitionId, property: P) -> Evidence {
+    #[cfg(test)]
+pub(super) fn evidence(&self, definition: DefinitionId, property: P) -> Evidence {
         self.properties.get(&(PropertyOrigin::Definition(definition), property)).copied().unwrap_or(Evidence::None)
     }
 
@@ -314,7 +319,8 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
 
     /// Read origin metadata without cloning constants, alias sets or
     /// rule-owned property evidence. Missing reachable facts are unknown.
-    pub(super) fn origins_for(&self, binding: BindingId) -> Option<Origins> {
+    #[cfg(test)]
+pub(super) fn origins_for(&self, binding: BindingId) -> Option<Origins> {
         self.facts.as_ref().map(|facts| {
             facts.get(&binding).map_or_else(Origins::unknown, |value| value.origins.clone())
         })
@@ -322,7 +328,8 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
 
     // Follow nested references and cycles without assuming that an unknown
     // intermediate reference has no targets. Include the argument itself.
-    fn referenced_places(&self, binding: BindingId) -> Option<Vec<BindingId>> {
+    #[cfg(test)]
+fn referenced_places(&self, binding: BindingId) -> Option<Vec<BindingId>> {
         let facts = self.facts.as_ref()?;
         let mut visited = BTreeSet::from([binding]);
         let mut pending = VecDeque::from([binding]);
@@ -352,7 +359,8 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
     /// Require both bindings to have known, disjoint local reference sets.
     /// Unknown aliases are not interpreted as proof that two receivers differ.
     /// This is syntactic local-place evidence, not runtime object identity.
-    pub(super) fn observed_reference_disjoint(&self, left: BindingId, right: BindingId) -> bool {
+    #[cfg(test)]
+pub(super) fn observed_reference_disjoint(&self, left: BindingId, right: BindingId) -> bool {
         if left == right { return false; }
         let Some(entries) = &self.facts else { return false; };
         let (Some(a), Some(b)) = (entries.get(&left), entries.get(&right)) else { return false; };
@@ -398,7 +406,8 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
 
     /// Join only modeled reachable predecessors. Return a complete new
     /// state or a typed error; no partial must facts escape an exhausted join.
-    pub(super) fn join(&self, other: &Self) -> Result<Self, FactError> {
+    #[cfg(test)]
+pub(super) fn join(&self, other: &Self) -> Result<Self, FactError> {
         self.join_bounded(other, MAX_FACT_ENTRIES)
     }
 

@@ -66,6 +66,7 @@ pub(in crate::dataflow) enum Effect<'a> {
     /// The caller has bounded all possible directly affected places.
     Places(&'a [BindingId]),
     /// A mutation through a reference, or an escaping/call argument.
+    #[cfg(test)]
     Through(BindingId),
     /// Unsupported effects whose affected set cannot be established.
     Unknown,
@@ -74,6 +75,7 @@ pub(in crate::dataflow) enum Effect<'a> {
 }
 
 impl<P: Clone + Ord> BindingFacts<Literal, P> {
+    #[cfg(test)]
     pub(in crate::dataflow) fn aliases(&self) -> &Aliases {
         &self.aliases
     }
@@ -121,6 +123,7 @@ impl<P: Clone + Ord> BindingFacts<Literal, P> {
 impl<P: Clone + Ord> State<Literal, P> {
     /// Apply a whole-binding replacement atomically. Snapshot RHS facts
     /// before the destination is changed (including self-assignment).
+    #[cfg(test)]
     pub(in crate::dataflow) fn assign(
         &mut self, binding: BindingId, definition: DefinitionId, value: Value,
     ) -> Result<(), FactError> {
@@ -278,6 +281,7 @@ impl<P: Clone + Ord> State<Literal, P> {
         let mut next = self.clone();
         match effect {
             Effect::Places(places) => next.invalidate(places, false)?,
+            #[cfg(test)]
             Effect::Through(binding) => {
                 match self.referenced_places(binding) {
                     Some(targets) => next.invalidate(&targets, false)?,
