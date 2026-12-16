@@ -164,7 +164,7 @@ for (const [value, label] of [
   ['ensure_storefront_channel_enabled(', 'shipping channel guard'],
   ['current_customer_id_for_db(', 'customer lookup'],
   ['let requested_cart_id = query.cart_id;', 'cart identity'],
-  ['in_process_cart_storefront_port(runtime.db_clone())', 'cart port'],
+  ['runtime.cart_storefront_port()', 'cart port'],
   ['CartStorefrontReadRequest { cart_id }', 'cart request'],
   ['ensure_store_cart_access(&cart, customer_id, auth.0.as_ref())', 'cart access'],
   ['load_cart_shipping_profile_slugs(runtime.db(), tenant.id, &cart)', 'profile projection'],

@@ -7,7 +7,7 @@ use rustok_api::{
     OptionalAuthContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     TenantContext,
 };
-use rustok_cart::{CartStorefrontReadRequest, in_process_cart_storefront_port};
+use rustok_cart::CartStorefrontReadRequest;
 use rustok_fulfillment::ListShippingOptionProjectionsRequest;
 use rustok_product::{
     LegacyStorefrontHttpProductsRequest, StorefrontProductProjectionRequest,
@@ -606,7 +606,7 @@ pub async fn list_shipping_options(
     let requested_cart_id = query.cart_id;
     let (context, public_channel_slug, required_shipping_profiles) =
         if let Some(cart_id) = requested_cart_id {
-            let cart = in_process_cart_storefront_port(runtime.db_clone())
+            let cart = runtime.cart_storefront_port()
                 .read_storefront_cart(
                     super::storefront_cart_port_context(
                         tenant.id,

@@ -7,7 +7,7 @@ use rustok_api::{
     AuthContext, OptionalAuthContext, PortActor, PortContext, PortError, PortErrorKind,
     RequestContext, TenantContext,
 };
-use rustok_cart::{CartStorefrontReadRequest, in_process_cart_storefront_port};
+use rustok_cart::CartStorefrontReadRequest;
 use rustok_payment::{
     PaymentCollectionCreateOrReuseRequest, ReusablePaymentCollectionByCartRequest,
 };
@@ -200,7 +200,7 @@ pub async fn create_payment_collection(
     let actor_id = super::checkout_actor_id(auth.0.as_ref());
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
-    let cart_storefront_port = in_process_cart_storefront_port(runtime.db_clone());
+    let cart_storefront_port = runtime.cart_storefront_port();
     let cart = cart_storefront_port
         .read_storefront_cart(
             super::storefront_cart_port_context(

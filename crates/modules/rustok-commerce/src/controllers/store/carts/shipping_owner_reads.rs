@@ -1,5 +1,5 @@
 use rustok_api::{AuthContext, PortContext, PortError, PortErrorKind, RequestContext};
-use rustok_cart::in_process_cart_storefront_port;
+use rustok_cart::CartStorefrontPort;
 use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_fulfillment::{
     ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
@@ -377,6 +377,7 @@ pub(super) async fn apply_cart_context_patch(
     db: &DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
     product_runtime: rustok_product::ProductCatalogReadRuntime,
+    storefront_port: &dyn CartStorefrontPort,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
     stored_channel_admission: Option<&dyn StoredChannelAdmissionPort>,
     tenant_id: Uuid,
@@ -478,7 +479,6 @@ pub(super) async fn apply_cart_context_patch(
         )
         .await?
     };
-    let storefront_port = in_process_cart_storefront_port(db.clone());
     let updated_cart = storefront_port
         .update_storefront_context(write_context, command)
         .await

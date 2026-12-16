@@ -16,6 +16,10 @@ const read = (relativePath) =>
 const controller = read(
   "crates/modules/rustok-commerce/src/controllers/store/carts.rs",
 );
+const runtime = read("crates/modules/rustok-commerce/src/controllers/mod.rs");
+const cartContext = read(
+  "crates/modules/rustok-commerce/src/controllers/store/carts/shipping_owner_reads.rs",
+);
 const quoteAdapter = read(
   "crates/modules/rustok-commerce/src/storefront_checkout_pricing.rs",
 );
@@ -82,6 +86,27 @@ for (const [value, label] of [
 ]) {
   requireText(controller, value, label);
 }
+
+const mountedRuntime = between(runtime, "fn from_host(", "pub fn axum_router(", "mounted Commerce");
+for (const marker of ["shared_get::<std::sync::Arc<dyn CartStorefrontPort>>()",
+  '"CartStorefrontPort",', "cart_storefront_port,"]) {
+  requireText(mountedRuntime, marker, "required host-selected Cart provider");
+}
+for (const source of [controller, cartContext, mountedRuntime]) {
+  forbidText(source, "in_process_cart_storefront_port(", "no mounted REST Cart fallback");
+}
+for (const operation of ["create_cart", "get_cart", "update_cart_context",
+  "add_cart_line_item", "update_cart_line_item", "remove_cart_line_item"]) {
+  const start = controller.indexOf(`pub async fn ${operation}(`);
+  const end = controller.indexOf("\n///", start);
+  const body = controller.slice(start, end < 0 ? undefined : end);
+  requireText(body, "runtime.cart_storefront_port()", `${operation} uses the selected Cart provider`);
+  if (operation === "update_cart_context") {
+    requireText(body, "storefront_port.as_ref(),", "pass the reader's Cart port into the context write");
+  }
+}
+requireText(cartContext, "storefront_port: &dyn CartStorefrontPort,", "context write takes the selected owner");
+requireText(cartContext, "let updated_cart = storefront_port", "context write uses the supplied owner");
 
 // The mapper consumes the error into the shared safe HTTP envelope, then classifies by the public
 // status: transport and invariant failures are technical, everything else is a rejected request.

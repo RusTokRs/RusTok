@@ -64,8 +64,8 @@ for (const [value, label] of [
 for (const [value, label] of [
   ['super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;', 'storefront channel guard'],
   ['super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;', 'customer resolution'],
-  ['in_process_cart_storefront_port(runtime.db_clone())', 'cart storefront port'],
-  ['super::ensure_store_cart_access(&cart, customer_id)?;', 'cart access guard'],
+  ['runtime.cart_storefront_port()', 'cart storefront port'],
+  ['super::ensure_store_cart_access(&cart, customer_id, auth.0.as_ref())?;', 'cart access guard'],
   ['super::ensure_cart_allows_payment_collection(&cart)?;', 'payment collection lifecycle guard'],
   ['super::reprice_storefront_cart_line_items_for_db(', 'cart repricing'],
   ['super::resolve_context_from_cart_for_db(runtime.db(), tenant.id, &request_context, &cart)', 'store context resolution'],

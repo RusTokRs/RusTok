@@ -215,6 +215,7 @@ fn host_runtime(
     let host = host.with_shared_value(MarketplaceFinancialRuntime::in_process(db.clone()));
     let payment_provider_registry = PaymentProviderRegistry::with_manual_provider();
     host.with_shared_value(payment_provider_registry.clone())
+        .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
         .with_shared_value(CommercePaymentReadRuntime::in_process(db.clone()))
         .with_shared_value(CommercePaymentCommandRuntime::in_process(
             db.clone(),
@@ -338,6 +339,177 @@ async fn commerce_http_requires_host_selected_payment_registry() {
             "PaymentProviderRegistry"
         ))
     ));
+}
+
+#[tokio::test]
+async fn commerce_http_does_not_mount_without_a_selected_cart_storefront_port() {
+    use rustok_commerce::controllers::{CommerceControllerError, axum_router};
+
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let host = HostRuntimeContext::new(db)
+        .with_shared_value(mock_transactional_event_bus())
+        .with_shared_value(PaymentProviderRegistry::with_manual_provider());
+    assert!(matches!(
+        axum_router(&host),
+        Err(CommerceControllerError::MissingHostDependency(
+            "CartStorefrontPort"
+        ))
+    ));
+}
+
+struct RejectCartContextPatch {
+    inner: Arc<dyn rustok_cart::CartStorefrontPort>,
+    calls: Mutex<Vec<(&'static str, Uuid, String)>>,
+}
+
+#[async_trait]
+impl rustok_cart::CartStorefrontPort for RejectCartContextPatch {
+    async fn read_storefront_cart(
+        &self,
+        context: PortContext,
+        request: rustok_cart::CartStorefrontReadRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(("read", request.cart_id, context.tenant_id.clone()));
+        self.inner.read_storefront_cart(context, request).await
+    }
+
+    async fn create_storefront_cart(
+        &self,
+        _: PortContext,
+        _: rustok_cart::CartStorefrontCreateRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        panic!("the context patch must not create a Cart")
+    }
+
+    async fn add_storefront_line_item(
+        &self,
+        _: PortContext,
+        _: rustok_cart::CartStorefrontAddLineItemRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        panic!("the context patch must not add a line")
+    }
+
+    async fn update_storefront_context(
+        &self,
+        context: PortContext,
+        request: rustok_cart::CartContextUpdateRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(("update", request.cart_id, context.tenant_id));
+        Err(PortError::unavailable(
+            "test.cart_write_unavailable",
+            OWNER_SENTINEL,
+        ))
+    }
+
+    async fn update_storefront_line_item_pricing(
+        &self,
+        _: PortContext,
+        _: rustok_cart::CartStorefrontLineItemPricingRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        panic!("the context patch must use the aggregate context write")
+    }
+
+    async fn remove_storefront_line_item(
+        &self,
+        _: PortContext,
+        _: rustok_cart::CartStorefrontRemoveLineItemRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        panic!("the context patch must not remove a line")
+    }
+
+    async fn reprice_storefront_line_items(
+        &self,
+        _: PortContext,
+        _: rustok_cart::CartStorefrontRepriceRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        panic!("the context patch must not write repricing separately")
+    }
+}
+
+#[tokio::test]
+async fn rest_cart_context_patch_reads_and_writes_through_the_same_host_cart_port() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
+    let cart_owner = rustok_cart::CartService::new(db.clone());
+    let cart = cart_owner
+        .create_cart(
+            tenant_id,
+            rustok_cart::CreateCartInput {
+                customer_id: None,
+                email: None,
+                region_id: None,
+                country_code: None,
+                locale_code: Some("ru-RU".into()),
+                selected_shipping_option_id: None,
+                currency_code: "EUR".into(),
+                metadata,
+            },
+        )
+        .await
+        .unwrap();
+    let selected = Arc::new(RejectCartContextPatch {
+        inner: rustok_cart::in_process_cart_storefront_port(db.clone()),
+        calls: Mutex::new(Vec::new()),
+    });
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(selected.clone());
+    let app = rustok_commerce::controllers::axum_router(&host)
+        .expect("Commerce HTTP should mount with the selected Cart provider")
+        .layer(Extension(TenantContextExtension(tenant_context(tenant_id))))
+        .layer(Extension(ResolvedRequestLocale {
+            requested_locale: Some("ru-RU".into()),
+            effective_locale: "ru-RU".into(),
+        }));
+    let response = rustok_cart::with_guest_cart_request_scope(
+        token,
+        app.oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/store/carts/{}", cart.id))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"email": "unsaved@example.com"}).to_string(),
+                ))
+                .unwrap(),
+        ),
+    )
+    .await
+    .unwrap();
+    let status = response.status();
+    let response_body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        String::from_utf8_lossy(&response_body),
+    );
+    let error: Value = serde_json::from_slice(&response_body).unwrap();
+    assert_eq!(error["code"], "test.cart_write_unavailable");
+    assert!(!String::from_utf8_lossy(&response_body).contains(OWNER_SENTINEL));
+    assert_eq!(
+        *selected.calls.lock().unwrap(),
+        [
+            ("read", cart.id, tenant_id.to_string()),
+            ("update", cart.id, tenant_id.to_string()),
+        ],
+    );
+    assert!(
+        cart_owner
+            .get_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .email
+            .is_none()
+    );
 }
 
 #[tokio::test]
