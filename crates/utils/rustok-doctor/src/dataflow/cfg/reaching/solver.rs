@@ -2223,7 +2223,7 @@ mod tests {
             },
             |_, _, _, _, _, _| visited += 1,
         );
-        eprintln!("GUARDED incomplete={incomplete} visited={visited}");
+        panic!("DIAGNOSTIC END flow={:?} roots={}", flow.discovery_incomplete, flow.roots.len());
     }
 
     #[test]
