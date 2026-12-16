@@ -8,7 +8,7 @@ use super::{
     transfer::{Mutation, Transfers, rhs},
 };
 #[cfg(test)]
-use super::{UseLink, evidence::{Evidence, EvidenceError}};
+use super::{NodeKind, UseLink, evidence::{Evidence, EvidenceError}};
 use crate::dataflow::{Classification, GuardOutcome, GuardSink, MutationPolicy, TargetRelation, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
 
@@ -1876,7 +1876,7 @@ pub(crate) fn visit_unclassified_retries(
                 incomplete = true;
                 continue;
             };
-            let Some((definition_index, definition)) = analysis.definitions.iter().enumerate()
+            let Some((definition_index, _definition)) = analysis.definitions.iter().enumerate()
                 .find(|(_, definition)| definition.node == id && definition.binding == *binding
                     && definition.kind == DefinitionKind::Declaration) else {
                 incomplete = true;

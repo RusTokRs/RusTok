@@ -107,6 +107,7 @@ pub(super) fn transparent(mut expression: &Expr, limit: usize) -> Option<&Expr> 
     None
 }
 
+#[cfg(test)]
 fn direct_ident(expression: &Expr, limit: usize) -> Option<&Ident> {
     let Expr::Path(path) = transparent(expression, limit)? else {
         return None;

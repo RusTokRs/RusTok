@@ -17,7 +17,7 @@ const MAX_NESTING: usize = 128;
 const MAX_PATTERN_NODES: usize = 8_192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct BindingId(usize);
+pub(super) struct BindingId(pub(super) usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ScopeId(usize);
