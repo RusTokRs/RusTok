@@ -90,7 +90,7 @@ abstract class StorefrontCatalogRepository {
 final storefrontCatalogRepositoryProvider =
     Provider<StorefrontCatalogRepository>((ref) {
   throw UnimplementedError(
-    'Host app must override storefrontCatalogRepositoryProvider with a host-owned repository.',
+    'The host must override storefrontCatalogRepositoryProvider with the module GraphQL repository or a test double.',
   );
 });
 

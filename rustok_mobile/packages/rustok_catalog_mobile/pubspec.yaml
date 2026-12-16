@@ -12,6 +12,9 @@ dependencies:
     sdk: flutter
   flutter_riverpod: ^3.3.1
   crypto: ^3.0.7
+  graphql: ^5.2.3
+  app_storage:
+    path: ../app_storage
 
 dev_dependencies:
   flutter_test:

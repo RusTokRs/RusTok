@@ -11,6 +11,7 @@ def read(path: str) -> str:
 
 SEARCH = "rustok_mobile/packages/rustok_search_mobile/lib/src/"
 BLOG = "rustok_mobile/packages/rustok_blog_mobile/lib/src/"
+COMMENTS = "rustok_mobile/packages/rustok_comments_mobile/lib/src/"
 ROUTER = "rustok_mobile/apps/rustok_frontend_mobile/lib/routes/storefront_router.dart"
 SEARCH_OWNER = "crates/modules/rustok-search/src/graphql/query.rs"
 SUGGESTIONS_OWNER = "crates/modules/rustok-search/src/suggestions.rs"
@@ -188,22 +189,23 @@ def test_blog_comment_composer_matches_next_submission_semantics():
         "const blogCreateCommentMutation = r'''",
         "createBlogComment(tenantId: $tenantId, postId: $postId, input: $input)",
         "id requestedLocale effectiveLocale postId authorId contentPlainText status parentCommentId createdAt updatedAt",
-        "Map<String, Object?> blogPlainTextDocument(String text)",
-        "class BlogCommentSubmissionJournal",
-        "commandIdFor(",
-        "acknowledge(",
-        "if (_entries.length >= 32) return null;",
+        "plainTextCommentDocument(content)",
+        "commentDocumentHasContent(document)",
         "client.mutate(MutationOptions(",
         "Future<String> createBlogComment({",
         "A blog comment must contain text",
         "'commandId': commandId",
         "'parentCommentId': parentCommentId",
         "final blogAuthenticatedProvider = Provider<bool>((_) => false);",
-        "blogNewCommandId()",
-        "bytes[6] = (bytes[6] & 0x0f) | 0x40;",
-        "bytes[8] = (bytes[8] & 0x3f) | 0x80;",
     ):
         assert marker in repository, f"blog repository missing `{marker}`"
+    # Comment authoring primitives belong to the Comments module.
+    for moved in (
+        "blogPlainTextDocument",
+        "BlogCommentSubmissionJournal",
+        "blogNewCommandId",
+    ):
+        assert moved not in repository, f"blog repository still owns `{moved}`"
     # The rich payload stays owner-owned; only the plain projection travels.
     create_document = repository.split("const blogCreateCommentMutation", 1)[1]
     create_document = create_document.split("'''", 2)[1]
@@ -217,36 +219,51 @@ def test_blog_comment_composer_matches_next_submission_semantics():
 
     screens = read(BLOG + "screens.dart")
     for marker in (
-        "const _copyCommentTitle = 'Join the discussion';",
-        "const _copyCommentEditorLabel = 'Comment';",
-        "const _copyCommentHint = 'Write a useful, respectful comment.';",
-        "const _copyCommentSubmit = 'Submit comment';",
-        "const _copyCommentSubmitting = 'Submitting...';",
-        "const _copyCommentSuccess = 'Your comment was submitted for moderation.';",
-        "const _copyCommentSignInRequired = 'Sign in to publish a comment.';",
-        "const _copyCommentEmptyError = 'Enter a comment before publishing.';",
-        "const _copyCommentSubmitError = 'The comment could not be submitted.';",
-        "const _copyCommentReplyingTo = 'Replying to comment';",
-        "const _copyCommentReply = 'Reply';",
-        "const _copyCancel = 'Cancel';",
-        "'blog-comment-composer'",
-        "'blog-comment-body'",
-        "'blog-comment-submit'",
-        "'blog-comment-reply-banner'",
-        "'blog-comment-error'",
-        "'blog-comment-success'",
+        "CommentComposer(",
+        "authenticated: ref.watch(blogAuthenticatedProvider)",
+        "scopeKey: '${detail.post.id}:${_replyToId ?? 'root'}'",
+        "onSubmit: (submission) async {",
+        "content: submission.plainText",
+        "commandId: submission.commandId",
+        "parentCommentId: _replyToId",
         "'blog-comment-reply-${comment.id}'",
         "_replyToId",
+    ):
+        assert marker in screens, f"blog screens missing `{marker}`"
+    # Blog renders the thread list; the composer and its copy are Comments-owned.
+    for moved in ("_copyCommentTitle", "_journal", "_submitComment"):
+        assert moved not in screens, f"blog screens still own `{moved}`"
+
+    composer = read(COMMENTS + "composer.dart")
+    for marker in (
+        "const commentComposerTitle = 'Join the discussion';",
+        "const commentComposerEditorLabel = 'Comment';",
+        "const commentComposerHint = 'Write a useful, respectful comment.';",
+        "const commentComposerSubmit = 'Submit comment';",
+        "const commentComposerSubmitting = 'Submitting...';",
+        "const commentComposerSuccess = 'Your comment was submitted for moderation.';",
+        "const commentComposerSignInRequired = 'Sign in to publish a comment.';",
+        "const commentComposerEmptyError = 'Enter a comment before publishing.';",
+        "const commentComposerSubmitError = 'The comment could not be submitted.';",
+        "const commentComposerReplyingTo = 'Replying to comment';",
+        "const commentComposerReply = 'Reply';",
+        "const commentComposerCancel = 'Cancel';",
+        "'comment-composer'",
+        "'comment-body'",
+        "'comment-submit'",
+        "'comment-reply-banner'",
+        "'comment-error'",
+        "'comment-success'",
         "_journal",
         "jsonEncode(",
     ):
-        assert marker in screens, f"blog screens missing `{marker}`"
+        assert marker in composer, f"comments composer missing `{marker}`"
     # Submit gates: session rendering first, then empty body, then the
     # journal/submit — mirroring the Next order before any I/O.
-    submit = screens.split("Future<void> _submitComment() async {", 1)[1]
-    empty = submit.index("_copyCommentEmptyError")
+    submit = composer.split("Future<void> _submit() async {", 1)[1]
+    empty = submit.index("commentComposerEmptyError")
     journal = submit.index("_journal.commandIdFor(")
-    request = submit.index("final request = ++_request;")
+    request = submit.index("await widget.onSubmit(")
     assert empty < journal < request
 
     # --- host wiring ----------------------------------------------------

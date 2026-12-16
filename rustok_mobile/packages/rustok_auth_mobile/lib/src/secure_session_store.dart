@@ -1,34 +1,13 @@
 import 'dart:convert';
 
 import 'package:app_graphql/app_graphql.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-
-abstract interface class SecureSessionStorage {
-  Future<String?> read(String key);
-  Future<void> write(String key, String value);
-  Future<void> delete(String key);
-}
-
-class FlutterSecureSessionStorage implements SecureSessionStorage {
-  FlutterSecureSessionStorage() : _storage = const FlutterSecureStorage();
-  final FlutterSecureStorage _storage;
-
-  @override
-  Future<String?> read(String key) => _storage.read(key: key);
-  @override
-  Future<void> write(String key, String value) => _storage.write(key: key, value: value);
-  @override
-  Future<void> delete(String key) => _storage.delete(key: key);
-}
-
-AuthSessionStore createSecureAuthSessionStore(String key) =>
-    SecureAuthSessionStore(storage: FlutterSecureSessionStorage(), key: key);
+import 'package:app_storage/app_storage.dart';
 
 /// One durable entry owns the revision and refresh claim together. All writes
 /// in this store are serialized so claim/settlement cannot race with login.
 class SecureAuthSessionStore implements AuthSessionStore {
   SecureAuthSessionStore({required this.storage, required this.key});
-  final SecureSessionStorage storage;
+  final SecureValueStore storage;
   final String key;
   Future<void> _tail = Future<void>.value();
 

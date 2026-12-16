@@ -12,8 +12,8 @@ def read(path: str) -> str:
     return (REPO_ROOT / path).read_text(encoding="utf-8")
 
 
-CATALOG = "rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_catalog_repository.dart"
-CHECKOUT = "rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_checkout_repository.dart"
+CATALOG = "rustok_mobile/packages/rustok_catalog_mobile/lib/src/graphql_catalog_repository.dart"
+CHECKOUT = "rustok_mobile/packages/rustok_catalog_mobile/lib/src/graphql_checkout_repository.dart"
 BLOG = "rustok_mobile/packages/rustok_blog_mobile/lib/src/repository.dart"
 SEARCH = "rustok_mobile/packages/rustok_search_mobile/lib/src/repository.dart"
 ORDER = "rustok_mobile/packages/rustok_order_mobile/lib/src/repository.dart"

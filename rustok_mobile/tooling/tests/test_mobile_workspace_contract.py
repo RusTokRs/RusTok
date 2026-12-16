@@ -85,9 +85,18 @@ def test_workspace_path_dependencies_resolve_to_declared_members():
 
 
 def test_secure_storage_and_crypto_are_declared_and_legacy_crypto_locks_agree():
+    storage = (WORKSPACE / "packages/app_storage/pubspec.yaml").read_text(encoding="utf-8")
     auth = (WORKSPACE / "packages/rustok_auth_mobile/pubspec.yaml").read_text(encoding="utf-8")
     catalog = (WORKSPACE / "packages/rustok_catalog_mobile/pubspec.yaml").read_text(encoding="utf-8")
-    assert "flutter_secure_storage: ^9.2.4" in auth
+    # The device-scoped durable seam is a foundation capability; the Auth and
+    # Catalog modules consume it instead of owning secure storage themselves.
+    assert "flutter_secure_storage: ^9.2.4" in storage
+    for module in (auth, catalog):
+        assert "app_storage:" in module
+        assert "flutter_secure_storage" not in module
+    for host in ("rustok_admin_mobile", "rustok_frontend_mobile"):
+        manifest = (WORKSPACE / "apps" / host / "pubspec.yaml").read_text(encoding="utf-8")
+        assert "app_storage:" in manifest
     assert "crypto: ^3.0.7" in catalog
     for host in ("rustok_admin_mobile", "rustok_frontend_mobile"):
         lockfile = WORKSPACE / "apps" / host / "pubspec.lock"

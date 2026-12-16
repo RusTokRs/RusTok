@@ -1139,11 +1139,12 @@ _Legend: `⬜ Planned` — not started, `🟡 In progress` — in progress, `✅
 | ⬜ Planned | **Phase 5 — Offline/advanced sync (optional)** | Add offline scenarios only after product requirement confirmation. | [Open Questions and Limitations](#open-questions-and-limitations), [Risks and Mitigations](#risks-and-mitigations) | Approved offline requirements exist and target sync/outbox strategy implemented. |
 
 
-#### Operational Plan Status (updated: 2026-06-13, storefront GraphQL evidence hardening)
+#### Operational Plan Status (updated: 2026-12-16, mobile module ownership hardening)
 
 - **FFA noted in plan:** ✅ Yes. FFA-baseline explicitly established in `Phase 0 — Foundation` and separately enforced in the anti-drift guardrail section.
 - **Current execution focus:** `Phase 1 — Pilot module` remains `🟡 In progress` for admin/operator flow, but its key seams are already closed: module-owned package, shared GraphQL transport, `toggleModule`, hydrated `me.permissions`, retry/compensation actions and dedicated operation history/recovery screen use existing lifecycle GraphQL contracts without feature-local transport clients. `Phase 2 — Registry/codegen` works as a supporting track: admin and storefront registry/codegen are checked by local deterministic checks, and storefront registry is already used for package discovery and generated home navigation.
-- **Storefront track:** `rustok_frontend_mobile` separated from admin/operator host; catalog/cart package works through host-owned repository seam, durable cart id seam, host-owned checkout intent surface and source-backed GraphQL contract verifier for `storefrontSearch`, `storefrontCart` and create/add/update/remove cart mutations.
+- **Storefront track:** `rustok_frontend_mobile` separated from admin/operator host; `rustok_catalog_mobile` owns the storefront catalog/cart/checkout GraphQL transport, the tenant-scoped cart reference record and the checkout attempt journal, while the host only selects the shared client, locale and durable backing (`app_storage`). Comments authoring (composer, admission, submission identity) is module-owned in `rustok_comments_mobile` and consumed by Blog, exactly like `@rustok/comments-frontend` on web. The source-backed GraphQL contract verifier covers `storefrontSearch`, `storefrontCart` and create/add/update/remove cart mutations.
+- **Module ownership checkpoint (2026-12-16):** Flutter hosts compose module surfaces and no longer own module transport or module state. `rustok_catalog_mobile` holds `GraphQlStorefrontCatalogRepository`, `GraphQlStorefrontCheckoutRepository`, `StorefrontCartIdStore` and the checkout attempt journal; the durable storage seam moved to the foundation package `app_storage` (`SecureValueStore`) so Auth and Catalog no longer duplicate or cross-depend on a storage capability. Comment authoring moved to `rustok_comments_mobile`, consumed by Blog. `rustok_mobile/tooling/tests/test_mobile_module_ownership_contract.py` locks the boundary: hosts declare no `class GraphQl*` repository, no module documents and no module stores.
 - **Next checkpoint:** promote the source-backed storefront verifier to a live schema/test-server CI job when Flutter SDK or a lightweight server harness is available; until then, do not expand Flutter API surface or add package-local transport/storage fallback chains.
 
 #### Nearest Execution Backlog (Phase 1 pilot)
@@ -1467,7 +1468,7 @@ The minimum schema contract for the mobile registry is established with the foll
 For the current track, the Flutter scope is established as:
 - do not create a "third web frontend" parallel to `apps/admin` / `apps/next-admin` / `apps/storefront` / `apps/next-frontend`;
 - develop **headless clients** (mobile and desktop) as host applications on top of the existing backend contract;
-- focus Flutter mobile strictly on the customer-facing SuperApp / storefront host application (`rustok_frontend_mobile`); administrative workflows remain web- and agentic-first (`apps/next-admin` / `apps/admin` / `rustok-ai`), with `rustok_admin_mobile` decommissioned under ADR 2026-11-12;
+- keep two maintained hosts under ADR [2026-11-12-mobile-admin-business-operator-boundary.md](../../DECISIONS/2026-11-12-mobile-admin-business-operator-boundary.md): the customer-facing `rustok_frontend_mobile` and the business-operator `rustok_admin_mobile` (CRM/fulfillment/merchant tools only). System superadmin and DevOps controls stay web- and agentic-first (`apps/next-admin` / `apps/admin` / `rustok-ai`) and are excluded from mobile;
 - reuse common client-core (auth/session, tenant/locale context, GraphQL transport, route/query contracts) between mobile and desktop surfaces.
 
 This preserves platform parity and reduces maintenance cost compared to a separate web-host fork.
@@ -1494,7 +1495,7 @@ Below are items **not specified** in the requirements, so in the report I gave o
 | Target platforms | **Clarified** | Mobile-first (iOS + Android), then desktop (macOS/Windows/Linux) on common client-core; without starting a new web host |
 | Minimum OS/SDK requirements | **Not specified** | Take the current stable Flutter branch and agree on minima after package set freeze |
 | Offline support | **Not specified** | Start without offline-first; only persisted cache + secure auth + drafts |
-| Mobile app type | **Clarified** | Customer storefront / SuperApp host application: `rustok_frontend_mobile` (mobile admin decommissioned under ADR 2026-11-12) |
+| Mobile app type | **Clarified** | Two maintained hosts per ADR 2026-11-12: customer storefront / SuperApp `rustok_frontend_mobile` and business-operator `rustok_admin_mobile` (CRM/fulfillment/merchant tools only, no DevOps controls) |
 | Method of obtaining manifest/export for mobile registry | **Not specified** | First phase — snapshot/codegen from RusTok repo; long term — backend/export endpoint |
 | Distribution model | **Not specified** | Internal/TestFlight/Play Internal in early phases |
 | Live schema/test-server harness for Flutter storefront | **Planned** | Use source-backed verifier as preflight; live job should execute the same catalog/cart operations against test schema/server without new Flutter-specific endpoints |

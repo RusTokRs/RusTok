@@ -1,9 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rustok_auth_mobile/rustok_auth_mobile.dart';
+import 'package:app_storage/app_storage.dart';
 import 'package:rustok_catalog_mobile/rustok_catalog_mobile.dart';
-import 'package:rustok_frontend_mobile/data/storefront_checkout_attempt_store.dart';
 
 void main() {
   const cart = '123e4567-e89b-12d3-a456-426614174000';
@@ -89,7 +88,7 @@ void main() {
   });
 }
 
-class _MemoryStorage implements SecureSessionStorage {
+class _MemoryStorage implements SecureValueStore {
   final values = <String, String>{};
   bool failRead = false;
   bool failWrite = false;

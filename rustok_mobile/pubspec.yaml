@@ -10,10 +10,12 @@ workspace:
   - packages/app_core
   - packages/app_ui_kit
   - packages/app_graphql
+  - packages/app_storage
   - packages/app_route_contracts
   - packages/app_module_contracts
   - packages/rustok_catalog_mobile
   - packages/rustok_blog_mobile
+  - packages/rustok_comments_mobile
   - packages/rustok_notifications_mobile
   - packages/rustok_profiles_mobile
   - packages/rustok_pricing_mobile

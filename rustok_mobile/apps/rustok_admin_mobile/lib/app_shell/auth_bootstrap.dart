@@ -1,4 +1,5 @@
 import 'package:app_graphql/app_graphql.dart';
+import 'package:app_storage/app_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:graphql/client.dart';
 import 'package:rustok_auth_mobile/rustok_auth_mobile.dart';
@@ -20,9 +21,12 @@ const _defaultLocale = String.fromEnvironment(
 
 Uri _serverBaseUri() => Uri.parse(_defaultServerBaseUrl);
 
-final authSessionStoreProvider = Provider<AuthSessionStore>((ref) {
-  return createSecureAuthSessionStore('rustok.mobile.admin.session:${Uri.encodeComponent(_defaultTenantSlug)}');
-});
+final adminSecureStorageProvider = Provider<SecureValueStore>((ref) => FlutterSecureValueStore());
+
+final authSessionStoreProvider = Provider<AuthSessionStore>((ref) => SecureAuthSessionStore(
+  storage: ref.watch(adminSecureStorageProvider),
+  key: 'rustok.mobile.admin.session:${Uri.encodeComponent(_defaultTenantSlug)}',
+));
 
 final refreshClientProvider = Provider<GraphQLClient>((ref) {
   final config = GraphQlClientConfig(

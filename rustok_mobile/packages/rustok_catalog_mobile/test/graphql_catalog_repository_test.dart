@@ -4,8 +4,6 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:graphql/client.dart';
 import 'package:rustok_catalog_mobile/rustok_catalog_mobile.dart';
-import 'package:rustok_frontend_mobile/app_shell/storefront_context.dart';
-import 'package:rustok_frontend_mobile/data/storefront_catalog_repository.dart';
 
 import 'support/storefront_memory_storage.dart';
 

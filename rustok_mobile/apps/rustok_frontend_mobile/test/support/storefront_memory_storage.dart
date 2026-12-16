@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:rustok_auth_mobile/rustok_auth_mobile.dart';
+import 'package:app_storage/app_storage.dart';
 
-class MemoryStorefrontStorage implements SecureSessionStorage {
+class MemoryStorefrontStorage implements SecureValueStore {
   final values = <String, String>{};
   final reads = <String>[];
   final writes = <String>[];

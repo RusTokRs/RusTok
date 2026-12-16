@@ -13,8 +13,8 @@ import 'package:rustok_pricing_mobile/rustok_pricing_mobile.dart';
 import 'package:rustok_profiles_mobile/rustok_profiles_mobile.dart';
 import 'package:rustok_search_mobile/rustok_search_mobile.dart';
 import 'package:rustok_frontend_mobile/app_shell/storefront_context.dart';
-import 'package:rustok_frontend_mobile/data/storefront_checkout_attempt_store.dart';
 import 'package:rustok_pages_mobile/rustok_pages_mobile.dart';
+import 'package:rustok_frontend_mobile/wiring/storefront_catalog_wiring.dart';
 import 'package:rustok_frontend_mobile/routes/storefront_router.dart';
 
 import 'support/fake_pages_repository.dart';

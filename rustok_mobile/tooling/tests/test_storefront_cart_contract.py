@@ -7,14 +7,21 @@ def read(path: str) -> str:
     return (REPO_ROOT / path).read_text(encoding="utf-8")
 
 
-def test_storefront_cart_writes_use_host_cart_id_store() -> None:
+def test_storefront_cart_writes_use_module_owned_cart_id_store() -> None:
+    wiring = read("rustok_mobile/apps/rustok_frontend_mobile/lib/wiring/storefront_catalog_wiring.dart")
     context = read("rustok_mobile/apps/rustok_frontend_mobile/lib/app_shell/storefront_context.dart")
-    repo = read("rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_catalog_repository.dart")
+    store = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/cart_id_store.dart")
+    repo = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/graphql_catalog_repository.dart")
 
-    assert "abstract interface class StorefrontCartIdStore" in context
-    assert "abstract interface class StorefrontCartIdPersistence" in context
-    assert "class DurableStorefrontCartIdStore implements StorefrontCartIdStore" in context
-    assert "class FileStorefrontCartIdPersistence implements StorefrontCartIdPersistence" in context
+    # Catalog owns the cart reference record; the host only selects the
+    # durable backing and supplies the shared client/locale.
+    assert "abstract interface class StorefrontCartIdStore" in store
+    assert "abstract interface class StorefrontCartIdPersistence" in store
+    assert "class DurableStorefrontCartIdStore implements StorefrontCartIdStore" in store
+    assert "class FileStorefrontCartIdPersistence implements StorefrontCartIdPersistence" in store
+    assert "abstract interface class StorefrontCartIdStore" not in context
+    assert "storefrontCartIdStoreProvider" in wiring
+    assert "SecureStorefrontCartIdStore(storage: ref.watch(storefrontSecureStorageProvider)" in wiring
     assert "final StorefrontCartIdStore _cartIdStore" in repo
     assert "await _cartIdStore.write(id)" in repo
     assert "await _cartIdStore.ready()" in repo
@@ -34,7 +41,7 @@ def test_storefront_catalog_package_does_not_fallback_product_id_as_variant_id()
 def test_storefront_checkout_ui_is_module_owned_and_host_only_wires_it() -> None:
     router = read("rustok_mobile/apps/rustok_frontend_mobile/lib/routes/storefront_router.dart")
     checkout = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/checkout.dart")
-    adapter = read("rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_checkout_repository.dart")
+    adapter = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/graphql_checkout_repository.dart")
 
     assert "StorefrontCheckoutScreen(" in router
     assert "storefrontCartIdStoreProvider" in router
@@ -86,11 +93,11 @@ def test_admin_host_does_not_mount_mobile_devops() -> None:
 
 
 def test_storefront_checkout_persists_only_tenant_cart_retry_proof() -> None:
-    context = read("rustok_mobile/apps/rustok_frontend_mobile/lib/app_shell/storefront_context.dart")
+    context = read("rustok_mobile/apps/rustok_frontend_mobile/lib/wiring/storefront_catalog_wiring.dart")
     router = read("rustok_mobile/apps/rustok_frontend_mobile/lib/routes/storefront_router.dart")
     checkout = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/checkout.dart")
-    adapter = read("rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_checkout_repository.dart")
-    store = read("rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_checkout_attempt_store.dart")
+    adapter = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/graphql_checkout_repository.dart")
+    store = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/checkout_attempt_store.dart")
     manifest = read("rustok_mobile/packages/rustok_catalog_mobile/pubspec.yaml")
 
     assert "storefrontCheckoutAttemptStoreProvider" in context
@@ -114,8 +121,8 @@ def test_storefront_checkout_persists_only_tenant_cart_retry_proof() -> None:
 def test_storefront_checkout_recovers_only_a_saved_identity_for_inactive_carts() -> None:
     checkout = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/checkout.dart")
     router = read("rustok_mobile/apps/rustok_frontend_mobile/lib/routes/storefront_router.dart")
-    context = read("rustok_mobile/apps/rustok_frontend_mobile/lib/app_shell/storefront_context.dart")
-    store = read("rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_checkout_attempt_store.dart")
+    context = read("rustok_mobile/apps/rustok_frontend_mobile/lib/wiring/storefront_catalog_wiring.dart")
+    store = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/checkout_attempt_store.dart")
     rust_cart = read("crates/modules/rustok-cart/src/services/cart/helpers.rs")
     rust_checkout = read("crates/modules/rustok-commerce/src/services/staged_checkout.rs")
 
@@ -138,12 +145,15 @@ def test_storefront_checkout_recovers_only_a_saved_identity_for_inactive_carts()
 
 
 def test_storefront_cart_id_defaults_to_secure_tenant_scoped_hydration() -> None:
-    context = read("rustok_mobile/apps/rustok_frontend_mobile/lib/app_shell/storefront_context.dart")
-    repo = read("rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_catalog_repository.dart")
+    context = read("rustok_mobile/apps/rustok_frontend_mobile/lib/wiring/storefront_catalog_wiring.dart")
+    host_context = read("rustok_mobile/apps/rustok_frontend_mobile/lib/app_shell/storefront_context.dart")
+    store = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/cart_id_store.dart")
+    repo = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/graphql_catalog_repository.dart")
     router = read("rustok_mobile/apps/rustok_frontend_mobile/lib/routes/storefront_router.dart")
 
-    assert "final storefrontSecureStorageProvider" in context
-    assert "storefrontCartStorageKey(runtime.tenantSlug)" in context
+    assert "final storefrontSecureStorageProvider = Provider<SecureValueStore>" in host_context
+    assert "storefrontCartStorageKey(runtime.tenantSlug, prefix: _cartStorageKeyPrefix)" in context
+    assert "const storefrontCartStorageKeyPrefix = 'rustok.storefront.cart_id'" in store
     assert "SecureStorefrontCartIdStore(storage: ref.watch(storefrontSecureStorageProvider)" in context
     assert "if (_normalizeCartId(runtime.cartIdFilePath) != null)" in context
     assert "storefrontCartIdReadyProvider" in context and "storefrontCartIdReadyProvider" in router
@@ -153,17 +163,18 @@ def test_storefront_cart_id_defaults_to_secure_tenant_scoped_hydration() -> None
     assert "await _cartIdStore.clearIfMatches(id)" in repo
     assert "final pending = _cartCreation" in repo
     assert "final existing = (await _readyCartId())?.trim()" in repo
-    assert "jsonEncode({'cartId': id})" in context
-    assert "if (raw == null)" in context
-    assert "await _persist(null)" in context
-    assert "if (_value?.toLowerCase() != cartId.toLowerCase()) return" in context
-    assert "String? read() => _value" in context
-    assert "storage.read(key)" in context and "storage.write(key" in context
+    assert "jsonEncode({'cartId': id})" in store
+    assert "if (raw == null)" in store
+    assert "await _persist(null)" in store
+    assert "if (_value?.toLowerCase() != cartId.toLowerCase()) return" in store
+    assert "String? read() => _value" in store
+    assert "storage.read(key)" in store and "storage.write(key" in store
+    assert "cartIdStore: ref.watch(storefrontCartIdStoreProvider)" in context
 
 
 def test_storefront_checkout_preserves_proof_on_explicit_rejection_and_ambiguous_errors() -> None:
     checkout = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/checkout.dart")
-    adapter = read("rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_checkout_repository.dart")
+    adapter = read("rustok_mobile/packages/rustok_catalog_mobile/lib/src/graphql_checkout_repository.dart")
     rust_runtime = read("crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs")
     rust_graphql = read("crates/modules/rustok-commerce/src/graphql/mutations/checkout.rs")
 

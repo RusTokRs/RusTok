@@ -1,8 +1,12 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:graphql/client.dart';
-import 'package:rustok_catalog_mobile/rustok_catalog_mobile.dart';
+/// Storefront checkout GraphQL adapter owned by the Catalog module.
+///
+/// The host supplies the shared client and the resolved locale; the module
+/// owns the documents, the cart/order reference assertions and the typed
+/// retry advice projection.
 
-import '../app_shell/storefront_context.dart';
+import 'package:graphql/client.dart';
+
+import 'checkout.dart';
 
 const storefrontMobileCheckoutCartQuery = r'''
 query MobileCheckoutCart($id: UUID!) {
@@ -34,10 +38,6 @@ mutation MobileCompleteStorefrontCheckout($idempotencyKey: String!, $input: Comp
     paymentCollection { id status }
   }
 }''';
-
-final hostStorefrontCheckoutRepositoryProvider = Provider<StorefrontCheckoutRepository>((ref) =>
-  GraphQlStorefrontCheckoutRepository(client: ref.watch(storefrontGraphQlClientProvider),
-    locale: ref.watch(storefrontRuntimeContextProvider).locale));
 
 class GraphQlStorefrontCheckoutRepository implements StorefrontCheckoutRepository {
   GraphQlStorefrontCheckoutRepository({required this.client, required this.locale});

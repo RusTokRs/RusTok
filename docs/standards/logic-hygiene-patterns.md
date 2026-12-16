@@ -34,6 +34,41 @@ automatic diagnostic or requires evidence from the owner.
 - **Evidence:** Blog Leptos and Next moderation lifecycle; regression sources
   authored, not executed.
 
+### P-MOBILE-HOST-OWNS-MODULE-TRANSPORT — Host clients compose module surfaces, they do not own them
+
+- **Category / dimensions:** Client ownership, transport boundary and derived-state duplication.
+- **Failure:** the Flutter storefront host declared `GraphQlStorefrontCatalogRepository`,
+  `GraphQlStorefrontCheckoutRepository`, the tenant-scoped cart reference record and
+  the checkout attempt journal inside `apps/rustok_frontend_mobile`. The Catalog module
+  package only declared abstract repositories, so the module's documents, response
+  admission and durable client state lived in the host. Any second consumer had to copy
+  them, and a module contract change forced edits in the host rather than in the owner.
+- **Correction:** the owner package implements its own transport and state
+  (`rustok_catalog_mobile/lib/src/graphql_catalog_repository.dart`,
+  `.../graphql_checkout_repository.dart`, `.../cart_id_store.dart`,
+  `.../checkout_attempt_store.dart`). The host keeps a single composition file that
+  selects the shared client, locale and durable backing. Add a source-guard test for
+  every client host: no `class GraphQl*` and no module operation document in `apps/*/lib`.
+- **Detection:** `rg -n 'class GraphQl|query Mobile|mutation Mobile' rustok_mobile/apps/*/lib`.
+- **Evidence:** `rustok_mobile/tooling/tests/test_mobile_module_ownership_contract.py`
+  (source-backed, passing); the same rule now applies to the Next.js hosts.
+
+### P-CAPABILITY-OWNED-BY-FIRST-CONSUMER — Put shared client capabilities in the platform foundation
+
+- **Category / dimensions:** Ownership boundaries and dependency direction.
+- **Failure:** durable secure storage was declared as `SecureSessionStorage` inside
+  `rustok_auth_mobile`. The Catalog cart reference store and the checkout attempt journal
+  then imported the Auth module to persist their own records, creating a peer-module
+  dependency for a capability that has no authentication semantics. A second
+  implementation would have silently produced two storage contracts.
+- **Correction:** the capability lives in the foundation package `app_storage`
+  (`SecureValueStore`, `FlutterSecureValueStore`); owning modules accept the interface
+  and the host selects the platform implementation. Search for the dependency
+  declaration, not only the type: exactly one package may declare the platform plugin.
+- **Detection:** `rg -n 'flutter_secure_storage|SecureSessionStorage' rustok_mobile`.
+- **Evidence:** `rustok_mobile/tooling/tests/test_mobile_workspace_contract.py` and
+  `test_mobile_module_ownership_contract.py` (source-backed, passing).
+
 ### P-DOCUMENT-COMPLETE-ALLOCATION — Verify the whole document before an external effect
 
 - **Category and dimensions** — Persistence, state transitions and side-effect completeness.

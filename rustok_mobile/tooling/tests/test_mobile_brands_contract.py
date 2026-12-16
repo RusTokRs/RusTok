@@ -11,7 +11,7 @@ NEXT_LIST = "apps/next-frontend/src/app/[locale]/brands/page.tsx"
 NEXT_DETAIL = "apps/next-frontend/src/app/[locale]/brands/[slug]/page.tsx"
 NEXT_FTL = "apps/next-frontend/messages/en.ftl"
 PACKAGE = "rustok_mobile/packages/rustok_catalog_mobile/lib/src/"
-HOST = "rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_catalog_repository.dart"
+HOST = "rustok_mobile/packages/rustok_catalog_mobile/lib/src/graphql_catalog_repository.dart"
 ROUTER = "rustok_mobile/apps/rustok_frontend_mobile/lib/routes/storefront_router.dart"
 
 

@@ -160,10 +160,10 @@ void main() {
     await mount(tester, repository,
         BlogPostScreen(slug: 'article', onBack: () {}, onCanonicalSlug: (_) {}),
         authenticated: false);
-    expect(find.byKey(const Key('blog-comment-composer')), findsOneWidget);
+    expect(find.byKey(const Key('comment-composer')), findsOneWidget);
     expect(find.text('Sign in to publish a comment.'), findsOneWidget);
-    expect(find.byKey(const Key('blog-comment-body')), findsNothing);
-    expect(find.byKey(const Key('blog-comment-submit')), findsNothing);
+    expect(find.byKey(const Key('comment-body')), findsNothing);
+    expect(find.byKey(const Key('comment-submit')), findsNothing);
   });
 
   testWidgets('the composer gates empty bodies before any request',
@@ -172,9 +172,9 @@ void main() {
     await mount(tester, repository,
         BlogPostScreen(slug: 'article', onBack: () {}, onCanonicalSlug: (_) {}),
         authenticated: true);
-    expect(find.byKey(const Key('blog-comment-submit')), findsOneWidget);
+    expect(find.byKey(const Key('comment-submit')), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('blog-comment-submit')));
+    await tester.tap(find.byKey(const Key('comment-submit')));
     await tester.pump();
     expect(find.text('Enter a comment before publishing.'), findsOneWidget);
     expect(repository.commentCalls, isEmpty);
@@ -188,8 +188,8 @@ void main() {
         authenticated: true);
 
     await tester.enterText(
-        find.byKey(const Key('blog-comment-body')), 'Nice write-up!\n\nThanks');
-    await tester.tap(find.byKey(const Key('blog-comment-submit')));
+        find.byKey(const Key('comment-body')), 'Nice write-up!\n\nThanks');
+    await tester.tap(find.byKey(const Key('comment-submit')));
     await tester.pumpAndSettle();
 
     expect(repository.commentCalls, hasLength(1));
@@ -202,7 +202,7 @@ void main() {
         find.text('Your comment was submitted for moderation.'), findsOneWidget);
     expect(find.text('The comment could not be submitted.'), findsNothing);
     expect(
-        tester.widget<TextField>(find.byKey(const Key('blog-comment-body')))
+        tester.widget<TextField>(find.byKey(const Key('comment-body')))
             .controller!
             .text,
         isEmpty);
@@ -218,14 +218,14 @@ void main() {
         authenticated: true);
 
     await tester.enterText(
-        find.byKey(const Key('blog-comment-body')), 'Draft stays');
-    await tester.tap(find.byKey(const Key('blog-comment-submit')));
+        find.byKey(const Key('comment-body')), 'Draft stays');
+    await tester.tap(find.byKey(const Key('comment-submit')));
     await tester.pumpAndSettle();
 
     expect(find.text('The comment could not be submitted.'), findsOneWidget);
     expect(repository.commentCalls, hasLength(1));
     expect(
-        tester.widget<TextField>(find.byKey(const Key('blog-comment-body')))
+        tester.widget<TextField>(find.byKey(const Key('comment-body')))
             .controller!
             .text,
         'Draft stays');
@@ -239,22 +239,22 @@ void main() {
     await mount(tester, repository,
         BlogPostScreen(slug: 'article', onBack: () {}, onCanonicalSlug: (_) {}),
         authenticated: true);
-    expect(find.byKey(const Key('blog-comment-reply-banner')), findsNothing);
+    expect(find.byKey(const Key('comment-reply-banner')), findsNothing);
 
     await tester.tap(find.byKey(const Key('blog-comment-reply-one')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('blog-comment-reply-banner')), findsOneWidget);
+    expect(find.byKey(const Key('comment-reply-banner')), findsOneWidget);
     expect(find.text('Replying to comment'), findsOneWidget);
 
     await tester.tap(find.text('Cancel'));
     await tester.pump();
-    expect(find.byKey(const Key('blog-comment-reply-banner')), findsNothing);
+    expect(find.byKey(const Key('comment-reply-banner')), findsNothing);
 
     await tester.tap(find.byKey(const Key('blog-comment-reply-one')));
     await tester.pumpAndSettle();
     await tester.enterText(
-        find.byKey(const Key('blog-comment-body')), 'A threaded reply');
-    await tester.tap(find.byKey(const Key('blog-comment-submit')));
+        find.byKey(const Key('comment-body')), 'A threaded reply');
+    await tester.tap(find.byKey(const Key('comment-submit')));
     await tester.pumpAndSettle();
     expect(repository.commentCalls.single['parentCommentId'], 'one');
   });
@@ -267,7 +267,7 @@ void main() {
     await mount(tester, repository,
         BlogPostScreen(slug: 'article', onBack: () {}, onCanonicalSlug: (_) {}),
         authenticated: true);
-    expect(find.byKey(const Key('blog-comment-composer')), findsNothing);
+    expect(find.byKey(const Key('comment-composer')), findsNothing);
     expect(find.byKey(const Key('blog-comment-reply-one')), findsNothing);
     expect(find.text('Comments are read-only.'), findsOneWidget);
   });

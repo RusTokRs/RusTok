@@ -1,13 +1,14 @@
 import 'dart:convert';
 
-import 'package:rustok_auth_mobile/rustok_auth_mobile.dart';
-import 'package:rustok_catalog_mobile/rustok_catalog_mobile.dart';
+import 'package:app_storage/app_storage.dart';
+
+import 'checkout.dart';
 
 /// Stores only a random operation key and request digest, never checkout data.
 class SecureStorefrontCheckoutAttemptStore implements CheckoutAttemptStore, CheckoutAttemptRecovery {
   SecureStorefrontCheckoutAttemptStore({required this.storage, required this.namespace});
 
-  final SecureSessionStorage storage;
+  final SecureValueStore storage;
   final String namespace;
   Future<void> _tail = Future<void>.value();
 

@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:graphql/client.dart';
 import 'package:rustok_catalog_mobile/rustok_catalog_mobile.dart';
-import 'package:rustok_frontend_mobile/data/storefront_checkout_repository.dart';
 
 void main() {
   const cartId = '123e4567-e89b-12d3-a456-426614174000';

@@ -24,8 +24,8 @@ def run_contract_check(*args: str) -> subprocess.CompletedProcess[str]:
 
 def test_storefront_mobile_cart_operations_match_commerce_graphql_surface() -> None:
     repo = read(
-        "rustok_mobile/apps/rustok_frontend_mobile/lib/data/"
-        "storefront_catalog_repository.dart"
+        "rustok_mobile/packages/rustok_catalog_mobile/lib/src/"
+        "graphql_catalog_repository.dart"
     )
     mutation = read("crates/modules/rustok-commerce/src/graphql/mutations/cart.rs")
     types = read("crates/modules/rustok-commerce/src/graphql/types.rs")
@@ -56,8 +56,8 @@ def test_storefront_mobile_cart_operations_match_commerce_graphql_surface() -> N
 
 def test_storefront_mobile_cart_transport_does_not_define_flutter_only_api() -> None:
     repo = read(
-        "rustok_mobile/apps/rustok_frontend_mobile/lib/data/"
-        "storefront_catalog_repository.dart"
+        "rustok_mobile/packages/rustok_catalog_mobile/lib/src/"
+        "graphql_catalog_repository.dart"
     )
     context = read(
         "rustok_mobile/apps/rustok_frontend_mobile/lib/app_shell/"

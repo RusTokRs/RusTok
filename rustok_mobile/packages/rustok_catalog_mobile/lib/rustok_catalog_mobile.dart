@@ -1,6 +1,10 @@
 export 'src/brands.dart';
+export 'src/cart_id_store.dart';
 export 'src/catalog_repository.dart';
 export 'src/catalog_screens.dart';
 export 'src/checkout.dart';
+export 'src/checkout_attempt_store.dart';
+export 'src/graphql_catalog_repository.dart';
+export 'src/graphql_checkout_repository.dart';
 export 'src/product_summary.dart';
 export 'src/shop_categories.dart';

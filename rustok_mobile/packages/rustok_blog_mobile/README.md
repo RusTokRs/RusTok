@@ -9,16 +9,14 @@ the existing Blog owner surfaces.
   comment availability. Missing pagination fields and invalid comments
   states are errors, not empty results. The write path
   (`createBlogComment`) mirrors the Next `CREATE_BLOG_COMMENT_MUTATION`
-  minus the rich `content { document html }` payload: bodies go through
-  `blogPlainTextDocument` (the owner's `from_plain_text` port), an empty
-  body fails before any request, and the caller supplies the submission
-  identity from `BlogCommentSubmissionJournal`.
-- `BlogCommentSubmissionJournal` ports the Next `submission-identity`
-  journal: the same (scope, payload) reuses its command id until
-  acknowledged, so a repeated tap with the same content never creates a
-  second comment; the journal holds at most 32 entries and a full journal
-  fails the submission. `blogNewCommandId()` is the Dart stand-in for
-  `crypto.randomUUID()` (RFC 4122 v4 from `Random.secure()`).
+  minus the rich `content { document html }` payload: bodies go through the
+  Comments-owned `plainTextCommentDocument` (the owner's `from_plain_text`
+  port), an empty body fails before any request, and the caller supplies the
+  submission identity produced by the comments composer.
+- Comment authoring (draft, admission, submission journal, result copy)
+  belongs to `rustok_comments_mobile`, exactly like `@rustok/comments-frontend`
+  on web. Blog supplies only its target-bound command and renders the thread
+  list; it must not re-implement a comment composer.
 - `blogAuthenticatedProvider` is the session gate for the composer; the
   host overrides it with its live storefront session exactly like the
   forum package's gate.
@@ -28,18 +26,19 @@ the existing Blog owner surfaces.
   successful refresh replaces the snapshot. The article and loaded
   comments remain visible during a comment-page failure; disabled,
   read-only, unavailable and timeout states are handled separately.
-- The composer renders only when comments are `AVAILABLE` (the Next
-  `canReplyToBlogComments` gate): a guest sees the verbatim
-  `Sign in to publish a comment.` notice instead of the form, a signed-in
-  viewer gets the `Join the discussion` box with `Comment` field, hint,
-  `Submit comment` / `Submitting...` action, and verbatim
-  success/empty/submit error copy. `Reply` on a comment selects the
-  parent through the `Replying to comment` / `Cancel` banner and scrolls
-  to the composer; a successful submit refreshes the thread like the Next
+- The `CommentComposer` mount renders only when comments are `AVAILABLE`
+  (the Next `canReplyToBlogComments` gate). The composer is Comments-owned:
+  it renders the verbatim sign-in notice for a guest, the `Join the
+  discussion` box with `Comment` field, hint, `Submit comment` /
+  `Submitting...` action, the success/empty/submit error copy, and the
+  `Replying to comment` / `Cancel` banner. Blog passes the session gate, the
+  scope (`<post-id>:<parent-or-root>`), the reply target and the target-bound
+  `onSubmit` command; a successful submit refreshes the thread like the Next
   `router.refresh()`.
 
 Copy is verbatim from the `Comments.composer-*` and `Blog-comments-*`
-fluent keys (`apps/next-frontend/messages/en.ftl`).
+fluent keys (`apps/next-frontend/messages/en.ftl`); the composer constants are
+declared by `rustok_comments_mobile`.
 
 ## Out of scope (v1)
 

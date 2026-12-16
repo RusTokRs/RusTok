@@ -4,7 +4,9 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rustok_catalog_mobile/rustok_catalog_mobile.dart';
 import 'package:rustok_frontend_mobile/app_shell/storefront_context.dart';
+import 'package:rustok_frontend_mobile/wiring/storefront_catalog_wiring.dart';
 
 import 'support/storefront_memory_storage.dart';
 

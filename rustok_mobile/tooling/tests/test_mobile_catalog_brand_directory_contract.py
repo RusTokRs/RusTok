@@ -12,7 +12,7 @@ NEXT_FORM = "apps/next-frontend/packages/rustok-product/src/components/catalog-b
 NEXT_GRID = "apps/next-frontend/packages/rustok-product/src/components/product-grid.tsx"
 NEXT_FTL = "apps/next-frontend/messages/en.ftl"
 PACKAGE = "rustok_mobile/packages/rustok_catalog_mobile/lib/src/"
-HOST = "rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_catalog_repository.dart"
+HOST = "rustok_mobile/packages/rustok_catalog_mobile/lib/src/graphql_catalog_repository.dart"
 ROUTER = "rustok_mobile/apps/rustok_frontend_mobile/lib/routes/storefront_router.dart"
 
 

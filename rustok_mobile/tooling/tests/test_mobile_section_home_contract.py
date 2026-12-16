@@ -46,7 +46,7 @@ CATALOG_SCREENS = "rustok_mobile/packages/rustok_catalog_mobile/lib/src/catalog_
 CATALOG_SHOP = (
     "rustok_mobile/packages/rustok_catalog_mobile/lib/src/shop_categories.dart"
 )
-HOST = "rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_catalog_repository.dart"
+HOST = "rustok_mobile/packages/rustok_catalog_mobile/lib/src/graphql_catalog_repository.dart"
 ROUTER = "rustok_mobile/apps/rustok_frontend_mobile/lib/routes/storefront_router.dart"
 
 

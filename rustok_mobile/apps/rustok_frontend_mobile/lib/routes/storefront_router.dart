@@ -17,8 +17,7 @@ import 'package:rustok_search_mobile/rustok_search_mobile.dart';
 
 import '../app_shell/storefront_context.dart';
 import '../app_shell/storefront_shell_page.dart';
-import '../data/storefront_catalog_repository.dart';
-import '../data/storefront_checkout_repository.dart';
+import '../wiring/storefront_catalog_wiring.dart';
 import '../registry/storefront_surface_registry.dart';
 
 const homePath = '/';
@@ -843,7 +842,12 @@ class StorefrontModuleSurfacePage extends StatelessWidget {
       StorefrontMountedSurfaceKind.generic => null,
     };
     if (path != null) return _ModuleRedirect(path: path);
-    return Center(child: Text(surface.title == null ? 'Module not found' : '${surface.title} is not available on mobile.'));
+    // A generated module without a package-mounted destination is not an
+    // error: its content renders inside another surface (Pages landings, SEO
+    // metadata). Say that truthfully instead of claiming it is unavailable.
+    return Center(child: Text(surface.title == null
+      ? 'Module not found'
+      : '${surface.title} has no standalone mobile screen.'));
   }
 }
 

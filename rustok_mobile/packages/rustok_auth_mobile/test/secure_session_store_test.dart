@@ -1,5 +1,6 @@
 import 'package:app_graphql/app_graphql.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:app_storage/app_storage.dart';
 import 'package:rustok_auth_mobile/rustok_auth_mobile.dart';
 
 void main() {
@@ -66,7 +67,7 @@ void main() {
   });
 }
 
-class _MemoryStorage implements SecureSessionStorage {
+class _MemoryStorage implements SecureValueStore {
   final values = <String, String>{};
   @override
   Future<String?> read(String key) async => values[key];

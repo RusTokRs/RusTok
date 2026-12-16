@@ -158,8 +158,8 @@ CONTRACTS: tuple[GraphQlContract, ...] = (
 )
 
 MOBILE_REPOSITORY_PATH = Path(
-    "rustok_mobile/apps/rustok_frontend_mobile/lib/data/"
-    "storefront_catalog_repository.dart"
+    "rustok_mobile/packages/rustok_catalog_mobile/lib/src/"
+    "graphql_catalog_repository.dart"
 )
 MOBILE_CONTEXT_PATH = Path(
     "rustok_mobile/apps/rustok_frontend_mobile/lib/app_shell/storefront_context.dart"

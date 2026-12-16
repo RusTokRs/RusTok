@@ -1,10 +1,20 @@
+/// Storefront catalog/cart GraphQL adapter owned by the Catalog module.
+///
+/// The module owns its transport documents and response admission; the host
+/// supplies the shared GraphQL client, the resolved locale and the durable
+/// cart reference store. The documents stay mirror-images of the existing
+/// server-owned storefront surfaces (`storefrontSearch`,
+/// `storefrontProductCatalog`, `storefrontProduct`, carts and brands).
+
 import 'dart:convert';
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:graphql/client.dart';
-import 'package:rustok_catalog_mobile/rustok_catalog_mobile.dart';
 
-import '../app_shell/storefront_context.dart';
+import 'brands.dart';
+import 'cart_id_store.dart';
+import 'catalog_repository.dart';
+import 'product_summary.dart';
+import 'shop_categories.dart';
 
 const storefrontMobileCatalogQuery = r'''
   query StorefrontMobileCatalog($input: SearchPreviewInput!) {
@@ -162,18 +172,6 @@ const storefrontMobileRemoveCartLineMutation = r'''
     }
   }
 ''';
-
-final hostStorefrontCatalogRepositoryProvider =
-    Provider<StorefrontCatalogRepository>((ref) {
-  final client = ref.watch(storefrontGraphQlClientProvider);
-  final runtime = ref.watch(storefrontRuntimeContextProvider);
-  final cartIdStore = ref.watch(storefrontCartIdStoreProvider);
-  return GraphQlStorefrontCatalogRepository(
-    client: client,
-    locale: runtime.locale,
-    cartIdStore: cartIdStore,
-  );
-});
 
 class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
   GraphQlStorefrontCatalogRepository({

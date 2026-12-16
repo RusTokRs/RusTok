@@ -9,6 +9,7 @@ import 'package:graphql/client.dart';
 import 'package:rustok_auth_mobile/rustok_auth_mobile.dart';
 import 'package:rustok_order_mobile/rustok_order_mobile.dart';
 import 'package:rustok_frontend_mobile/app_shell/storefront_context.dart';
+import 'package:rustok_frontend_mobile/wiring/storefront_catalog_wiring.dart';
 import 'package:rustok_frontend_mobile/routes/storefront_router.dart';
 
 import 'support/fake_pages_repository.dart';

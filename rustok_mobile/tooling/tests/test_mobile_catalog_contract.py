@@ -10,7 +10,7 @@ def read(path: str) -> str:
 
 
 PACKAGE = "rustok_mobile/packages/rustok_catalog_mobile/lib/src/"
-HOST = "rustok_mobile/apps/rustok_frontend_mobile/lib/data/storefront_catalog_repository.dart"
+HOST = "rustok_mobile/packages/rustok_catalog_mobile/lib/src/graphql_catalog_repository.dart"
 OWNER = "crates/modules/rustok-commerce/src/graphql/product_catalog.rs"
 PRODUCT = "crates/modules/rustok-product/src/services/catalog/queries.rs"
 

@@ -17,6 +17,8 @@ dependencies:
     path: ../../packages/app_core
   app_graphql:
     path: ../../packages/app_graphql
+  app_storage:
+    path: ../../packages/app_storage
   app_module_contracts:
     path: ../../packages/app_module_contracts
   app_route_contracts:
