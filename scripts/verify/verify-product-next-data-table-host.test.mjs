@@ -60,7 +60,7 @@ test("an unfloored last-page calculation must reject empty totals and invalid pa
     assert.notEqual(unguarded, original, "both positive bounds must exist in the baseline");
     const failures = failuresAfter((files) => files.set(PAGINATION_SOURCE, unguarded));
     assert.ok(
-      find(failures, PAGINATION_SOURCE + ": page-count division must clamp to one page or reject empty totals and invalid page sizes before division"),
+      find(failures, PAGINATION_SOURCE + ": divides by a page size without clamping to one page or rejecting empty totals and invalid page sizes before division"),
       "removing either division precondition must be rejected",
     );
   }

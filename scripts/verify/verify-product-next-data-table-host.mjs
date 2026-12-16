@@ -168,14 +168,33 @@ export function collectSources(root) {
 const isHostPrimitive = (relative) =>
   HOST_PRIMITIVE_DIRS.some((prefix) => relative.startsWith(prefix));
 
-/** A verified last-page calculation must reject empty totals and invalid page sizes before division. */
+/** A last-page division is safe only after a leading guard in the same function rejects empty totals and invalid page sizes. */
 function rejectsInvalidPageBoundsBeforeDivision(content, offset) {
   const functionStart = content.lastIndexOf("function ", offset);
   if (functionStart < 0) return false;
-  const bodyStart = content.indexOf("{", functionStart);
+  const parametersStart = content.indexOf("(", functionStart);
+  if (parametersStart < 0 || parametersStart >= offset) return false;
+
+  let depth = 0;
+  let parametersEnd = -1;
+  for (let index = parametersStart; index < offset; index += 1) {
+    if (content[index] === "(") depth += 1;
+    else if (content[index] === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        parametersEnd = index;
+        break;
+      }
+    }
+  }
+  if (parametersEnd < 0) return false;
+  const bodyStart = content.indexOf("{", parametersEnd + 1);
   if (bodyStart < 0 || bodyStart >= offset) return false;
+
+  // Require the guard as the function's first statement: nested or conditional guards do not
+  // prove that every path reaching the division has validated both operands.
   const prefix = content.slice(bodyStart + 1, offset);
-  const guard = prefix.match(/if\s*\(([\s\S]*?)\)\s*return\s+null\s*;/);
+  const guard = prefix.match(/^\s*if\s*\(([\s\S]*?)\)\s*return\s+null\s*;/);
   return guard !== null &&
     /\bperPage\s*<\s*1\b/.test(guard[1]) &&
     /\btotal\s*<\s*1\b/.test(guard[1]);
@@ -237,7 +256,7 @@ export function evaluateHostRules({ files, manifests }) {
     .map(([relative]) => relative);
   for (const relative of unflooredPageCount) {
     failures.push(
-      relative + ": page-count division must clamp to one page or reject empty totals and invalid page sizes before division",
+      relative + ": divides by a page size without clamping to one page or rejecting empty totals and invalid page sizes before division",
     );
   }
 
