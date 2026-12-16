@@ -361,7 +361,7 @@ where
     let option_labels = load_option_labels(db, &option_ids, &candidates).await?;
     let mut result = Vec::with_capacity(selected.len());
     for (row, value_type, is_filterable, is_searchable, is_sortable) in selected {
-        let values = match value_type {
+        let values: Vec<ProductSearchAttributeValue> = match value_type {
             AttributeValueType::Select | AttributeValueType::Multiselect => {
                 let options = option_rows.get(&row.id).map(Vec::as_slice).unwrap_or_default();
                 let mut seen_options = HashSet::new();

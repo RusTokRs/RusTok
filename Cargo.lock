@@ -6619,6 +6619,7 @@ dependencies = [
  "icu_locale",
  "icu_provider",
  "regex-automata",
+ "serde",
  "writeable",
  "zerovec",
 ]

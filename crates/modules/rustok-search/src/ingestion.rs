@@ -740,11 +740,6 @@ impl EventHandler for SearchIngestionHandler {
                     module_slug,
                     enabled,
                     ..
-                } if self.additional_drivers.contains_key(module_slug.as_str()) => {
-                DomainEvent::TenantModuleToggled {
-                    module_slug,
-                    enabled,
-                    ..
                 } if module_slug == "product" => {
                     toggle_owner_scope(
                         self.product_projection_driver(),
@@ -753,6 +748,11 @@ impl EventHandler for SearchIngestionHandler {
                     )
                     .await
                 }
+                DomainEvent::TenantModuleToggled {
+                    module_slug,
+                    enabled,
+                    ..
+                } if self.additional_drivers.contains_key(module_slug.as_str()) => {
                     toggle_owner_scope(
                         self.additional_drivers.get(module_slug.as_str()),
                         envelope.tenant_id,
