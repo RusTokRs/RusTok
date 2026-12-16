@@ -1106,7 +1106,7 @@ pub(crate) fn visit_replaced_results(
             };
             if definitions.len() != 1 { continue; }
             let id = definitions[0];
-            let Some(&source) = sources.get(id) else { continue; };
+            let Some(&source) = sources.get(&id) else { continue; };
             let Some(definition) = analysis.definitions.get(id.0) else { return true; };
             match analysis.graph.dominates(definition.node, node, &mut work) {
                 Ok(true) => {}
