@@ -356,13 +356,9 @@ fn checkout_runtime(
     )
     .with_host_cart_storefront_port(&runtime_ctx)
     .with_host_payment_ports(&runtime_ctx)
-    .with_host_order_read_port(&runtime_ctx);
-    Ok(
-        match runtime_ctx.shared_get::<rustok_product::ProductCatalogReadRuntime>() {
-            Some(product) => runtime.with_product_catalog_read_runtime(product),
-            None => runtime,
-        },
-    )
+    .with_host_order_read_port(&runtime_ctx)
+    .with_host_pricing_read_port(&runtime_ctx);
+    Ok(runtime)
 }
 
 #[cfg(feature = "ssr")]

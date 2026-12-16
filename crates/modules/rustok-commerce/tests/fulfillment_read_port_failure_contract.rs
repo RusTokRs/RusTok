@@ -627,6 +627,17 @@ async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart
     );
 }
 
+fn native_checkout_test_pricing(
+    db: &sea_orm::DatabaseConnection,
+) -> Arc<dyn rustok_pricing::PricingReadPort> {
+    let events = mock_transactional_event_bus();
+    rustok_pricing::in_process_pricing_read_port(
+        db.clone(),
+        events.clone(),
+        rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events),
+    )
+}
+
 #[tokio::test]
 async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery() {
     use rustok_api::OptionalAuthContext;
@@ -690,6 +701,54 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
     .expect("the selected provider should authorize the guest Cart");
     assert!(read.is_none());
 
+    let missing_pricing = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        create_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            StorefrontPaymentCollectionCommand {
+                cart_id: cart.id,
+                metadata: json!({}),
+            },
+        ),
+    )
+    .await
+    .expect_err("missing Pricing must stop checkout preparation before the Cart write");
+    assert!(missing_pricing.retryable());
+    let missing_delivery_pricing = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        select_storefront_shipping_option(
+            &runtime,
+            &host,
+            &tenant,
+            Some(&request),
+            OptionalAuthContext(None),
+            StorefrontShippingSelectionCommand {
+                cart_id: cart.id,
+                delivery_country: Some("DE".into()),
+                shipping_selections: vec![],
+            },
+        ),
+    )
+    .await
+    .expect_err("missing Pricing must stop a delivery context write");
+    assert!(missing_delivery_pricing.retryable());
+    {
+        let mut calls = probe.calls.lock().unwrap();
+        assert_eq!(
+            &calls[1..],
+            &[
+                ("read", cart.id, tenant_id.to_string()),
+                ("read", cart.id, tenant_id.to_string()),
+            ],
+        );
+        calls.truncate(1);
+    }
+
+    let host = host.with_shared_value(native_checkout_test_pricing(&db));
+    let runtime = runtime.with_host_pricing_read_port(&host);
     let payment = rustok_cart::with_guest_cart_request_scope(
         token.clone(),
         create_storefront_payment_collection(
@@ -826,10 +885,12 @@ async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_
     let refusal = Arc::new(RefusingNativePayment::default());
     let host = HostRuntimeContext::new(db.clone())
         .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
-        .with_shared_value(PaymentCartReadRuntime::in_process(payment_db.clone()));
+        .with_shared_value(PaymentCartReadRuntime::in_process(payment_db.clone()))
+        .with_shared_value(native_checkout_test_pricing(&db));
     let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus())
         .with_host_cart_storefront_port(&host)
-        .with_host_payment_ports(&host);
+        .with_host_payment_ports(&host)
+        .with_host_pricing_read_port(&host);
     let command = || StorefrontPaymentCollectionCommand {
         cart_id: cart.id,
         metadata: json!({}),

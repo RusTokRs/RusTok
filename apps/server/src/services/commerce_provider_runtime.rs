@@ -442,6 +442,34 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
+    #[cfg(all(feature = "mod-commerce", feature = "mod-pricing"))]
+    let host = {
+        type Pricing = Arc<dyn rustok_pricing::PricingReadPort>;
+        let selected = host
+            .shared_get::<Pricing>()
+            .or_else(|| server.shared_get::<Pricing>())
+            .or_else(|| {
+                let events = host
+                    .shared_get::<rustok_core::events::TransactionalEventBus>()
+                    .or_else(|| {
+                        server.shared_get::<rustok_core::events::TransactionalEventBus>()
+                    })?;
+                let product = host.shared_get::<rustok_product::ProductCatalogReadRuntime>()?;
+                Some(rustok_pricing::in_process_pricing_read_port(
+                    server.db_clone(),
+                    events,
+                    product,
+                ))
+            });
+        match selected {
+            Some(port) => {
+                server.shared_insert(port.clone());
+                host.with_shared_value(port)
+            }
+            None => host,
+        }
+    };
+
     #[cfg(feature = "mod-product")]
     let host = {
         let runtime = host

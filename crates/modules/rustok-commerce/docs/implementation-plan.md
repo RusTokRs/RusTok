@@ -2312,3 +2312,13 @@ The Cart identity continuation passed both focused checkout operation tests. The
 checkout service suite passed 24 of 35 scenarios, with the same 11 failing case names
 as the prior clean baseline. The new admission test covers tenant and capability
 rejection, an unavailable Cart owner and replay from the journal.
+
+
+### Native storefront preparation: selected Pricing read port
+
+Native payment creation and delivery context changes use the host-selected
+`Arc<dyn PricingReadPort>` before sending the guarded Cart update. The server
+uses a registered provider when available, or composes the built-in Pricing
+owner with the selected Product catalog port. Repricing does not fall back to a
+local Pricing or Product adapter. Standalone payment collection reads do not
+require repricing; staged checkout and REST/GraphQL remain unchanged.

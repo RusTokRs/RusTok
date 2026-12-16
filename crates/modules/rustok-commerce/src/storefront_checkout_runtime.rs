@@ -13,7 +13,7 @@ use rustok_payment::{
     PaymentCollectionRuntime, PaymentOrderReadPort, PaymentOrderReadRuntime,
     ReusablePaymentCollectionByCartRequest,
 };
-use rustok_pricing::in_process_pricing_read_port;
+use rustok_pricing::PricingReadPort;
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -27,6 +27,7 @@ pub struct StorefrontCheckoutRuntime {
     payment_cart_read_port: Option<Arc<dyn PaymentCartReadPort>>,
     payment_order_read_port: Option<Arc<dyn PaymentOrderReadPort>>,
     order_read_port: Option<Arc<dyn OrderReadPort>>,
+    pricing_read_port: Option<Arc<dyn PricingReadPort>>,
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
     stored_channel_admission: Option<Arc<dyn StoredChannelAdmissionPort>>,
     event_bus: TransactionalEventBus,
@@ -55,6 +56,7 @@ impl StorefrontCheckoutRuntime {
             payment_cart_read_port: None,
             payment_order_read_port: None,
             order_read_port: None,
+            pricing_read_port: None,
             payment_collection_port: None,
             stored_channel_admission: Some(
                 rustok_channel::in_process_stored_channel_admission_port(db.clone()),
@@ -108,6 +110,21 @@ impl StorefrontCheckoutRuntime {
             .shared_get::<PaymentCollectionRuntime>()
             .map(|runtime| runtime.port());
         self
+    }
+
+    /// Repricing uses the host selection and never constructs a Pricing adapter here.
+    pub fn with_host_pricing_read_port(mut self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.pricing_read_port = host.shared_get::<Arc<dyn PricingReadPort>>();
+        self
+    }
+
+    fn pricing_read_port(&self) -> Result<&dyn PricingReadPort, StorefrontCheckoutRuntimeError> {
+        self.pricing_read_port.as_deref().ok_or_else(|| {
+            port_runtime_error(rustok_api::PortError::unavailable(
+                "commerce.storefront_pricing_provider_missing",
+                "Storefront Pricing provider is unavailable",
+            ))
+        })
     }
 
     pub fn with_host_order_read_port(mut self, host: &rustok_api::HostRuntimeContext) -> Self {
@@ -420,13 +437,9 @@ pub async fn create_storefront_payment_collection(
         selected_shipping_option_id: cart.selected_shipping_option_id,
         shipping_selections: None,
     };
-    let pricing = in_process_pricing_read_port(
-        runtime.db_clone(),
-        runtime.event_bus(),
-        runtime.product_catalog_read_runtime(),
-    );
+    let pricing = runtime.pricing_read_port()?;
     let cart_update = crate::prepare_storefront_cart_context(
-        pricing.as_ref(),
+        pricing,
         pricing_context.clone(),
         &cart,
         input,
@@ -637,14 +650,10 @@ pub async fn select_storefront_shipping_option(
             StorefrontCheckoutRuntimeError::new("storefront shipping selection validation failed")
         })?;
     }
-    let pricing = in_process_pricing_read_port(
-        runtime.db_clone(),
-        runtime.event_bus(),
-        runtime.product_catalog_read_runtime(),
-    );
+    let pricing = runtime.pricing_read_port()?;
     let expected_country = input.country_code.clone();
     let command =
-        crate::prepare_storefront_cart_context(pricing.as_ref(), context.clone(), &cart, input)
+        crate::prepare_storefront_cart_context(pricing, context.clone(), &cart, input)
             .await
             .map_err(port_runtime_error)?;
     let updated = cart_storefront_port
