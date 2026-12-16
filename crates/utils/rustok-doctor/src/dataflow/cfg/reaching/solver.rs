@@ -815,13 +815,15 @@ pub(crate) fn visit_ordered_targets(
             let Some(state) = solution.at(node) else { return Ok(None); };
             work.charge(state.entries() + 1)?;
             let Some(origins) = state.origins_for(binding) else { return Ok(None); };
-            if origins.has_unknown() { return Ok(None); }
+            // Preserve a singleton may-origin; the selected relation checks
+            // whether an intervening effect makes that identity unusable.
             let Some(ids) = origins.candidates() else { return Ok(None); };
             if ids.len() != 1 { return Ok(None); }
             Ok(ids.first().copied().map(|id| (binding, id, node)))
         };
         let mut guards = Vec::new();
         let mut operations = Vec::new();
+        let mut unresolved_operations = false;
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
             if work.charge(129).is_err() { return true; }
             let id = NodeId(index);
@@ -864,12 +866,15 @@ pub(crate) fn visit_ordered_targets(
                     let Some(target) = select_operation(expression) else { continue; };
                     match operand(target, &mut work) {
                         Ok(Some(identity)) => operations.push((id, *expression, identity)),
-                        Ok(None) => incomplete = true,
+                        Ok(None) => unresolved_operations = true,
                         Err(_) => return true,
                     }
                 }
                 _ => {}
             }
+        }
+        if !guards.is_empty() && unresolved_operations {
+            incomplete = true;
         }
         for &(continuation, guard, (checked, checked_definition, check_node), validated_at, named) in &guards {
             for &(operation, expression, (target, target_definition, target_node)) in &operations {
@@ -917,6 +922,33 @@ pub(crate) fn visit_ordered_targets(
                     && checked_definition != target_definition
                     && (checked == target || analysis.root.shadows.get(&target) == Some(&checked))
                 {
+                    // An unknown effect on the successful route can rewrite
+                    // the target after validation. Exclude the selected sink
+                    // and its own call node: they are the operation being reviewed.
+                    let mut interrupted = false;
+                    for (index, barrier) in analysis.barriers.iter().enumerate() {
+                        if !barrier { continue; }
+                        let effect = NodeId(index);
+                        if effect == operation { continue; }
+                        if let NodeKind::Call(call) = &analysis.graph.nodes[index].kind
+                            && matches!(expression, syn::Expr::Try(value)
+                                if std::ptr::eq(*call, value.expr.as_ref()))
+                        {
+                            continue;
+                        }
+                        if work.charge(1).is_err() { return true; }
+                        let after_guard = match analysis.graph.may_reach(continuation, effect, &mut work) {
+                            Ok(value) => value,
+                            Err(_) => return true,
+                        };
+                        if !after_guard { continue; }
+                        let before_operation = match analysis.graph.may_reach(effect, operation, &mut work) {
+                            Ok(value) => value,
+                            Err(_) => return true,
+                        };
+                        if before_operation { interrupted = true; break; }
+                    }
+                    if interrupted { continue; }
                     // Only explicit whole-binding replacements with a
                     // literal or a different resolved direct local qualify.
                     let Some(definition) = analysis.definitions.get(target_definition.0) else { return true; };
