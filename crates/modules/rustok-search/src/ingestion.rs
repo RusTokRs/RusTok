@@ -144,31 +144,17 @@ impl SearchIngestionHandler {
         tenant_id: Uuid,
         product_id: Uuid,
     ) -> HandlerResult {
-        if let Some(driver) = self.product_projection_driver() {
-            driver.refresh_entity(tenant_id, "product", product_id).await
-        } else {
-            self.projector.upsert_product(tenant_id, product_id).await
-        }
-    }
-
-    async fn delete_product_projection(
-        &self,
-        tenant_id: Uuid,
-        product_id: Uuid,
-    ) -> HandlerResult {
-        if let Some(driver) = self.product_projection_driver() {
-            driver.delete_entity(tenant_id, "product", product_id).await
-        } else {
-            self.projector.delete_product(tenant_id, product_id).await
-        }
+        refresh_owner_entity(
+            self.product_projection_driver(),
+            tenant_id,
+            "product",
+            product_id,
+        )
+        .await
     }
 
     async fn rebuild_product_projection_scope(&self, tenant_id: Uuid) -> HandlerResult {
-        if let Some(driver) = self.product_projection_driver() {
-            driver.rebuild_tenant(tenant_id).await
-        } else {
-            self.projector.rebuild_product_scope(tenant_id).await
-        }
+        rebuild_owner_scope(self.product_projection_driver(), tenant_id).await
     }
 
     async fn handle_reindex_request(
@@ -390,7 +376,7 @@ impl EventHandler for SearchIngestionHandler {
 
     fn handles_contract(&self, payload: &ContractEventPayload) -> bool {
         match payload {
-            ContractEventPayload::InventoryReservation(_) => true,
+            ContractEventPayload::InventoryReservation(_) => self.product_projection_driver().is_some(),
             ContractEventPayload::LocalizedIndexRefresh(event) => self
                 .additional_drivers
                 .get(event.module_slug.as_str())
@@ -429,8 +415,7 @@ impl EventHandler for SearchIngestionHandler {
                 product_id,
                 ..
             }) => {
-                // Refetch current state, never apply a quantity/delta from this fact. This is
-                // the existing Search-owned Product facade, not Product's Index refresh ledger.
+                // Refetch current owner state; never apply a quantity/delta from this fact.
                 self.refresh_product_projection(envelope.tenant_id(), *product_id)
                     .instrument(tracing::info_span!(
                         "search.reservation_refetch",
@@ -453,14 +438,15 @@ impl EventHandler for SearchIngestionHandler {
             | DomainEvent::NodeUnpublished { .. }
             | DomainEvent::NodeDeleted { .. }
             | DomainEvent::BodyUpdated { .. }
+            | DomainEvent::CategoryCreated { .. }
             | DomainEvent::CategoryUpdated { .. }
-            | DomainEvent::ProductCreated { .. }
+            | DomainEvent::CategoryDeleted { .. } => true,
+            DomainEvent::ProductCreated { .. }
             | DomainEvent::ProductUpdated { .. }
             | DomainEvent::ProductPublished { .. }
             | DomainEvent::ProductUnpublished { .. }
             | DomainEvent::ProductArchived { .. }
             | DomainEvent::ProductDeleted { .. }
-
             | DomainEvent::ProductPrimaryCategoryChanged { .. }
             | DomainEvent::ProductCategoryAssignmentsChanged { .. }
             | DomainEvent::ProductAttributeValuesChanged { .. }
@@ -484,8 +470,8 @@ impl EventHandler for SearchIngestionHandler {
             | DomainEvent::VariantUpdated { .. }
             | DomainEvent::VariantDeleted { .. }
             | DomainEvent::InventoryUpdated { .. }
-            | DomainEvent::PriceUpdated { .. }
-            | DomainEvent::BlogPostPublished { .. }
+            | DomainEvent::PriceUpdated { .. } => self.product_projection_driver().is_some(),
+            DomainEvent::BlogPostPublished { .. }
             | DomainEvent::BlogPostUnpublished { .. }
             | DomainEvent::BlogPostUpdated { .. }
             | DomainEvent::BlogPostArchived { .. }
@@ -526,7 +512,7 @@ impl EventHandler for SearchIngestionHandler {
                     .is_some_and(|source| self.additional_drivers.contains_key(source))
                     || target_type == "search"
                     || target_type == "content"
-                    || target_type == "product"
+                    || (target_type == "product" && self.product_projection_driver().is_some())
                     || target_type == "blog"
                     || (self.forum_driver.is_some()
                         && target_id.is_some()
@@ -642,10 +628,16 @@ impl EventHandler for SearchIngestionHandler {
                         .upsert_node(envelope.tenant_id, *target_id)
                         .await
                 }
-                DomainEvent::CategoryUpdated { category_id } => {
+                DomainEvent::CategoryCreated { category_id }
+                | DomainEvent::CategoryUpdated { category_id }
+                | DomainEvent::CategoryDeleted { category_id } => {
                     self.projector
                         .reindex_category(envelope.tenant_id, *category_id)
-                        .await
+                        .await?;
+                    // Taxonomy moves and lifecycle changes can alter the active ancestor
+                    // set for many Products, so rebuild the owner scope rather than
+                    // guessing which documents were affected.
+                    self.rebuild_product_projection_scope(envelope.tenant_id).await
                 }
                 DomainEvent::ProductCreated { product_id }
                 | DomainEvent::ProductUpdated { product_id }
@@ -665,7 +657,7 @@ impl EventHandler for SearchIngestionHandler {
                         .await
                 }
                 DomainEvent::ProductDeleted { product_id } => {
-                    self.delete_product_projection(envelope.tenant_id, *product_id)
+                    self.refresh_product_projection(envelope.tenant_id, *product_id)
                         .await
                 }
                 DomainEvent::ProductAttributeCreated { .. }
@@ -821,7 +813,11 @@ mod tests {
             kind: "page".to_string(),
             author_id: None,
         }));
-        assert!(handler.handles(&DomainEvent::ProductUpdated {
+        assert!(!handler.handles(&DomainEvent::ProductUpdated {
+            product_id: Uuid::new_v4(),
+        }));
+        assert!(!handler.handles(&DomainEvent::VariantUpdated {
+            variant_id: Uuid::new_v4(),
             product_id: Uuid::new_v4(),
         }));
         assert!(handler.handles(&DomainEvent::ReindexRequested {
@@ -1038,8 +1034,10 @@ fn projector_operation_for_event(event: &DomainEvent) -> &'static str {
         | DomainEvent::NodeUpdated { .. }
         | DomainEvent::NodePublished { .. }
         | DomainEvent::NodeUnpublished { .. } => "upsert_node",
-        DomainEvent::CategoryUpdated { .. } => "reindex_category",
-        DomainEvent::ProductDeleted { .. } => "delete_product_projection",
+        DomainEvent::CategoryCreated { .. }
+        | DomainEvent::CategoryUpdated { .. }
+        | DomainEvent::CategoryDeleted { .. } => "refresh_category_projection_scopes",
+        DomainEvent::ProductDeleted { .. } => "refresh_product_projection",
         DomainEvent::ProductCreated { .. }
         | DomainEvent::ProductUpdated { .. }
         | DomainEvent::ProductPublished { .. }
@@ -1145,14 +1143,34 @@ mod reservation_contract_tests {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("in-memory sqlite");
-        let handler = SearchIngestionHandler::new(db);
+        let handler = SearchIngestionHandler::new(db.clone())
+            .with_additional_projection_sources(&db, vec![Arc::new(TestCommerceSearchSource)]);
         let product_id = Uuid::from_u128(502);
         let variant_id = Uuid::from_u128(503);
 
+        assert!(handler.handles(&DomainEvent::VariantCreated {
+            variant_id,
+            product_id,
+        }));
         assert!(handler.handles(&DomainEvent::VariantUpdated {
             variant_id,
             product_id,
         }));
+        assert!(handler.handles(&DomainEvent::VariantDeleted {
+            variant_id,
+            product_id,
+        }));
+        assert!(handler.handles(&DomainEvent::ProductDeleted { product_id }));
+        assert!(handler.handles(&DomainEvent::CategoryCreated {
+            category_id: Uuid::new_v4(),
+        }));
+        assert!(handler.handles(&DomainEvent::CategoryDeleted {
+            category_id: Uuid::new_v4(),
+        }));
+        assert_eq!(
+            projector_operation_for_event(&DomainEvent::ProductDeleted { product_id }),
+            "refresh_product_projection",
+        );
         assert!(handler.handles(&DomainEvent::ProductCategoryAssignmentsChanged {
             product_id,
         }));

@@ -336,11 +336,15 @@ Each one has a follow-up task in
   source/evidence gates for the query ports do not establish a remote provider host.
   Query-time access to Index projections, event replay and mounted consumer paths
   remain [isolation gates](docs/implementation-plan.md#deployment-and-connector-boundary).
-- Explicit sealed Inventory reservation refetch and PostgreSQL product-scope serialization are
-  source-wired, with two new definitions uncompiled/unrun. Actual concurrent refresh/rebuild/
-  delete, relay/Iggy/restart/lag convergence is unverified. The existing direct-table stock
-  projection is not an owner-read API, generic Index source/revision or backorder/channel
-  sellability proof. See the [API](CRATE_API.md#inventory-reservation-refetch-2026-11-01-source-only).
+- Product documents now have one writer: the registered Product owner source through
+  SearchProjectionDriver. Product/Variant events refetch current owner facts, Product
+  deletion is a refetch (so delayed deletes cannot erase republication), and taxonomy
+  category lifecycle events rebuild the Product scope. Entity deletion now shares the
+  source/tenant transaction lock with refresh and rebuild. Product channel repair also
+  rebuilds through the owner source. These changes are source-only and uncompiled/unrun;
+  concurrent PostgreSQL convergence, channel withdrawal without a Product event and
+  locale/channel admission remain unverified. Query-time Index-table references remain
+  a separate cutover gate.
 - The Forum-only Search filters are owner-side. `storefrontSearch` accepts no Forum
   argument: author, tag, solved-state, locale, inclusive published-date and trusted
   current-channel narrowing are owned by the Forum read surface

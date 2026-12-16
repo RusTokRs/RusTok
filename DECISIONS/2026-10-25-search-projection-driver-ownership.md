@@ -69,11 +69,12 @@ would force every module to reimplement the same transactional replacement.
   whose `source_module` matches its own `source_module()`; a foreign or
   non-public document fails the whole scope replacement.
 - A scope replacement is atomic and can never remove another module's documents.
-- The legacy direct Content and Commerce projectors identify their rows by the
-  canonical `node:<uuid>:<locale>` and `product:<uuid>:<locale>` keys, together
-  with their entity type and, for Commerce, its source module. These key shapes
-  are reserved at the generic driver boundary. Entity-type names remain local to
-  each source, so a native module can project its own `node` or `product`.
+- The direct Content projector identifies legacy rows by the canonical
+  `node:<uuid>:<locale>` key. Product's former direct key
+  `product:<uuid>:<locale>` remains reserved for handoff cleanup and diagnostics;
+  new Product documents are written by the registered `commerce` source with
+  source-qualified keys. Entity-type names remain local to each source, so a
+  native module can project its own `node` or `product`.
 - A registered source normally preserves direct-projector rows during scope and
   entity replacement. It may explicitly opt into replacing its own legacy key
   namespace through `replaces_legacy_document_keys()`. The driver still scopes
@@ -147,10 +148,13 @@ previous scope untouched. A single-entity refresh uses the same shape without th
 stage table: delete the exact `(tenant, source_module, entity_type, document_id)`
 rows, insert the entity's locale documents, commit.
 
-The driver itself takes no advisory lock and owns no queue; a scope must have one
-writer, which the owning module's ingestion path is responsible for. Cross-process
-serialisation for the Forum projection lives in `forum_inbox`
-(`pg_try_advisory_xact_lock`), not here.
+For sources that declare a `reindex_entity_type`, the driver acquires a
+per-tenant/source `pg_advisory_xact_lock` before reading owner state and keeps
+the lock through replacement. Entity refresh, entity deletion and tenant
+rebuild therefore serialize on the same scope. Sources without a reindex entity
+type use a normal transaction and rely on their owning event coordinator for
+serialization. The driver owns no queue; durable event delivery remains with
+the owner/host ingestion path.
 
 ## Context dimensions
 
@@ -180,9 +184,10 @@ with the module ingestion path:
 - module disable and tenant deletion call `delete_tenant`, which deletes only
   that module's rows.
 
-Search's direct Content and Commerce projectors use the same stored identity for
-deletion, bootstrap, diagnostics, and channel repair. Registered sources,
-including Blog, replace scopes through the module-scoped driver.
+The direct Content projector uses its legacy node identity for Content deletion
+and bootstrap. Product diagnostics and legacy channel repair may still identify
+old `product:` keys, but all Product refresh, deletion and rebuild writes now
+flow through the registered Commerce source and module-scoped driver.
 
 Events are projection invalidation signals, not Search document payloads: Search
 re-reads the current owner source and replaces the affected scope. An event-free
@@ -242,7 +247,8 @@ transaction.
   exactly like every public Blog read, and the author name comes from the Profiles
   `ProfileSummaryReader` port instead of a `LEFT JOIN users`, so a profile whose
   visibility forbids public presentation can no longer leak its account name into
-  Search. `projector_core.rs` (content/product) is the single remaining private writer.
+  Search. `projector_core.rs` is the single remaining private writer, and it writes
+Content documents only; Product has moved to the registered source driver.
 - The author projection is a `Tenant` rebuild, not a new refresh scope: a source cannot
   enumerate "the documents of one author" when the author is a related owner entity, and
   Search must not filter stored rows by a payload key it does not own. Widening it is

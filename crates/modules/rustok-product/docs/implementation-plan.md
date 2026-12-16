@@ -2458,3 +2458,22 @@ The following remediations from the product module audit are codified in code an
 - Category Media retention continuation: added the narrow Taxonomy confirmed-retain contract and Distribution adapter using one explicitly supplied MediaAssetPorts pair. Retain uses a stable assignment-scoped operation key; both returned receipt and fresh exact lookup must match tenant, asset, assignment and Taxonomy namespace. Missing, mismatched or duplicate confirmation refuses admission; errors never trigger release. Source tests cover exact confirmation and nil identity, unrun. No automatic host registration, active writer or hold acquisition on existing category commands; paired delivery admission, owner namespace authorization, transaction publication, detachment subscriber and backfill still pending.
 
 - Category retention preparation: explicit deployment binding ties public delivery and paired asset ports; host publication requires identity equality with selected capabilities, without local fallback. No deployment seeds it automatically. A temporary Taxonomy storage fence blocks changes to populated assignment/asset pairs and deletion (including cascades), while legacy unprotected slots and unrelated metadata remain writable. The future coordinated detachment migration must replace the fence atomically with the actual writer/subscriber contract. Regression source extended; no tests or migration execution. No existing command acquires holds yet.
+
+
+## Search owner-driver continuation (2026-12-16)
+
+Product's Search source is now the only Product document writer. Search
+materializes the registered `commerce` source through
+`SearchProjectionDriver`; the direct Commerce SQL writer and ingestion
+fallback have been removed. Product and Variant invalidation re-read current
+owner facts, Product deletion is also a refetch, and Taxonomy category
+create/update/delete events rebuild the Product owner scope. Product channel
+repair uses the same registered source and driver. Entity deletion is serialized
+with refresh/rebuild by the tenant/source transaction lock.
+
+This is source-only progress. Cargo and PostgreSQL execution were unavailable,
+so compilation, tests, existing-tenant coverage and event convergence remain
+unverified. The Search query engine still references retired Index category
+and attribute tables; no serving-query switch or tenant-wide rebuild has been
+performed. Do not serve the new Product facets until the bounded owner rebuild,
+coverage checks and PostgreSQL query tests pass.

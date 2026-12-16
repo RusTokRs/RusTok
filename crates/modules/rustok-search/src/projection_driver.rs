@@ -283,10 +283,9 @@ impl SearchProjectionDriver {
 
     /// Removes the stored documents of one entity without asking the source.
     ///
-    /// A lifecycle event that reports the entity as gone (unpublished, deleted) must
-    /// not depend on the source still being able to resolve it: the owner already
-    /// told Search the entity left the public corpus, so the stored rows are deleted
-    /// in the same scoped way a refresh would replace them.
+    /// This uses the same per-tenant/source transaction lock as refresh and rebuild.
+    /// Use it only when the lifecycle event is authoritative; Product lifecycle
+    /// events deliberately refetch current owner state to tolerate delayed delivery.
     pub(crate) async fn delete_entity(
         &self,
         tenant_id: Uuid,
@@ -302,9 +301,13 @@ impl SearchProjectionDriver {
         }
         validate_entity_type(entity_type)?;
         let started_at = Instant::now();
-        let result = self
-            .delete_entity_in(&self.db, tenant_id, entity_type, entity_id)
-            .await;
+        let result = async {
+            let tx = self.begin_scope_transaction(tenant_id).await?;
+            self.delete_entity_in(&tx, tenant_id, entity_type, entity_id)
+                .await?;
+            tx.commit().await.map_err(Error::Database)
+        }
+        .await;
         record_operation(
             "delete_projection_entity",
             self.source_module(),

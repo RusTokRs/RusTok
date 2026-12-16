@@ -5,10 +5,9 @@
  *
  * `search_documents` is Search storage, but which rows exist is the owner's decision.
  * That is why the only Search-side writer must be `SearchProjectionDriver`, scoped by
- * `source.source_module()` and never by a hard-coded module name. Pages, Docs and Blog
- * were migrated onto the driver and their private copies were deleted; Content/Product
- * still composes its own statements, and it is listed below so the remaining debt is
- * explicit. A *new* private writer fails this guard instead of spreading silently, and
+ * `source.source_module()` and never by a hard-coded module name. Pages, Docs, Blog and Product
+ * are migrated onto the driver; Content is the only remaining private writer and is
+ * listed below so the remaining debt is explicit. A *new* private writer fails this guard instead of spreading silently, and
  * an allowlist entry that stops writing fails too: the list may only shrink.
  *
  * Run: `node scripts/verify/verify-search-projection-writer-boundary.mjs`
@@ -40,7 +39,7 @@ const OWNER_WRITE =
  * writer for one table.
  */
 const remainingPrivateWriters = new Map([
-  ["projector_core.rs", "Content/Product documents are composed here"],
+  ["projector_core.rs", "Content documents are composed here"],
 ]);
 
 /** Files that must not come back: they were copies of the driver. */
@@ -132,6 +131,9 @@ for (const retired of [
   "PagesSearchProjector",
   "DocsSearchProjector",
   "BlogSearchProjector",
+  "self.projector.upsert_product",
+  "self.projector.delete_product",
+  "self.projector.rebuild_product_scope",
 ]) {
   if (ingestion.includes(retired)) {
     fail(
@@ -141,13 +143,28 @@ for (const retired of [
   }
 }
 
+const coreProjector = read(`${srcDir}/projector_core.rs`);
+for (const retired of [
+  "upsert_product_documents_in",
+  "rebuild_product_scope",
+  "FROM products p",
+  "JOIN product_translations",
+  "FROM product_variants",
+  "FROM inventory_items",
+  "FROM prices pr",
+]) {
+  if (coreProjector.includes(retired)) {
+    fail(`${srcDir}/projector_core.rs still reads or writes Product-owned data: ${retired}`);
+  }
+}
+
 if (failures.length > 0) {
   console.error("Search projection writer boundary verification failed:");
   for (const failure of failures) console.error(`- ${failure}`);
   process.exitCode = 1;
 } else {
   console.log(
-    "Search owns one neutral projection writer; only the documented Content/Product " +
+    "Search owns one neutral projection writer; only the documented Content " +
       "private statements remain.",
   );
 }

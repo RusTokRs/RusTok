@@ -9,10 +9,26 @@ fn active_tenant_rebuild_preserves_external_scopes_and_eliminates_destructive_de
     assert!(SEARCH_LIB.contains("mod projector_core;"));
     assert!(!SEARCH_LIB.contains("pub mod projector_core;"));
     assert!(ACTIVE_PROJECTOR.contains("self.core.rebuild_tenant(tenant_id).await"));
-    assert!(CORE_PROJECTOR.contains("self.rebuild_content_scope(tenant_id).await?"));
-    assert!(CORE_PROJECTOR.contains("self.rebuild_product_scope(tenant_id).await"));
+    assert!(CORE_PROJECTOR.contains("self.rebuild_content_scope(tenant_id).await"));
+    assert!(!CORE_PROJECTOR.contains("rebuild_product_scope"));
+    assert!(!CORE_PROJECTOR.contains("upsert_product_documents_in"));
+    assert!(INGESTION.contains("self.product_projection_driver()"));
     assert!(!ACTIVE_PROJECTOR.contains("DELETE FROM search_documents WHERE tenant_id = $1\""));
     assert!(!CORE_PROJECTOR.contains("DELETE FROM search_documents WHERE tenant_id = $1\""));
+}
+
+#[test]
+fn entity_delete_uses_the_owner_scope_lock_and_transaction() {
+    let delete = PROJECTION_DRIVER
+        .split("pub(crate) async fn delete_entity(")
+        .nth(1)
+        .unwrap()
+        .split("pub(crate) async fn delete_tenant(")
+        .next()
+        .unwrap();
+    assert!(delete.contains("self.begin_scope_transaction(tenant_id).await?"));
+    assert!(delete.contains("self.delete_entity_in(&tx"));
+    assert!(delete.contains("tx.commit().await.map_err(Error::Database)"));
 }
 
 #[test]
@@ -57,7 +73,8 @@ fn full_ingestion_rebuild_keeps_source_order_and_atomic_external_replacements() 
 
 #[test]
 fn bootstrap_presence_check_ignores_external_only_documents() {
-    assert!(CORE_PROJECTOR.contains("{CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL}"));
+    assert!(CORE_PROJECTOR.contains("CORE_NODE_SCOPE_SQL"));
+    assert!(!CORE_PROJECTOR.contains("CORE_PRODUCT_SCOPE_SQL"));
     assert!(ACTIVE_PROJECTOR.contains("sd.document_key = CONCAT('node:'"));
     assert!(ACTIVE_PROJECTOR.contains("sd.document_key = CONCAT('product:'"));
     assert!(PROJECTION_DRIVER.contains("NOT ({CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL})"));

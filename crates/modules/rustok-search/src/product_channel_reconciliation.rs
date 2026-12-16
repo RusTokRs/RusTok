@@ -2,9 +2,10 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use uuid::Uuid;
 
 use rustok_core::{Error, Result};
+use rustok_search_ports::embedded::SearchProjectionSource;
 
 use crate::{
-    SearchProjector,
+    projection_driver::SearchProjectionDriver,
     projector::{CORE_PRODUCT_SCOPE_SQL, LEGACY_CHANNEL_VISIBILITY_SQL},
 };
 
@@ -17,22 +18,27 @@ pub struct ProductChannelProjectionSweepReport {
     pub rebuilt_tenants: usize,
 }
 
-#[derive(Clone)]
+/// Repairs legacy or incomplete Product documents from the registered owner source.
 pub struct ProductChannelProjectionReconciler {
     db: DatabaseConnection,
-    projector: SearchProjector,
+    source: std::sync::Arc<dyn SearchProjectionSource>,
+    driver: SearchProjectionDriver,
 }
 
 impl ProductChannelProjectionReconciler {
-    pub fn new(db: DatabaseConnection) -> Self {
+    pub fn new(
+        db: DatabaseConnection,
+        source: std::sync::Arc<dyn SearchProjectionSource>,
+    ) -> Self {
         Self {
-            projector: SearchProjector::new(db.clone()),
+            driver: SearchProjectionDriver::new(db.clone(), source.clone()),
             db,
+            source,
         }
     }
 
     pub fn supports_background_reconciliation(&self) -> bool {
-        self.db.get_database_backend() == DbBackend::Postgres
+        self.db.get_database_backend() == DbBackend::Postgres && self.source.is_available()
     }
 
     pub async fn sweep_due(
@@ -41,7 +47,8 @@ impl ProductChannelProjectionReconciler {
     ) -> Result<ProductChannelProjectionSweepReport> {
         if !self.supports_background_reconciliation() {
             return Err(Error::External(
-                "Product channel projection reconciliation requires PostgreSQL".to_string(),
+                "Product channel projection reconciliation requires an available Product owner source on PostgreSQL"
+                    .to_string(),
             ));
         }
 
@@ -50,7 +57,17 @@ impl ProductChannelProjectionReconciler {
             DbBackend::Postgres,
             format!(
                 "SELECT DISTINCT sd.tenant_id FROM search_documents sd
-                 WHERE {CORE_PRODUCT_SCOPE_SQL} AND {LEGACY_CHANNEL_VISIBILITY_SQL}
+                 WHERE {CORE_PRODUCT_SCOPE_SQL}
+                    OR (
+                        sd.source_module = 'commerce' AND sd.entity_type = 'product'
+                        AND (
+                            jsonb_typeof(sd.facets -> 'category_ids') IS DISTINCT FROM 'array'
+                            OR jsonb_typeof(sd.facets -> 'attribute_values') IS DISTINCT FROM 'array'
+                            OR jsonb_typeof(sd.payload -> 'variant_axes') IS DISTINCT FROM 'array'
+                            OR jsonb_typeof(sd.payload -> 'variant_commerce') IS DISTINCT FROM 'array'
+                            OR {LEGACY_CHANNEL_VISIBILITY_SQL}
+                        )
+                    )
                  ORDER BY sd.tenant_id LIMIT $1"
             ),
             vec![(tenant_limit as i64).into()],
@@ -75,7 +92,7 @@ impl ProductChannelProjectionReconciler {
             if tenant_id.is_nil() {
                 continue;
             }
-            self.projector.rebuild_product_scope(tenant_id).await?;
+            self.driver.rebuild_tenant(tenant_id).await?;
             report.rebuilt_tenants += 1;
         }
         Ok(report)

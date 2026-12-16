@@ -1,17 +1,18 @@
 #[test]
-fn product_channel_json_path_is_escaped_for_format_macro() {
+fn product_owner_sql_is_not_embedded_in_search_core_projector() {
     let source = include_str!("../src/projector_core.rs");
-    let escaped_path = "p.metadata #> '{{channel_visibility,allowed_channel_slugs}}'";
-
-    assert_eq!(
-        source.matches(escaped_path).count(),
-        2,
-        "both executable JSON-path uses inside format! must escape literal braces"
-    );
-    assert!(
-        !source
-            .lines()
-            .any(|line| line.trim() == "p.metadata #> '{channel_visibility,allowed_channel_slugs}'"),
-        "an unescaped executable JSON path would make rustok-search fail to compile"
-    );
+    for retired_read in [
+        "upsert_product_documents_in",
+        "rebuild_product_scope",
+        "FROM products p",
+        "JOIN product_translations",
+        "FROM product_variants",
+        "FROM inventory_items",
+        "FROM prices pr",
+    ] {
+        assert!(
+            !source.contains(retired_read),
+            "Search projector_core must not read or write Product-owned data: {retired_read}"
+        );
+    }
 }

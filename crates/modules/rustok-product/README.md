@@ -91,15 +91,20 @@ Product registers its Search projection source factory and constructs
 owner documents from the embedded catalog runtime. Unavailable runtime input
 is an explicit error, not an empty catalog. Documents include category and
 normalized attribute facts in their facets as well as the existing payload.
-The complete single-writer cutover is not established: Search still has its
-legacy Commerce read path and retired Index-table references. The owner input now derives per-SKU channel availability
-from Inventory's channel-scoped stock evidence and Product's backorder policy,
-preserving missing stock proof without exporting raw counts. It also carries
-channel-selected base prices, not personalized or tiered quotes. Product
-publication and channel visibility facts do not replace Search's separate
-declared-corpus serving admission. Product, Pricing, Inventory, Taxonomy, locale
-and channel changes still need complete owner-driven refresh coverage before
-the new source can serve.
+Search now writes Product documents only through the registered Product owner
+source and `SearchProjectionDriver`; the direct Commerce SQL writer and its
+fallback have been removed. Product/Variant invalidation, Product deletion
+refetch, taxonomy category lifecycle rebuilds and driver-locked entity deletion
+are source-wired. Existing Product documents still require bounded owner rebuild
+and PostgreSQL verification. The query engine still references retired Index
+category/attribute tables, so category filters, attribute filters, facets and
+sorting have not switched to owner facets. The owner input derives per-SKU
+channel availability from Inventory's channel-scoped stock evidence and
+Product's backorder policy, preserving missing stock proof without exporting
+raw counts. It also carries channel-selected base prices, not personalized or
+tiered quotes. Product publication and channel visibility facts do not replace
+Search's separate declared-corpus serving admission; channel withdrawal without
+a Product event and complete locale/channel refresh coverage remain open.
 
 Both mounted category workspaces still lack complete category update/reparent/delete
 and direct localized SEO authoring. The selected Product schema ports and Commerce

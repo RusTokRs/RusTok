@@ -91,20 +91,25 @@
 - `StorefrontChannelAuthorityError` and `ForumSearchContractIngressError` for domain-specific contract violations.
 - A policy that returns an unrequested id, a duplicate id, or more ids than it received is an invariant violation, not a partial result.
 
-## Inventory reservation refetch (2026-11-01; source only)
+## Product owner projection and Inventory reservation refetch (2026-12-16; source only)
 
-`SearchIngestionHandler` explicitly opts into sealed `InventoryReservationEvent::Changed` and
-calls the existing Product projector using envelope tenant and stable Product identity. Other
-bounded families are not treated as Product refreshes. It reads fresh persisted stock, never
-payload arithmetic, a fabricated root event or a Product revision. Production Search registration
-exists in Distribution and the server module registry.
+`SearchIngestionHandler` routes Product lifecycle, Variant, Inventory and Price
+invalidations through the registered `ProductSearchProjectionSource` and
+`SearchProjectionDriver`. The driver reads current Product-owned catalog facts and
+replaces only the `commerce/product` scope. ProductDeleted is also a refetch rather
+than an unconditional delete, so a delayed delete cannot erase a later republication.
+Taxonomy category create/update/delete events rebuild the Product owner scope.
 
-Product upsert, product-scope rebuild and delete share a PostgreSQL transaction advisory lock
-per tenant product scope, acquired before fresh reads under READ COMMITTED. A waiter does not
-reuse a pre-lock repeatable snapshot. Tenant filters remain authoritative even on hash collision.
-Stock subtraction uses bigint before SUM. Root product paths share this serialization; root
-fanout itself remains best-effort. The refetch is an existing **direct-table projection**, not
-an Inventory owner-read API or generic Index's owned source/revision contract; positive stock
-is not backorder/channel sellability. Two new definitions are uncompiled/unrun. PostgreSQL
-ordering/rebuild/delete, real relay/Iggy/restart and generic Index remain open; see the
-[Inventory source packet](../rustok-inventory/contracts/evidence/reservation-events-source.json).
+Entity refresh, entity deletion and tenant rebuild use the same per-tenant/source
+PostgreSQL transaction advisory lock for sources that declare a reindex entity type.
+Product channel repair also materializes the registered owner source and rebuilds
+through the driver. Search's direct Commerce SQL writer and ingestion fallback have
+been removed; the direct Content projector remains.
+
+This is source-only. Cargo and PostgreSQL execution have not been confirmed, and
+concurrent relay/restart convergence, channel withdrawal without a Product event,
+and complete locale/channel admission remain open. The query engine still contains
+retired Index category/attribute table references. Existing Product documents have
+not had a tenant-wide owner rebuild, and no serving-query switch has occurred. Do
+not enable owner-facet filtering until the rebuild, coverage checks and PostgreSQL
+query tests pass.

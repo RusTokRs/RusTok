@@ -101,7 +101,7 @@ function withFixture(options, assertion) {
   }
 }
 
-test("accepts the migrated tree with the one documented private writer", () => {
+test("accepts the migrated tree with only the Content private writer", () => {
   withFixture({}, ({ status, stdout, stderr }) => {
     assert.equal(status, 0, stderr);
     assert.match(stdout, /one neutral projection writer/);
@@ -114,6 +114,16 @@ test("rejects the Blog projector as a new private writer", () => {
     ({ status, stderr }) => {
       assert.equal(status, 1);
       assert.match(stderr, /blog_projector\.rs was replaced by projection_driver\.rs/);
+    },
+  );
+});
+
+test("rejects Product-owned SQL inside the remaining Content projector", () => {
+  withFixture(
+    { files: { "projector_core.rs": `${PRIVATE_WRITER}\nSELECT * FROM products p;` } },
+    ({ status, stderr }) => {
+      assert.equal(status, 1);
+      assert.match(stderr, /projector_core\.rs still reads or writes Product-owned data: FROM products p/);
     },
   );
 });

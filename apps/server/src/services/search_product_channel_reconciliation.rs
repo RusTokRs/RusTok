@@ -63,19 +63,28 @@ pub fn start_product_channel_projection_reconciliation_if_ready(
         return Ok(());
     }
 
-    let scopes = ctx
-        .shared_get::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
-        .and_then(|extensions| {
-            extensions
-                .get::<rustok_search::SearchNativeProjectionScopes>()
-                .copied()
-        })
-        .ok_or_else(|| Error::Message("Search projection scopes are unavailable".to_string()))?;
-    if !scopes.product {
+    let Some(extensions) =
+        ctx.shared_get::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
+    else {
         return Ok(());
+    };
+    let Some(registry) =
+        rustok_search::search_projection_source_registry_from_extensions(&extensions)
+    else {
+        return Ok(());
+    };
+    let Some(source) = registry.build_with_extensions("commerce", ctx.db_clone(), &extensions)
+    else {
+        return Ok(());
+    };
+    if !source.is_available() {
+        return Err(Error::Message(
+            "Product Search channel reconciliation has no available Product owner runtime"
+                .to_string(),
+        ));
     }
 
-    let reconciler = ProductChannelProjectionReconciler::new(ctx.db_clone());
+    let reconciler = ProductChannelProjectionReconciler::new(ctx.db_clone(), source);
     if !reconciler.supports_background_reconciliation() {
         tracing::info!(
             "Product Search channel projection reconciliation not started: PostgreSQL backend is required"

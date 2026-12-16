@@ -8,14 +8,15 @@ use rustok_telemetry::metrics;
 
 use crate::projector_core;
 
-// Core rows predate module-namespaced keys. The legacy document key, together
-// with its type, identifies the writer even when an external type has the same name.
+// Content still writes its legacy node keys. Product's former direct key is
+// retained only for handoff cleanup, diagnostics and protection from other sources.
 pub(crate) const CORE_NODE_SCOPE_SQL: &str = "(sd.entity_type = 'node' AND \
     sd.document_key = CONCAT('node:', sd.document_id::text, ':', sd.locale))";
 pub(crate) const CORE_PRODUCT_SCOPE_SQL: &str = "(sd.source_module = 'commerce' AND \
     sd.entity_type = 'product' AND \
     sd.document_key = CONCAT('product:', sd.document_id::text, ':', sd.locale))";
 
+// Used only to detect legacy/incomplete Product documents for owner-driven repair.
 pub(crate) const LEGACY_CHANNEL_VISIBILITY_SQL: &str =
     "sd.payload #> '{channel_visibility,allowed_channel_slugs}' IS NULL";
 
@@ -27,29 +28,30 @@ pub(crate) fn is_reserved_core_document_key(key: &str) -> bool {
         && parts.next().is_none()
 }
 
-/// Native search scopes selected by the deployment's registered owners.
+/// Native owner scopes selected by the deployment. Product is selected for
+/// consistency diagnostics; its documents are written only by SearchProjectionDriver.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SearchNativeProjectionScopes {
     pub content: bool,
+    /// Enables Product owner consistency diagnostics; it does not enable a
+    /// SearchProjector Product writer.
     pub product: bool,
 }
 
 impl SearchNativeProjectionScopes {
-    /// Historical behavior for callers that construct a projector explicitly
-    /// outside a deployment composition.
+    /// Selects both native consistency scopes for explicit compositions.
+    /// SearchProjector itself writes Content only; Product uses the owner driver.
     pub const ALL: Self = Self {
         content: true,
         product: true,
     };
 }
 
-/// Search-owned projector facade.
+/// Search-owned Content projector facade.
 ///
-/// Tenant rebuilds replace only the direct `node` and `product` scopes owned by
-/// this projector. External Blog, Forum and future registered projection scopes
-/// remain untouched until their own projectors complete an atomic replacement.
-/// This prevents an early core rebuild commit from deleting the previous value
-/// of a later source when that source subsequently fails.
+/// Tenant rebuilds replace only the direct `node` scope. Product, Blog, Forum
+/// and other registered owner sources replace their own documents through
+/// SearchProjectionDriver.
 #[derive(Clone)]
 pub struct SearchProjector {
     core: projector_core::SearchProjector,
@@ -69,14 +71,14 @@ impl SearchProjector {
         }
     }
 
-    /// Bootstraps the scopes owned by this projector even when an external source
-    /// has already populated the shared Search document store.
+    /// Bootstraps only the direct Content scope even when external sources have
+    /// already populated the shared Search document store.
     pub async fn ensure_bootstrap(&self, tenant_id: Uuid) -> Result<()> {
         self.core.ensure_bootstrap(tenant_id).await
     }
 
-    /// Replaces the direct Search-owned scopes without deleting documents owned
-    /// by Blog, Forum or future projection-source stages.
+    /// Rebuilds the direct Content scope. Registered owner sources are rebuilt
+    /// separately by the ingestion coordinator.
     pub async fn rebuild_tenant(&self, tenant_id: Uuid) -> Result<()> {
         let started_at = Instant::now();
         let result = self.core.rebuild_tenant(tenant_id).await;
@@ -86,10 +88,6 @@ impl SearchProjector {
 
     pub async fn rebuild_content_scope(&self, tenant_id: Uuid) -> Result<()> {
         self.core.rebuild_content_scope(tenant_id).await
-    }
-
-    pub async fn rebuild_product_scope(&self, tenant_id: Uuid) -> Result<()> {
-        self.core.rebuild_product_scope(tenant_id).await
     }
 
     pub async fn upsert_node(&self, tenant_id: Uuid, node_id: Uuid) -> Result<()> {
@@ -126,13 +124,7 @@ impl SearchProjector {
         self.core.reindex_category(tenant_id, category_id).await
     }
 
-    pub async fn upsert_product(&self, tenant_id: Uuid, product_id: Uuid) -> Result<()> {
-        self.core.upsert_product(tenant_id, product_id).await
-    }
 
-    pub async fn delete_product(&self, tenant_id: Uuid, product_id: Uuid) -> Result<()> {
-        self.core.delete_product(tenant_id, product_id).await
-    }
 }
 
 fn record_scope_preserving_rebuild(tenant_id: Uuid, result: &Result<()>, started_at: Instant) {
@@ -147,7 +139,7 @@ fn record_scope_preserving_rebuild(tenant_id: Uuid, result: &Result<()>, started
         Ok(()) => tracing::info!(
             tenant_id = %tenant_id,
             duration_ms = started_at.elapsed().as_millis() as u64,
-            "Search-owned tenant scopes rebuilt without deleting external projections"
+            "Search Content scope rebuilt without deleting external projections"
         ),
         Err(error) => tracing::error!(
             tenant_id = %tenant_id,

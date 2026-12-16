@@ -152,19 +152,40 @@ compilation and tests are unverified. No serving-query switch or tenant rebuild
 was performed. The single-writer handoff, channel/locale admission parity,
 retired Index SQL replacement and clean-schema runtime checks remain open.
 
+Product/Search owner-driver continuation (2026-12-16): Search's direct
+Commerce SQL writer and Product fallback paths have been removed; Product is
+written only by the registered `commerce` source through
+`SearchProjectionDriver`. Product and Variant events refetch the parent
+Product's current owner facts. ProductDeleted also refetches instead of blindly
+deleting, so a delayed delete cannot erase a later republication. Taxonomy
+CategoryCreated/Updated/Deleted events rebuild the Product owner scope, while
+Product membership and Variant changes refresh the affected Product. Entity
+deletion now uses the same per-tenant/source transaction lock as refresh and
+rebuild. Product channel repair resolves the registered source and uses the
+driver; its bounded sweep also finds legacy Product keys and incomplete
+category/attribute/variant payload shapes. Static writer and source-contract
+guards were updated. Cargo/PostgreSQL remain unavailable here: no compile,
+test, tenant-wide rebuild or runtime convergence is claimed. The query engine
+still references retired Index tables; no serving-query switch has occurred.
+
 - [ ] Complete related-owner invalidation for Taxonomy category moves,
       activation/deletion and Product membership changes. Product now reads
-      direct plus active ancestor category IDs, but event fanout must refresh all
-      affected documents. Product resolves schema and channel overrides,
-      explicit false flags, localized values and typed numeric sort keys.
+      direct plus active ancestor category IDs. Taxonomy category lifecycle events
+      now rebuild the Product scope; Product membership and Variant changes
+      refresh the affected Product. Channel withdrawal without a Product event,
+      complete locale/channel admission parity and replay convergence remain open.
+      Product resolves schema and channel overrides, explicit false flags,
+      localized values and typed numeric sort keys.
       Keep global and channel-specific values distinct. Publish only facts
       authorized for the public corpus.
-- [ ] Replace the relevant [Commerce projection reads](../src/projector_core.rs)
-      with owner contracts. Update [ingestion](../src/ingestion.rs), deletes
-      and rebuilds under the same scope lock. Preserve tenant, source,
-      product and locale identity. Include category moves, attribute schema
-      edits, channel withdrawal and locale changes without a Product edit.
-      Reconcile duplicates, out-of-order events and removal followed by republication.
+- [ ] Verify the Product owner-only writer cutover and its event contract on
+      PostgreSQL. The direct Commerce reads/writes have been removed from
+      [projector_core.rs](../src/projector_core.rs); Product refresh, delete
+      invalidation and tenant rebuild now use the registered owner source and
+      shared scope lock. Preserve tenant, source, product and locale identity.
+      Still prove channel withdrawal without a Product edit, locale changes,
+      duplicate/out-of-order replay and removal followed by republication under
+      real relay/restart conditions.
 - [ ] Rebuild existing documents from current owners in bounded pages. Prove
       complete coverage and reconcile concurrent changes before serving the
       new fields. Keep missing coverage distinct from a legitimate empty set.

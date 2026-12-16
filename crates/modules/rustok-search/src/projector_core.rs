@@ -1,5 +1,5 @@
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, IsolationLevel, Statement,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
     TransactionTrait,
 };
 use std::time::{Duration, Instant};
@@ -8,15 +8,12 @@ use uuid::Uuid;
 use rustok_core::{Error, Result};
 use rustok_telemetry::metrics;
 
-use crate::projector::{
-    CORE_NODE_SCOPE_SQL, CORE_PRODUCT_SCOPE_SQL, LEGACY_CHANNEL_VISIBILITY_SQL,
-    SearchNativeProjectionScopes,
-};
+use crate::projector::{CORE_NODE_SCOPE_SQL, SearchNativeProjectionScopes};
 
 #[derive(Clone)]
 pub struct SearchProjector {
     db: DatabaseConnection,
-    scopes: SearchNativeProjectionScopes,
+    content_enabled: bool,
 }
 
 impl SearchProjector {
@@ -24,12 +21,18 @@ impl SearchProjector {
         db: DatabaseConnection,
         scopes: SearchNativeProjectionScopes,
     ) -> Self {
-        Self { db, scopes }
+        Self {
+            db,
+            content_enabled: scopes.content,
+        }
     }
 
-    /// Bootstraps the scopes owned by this projector even when an external source
-    /// has already populated the shared Search document store.
+    /// Bootstraps the direct Content scope even when an external source has
+    /// already populated the shared Search document store.
     pub async fn ensure_bootstrap(&self, tenant_id: Uuid) -> Result<()> {
+        if !self.content_enabled {
+            return Ok(());
+        }
         self.ensure_postgres()?;
         if tenant_id.is_nil() {
             return Err(Error::Validation(
@@ -37,69 +40,33 @@ impl SearchProjector {
             ));
         }
 
-        let selected_scope = match (self.scopes.content, self.scopes.product) {
-            (true, true) => format!("{CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL}"),
-            (true, false) => CORE_NODE_SCOPE_SQL.to_owned(),
-            (false, true) => CORE_PRODUCT_SCOPE_SQL.to_owned(),
-            (false, false) => return Ok(()),
-        };
         let stmt = Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
                 "SELECT COUNT(*) AS total FROM search_documents sd
-                 WHERE sd.tenant_id = $1 AND ({selected_scope})"
+                 WHERE sd.tenant_id = $1 AND {CORE_NODE_SCOPE_SQL}"
             ),
             vec![tenant_id.into()],
         );
-
         let total = match self.db.query_one_raw(stmt).await.map_err(Error::Database)? {
             Some(row) => row.try_get::<i64>("", "total").map_err(Error::Database)?,
             None => 0,
         };
 
         if total == 0 {
-            self.rebuild_tenant(tenant_id).await?;
-            return Ok(());
+            self.rebuild_content_scope(tenant_id).await?;
         }
-
-        if !self.scopes.product {
-            return Ok(());
-        }
-        let legacy_stmt = Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT COUNT(*) AS total FROM search_documents sd
-                 WHERE sd.tenant_id = $1 AND {CORE_PRODUCT_SCOPE_SQL} AND {LEGACY_CHANNEL_VISIBILITY_SQL}"
-            ),
-            vec![tenant_id.into()],
-        );
-
-        let legacy_total = match self
-            .db
-            .query_one_raw(legacy_stmt)
-            .await
-            .map_err(Error::Database)?
-        {
-            Some(row) => row.try_get::<i64>("", "total").map_err(Error::Database)?,
-            None => 0,
-        };
-
-        if legacy_total > 0 {
-            self.rebuild_product_scope(tenant_id).await?;
-        }
-
         Ok(())
     }
 
-    /// Scope-preserving tenant rebuild replacing content and product scopes
-    /// without deleting external projection scopes (Blog, Forum, etc.).
+    /// Rebuilds the direct Content scope. Registered owner sources are rebuilt
+    /// separately through SearchProjectionDriver by the ingestion coordinator.
     pub async fn rebuild_tenant(&self, tenant_id: Uuid) -> Result<()> {
-        self.rebuild_content_scope(tenant_id).await?;
-        self.rebuild_product_scope(tenant_id).await
+        self.rebuild_content_scope(tenant_id).await
     }
 
     pub async fn rebuild_content_scope(&self, tenant_id: Uuid) -> Result<()> {
-        if !self.scopes.content {
+        if !self.content_enabled {
             return Ok(());
         }
         self.ensure_postgres()?;
@@ -132,42 +99,8 @@ impl SearchProjector {
         result
     }
 
-    pub async fn rebuild_product_scope(&self, tenant_id: Uuid) -> Result<()> {
-        if !self.scopes.product {
-            return Ok(());
-        }
-        self.ensure_postgres()?;
-        if tenant_id.is_nil() {
-            return Err(Error::Validation(
-                "Search product scope rebuild requires a non-nil tenant identifier".to_owned(),
-            ));
-        }
-        let started_at = Instant::now();
-        let tx = self.begin_product_transaction(tenant_id).await?;
-        let result = async {
-            self.delete_documents_in(
-                &tx,
-                &format!("DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_PRODUCT_SCOPE_SQL}"),
-                vec![tenant_id.into()],
-            )
-            .await?;
-            self.upsert_product_documents_in(&tx, tenant_id, None)
-                .await?;
-            self.commit_transaction(tx).await
-        }
-        .await;
-        record_projector_operation(
-            "rebuild_product_scope",
-            "product",
-            tenant_id,
-            &result,
-            started_at.elapsed(),
-        );
-        result
-    }
-
     pub async fn upsert_node(&self, tenant_id: Uuid, node_id: Uuid) -> Result<()> {
-        if !self.scopes.content {
+        if !self.content_enabled {
             return Ok(());
         }
         self.ensure_postgres()?;
@@ -201,7 +134,7 @@ impl SearchProjector {
         node_id: Uuid,
         locale: &str,
     ) -> Result<()> {
-        if !self.scopes.content {
+        if !self.content_enabled {
             return Ok(());
         }
         self.ensure_postgres()?;
@@ -232,7 +165,7 @@ impl SearchProjector {
     }
 
     pub async fn delete_node(&self, tenant_id: Uuid, node_id: Uuid) -> Result<()> {
-        if !self.scopes.content {
+        if !self.content_enabled {
             return Ok(());
         }
         if tenant_id.is_nil() || node_id.is_nil() {
@@ -250,7 +183,7 @@ impl SearchProjector {
         node_id: Uuid,
         locale: &str,
     ) -> Result<()> {
-        if !self.scopes.content {
+        if !self.content_enabled {
             return Ok(());
         }
         if tenant_id.is_nil() || node_id.is_nil() {
@@ -264,7 +197,7 @@ impl SearchProjector {
     }
 
     pub async fn reindex_category(&self, tenant_id: Uuid, category_id: Uuid) -> Result<()> {
-        if !self.scopes.content {
+        if !self.content_enabled {
             return Ok(());
         }
         self.ensure_postgres()?;
@@ -310,51 +243,6 @@ impl SearchProjector {
         result
     }
 
-    pub async fn upsert_product(&self, tenant_id: Uuid, product_id: Uuid) -> Result<()> {
-        if !self.scopes.product {
-            return Ok(());
-        }
-        self.ensure_postgres()?;
-        if tenant_id.is_nil() || product_id.is_nil() {
-            return Err(Error::Validation(
-                "Search product upsert requires valid non-nil tenant and product identifiers"
-                    .to_owned(),
-            ));
-        }
-        let started_at = Instant::now();
-        let tx = self.begin_product_transaction(tenant_id).await?;
-        let result = async {
-            self.delete_product_in(&tx, tenant_id, product_id).await?;
-            self.upsert_product_documents_in(&tx, tenant_id, Some(product_id))
-                .await?;
-            self.commit_transaction(tx).await
-        }
-        .await;
-        record_projector_operation(
-            "upsert_product",
-            "product",
-            tenant_id,
-            &result,
-            started_at.elapsed(),
-        );
-        result
-    }
-
-    pub async fn delete_product(&self, tenant_id: Uuid, product_id: Uuid) -> Result<()> {
-        if !self.scopes.product {
-            return Ok(());
-        }
-        if tenant_id.is_nil() || product_id.is_nil() {
-            return Err(Error::Validation(
-                "Search product deletion requires valid non-nil tenant and product identifiers"
-                    .to_owned(),
-            ));
-        }
-        let tx = self.begin_product_transaction(tenant_id).await?;
-        self.delete_product_in(&tx, tenant_id, product_id).await?;
-        self.commit_transaction(tx).await
-    }
-
     fn ensure_postgres(&self) -> Result<()> {
         if self.db.get_database_backend() != DbBackend::Postgres {
             return Err(Error::External(
@@ -369,32 +257,6 @@ impl SearchProjector {
     /// it before authoritative reads and use READ COMMITTED: a waiter must not retain the
     /// snapshot from before the preceding refresher committed. Hash collisions only serialize
     /// unrelated scopes; every read/write remains explicitly tenant-filtered.
-    async fn begin_product_transaction(&self, tenant_id: Uuid) -> Result<DatabaseTransaction> {
-        self.ensure_postgres()?;
-        if tenant_id.is_nil() {
-            return Err(Error::Validation(
-                "Product search refresh requires a tenant".to_owned(),
-            ));
-        }
-        let tx = self
-            .db
-            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
-            .await
-            .map_err(Error::Database)?;
-        let lock = Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-            vec![format!("rustok-search:products:{tenant_id}").into()],
-        );
-        tx.query_one_raw(lock)
-            .await
-            .map_err(Error::Database)?
-            .ok_or_else(|| {
-                Error::External("Product search projection lock was not acquired".to_owned())
-            })?;
-        Ok(tx)
-    }
-
     async fn begin_transaction(&self) -> Result<DatabaseTransaction> {
         self.db.begin().await.map_err(Error::Database)
     }
@@ -429,18 +291,6 @@ impl SearchProjector {
             conn,
             &format!("DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_NODE_SCOPE_SQL} AND sd.document_id = $2 AND sd.locale = $3"),
             vec![tenant_id.into(), node_id.into(), locale.to_string().into()],
-        )
-        .await
-    }
-
-    async fn delete_product_in<C>(&self, conn: &C, tenant_id: Uuid, product_id: Uuid) -> Result<()>
-    where
-        C: ConnectionTrait,
-    {
-        self.delete_documents_in(
-            conn,
-            &format!("DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_PRODUCT_SCOPE_SQL} AND sd.document_id = $2"),
-            vec![tenant_id.into(), product_id.into()],
         )
         .await
     }
@@ -632,147 +482,6 @@ impl SearchProjector {
         Ok(())
     }
 
-    async fn upsert_product_documents_in<C>(
-        &self,
-        conn: &C,
-        tenant_id: Uuid,
-        product_id: Option<Uuid>,
-    ) -> Result<()>
-    where
-        C: ConnectionTrait,
-    {
-        let mut values = vec![tenant_id.into()];
-        let mut where_clause = String::from("WHERE p.tenant_id = $1");
-
-        if let Some(product_id) = product_id {
-            where_clause.push_str(" AND p.id = $2");
-            values.push(product_id.into());
-        }
-
-        // `format!` emits the PostgreSQL JSON path below after brace escaping:
-        // p.metadata #> '{channel_visibility,allowed_channel_slugs}'
-        let sql = format!(
-            r#"
-            INSERT INTO search_documents (
-                document_key,
-                tenant_id,
-                document_id,
-                source_module,
-                entity_type,
-                locale,
-                status,
-                is_public,
-                title,
-                subtitle,
-                slug,
-                handle,
-                body,
-                keywords_text,
-                facets,
-                payload,
-                published_at,
-                created_at,
-                updated_at,
-                indexed_at
-            )
-            SELECT
-                CONCAT('product:', p.id::text, ':', pt.locale) AS document_key,
-                p.tenant_id,
-                p.id AS document_id,
-                'commerce'::text AS source_module,
-                'product'::text AS entity_type,
-                pt.locale,
-                p.status::text AS status,
-                (LOWER(p.status::text) = 'active') AS is_public,
-                COALESCE(pt.title, '') AS title,
-                p.vendor AS subtitle,
-                NULL::text AS slug,
-                pt.handle,
-                COALESCE(pt.description, '') AS body,
-                CONCAT_WS(
-                    ' ',
-                    COALESCE(p.vendor, ''),
-                    COALESCE(pt.meta_title, ''),
-                    COALESCE(pt.meta_description, '')
-                ) AS keywords_text,
-                jsonb_build_object(
-                    'in_stock', COALESCE(agg.in_stock, false),
-                    'has_price', (agg.price_min IS NOT NULL OR agg.price_max IS NOT NULL)
-                ) AS facets,
-                jsonb_build_object(
-                    'handle', pt.handle,
-                    'description', pt.description,
-                    'vendor', p.vendor,
-                    'price_min', agg.price_min,
-                    'price_max', agg.price_max,
-                    'in_stock', COALESCE(agg.in_stock, false),
-                    'variant_count', COALESCE(agg.variant_count, 0),
-                    'channel_visibility', jsonb_build_object(
-                        'allowed_channel_slugs',
-                        CASE
-                            WHEN NOT (p.metadata ? 'channel_visibility') THEN '[]'::jsonb
-                            WHEN jsonb_typeof(
-                                p.metadata #> '{{channel_visibility,allowed_channel_slugs}}'
-                            ) = 'array' THEN
-                                p.metadata #> '{{channel_visibility,allowed_channel_slugs}}'
-                            ELSE 'null'::jsonb
-                        END
-                    ),
-                    'published_at', p.published_at
-                ) AS payload,
-                p.published_at,
-                p.created_at,
-                p.updated_at,
-                NOW()
-            FROM products p
-            JOIN product_translations pt
-                ON pt.product_id = p.id
-            LEFT JOIN LATERAL (
-                SELECT
-                    COUNT(pv.id)::bigint AS variant_count,
-                    COALESCE(SUM(inv.available_quantity), 0) > 0 AS in_stock,
-                    MIN(price_agg.min_amount)::bigint AS price_min,
-                    MAX(price_agg.max_amount)::bigint AS price_max
-                FROM product_variants pv
-                LEFT JOIN LATERAL (
-                    SELECT COALESCE(SUM(il.stocked_quantity::bigint - il.reserved_quantity::bigint), 0) AS available_quantity
-                    FROM inventory_items ii
-                    LEFT JOIN inventory_levels il ON il.inventory_item_id = ii.id
-                    WHERE ii.variant_id = pv.id
-                ) inv ON TRUE
-                LEFT JOIN LATERAL (
-                    SELECT
-                        MIN(pr.amount) AS min_amount,
-                        MAX(pr.amount) AS max_amount
-                    FROM prices pr
-                    WHERE pr.variant_id = pv.id
-                ) price_agg ON TRUE
-                WHERE pv.product_id = p.id
-                  AND pv.tenant_id = p.tenant_id
-            ) agg ON TRUE
-            {where_clause}
-            ON CONFLICT (document_key) DO UPDATE SET
-                status = EXCLUDED.status,
-                is_public = EXCLUDED.is_public,
-                title = EXCLUDED.title,
-                subtitle = EXCLUDED.subtitle,
-                slug = EXCLUDED.slug,
-                handle = EXCLUDED.handle,
-                body = EXCLUDED.body,
-                keywords_text = EXCLUDED.keywords_text,
-                facets = EXCLUDED.facets,
-                payload = EXCLUDED.payload,
-                published_at = EXCLUDED.published_at,
-                updated_at = EXCLUDED.updated_at,
-                indexed_at = NOW()
-            WHERE search_documents.updated_at <= EXCLUDED.updated_at
-            "#
-        );
-
-        let stmt = Statement::from_sql_and_values(DbBackend::Postgres, sql, values);
-        conn.execute_raw(stmt).await.map_err(Error::Database)?;
-        Ok(())
-    }
 }
 
 fn record_projector_operation(
@@ -825,7 +534,11 @@ fn classify_error(error: &Error) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ProductChannelProjectionReconciler, SearchDiagnosticsService};
+    use crate::{
+        projection_driver::SearchProjectionDriver, ProductChannelProjectionReconciler,
+        SearchDiagnosticsService, SearchProjectionDocument, SearchProjectionPage,
+        SearchProjectionSource,
+    };
     use sea_orm::{ConnectOptions, Database};
 
     #[tokio::test]
@@ -843,19 +556,23 @@ mod tests {
         absent.delete_node(tenant_id, entity_id).await.unwrap();
         absent.delete_node_locale(tenant_id, entity_id, "en").await.unwrap();
         absent.reindex_category(tenant_id, entity_id).await.unwrap();
-        absent.upsert_product(tenant_id, entity_id).await.unwrap();
-        absent.delete_product(tenant_id, entity_id).await.unwrap();
 
-        for scopes in [
+        let content = SearchProjector::with_native_scopes(
+            db.clone(),
             SearchNativeProjectionScopes { content: true, product: false },
+        );
+        assert!(matches!(
+            content.rebuild_tenant(tenant_id).await,
+            Err(Error::External(_))
+        ));
+
+        // The Product flag selects the owner consistency source; it never
+        // re-enables a Search-owned Commerce SQL writer.
+        let product_only = SearchProjector::with_native_scopes(
+            db.clone(),
             SearchNativeProjectionScopes { content: false, product: true },
-        ] {
-            let selected = SearchProjector::with_native_scopes(db.clone(), scopes);
-            assert!(matches!(
-                selected.rebuild_tenant(tenant_id).await,
-                Err(Error::External(_))
-            ));
-        }
+        );
+        product_only.rebuild_tenant(tenant_id).await.unwrap();
     }
 
     struct FixtureOwner(Vec<rustok_search_ports::embedded::SearchConsistencyEntry>);
@@ -875,9 +592,47 @@ mod tests {
         }
     }
 
+    struct FixtureProductSource;
+
+    #[async_trait::async_trait]
+    impl SearchProjectionSource for FixtureProductSource {
+        fn source_module(&self) -> &'static str {
+            "commerce"
+        }
+
+        fn reindex_entity_type(&self) -> Option<&'static str> {
+            Some("product")
+        }
+
+        fn replaces_legacy_document_keys(&self) -> bool {
+            true
+        }
+
+        async fn list_public_documents(
+            &self,
+            _tenant_id: Uuid,
+            _after: Option<String>,
+            _limit: usize,
+        ) -> Result<SearchProjectionPage> {
+            Ok(SearchProjectionPage {
+                documents: Vec::new(),
+                next_cursor: None,
+            })
+        }
+
+        async fn load_public_entity(
+            &self,
+            _tenant_id: Uuid,
+            _entity_type: &str,
+            _entity_id: Uuid,
+        ) -> Result<Vec<SearchProjectionDocument>> {
+            Ok(Vec::new())
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires an isolated RUSTOK_SEARCH_TEST_DATABASE_URL"]
-    async fn postgres_core_projection_preserves_module_local_node_and_product() {
+    async fn postgres_content_projector_and_product_driver_preserve_module_local_rows() {
         let url = std::env::var("RUSTOK_SEARCH_TEST_DATABASE_URL").unwrap();
         let mut options = ConnectOptions::new(url);
         options.min_connections(1).max_connections(1);
@@ -886,7 +641,8 @@ mod tests {
             "CREATE TEMP TABLE search_documents (
                 document_key text PRIMARY KEY, tenant_id uuid NOT NULL, document_id uuid NOT NULL,
                 source_module text NOT NULL, entity_type text NOT NULL, locale text NOT NULL,
-                payload jsonb NOT NULL DEFAULT '{}', is_public bool NOT NULL DEFAULT true,
+                payload jsonb NOT NULL DEFAULT '{}',
+                facets jsonb NOT NULL DEFAULT '{}', is_public bool NOT NULL DEFAULT true,
                 status text NOT NULL DEFAULT 'published', title text NOT NULL DEFAULT '',
                 indexed_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
             );",
@@ -940,7 +696,12 @@ mod tests {
             .delete_node_locale(tenant_id, id, "en")
             .await
             .unwrap();
-        projector.delete_product(tenant_id, id).await.unwrap();
+        let product_source: std::sync::Arc<dyn SearchProjectionSource> =
+            std::sync::Arc::new(FixtureProductSource);
+        SearchProjectionDriver::new(db.clone(), product_source.clone())
+            .delete_entity(tenant_id, "product", id)
+            .await
+            .unwrap();
 
         let after = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
             .await
@@ -979,7 +740,7 @@ mod tests {
         assert_eq!(issues.len(), 10);
         assert!(issues.iter().all(|row| row.issue_kind == "missing" && row.status == "draft"));
 
-        let report = ProductChannelProjectionReconciler::new(db)
+        let report = ProductChannelProjectionReconciler::new(db, product_source)
             .sweep_due(10)
             .await
             .unwrap();
