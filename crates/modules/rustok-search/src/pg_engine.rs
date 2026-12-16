@@ -850,7 +850,29 @@ fn channel_scope_clause(
             let placeholder = format!("${}", *next_param);
             bound_values.push(channel_id.to_string().into());
             *next_param += 1;
-            format!("{alias}.value ->> 'channel_id' = {placeholder}")
+            // A channel-specific value shadows the global value for this
+            // attribute; otherwise global Product attributes remain visible.
+            format!(
+                "(
+                    {alias}.value ->> 'channel_id' = {placeholder}
+                    OR (
+                        {alias}.value ->> 'channel_id' IS NULL
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM jsonb_array_elements(
+                                CASE
+                                    WHEN jsonb_typeof(facets -> 'attribute_values') = 'array'
+                                    THEN facets -> 'attribute_values'
+                                    ELSE '[]'::jsonb
+                                END
+                            ) AS channel_override(value)
+                            WHERE channel_override.value ->> 'attribute_code' =
+                                  {alias}.value ->> 'attribute_code'
+                              AND channel_override.value ->> 'channel_id' = {placeholder}
+                        )
+                    )
+                )"
+            )
         }
         None => format!("{alias}.value ->> 'channel_id' IS NULL"),
     }
@@ -875,16 +897,30 @@ fn build_order_by_clause(
     }
 
     let direction = if query.sort_desc { "DESC" } else { "ASC" };
-    let channel_scope = if query.channel_id.is_some() {
-        format!("attribute_value.value ->> 'channel_id' = ${sort_channel_param}")
-    } else {
-        "attribute_value.value ->> 'channel_id' IS NULL".to_string()
-    };
     let attribute_values = "CASE
         WHEN jsonb_typeof(ranked.facets -> 'attribute_values') = 'array'
         THEN ranked.facets -> 'attribute_values'
         ELSE '[]'::jsonb
     END";
+    let channel_scope = if query.channel_id.is_some() {
+        format!(
+            "(
+                attribute_value.value ->> 'channel_id' = ${sort_channel_param}
+                OR (
+                    attribute_value.value ->> 'channel_id' IS NULL
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM jsonb_array_elements({attribute_values}) AS channel_override(value)
+                        WHERE channel_override.value ->> 'attribute_code' =
+                              attribute_value.value ->> 'attribute_code'
+                          AND channel_override.value ->> 'channel_id' = ${sort_channel_param}
+                    )
+                )
+            )"
+        )
+    } else {
+        "attribute_value.value ->> 'channel_id' IS NULL".to_string()
+    };
 
     format!(
         "ORDER BY (
@@ -1198,6 +1234,8 @@ mod tests {
             "jsonb_array_elements",
             "iav.value ->> 'attribute_code' = $4",
             "iav.value ->> 'channel_id' = $5",
+            "channel_override.value ->> 'channel_id' = $5",
+            "NOT EXISTS",
             "iav.value ->> 'facet_bucket_key' IN ($6)",
             "is_filterable",
             "is_detached",
@@ -1247,8 +1285,8 @@ mod tests {
         let source = include_str!("pg_engine.rs");
         let retired_category_table = ["index_", "product_categories"].join("");
         let retired_attribute_table = ["index_", "product_attribute_values"].join("");
-        assert!(!source.contains(&retired_category_table));
-        assert!(!source.contains(&retired_attribute_table));
+        assert!(!source.contains(retired_category_table.as_str()));
+        assert!(!source.contains(retired_attribute_table.as_str()));
     }
 
     #[test]
@@ -1390,6 +1428,8 @@ mod tests {
             "value_number",
             "is_sortable",
             "attribute_value.value ->> 'channel_id' = $7",
+            "channel_override.value ->> 'channel_id' = $7",
+            "NOT EXISTS",
             "DESC",
         ] {
             assert!(sort.contains(marker), "missing {marker}");
