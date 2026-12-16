@@ -1571,7 +1571,7 @@ pub(crate) fn visit_ordered_mutations(
                     let Some(value) = analysis.graph.node(node) else { return true; };
                     if node != entry && matches!(&value.kind, NodeKind::Call(_) | NodeKind::Await(_)
                         | NodeKind::Try(_) | NodeKind::Opaque | NodeKind::Deferred(_)
-                        | NodeKind::Compound(_) | NodeKind::IteratorNext | NodeKind::FieldAssign(_)
+                        | NodeKind::Compound(_) | NodeKind::IteratorNext | NodeKind::FieldAssign(_))
                     {
                         intervening = true;
                         break;
