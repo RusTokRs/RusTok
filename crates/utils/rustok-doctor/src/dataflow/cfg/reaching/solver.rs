@@ -2190,6 +2190,43 @@ mod tests {
     }
 
     #[test]
+    fn diagnose_preview_file_flow_regression() {
+        let file = syn::parse_file("fn f(value: Option<u8>) { if value.is_some() { value.unwrap(); } }").unwrap();
+        let flow = FileFlow::analyze(&file);
+        eprintln!("FLOW discovery={:?} flow_incomplete={} roots={}", flow.discovery_incomplete, flow.flow_incomplete, flow.roots.len());
+        for (index, root) in flow.roots.iter().enumerate() {
+            match &root.result {
+                Ok(analysis) => {
+                    let uses: Vec<_> = analysis.root.uses.iter().enumerate().map(|(i, usage)| {
+                        (i, usage.resolution, usage.access, analysis.use_nodes[i], &analysis.uses[i])
+                    }).collect();
+                    eprintln!("ROOT {index} optional={} uses={uses:?}", root.optional);
+                    eprintln!("ROOT {index} nodes={:?}", analysis.graph.nodes.iter().enumerate().map(|(i, node)| (i, format!("{:?}", std::mem::discriminant(&node.kind)))).collect::<Vec<_>>());
+                }
+                Err(error) => eprintln!("ROOT {index} analysis_error={error:?}"),
+            }
+        }
+        let solved = FileSolutions::<()>::solve(&flow);
+        eprintln!("SOLVED incomplete={} roots={:?}", solved.incomplete,
+            solved.roots.iter().map(|root| match root { Ok(solution) => format!("ok retained={}", solution.retained), Err(error) => format!("{error:?}") }).collect::<Vec<_>>());
+        let mut visited = 0usize;
+        let incomplete = visit_guarded_receivers(
+            &file,
+            |expr| match expr {
+                syn::Expr::MethodCall(call) if call.method == "is_some" => Some(call.receiver.as_ref()),
+                _ => None,
+            },
+            |expr| match expr {
+                syn::Expr::MethodCall(call) if call.method == "unwrap" && call.args.is_empty() =>
+                    Some(GuardSink::Receiver(call.receiver.as_ref())),
+                _ => None,
+            },
+            |_, _, _, _, _, _| visited += 1,
+        );
+        eprintln!("GUARDED incomplete={incomplete} visited={visited}");
+    }
+
+    #[test]
     fn file_limits_retain_completed_roots_and_report_incomplete() {
         let file = syn::parse_file("fn a() {} fn b() {} fn c() {}").unwrap();
         let flow = FileFlow::analyze(&file);
