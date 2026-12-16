@@ -33,7 +33,7 @@ pub use native_readiness::{
     NativeDrainRecordContext, NativeDrainReporter, NativeIngressExchange, NativePlannedDrain,
     NativeReadinessObserver, NativeRecoveryDrainClient, NativeRecoveryDrainPlan, NativeRecoveryExit, NativeServingHandoff,
     NativeServingObservation, NativeServingStatus,
-    NativeSuccessorBootConfig, NativeSuccessorIngress, NativeSuccessorLaunch, PlannedDrainOutcome,
+    NativeRecoveryIngress, NativeSuccessorBootConfig, NativeSuccessorIngress, NativeSuccessorLaunch, PlannedDrainOutcome,
 };
 pub use slot_supervisor::{
     DeploymentSlot, FencedWorkerGenerationCoordinator, HttpSsrSwitchingCoordinator,

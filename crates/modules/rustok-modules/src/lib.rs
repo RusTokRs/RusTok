@@ -509,7 +509,7 @@ pub use distribution_rollout::{
     ModuleStaticNativeIngressPlan, ModuleStaticNativeIngressWorkItem,
     ModuleStaticNativeIngressHandoff, ModuleStaticNativeIngressRequest,
     ModuleStaticNativeIngressObservation, ModuleStaticNativeIngressObservationCommand,
-    ModuleStaticNativeIngressObservationReceipt,
+    ModuleStaticNativeIngressObservationReceipt, ModuleStaticNativeRecoveryCutoverPlan, inspect_native_recovery_cutover,
     ModuleStaticNativeServingAuthorizationCommand, ModuleStaticNativeServingRenewCommand,
     ModuleStaticNativeActivationCommand, ModuleStaticNativeActivationPlan,
     ModuleStaticNativeActivationReceipt, ModuleStaticNativeServingLease, ModuleStaticNativeServingPlan,

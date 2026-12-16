@@ -240,6 +240,83 @@ fn validate_report_principal(
 impl<P: ModuleStaticDistributionAgentPort, A: ModuleArtifactNodeAgentAuthenticator>
     NativeDistributionAgentGrpcService<P, A>
 {
+    async fn claim_ingress_for(
+        &self,
+        request: Request<ClaimSuccessorIngressRequest>,
+        recovery: bool,
+    ) -> Result<Response<ClaimSuccessorIngressResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        require_serving_executor(&principal)?;
+        let parse = |input: &str| {
+            Uuid::parse_str(input)
+                .map_err(|_| Status::invalid_argument("native ingress identifier is invalid"))
+        };
+        let command = ModuleStaticNativeIngressClaimCommand {
+            rollout_id: parse(&request.rollout_id)?,
+            publication_key: parse(&request.publication_key)?,
+            dispatch_key: parse(&request.dispatch_key)?,
+            node_id: principal.node_id,
+            actor_id: principal.actor_id,
+        };
+        let _permit = self.admission.acquire().await?;
+        let work = if recovery {
+            self.port.claim_native_recovery_ingress(command).await
+        } else {
+            self.port.claim_native_ingress(command).await
+        }
+        .map_err(native_owner_status)?;
+        use claim_successor_ingress_response::Result as Offered;
+        let result = match work {
+            Some(work) => Offered::WorkItemJson(
+                serde_json::to_vec(&work)
+                    .map_err(|_| Status::internal("could not encode native ingress work"))?,
+            ),
+            None => Offered::NoAssignment(NoAssignment {}),
+        };
+        Ok(Response::new(ClaimSuccessorIngressResponse {
+            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+            result: Some(result),
+        }))
+    }
+
+    async fn record_ingress_for(
+        &self,
+        request: Request<RecordSuccessorIngressRequest>,
+        recovery: bool,
+    ) -> Result<Response<RecordSuccessorIngressResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        require_serving_executor(&principal)?;
+        if request.observation_json.len() > 4096 {
+            return Err(Status::invalid_argument(
+                "native ingress observation is too large",
+            ));
+        }
+        let observation = serde_json::from_slice(&request.observation_json)
+            .map_err(|_| Status::invalid_argument("invalid native ingress observation"))?;
+        let _permit = self.admission.acquire().await?;
+        let command = ModuleStaticNativeIngressObservationCommand {
+            observation,
+            node_id: principal.node_id,
+            actor_id: principal.actor_id,
+        };
+        let receipt = if recovery {
+            self.port.record_native_recovery_ingress(command).await
+        } else {
+            self.port.record_native_ingress(command).await
+        }
+        .map_err(native_owner_status)?;
+        Ok(Response::new(RecordSuccessorIngressResponse {
+            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+            receipt_json: serde_json::to_vec(&receipt).map_err(|_| {
+                Status::internal("could not encode native ingress observation receipt")
+            })?,
+        }))
+    }
+
     async fn claim_native_launch_for(
         &self,
         request: Request<ClaimSuccessorLaunchRequest>,
@@ -372,80 +449,28 @@ where
         &self,
         request: Request<ClaimSuccessorIngressRequest>,
     ) -> Result<Response<ClaimSuccessorIngressResponse>, Status> {
-        let principal = self.authenticate(&request)?;
-        let request = request.into_inner();
-        validate_protocol_revision(request.protocol_revision)?;
-        if !principal.can_execute || principal.can_drain {
-            return Err(Status::permission_denied(
-                "successor ingress requires the native execution identity",
-            ));
-        }
-        let parse = |input: &str| {
-            Uuid::parse_str(input)
-                .map_err(|_| Status::invalid_argument("native ingress identifier is invalid"))
-        };
-        let command = ModuleStaticNativeIngressClaimCommand {
-            rollout_id: parse(&request.rollout_id)?,
-            publication_key: parse(&request.publication_key)?,
-            dispatch_key: parse(&request.dispatch_key)?,
-            node_id: principal.node_id,
-            actor_id: principal.actor_id,
-        };
-        let _permit = self.admission.acquire().await?;
-        let work = self
-            .port
-            .claim_native_ingress(command)
-            .await
-            .map_err(native_owner_status)?;
-        use claim_successor_ingress_response::Result as Offered;
-        let result = match work {
-            Some(work) => Offered::WorkItemJson(
-                serde_json::to_vec(&work)
-                    .map_err(|_| Status::internal("could not encode native ingress work"))?,
-            ),
-            None => Offered::NoAssignment(NoAssignment {}),
-        };
-        Ok(Response::new(ClaimSuccessorIngressResponse {
-            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
-            result: Some(result),
-        }))
+        self.claim_ingress_for(request, false).await
+    }
+
+    async fn claim_recovery_ingress(
+        &self,
+        request: Request<ClaimSuccessorIngressRequest>,
+    ) -> Result<Response<ClaimSuccessorIngressResponse>, Status> {
+        self.claim_ingress_for(request, true).await
     }
 
     async fn record_successor_ingress(
         &self,
         request: Request<RecordSuccessorIngressRequest>,
     ) -> Result<Response<RecordSuccessorIngressResponse>, Status> {
-        let principal = self.authenticate(&request)?;
-        let request = request.into_inner();
-        validate_protocol_revision(request.protocol_revision)?;
-        if !principal.can_execute || principal.can_drain {
-            return Err(Status::permission_denied(
-                "successor ingress observation requires the native execution identity",
-            ));
-        }
-        if request.observation_json.len() > 4096 {
-            return Err(Status::invalid_argument(
-                "native ingress observation is too large",
-            ));
-        }
-        let observation = serde_json::from_slice(&request.observation_json)
-            .map_err(|_| Status::invalid_argument("invalid native ingress observation"))?;
-        let _permit = self.admission.acquire().await?;
-        let receipt = self
-            .port
-            .record_native_ingress(ModuleStaticNativeIngressObservationCommand {
-                observation,
-                node_id: principal.node_id,
-                actor_id: principal.actor_id,
-            })
-            .await
-            .map_err(native_owner_status)?;
-        Ok(Response::new(RecordSuccessorIngressResponse {
-            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
-            receipt_json: serde_json::to_vec(&receipt).map_err(|_| {
-                Status::internal("could not encode native ingress observation receipt")
-            })?,
-        }))
+        self.record_ingress_for(request, false).await
+    }
+
+    async fn record_recovery_ingress(
+        &self,
+        request: Request<RecordSuccessorIngressRequest>,
+    ) -> Result<Response<RecordSuccessorIngressResponse>, Status> {
+        self.record_ingress_for(request, true).await
     }
 
     async fn read_successor_serving(

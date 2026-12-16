@@ -22,6 +22,9 @@ service NativeDistributionAgentService {
   rpc ClaimRecoveryLaunch(ClaimSuccessorLaunchRequest) returns (ClaimSuccessorLaunchResponse);
   rpc ClaimSuccessorIngress(ClaimSuccessorIngressRequest) returns (ClaimSuccessorIngressResponse);
   rpc RecordSuccessorIngress(RecordSuccessorIngressRequest) returns (RecordSuccessorIngressResponse);
+  // Temporary Recovery publication; never grants a successor serving lease.
+  rpc ClaimRecoveryIngress(ClaimSuccessorIngressRequest) returns (ClaimSuccessorIngressResponse);
+  rpc RecordRecoveryIngress(RecordSuccessorIngressRequest) returns (RecordSuccessorIngressResponse);
   rpc ReadSuccessorServing(ReadSuccessorServingRequest) returns (SuccessorServingResponse);
   rpc RenewSuccessorServing(RenewSuccessorServingRequest) returns (SuccessorServingResponse);
   rpc ClaimPredecessorDrain(ClaimPredecessorDrainRequest) returns (ClaimPredecessorDrainResponse);

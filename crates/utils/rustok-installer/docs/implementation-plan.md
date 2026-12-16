@@ -376,8 +376,17 @@ performed afterwards.
 - [x] Consume that grant once on the exact Recovery process, without
   publishing ingress. Gate business requests on loopback and close the
   routes by the original deadline or on owner validation loss.
-- [ ] Observe separately authorized ingress and traffic cutover to the
-  retained artifact with user data preserved. A registered
+- [x] Record separate signed Recovery ingress authority for a distinct
+  loopback address under the unchanged deadline of the consumed traffic
+  decision. Update dispatch cannot enter this publication path.
+- [x] Expose separate Recovery ingress claim and observation RPCs for the
+  exact mTLS execution identity. Record only bounded historical evidence.
+- [x] Wire the Recovery agent to claim, bind, probe and withdraw a
+  temporary loopback bridge under the exact nonrenewable publication.
+- [x] Inspect the exact live Recovery bridge and verify a separate signed
+  cutover intent without writing a lease, moving a head or opening routes.
+- [ ] Wire and observe the independently authorized traffic cutover with
+  user data preserved. A registered
   grant, a dispatch receipt, or a fixture restart alone is not a rollback.
   Follow the
   [module release and rollback plan](../../../../docs/modules/module-release-rollback-plan.md).

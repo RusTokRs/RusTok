@@ -108,6 +108,8 @@ struct RecordingPort {
     launch_claims: Mutex<Vec<ModuleStaticNativeLaunchClaimCommand>>,
     ingress_claims: Mutex<Vec<ModuleStaticNativeIngressClaimCommand>>,
     ingress_observations: Mutex<Vec<ModuleStaticNativeIngressObservationCommand>>,
+    recovery_ingress_claims: Mutex<Vec<ModuleStaticNativeIngressClaimCommand>>,
+    recovery_ingress_observations: Mutex<Vec<ModuleStaticNativeIngressObservationCommand>>,
     serving_reads: Mutex<Vec<ModuleStaticNativeServingReadCommand>>,
     serving_renewals: Mutex<Vec<ModuleStaticNativeServingRenewCommand>>,
     drain_claims: Mutex<Vec<ModuleStaticNativeDrainClaimCommand>>,
@@ -150,6 +152,30 @@ impl ModuleStaticDistributionAgentPort for RecordingPort {
             valid_until: chrono::Utc::now() + chrono::Duration::seconds(2),
         };
         self.ingress_observations.lock().unwrap().push(command);
+        Ok(receipt)
+    }
+
+    async fn claim_native_recovery_ingress(
+        &self,
+        command: ModuleStaticNativeIngressClaimCommand,
+    ) -> Result<Option<rustok_modules::ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
+        self.recovery_ingress_claims.lock().unwrap().push(command);
+        Ok(None)
+    }
+
+    async fn record_native_recovery_ingress(
+        &self,
+        command: ModuleStaticNativeIngressObservationCommand,
+    ) -> Result<rustok_modules::ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
+        let obs = &command.observation;
+        let receipt = rustok_modules::ModuleStaticNativeIngressObservationReceipt {
+            rollout_id: obs.rollout_id, publication_key: obs.publication_key,
+            dispatch_key: obs.dispatch_key,
+            evidence_digest: format!("sha256:{}", "d".repeat(64)),
+            recorded_at: chrono::Utc::now(),
+            valid_until: chrono::Utc::now() + chrono::Duration::seconds(2),
+        };
+        self.recovery_ingress_observations.lock().unwrap().push(command);
         Ok(receipt)
     }
 
@@ -588,6 +614,7 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
             tonic::Code::PermissionDenied);
     }
     assert!(port.ingress_observations.lock().unwrap().is_empty());
+    let recovery_proof = proof.clone();
     let receipt = executor.record_successor_ingress(proof).await.unwrap().into_inner();
     let receipt: rustok_modules::ModuleStaticNativeIngressObservationReceipt =
         serde_json::from_slice(&receipt.receipt_json).unwrap();
@@ -599,6 +626,35 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         assert_eq!(calls[0].actor_id, execution_principal.actor_id);
         assert_eq!(calls[0].observation, observation);
     }
+
+    for client in [&mut unlisted, &mut allowed, &mut drainer] {
+        assert_eq!(client.claim_recovery_ingress(ingress.clone()).await.unwrap_err().code(),
+            tonic::Code::PermissionDenied);
+        assert_eq!(client.record_recovery_ingress(recovery_proof.clone()).await.unwrap_err().code(),
+            tonic::Code::PermissionDenied);
+    }
+    assert!(port.recovery_ingress_claims.lock().unwrap().is_empty());
+    assert!(port.recovery_ingress_observations.lock().unwrap().is_empty());
+    let claimed = executor.claim_recovery_ingress(ingress.clone()).await.unwrap().into_inner();
+    assert!(matches!(claimed.result, Some(claim_successor_ingress_response::Result::NoAssignment(_))));
+    let recorded = executor.record_recovery_ingress(recovery_proof).await.unwrap().into_inner();
+    let receipt: rustok_modules::ModuleStaticNativeIngressObservationReceipt =
+        serde_json::from_slice(&recorded.receipt_json).unwrap();
+    assert_eq!(receipt.evidence_digest, format!("sha256:{}", "d".repeat(64)));
+    {
+        let claims = port.recovery_ingress_claims.lock().unwrap();
+        let observations = port.recovery_ingress_observations.lock().unwrap();
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claims[0].actor_id, execution_principal.actor_id);
+        assert_eq!(claims[0].node_id, execution_principal.node_id);
+        assert_eq!(claims[0].publication_key.to_string(), ingress.publication_key);
+        assert_eq!(observations.len(), 1);
+        assert_eq!(observations[0].actor_id, execution_principal.actor_id);
+        assert_eq!(observations[0].node_id, execution_principal.node_id);
+        assert_eq!(observations[0].observation, observation);
+    }
+    assert_eq!(port.ingress_claims.lock().unwrap().len(), 1);
+    assert_eq!(port.ingress_observations.lock().unwrap().len(), 1);
 
     let serving_key = Uuid::new_v4();
     let read_request = ReadSuccessorServingRequest {

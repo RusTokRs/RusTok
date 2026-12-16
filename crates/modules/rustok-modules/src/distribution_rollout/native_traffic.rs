@@ -259,6 +259,17 @@ pub(super) async fn load_native_traffic_window(
     load_traffic_window(tx, command, consume, false).await
 }
 
+/// Owner-internal read of a previously consumed Recovery window.
+pub(super) async fn load_live_recovery_traffic_window(
+    tx: &DatabaseTransaction,
+    command: &ModuleStaticNativeTrafficCommand,
+) -> Result<
+    (ModuleStaticNativeTrafficWindow, ModuleStaticNativeTrafficPlan),
+    ModuleStaticDistributionRolloutError,
+> {
+    load_traffic_window(tx, command, false, true).await
+}
+
 async fn load_traffic_window(
     tx: &DatabaseTransaction,
     command: &ModuleStaticNativeTrafficCommand,

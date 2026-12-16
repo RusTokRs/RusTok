@@ -10,6 +10,8 @@ mod native_workers;
 mod native_traffic;
 mod native_ingress;
 mod native_activation;
+mod recovery_cutover;
+pub use recovery_cutover::{ModuleStaticNativeRecoveryCutoverPlan, inspect_native_recovery_cutover};
 pub use native_activation::{
     ModuleStaticNativeActivationCommand, ModuleStaticNativeActivationPlan,
     ModuleStaticNativeActivationReceipt,
@@ -461,6 +463,17 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native ingress requires a separate publication decision".into(),
+        ))
+    }
+
+    /// Update publication approval cannot authorize Recovery.
+    async fn authorize_native_recovery_ingress_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeIngressAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery ingress requires independent publication approval".into(),
         ))
     }
 
@@ -5765,6 +5778,8 @@ mod tests {
             node_id: claim.node_id.clone(),
         };
         assert!(executor.record_native_ingress(observation.clone()).await.is_err());
+        assert!(executor.claim_native_recovery_ingress(claim.clone()).await.unwrap().is_none(),
+            "Recovery cannot claim an Update publication");
         let first = executor.claim_native_ingress(claim.clone()).await.unwrap().unwrap();
         assert_eq!(first.ingress_port, 5160);
         assert_eq!(first.backend_port, traffic.loopback_port);
@@ -5795,6 +5810,8 @@ mod tests {
                 readiness_status: ModuleStaticNativeReadinessStatus::Degraded, ..observation.observation.clone()
             }, ..observation.clone()
         }).await.is_err(), "an unapproved readiness downgrade is not accepted");
+        assert!(executor.record_native_recovery_ingress(observation.clone()).await.is_err(),
+            "Recovery cannot record an Update publication");
         let receipt = executor.record_native_ingress(observation.clone()).await.unwrap();
         assert_eq!(receipt.dispatch_key, claim.dispatch_key);
         assert_eq!(receipt.valid_until, first.expires_at);
@@ -5836,6 +5853,8 @@ mod tests {
         assert_eq!(inspected.boot, traffic.boot);
         assert_eq!(inspected.backend_port, traffic.loopback_port);
         assert!(gate.inspect_native_serving_plan(&command.ingress, "different-node").await.is_err());
+        assert!(inspect_native_recovery_cutover(db, &command.ingress, &command.node_id).await.is_err(),
+            "Update ingress observation is not a Recovery cutover plan");
         let mut substituted = command.ingress.clone();
         substituted.evidence_digest = digest('f');
         assert!(gate.inspect_native_serving_plan(&substituted, &command.node_id).await.is_err());

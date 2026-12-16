@@ -19,6 +19,7 @@ use crate::{
 };
 
 pub const CORE_UPDATE_INGRESS_CONTRACT: &str = "rustok.core_update_ingress";
+pub const CORE_RECOVERY_INGRESS_CONTRACT: &str = "rustok.core_recovery_ingress";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,13 +54,32 @@ pub async fn inspect_core_update_ingress(
     url: &str,
     request: &ModuleStaticNativeIngressRequest,
 ) -> Result<CoreUpdateIngressPlanView, InstallExecutionError> {
+    inspect_core_ingress(host, url, request, false).await
+}
+
+pub async fn inspect_core_recovery_ingress(
+    host: CoreUpdateTrafficHost<'_>,
+    url: &str,
+    request: &ModuleStaticNativeIngressRequest,
+) -> Result<CoreUpdateIngressPlanView, InstallExecutionError> {
+    inspect_core_ingress(host, url, request, true).await
+}
+
+async fn inspect_core_ingress(
+    host: CoreUpdateTrafficHost<'_>,
+    url: &str,
+    request: &ModuleStaticNativeIngressRequest,
+    recovery: bool,
+) -> Result<CoreUpdateIngressPlanView, InstallExecutionError> {
     validate_request(request, Utc::now())?;
     let (db, _) = host.connect_live_update(url).await?;
-    let plan = ModuleControlPlane::new(db)
-        .static_distribution_rollout(IngressAuthority(None), ())
-        .inspect_native_ingress_plan(&request.traffic, request.ingress_port)
-        .await
-        .map_err(|cause| error(format!("native ingress plan unavailable: {cause}")))?;
+    let owner = ModuleControlPlane::new(db)
+        .static_distribution_rollout(IngressAuthority(None, recovery), ());
+    let plan = if recovery {
+        owner.inspect_native_recovery_ingress_plan(request).await
+    } else {
+        owner.inspect_native_ingress_plan(&request.traffic, request.ingress_port).await
+    }.map_err(|cause| error(format!("native ingress plan unavailable: {cause}")))?;
     validate_request(request, Utc::now())?;
     Ok(CoreUpdateIngressPlanView {
         request: request.clone(),
@@ -72,12 +92,18 @@ impl CoreUpdateIngress {
         &self,
         key: &str,
         now: DateTime<Utc>,
+        recovery: bool,
     ) -> Result<String, InstallExecutionError> {
         let p = &self.payload;
+        let (contract, description) = if recovery {
+            (CORE_RECOVERY_INGRESS_CONTRACT, "Recovery ingress")
+        } else {
+            (CORE_UPDATE_INGRESS_CONTRACT, "update ingress")
+        };
         let (signer, digest) =
-            verify_core_supervisor_evidence(p, key, &self.signature, "update ingress")?;
+            verify_core_supervisor_evidence(p, key, &self.signature, description)?;
         validate_request(&p.request, now)?;
-        if p.contract != CORE_UPDATE_INGRESS_CONTRACT
+        if p.contract != contract
             || signer != p.signer_key_digest
             || p.actor_id.is_nil()
             || p.operations_release_id.is_nil()
@@ -101,8 +127,27 @@ impl CoreUpdateIngress {
         url: &str,
         key: &str,
     ) -> Result<ModuleStaticNativeIngressHandoff, InstallExecutionError> {
+        self.authorize_for(host, url, key, false).await
+    }
+
+    pub async fn authorize_recovery(
+        &self,
+        host: CoreUpdateTrafficHost<'_>,
+        url: &str,
+        key: &str,
+    ) -> Result<ModuleStaticNativeIngressHandoff, InstallExecutionError> {
+        self.authorize_for(host, url, key, true).await
+    }
+
+    async fn authorize_for(
+        &self,
+        host: CoreUpdateTrafficHost<'_>,
+        url: &str,
+        key: &str,
+        recovery: bool,
+    ) -> Result<ModuleStaticNativeIngressHandoff, InstallExecutionError> {
         let p = &self.payload;
-        let evidence_digest = self.verified_digest(key, Utc::now())?;
+        let evidence_digest = self.verified_digest(key, Utc::now(), recovery)?;
         if &p.target != host.target
             || &p.placement != host.placement
             || p.operations_release_id != host.tools.release.payload.release_id
@@ -113,9 +158,10 @@ impl CoreUpdateIngress {
         }
         let (db, tools_until) = host.connect_live_update(url).await?;
         let rollout = p.request.traffic.boot.rollout_id;
+        let purpose = if recovery { "recovery" } else { "update" };
         let publication_key = Uuid::new_v5(
             &Uuid::NAMESPACE_OID,
-            format!("rustok.native.update.ingress:{evidence_digest}").as_bytes(),
+            format!("rustok.native.{purpose}.ingress:{evidence_digest}").as_bytes(),
         );
         // PostgreSQL represents the parent traffic expiry in microseconds.
         // Round down before submission so signing the exact parent deadline
@@ -130,20 +176,22 @@ impl CoreUpdateIngress {
             context: ModuleCommandContext {
                 actor_id: p.actor_id,
                 tenant_id: None,
-                trace_id: format!("native-update-ingress:{rollout}"),
+                trace_id: format!("native-{purpose}-ingress:{rollout}"),
                 correlation_id: rollout,
                 idempotency_key: publication_key,
             },
         };
-        ModuleControlPlane::new(db)
-            .static_distribution_rollout(IngressAuthority(Some(command.clone())), ())
-            .authorize_native_ingress(command.clone())
-            .await
-            .map_err(|cause| error(format!("native ingress publication denied: {cause}")))?;
+        let owner = ModuleControlPlane::new(db)
+            .static_distribution_rollout(IngressAuthority(Some(command.clone()), recovery), ());
+        if recovery {
+            owner.authorize_native_recovery_ingress(command, p.request.traffic_expires_at).await
+        } else {
+            owner.authorize_native_ingress(command).await
+        }.map_err(|cause| error(format!("native ingress publication denied: {cause}")))?;
         Ok(ModuleStaticNativeIngressHandoff {
             request: p.request.clone(),
             publication_key,
-            expires_at: command.expires_at,
+            expires_at,
         })
     }
 }
@@ -172,7 +220,7 @@ fn publication_expiry(until: DateTime<Utc>) -> Result<DateTime<Utc>, InstallExec
         .ok_or_else(|| error("invalid native ingress publication deadline"))
 }
 
-struct IngressAuthority(Option<ModuleStaticNativeIngressAuthorizationCommand>);
+struct IngressAuthority(Option<ModuleStaticNativeIngressAuthorizationCommand>, bool);
 
 fn denied() -> ModuleStaticDistributionRolloutError {
     ModuleStaticDistributionRolloutError::AuthorizationDenied(
@@ -187,12 +235,24 @@ impl ModuleStaticDistributionRolloutAuthorizer for IngressAuthority {
         _: &DatabaseTransaction,
         command: &ModuleStaticNativeIngressAuthorizationCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        if self.0.as_ref() == Some(command) && Utc::now() < command.expires_at {
+        if !self.1 && self.0.as_ref() == Some(command) && Utc::now() < command.expires_at {
             Ok(())
         } else {
             Err(denied())
         }
     }
+    async fn authorize_native_recovery_ingress_intent(
+        &self,
+        _: &DatabaseTransaction,
+        command: &ModuleStaticNativeIngressAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        if self.1 && self.0.as_ref() == Some(command) && Utc::now() < command.expires_at {
+            Ok(())
+        } else {
+            Err(denied())
+        }
+    }
+
     async fn authorize_request(
         &self,
         _: &ModuleStaticDistributionRolloutRequest,
@@ -290,20 +350,27 @@ mod tests {
                 signature: STANDARD.encode(signer.sign(&bytes).to_bytes()),
             }
         };
+        assert!(sign(payload.clone()).verified_digest(&key, now, true).is_err());
+        let mut recovery = payload.clone();
+        recovery.contract = CORE_RECOVERY_INGRESS_CONTRACT.into();
+        assert!(sign(recovery.clone()).verified_digest(&key, now, true).is_ok());
+        assert!(sign(recovery.clone()).verified_digest(&key, now, false).is_err());
+        recovery.expires_at = recovery.request.traffic_expires_at + chrono::Duration::seconds(1);
+        assert!(sign(recovery).verified_digest(&key, now, true).is_err());
         let mut signed = sign(payload.clone());
-        assert!(signed.verified_digest(&key, now).is_ok());
+        assert!(signed.verified_digest(&key, now, false).is_ok());
         signed.payload.request.traffic.boot.process_id += 1;
-        assert!(signed.verified_digest(&key, now).is_err());
+        assert!(signed.verified_digest(&key, now, false).is_err());
         let mut signed = sign(payload.clone());
         signed.payload.request.ingress_port += 1;
-        assert!(signed.verified_digest(&key, now).is_err());
+        assert!(signed.verified_digest(&key, now, false).is_err());
         payload.expires_at = now + chrono::Duration::seconds(7);
-        assert!(sign(payload.clone()).verified_digest(&key, now).is_err());
+        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_err());
         payload.expires_at = now + chrono::Duration::seconds(4);
         payload.request.ingress_port = payload.request.traffic.loopback_port;
-        assert!(sign(payload.clone()).verified_digest(&key, now).is_err());
+        assert!(sign(payload.clone()).verified_digest(&key, now, false).is_err());
         payload.request.ingress_port += 1;
         payload.contract = crate::CORE_UPDATE_TRAFFIC_CONTRACT.into();
-        assert!(sign(payload).verified_digest(&key, now).is_err());
+        assert!(sign(payload).verified_digest(&key, now, false).is_err());
     }
 }

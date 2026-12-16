@@ -69,6 +69,25 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
         ))
     }
 
+    async fn claim_native_recovery_ingress(
+        &self,
+        _command: ModuleStaticNativeIngressClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery ingress dispatch is not configured".into(),
+        ))
+    }
+
+    /// Records a live bridge observation, not assignment readiness or activation.
+    async fn record_native_recovery_ingress(
+        &self,
+        _command: ModuleStaticNativeIngressObservationCommand,
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery ingress observation is not configured".into(),
+        ))
+    }
+
     async fn read_native_serving(
         &self,
         _command: ModuleStaticNativeServingReadCommand,
@@ -259,6 +278,20 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
         command: ModuleStaticNativeIngressObservationCommand,
     ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
         self.inner.record_authenticated_native_ingress(command).await
+    }
+
+    async fn claim_native_recovery_ingress(
+        &self,
+        command: ModuleStaticNativeIngressClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
+        self.inner.claim_authenticated_native_recovery_ingress(command).await
+    }
+
+    async fn record_native_recovery_ingress(
+        &self,
+        command: ModuleStaticNativeIngressObservationCommand,
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
+        self.inner.record_authenticated_native_recovery_ingress(command).await
     }
 
     async fn read_native_serving(

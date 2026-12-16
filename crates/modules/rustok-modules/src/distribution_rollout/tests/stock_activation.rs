@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer, SigningKey};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
@@ -746,6 +746,16 @@ impl StockActivation {
             let traffic_delivery = self.target.join("recovery-traffic-delivery.json");
             let exercise_traffic = std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_LOCAL_TRAFFIC").is_some();
             let exercise_workers = std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_WORKERS").is_some();
+            let bridge = std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_BRIDGE")
+                .map(|_| RecoveryBridgeFixture::new(&self.target, fixture.port));
+            let drop_controller = std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_BRIDGE_DROP_CONTROLLER").is_some();
+            assert!(!drop_controller || bridge.is_some());
+            let mut relay = if drop_controller {
+                let address = self.controller_endpoint.strip_prefix("https://").unwrap().parse().unwrap();
+                Some(RecoveryControllerRelay::start(address).await)
+            } else {
+                None
+            };
             let smtp_config = recovery_smtp_fixture(fixture);
             assert!(smtp_config.is_none() || exercise_workers, "SMTP readiness requires the worker phase");
             let recovery_config_dir = smtp_config.as_ref().map_or(fixture.config.path(), tempfile::TempDir::path);
@@ -769,6 +779,15 @@ impl StockActivation {
                     && std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_TRAFFIC").is_some());
                 settings["traffic_handoff_file"] = json!(traffic_delivery);
             }
+            if let Some(bridge) = &bridge {
+                assert!(exercise_traffic);
+                settings["ingress"] = json!({
+                    "port": bridge.port, "request_file": bridge.request,
+                    "handoff_file": bridge.handoff, "receipt_file": bridge.receipt,
+                });
+                assert!(TcpStream::connect(("127.0.0.1", bridge.port)).await.is_err());
+            }
+            let agent_endpoint = relay.as_ref().map_or(&self.controller_endpoint, |relay| &relay.endpoint);
             std::fs::write(&config, settings.to_string()).unwrap();
             let mut agent = Command::new(agent).env_clear()
                 .env("RUSTOK_ARTIFACT_NODE_AGENT_MODE", "native_recovery_boot")
@@ -776,7 +795,7 @@ impl StockActivation {
                 .env("RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_LAUNCH_PUBLIC_KEY", public_key(&signer))
                 .env("RUSTOK_INSTANCE_ROOT", &self.root)
                 .env("RUSTOK_ARTIFACT_NODE_AGENT_NODE_ID", node)
-                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_ENDPOINT", &self.controller_endpoint)
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_ENDPOINT", agent_endpoint)
                 .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_CLIENT_CERT_PEM", self.tls.join("executor.crt"))
                 .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_CLIENT_KEY_PEM", self.tls.join("executor.key"))
                 .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_SERVER_CA_PEM", self.tls.join("ca.crt"))
@@ -921,16 +940,19 @@ impl StockActivation {
                 if std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_TRAFFIC").is_some() {
                     let grant = self.verify_recovery_traffic_cli(db, fixture, operator, &readiness, &observation).await;
                     if exercise_traffic {
-                        self.verify_recovery_traffic_window(db, fixture, &traffic_delivery, &grant).await;
+                        self.verify_recovery_traffic_window(db, fixture, operator, &traffic_delivery, &grant,
+                            bridge.as_ref(), relay.as_mut()).await;
                     }
                     assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
                     assert_eq!(rustok_core::migrations::observe_postgres_migration_journal(db).await.unwrap(), journal);
                 }
 
             }
-            let killed = Command::new("/bin/kill").args(["-TERM", &agent.id().unwrap().to_string()]).status().await.unwrap();
-            assert!(killed.success());
-            assert!(tokio::time::timeout(Duration::from_secs(18), agent.wait()).await.unwrap().unwrap().success());
+            if !drop_controller {
+                let killed = Command::new("/bin/kill").args(["-TERM", &agent.id().unwrap().to_string()]).status().await.unwrap();
+                assert!(killed.success());
+            }
+            assert_eq!(tokio::time::timeout(Duration::from_secs(18), agent.wait()).await.unwrap().unwrap().success(), !drop_controller);
             assert!(!std::path::Path::new(&format!("/proc/{}", boot.process_id)).exists());
             assert!(TcpStream::connect(("127.0.0.1", fixture.port)).await.is_err());
             println!("PASS: agent booted and acknowledged the exact retained Content PID with no listener, workers or cutover before worker delivery");
@@ -1034,9 +1056,31 @@ impl StockActivation {
         &self,
         db: &DatabaseConnection,
         fixture: &SuccessorBootFixture,
+        operator: &ModuleCommandContext,
         delivery: &Path,
         grant: &crate::ModuleStaticNativeTrafficHandoff,
+        bridge: Option<&RecoveryBridgeFixture>,
+        relay: Option<&mut RecoveryControllerRelay>,
     ) {
+        let ingress = (bridge.is_some() || std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_INGRESS").is_some()).then(|| {
+            let port = bridge.map_or_else(|| {
+                std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+            }, |bridge| bridge.port);
+            crate::ModuleStaticNativeIngressRequest {
+                traffic: crate::ModuleStaticNativeTrafficCommand {
+                    boot: grant.observation.boot.clone(),
+                    worker_admission_key: grant.observation.worker_admission_key,
+                    decision_key: grant.decision_key,
+                    attestation_digest: grant.attestation_digest.clone(),
+                    loopback_port: grant.observation.loopback_port,
+                },
+                ingress_port: port,
+                traffic_expires_at: grant.expires_at,
+            }
+        });
+        if let Some(request) = &ingress {
+            self.verify_recovery_ingress_cli(db, operator, request, false, bridge).await;
+        }
         let temp = delivery.with_extension("tmp");
         std::fs::write(&temp, serde_json::to_vec(grant).unwrap()).unwrap();
         std::fs::rename(temp, delivery).unwrap();
@@ -1058,6 +1102,29 @@ impl StockActivation {
         // Use existing persisted credentials through the real business routes,
         // not just readiness or a programmatic admission flag.
         release_migration::verify_account(fixture, fixture.port).await;
+        if let Some(request) = &ingress {
+            self.verify_recovery_ingress_cli(db, operator, request, true, bridge).await;
+        }
+
+        if let Some(bridge) = bridge {
+            release_migration::verify_account(fixture, bridge.port).await;
+            assert!(Utc::now() < grant.expires_at);
+            if let Some(relay) = relay {
+                assert!(grant.expires_at - Utc::now() > chrono::Duration::seconds(2),
+                    "fixture needs enough time to distinguish controller loss from deadline expiry");
+                relay.disconnect().await;
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    loop {
+                        if TcpStream::connect(("127.0.0.1", bridge.port)).await.is_err() { break; }
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                }).await.unwrap();
+                assert!(Utc::now() < grant.expires_at, "controller loss must close the listener before total expiry");
+                println!("PASS: Recovery loopback bridge served persisted Content accounts and withdrew on lost controller connection before expiry");
+                return;
+            }
+        }
+
         let row = db.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
             "SELECT consumed_at FROM module_static_native_traffic_authorizations WHERE rollout_id = $1 AND idempotency_key = $2",
             [grant.observation.boot.rollout_id.into(), grant.decision_key.into()],
@@ -1076,15 +1143,320 @@ impl StockActivation {
         if let Ok(remaining) = (grant.expires_at - Utc::now()).to_std() {
             tokio::time::sleep(remaining).await;
         }
+        if let Some(bridge) = bridge {
+            assert!(TcpStream::connect(("127.0.0.1", bridge.port)).await.is_err());
+            println!("PASS: Recovery loopback bridge served persisted Content accounts and withdrew by its original deadline");
+            if std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_CUTOVER").is_some() {
+                let config = self.target.join("recovery-cutover-config.json");
+                for action in ["recovery-cutover-plan", "recovery-cutover-check"] {
+                    let result = self.cli_command(action)
+                        .env("RUSTOK_INSTALL_RECOVERY_CUTOVER_CONFIG", &config)
+                        .env("RUSTOK_INSTALL_RECOVERY_CUTOVER_PUBLIC_KEY", public_key(&SigningKey::from_bytes(&[111; 32])))
+                        .output().await.unwrap();
+                    assert!(!result.status.success(), "expired Recovery preflight succeeded: {action}");
+                }
+            }
+        }
         assert_eq!(http.get(&normal_health).send().await.unwrap().status(),
             reqwest::StatusCode::SERVICE_UNAVAILABLE);
         let gql = http.post(format!("{base}/api/graphql")).json(&json!({})).send().await.unwrap();
         assert_eq!(gql.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        if let Some(request) = &ingress {
+            self.verify_recovery_ingress_cli(db, operator, request, false, bridge).await;
+        }
         let diagnostic = http.get(format!("{base}/health/ready")).send().await.unwrap();
-        assert_eq!(diagnostic.json::<Value>().await.unwrap(), json!({"status": "ok"}));
+        assert_eq!(diagnostic.status(), reqwest::StatusCode::OK);
+        let body = diagnostic.json::<Value>().await.unwrap();
+        let fields = body.as_object().expect("readiness should be an object");
+        assert_eq!(fields.get("status"), Some(&json!("ok")));
+        assert!(fields.iter().all(|(name, value)| match name.as_str() {
+            "status" => true,
+            "checks" | "degraded_reasons" | "modules" => value.as_array().is_some_and(Vec::is_empty),
+            _ => false,
+        }), "readiness must not expose private diagnostics");
         assert!(crate::revalidate_native_recovery_traffic(db, &command).await.is_err());
         assert!(PathBuf::from(format!("/proc/{}", grant.observation.boot.process_id)).is_dir());
         println!("PASS: exact retained Content PID consumed one loopback traffic grant, served existing accounts, and closed business routes by expiry while diagnostics stayed ok");
+    }
+
+    async fn verify_recovery_ingress_cli(
+        &self,
+        db: &DatabaseConnection,
+        operator: &ModuleCommandContext,
+        request: &crate::ModuleStaticNativeIngressRequest,
+        live: bool,
+        bridge: Option<&RecoveryBridgeFixture>,
+    ) {
+        use crate::{
+            ModuleStaticDistributionAgentPort, ModuleStaticNativeIngressClaimCommand,
+            ModuleStaticNativeIngressObservation, ModuleStaticNativeIngressObservationCommand,
+            SeaOrmModuleStaticDistributionAgentService,
+        };
+        let executor = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
+            db.clone(), crate::ControlPlaneInfrastructure::default(),
+        );
+        let config = self.target.join("recovery-ingress-config.json");
+        let request_file = self.target.join("recovery-ingress-request.json");
+        let evidence_file = self.target.join("recovery-ingress-approval.json");
+        let signer = SigningKey::from_bytes(&[106; 32]);
+        let key = public_key(&signer);
+        let placement = &self.launch["payload"]["placement"];
+        let target = &self.launch["payload"]["target"];
+        let operations = &self.launch["payload"]["operations_release_id"];
+        std::fs::write(&config, json!({
+            "controller_endpoint": self.controller_endpoint, "tools": self.tools,
+            "placement": placement, "target": target,
+            "request_file": request_file, "ingress_file": evidence_file,
+        }).to_string()).unwrap();
+        let write_request = |req: &crate::ModuleStaticNativeIngressRequest| {
+            std::fs::write(&request_file, serde_json::to_vec(req).unwrap()).unwrap();
+        };
+        write_request(request);
+        let command = |action: &str| {
+            let mut command = self.cli_command(action);
+            command.env("RUSTOK_INSTALL_RECOVERY_INGRESS_CONFIG", &config)
+                .env("RUSTOK_INSTALL_RECOVERY_INGRESS_SUPERVISOR_PUBLIC_KEY", &key)
+                .env("RUSTOK_INSTALL_UPDATE_INGRESS_CONFIG", &config)
+                .env("RUSTOK_INSTALL_INGRESS_SUPERVISOR_PUBLIC_KEY", &key);
+            command
+        };
+        let refused = |action: &str| { let mut call = command(action); async move { call.output().await } };
+        let row = || Statement::from_sql_and_values(DbBackend::Postgres,
+            "SELECT publication_key, dispatch_key, expires_at FROM module_static_native_ingress_authorizations WHERE rollout_id = $1",
+            [request.traffic.boot.rollout_id.into()]);
+        if !live {
+            assert!(!refused("recovery-ingress-plan").await.unwrap().status.success());
+            if evidence_file.is_file() {
+                assert!(!refused("recovery-ingress").await.unwrap().status.success());
+                let stored = db.query_one_raw(row()).await.unwrap().unwrap();
+                let claim = ModuleStaticNativeIngressClaimCommand {
+                    rollout_id: request.traffic.boot.rollout_id,
+                    publication_key: stored.try_get("", "publication_key").unwrap(),
+                    dispatch_key: stored.try_get("", "dispatch_key").unwrap(),
+                    node_id: request.traffic.boot.node_id.clone(),
+                    actor_id: recovery_ingress_executor(db, request.traffic.boot.rollout_id).await,
+                };
+                assert!(executor.claim_native_recovery_ingress(claim.clone()).await.unwrap().is_none());
+                let proof = db.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                    "SELECT observation_json FROM module_static_native_ingress_observations
+                     WHERE rollout_id = $1 AND dispatch_key = $2",
+                    [claim.rollout_id.into(), claim.dispatch_key.into()],
+                )).await.unwrap().unwrap().try_get::<String>("", "observation_json").unwrap();
+                assert!(executor.record_native_recovery_ingress(ModuleStaticNativeIngressObservationCommand {
+                    observation: serde_json::from_str(&proof).unwrap(),
+                    node_id: claim.node_id,
+                    actor_id: claim.actor_id,
+                }).await.is_err());
+            }
+            return;
+        }
+        assert!(!refused("update-ingress-plan").await.unwrap().status.success());
+        let mut wrong_expiry = request.clone();
+        wrong_expiry.traffic_expires_at -= chrono::Duration::milliseconds(200);
+        write_request(&wrong_expiry);
+        assert!(!refused("recovery-ingress-plan").await.unwrap().status.success());
+        write_request(request);
+        let plan: Value = cli_json(command("recovery-ingress-plan").output().await.unwrap());
+        assert_eq!(plan["request"], json!(request));
+        let write_evidence = |contract: &str, req: &crate::ModuleStaticNativeIngressRequest| {
+            let now = Utc::now();
+            let payload = json!({
+                "contract": contract, "request": req,
+                "ingress_plan_digest": plan["ingress_plan_digest"], "actor_id": operator.actor_id,
+                "placement": placement, "target": target, "operations_release_id": operations,
+                "signer_key_digest": digest(signer.verifying_key().as_bytes()),
+                "issued_at": now, "expires_at": request.traffic_expires_at,
+            });
+            std::fs::write(&evidence_file, signed(payload, &signer).to_string()).unwrap();
+        };
+        write_evidence("rustok.core_update_ingress", request);
+        assert!(!refused("recovery-ingress").await.unwrap().status.success());
+        let mut wrong_port = request.clone();
+        wrong_port.ingress_port = if request.ingress_port == u16::MAX { u16::MAX - 1 } else { request.ingress_port + 1 };
+        write_evidence("rustok.core_recovery_ingress", &wrong_port);
+        assert!(!refused("recovery-ingress").await.unwrap().status.success());
+        write_evidence("rustok.core_recovery_ingress", request);
+        assert!(!refused("update-ingress").await.unwrap().status.success());
+        assert!(db.query_one_raw(row()).await.unwrap().is_none());
+
+        let grant: crate::ModuleStaticNativeIngressHandoff =
+            cli_json(command("recovery-ingress").output().await.unwrap());
+        assert_eq!(&grant.request, request);
+        assert_eq!(grant.expires_at.timestamp_micros(), request.traffic_expires_at.timestamp_micros());
+        assert_eq!(grant, cli_json(command("recovery-ingress").output().await.unwrap()));
+        if let Some(bridge) = bridge {
+            assert_eq!(bridge.read::<crate::ModuleStaticNativeIngressRequest>(&bridge.request).await, *request);
+            assert!(TcpStream::connect(("127.0.0.1", bridge.port)).await.is_err());
+            let delivery = bridge.handoff.with_extension("tmp");
+            std::fs::write(&delivery, serde_json::to_vec(&grant).unwrap()).unwrap();
+            std::fs::rename(delivery, &bridge.handoff).unwrap();
+            let receipt: crate::ModuleStaticNativeIngressObservationReceipt = bridge.read(&bridge.receipt).await;
+            assert_eq!(receipt.publication_key, grant.publication_key);
+            assert_eq!(receipt.valid_until, grant.expires_at);
+            let gate = super::super::SeaOrmModuleStaticDistributionRolloutService {
+                db: db.clone(), authorizer: super::TestNativeMaintenanceGate,
+                topology: (), infrastructure: crate::ControlPlaneInfrastructure::default(),
+            };
+            assert!(gate.inspect_native_serving_plan(&receipt, &request.traffic.boot.node_id).await.is_err());
+            if std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_CUTOVER").is_some() {
+                self.verify_recovery_cutover_preflight(db, operator, &bridge.receipt, &receipt, request).await;
+            }
+            return;
+        }
+        let actor = recovery_ingress_executor(db, request.traffic.boot.rollout_id).await;
+        let claim = ModuleStaticNativeIngressClaimCommand {
+            rollout_id: request.traffic.boot.rollout_id,
+            publication_key: grant.publication_key,
+            dispatch_key: uuid::Uuid::new_v4(),
+            node_id: request.traffic.boot.node_id.clone(),
+            actor_id: actor,
+        };
+        let observation = ModuleStaticNativeIngressObservationCommand {
+            actor_id: actor,
+            node_id: claim.node_id.clone(),
+            observation: ModuleStaticNativeIngressObservation {
+                rollout_id: claim.rollout_id,
+                publication_key: claim.publication_key,
+                dispatch_key: claim.dispatch_key,
+                process_id: request.traffic.boot.process_id,
+                ingress_port: request.ingress_port,
+                backend_port: request.traffic.loopback_port,
+                checked_at: Utc::now(),
+                serving_body_digest: digest(b"fixture serving measurement"),
+                readiness_body_digest: digest(b"fixture readiness measurement"),
+                readiness_status: ModuleStaticNativeReadinessStatus::Ok,
+            },
+        };
+        assert!(executor.record_native_recovery_ingress(observation.clone()).await.is_err());
+        assert!(executor.claim_native_ingress(claim.clone()).await.unwrap().is_none());
+        let mut wrong_actor = claim.clone();
+        wrong_actor.actor_id = uuid::Uuid::new_v4();
+        assert!(executor.claim_native_recovery_ingress(wrong_actor).await.unwrap().is_none());
+        let mut wrong_node = claim.clone();
+        wrong_node.node_id.push_str("-other");
+        assert!(executor.claim_native_recovery_ingress(wrong_node).await.unwrap().is_none());
+        let work = executor.claim_native_recovery_ingress(claim.clone()).await.unwrap().unwrap();
+        assert_eq!(work.boot, request.traffic.boot);
+        assert_eq!(work.ingress_port, request.ingress_port);
+        assert_eq!(work.backend_port, request.traffic.loopback_port);
+        assert_eq!(work.expires_at, grant.expires_at);
+        let replay = executor.claim_native_recovery_ingress(claim.clone()).await.unwrap().unwrap();
+        assert_eq!(replay.dispatch_key, work.dispatch_key);
+        assert_eq!(replay.expires_at, work.expires_at);
+        let mut second_dispatch = claim.clone();
+        second_dispatch.dispatch_key = uuid::Uuid::new_v4();
+        assert!(executor.claim_native_recovery_ingress(second_dispatch).await.unwrap().is_none());
+
+        // Synthetic wire observations exercise only the owner contract. No bridge is opened.
+        let mut observation = observation;
+        let tx = db.begin().await.unwrap();
+        observation.observation.checked_at = super::super::rollout_lease_database_now(&tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(executor.record_native_ingress(observation.clone()).await.is_err());
+        let mut wrong_port = observation.clone();
+        wrong_port.observation.ingress_port = (1..=u16::MAX).find(|port| {
+            *port != request.ingress_port && *port != request.traffic.loopback_port
+        }).unwrap();
+        assert!(executor.record_native_recovery_ingress(wrong_port).await.is_err());
+        let mut wrong_pid = observation.clone();
+        wrong_pid.observation.process_id = wrong_pid.observation.process_id.wrapping_add(1);
+        assert!(executor.record_native_recovery_ingress(wrong_pid).await.is_err());
+        let mut degraded = observation.clone();
+        degraded.observation.readiness_status = ModuleStaticNativeReadinessStatus::Degraded;
+        assert!(executor.record_native_recovery_ingress(degraded).await.is_err());
+        let receipt = executor.record_native_recovery_ingress(observation.clone()).await.unwrap();
+        assert_eq!(receipt.valid_until, grant.expires_at);
+        assert_eq!(receipt, executor.record_native_recovery_ingress(observation).await.unwrap());
+        let gate = super::super::SeaOrmModuleStaticDistributionRolloutService {
+            db: db.clone(),
+            authorizer: super::TestNativeMaintenanceGate,
+            topology: (),
+            infrastructure: crate::ControlPlaneInfrastructure::default(),
+        };
+        assert!(gate.inspect_native_serving_plan(&receipt, &claim.node_id).await.is_err());
+
+        let stored = db.query_one_raw(row()).await.unwrap().unwrap();
+        assert_eq!(stored.try_get::<uuid::Uuid>("", "publication_key").unwrap(), grant.publication_key);
+        assert_eq!(stored.try_get::<uuid::Uuid>("", "dispatch_key").unwrap(), claim.dispatch_key);
+        assert_eq!(stored.try_get::<chrono::DateTime<Utc>>("", "expires_at").unwrap(), grant.expires_at);
+        assert!(TcpStream::connect(("127.0.0.1", request.ingress_port)).await.is_err());
+        println!("PASS: Recovery ingress authorized and dispatched only to the exact executor; observation stays within the original deadline; no listener");
+    }
+
+    async fn verify_recovery_cutover_preflight(
+        &self,
+        db: &DatabaseConnection,
+        operator: &ModuleCommandContext,
+        receipt_file: &Path,
+        receipt: &crate::ModuleStaticNativeIngressObservationReceipt,
+        request: &crate::ModuleStaticNativeIngressRequest,
+    ) {
+        let signer = SigningKey::from_bytes(&[111; 32]);
+        let key = public_key(&signer);
+        let config = self.target.join("recovery-cutover-config.json");
+        let approval = self.target.join("recovery-cutover-approval.json");
+        let placement = &self.launch["payload"]["placement"];
+        let target = &self.launch["payload"]["target"];
+        let ops = &self.launch["payload"]["operations_release_id"];
+        let node = &request.traffic.boot.node_id;
+        let heads = load_rollout_state(db, false).await.unwrap();
+        let releases = load_release_state(db, false).await.unwrap();
+        std::fs::write(&config, json!({
+            "controller_endpoint": self.controller_endpoint, "placement": placement,
+            "target": target, "tools": self.tools, "node_id": node,
+            "receipt_file": receipt_file, "cutover_file": approval,
+        }).to_string()).unwrap();
+        let command = |action: &str, key: &str| {
+            let mut call = self.cli_command(action);
+            call.env("RUSTOK_INSTALL_RECOVERY_CUTOVER_CONFIG", &config)
+                .env("RUSTOK_INSTALL_RECOVERY_CUTOVER_PUBLIC_KEY", key);
+            call
+        };
+        let plan: crate::ModuleStaticNativeRecoveryCutoverPlan =
+            cli_json(command("recovery-cutover-plan", &key).output().await.unwrap());
+        assert_eq!(&plan.receipt, receipt);
+        assert_eq!(plan.boot, request.traffic.boot);
+        assert_eq!(plan.ingress_port, request.ingress_port);
+        assert!(plan.valid_until <= request.traffic_expires_at);
+        let payload = json!({
+            "contract": "rustok.core_recovery_cutover",
+            "plan_digest": plan.plan_digest, "actor_id": operator.actor_id, "node_id": node,
+            "placement": placement, "target": target, "operations_release_id": ops,
+            "signer_key_digest": digest(signer.verifying_key().as_bytes()),
+            "issued_at": Utc::now(), "expires_at": plan.valid_until,
+        });
+        let write = |value: Value| {
+            std::fs::write(&approval, signed(value, &signer).to_string()).unwrap();
+        };
+        write(payload.clone());
+        let check: Value = cli_json(command("recovery-cutover-check", &key).output().await.unwrap());
+        assert_eq!(check["plan"], json!(plan));
+        assert_eq!(check["actor_id"], json!(operator.actor_id));
+        assert_eq!(check["valid_until"], json!(plan.valid_until));
+
+        let wrong_signer = public_key(&SigningKey::from_bytes(&[112; 32]));
+        assert!(!command("recovery-cutover-check", &wrong_signer).output().await.unwrap().status.success());
+        let mut swapped = payload.clone();
+        swapped["contract"] = json!("rustok.core_update_activation");
+        write(swapped);
+        assert!(!command("recovery-cutover-check", &key).output().await.unwrap().status.success());
+        let mut swapped = payload.clone();
+        swapped["plan_digest"] = json!(digest(b"another Recovery plan"));
+        write(swapped);
+        assert!(!command("recovery-cutover-check", &key).output().await.unwrap().status.success());
+        let mut widened = payload.clone();
+        widened["expires_at"] = json!(plan.valid_until + chrono::Duration::milliseconds(100));
+        write(widened);
+        assert!(!command("recovery-cutover-check", &key).output().await.unwrap().status.success());
+        write(payload);
+        assert_eq!(load_rollout_state(db, false).await.unwrap(), heads);
+        assert_eq!(load_release_state(db, false).await.unwrap(), releases);
+        let serving = db.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "SELECT 1 FROM module_static_native_serving_leases WHERE rollout_id = $1",
+            [receipt.rollout_id.into()],
+        )).await.unwrap();
+        assert!(serving.is_none());
+        println!("PASS: independently signed Recovery cutover preflight bound live bridge evidence, actor and deadline without serving lease or release transition");
     }
 
     pub(super) async fn activate(
@@ -1217,4 +1589,90 @@ fn cli_json<T: serde::de::DeserializeOwned>(output: Output) -> T {
             String::from_utf8_lossy(&output.stdout)
         )
     })
+}
+
+
+async fn recovery_ingress_executor(db: &DatabaseConnection, rollout_id: uuid::Uuid) -> uuid::Uuid {
+    db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT dispatch_actor_id FROM module_static_native_launch_authorizations WHERE rollout_id = $1",
+        [rollout_id.into()],
+    )).await.unwrap().unwrap().try_get("", "dispatch_actor_id").unwrap()
+}
+
+struct RecoveryBridgeFixture {
+    port: u16,
+    request: PathBuf,
+    handoff: PathBuf,
+    receipt: PathBuf,
+}
+
+impl RecoveryBridgeFixture {
+    fn new(root: &Path, backend_port: u16) -> Self {
+        let first = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut port = first.local_addr().unwrap().port();
+        if port == backend_port {
+            port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        }
+        Self {
+            port,
+            request: root.join("recovery-bridge-request.json"),
+            handoff: root.join("recovery-bridge-handoff.json"),
+            receipt: root.join("recovery-bridge-receipt.json"),
+        }
+    }
+
+    async fn read<T: serde::de::DeserializeOwned>(&self, path: &Path) -> T {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                match std::fs::read(path) {
+                    Ok(bytes) => return serde_json::from_slice(&bytes).unwrap(),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => panic!("bridge fixture exchange failed: {error}"),
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.unwrap()
+    }
+}
+
+/// Tear down only the agent's mTLS cable; CLI and the owner keep running.
+struct RecoveryControllerRelay {
+    endpoint: String,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl RecoveryControllerRelay {
+    async fn start(upstream: std::net::SocketAddr) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("https://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    _ = connections.join_next(), if !connections.is_empty() => {}
+                    client = listener.accept() => {
+                        let (mut client, _) = client.unwrap();
+                        connections.spawn(async move {
+                            if let Ok(mut server) = TcpStream::connect(upstream).await {
+                                let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                            }
+                        });
+                    }
+                }
+            }
+        });
+        Self { endpoint, task }
+    }
+
+    async fn disconnect(&mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+}
+
+impl Drop for RecoveryControllerRelay {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }

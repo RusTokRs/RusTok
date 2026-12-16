@@ -384,6 +384,34 @@ or on owner validation loss, leaving diagnostics available until the
 launch window closes. No Update frame, serving renewal or ingress admission
 is supported on the Recovery pipe.
 
+`install recovery-ingress-plan` resolves a distinct loopback ingress port
+against the exact, already-consumed Recovery traffic decision and its live
+PostgreSQL deadline. Use `RUSTOK_INSTALL_RECOVERY_INGRESS_CONFIG` (same fields
+as Update ingress). `install recovery-ingress` records a separate
+`rustok.core_recovery_ingress` signature under
+`RUSTOK_INSTALL_RECOVERY_INGRESS_SUPERVISOR_PUBLIC_KEY`. The grant cannot
+outlive its parent, and an exact retry does not issue a new key or extend
+its deadline. The Update dispatcher cannot claim it. To exercise the
+bridge on a disposable target, configure `ingress` in the Recovery boot
+agent with `port`, `request_file`, `handoff_file`, and `receipt_file`.
+Read the exact request published by the agent and deliver the CLI result
+atomically to the fresh handoff path. The listener is loopback-only and
+cannot renew or change release state. Use `RUSTOK_NATIVE_STOCK_RECOVERY_INGRESS=1` together with the local
+Recovery traffic fixture. Enable `RUSTOK_NATIVE_STOCK_RECOVERY_BRIDGE=1`
+for a real agent bridge; add `RUSTOK_NATIVE_STOCK_RECOVERY_BRIDGE_DROP_CONTROLLER=1`
+to verify withdrawal before expiry on connection loss.
+
+Use `install recovery-cutover-plan` on a fresh observation from that
+bridge. Independently sign a `rustok.core_recovery_cutover` intent over
+the returned `plan_digest`, node, operator, placement, target, tools
+release and deadline. `install recovery-cutover-check` verifies the intent
+under `RUSTOK_INSTALL_RECOVERY_CUTOVER_PUBLIC_KEY` against the same live
+owner plan. Both commands use `RUSTOK_INSTALL_RECOVERY_CUTOVER_CONFIG`
+with `controller_endpoint`, `placement`, `target`, `tools`, `node_id`,
+`receipt_file` and `cutover_file`. Neither command switches traffic or
+creates a serving lease. The proof can expire before the temporary
+ingress itself.
+
 Set `RUSTOK_NATIVE_STOCK_RECOVERY_TRAFFIC=1` alongside the healthy SMTP
 worker fixture to exercise this stage. On the 826-entry Content journal,
 the stock CLI refused a stale or degraded sample, a cross-channel Update

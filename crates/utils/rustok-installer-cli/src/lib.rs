@@ -23,11 +23,12 @@ use rustok_installer::{
     redact_install_plan,
 };
 use rustok_installer_persistence::{
+    CoreRecoveryCutover, inspect_core_recovery_cutover,
     CoreInstallPreparation, CoreInstallTarget, CoreRecoveryDrainTarget, CoreUpdateActivation, CoreUpdateHost, CoreUpdateIngress, CoreUpdateMaintenance,
     CoreUpdatePreparation, CoreUpdateRollbackRehearsal, CoreUpdateServing, CoreUpdateTraffic, CoreUpdateTrafficHost, CoreUpdateWorkers,
     InstallerDeployment, InstallerOperationsTools, InstallerPersistenceService,
     PreparedCoreFiles, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts,
-    SeaOrmInstallerPorts, authorize_core_recovery_launch_file, authorize_core_update_launch_file, inspect_core_update_activation, inspect_core_update_ingress, inspect_core_update_serving,
+    SeaOrmInstallerPorts, authorize_core_recovery_launch_file, authorize_core_update_launch_file, inspect_core_update_activation, inspect_core_recovery_ingress, inspect_core_update_ingress, inspect_core_update_serving,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
 use rustok_worker_transport::MutualTlsClientConfig;
@@ -454,15 +455,20 @@ struct CoreUpdateIngressConfig {
     ingress_file: std::path::PathBuf,
 }
 
-async fn install_update_ingress_command(
+async fn install_ingress_command(
     args: &serde_json::Value,
     inspect: bool,
+    recovery: bool,
 ) -> CliCoreResult<CommandOutcome> {
     let (root, reference) = update_target_options(args, false)?;
-    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_INGRESS_CONFIG")
-        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_UPDATE_INGRESS_CONFIG"))?;
-    let config: CoreUpdateIngressConfig =
-        load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_INGRESS_CONFIG")?;
+    let (config_var, key_var) = if recovery {
+        ("RUSTOK_INSTALL_RECOVERY_INGRESS_CONFIG", "RUSTOK_INSTALL_RECOVERY_INGRESS_SUPERVISOR_PUBLIC_KEY")
+    } else {
+        ("RUSTOK_INSTALL_UPDATE_INGRESS_CONFIG", "RUSTOK_INSTALL_INGRESS_SUPERVISOR_PUBLIC_KEY")
+    };
+    let path = std::env::var_os(config_var)
+        .ok_or_else(|| failed(format!("no independently provisioned {config_var}")))?;
+    let config: CoreUpdateIngressConfig = load_provisioned_json(Path::new(&path), config_var)?;
     let url = update_database_url(reference)?;
     let host = CoreUpdateTrafficHost {
         instance_root: Path::new(&root),
@@ -473,12 +479,67 @@ async fn install_update_ingress_command(
     };
     let data = if inspect {
         let request = load_provisioned_json(&config.request_file, "native ingress request")?;
-        serde_json::to_value(inspect_core_update_ingress(host, &url, &request).await.map_err(failed)?)
+        let plan = if recovery {
+            inspect_core_recovery_ingress(host, &url, &request).await
+        } else {
+            inspect_core_update_ingress(host, &url, &request).await
+        }.map_err(failed)?;
+        serde_json::to_value(plan)
     } else {
-        let key = std::env::var("RUSTOK_INSTALL_INGRESS_SUPERVISOR_PUBLIC_KEY")
-            .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_INGRESS_SUPERVISOR_PUBLIC_KEY"))?;
+        let key = std::env::var(key_var)
+            .map_err(|_| failed(format!("no independently provisioned {key_var}")))?;
         let evidence: CoreUpdateIngress = load_provisioned_json(&config.ingress_file, "native ingress evidence")?;
-        serde_json::to_value(evidence.authorize(host, &url, &key).await.map_err(failed)?)
+        let handoff = if recovery {
+            evidence.authorize_recovery(host, &url, &key).await
+        } else {
+            evidence.authorize(host, &url, &key).await
+        }.map_err(failed)?;
+        serde_json::to_value(handoff)
+    };
+    Ok(CommandOutcome::success("").with_data(data.map_err(failed)?))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoreRecoveryCutoverConfig {
+    controller_endpoint: String,
+    placement: rustok_installer::InstancePlacement,
+    target: CoreInstallTarget,
+    tools: InstallerOperationsTools,
+    node_id: Uuid,
+    receipt_file: std::path::PathBuf,
+    cutover_file: std::path::PathBuf,
+}
+
+async fn install_recovery_cutover_command(
+    args: &serde_json::Value,
+    inspect: bool,
+) -> CliCoreResult<CommandOutcome> {
+    let (root, reference) = update_target_options(args, false)?;
+    let path = std::env::var_os("RUSTOK_INSTALL_RECOVERY_CUTOVER_CONFIG")
+        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_RECOVERY_CUTOVER_CONFIG"))?;
+    let config: CoreRecoveryCutoverConfig =
+        load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_RECOVERY_CUTOVER_CONFIG")?;
+    let url = update_database_url(reference)?;
+    let host = CoreUpdateTrafficHost {
+        instance_root: Path::new(&root),
+        placement: &config.placement,
+        target: &config.target,
+        tools: config.tools,
+        controller: update_controller(config.controller_endpoint)?,
+    };
+    let receipt = load_provisioned_json(&config.receipt_file, "Recovery ingress observation receipt")?;
+    let data = if inspect {
+        serde_json::to_value(inspect_core_recovery_cutover(host, &url, &receipt, config.node_id).await.map_err(failed)?)
+    } else {
+        let key = std::env::var("RUSTOK_INSTALL_RECOVERY_CUTOVER_PUBLIC_KEY")
+            .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_RECOVERY_CUTOVER_PUBLIC_KEY"))?;
+        let evidence: CoreRecoveryCutover =
+            load_provisioned_json(&config.cutover_file, "signed Recovery cutover intent")?;
+        if evidence.payload.node_id != config.node_id {
+            return Err(failed("signed Recovery intent differs from the provisioned node"));
+        }
+        serde_json::to_value(evidence.check(host, &url, &receipt, &key).await.map_err(failed)?)
     };
     Ok(CommandOutcome::success("").with_data(data.map_err(failed)?))
 }
@@ -686,6 +747,18 @@ impl CommandProvider for InstallerCommandProvider {
                 "install", "update-ingress", "Authorize one signed temporary loopback ingress publication",
             ).with_explicit_target(),
             CommandDescriptor::new(
+                "install", "recovery-ingress-plan", "Inspect a distinct Recovery ingress port within its consumed loopback window",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "recovery-ingress", "Register a separate signed Recovery ingress grant without publishing a listener",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "recovery-cutover-plan", "Inspect the exact live Recovery ingress observation for an independent switch decision",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "recovery-cutover-check", "Verify a separately signed Recovery switch intent without changing traffic or release state",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
                 "install", "update-serving-plan", "Read the exact current owner receipt and executor for a serving decision",
             ).with_explicit_target(),
             CommandDescriptor::new(
@@ -733,8 +806,12 @@ impl CommandProvider for InstallerCommandProvider {
             ("install", "update-traffic") => return install_traffic_command(&request.args, false, false).await,
             ("install", "recovery-traffic-plan") => return install_traffic_command(&request.args, true, true).await,
             ("install", "recovery-traffic") => return install_traffic_command(&request.args, false, true).await,
-            ("install", "update-ingress-plan") => return install_update_ingress_command(&request.args, true).await,
-            ("install", "update-ingress") => return install_update_ingress_command(&request.args, false).await,
+            ("install", "update-ingress-plan") => return install_ingress_command(&request.args, true, false).await,
+            ("install", "update-ingress") => return install_ingress_command(&request.args, false, false).await,
+            ("install", "recovery-cutover-plan") => return install_recovery_cutover_command(&request.args, true).await,
+            ("install", "recovery-cutover-check") => return install_recovery_cutover_command(&request.args, false).await,
+            ("install", "recovery-ingress-plan") => return install_ingress_command(&request.args, true, true).await,
+            ("install", "recovery-ingress") => return install_ingress_command(&request.args, false, true).await,
             ("install", "update-serving-plan") => return install_update_serving_command(&request.args, true).await,
             ("install", "update-serving") => return install_update_serving_command(&request.args, false).await,
             ("install", "update-activate-plan") => return install_update_activation_command(&request.args, true).await,

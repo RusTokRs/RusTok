@@ -9,6 +9,7 @@ pub mod entities;
 mod persistence;
 mod prepared_core;
 mod prepared_update;
+mod recovery_cutover;
 mod update_maintenance;
 mod update_launch;
 mod update_workers;
@@ -41,6 +42,10 @@ pub use seaorm_ports::{
     verify_installer_identity,
 };
 
+pub use recovery_cutover::{
+    CORE_RECOVERY_CUTOVER_CONTRACT, CoreRecoveryCutover, CoreRecoveryCutoverCheck,
+    CoreRecoveryCutoverPayload, inspect_core_recovery_cutover,
+};
 pub use update_launch::{CoreUpdateLaunchPlanView, authorize_core_update_launch_file, authorize_core_recovery_launch_file};
 pub use update_maintenance::{
     CORE_RECOVERY_MAINTENANCE_CONTRACT, CORE_RECOVERY_TARGET_REHEARSAL_CONTRACT, CoreRecoveryDrainTarget,
@@ -59,8 +64,8 @@ pub use update_traffic::{
 };
 
 pub use update_ingress::{
-    CORE_UPDATE_INGRESS_CONTRACT, CoreUpdateIngress, CoreUpdateIngressPayload,
-    CoreUpdateIngressPlanView, inspect_core_update_ingress,
+    CORE_RECOVERY_INGRESS_CONTRACT, CORE_UPDATE_INGRESS_CONTRACT, CoreUpdateIngress, CoreUpdateIngressPayload,
+    CoreUpdateIngressPlanView, inspect_core_recovery_ingress, inspect_core_update_ingress,
 };
 
 pub use update_activation::{

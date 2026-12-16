@@ -2,7 +2,7 @@
 //! routes or advance rollout state. An expired lease can never be revived.
 use super::native_activation::{load_native_activation, validate_serving_continuity};
 use super::native_drain::{NativeDrainHeads, lock_native_drain_heads, native_drain_transaction};
-use super::native_ingress::load_ingress_dispatch;
+use super::native_ingress::{load_ingress_dispatch, load_recovery_ingress_dispatch};
 use super::native_launch::load_confirmed_native_boot;
 use super::*;
 
@@ -368,6 +368,23 @@ async fn load_serving_ingress(
     ),
     ModuleStaticDistributionRolloutError,
 > {
+    load_observed_native_ingress(tx, receipt, node_id, false).await
+}
+
+pub(super) async fn load_observed_native_ingress(
+    tx: &DatabaseTransaction,
+    receipt: &ModuleStaticNativeIngressObservationReceipt,
+    node_id: &str,
+    recovery: bool,
+) -> Result<
+    (
+        ModuleStaticNativeIngressWorkItem,
+        Uuid,
+        DateTime<Utc>,
+        DateTime<Utc>,
+    ),
+    ModuleStaticDistributionRolloutError,
+> {
     if !valid_digest(&receipt.evidence_digest) {
         return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
     }
@@ -393,19 +410,19 @@ async fn load_serving_ingress(
         .map_err(store_error)?
         .ok_or_else(serving_denied)?;
     let executor = uuid_from_row(&row, "actor_id", backend).map_err(store_error)?;
-    let (bridge, _) = load_ingress_dispatch(
-        tx,
-        ModuleStaticNativeIngressClaimCommand {
-            rollout_id: receipt.rollout_id,
-            publication_key: receipt.publication_key,
-            dispatch_key: receipt.dispatch_key,
-            node_id: node_id.to_owned(),
-            actor_id: executor,
-        },
-        false,
-    )
-    .await?
-    .ok_or_else(serving_denied)?;
+    let claim = ModuleStaticNativeIngressClaimCommand {
+        rollout_id: receipt.rollout_id,
+        publication_key: receipt.publication_key,
+        dispatch_key: receipt.dispatch_key,
+        node_id: node_id.to_owned(),
+        actor_id: executor,
+    };
+    let dispatch = if recovery {
+        load_recovery_ingress_dispatch(tx, claim).await
+    } else {
+        load_ingress_dispatch(tx, claim, false).await
+    };
+    let (bridge, _) = dispatch?.ok_or_else(serving_denied)?;
     let observed = backend
         .datetime_from_row(&row, "observed_at")
         .map_err(store_error)?;
@@ -516,7 +533,12 @@ fn next_expiry(
 }
 
 pub(super) fn fresh_observation(observed: DateTime<Utc>, now: DateTime<Utc>) -> bool {
-    observed <= now && now - observed <= chrono::Duration::seconds(MAX_OBSERVATION_SECONDS)
+    observed <= now && now <= ingress_observation_deadline(observed)
+}
+
+pub(super) fn ingress_observation_deadline(observed: DateTime<Utc>) -> DateTime<Utc> {
+    observed.checked_add_signed(chrono::Duration::seconds(MAX_OBSERVATION_SECONDS))
+        .unwrap_or(DateTime::<Utc>::MAX_UTC)
 }
 
 fn serving_denied() -> ModuleStaticDistributionRolloutError {

@@ -2071,7 +2071,21 @@ backend preflight.
   Recovery-specific private frame consumes that exact grant once and opens
   business requests only on loopback. The host revalidates owner state and
   closes the routes by the original deadline without admitting serving
-  renewal. Ingress and observed cutover remain open.
+  renewal. A separate signed Recovery ingress decision can now be recorded
+  for a distinct loopback port only while the local traffic decision is
+  consumed and live, without extending its deadline. The separate
+  `ClaimRecoveryIngress` and `RecordRecoveryIngress` RPCs require the
+  execution mTLS identity and recheck the original live window and exact
+  retained process. A recorded observation gives no serving lease or
+  activation authority. The opt-in Recovery agent binds the exact IPv4
+  loopback port, probes both health routes through it, and withdraws it on
+  owner refusal or connection failure, shutdown, listener loss, or the
+  original deadline. It does not enter the Update serving path. The
+  read-only Recovery cutover plan uses a freshly recorded bridge proof and
+  revalidates the retained process, consumed authority, current heads and
+  journal. An independent signature binds the exact plan, operator and
+  deployment target, and expires with the proof or sooner. Checking it
+  creates no lease or active release. Durable cutover remains open.
   The signed first-install `install apply` route remains fresh-target-only.
   It checks the prepared PostgreSQL primary before starting an installer
   session or applying schema and must reject an installed target, not use

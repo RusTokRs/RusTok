@@ -1,7 +1,26 @@
 //! Separate publication of a single-host ingress bridge; never an Active report.
 use super::native_drain::native_drain_transaction;
-use super::native_traffic::load_native_traffic_window;
+use super::native_traffic::{load_live_recovery_traffic_window, load_native_traffic_window};
 use super::*;
+
+#[derive(Clone, Copy)]
+enum IngressPurpose {
+    Update,
+    Recovery { expected_parent_expiry: Option<DateTime<Utc>> },
+}
+
+impl IngressPurpose {
+    fn authorization(parent_expiry: Option<DateTime<Utc>>) -> Self {
+        match parent_expiry {
+            Some(expiry) => Self::Recovery { expected_parent_expiry: Some(expiry) },
+            None => Self::Update,
+        }
+    }
+}
+
+const RECOVERY_DISPATCH: IngressPurpose = IngressPurpose::Recovery {
+    expected_parent_expiry: None,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleStaticNativeIngressPlan {
@@ -91,11 +110,39 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         Ok(plan)
     }
 
+    pub async fn inspect_native_recovery_ingress_plan(
+        &self,
+        request: &ModuleStaticNativeIngressRequest,
+    ) -> Result<ModuleStaticNativeIngressPlan, ModuleStaticDistributionRolloutError> {
+        let tx = native_drain_transaction(&self.db).await?;
+        let (plan, _) = load_ingress_plan_for(
+            &tx, &request.traffic, request.ingress_port, IngressPurpose::authorization(Some(request.traffic_expires_at)),
+        ).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(plan)
+    }
+
     /// One independently authorized publication, bounded by the already
     /// consumed application admission. Never extends it or changes phase.
     pub async fn authorize_native_ingress(
         &self,
         command: ModuleStaticNativeIngressAuthorizationCommand,
+    ) -> Result<ModuleStaticNativeIngressPlan, ModuleStaticDistributionRolloutError> {
+        self.authorize_ingress(command, None).await
+    }
+
+    pub async fn authorize_native_recovery_ingress(
+        &self,
+        command: ModuleStaticNativeIngressAuthorizationCommand,
+        traffic_expires_at: DateTime<Utc>,
+    ) -> Result<ModuleStaticNativeIngressPlan, ModuleStaticDistributionRolloutError> {
+        self.authorize_ingress(command, Some(traffic_expires_at)).await
+    }
+
+    async fn authorize_ingress(
+        &self,
+        command: ModuleStaticNativeIngressAuthorizationCommand,
+        recovery_traffic_expires_at: Option<DateTime<Utc>>,
     ) -> Result<ModuleStaticNativeIngressPlan, ModuleStaticDistributionRolloutError> {
         let key = command.context.idempotency_key;
         if !valid_digest(&command.expected_plan_digest)
@@ -114,10 +161,14 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
         }
         let tx = native_drain_transaction(&self.db).await?;
-        self.authorizer
-            .authorize_native_ingress_intent(&tx, &command)
-            .await?;
-        let (plan, window) = load_ingress_plan(&tx, &command.traffic, command.ingress_port).await?;
+        if recovery_traffic_expires_at.is_some() {
+            self.authorizer.authorize_native_recovery_ingress_intent(&tx, &command).await?;
+        } else {
+            self.authorizer.authorize_native_ingress_intent(&tx, &command).await?;
+        }
+        let (plan, window) = load_ingress_plan_for(
+            &tx, &command.traffic, command.ingress_port, IngressPurpose::authorization(recovery_traffic_expires_at),
+        ).await?;
         if plan.plan_digest != command.expected_plan_digest {
             return Err(ModuleStaticDistributionRolloutError::StaleRollout);
         }
@@ -134,8 +185,23 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         command: ModuleStaticNativeIngressClaimCommand,
     ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError>
     {
+        self.claim_ingress_for(command, IngressPurpose::Update).await
+    }
+
+    pub(super) async fn claim_authenticated_native_recovery_ingress(
+        &self,
+        command: ModuleStaticNativeIngressClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
+        self.claim_ingress_for(command, RECOVERY_DISPATCH).await
+    }
+
+    async fn claim_ingress_for(
+        &self,
+        command: ModuleStaticNativeIngressClaimCommand,
+        purpose: IngressPurpose,
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
         let tx = native_drain_transaction(&self.db).await?;
-        let dispatch = load_ingress_dispatch(&tx, command, true).await?;
+        let dispatch = load_ingress_dispatch_for(&tx, command, true, purpose).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(dispatch.map(|(work, _)| work))
     }
@@ -145,6 +211,21 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         command: ModuleStaticNativeIngressObservationCommand,
     ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError>
     {
+        self.record_ingress_for(command, IngressPurpose::Update).await
+    }
+
+    pub(super) async fn record_authenticated_native_recovery_ingress(
+        &self,
+        command: ModuleStaticNativeIngressObservationCommand,
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
+        self.record_ingress_for(command, RECOVERY_DISPATCH).await
+    }
+
+    async fn record_ingress_for(
+        &self,
+        command: ModuleStaticNativeIngressObservationCommand,
+        purpose: IngressPurpose,
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
         let observation = &command.observation;
         if observation.process_id == 0
             || observation.ingress_port == 0
@@ -164,7 +245,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             node_id: command.node_id,
             actor_id: command.actor_id,
         };
-        let (work, dispatched_at) = load_ingress_dispatch(&tx, claim, false)
+        let (work, dispatched_at) = load_ingress_dispatch_for(&tx, claim, false, purpose)
             .await?
             .ok_or_else(ingress_denied)?;
         if observation.process_id != work.boot.process_id
@@ -185,7 +266,10 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             return Err(ingress_denied());
         }
         let digest = digest_json(&(
-            "rustok.static_distribution.native_ingress_observations",
+            match purpose {
+                IngressPurpose::Update => "rustok.static_distribution.native_ingress_observations",
+                IngressPurpose::Recovery { .. } => "rustok.static_distribution.native_recovery_ingress_observations",
+            },
             &work.boot,
             work.traffic_decision_key,
             work.worker_admission_key,
@@ -252,6 +336,26 @@ pub(super) async fn load_ingress_dispatch(
     Option<(ModuleStaticNativeIngressWorkItem, DateTime<Utc>)>,
     ModuleStaticDistributionRolloutError,
 > {
+    load_ingress_dispatch_for(tx, command, permit_new, IngressPurpose::Update).await
+}
+
+/// Internal read-only Recovery lookup. This cannot claim a publication.
+pub(super) async fn load_recovery_ingress_dispatch(
+    tx: &DatabaseTransaction,
+    command: ModuleStaticNativeIngressClaimCommand,
+) -> Result<Option<(ModuleStaticNativeIngressWorkItem, DateTime<Utc>)>, ModuleStaticDistributionRolloutError> {
+    load_ingress_dispatch_for(tx, command, false, RECOVERY_DISPATCH).await
+}
+
+async fn load_ingress_dispatch_for(
+    tx: &DatabaseTransaction,
+    command: ModuleStaticNativeIngressClaimCommand,
+    permit_new: bool,
+    purpose: IngressPurpose,
+) -> Result<
+    Option<(ModuleStaticNativeIngressWorkItem, DateTime<Utc>)>,
+    ModuleStaticDistributionRolloutError,
+> {
     if command.rollout_id.is_nil()
         || command.publication_key.is_nil()
         || command.dispatch_key.is_nil()
@@ -290,7 +394,7 @@ pub(super) async fn load_ingress_dispatch(
     let expires_at = backend
         .datetime_from_row(&row, "expires_at")
         .map_err(store_error)?;
-    let (plan, window) = match load_ingress_plan(tx, &traffic, port).await {
+    let (plan, window) = match load_ingress_plan_for(tx, &traffic, port, purpose).await {
         Ok(current) => current,
         Err(
             ModuleStaticDistributionRolloutError::AuthorizationDenied(_)
@@ -419,18 +523,37 @@ async fn load_ingress_plan(
     ),
     ModuleStaticDistributionRolloutError,
 > {
+    // Update executor and serving callers cannot claim Recovery publications.
+    load_ingress_plan_for(tx, traffic, port, IngressPurpose::Update).await
+}
+
+async fn load_ingress_plan_for(
+    tx: &DatabaseTransaction,
+    traffic: &ModuleStaticNativeTrafficCommand,
+    port: u16,
+    purpose: IngressPurpose,
+) -> Result<(ModuleStaticNativeIngressPlan, ModuleStaticNativeTrafficWindow), ModuleStaticDistributionRolloutError> {
     if port == 0 || port == traffic.loopback_port {
         return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
     }
-    let (window, plan) = load_native_traffic_window(tx, traffic, false).await?;
-    let plan_digest = digest_json(&(
-        "rustok.static_distribution.native_ingress",
-        "127.0.0.1",
-        port,
-        traffic,
-        &plan.plan_digest,
-    ))
-    .map_err(promotion_error)?;
+    let (window, plan, plan_digest) = if let IngressPurpose::Recovery { expected_parent_expiry } = purpose {
+        let (window, plan) = load_live_recovery_traffic_window(tx, traffic).await?;
+        if expected_parent_expiry.is_some_and(|expiry| expiry.timestamp_micros() != window.expires_at.timestamp_micros()) {
+            return Err(ingress_denied());
+        }
+        let digest = digest_json(&(
+            "rustok.static_distribution.native_recovery_ingress",
+            "127.0.0.1", port, traffic, &plan.plan_digest, window.expires_at,
+        )).map_err(promotion_error)?;
+        (window, plan, digest)
+    } else {
+        let (window, plan) = load_native_traffic_window(tx, traffic, false).await?;
+        let digest = digest_json(&(
+            "rustok.static_distribution.native_ingress",
+            "127.0.0.1", port, traffic, &plan.plan_digest,
+        )).map_err(promotion_error)?;
+        (window, plan, digest)
+    };
     Ok((
         ModuleStaticNativeIngressPlan {
             plan_digest,

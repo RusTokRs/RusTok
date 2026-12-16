@@ -258,6 +258,7 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
         worker_handoff_file: Option<PathBuf>,
         readiness_file: Option<PathBuf>,
         traffic_handoff_file: Option<PathBuf>,
+        ingress: Option<LocalRecoveryIngressConfig>,
         operations_release_id: uuid::Uuid,
         loopback_port: u16,
         environment: BTreeMap<String, String>,
@@ -301,6 +302,25 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
         }
     }
 
+    if let Some(ingress) = &config.ingress {
+        let traffic = config.traffic_handoff_file.as_ref().ok_or("Recovery ingress needs local traffic")?;
+        let (delivery, readiness) = workers.ok_or("Recovery ingress needs workers")?;
+        let mut used = paths.to_vec();
+        used.extend([traffic, delivery, readiness]);
+        if [0, config.loopback_port].contains(&ingress.port) {
+            return Err("Recovery ingress needs a distinct nonzero loopback port".into());
+        }
+        for path in [&ingress.request_file, &ingress.handoff_file, &ingress.receipt_file] {
+            if !path.is_absolute() || used.contains(&path)
+                || path.parent().is_none_or(|parent| !parent.is_dir())
+                || !matches!(std::fs::symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+            {
+                return Err("Recovery ingress requires separate fresh absolute exchange paths".into());
+            }
+            used.push(path);
+        }
+    }
+
     let stopped: ModuleStaticNativePredecessorDrainReceipt = read_local_handoff(&config.stopped_receipt_file)
         .await?.ok_or("confirmed Recovery exit receipt is missing")?;
     let handoff: NativeUpdateLaunchHandoff = read_local_handoff(&config.handoff_file)
@@ -341,6 +361,11 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
         return Err(error.into());
     }
     if let Some((delivery, readiness)) = workers {
+        let ingress = config.ingress.as_ref().map(|ingress| rustok_artifact_node_agent::NativeRecoveryIngress {
+            observer: &mut observer,
+            port: ingress.port,
+            exchange: ingress,
+        });
         boot.supervise_recovery_workers(
             async {
                 loop {
@@ -360,6 +385,7 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             },
+            ingress,
             shutdown,
             deadline,
         ).await?;
@@ -397,6 +423,51 @@ struct LocalTrafficConfig {
 #[cfg(any(target_os = "linux", windows))]
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LocalRecoveryIngressConfig {
+    port: u16,
+    request_file: std::path::PathBuf,
+    handoff_file: std::path::PathBuf,
+    receipt_file: std::path::PathBuf,
+}
+
+#[cfg(any(target_os = "linux", windows))]
+async fn exchange_ingress_handoff(
+    request_path: &std::path::Path,
+    handoff_path: &std::path::Path,
+    request: rustok_modules::ModuleStaticNativeIngressRequest,
+) -> Result<rustok_modules::ModuleStaticNativeIngressHandoff, String> {
+    publish_local_record(request_path, request).await?;
+    loop {
+        if let Some(handoff) = read_local_handoff(handoff_path).await? {
+            return Ok(handoff);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[async_trait::async_trait]
+impl rustok_artifact_node_agent::NativeIngressExchange for LocalRecoveryIngressConfig {
+    async fn await_publication(
+        &self, request: rustok_modules::ModuleStaticNativeIngressRequest,
+    ) -> Result<rustok_modules::ModuleStaticNativeIngressHandoff, String> {
+        exchange_ingress_handoff(&self.request_file, &self.handoff_file, request).await
+    }
+
+    async fn record_receipt(
+        &self, receipt: rustok_modules::ModuleStaticNativeIngressObservationReceipt,
+    ) -> Result<(), String> {
+        publish_local_record(&self.receipt_file, receipt).await
+    }
+
+    async fn await_serving(&self) -> Result<rustok_modules::ModuleStaticNativeServingHandoff, String> {
+        Err("Recovery ingress cannot enter serving".into())
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LocalIngressConfig {
     port: u16,
     request_file: std::path::PathBuf,
@@ -415,13 +486,7 @@ impl rustok_artifact_node_agent::NativeIngressExchange for LocalIngressConfig {
         &self,
         request: rustok_modules::ModuleStaticNativeIngressRequest,
     ) -> Result<rustok_modules::ModuleStaticNativeIngressHandoff, String> {
-        publish_local_record(&self.request_file, request).await?;
-        loop {
-            if let Some(handoff) = read_local_handoff(&self.handoff_file).await? {
-                return Ok(handoff);
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
+        exchange_ingress_handoff(&self.request_file, &self.handoff_file, request).await
     }
 
     async fn record_receipt(

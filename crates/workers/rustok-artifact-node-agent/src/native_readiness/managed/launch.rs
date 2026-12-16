@@ -43,6 +43,9 @@ use sha2::{Digest, Sha256};
 const INGRESS_RECHECK: Duration = Duration::from_millis(200);
 const INGRESS_IO_BUDGET: Duration = Duration::from_millis(750);
 const INGRESS_DEADLINE_MARGIN: Duration = Duration::from_millis(500);
+mod recovery_ingress;
+pub use recovery_ingress::NativeRecoveryIngress;
+
 const SERVING_RENEW_BEFORE: Duration = Duration::from_secs(2);
 
 /// Node-local exchange with the independent signer. Returned files are
@@ -1160,6 +1163,7 @@ impl ManagedSuccessorBoot {
         traffic_delivery: impl std::future::Future<
             Output = Result<Option<ModuleStaticNativeTrafficHandoff>, String>,
         >,
+        ingress: Option<NativeRecoveryIngress<'_>>,
         shutdown: impl std::future::Future<Output = ()>,
         deadline: Instant,
     ) -> Result<(), String>
@@ -1235,16 +1239,18 @@ impl ManagedSuccessorBoot {
             if observation.status != ModuleStaticNativeReadinessStatus::Ok {
                 return self.drain_after_successor_failure("Recovery traffic needs healthy diagnostics".into()).await;
             }
+            let traffic_expires_at = handoff.expires_at;
             let sent = Instant::now();
             let (command, budget) = match traffic_handoff_command(&observation, handoff, chrono::Utc::now()) {
                 Ok(value) => value,
                 Err(error) => return self.drain_after_successor_failure(error).await,
             };
+            let end = deadline.min(sent + budget);
             let admitted = tokio::select! {
                 biased;
                 _ = &mut shutdown => return self.drain().await,
-                result = timeout_at(deadline.min(sent + budget), async {
-                    self.confirm_local_traffic_for(command, true).await?;
+                result = timeout_at(end, async {
+                    self.confirm_local_traffic_for(command.clone(), true).await?;
                     self.probe_local_traffic(true).await
                 }) => result,
             };
@@ -1253,6 +1259,16 @@ impl ManagedSuccessorBoot {
                     "temporary Recovery loopback traffic verified; ingress remains closed"),
                 Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
                 Err(_) => return self.drain_after_successor_failure("Recovery loopback window elapsed before verification".into()).await,
+            }
+            if let Some(ingress) = ingress {
+                let result = self.supervise_recovery_ingress(
+                    ingress, command, traffic_expires_at, end, &mut shutdown,
+                ).await;
+                match result {
+                    Ok(true) => return self.drain().await,
+                    Ok(false) => {}
+                    Err(error) => return self.drain_after_successor_failure(error).await,
+                }
             }
         }
         tokio::select! {
@@ -1523,17 +1539,26 @@ impl NativeReadinessObserver {
         work: &ModuleStaticNativeIngressWorkItem,
         observation: ModuleStaticNativeIngressObservation,
     ) -> Result<ModuleStaticNativeIngressObservationReceipt, String> {
+        self.record_ingress_for(work, observation, false).await
+    }
+
+    async fn record_ingress_for(
+        &mut self,
+        work: &ModuleStaticNativeIngressWorkItem,
+        observation: ModuleStaticNativeIngressObservation,
+        recovery: bool,
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, String> {
         let checked_at = observation.checked_at;
-        let response = self
-            .controller
-            .record_successor_ingress(RecordSuccessorIngressRequest {
-                protocol_revision: REVISION,
-                observation_json: serde_json::to_vec(&observation)
-                    .map_err(|_| "could not encode successor ingress evidence")?,
-            })
-            .await
-            .map_err(rpc_error)?
-            .into_inner();
+        let request = RecordSuccessorIngressRequest {
+            protocol_revision: REVISION,
+            observation_json: serde_json::to_vec(&observation)
+                .map_err(|_| "could not encode native ingress evidence")?,
+        };
+        let response = if recovery {
+            self.controller.record_recovery_ingress(request).await
+        } else {
+            self.controller.record_successor_ingress(request).await
+        }.map_err(rpc_error)?.into_inner();
         validate_protocol(response.protocol_revision)?;
         let receipt: ModuleStaticNativeIngressObservationReceipt =
             serde_json::from_slice(&response.receipt_json)
@@ -1557,20 +1582,32 @@ impl NativeReadinessObserver {
         publication: Uuid,
         dispatch: Uuid,
     ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, String> {
-        let response = timeout(
-            RPC_TIMEOUT,
-            self.controller
-                .claim_successor_ingress(ClaimSuccessorIngressRequest {
-                    protocol_revision: REVISION,
-                    rollout_id: rollout.to_string(),
-                    publication_key: publication.to_string(),
-                    dispatch_key: dispatch.to_string(),
-                }),
-        )
-        .await
-        .map_err(|_| "native ingress claim timed out")?
-        .map_err(rpc_error)?
-        .into_inner();
+        self.claim_ingress_for(rollout, publication, dispatch, false).await
+    }
+
+    async fn claim_ingress_for(
+        &mut self,
+        rollout: Uuid,
+        publication: Uuid,
+        dispatch: Uuid,
+        recovery: bool,
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, String> {
+        let request = ClaimSuccessorIngressRequest {
+            protocol_revision: REVISION,
+            rollout_id: rollout.to_string(),
+            publication_key: publication.to_string(),
+            dispatch_key: dispatch.to_string(),
+        };
+        let response = timeout(RPC_TIMEOUT, async {
+            if recovery {
+                self.controller.claim_recovery_ingress(request).await
+            } else {
+                self.controller.claim_successor_ingress(request).await
+            }
+        }).await
+            .map_err(|_| "native ingress claim timed out")?
+            .map_err(rpc_error)?
+            .into_inner();
         validate_protocol(response.protocol_revision)?;
         match response.result {
             Some(claim_successor_ingress_response::Result::NoAssignment(_)) => Ok(None),
