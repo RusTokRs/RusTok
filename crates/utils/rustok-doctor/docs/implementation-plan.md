@@ -670,6 +670,13 @@ Named roles, guard/fallback shapes and adjacent query use; owner policy, actual 
 | `P-RUST-AUTH-ERROR-AS-NOT-FOUND` | `F::check_error_mapping` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
 | `P-TENANT-FALLBACK-LEAK` | `L::check_rules` | `examples::identifies_post_hoc_in_memory_tenant_checks`; `examples::tenant_fallback_prefers_specific_diagnostic_without_hiding_independent_identity`; JSON 51, 52, 53, 54, 55 |
 
+D05.1 compiler compatibility follow-up: the shared mapping-arm collector now
+recognizes Syn 3 guarded patterns (`Pat::Guard`) instead of the removed
+`Arm::guard` field. Guarded denial and permission-scope arms remain outside
+the unconditional mapping preview. The focused collector regression was
+authored, not executed. Input main: `0a5aac39cb29480990d9ec02ec34f7dfbbec77f7`.
+The D04 verification gates and production producer selection are unchanged.
+
 #### D05.2 — Mutation, lifecycle and effect ordering (22)
 
 Adjacent effects, local transaction evidence and call names; external effects, resource identity, compensation, and deferred execution unresolved.
