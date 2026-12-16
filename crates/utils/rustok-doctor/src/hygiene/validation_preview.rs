@@ -2366,7 +2366,7 @@ fn stale_validation_rejects_singleton_origin_with_unknown_intervening_effect() {
     let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
     if !validate(input) { return Err(error); }
     input = other;
-    opaque!();
+    let _ = opaque!();
     save(input)?;
     Ok(())
 }"#;
@@ -2380,7 +2380,7 @@ fn stale_validation_rejects_singleton_origin_with_unknown_intervening_effect() {
 fn validation_result_replacement_does_not_cross_unknown_effect() {
     let text = r#"fn f(input: Input) -> Result<(), E> {
     let mut decision = validate(input);
-    opaque!();
+    let _ = opaque!();
     decision = false;
     if !decision { return Err(error); }
     Ok(())

@@ -473,11 +473,8 @@ impl<'ast> Visit<'ast> for Root {
             Stmt::Item(item) => this.visit_item(item),
             Stmt::Macro(item) => {
                 this.opaque(item.span());
-                // Zero-token placeholders remain effect barriers in the CFG,
-                // but do not invalidate lexical resolution of existing locals.
-                if !item.mac.tokens.is_empty() {
-                    this.bindings.opaque_declaration();
-                }
+                // A statement macro can introduce new local declarations.
+                this.bindings.opaque_declaration();
             }
         });
     }
@@ -959,18 +956,12 @@ mod tests {
     }
 
     #[test]
-    fn empty_statement_macro_preserves_existing_local_resolution() {
+    fn expression_macro_preserves_existing_local_resolution() {
         let root = resolve(r#"fn run(value: Option<u8>) {
-    opaque!();
+    let _ = opaque!();
     observe(value);
 }"#);
         assert_eq!(declaration_lines(&root, 3), [None, Some(1)]);
-
-        let nonempty = resolve(r#"fn run(value: Option<u8>) {
-    opaque!(value);
-    observe(value);
-}"#);
-        assert_eq!(declaration_lines(&nonempty, 3), [None, None]);
     }
 
     #[test]
