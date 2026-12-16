@@ -133,6 +133,8 @@ struct Report {
     split_sql_anchors: Vec<(usize, usize)>,
     sql_incomplete: bool,
     validation_incomplete: bool,
+    sql_incomplete_stages: BTreeSet<&'static str>,
+    validation_incomplete_stages: BTreeSet<&'static str>,
     parse_failed: bool,
     invalid_comparison: bool,
 }
@@ -394,6 +396,7 @@ fn compare_observed(original: &str, observed: &Observed) -> Report {
     match flow_preview::compare_observed(original, observed) {
         Ok(sql) => {
             report.sql_incomplete = sql.incomplete;
+            report.sql_incomplete_stages = sql.incomplete_stages;
             report.shared.extend(sql.shared.into_iter().map(|line| (sql_rule, line)));
             report.record_missing(sql.legacy_only.into_iter().map(|line| (sql_rule, line)), sql.incomplete);
             report.preview_only.extend(sql.preview_only.into_iter().map(|line| (sql_rule, line)));
@@ -407,12 +410,14 @@ fn compare_observed(original: &str, observed: &Observed) -> Report {
         Err(_) => {
             report.parse_failed = true;
             report.sql_incomplete = true;
+            report.sql_incomplete_stages.insert("syntax-parse");
             report.record_missing(observed.legacy.iter().copied()
                 .filter(|(rule, _)| *rule == sql_rule), true);
         }
     }
     let validation = validation_preview::compare_observed(original, observed);
     report.validation_incomplete = validation.incomplete;
+    report.validation_incomplete_stages = validation.incomplete_stages;
     report.conditional_validation = validation.conditional;
     report.shared.extend(validation.shared);
     report.record_missing(validation.legacy_only, validation.incomplete);
@@ -460,6 +465,8 @@ fn malformed_source_retains_legacy_fallback_as_unassessed() {
     let source = "fn f(value: Option<u8>) {\nif value.is_some() { value.unwrap(); }\n";
     let report = compare(Path::new("src/service.rs"), source);
     assert!(report.parse_failed && report.sql_incomplete && report.validation_incomplete);
+    assert!(report.sql_incomplete_stages.contains("syntax-parse"));
+    assert!(report.validation_incomplete_stages.contains("syntax-parse"));
     assert!(report.unassessed_legacy.contains(&("P-CHECK-THEN-UNWRAP", 2)), "{report:?}");
     assert!(report.legacy_only.is_empty());
 }
@@ -527,6 +534,7 @@ struct CorpusRow {
     anchor_deltas: usize,
     endpoint_deltas: usize,
     incomplete_files: usize,
+    incomplete_stages: BTreeMap<&'static str, usize>,
 }
 
 #[cfg(test)]
@@ -551,6 +559,14 @@ impl CorpusRow {
         self.uncertain_guards += count(&report.uncertain_guards);
         self.anchor_deltas += report.anchor_deltas.keys().filter(|(id, _)| *id == rule).count();
         self.endpoint_deltas += report.endpoint_deltas.keys().filter(|(id, _)| *id == rule).count();
+        let stages = if sql {
+            &report.sql_incomplete_stages
+        } else {
+            &report.validation_incomplete_stages
+        };
+        for stage in stages {
+            *self.incomplete_stages.entry(*stage).or_default() += 1;
+        }
         self.incomplete_files += usize::from(report.parse_failed
             || if sql { report.sql_incomplete } else { report.validation_incomplete });
     }
@@ -588,6 +604,8 @@ fn compare_selected_repository_corpus() {
         let original = std::fs::read_to_string(&path).expect("selected UTF-8 corpus file");
         assert!(original.len() <= 500_000, "oversized corpus file: {relative}");
         let report = compare(Path::new(relative), &original);
+        assert_eq!(report.sql_incomplete, !report.sql_incomplete_stages.is_empty(), "{relative}");
+        assert_eq!(report.validation_incomplete, !report.validation_incomplete_stages.is_empty(), "{relative}");
         println!("{relative}: {report:#?}");
         // Explicit test-path control cannot establish non-control coverage.
         // Non-control matches are still candidates, not verified defects.

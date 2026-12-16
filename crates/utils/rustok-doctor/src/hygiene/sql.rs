@@ -312,6 +312,7 @@ pub(super) mod flow_preview {
     struct Preview {
         candidates: Vec<Candidate>,
         incomplete: bool,
+        incomplete_stages: BTreeSet<&'static str>,
     }
 
     // These are syntactic candidates only: a macro of this name may be
@@ -545,22 +546,29 @@ pub(super) mod flow_preview {
     fn preview_bounded(original: &str, format_work: usize) -> Result<Preview, syn::Error> {
         let file = syn::parse_file(original)?;
         let Some(map) = dataflow::SourceMap::new(original, &file) else {
-            return Ok(Preview { incomplete: true, ..Preview::default() });
+            return Ok(Preview {
+                incomplete: true,
+                incomplete_stages: BTreeSet::from(["source-map"]),
+                ..Preview::default()
+            });
         };
         let mut result = Preview::default();
         // Bound classification work across definitions and direct arguments.
         let remaining = Cell::new(format_work);
-        let incomplete = Cell::new(false);
+        let source_span_incomplete = Cell::new(false);
+        let format_work_incomplete = Cell::new(false);
+        let format_analysis_incomplete = Cell::new(false);
+        let sink_span_incomplete = Cell::new(false);
         let classify = |expr: &Expr| -> dataflow::Classification<(usize, usize)> {
             use dataflow::Classification::{Candidate, Independent, Unknown};
             let Some(value) = format_argument(expr) else { return Unknown; };
             let Some(format) = map.range(value.mac.span()) else {
-                incomplete.set(true);
+                source_span_incomplete.set(true);
                 return Unknown;
             };
             let Some(left) = remaining.get().checked_sub(format.len()) else {
                 remaining.set(0);
-                incomplete.set(true);
+                format_work_incomplete.set(true);
                 return Unknown;
             };
             remaining.set(left);
@@ -576,7 +584,7 @@ pub(super) mod flow_preview {
                 Some(analysis) if analysis.dynamic => Candidate((format.start, format.end)),
                 Some(analysis) if independent && analysis.plain => Independent(None),
                 Some(_) => Unknown,
-                None => { incomplete.set(true); Unknown }
+                None => { format_analysis_incomplete.set(true); Unknown }
             }
         };
         fn select(expr: &Expr) -> Option<&Expr> {
@@ -614,11 +622,11 @@ pub(super) mod flow_preview {
         let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(policy), select, |expr, properties, conditional| {
             let Expr::MethodCall(call) = expr else { return; };
             let Some(sink) = map.range(call.method.span()) else {
-                incomplete.set(true);
+                sink_span_incomplete.set(true);
                 return;
             };
             let Some(dot) = map.range(call.dot_token.span) else {
-                incomplete.set(true);
+                sink_span_incomplete.set(true);
                 return;
             };
             let formats = properties.into_iter().map(|(start, end)| start..end).collect();
@@ -626,7 +634,18 @@ pub(super) mod flow_preview {
                 rule_id: RAW_SQL_INTERP.id(), sink, call_anchor: dot.start, conditional, formats,
             });
         });
-        result.incomplete |= flow_incomplete || incomplete.get();
+        for (incomplete, stage) in [
+            (flow_incomplete, "completed-call-dataflow"),
+            (source_span_incomplete.get(), "format-source-span"),
+            (format_work_incomplete.get(), "format-work-budget"),
+            (format_analysis_incomplete.get(), "format-argument-analysis"),
+            (sink_span_incomplete.get(), "sql-sink-span"),
+        ] {
+            if incomplete {
+                result.incomplete_stages.insert(stage);
+            }
+        }
+        result.incomplete = !result.incomplete_stages.is_empty();
         result.candidates.sort_by_key(|candidate| candidate.sink.start);
         result.candidates.dedup_by_key(|candidate| candidate.sink.start);
         Ok(result)
@@ -645,6 +664,7 @@ pub(super) mod flow_preview {
         pub(in crate::hygiene) conditional_lines: Vec<usize>,
         pub(in crate::hygiene) split_call_lines: Vec<(usize, usize)>,
         pub(in crate::hygiene) incomplete: bool,
+        pub(in crate::hygiene) incomplete_stages: BTreeSet<&'static str>,
         pub(in crate::hygiene) witnesses: Vec<super::super::parity_preview::Witness>,
     }
 
@@ -707,6 +727,10 @@ pub(super) mod flow_preview {
             *counts.entry(line).or_insert(0usize) += 1;
         }
         let preview_lines: BTreeSet<_> = counts.keys().copied().collect();
+        let mut incomplete_stages = preview.incomplete_stages;
+        if observed.parse_failed {
+            incomplete_stages.insert("legacy-scan-parse");
+        }
         Parity {
             legacy_only: legacy.difference(&preview_lines).copied().collect(),
             preview_only: preview_lines.difference(&legacy).copied().collect(),
@@ -716,6 +740,7 @@ pub(super) mod flow_preview {
             conditional_lines: optional.into_iter().collect(),
             split_call_lines: split.into_iter().collect(),
             incomplete: preview.incomplete || observed.parse_failed,
+            incomplete_stages,
             witnesses,
         }
     }
@@ -1277,6 +1302,7 @@ fn f(db: Db, value: i32) {
     fn unsupported_format_template_marks_preview_incomplete() {
         let result = preview("fn f(db: Db) { db.execute_unprepared(&format!(concat!(\"SELECT \", \"1\"))); }").unwrap();
         assert!(result.incomplete);
+        assert!(result.incomplete_stages.contains("format-argument-analysis"));
     }
 
     #[test]
@@ -1290,6 +1316,7 @@ fn f(db: Db, value: i32) {
             std::path::Path::new("src/service.rs"), text);
         let result = compare_preview(text, &observed, preview_bounded(text, budget).unwrap());
         assert!(result.incomplete, "{result:?}");
+        assert!(result.incomplete_stages.contains("format-work-budget"), "{result:?}");
         assert_eq!(result.shared, [2]);
         assert_eq!(result.legacy_only, [3]);
         assert_eq!(result.witnesses.len(), 1);

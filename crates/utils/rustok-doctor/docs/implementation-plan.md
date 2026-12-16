@@ -1820,12 +1820,12 @@ verification until actual execution or maintainer-provided results exist.
   `serde` dependency (lock update `aaa5bae8`).
 - The observation-only `compare_selected_repository_corpus` run completed
   for all 15 selected files. No file had a parse failure or invalid comparison.
-  Across the eight D04 rules there were no shared, legacy-only, unassessed, or
+  Across the nine D04 rules (eight validation and one SQL) there were no shared, legacy-only, unassessed, or
   preview-only keys. The SQL migration file had 25 excluded SQL occurrences.
 - Coverage is not ready for acceptance: validation preview is incomplete in
   `consumers.rs`, `idempotency.rs`, `migration.rs`,
   `category_presentation.rs`, and `owner_category_sync.rs`; SQL preview is
-  incomplete in `migration.rs`. Every one of the eight rules remains blocked
+  incomplete in `migration.rs`. Every one of the nine rules remains blocked
   by the absence of a non-control shared positive. The validation rules also
   remain blocked by five incomplete files; SQL remains blocked by the one
   incomplete migration file. This is not evidence of parity or production
@@ -1843,3 +1843,16 @@ verification until actual execution or maintainer-provided results exist.
   observation report, then add representative non-control source files with
   real legacy positives. Review every delta before changing any resource limit,
   approving a rule, or changing the production producer.
+
+## Incompleteness attribution — 2026-12-16
+
+- The internal comparison report now retains stage labels for each incomplete
+  validation or SQL observation; the selected-corpus report aggregates them by
+  rule. Labels identify the existing failing stage, not a confirmed root cause
+  within the solver. Source-map and span failures remain separately visible.
+- Existing fail-closed group-level completeness, corpus acceptance blockers,
+  resource limits, and production producer selection remain unchanged.
+- Regression assertions cover guarded receivers, result lifecycle, replaced
+  results, malformed source, unsupported format analysis and format budget
+  exhaustion. These changes require a fresh scoped test and corpus run; no
+  execution result is claimed here. D04.2 and D04.3 remain open.

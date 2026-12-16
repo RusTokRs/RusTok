@@ -46,6 +46,7 @@ struct Preview {
     targets: Vec<TargetCandidate>,
     replacements: Vec<LifecycleCandidate>,
     incomplete: bool,
+    incomplete_stages: BTreeSet<&'static str>,
 }
 
 // Name-based review only: neither receiver type nor Not is resolved.
@@ -1457,7 +1458,11 @@ fn legacy_pair_keys(file: &syn::File, map: &SourceMap<'_>) -> LegacyPairKeys {
 fn preview(original: &str) -> Result<Preview, syn::Error> {
     let file = syn::parse_file(original)?;
     let Some(map) = SourceMap::new(original, &file) else {
-        return Ok(Preview { incomplete: true, ..Preview::default() });
+        return Ok(Preview {
+            incomplete: true,
+            incomplete_stages: BTreeSet::from(["source-map"]),
+            ..Preview::default()
+        });
     };
     let mut result = Preview::default();
     let legacy_pairs = legacy_pair_keys(&file, &map);
@@ -1479,32 +1484,34 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 _ => return,
             };
             let (Some(guard), Some(sink)) = (map.range(guard.span()), map.range(sink_span)) else {
-                result.incomplete = true;
+                result.incomplete_stages.insert("guarded-receivers-span");
                 return;
             };
             let anchor = if rule_id == RUST_INVERTED_RESULT_GUARD.id() {
                 match if_anchor {
                     Some(span) => match map.range(span) {
                         Some(range) => range.start,
-                        None => { result.incomplete = true; return; }
+                        None => { result.incomplete_stages.insert("guarded-receivers-span"); return; }
                     },
                     None => guard.start,
                 }
             } else { guard.start };
             result.candidates.push(Candidate { rule_id, guard, anchor, sink, outcome, uncertain, conditional });
         });
-    result.incomplete |= incomplete;
+    if incomplete {
+        result.incomplete_stages.insert("guarded-receivers");
+    }
     let lifecycle_incomplete = dataflow::visit_result_lifecycle(&file, validation_result,
         |expr| returned_status(expr).or_else(|| result_status(expr)) == Some(true),
         |source, exit, conditional, statement_anchor| {
             let Some(source) = map.range(source.span()) else {
-                result.incomplete = true;
+                result.incomplete_stages.insert("result-lifecycle-span");
                 return;
             };
             let success = match exit {
                 Some(exit) => match map.range(exit.span()) {
                     Some(range) => Some(range),
-                    None => { result.incomplete = true; return; }
+                    None => { result.incomplete_stages.insert("result-lifecycle-span"); return; }
                 },
                 None => None,
             };
@@ -1513,13 +1520,15 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             let anchor = match statement_anchor {
                 Some(span) => match map.range(span) {
                     Some(range) => range.start,
-                    None => { result.incomplete = true; return; }
+                    None => { result.incomplete_stages.insert("result-lifecycle-span"); return; }
                 },
                 None => success.as_ref().map_or(source.start, |range| range.start),
             };
             result.lifecycle.push(LifecycleCandidate { rule_id, source, success, anchor, conditional });
         });
-    result.incomplete |= lifecycle_incomplete;
+    if lifecycle_incomplete {
+        result.incomplete_stages.insert("result-lifecycle");
+    }
     let targets_incomplete = dataflow::visit_ordered_targets(&file,
         |guard| rejecting_target(guard).map(|(_, target)| target),
         rejecting_decision, validation_target, operation_target,
@@ -1543,7 +1552,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 _ => return,
             };
             let (Some(guard), Some(operation)) = (map.range(guard.span()), map.range(operation.span())) else {
-                result.incomplete = true;
+                result.incomplete_stages.insert("ordered-targets-span");
                 return;
             };
             if rule_id == RUST_STALE_VALIDATION.id()
@@ -1558,7 +1567,9 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             }
             result.targets.push(TargetCandidate { rule_id, guard, operation, conditional });
         });
-    result.incomplete |= targets_incomplete;
+    if targets_incomplete {
+        result.incomplete_stages.insert("ordered-targets");
+    }
     let replacements_incomplete = dataflow::visit_replaced_results(&file, validation_result,
         |mut expr| {
             for _ in 0..128 {
@@ -1575,7 +1586,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
         |source, replacement, anchor, conditional| {
             let (Some(source), Some(replacement), Some(anchor)) =
                 (map.range(source.span()), map.range(replacement.span()), map.range(anchor)) else {
-                result.incomplete = true;
+                result.incomplete_stages.insert("replaced-results-span");
                 return;
             };
             if !legacy_pairs.replacements.contains(&(
@@ -1588,7 +1599,10 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 anchor: anchor.start, conditional,
             });
         });
-    result.incomplete |= replacements_incomplete;
+    if replacements_incomplete {
+        result.incomplete_stages.insert("replaced-results");
+    }
+    result.incomplete = !result.incomplete_stages.is_empty();
     result.replacements.sort_by_key(|candidate| (candidate.source.start,
         candidate.success.as_ref().map(|range| range.start)));
     result.replacements.dedup();
@@ -1687,6 +1701,7 @@ pub(super) struct Parity {
     pub(super) witnesses: Vec<Witness>,
     pub(super) conditional: BTreeSet<Key>,
     pub(super) incomplete: bool,
+    pub(super) incomplete_stages: BTreeSet<&'static str>,
 }
 
 // Compare rule ID and the legacy-oriented source anchor, not just line.
@@ -1705,7 +1720,7 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
         .filter(|(rule, _)| RULES.contains(rule)).collect();
     let Ok(preview) = preview(original) else {
         return Parity { legacy_only: legacy.into_iter().collect(), incomplete: true,
-            ..Parity::default() };
+            incomplete_stages: BTreeSet::from(["syntax-parse"]), ..Parity::default() };
     };
     let starts: Vec<_> = std::iter::once(0)
         .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
@@ -1741,6 +1756,10 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
         record(candidate.rule_id, anchor, candidate.guard, candidate.operation, candidate.conditional, None);
     }
     let projected: BTreeSet<_> = counts.keys().copied().collect();
+    let mut incomplete_stages = preview.incomplete_stages;
+    if observed.parse_failed {
+        incomplete_stages.insert("legacy-scan-parse");
+    }
     Parity {
         shared: legacy.intersection(&projected).copied().collect(),
         legacy_only: legacy.difference(&projected).copied().collect(),
@@ -1750,6 +1769,7 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
         witnesses,
         conditional: conditional_keys,
         incomplete: preview.incomplete || observed.parse_failed,
+        incomplete_stages,
     }
 }
 
@@ -1777,6 +1797,7 @@ fn direct_check_then_unwrap_preserves_rule_and_source_ranges() {
 }"#;
     let result = preview(text).unwrap();
     assert!(!result.incomplete);
+    assert!(result.incomplete_stages.is_empty());
     assert_eq!(result.candidates.len(), 1);
     let candidate = &result.candidates[0];
     assert_eq!(candidate.rule_id, "P-CHECK-THEN-UNWRAP");
@@ -1836,6 +1857,7 @@ fn branch_alternative_definitions_are_incomplete_not_a_safety_proof() {
 }"#;
     let result = preview(text).unwrap();
     assert!(result.incomplete);
+    assert!(result.incomplete_stages.contains("guarded-receivers"));
     assert!(result.candidates.is_empty());
 }
 
@@ -1876,6 +1898,7 @@ fn rejecting_early_return_leaves_false_branch_at_later_unwrap() {
 }"#;
     let result = preview(text).unwrap();
     assert!(!result.incomplete);
+    assert!(result.incomplete_stages.is_empty());
     assert_eq!(result.candidates.len(), 1);
     assert_eq!(result.candidates[0].outcome, GuardOutcome::False);
 }
@@ -2444,6 +2467,7 @@ fn g(input: Input) -> Result<(), E> {
 }"#;
     let result = preview(text).unwrap();
     assert!(result.incomplete);
+    assert!(result.incomplete_stages.contains("result-lifecycle"));
     assert!(result.lifecycle.is_empty());
 }
 
@@ -2461,6 +2485,7 @@ fn g(input: Input) {
 }"#;
     let result = preview(text).unwrap();
     assert!(result.incomplete);
+    assert!(result.incomplete_stages.contains("replaced-results"));
     assert!(result.replacements.is_empty());
 }
 
