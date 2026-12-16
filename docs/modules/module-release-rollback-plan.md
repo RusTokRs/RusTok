@@ -3008,7 +3008,7 @@ External reconciliation, SDK dispatch semantics and distributed exact-version
 maintenance remain open. Source regression changes are unrun.
 
 The owner now supports distinct, permanent terminal-effect reconciliation
-attestations for uncertain logical DELETEs, without resubmission or synthetic
+attestations for uncertain logical DELETE operations, without resubmission or synthetic
 provider returns. Production evidence authentication remains uncomposed;
 a present object needs separately reviewed external resolution.
 
