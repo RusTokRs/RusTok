@@ -13,6 +13,7 @@ use rustok_ui_i18n::{BundleBuildError, UiMessages};
 const EN: &str = "title = Title\n";
 const RU_FIRST: &str = "title = Первый\n";
 const RU_DUPLICATE: &str = "title = Второй\n";
+const BROKEN_DE: &str = "this is not valid fluent";
 const OVERSIZED_DEFAULT: &str =
     "en-abcde-fghij-klmno-pqrst-uvwxy-zabcd-efghi-jklmn-opqrs-tuvwx-yzabc";
 
