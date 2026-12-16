@@ -1460,6 +1460,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
         return Ok(Preview { incomplete: true, ..Preview::default() });
     };
     let mut result = Preview::default();
+    let diagnostic = original.starts_with("fn f(value: Option<u8>)");
     let legacy_pairs = legacy_pair_keys(&file, &map);
     let incomplete = dataflow::visit_guarded_receivers(&file, guard_receiver, sink_receiver,
         |guard, sink, outcome, uncertain, conditional, if_anchor| {
@@ -1478,7 +1479,10 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 }
                 _ => return,
             };
-            let (Some(guard), Some(sink)) = (map.range(guard.span()), map.range(sink_span)) else {
+            let guard_range = map.range(guard.span());
+            let sink_range = map.range(sink_span);
+            if diagnostic { eprintln!("PREVIEW guard ranges guard={guard_range:?} sink={sink_range:?}"); }
+            let (Some(guard), Some(sink)) = (guard_range, sink_range) else {
                 result.incomplete = true;
                 return;
             };
@@ -1493,6 +1497,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             } else { guard.start };
             result.candidates.push(Candidate { rule_id, guard, anchor, sink, outcome, uncertain, conditional });
         });
+    if diagnostic { eprintln!("PREVIEW guarded incomplete={incomplete} candidates={}", result.candidates.len()); }
     result.incomplete |= incomplete;
     let lifecycle_incomplete = dataflow::visit_result_lifecycle(&file, validation_result,
         |expr| returned_status(expr).or_else(|| result_status(expr)) == Some(true),
@@ -1519,6 +1524,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             };
             result.lifecycle.push(LifecycleCandidate { rule_id, source, success, anchor, conditional });
         });
+    if diagnostic { eprintln!("PREVIEW lifecycle incomplete={lifecycle_incomplete} candidates={}", result.lifecycle.len()); }
     result.incomplete |= lifecycle_incomplete;
     let targets_incomplete = dataflow::visit_ordered_targets(&file,
         |guard| rejecting_target(guard).map(|(_, target)| target),
@@ -1558,6 +1564,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             }
             result.targets.push(TargetCandidate { rule_id, guard, operation, conditional });
         });
+    if diagnostic { eprintln!("PREVIEW targets incomplete={targets_incomplete} candidates={}", result.targets.len()); }
     result.incomplete |= targets_incomplete;
     let replacements_incomplete = dataflow::visit_replaced_results(&file, validation_result,
         |mut expr| {
@@ -1588,6 +1595,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 anchor: anchor.start, conditional,
             });
         });
+    if diagnostic { eprintln!("PREVIEW replacements incomplete={replacements_incomplete} candidates={}", result.replacements.len()); }
     result.incomplete |= replacements_incomplete;
     result.replacements.sort_by_key(|candidate| (candidate.source.start,
         candidate.success.as_ref().map(|range| range.start)));
