@@ -841,6 +841,60 @@ mod tests {
         }));
     }
 
+    struct TestCommerceSearchSource;
+
+    #[async_trait]
+    impl SearchProjectionSource for TestCommerceSearchSource {
+        fn source_module(&self) -> &'static str {
+            "commerce"
+        }
+
+        fn reindex_entity_type(&self) -> Option<&'static str> {
+            Some("product")
+        }
+
+        async fn list_public_documents(
+            &self,
+            _tenant_id: Uuid,
+            _after: Option<String>,
+            _limit: usize,
+        ) -> rustok_core::Result<rustok_search_ports::embedded::SearchProjectionPage> {
+            Ok(rustok_search_ports::embedded::SearchProjectionPage {
+                documents: Vec::new(),
+                next_cursor: None,
+            })
+        }
+
+        async fn load_public_entity(
+            &self,
+            _tenant_id: Uuid,
+            _entity_type: &str,
+            _entity_id: Uuid,
+        ) -> rustok_core::Result<Vec<rustok_search_ports::embedded::SearchProjectionDocument>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn product_module_toggle_is_routed_to_the_commerce_source() {
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite");
+        let handler = SearchIngestionHandler::new(db.clone())
+            .with_additional_projection_sources(&db, vec![Arc::new(TestCommerceSearchSource)]);
+
+        assert!(handler.handles(&DomainEvent::TenantModuleToggled {
+            tenant_id: Uuid::new_v4(),
+            module_slug: "product".to_string(),
+            enabled: false,
+        }));
+        assert!(!handler.handles(&DomainEvent::TenantModuleToggled {
+            tenant_id: Uuid::new_v4(),
+            module_slug: "commerce".to_string(),
+            enabled: false,
+        }));
+    }
+
     #[tokio::test]
     async fn handler_ignores_non_search_events() {
         let db = Database::connect("sqlite::memory:")
@@ -932,6 +986,17 @@ fn projector_operation_for_event(event: &DomainEvent) -> &'static str {
             "forum_topic_tags" => "refresh_forum_tag_documents",
             _ => "rebuild_tenant",
         },
+        DomainEvent::TenantModuleToggled {
+            module_slug,
+            enabled,
+            ..
+        } if module_slug == "product" => {
+            if *enabled {
+                "rebuild_product_projection_scope"
+            } else {
+                "delete_product_projection_scope"
+            }
+        }
         DomainEvent::TenantModuleToggled {
             module_slug,
             enabled,

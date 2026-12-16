@@ -128,6 +128,19 @@ covers negative, zero, positive and missing stock under restrictive and
 continue policies; uncompiled/unrun. This is owner input only: no Search
 document writer, query/facet switch, event refresh or legacy Index retirement.
 
+Product source handoff continuation (2026-12-16): the Product module
+toggle branch is now a separate, well-formed match arm on main; a regression
+definition pins the Product module slug to the registered `commerce` source
+key, and operation labels distinguish Product scope rebuild from deletion.
+
+The Product source already opts into replacing its legacy direct-projector
+document keys. Wired that existing contract into both Search scope and entity
+deletes: the Product/Commerce source may now remove its own legacy
+`product:<uuid>:<locale>` rows during atomic replacement, while legacy Content
+keys and all other direct rows remain protected. Added focused SQL-clause
+regression definitions and updated the projection ownership ADR. Not compiled
+or executed; no runtime cutover or PostgreSQL evidence claimed.
+
 Product/Search continuation (2026-12-16): repaired the misplaced ingestion
 reindex function declaration and hardened the registered Product source so
 missing catalog runtime returns an External error on both standalone and
