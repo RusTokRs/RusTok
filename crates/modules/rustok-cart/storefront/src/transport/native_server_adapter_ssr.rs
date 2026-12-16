@@ -183,7 +183,9 @@ pub(super) async fn storefront_cart_native(
 
     // A restore/inspection is an owner read, exactly as GraphQL storefrontCart. It does not
     // reprice or mutate a cart as a side effect, and it never borrows the page's channel.
-    let cart = match rustok_cart::in_process_cart_storefront_port(scope.host.db_clone())
+    let port = super::buyer_native::selected_cart_storefront_port(&scope.host)
+        .map_err(super::buyer_native::port_error)?;
+    let cart = match port
         .read_storefront_cart(
             super::buyer_native::port_context(&scope, "read"),
             rustok_cart::CartStorefrontReadRequest { cart_id },
@@ -244,7 +246,8 @@ pub(super) async fn storefront_cart_decrement_line_item(
             "Invalid cart line item selection",
         )
     })?;
-    let port = rustok_cart::in_process_cart_storefront_port(scope.host.db_clone());
+    let port = super::buyer_native::selected_cart_storefront_port(&scope.host)
+        .map_err(super::buyer_native::port_error)?;
     let cart = port
         .read_storefront_cart(
             super::buyer_native::port_context(&scope, "read"),
@@ -336,7 +339,8 @@ pub(super) async fn storefront_cart_remove_line_item(
             "Invalid cart line item selection",
         )
     })?;
-    let port = rustok_cart::in_process_cart_storefront_port(scope.host.db_clone());
+    let port = super::buyer_native::selected_cart_storefront_port(&scope.host)
+        .map_err(super::buyer_native::port_error)?;
     let cart = port
         .read_storefront_cart(
             super::buyer_native::port_context(&scope, "read"),

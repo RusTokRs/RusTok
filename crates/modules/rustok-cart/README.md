@@ -28,7 +28,9 @@ The native Cart module declares Tax, Region and Fulfillment as ordinary required
   in the requested tenant for internal checkout bindings. The port requires an internal
   service or system principal with `cart.checkout_identity.read` and returns the two IDs.
 - Publish an owner-managed `CartStorefrontPort` for storefront cart reads,
-  mutations, and repricing without exposing `CartService` to consumers.
+  mutations, and repricing without exposing `CartService` to consumers. The server
+  registers the guarded native provider for the selected Cart module unless a
+  deployment provider is already present; the native storefront uses that provider.
 - Publish an owner-managed `CartPromotionPort` for cart and shipping promotion
   previews and writes without exposing promotion service methods to consumers.
 - Publish a module-owned storefront cart workspace for cart inspection.

@@ -15,7 +15,7 @@ Leptos storefront UI package for the `rustok-cart` module.
   metadata from the cart boundary instead of collapsing everything into summary-only counters.
 - Supports safe cart-owned line-item decrement and remove actions without taking over checkout orchestration,
   while repricing line items through the pricing resolver on quantity change.
-- Uses native Leptos `#[server]` calls for monolith/hydrate builds through `HostRuntimeContext` and keeps GraphQL as the headless/CSR selected path.
+- Uses native Leptos `#[server]` calls for monolith/hydrate builds through `HostRuntimeContext` and keeps GraphQL as the headless/CSR selected path. Native operations on a cart use the host-selected `CartStorefrontPort`; a missing provider is an explicit failure, not permission to construct a local adapter.
 - Keeps cart UI policy and display/view-model mapping in a framework-agnostic `core/` layer and keeps Leptos rendering in `ui/leptos.rs`, routing actions through a thin `transport` facade.
 - Links to the Commerce checkout for an active, non-empty cart only when
   Commerce is enabled. Cart does not collect contact or payment details or

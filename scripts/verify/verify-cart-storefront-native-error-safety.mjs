@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { containsMarker } from "./lib/source-text.mjs";
-import { verifyCartPricedWriteContext } from "./verify-cart-priced-write-context.mjs";
+import { rustFunctionBody, verifyCartPricedWriteContext } from "./verify-cart-priced-write-context.mjs";
 
 const root =
   process.env.RUSTOK_VERIFY_REPO_ROOT?.trim() ||
@@ -27,6 +27,8 @@ const mapping = read(
 );
 const commerceWorkflow = read("crates/modules/rustok-commerce/src/storefront_cart_runtime.rs");
 const commerceShipping = read("crates/modules/rustok-commerce/src/storefront_shipping.rs");
+const serverComposition = read("apps/server/src/services/module_event_dispatcher.rs");
+
 const evidence = JSON.parse(
   read(
     "crates/modules/rustok-cart/contracts/evidence/storefront-native-error-safety-source.json",
@@ -103,7 +105,33 @@ require(buyer, "context.claims.extend(auth.scopes.iter().cloned())", "admitted c
 require(buyer, "scope.request.correlation_id.clone()", "actual correlation");
 require(buyer, "scope.request.locale.clone()", "actual locale");
 require(buyer, "request.user_id.is_some_and", "principal agreement");
-require(safe, "in_process_cart_storefront_port(", "guarded owner provider");
+const selectCart = rustFunctionBody(buyer, "selected_cart_storefront_port");
+for (const marker of ["shared_get::<std::sync::Arc<dyn rustok_cart::CartStorefrontPort>>()",
+  "PortError::unavailable(", '"cart.storefront_provider_missing"']) {
+  require(selectCart, marker, "host-selected Cart port");
+}
+const nativeOwnerCalls = [
+  [safe, "storefront_cart_native"],
+  [safe, "storefront_cart_decrement_line_item"],
+  [safe, "storefront_cart_remove_line_item"],
+  [buyer, "storefront_cart_create_native"],
+  [buyer, "storefront_cart_add_variant_native"],
+];
+for (const [source, name] of nativeOwnerCalls) {
+  const body = rustFunctionBody(source, name);
+  require(body, "selected_cart_storefront_port(&scope.host)", `${name}: selected owner provider`);
+  forbid(body, "in_process_cart_storefront_port(", `${name}: no implicit owner fallback`);
+}
+forbid(selectCart, "in_process_cart_storefront_port(", "Cart selection has no implicit fallback");
+const composition = rustFunctionBody(serverComposition, "build_shared_runtime_extensions_with_host_providers");
+for (const marker of ['#[cfg(feature = "mod-cart")]', 'registry.contains("cart")',
+  'get::<Arc<dyn rustok_cart::CartStorefrontPort>>()',
+  'runtime_ctx.shared_get::<Arc<dyn rustok_cart::CartStorefrontPort>>()',
+  'rustok_cart::in_process_cart_storefront_port(db.clone())',
+  'extensions.insert(storefront);']) {
+  require(composition, marker, "server-selected Cart provider registration");
+}
+
 require(safe, ".update_line_item_quantity(", "shared cross-owner workflow");
 require(safe, "CartStorefrontRemoveLineItemRequest", "fenced remove");
 require(safe, "CartPricingContextGuard::capture_removal(&cart,", "original observed basis");

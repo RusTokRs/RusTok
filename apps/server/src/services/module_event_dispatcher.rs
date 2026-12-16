@@ -634,6 +634,16 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     install_configured_recovery_email_binding(&runtime_ctx, registry, &mut extensions, &auth_config)?;
     let db = runtime_ctx.db_clone();
 
+    #[cfg(feature = "mod-cart")]
+    if !settings.runtime.is_registry_only() && registry.contains("cart") {
+        let storefront = extensions
+            .get::<Arc<dyn rustok_cart::CartStorefrontPort>>()
+            .cloned()
+            .or_else(|| runtime_ctx.shared_get::<Arc<dyn rustok_cart::CartStorefrontPort>>())
+            .unwrap_or_else(|| rustok_cart::in_process_cart_storefront_port(db.clone()));
+        extensions.insert(storefront);
+    }
+
     #[cfg(feature = "mod-product")]
     if !settings.runtime.is_registry_only() && registry.contains("product") {
         let product_catalog_read_runtime = runtime_ctx
