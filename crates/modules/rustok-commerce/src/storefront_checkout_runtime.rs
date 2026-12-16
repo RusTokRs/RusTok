@@ -464,10 +464,13 @@ pub async fn select_storefront_shipping_option(
     let target = cart
         .project_context(&input)
         .map_err(|_| StorefrontCheckoutRuntimeError::new("Shipping context is invalid"))?;
-    let public_channel_slug =
-        crate::storefront_channel::resolve_cart_channel(runtime.db(), &context, &target)
-            .await
-            .map_err(port_runtime_error)?;
+    let public_channel_slug = crate::storefront_channel::resolve_cart_channel_with_port(
+        runtime.stored_channel_admission.as_deref(),
+        &context,
+        &target,
+    )
+    .await
+    .map_err(port_runtime_error)?;
     for selection in input.shipping_selections.iter().flatten() {
         if selection.selected_shipping_option_id.is_none() {
             continue;

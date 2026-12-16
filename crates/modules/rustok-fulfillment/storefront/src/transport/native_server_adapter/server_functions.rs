@@ -176,7 +176,8 @@ async fn persist_delivery_context(
             runtime_ctx.db_clone(),
             event_bus,
             shipping_option_read_runtime.shipping_option_read_port(),
-        );
+        )
+        .with_host_stored_channel_admission(Some(&runtime_ctx));
     let runtime = match runtime_ctx.shared_get::<rustok_product::ProductCatalogReadRuntime>() {
         Some(product) => runtime.with_product_catalog_read_runtime(product),
         None => runtime,

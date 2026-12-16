@@ -263,10 +263,18 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
       `${name} cannot commit context then reprice`,
     );
   }
-  for (const key of ["rest", "graphql"])
-    require(sources[
-      key
-    ], "resolve_cart_channel(", "shipping scope resolves the saved Cart selector, not page scope");
+  for (const [key, name] of [
+    ["rest", "apply_cart_context_patch"],
+    ["graphql", "update_storefront_cart_context"],
+    ["native", "select_storefront_shipping_option"],
+  ]) {
+    before(
+      body(sources[key], name),
+      "resolve_cart_channel_with_port(",
+      ".update_storefront_context(",
+      `${name} checks the saved selector through the selected Channel port before writing`,
+    );
+  }
   forbid(
     body(sources.rest, "apply_cart_context_patch"),
     "region.countries.first()",

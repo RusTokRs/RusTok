@@ -318,6 +318,7 @@ pub async fn update_cart_context(
         runtime.event_bus(),
         runtime.product_catalog_read_runtime(),
         shipping_option_read_port.as_ref(),
+        runtime.stored_channel_admission.as_deref(),
         tenant.id,
         &request_context,
         auth.0.as_ref(),

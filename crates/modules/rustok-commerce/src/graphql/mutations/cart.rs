@@ -1,5 +1,5 @@
 use async_graphql::{Context, Object, Result};
-use rustok_api::{AuthContext, RequestContext, TenantContext};
+use rustok_api::{AuthContext, RequestContext, TenantContext, graphql::GraphqlRuntimeInputs};
 use uuid::Uuid;
 
 use crate::StoreContextService;
@@ -7,7 +7,9 @@ use rustok_cart::{
     CartStorefrontCreateRequest, CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,
     in_process_cart_storefront_port,
 };
+use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_pricing::in_process_pricing_read_port;
+use std::sync::Arc;
 
 use super::super::{current_tenant_scope, types::*};
 use super::helpers::*;
@@ -266,10 +268,16 @@ impl CommerceCartMutation {
             "update-context",
             true,
         );
-        let public_channel_slug =
-            crate::storefront_channel::resolve_cart_channel(db, &write_context, &target)
-                .await
-                .map_err(cart_port_error)?;
+        let channel_admission = ctx
+            .data_opt::<GraphqlRuntimeInputs>()
+            .and_then(|inputs| inputs.shared_get::<Arc<dyn StoredChannelAdmissionPort>>());
+        let public_channel_slug = crate::storefront_channel::resolve_cart_channel_with_port(
+            channel_admission.as_deref(),
+            &write_context,
+            &target,
+        )
+        .await
+        .map_err(cart_port_error)?;
         validate_selected_shipping_option(
             db,
             tenant_id,

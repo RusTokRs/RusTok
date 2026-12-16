@@ -1,5 +1,6 @@
 use rustok_api::{AuthContext, PortContext, PortError, PortErrorKind, RequestContext};
 use rustok_cart::in_process_cart_storefront_port;
+use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_fulfillment::{
     ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
     ShippingOptionReadPort,
@@ -279,6 +280,7 @@ pub(super) async fn apply_cart_context_patch(
     event_bus: rustok_core::events::TransactionalEventBus,
     product_runtime: rustok_product::ProductCatalogReadRuntime,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
+    stored_channel_admission: Option<&dyn StoredChannelAdmissionPort>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     auth: Option<&AuthContext>,
@@ -322,10 +324,13 @@ pub(super) async fn apply_cart_context_patch(
         "update-context",
         true,
     );
-    let public_channel_slug =
-        crate::storefront_channel::resolve_cart_channel(db, &write_context, &target)
-            .await
-            .map_err(rustok_web::port_error_to_http_error)?;
+    let public_channel_slug = crate::storefront_channel::resolve_cart_channel_with_port(
+        stored_channel_admission,
+        &write_context,
+        &target,
+    )
+    .await
+    .map_err(rustok_web::port_error_to_http_error)?;
     validate_selected_shipping_option(
         shipping_option_read_port,
         tenant_id,

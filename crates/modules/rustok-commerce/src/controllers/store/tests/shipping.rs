@@ -1,5 +1,28 @@
 use super::*;
 
+async fn test_catalog_service_with_bulky_profile(
+    db: &sea_orm::DatabaseConnection,
+    tenant_id: Uuid,
+) -> CatalogService {
+    let owner = Arc::new(crate::ShippingProfileService::new(db.clone()));
+    owner
+        .create_shipping_profile(
+            tenant_id,
+            crate::dto::CreateShippingProfileInput {
+                slug: "bulky".into(),
+                translations: vec![crate::dto::ShippingProfileTranslationInput {
+                    locale: "en".into(),
+                    name: "Bulky".into(),
+                    description: None,
+                }],
+                metadata: json!({}),
+            },
+        )
+        .await
+        .expect("shipping profile should be registered with its owner");
+    test_catalog_service(db.clone()).with_shipping_profile_port(owner)
+}
+
 #[tokio::test]
 async fn store_shipping_options_transport_filters_channel_hidden_options() {
     let db = setup_test_db().await;
@@ -105,13 +128,9 @@ async fn store_shipping_options_transport_filters_incompatible_shipping_profiles
         is_active: true,
     };
 
-    let catalog = test_catalog_service(db.clone());
+    let catalog = test_catalog_service_with_bulky_profile(&db, tenant_id).await;
     let mut product_input = storefront_product_input();
-    product_input.metadata = json!({
-        "shipping_profile": {
-            "slug": "bulky"
-        }
-    });
+    product_input.shipping_profile_slug = Some("bulky".into());
     let created = catalog
         .create_product(tenant_id, actor_id, product_input)
         .await
@@ -270,13 +289,9 @@ async fn store_update_cart_context_rejects_incompatible_shipping_profile_option(
         is_active: true,
     };
 
-    let catalog = test_catalog_service(db.clone());
+    let catalog = test_catalog_service_with_bulky_profile(&db, tenant_id).await;
     let mut product_input = storefront_product_input();
-    product_input.metadata = json!({
-        "shipping_profile": {
-            "slug": "bulky"
-        }
-    });
+    product_input.shipping_profile_slug = Some("bulky".into());
     let created = catalog
         .create_product(tenant_id, actor_id, product_input)
         .await

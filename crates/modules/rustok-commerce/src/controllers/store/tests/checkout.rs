@@ -1085,7 +1085,10 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     channel.tenant_id = tenant_id;
     let channel_id = channel.id;
     seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     struct SelectedChannel {
+        deny: AtomicBool,
         owner: Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>,
         calls: Mutex<
             Vec<(
@@ -1108,13 +1111,19 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
                 .lock()
                 .unwrap()
                 .push((context.clone(), selector.clone()));
-            self.owner
+            let mut admission = self
+                .owner
                 .read_stored_channel_admission(context, selector, required_modules)
-                .await
+                .await?;
+            if self.deny.load(Ordering::Relaxed) {
+                admission.permits_modules = false;
+            }
+            Ok(admission)
         }
     }
 
     let selected = Arc::new(SelectedChannel {
+        deny: AtomicBool::new(true),
         owner: rustok_channel::in_process_stored_channel_admission_port(db.clone()),
         calls: Mutex::new(Vec::new()),
     });
@@ -1173,25 +1182,33 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
         )
         .await
         .expect("shipping option should be created");
-    let update_cart_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/store/carts/{cart_id}"))
-                .header("content-type", "application/json")
-                .header("X-Tenant-ID", tenant_id.to_string())
-                .body(Body::from(
-                    json!({
-                        "selected_shipping_option_id": shipping_option.id
-                    })
-                    .to_string(),
-                ))
-                .expect("request"),
-        )
+    let patch = || {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/store/carts/{cart_id}"))
+            .header("content-type", "application/json")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .body(Body::from(
+                json!({ "selected_shipping_option_id": shipping_option.id }).to_string(),
+            ))
+            .expect("request")
+    };
+    let denied = app.clone().oneshot(patch()).await.expect("patch response");
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let cart = CartService::new(db.clone())
+        .get_cart(tenant_id, Uuid::parse_str(cart_id).expect("cart UUID"))
         .await
-        .expect("update cart request should succeed");
+        .expect("cart remains available");
+    assert_eq!(cart.selected_shipping_option_id, None);
+    assert_eq!(selected.calls.lock().unwrap().len(), 1);
+    selected.deny.store(false, Ordering::Relaxed);
+    let update_cart_response = app.clone().oneshot(patch()).await.expect("patch response");
     assert_eq!(update_cart_response.status(), StatusCode::OK);
+    assert_eq!(
+        selected.calls.lock().unwrap().len(),
+        2,
+        "the context patch must resolve the saved channel through the selected provider"
+    );
 
     let add_line_item_response = app
         .clone()
@@ -1268,8 +1285,8 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     let calls = selected.calls.lock().unwrap();
     assert_eq!(
         calls.len(),
-        3,
-        "plan, new reservation, and new order must use the selected provider"
+        5,
+        "denied and accepted cart patch, plan, new reservation, and new order must use the selected provider"
     );
     for (context, selector) in calls.iter() {
         assert_eq!(context.tenant_id, tenant_id.to_string());

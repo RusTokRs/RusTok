@@ -525,6 +525,7 @@ fn build_schema(
             Arc::new(FixtureModulePolicy(db.clone())),
         ))
         .with_shared_value(rustok_channel::in_process_public_module_read_port(db.clone()))
+        .with_shared_value(rustok_channel::in_process_stored_channel_admission_port(db.clone()))
         .with_shared_value(rustok_channel::ports::in_process_active_selection_port(db.clone()));
     let mut builder = Schema::build(
         CommerceQuery,
