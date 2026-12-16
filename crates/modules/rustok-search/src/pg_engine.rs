@@ -350,12 +350,12 @@ fn build_filter_clause(
         clauses.push(format!(
             "(
                 id IN ({category_params})
-                OR facets ->> 'category_id' IN ({category_facet_params})
+                OR ranked.facets ->> 'category_id' IN ({category_facet_params})
                 OR (
                     (
                         CASE
-                            WHEN jsonb_typeof(facets -> 'category_ids') = 'array'
-                            THEN facets -> 'category_ids'
+                            WHEN jsonb_typeof(ranked.facets -> 'category_ids') = 'array'
+                            THEN ranked.facets -> 'category_ids'
                             ELSE '[]'::jsonb
                         END
                     ) ?| ARRAY[{category_facet_params}]
@@ -424,8 +424,8 @@ fn build_filter_clause(
                 SELECT 1
                 FROM jsonb_array_elements(
                     CASE
-                        WHEN jsonb_typeof(facets -> 'attribute_values') = 'array'
-                        THEN facets -> 'attribute_values'
+                        WHEN jsonb_typeof(ranked.facets -> 'attribute_values') = 'array'
+                        THEN ranked.facets -> 'attribute_values'
                         ELSE '[]'::jsonb
                     END
                 ) AS iav(value)
@@ -861,8 +861,8 @@ fn channel_scope_clause(
                             SELECT 1
                             FROM jsonb_array_elements(
                                 CASE
-                                    WHEN jsonb_typeof(facets -> 'attribute_values') = 'array'
-                                    THEN facets -> 'attribute_values'
+                                    WHEN jsonb_typeof(ranked.facets -> 'attribute_values') = 'array'
+                                    THEN ranked.facets -> 'attribute_values'
                                     ELSE '[]'::jsonb
                                 END
                             ) AS channel_override(value)
@@ -1206,8 +1206,8 @@ mod tests {
         // modules can still match their own document id or neutral category facet.
         for marker in [
             "OR id IN ($4)",
-            "OR facets ->> 'category_id' IN ($5)",
-            "facets -> 'category_ids'",
+            "OR ranked.facets ->> 'category_id' IN ($5)",
+            "ranked.facets -> 'category_ids'",
             "?| ARRAY[$5]",
         ] {
             assert!(filters.clause.contains(marker), "missing {marker}");
