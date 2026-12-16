@@ -629,6 +629,26 @@ pub async fn list_shipping_options(
                     )
                 })?;
             super::ensure_store_cart_access(&cart, customer_id, auth.0.as_ref())?;
+            let admission_context = storefront_shipping_option_port_context(
+                tenant.id,
+                &request_context,
+                auth.0.as_ref(),
+                None,
+                Some(cart_id),
+            );
+            let saved_channel = crate::storefront_channel::resolve_cart_channel_with_port(
+                runtime.stored_channel_admission.as_deref(),
+                &admission_context,
+                &cart,
+            )
+            .await
+            .map_err(|error| match error.kind {
+                PortErrorKind::Forbidden => HttpError::forbidden(
+                    "commerce_store_shipping_channel_denied",
+                    "Shipping is not available in the saved cart channel",
+                ),
+                _ => super::map_storefront_channel_error(error, &request_context),
+            })?;
             let required_shipping_profiles =
                 load_cart_shipping_profile_slugs(runtime.db(), tenant.id, &cart)
                     .await
@@ -648,7 +668,7 @@ pub async fn list_shipping_options(
                     &cart,
                 )
                 .await?,
-                super::storefront_public_channel_slug_for_cart(&cart, &request_context),
+                saved_channel,
                 required_shipping_profiles,
             )
         } else {

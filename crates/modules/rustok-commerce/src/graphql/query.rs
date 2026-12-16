@@ -11,7 +11,9 @@ use rustok_api::{
     graphql::{GraphQLError, GraphqlRuntimeInputs, require_module_enabled},
 };
 use rustok_cart::{CartStorefrontReadRequest, in_process_cart_storefront_port};
-use rustok_channel_ports::{CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort};
+use rustok_channel_ports::{
+    CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort, StoredChannelAdmissionPort,
+};
 use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 use rustok_fulfillment::{
     FulfillmentService, ListAllShippingOptionProjectionsRequest,
@@ -673,6 +675,18 @@ impl CommerceQuery {
                     .await
                     .map_err(|error| async_graphql::Error::new(error.message))?;
                 ensure_storefront_cart_access(&cart, customer_id)?;
+                let channel_admission = ctx
+                    .data_opt::<GraphqlRuntimeInputs>()
+                    .and_then(|inputs| {
+                        inputs.shared_get::<std::sync::Arc<dyn StoredChannelAdmissionPort>>()
+                    });
+                let saved_channel = crate::storefront_channel::resolve_cart_channel_with_port(
+                    channel_admission.as_deref(),
+                    &graphql_cart_port_context(tenant_id, cart_id),
+                    &cart,
+                )
+                .await
+                .map_err(super::query_error_boundary::shipping_channel_port_error)?;
                 let required_shipping_profiles =
                     load_cart_shipping_profile_slugs(db, tenant_id, &cart).await?;
                 (
@@ -686,7 +700,7 @@ impl CommerceQuery {
                         Some(cart.currency_code.clone()),
                     )
                     .await?,
-                    storefront_public_channel_slug_for_cart(&cart, ctx),
+                    saved_channel,
                     required_shipping_profiles,
                 )
             } else {

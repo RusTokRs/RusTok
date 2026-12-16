@@ -628,3 +628,107 @@ async fn store_shipping_options_transport_rejects_customer_owned_cart_for_foreig
         String::from_utf8_lossy(&body)
     );
 }
+#[tokio::test]
+async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies_closed_channel() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_store_tenant_context(&db, tenant_id).await;
+    let tenant = TenantContext {
+        id: tenant_id,
+        name: "Store Test Tenant".into(),
+        slug: format!("store-test-{tenant_id}"),
+        domain: None,
+        settings: json!({}),
+        default_locale: "en".into(),
+        is_active: true,
+    };
+    let mut saved = sample_channel_context("saved-cart");
+    saved.tenant_id = tenant_id;
+    let mut page = sample_channel_context("current-page");
+    page.tenant_id = tenant_id;
+    for channel in [&saved, &page] {
+        seed_channel_binding(&db, channel, MODULE_SLUG, true).await;
+    }
+    let fulfillment = FulfillmentService::new(db.clone());
+    let mut options = Vec::new();
+    for slug in ["saved-cart", "current-page"] {
+        options.push(
+            fulfillment
+                .create_shipping_option(
+                    tenant_id,
+                    CreateShippingOptionInput {
+                        translations: vec![ShippingOptionTranslationInput {
+                            locale: "en".into(),
+                            name: slug.into(),
+                        }],
+                        currency_code: "eur".into(),
+                        amount: Decimal::ONE,
+                        provider_id: None,
+                        allowed_shipping_profile_slugs: None,
+                        metadata: json!({"channel_visibility": {"allowed_channel_slugs": [slug]}}),
+                    },
+                )
+                .await
+                .unwrap(),
+        );
+    }
+    let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
+    let cart = CartService::new(db.clone())
+        .create_cart_with_channel(
+            tenant_id,
+            CreateCartInput {
+                customer_id: None,
+                email: None,
+                region_id: None,
+                country_code: None,
+                locale_code: Some("en".into()),
+                selected_shipping_option_id: None,
+                currency_code: "eur".into(),
+                metadata,
+            },
+            Some(saved.id),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(cart.channel_slug.is_none());
+
+    let app = commerce_transport_router_with_context(
+        test_app_context(db.clone()), tenant, None, Some(page),
+    )
+    .with_guest_cart_token(token.expect("guest cart capability"));
+    let list = |with_cart: bool| {
+        let uri = if with_cart {
+            format!("/store/shipping-options?currency_code=eur&cart_id={}", cart.id)
+        } else {
+            "/store/shipping-options?currency_code=eur".into()
+        };
+        app.clone().oneshot(
+            Request::builder()
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    for (with_cart, option) in [(true, &options[0]), (false, &options[1])] {
+        let response = list(with_cart).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let rows: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["id"], json!(option.id));
+    }
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "UPDATE channel_module_bindings SET is_enabled = 0 WHERE channel_id = ? AND module_slug = 'commerce'",
+        [saved.id.into()],
+    ))
+    .await
+    .unwrap();
+    let response = list(true).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let failure: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(failure["code"], "commerce_store_shipping_channel_denied");
+}

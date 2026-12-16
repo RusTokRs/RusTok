@@ -620,12 +620,25 @@ async fn storefront_graphql_shipping_options_filter_incompatible_shipping_profil
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
 
+    let profiles = Arc::new(ShippingProfileService::new(db.clone()));
+    profiles
+        .create_shipping_profile(
+            tenant_id,
+            rustok_commerce::dto::CreateShippingProfileInput {
+                slug: "bulky".into(),
+                translations: vec![ShippingProfileTranslationInput {
+                    locale: "en".into(),
+                    name: "Bulky".into(),
+                    description: None,
+                }],
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .expect("bulky profile should be registered");
+    let catalog = catalog.with_shipping_profile_port(profiles);
     let mut product_input = create_product_input();
-    product_input.metadata = serde_json::json!({
-        "shipping_profile": {
-            "slug": "bulky"
-        }
-    });
+    product_input.shipping_profile_slug = Some("bulky".into());
     let created = catalog
         .create_product(tenant_id, actor_id, product_input)
         .await
@@ -973,5 +986,89 @@ async fn storefront_graphql_shipping_options_reject_foreign_customer_cart_access
     assert_eq!(
         response.errors[0].message,
         "Cart belongs to another customer"
+    );
+}
+
+#[tokio::test]
+async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without_page_scope() {
+    let (db, _, carts) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant_context(&db, tenant_id).await;
+    let channel_id = Uuid::new_v4();
+    seed_channel_binding(&db, tenant_id, channel_id, "saved-cart", true).await;
+    let (metadata, guest_token) =
+        rustok_cart::prepare_guest_cart_metadata(None, serde_json::json!({}));
+    let cart = carts
+        .create_cart_with_channel(
+            tenant_id,
+            CreateCartInput {
+                customer_id: None,
+                email: None,
+                region_id: None,
+                country_code: None,
+                locale_code: Some("en".into()),
+                selected_shipping_option_id: None,
+                currency_code: "eur".into(),
+                metadata,
+            },
+            Some(channel_id),
+            None,
+        )
+        .await
+        .unwrap();
+    let option = FulfillmentService::new(db.clone())
+        .create_shipping_option(
+            tenant_id,
+            CreateShippingOptionInput {
+                translations: vec![ShippingOptionTranslationInput {
+                    locale: "en".into(),
+                    name: "Saved channel delivery".into(),
+                }],
+                currency_code: "eur".into(),
+                amount: Decimal::ONE,
+                provider_id: None,
+                allowed_shipping_profile_slugs: None,
+                metadata: serde_json::json!({
+                    "channel_visibility": {"allowed_channel_slugs": ["saved-cart"]}
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let schema = build_schema(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "en"),
+        None,
+    );
+    let query = format!(
+        r#"{{ storefrontShippingOptions(filter: {{ cartId: "{}" }}) {{ id }} }}"#,
+        cart.id
+    );
+    let response = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        schema.execute(Request::new(query.clone())),
+    )
+    .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap()["storefrontShippingOptions"],
+        serde_json::json!([{"id": option.id}]),
+    );
+
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "UPDATE channels SET is_active = 0 WHERE id = ?",
+        [channel_id.into()],
+    ))
+    .await
+    .unwrap();
+    let response =
+        rustok_cart::with_guest_cart_request_scope(guest_token, schema.execute(Request::new(query)))
+            .await;
+    assert_eq!(response.errors.len(), 1);
+    assert_eq!(
+        response.errors[0].message,
+        "Shipping is not available in the saved cart channel",
     );
 }
