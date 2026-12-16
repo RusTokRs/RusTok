@@ -473,8 +473,11 @@ impl<'ast> Visit<'ast> for Root {
             Stmt::Item(item) => this.visit_item(item),
             Stmt::Macro(item) => {
                 this.opaque(item.span());
-                // A statement macro can introduce new local declarations.
-                this.bindings.opaque_declaration();
+                // Zero-token placeholders remain effect barriers in the CFG,
+                // but do not invalidate lexical resolution of existing locals.
+                if !item.mac.tokens.is_empty() {
+                    this.bindings.opaque_declaration();
+                }
             }
         });
     }
@@ -953,6 +956,21 @@ mod tests {
         assert_eq!(root.opaque.iter().map(|span| span.start().line).collect::<Vec<_>>(), [7, 8, 9, 11]);
         assert_eq!(declaration_lines(&root, 10), [None, Some(5)]);
         assert_eq!(at(12), [Resolution::Unknown, Resolution::Unknown]);
+    }
+
+    #[test]
+    fn empty_statement_macro_preserves_existing_local_resolution() {
+        let root = resolve(r#"fn run(value: Option<u8>) {
+    opaque!();
+    observe(value);
+}"#);
+        assert_eq!(declaration_lines(&root, 3), [None, Some(1)]);
+
+        let nonempty = resolve(r#"fn run(value: Option<u8>) {
+    opaque!(value);
+    observe(value);
+}"#);
+        assert_eq!(declaration_lines(&nonempty, 3), [None, None]);
     }
 
     #[test]

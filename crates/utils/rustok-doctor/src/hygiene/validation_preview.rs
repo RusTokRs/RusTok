@@ -1589,12 +1589,6 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             });
         });
     result.incomplete |= replacements_incomplete;
-    #[cfg(test)]
-    if original.contains("opaque!") || original.contains("flag") {
-        eprintln!(
-            "validation-preview-debug: guarded={incomplete} lifecycle={lifecycle_incomplete} targets={targets_incomplete} replacements={replacements_incomplete}"
-        );
-    }
     result.replacements.sort_by_key(|candidate| (candidate.source.start,
         candidate.success.as_ref().map(|range| range.start)));
     result.replacements.dedup();
