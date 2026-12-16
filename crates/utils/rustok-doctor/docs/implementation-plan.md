@@ -1787,3 +1787,19 @@ verification until actual execution or maintainer-provided results exist.
 - Workspace Formatting continues to report 7,676 rustfmt diff hunks. Stable,
   Rust 1.100.1 and Clippy jobs from this run were still executing at this
   checkpoint; no result is claimed.
+
+## Selected corpus CI invocation — 2026-12-16
+
+- The complete package suite is green on `33b1e28`: library **276 passed,
+  0 failed, 1 ignored**; CLI **50 passed, 0 failed, 1 ignored**; hygiene
+  examples **108 passed, 0 failed**; logic **30 passed, 0 failed**.
+- The ignored `compare_selected_repository_corpus` test is now invoked as a
+  separate step in the existing Doctor CI job on pushes to `main` only.
+  Ordinary pull-request CI retains its existing runtime. No new workflow or
+  dependency is introduced.
+- This corpus run is observation-only: inspect per-file findings, blockers,
+  and per-rule parity deltas in its log before accepting D04.3. A successful
+  process exit alone does not complete the stage.
+- Formatting remains blocked by 7,676 repository-wide rustfmt diffs; no
+  mass-formatting was applied. Stable, Rust 1.100.1, and Clippy checks from
+  run `49730510090` were still in progress at this checkpoint.

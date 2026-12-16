@@ -114,6 +114,10 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo test --locked -p rustok-doctor
+      # Observation-only acceptance run; keep it off ordinary pull-request CI.
+      - name: Compare selected repository corpus
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: cargo test --locked -p rustok-doctor compare_selected_repository_corpus -- --ignored --nocapture
       - name: Check new hygiene findings
         if: github.event_name == 'pull_request'
         env:
