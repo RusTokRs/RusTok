@@ -372,11 +372,17 @@ positive stock, backorder permission and orderability without persisting raw
 inventory counts. Channel-selected base prices remain base prices, not
 customer/region/quantity-tier quotes.
 
-This read is not yet registered as a `SearchProjectionSource` and does
-not write through `SearchProjectionDriver`. Search continues to use its
-existing Commerce projector until owner paging, lifecycle refresh, related-owner
-invalidation and the retired Index-table cutover are completed. The host's
-Search audience registry remains an independent serving gate.
+Product registers `ProductSearchProjectionSourceFactory` in runtime extensions;
+Search materializes the source from the embedded Product catalog runtime and
+writes its localized documents through `SearchProjectionDriver`. Product and
+Variant events re-read current owner facts, Product deletion is a refetch, and
+Taxonomy category create/update/delete events rebuild the Product scope. The
+Product channel repair worker also uses the registered source and driver.
+Search no longer contains a direct Commerce SQL writer. The query engine still
+references retired Index category/attribute tables; owner facets have not been
+switched into the serving query until existing documents are rebuilt and
+PostgreSQL coverage is verified. The host's Search audience registry remains
+an independent serving gate.
 
 ## Search metadata
 

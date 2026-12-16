@@ -67,11 +67,13 @@ can fail on a fresh PostgreSQL schema until that dependency is removed.
   again yields its current documents. Pages reads and Search replacements run
   in the same tenant/source-locked transaction.
 - Blog draft creation is not an index transition and is not consumed by Search. A create-and-publish command emits `BlogPostPublished` atomically, which is the single refresh signal; unpublish/archive/delete events remove the public document.
-- The direct Content and Commerce projectors identify their rows by canonical
-  `node:<uuid>:<locale>` and `product:<uuid>:<locale>` keys. Registered sources
-  can reuse `node` and `product` as entity types with their own document keys.
-  Bootstrap, diagnostics, deletions and Product channel repair use the direct
-  projector predicates.
+- The direct Content projector owns only legacy `node:<uuid>:<locale>` keys.
+  Product documents are built by `ProductSearchProjectionSource` and written
+  through `SearchProjectionDriver` under the `commerce` source. Product opts into
+  replacing only its own legacy `product:<uuid>:<locale>` keys; the legacy Product
+  predicate remains for cleanup and diagnostics. Product channel repair resolves
+  the registered owner source and rebuilds through the driver. No Search-owned
+  Commerce SQL writer remains.
 - Blog tag projection resolves only canonical Taxonomy attachments from `blog_post_tags`, accepting `global` and `module:blog` term scopes; legacy `blog_posts.metadata.tags` is never a search source.
 - A global Tag change requests refresh of each attached Blog post or Forum topic by ID
   through `index.reindex_requested`. Forum tag refreshes use the existing ordered
@@ -97,8 +99,9 @@ can fail on a fresh PostgreSQL schema until that dependency is removed.
   detached values, stable bucket keys and localized labels. Verify supported
   virtual categories through Product before claiming coverage.
 - Exact-query pinned rules do not load additional raw `search_documents` items with catalog filters; a pinned result can only rise if it is already in the filtered result set.
-- `SearchProjector::ensure_bootstrap` rebuilds the two direct scopes when the
-  tenant has no rows belonging to either direct projector.
+- `SearchProjector::ensure_bootstrap` rebuilds only the direct Content scope.
+Product owner scopes are rebuilt through `SearchProjectionDriver` by tenant
+reindex/module-enable events and by the bounded legacy/incomplete-document repair worker.
 - Migration `m20260324_000002_create_search_documents` creates `search_vector`, the `tsvector` update trigger, GIN index `idx_search_documents_fts` and tenant-aware btree indexes `idx_search_documents_lookup` / `idx_search_documents_entity`.
 - Migration `m20260325_000006_add_search_typo_tolerance_indexes` includes `pg_trgm` and creates GIN trigram indexes for `title`, `slug`, `handle` and `keywords_text`.
 - GiST index is not used for the current PostgreSQL baseline: FTS and typo-tolerant paths are designed for GIN indexes. If a GiST-specific search strategy appears, it must be a separate migration with query-plan evidence.
