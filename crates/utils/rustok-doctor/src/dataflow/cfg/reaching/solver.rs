@@ -318,21 +318,54 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
     }
 }
 
+fn solver_incomplete_stages<P>(solved: &FileSolutions<'_, '_, P>) -> BTreeSet<&'static str> {
+    let mut stages = BTreeSet::new();
+    let flow = solved.flow;
+    if flow.discovery_incomplete.is_some() {
+        stages.insert("root-discovery-limit");
+    }
+    if flow.flow_incomplete {
+        if flow.roots.iter().any(|root| root.result.is_err()) {
+            stages.insert("root-analysis-failed");
+        } else {
+            stages.insert("root-flow-file-budget");
+        }
+    }
+    for result in &solved.roots {
+        let Err(error) = result else { continue; };
+        stages.insert(match error {
+            SolveError::RootVisits => "root-solver-visit-limit",
+            SolveError::FileVisits => "file-solver-visit-limit",
+            SolveError::RootWork => "root-solver-work-limit",
+            SolveError::FileWork => "file-solver-work-limit",
+            SolveError::Retained => "root-solver-retained-limit",
+            SolveError::FileRetained => "file-solver-retained-limit",
+            SolveError::Transfer(_) => "root-fact-transfer-failed",
+            SolveError::Preparation(_) => "root-solver-preparation-failed",
+            SolveError::Unavailable => "root-solver-unavailable",
+        });
+    }
+    if solved.incomplete && stages.is_empty() {
+        stages.insert("solver-incomplete-unclassified");
+    }
+    stages
+}
+
 /// Project selected call arguments from completed roots only. The rule owns
 /// classification and sink selection; the engine owns identity, transfers,
-/// reachability and property queries. True means incomplete coverage.
+/// reachability and property queries. Return stage labels for incomplete coverage.
 pub(crate) fn visit_completed_calls<P: Clone + Ord>(
     file: &syn::File,
     mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
     mutation_policy: Option<MutationPolicy>,
     select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
-) -> bool {
+) -> BTreeSet<&'static str> {
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<P>::bounded_classified(
         &flow, Limits::default(), &mut Budget::file(), FILE_RETAINED, &mut classify, mutation_policy,
     );
-    project_completed_calls(&solved, &mut QueryBudget::default(), classify, select, visit)
+    project_completed_calls_with_stages(&solved, &mut QueryBudget::default(), classify, select, visit)
 }
 
 // Keep projection separate from solving so a deterministic small query
@@ -343,17 +376,32 @@ fn project_completed_calls<P: Clone + Ord>(
     mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     mut visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
 ) -> bool {
+    !project_completed_calls_with_stages(solved, work, classify, select, visit).is_empty()
+}
+
+fn project_completed_calls_with_stages<P: Clone + Ord>(
+    solved: &FileSolutions<'_, '_, P>, work: &mut QueryBudget,
+    mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
+    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
+) -> BTreeSet<&'static str> {
     let flow = solved.flow;
-    let mut incomplete = solved.incomplete;
+    let mut incomplete = solver_incomplete_stages(solved);
     for (root, solution) in flow.roots.iter().zip(&solved.roots) {
         let (Ok(analysis), Ok(solution)) = (&root.result, solution) else {
             continue;
         };
-        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        if work.charge(analysis.root.uses.len()).is_err() {
+            incomplete.insert("completed-call-query-budget");
+            return incomplete;
+        }
         let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
             .map(|(index, usage)| (usage.path, index)).collect();
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
-            if work.charge(1).is_err() { return true; }
+            if work.charge(1).is_err() {
+                incomplete.insert("completed-call-query-budget");
+                return incomplete;
+            }
             let super::NodeKind::Call(expression) = &node.kind else { continue; };
             if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
             let Some(argument) = select(expression) else { continue; };
@@ -367,17 +415,29 @@ fn project_completed_calls<P: Clone + Ord>(
             // call's unresolved effects. The identity map is root-local.
             // The bounded wrapper walks must also consume the shared
             // query budget. An exhausted peel is not an ordinary non-path.
-            if work.charge(128).is_err() { return true; }
-            let Some(argument) = transparent(argument, 128) else { return true; };
+            if work.charge(128).is_err() {
+                incomplete.insert("completed-call-query-budget");
+                return incomplete;
+            }
+            let Some(argument) = transparent(argument, 128) else {
+                incomplete.insert("completed-call-argument-peel-limit");
+                return incomplete;
+            };
             let (place, access) = match argument {
                 syn::Expr::Reference(reference) if reference.attrs.is_empty()
                     && reference.mutability.is_none() => {
-                    if work.charge(128).is_err() { return true; }
+                    if work.charge(128).is_err() {
+                        incomplete.insert("completed-call-query-budget");
+                        return incomplete;
+                    }
                     (transparent(&reference.expr, 128), Access::SharedBorrow)
                 }
                 _ => (Some(argument), Access::Value),
             };
-            let Some(place) = place else { return true; };
+            let Some(place) = place else {
+                incomplete.insert("completed-call-place-peel-limit");
+                return incomplete;
+            };
             if let syn::Expr::Path(path) = place {
                 // Query only the exact modeled operand. On an enabled cfg
                 // edge a resolved local remains usable for May evidence.
@@ -391,10 +451,13 @@ fn project_completed_calls<P: Clone + Ord>(
                     && let Some(state) = solution.at(id)
                     && state.is_reachable()
                 {
-                    if work.charge(state.entries() + 1).is_err() { return true; }
+                    if work.charge(state.entries() + 1).is_err() {
+                        incomplete.insert("completed-call-query-budget");
+                        return incomplete;
+                    }
                     properties.extend(state.possible_properties(binding).cloned());
                 } else {
-                    incomplete = true;
+                    incomplete.insert("completed-call-unresolved-local-path");
                 }
             }
             if !properties.is_empty() { visit(expression, properties, conditional); }
@@ -408,23 +471,26 @@ fn project_completed_calls<P: Clone + Ord>(
 /// candidate definition at both operand nodes. Exit sites instead query
 /// the checked local at the return. Unknown effects deliberately
 /// prevent interpreting this relation as a preserved-value or safety proof.
-/// Return true on incomplete coverage or exhausted shared query budget.
+/// Return stage labels for incomplete coverage or exhausted shared query budget.
 pub(crate) fn visit_guarded_receivers(
     file: &syn::File,
     mut guard: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     mut sink: impl for<'a> FnMut(&'a syn::Expr) -> Option<GuardSink<'a>>,
     mut visit: impl FnMut(&syn::Expr, &syn::Expr, GuardOutcome, bool, bool, Option<proc_macro2::Span>),
-) -> bool {
+) -> BTreeSet<&'static str> {
     use super::super::EdgeKind;
     use super::NodeKind;
 
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<()>::solve(&flow);
-    let mut incomplete = solved.incomplete;
+    let mut incomplete = solver_incomplete_stages(&solved);
     let mut work = QueryBudget::default();
     for (root, solution) in flow.roots.iter().zip(&solved.roots) {
         let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
-        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        if work.charge(analysis.root.uses.len()).is_err() {
+            incomplete.insert("guarded-query-budget");
+            return incomplete;
+        }
         let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
             .map(|(index, usage)| (usage.path, index)).collect();
         // Read at the receiver operand, not the later condition or call
@@ -452,9 +518,15 @@ pub(crate) fn visit_guarded_receivers(
         // of this if, even when its condition dominates that return.
         let mut if_anchors = BTreeMap::new();
         for node in &analysis.graph.nodes {
-            if work.charge(1).is_err() { return true; }
+            if work.charge(1).is_err() {
+                incomplete.insert("guarded-query-budget");
+                return incomplete;
+            }
             if let NodeKind::IfFalse(value) = &node.kind {
-                if work.charge(128).is_err() { return true; }
+                if work.charge(128).is_err() {
+                    incomplete.insert("guarded-query-budget");
+                    return incomplete;
+                }
                 if let Some(condition) = transparent(&value.cond, 128)
                     && guard(condition).is_some()
                 {
@@ -469,7 +541,10 @@ pub(crate) fn visit_guarded_receivers(
         }
         let mut guards = BTreeMap::<BindingId, Vec<_>>::new();
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
-            if work.charge(1).is_err() { return true; }
+            if work.charge(1).is_err() {
+                incomplete.insert("guarded-query-budget");
+                return incomplete;
+            }
             let NodeKind::Condition(expression) = &node.kind else { continue; };
             if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
             // Receiver review also includes compound-condition operands.
@@ -480,13 +555,19 @@ pub(crate) fn visit_guarded_receivers(
                 Ok(Some((binding, definition, uncertain))) => {
                     guards.entry(binding).or_default().push((NodeId(index), *expression, definition, uncertain, owner));
                 }
-                Ok(None) => incomplete = true,
-                Err(_) => return true,
+                Ok(None) => { incomplete.insert("guarded-condition-receiver-unresolved"); }
+                Err(_) => {
+                    incomplete.insert("guarded-graph-query-failed");
+                    return incomplete;
+                },
             }
         }
 
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
-            if work.charge(1).is_err() { return true; }
+            if work.charge(1).is_err() {
+                incomplete.insert("guarded-query-budget");
+                return incomplete;
+            }
             let (expression, is_return) = match &node.kind {
                 NodeKind::Call(expression) => (*expression, false),
                 NodeKind::Return(expression) => (*expression, true),
@@ -498,11 +579,14 @@ pub(crate) fn visit_guarded_receivers(
             let receiver_facts = match selected {
                 GuardSink::Receiver(operand) if !is_return => match receiver(operand, &mut work) {
                     Ok(Some(value)) => Some(value),
-                    Ok(None) => { incomplete = true; continue; }
-                    Err(_) => return true,
+                    Ok(None) => { incomplete.insert("guarded-sink-receiver-unresolved"); continue; }
+                    Err(_) => {
+                        incomplete.insert("guarded-graph-query-failed");
+                        return incomplete;
+                    },
                 },
                 GuardSink::Exit if is_return => None,
-                _ => { incomplete = true; continue; }
+                _ => { incomplete.insert("guarded-sink-shape-unsupported"); continue; }
             };
             // Receiver sites use the indexed local only. Return sites have
             // no receiver, so inspect the bounded guard set and require
@@ -514,7 +598,10 @@ pub(crate) fn visit_guarded_receivers(
                     .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry)))),
             };
             for (binding, &(condition, checked, checked_definition, checked_uncertain, owner)) in candidates {
-                if work.charge(1).is_err() { return true; }
+                if work.charge(1).is_err() {
+                    incomplete.insert("guarded-query-budget");
+                    return incomplete;
+                }
                 // Return polarity is a direct-if review. Never pair a
                 // guard with a different branch, a later return, or an
                 // isolated short-circuit operand.
@@ -526,36 +613,65 @@ pub(crate) fn visit_guarded_receivers(
                 match analysis.graph.dominates(condition, use_node, &mut work) {
                     Ok(true) => {}
                     Ok(false) => continue,
-                    Err(_) => return true,
+                    Err(_) => {
+                        incomplete.insert("guarded-graph-query-failed");
+                        return incomplete;
+                    },
                 }
                 let uncertain = if let Some((_, definition, uncertain)) = receiver_facts {
                     if checked_definition != definition { continue; }
                     uncertain
                 } else {
-                    let Some(state) = solution.at(use_node) else { return true; };
-                    if work.charge(state.entries() + 1).is_err() { return true; }
+                    let Some(state) = solution.at(use_node) else {
+                        incomplete.insert("guarded-state-unavailable");
+                        return incomplete;
+                    };
+                    if work.charge(state.entries() + 1).is_err() {
+                        incomplete.insert("guarded-query-budget");
+                        return incomplete;
+                    }
                     let Some(origins) = state.origins_for(binding) else {
-                        incomplete = true;
+                        incomplete.insert("guarded-return-origin-unavailable");
                         continue;
                     };
-                    let Some(ids) = origins.candidates() else { incomplete = true; continue; };
+                    let Some(ids) = origins.candidates() else {
+                        incomplete.insert("guarded-return-origin-unknown");
+                        continue;
+                    };
                     if ids.len() != 1 {
-                        incomplete |= ids.contains(&checked_definition);
+                        if ids.contains(&checked_definition) {
+                            incomplete.insert("guarded-return-origin-ambiguous");
+                        }
                         continue;
                     }
                     if ids.first() != Some(&checked_definition) { continue; }
                     origins.has_unknown()
                 };
-                let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
+                let Some(definition) = analysis.definitions.get(checked_definition.0) else {
+                    incomplete.insert("guarded-definition-unavailable");
+                    return incomplete;
+                };
                 match analysis.graph.definition_may_repeat(condition, definition.node, use_node, &mut work) {
                     Ok(false) => {}
-                    Ok(true) => { incomplete = true; continue; }
-                    Err(_) => return true,
+                    Ok(true) => {
+                        incomplete.insert("guarded-definition-may-repeat");
+                        continue;
+                    }
+                    Err(_) => {
+                        incomplete.insert("guarded-graph-query-failed");
+                        return incomplete;
+                    },
                 }
-                let Some(branch) = analysis.graph.node(condition) else { return true; };
+                let Some(branch) = analysis.graph.node(condition) else {
+                    incomplete.insert("guarded-condition-node-unavailable");
+                    return incomplete;
+                };
                 let mut outcome = GuardOutcome::Merged;
                 for edge in &branch.successors {
-                    if work.charge(1).is_err() { return true; }
+                    if work.charge(1).is_err() {
+                        incomplete.insert("guarded-query-budget");
+                        return incomplete;
+                    }
                     let selected = match edge.kind {
                         EdgeKind::True => GuardOutcome::True,
                         EdgeKind::False => GuardOutcome::False,
@@ -564,7 +680,10 @@ pub(crate) fn visit_guarded_receivers(
                     match analysis.graph.edge_dominates(condition, *edge, use_node, &mut work) {
                         Ok(true) => { outcome = selected; break; }
                         Ok(false) => {}
-                        Err(_) => return true,
+                        Err(_) => {
+                            incomplete.insert("guarded-graph-query-failed");
+                            return incomplete;
+                        },
                     }
                 }
                 // Even exact static definition IDs cannot prove a value is
@@ -2297,8 +2416,11 @@ mod tests {
         let flow = FileFlow::analyze(&file);
         let solved = FileSolutions::<&str>::solve(&flow);
         let mut seen = 0;
-        assert!(project_completed_calls(&solved, &mut QueryBudget { remaining: used },
-            classify, select, |_, _, _| seen += 1));
+        let stages = project_completed_calls_with_stages(
+            &solved, &mut QueryBudget { remaining: used }, classify, select,
+            |_, _, _| seen += 1,
+        );
+        assert!(stages.contains("completed-call-query-budget"), "{stages:?}");
         assert_eq!(seen, 1);
     }
 

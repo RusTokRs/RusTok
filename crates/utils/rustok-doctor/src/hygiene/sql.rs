@@ -619,7 +619,7 @@ pub(super) mod flow_preview {
             }
         }
         let policy = dataflow::MutationPolicy { select: select_mutation, reset_pattern };
-        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(policy), select, |expr, properties, conditional| {
+        let flow_incomplete_stages = dataflow::visit_completed_calls(&file, classify, Some(policy), select, |expr, properties, conditional| {
             let Expr::MethodCall(call) = expr else { return; };
             let Some(sink) = map.range(call.method.span()) else {
                 sink_span_incomplete.set(true);
@@ -634,8 +634,8 @@ pub(super) mod flow_preview {
                 rule_id: RAW_SQL_INTERP.id(), sink, call_anchor: dot.start, conditional, formats,
             });
         });
+        result.incomplete_stages.extend(flow_incomplete_stages);
         for (incomplete, stage) in [
-            (flow_incomplete, "completed-call-dataflow"),
             (source_span_incomplete.get(), "format-source-span"),
             (format_work_incomplete.get(), "format-work-budget"),
             (format_analysis_incomplete.get(), "format-argument-analysis"),

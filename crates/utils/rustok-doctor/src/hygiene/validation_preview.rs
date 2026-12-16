@@ -1466,7 +1466,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
     };
     let mut result = Preview::default();
     let legacy_pairs = legacy_pair_keys(&file, &map);
-    let incomplete = dataflow::visit_guarded_receivers(&file, guard_receiver, sink_receiver,
+    let guarded_incomplete = dataflow::visit_guarded_receivers(&file, guard_receiver, sink_receiver,
         |guard, sink, outcome, uncertain, conditional, if_anchor| {
             let (rule_id, sink_span) = match sink {
                 Expr::MethodCall(call) => (CHECK_THEN_UNWRAP.id(), call.method.span()),
@@ -1498,9 +1498,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             } else { guard.start };
             result.candidates.push(Candidate { rule_id, guard, anchor, sink, outcome, uncertain, conditional });
         });
-    if incomplete {
-        result.incomplete_stages.insert("guarded-receivers");
-    }
+    result.incomplete_stages.extend(guarded_incomplete);
     let lifecycle_incomplete = dataflow::visit_result_lifecycle(&file, validation_result,
         |expr| returned_status(expr).or_else(|| result_status(expr)) == Some(true),
         |source, exit, conditional, statement_anchor| {
@@ -1848,6 +1846,17 @@ fn non_dominating_check_and_detached_unwrap_do_not_pair() {
 }
 
 #[test]
+fn unsupported_field_guard_and_sink_report_incomplete_stages() {
+    let text = r#"struct Holder { value: Option<u8> }
+fn f(holder: &Holder) {
+    if holder.value.is_some() { holder.value.unwrap(); }
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.incomplete_stages.contains("guarded-condition-receiver-unresolved"), "{result:?}");
+    assert!(result.incomplete_stages.contains("guarded-sink-receiver-unresolved"), "{result:?}");
+}
+
+#[test]
 fn branch_alternative_definitions_are_incomplete_not_a_safety_proof() {
     let text = r#"fn f(mut value: Option<u8>, other: Option<u8>, flag: bool) {
     if value.is_some() {
@@ -1857,7 +1866,7 @@ fn branch_alternative_definitions_are_incomplete_not_a_safety_proof() {
 }"#;
     let result = preview(text).unwrap();
     assert!(result.incomplete);
-    assert!(result.incomplete_stages.contains("guarded-receivers"));
+    assert!(result.incomplete_stages.contains("guarded-sink-receiver-unresolved"));
     assert!(result.candidates.is_empty());
 }
 
