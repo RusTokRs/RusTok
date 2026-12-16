@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use leptos::ev::{MouseEvent, SubmitEvent};
 use leptos::prelude::*;
-use rustok_forms_leptos::{DocumentForm, DocumentFormMethod, FormField, FormInput, FormLabel, SubmitButton};
+use rustok_forms_leptos::{DocumentForm, DocumentFormMethod, FormCheckbox, FormField, FormInput, FormLabel, SubmitButton};
 use leptos::task::spawn_local;
 use leptos::web_sys;
 use leptos_router::components::A;
@@ -1153,6 +1153,7 @@ fn document_playground(
     let preset = input.preset_key.to_string();
     let ranking = input.ranking_profile.to_string();
     let sort_desc = input.sort_desc;
+    let (sort_desc_state, set_sort_desc_state) = signal(sort_desc);
     let valid = core::preview_route_valid(&route);
     let fields = [
         (AdminQueryKey::ChannelId, "search.playground.channelId", "Channel ID", None),
@@ -1231,10 +1232,13 @@ fn document_playground(
                 }).collect_view()}
                 <CatalogFilterOptions id="search-admin-category-options" options=category_options />
                 <CatalogFilterOptions id="search-admin-attribute-options" options=attribute_options />
-                <label class="flex items-center gap-2 text-sm font-medium">
-                    <input type="checkbox" name=AdminQueryKey::SortDesc.as_str() value="true" checked=sort_desc />
-                    <span>{sort_label}</span>
-                </label>
+                <FormCheckbox
+                    checked=Signal::derive(move || sort_desc_state.get())
+                    name=AdminQueryKey::SortDesc.as_str()
+                    value="true"
+                    on_change=Callback::new(move |checked| set_sort_desc_state.set(checked))
+                    label=sort_label
+                />
                 <SubmitButton full_width=true>{submit}</SubmitButton>
             </DocumentForm>
             <div class="min-w-0">

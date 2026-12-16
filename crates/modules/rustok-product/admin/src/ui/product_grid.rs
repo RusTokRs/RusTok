@@ -8,6 +8,7 @@ use rustok_grid::{
 };
 use rustok_grid_leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use super::catalog_facets::AdminCatalogFacetPanel;
 use crate::catalog_controls::{
@@ -604,7 +605,7 @@ pub fn ProductGridPage() -> impl IntoView {
             }
         }
     });
-    let retry_batch = move |_| {
+    let retry_batch = move || {
         if let Some(pending) = catalog_record.get_untracked().filter(|record| record.state.is_pending()) {
             run_batch.run(pending);
         }
@@ -1081,11 +1082,15 @@ pub fn ProductGridPage() -> impl IntoView {
                             view! { <p class="text-xs text-destructive break-all">{if is_ru { "Товары с окончательным отказом: " } else { "Rejected Products: " }}{refused.join(", ")}</p> }.into_any()
                         }}
                         <Show when=move || pending > 0>
-                            <button type="button" class="rounded border px-3 py-2 text-xs disabled:opacity-50"
-                                disabled=move || is_busy.get() || catalog_storage_error.get()
-                                on:click=retry_batch>
+                            <Button
+                                variant=ButtonVariant::Outline
+                                size=Size::Sm
+                                class="rounded border px-3 py-2 text-xs disabled:opacity-50"
+                                disabled=Signal::derive(move || is_busy.get() || catalog_storage_error.get())
+                                on_click=Box::new(retry_batch)
+                            >
                                 {if is_ru { "Продолжить сохранённую операцию" } else { "Resume saved operation" }}
-                            </button>
+                            </Button>
                         </Show>
                     </section>
                 }.into_any()

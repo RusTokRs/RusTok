@@ -8,6 +8,7 @@ use rustok_grid_leptos::prelude::*;
 use rustok_seo_panel::SeoEntityPanel;
 use rustok_seo_targets::{SeoTargetSlug, builtin_slug as seo_builtin_slug};
 use rustok_ui_core::{AdminQueryKey, UiRouteContext};
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use super::product_editor::ProductEditorPage;
 use crate::catalog_transport;
@@ -2388,12 +2389,16 @@ pub(super) fn ProductMediaPanel(
             <Show when=move || journal.get().is_some_and(|saved| saved.state.is_pending())>
                 <div class="mt-3 space-y-2" role="status">
                     <p class="text-sm text-muted-foreground">{move || pending_copy.get_value()}</p>
-                    <button type="button"
+                    <Button
+                        variant=ButtonVariant::Outline
+                        size=Size::Sm
                         class="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50"
-                        disabled=move || busy.get() || storage_error.get()
-                            || media_scope.get().is_none_or(|scope| journal.get().is_none_or(|saved| !saved.scope.same_identity(&scope)))
-                        on:click=move |_| submit_media.run(None)
-                    >{move || retry_copy.get_value()}</button>
+                        disabled=Signal::derive(move || busy.get() || storage_error.get()
+                            || media_scope.get().is_none_or(|scope| journal.get().is_none_or(|saved| !saved.scope.same_identity(&scope))))
+                        on_click=Box::new(move || submit_media.run(None))
+                    >
+                        {move || retry_copy.get_value()}
+                    </Button>
                 </div>
             </Show>
             <Show when=move || show_add.get()>

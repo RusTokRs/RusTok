@@ -4,7 +4,7 @@ use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_comments::{CommentStatus, CommentThreadStatus};
 use rustok_ui_core::UiRouteContext;
-use rustok_ui_leptos::RichTextHtml;
+use rustok_ui_leptos::{Button, ButtonVariant, RichTextHtml, Size};
 
 use crate::core::{
     COMMENTS_ADMIN_LOCALE_QUERY_KEY, COMMENTS_ADMIN_THREAD_QUERY_KEY, CommentRowViewModel,
@@ -325,11 +325,15 @@ pub fn CommentsAdmin() -> impl IntoView {
                             <p>{t(Some(locale.get().as_str()), "comments.moderation.outcomeUnknown",
                                 "Moderation outcome is not confirmed. Retry the exact decision before continuing.")}</p>
                             <p class="text-muted-foreground">{request.command.summary()}</p>
-                            <button type="button" class="rounded-lg border border-border px-3 py-2 disabled:opacity-50"
-                                disabled=move || busy_key.get().is_some() || session.get().is_none()
-                                on:click=move |_| submit.run(None)>
+                            <Button
+                                variant=ButtonVariant::Outline
+                                size=Size::Sm
+                                class="rounded-lg border border-border px-3 py-2 disabled:opacity-50"
+                                disabled=Signal::derive(move || busy_key.get().is_some() || session.get().is_none())
+                                on_click=Box::new(move || submit.run(None))
+                            >
                                 {t(Some(locale.get().as_str()), "comments.moderation.retry", "Retry moderation")}
-                            </button>
+                            </Button>
                         </div>
                     }.into_any())
                 } else { None }

@@ -3,6 +3,7 @@ use leptos::prelude::*;
 use super::root::ForumAdminScope;
 use rustok_api::normalize_locale_tag;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::core::{
     ForumAdminActionButtonKind, ForumAdminBusyAction, ForumAdminBusySurface,
@@ -253,32 +254,41 @@ pub(super) fn CategoryDndGrid(
                                     <span class="cursor-grab rounded-full border border-dashed border-border px-3 py-2 text-xs font-medium text-muted-foreground active:cursor-grabbing">
                                         {drag_label.clone()}
                                     </span>
-                                    <button
-                                        type="button"
+                                    <Button
+                                        variant=ButtonVariant::Outline
+                                        size=Size::Sm
                                         class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action)
-                                        on:click={ let item_id = item_id.clone(); move |_| on_edit.run(item_id.clone()) }
-                                        disabled=move || busy_key.get().is_some()
+                                        on_click=Box::new({
+                                            let edit_id = item_id.clone();
+                                            move || on_edit.run(edit_id.clone())
+                                        })
+                                        disabled=Signal::derive(move || busy_key.get().is_some())
                                     >
                                         {vm.action_label.clone()}
-                                    </button>
-                                    <button
-                                        type="button"
+                                    </Button>
+                                    <Button
+                                        variant=ButtonVariant::Outline
+                                        size=Size::Sm
                                         class=forum_admin_action_button_class(ForumAdminActionButtonKind::Delete)
-                                        on:click={ let item_id = item_id.clone(); move |_| on_delete.run(item_id.clone()) }
-                                        disabled=move || busy_key.get().is_some()
+                                        on_click=Box::new({
+                                            let delete_id = item_id.clone();
+                                            move || on_delete.run(delete_id.clone())
+                                        })
+                                        disabled=Signal::derive(move || busy_key.get().is_some())
                                     >
                                         {delete_label.clone()}
-                                    </button>
+                                    </Button>
                                     {
                                         let archive_id = item.id.clone();
                                         let is_item_archived = item.is_archived;
                                         let archive_button_label = if is_item_archived { "Restore subtree" } else { "Archive subtree" };
                                         view! {
-                                            <button
-                                                type="button"
+                                            <Button
+                                                variant=ButtonVariant::Outline
+                                                size=Size::Sm
                                                 class="rounded-full border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground transition hover:border-destructive/50 hover:text-destructive"
-                                                disabled=move || busy_key.get().is_some()
-                                                on:click=move |_| {
+                                                disabled=Signal::derive(move || busy_key.get().is_some())
+                                                on_click=Box::new(move || {
                                                     if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
                                                     let archive_id = archive_id.clone();
                                                     let token_value = token.get_untracked();
@@ -300,10 +310,10 @@ pub(super) fn CategoryDndGrid(
                                                         }
                                                         set_busy_key.set(None);
                                                     });
-                                                }
+                                                })
                                             >
                                                 {archive_button_label}
-                                            </button>
+                                            </Button>
                                         }
                                     }
                                 </div>
