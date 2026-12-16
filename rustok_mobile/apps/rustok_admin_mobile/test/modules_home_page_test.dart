@@ -21,11 +21,14 @@ void main() {
     expect(find.text('Registry adaptation warnings'), findsNothing);
   });
 
-  testWidgets('renders business order entry and excludes technical modules', (tester) async {
+  testWidgets('renders business entries with their canonical paths and excludes technical modules', (tester) async {
     const routes = <ModuleRouteEntry>[
       ModuleRouteEntry(moduleKey: 'rustok_order', surfaceKind: MobileSurfaceKind.admin,
         routeSegment: 'orders', localeNamespace: 'order', permissions: [], path: '/modules/orders',
         navTitle: 'Orders', navIcon: 'receipt_long', childRoutes: []),
+      ModuleRouteEntry(moduleKey: 'rustok_notifications', surfaceKind: MobileSurfaceKind.admin,
+        routeSegment: 'notifications', localeNamespace: 'notifications', permissions: [], path: '/modules/notifications',
+        navTitle: 'Notifications', navIcon: 'module', childRoutes: []),
       ModuleRouteEntry(moduleKey: 'rustok_modules', surfaceKind: MobileSurfaceKind.admin,
         routeSegment: 'modules', localeNamespace: 'modules', permissions: [], path: '/modules/modules',
         navTitle: 'Technical modules', navIcon: 'extension', childRoutes: []),
@@ -34,6 +37,8 @@ void main() {
       RegistryAdaptationSummary(hasWarnings: false, message: 'Registry adaptation completed with no rejected entries.'))));
     expect(find.text('Orders'), findsOneWidget);
     expect(find.text('/orders'), findsOneWidget);
+    expect(find.text('Notifications'), findsOneWidget);
+    expect(find.text('/notifications'), findsOneWidget);
     expect(find.text('Technical modules'), findsNothing);
   });
 }

@@ -129,8 +129,8 @@ void main() {
     expect(first.hasNext, isTrue);
     expect(second.items.single.id, other);
     expect(second.hasNext, isFalse);
-    expect(requests.first.variables, {'locale': 'en', 'filter': {'page': 1, 'perPage': 1,
-      'sortBy': 'published_at', 'sortDirection': 'desc'}});
+    expect(requests.first.variables, {'locale': 'en', 'brandId': null, 'filter': {'page': 1, 'perPage': 1,
+      'categoryId': null, 'sortBy': 'published_at', 'sortDirection': 'desc'}});
     expect((requests.last.variables['filter'] as Map<String, dynamic>)['page'], 2);
   });
 
@@ -164,6 +164,264 @@ void main() {
     expect(detail?.variants.single.id, other);
     expect(detail?.variants.single.priceLabel, '10 USD');
     expect(requests.last.variables, {'locale': 'en', 'id': cart});
+  });
+
+  test('brand directory maps the owner projection and keeps failure distinct from empty', () async {
+    final requests = <Request>[];
+    final repository = _repository(MemoryStorefrontStorage(), requests, (request) async => {
+      'brands': {'items': [
+        {'id': cart, 'slug': 'acme', 'name': 'Acme', 'description': 'Maker',
+          'websiteUrl': 'https://acme.test', 'logoImage': {'url': 'https://cdn.test/acme.png'}},
+        {'id': other, 'slug': 'globex', 'name': 'Globex', 'description': null,
+          'websiteUrl': null, 'logoImage': null},
+      ]}
+    });
+    final brands = await repository.brands();
+    expect(brands, hasLength(2));
+    expect(brands.single.name, 'Acme');
+    expect(brands.single.logoUrl, 'https://cdn.test/acme.png');
+    expect(brands.last.websiteUrl, isNull);
+    expect(requests.single.variables, {'locale': 'en'});
+
+    final broken = _repository(MemoryStorefrontStorage(), requests, (request) async => {'brands': {'items': 'nope'}});
+    await expectLater(broken.brands(), throwsFormatException);
+    final incomplete = _repository(MemoryStorefrontStorage(), requests, (request) async => <String, dynamic>{});
+    await expectLater(incomplete.brands(), throwsFormatException);
+  });
+
+  test('brand detail mirrors web: null and inactive are absence, malformed fails', () async {
+    final requests = <Request>[];
+    final repository = _repository(MemoryStorefrontStorage(), requests, (request) async {
+      switch (request.variables['slug']) {
+        case 'missing':
+          return {'brandBySlug': null};
+        case 'inactive':
+          return {'brandBySlug': {'id': cart, 'slug': 'inactive', 'name': 'Off', 'isActive': false}};
+        case 'broken':
+          return {'brandBySlug': {'id': cart, 'slug': 'broken', 'name': 'Broken'}};
+        default:
+          return {'brandBySlug': {'id': cart, 'slug': 'acme', 'name': 'Acme', 'description': 'Maker',
+            'websiteUrl': 'https://acme.test', 'isActive': true, 'logoImage': {'url': 'https://cdn.test/a.png'}}};
+      }
+    });
+    expect(await repository.brand('missing'), isNull);
+    expect(await repository.brand('inactive'), isNull);
+    await expectLater(repository.brand('broken'), throwsFormatException);
+    final brand = await repository.brand('acme');
+    expect(brand?.name, 'Acme');
+    expect(brand?.isActive, isTrue);
+    expect(brand?.logoUrl, 'https://cdn.test/a.png');
+    expect(requests.last.variables, {'slug': 'acme', 'locale': 'en'});
+    await expectLater(repository.brand(''), throwsFormatException);
+  });
+
+  test('brand directory hides on absence, validates shape and admits canonical rows only', () async {
+    const third = '123e4567-e89b-12d3-a456-426614174002';
+    const nil = '00000000-0000-0000-0000-000000000000';
+    final requests = <Request>[];
+    final repository = _repository(MemoryStorefrontStorage(), requests, (request) async {
+      final search = request.variables['search'];
+      if (search == 'disabled') return {'storefrontCatalogBrands': null};
+      if (search == 'broken') return {'storefrontCatalogBrands': {'entries': 'nope', 'hasMore': false}};
+      if (search == 'acme') {
+        return {
+          'storefrontCatalogBrands': {
+            'entries': [
+              {'id': cart, 'name': ' Acme '},
+              // A duplicate id cancels the row entirely (web's null-overwrite).
+              {'id': cart, 'name': 'Duplicate'},
+              {'id': other, 'name': '   '},
+              {'id': 'not-a-uuid', 'name': 'Bad'},
+              {'id': nil, 'name': 'Nil'},
+              {'id': third, 'name': 'Globex'},
+            ],
+            'hasMore': true,
+          }
+        };
+      }
+      return {'storefrontCatalogBrands': {'entries': [], 'hasMore': false}};
+    });
+
+    expect(await repository.brandDirectory(search: 'disabled'), isNull);
+    await expectLater(repository.brandDirectory(search: 'broken'), throwsFormatException);
+    final directory = await repository.brandDirectory(search: 'acme');
+    expect(directory!.entries, hasLength(1));
+    expect(directory.entries.single.name, 'Globex');
+    expect(directory.hasMore, isTrue);
+    expect(requests.last.variables, {'locale': 'en', 'search': 'acme'});
+    final empty = await repository.brandDirectory();
+    expect(empty!.entries, isEmpty);
+    expect(empty.hasMore, isFalse);
+    expect(requests.last.variables, {'locale': 'en', 'search': null});
+  });
+
+  test('brand id and search parsing mirror the web admission rules', () {
+    expect(parseStorefrontBrandId('123E4567-E89B-12D3-A456-426614174000'),
+      '123e4567-e89b-12d3-a456-426614174000');
+    expect(parseStorefrontBrandId('00000000-0000-0000-0000-000000000000'), isNull);
+    expect(parseStorefrontBrandId('short'), isNull);
+    expect(parseStorefrontBrandId(null), isNull);
+    expect(parseStorefrontBrandSearch('  acme  '), 'acme');
+    expect(parseStorefrontBrandSearch('a\u0007b'), '');
+    expect(parseStorefrontBrandSearch('x' * 128), 'x' * 128);
+    expect(parseStorefrontBrandSearch(List.filled(129, 'x').join()), '');
+    expect(parseStorefrontBrandSearch(null), '');
+  });
+
+  test('brand-scoped catalog pages forward the brandId variable', () async {
+    final requests = <Request>[];
+    final repository = _repository(MemoryStorefrontStorage(), requests, (request) async {
+      expect(request.variables['brandId'], cart);
+      final page = (request.variables['filter'] as Map<String, dynamic>)['page'] as int;
+      return _catalogResponse(page, perPage: 24, total: 1, hasNext: false,
+        items: [_catalogItem(other, title: 'By Acme', handle: 'by-acme')]);
+    });
+    final result = await repository.catalog(page: 1, perPage: 24, brandId: cart);
+    expect(result.items.single.title, 'By Acme');
+    expect(result.perPage, 24);
+    await expectLater(repository.catalog(brandId: ' '), throwsFormatException);
+  });
+
+  test('category pages carry their authored category into the catalog filter', () async {
+    final requests = <Request>[];
+    final repository = _repository(MemoryStorefrontStorage(), requests, (request) async =>
+        _catalogResponse(1, total: 1, items: [_catalogItem(cart, title: 'Geared', handle: 'geared')]));
+    final result = await repository.categoryCatalog(
+        categoryId: ' 42010000-0000-4000-8000-000000000001  ');
+    expect(result.items.single.title, 'Geared');
+    final filter = requests.single.variables['filter'] as Map<String, dynamic>;
+    expect(filter['categoryId'], '42010000-0000-4000-8000-000000000001');
+    expect(filter['sortBy'], 'published_at');
+    expect(filter['sortDirection'], 'desc');
+
+    // A blank category is the plain catalog read, never a filtered one.
+    await repository.categoryCatalog(categoryId: ' ');
+    expect((requests.last.variables['filter'] as Map<String, dynamic>)['categoryId'], isNull);
+    expect(requests, hasLength(2));
+  });
+
+  test('shop categories read the preview directory query', () async {
+    final requests = <Request>[];
+    final repository = _repository(MemoryStorefrontStorage(), requests, (request) async => {
+      'storefrontCatalogSearchOptions': {
+        'categoryOptions': [
+          {
+            'value': '42010000-0000-4000-8000-000000000001',
+            'name': '  Gear  ',
+            'label': 'Fallback',
+            'parentId': null,
+            'imageUrl': null,
+          },
+        ],
+      },
+    });
+
+    final options = await repository.shopCategoryOptions();
+    expect(options.single.value, '42010000-0000-4000-8000-000000000001');
+    expect(options.single.name, 'Gear');
+    expect(options.single.label, 'Fallback');
+    expect(options.single.parentId, isNull);
+    expect(requests.single.variables, {'locale': 'en'});
+
+    // A failed read is distinct from an empty directory.
+    final failing = _repository(
+      MemoryStorefrontStorage(),
+      <Request>[],
+      (request) async => {'unexpected': true},
+    );
+    await expectLater(failing.shopCategoryOptions(), throwsFormatException);
+  });
+
+  test('product detail admits exactly one valid primary brand and rejects near misses', () async {
+    final requests = <Request>[];
+    Map<String, dynamic> payload({List<Map<String, dynamic>>? links, Map<String, dynamic>? brand}) => {
+      'storefrontProduct': {
+        'id': cart,
+        'translations': [{'locale': 'en', 'title': 'Product', 'handle': 'product'}],
+        'variants': [
+          {'id': other, 'title': 'Option', 'sku': 'SKU', 'inStock': true,
+            'prices': [{'currencyCode': 'USD', 'amount': '10'}]}
+        ],
+        if (links != null) 'brands': links,
+        if (brand != null) 'primaryBrand': brand,
+      }
+    };
+    Map<String, dynamic> link(String id, {bool primary = true}) =>
+        {'brandId': id, 'isPrimary': primary};
+
+    final repository = _repository(MemoryStorefrontStorage(), requests, (request) async {
+      switch (request.variables['handle']) {
+        case 'two-primaries':
+          return payload(links: [link(cart), link(other)],
+            brand: {'id': cart, 'name': 'Acme'});
+        case 'mismatch':
+          return payload(links: [link(cart)], brand: {'id': other, 'name': 'Acme'});
+        case 'uppercase-id':
+          return payload(links: [link('123E4567-E89B-12D3-A456-426614174000')],
+            brand: {'id': '123E4567-E89B-12D3-A456-426614174000', 'name': 'Acme'});
+        case 'blank-name':
+          return payload(links: [link(cart)], brand: {'id': cart, 'name': '   '});
+        case 'no-brand':
+          return payload();
+        default:
+          return payload(links: [link(cart)], brand: {'id': cart, 'name': '  Acme  '});
+      }
+    });
+
+    final admitted = await repository.product(handle: 'admitted');
+    expect(admitted?.brandId, cart);
+    expect(admitted?.brandName, 'Acme');
+    expect(await repository.product(handle: 'two-primaries'), isNotNull);
+    expect((await repository.product(handle: 'two-primaries'))!.brandId, isNull);
+    expect((await repository.product(handle: 'mismatch'))!.brandId, isNull);
+    expect((await repository.product(handle: 'uppercase-id'))!.brandId, isNull);
+    expect((await repository.product(handle: 'blank-name'))!.brandId, isNull);
+    expect((await repository.product(handle: 'no-brand'))!.brandId, isNull);
+  });
+
+  test('same-brand products filter to active published siblings and cap at eight', () async {
+    const current = '123e4567-e89b-12d3-a456-426614174002';
+    const sibling = '123e4567-e89b-12d3-a456-426614174003';
+    Map<String, dynamic> railItem(String id, {String title = 'Sibling', String status = 'active',
+      String publishedAt = '2026-01-01T00:00:00Z'}) => {
+        'id': id, 'title': title, 'handle': 'handle-$id', 'vendor': 'Vendor',
+        'productType': 'simple', 'tags': <String>[], 'status': status, 'publishedAt': publishedAt,
+      };
+    final valid = List.generate(10, (index) =>
+        railItem('123e4567-e89b-12d3-a456-426614174${100 + index}'));
+    final requests = <Request>[];
+    final repository = _repository(MemoryStorefrontStorage(), requests, (request) async {
+      expect(request.variables['brandId'], cart);
+      final filter = request.variables['filter'] as Map<String, dynamic>;
+      expect(filter['page'], 1);
+      expect(filter['perPage'], 9);
+      return {
+        'storefrontProductCatalog': {
+          'page': 1, 'perPage': 9, 'total': 14, 'hasNext': false,
+          'items': [
+            ...valid,
+            railItem(current),                                   // the current product
+            railItem('123e4567-e89b-12d3-a456-426614174200', status: 'archived'),
+            railItem('123e4567-e89b-12d3-a456-426614174201', publishedAt: '  '),
+            railItem('123e4567-e89b-12d3-a456-426614174202', title: ' '),
+            railItem('not-a-uuid'),
+            railItem('123e4567-e89b-12d3-a456-426614174203'),
+          ],
+        }
+      };
+    });
+
+    final cards = await repository.sameBrandProducts(brandId: cart, excludeProductId: current);
+    expect(cards, hasLength(8));
+    expect(cards.any((card) => card.id == current), isFalse);
+    expect(cards.any((card) => card.id == sibling), isFalse); // not in this payload
+    expect(cards.every((card) => card.title == 'Sibling'), isTrue);
+
+    await expectLater(repository.sameBrandProducts(brandId: 'bad', excludeProductId: current),
+      throwsFormatException);
+    await expectLater(repository.sameBrandProducts(brandId: cart, excludeProductId: 'bad'),
+      throwsFormatException);
+    expect(requests, hasLength(1));
   });
 
   test('a missing backend cart clears the persisted ID and a storage failure never mints a cart', () async {

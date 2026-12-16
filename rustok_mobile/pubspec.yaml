@@ -14,6 +14,11 @@ workspace:
   - packages/app_module_contracts
   - packages/rustok_catalog_mobile
   - packages/rustok_blog_mobile
+  - packages/rustok_notifications_mobile
+  - packages/rustok_profiles_mobile
+  - packages/rustok_pricing_mobile
+  - packages/rustok_forum_mobile
+  - packages/rustok_pages_mobile
   - packages/rustok_search_mobile
   - packages/rustok_order_mobile
   - packages/rustok_auth_mobile

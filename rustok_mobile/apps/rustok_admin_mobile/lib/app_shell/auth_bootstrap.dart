@@ -2,6 +2,7 @@ import 'package:app_graphql/app_graphql.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:graphql/client.dart';
 import 'package:rustok_auth_mobile/rustok_auth_mobile.dart';
+import 'package:rustok_notifications_mobile/rustok_notifications_mobile.dart';
 import 'package:rustok_order_mobile/rustok_order_mobile.dart';
 
 const _defaultServerBaseUrl = String.fromEnvironment(
@@ -81,6 +82,9 @@ final adminOrderRepositoryProvider = Provider<OrderRepository>((ref) => GraphQlO
     return id;
   },
 ));
+
+final adminNotificationRepositoryProvider = Provider<NotificationRepository>((ref) =>
+  GraphQlNotificationRepository(client: ref.watch(graphQlClientProvider)));
 
 final graphQlClientProvider = Provider<GraphQLClient>((ref) {
   final config = ref.watch(graphQlConfigProvider);

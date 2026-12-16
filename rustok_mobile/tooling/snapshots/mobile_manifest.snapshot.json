@@ -381,6 +381,11 @@
         "nav_label": "All Pages"
       },
       {
+        "subpath": "homepages",
+        "title": "Homepages",
+        "nav_label": "Homepages"
+      },
+      {
         "subpath": "new",
         "title": "Add Page",
         "nav_label": "Add Page"

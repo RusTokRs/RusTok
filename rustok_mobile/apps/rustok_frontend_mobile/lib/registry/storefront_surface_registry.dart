@@ -4,7 +4,7 @@ import 'storefront_mobile_manifest.g.dart' as generated;
 
 const storefrontSurfaceRegistry = StorefrontSurfaceRegistry(generated.generatedMobileManifest);
 
-enum StorefrontMountedSurfaceKind { catalog, cart, blog, search, order, generic }
+enum StorefrontMountedSurfaceKind { catalog, cart, blog, notifications, profiles, pricing, forum, search, order, generic }
 
 class StorefrontSurfaceRegistry {
   const StorefrontSurfaceRegistry(this.entries);
@@ -35,6 +35,10 @@ StorefrontMountedSurfaceKind _surfaceKindFor(MobileModuleEntry entry) => switch 
   'rustok_product' => StorefrontMountedSurfaceKind.catalog,
   'rustok_cart' => StorefrontMountedSurfaceKind.cart,
   'rustok_blog' => StorefrontMountedSurfaceKind.blog,
+  'rustok_notifications' => StorefrontMountedSurfaceKind.notifications,
+  'rustok_profiles' => StorefrontMountedSurfaceKind.profiles,
+  'rustok_pricing' => StorefrontMountedSurfaceKind.pricing,
+  'rustok_forum' => StorefrontMountedSurfaceKind.forum,
   'rustok_search' => StorefrontMountedSurfaceKind.search,
   'rustok_order' => StorefrontMountedSurfaceKind.order,
   _ => StorefrontMountedSurfaceKind.generic,

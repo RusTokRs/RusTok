@@ -22,10 +22,36 @@ const storefrontMobileCatalogQuery = r'''
 ''';
 
 const storefrontMobileCatalogPageQuery = r'''
-query StorefrontMobileCatalogPage($locale: String, $filter: StorefrontProductCatalogFilter) {
-  storefrontProductCatalog(locale: $locale, filter: $filter) {
+query StorefrontMobileCatalogPage($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID) {
+  storefrontProductCatalog(locale: $locale, filter: $filter, brandId: $brandId) {
     total page perPage hasNext
-    items { id title handle vendor productType tags priceFrom { currencyCode amount compareAtAmount onSale } }
+    items { id title handle vendor productType tags status publishedAt priceFrom { currencyCode amount compareAtAmount onSale } }
+  }
+}''';
+
+const storefrontMobileBrandsQuery = r'''
+query StorefrontMobileBrands($locale: String) {
+  brands(filter: { isActive: true }, locale: $locale, perPage: 100) {
+    items { id slug name description websiteUrl logoImage { url } }
+  }
+}''';
+
+const storefrontMobileBrandQuery = r'''
+query StorefrontMobileBrand($slug: String!, $locale: String) {
+  brandBySlug(slug: $slug, locale: $locale) {
+    id slug name description websiteUrl isActive logoImage { url }
+  }
+}''';
+
+const storefrontMobileCatalogBrandsQuery = r'''
+query StorefrontMobileCatalogBrands($locale: String, $search: String) {
+  storefrontCatalogBrands(locale: $locale, search: $search) { entries { id name } hasMore }
+}''';
+
+const storefrontMobileShopCategoriesQuery = r'''
+query MobileStorefrontShopCategories($locale: String!) {
+  storefrontCatalogSearchOptions(locale: $locale, shopPreview: true) {
+    categoryOptions { value label name parentId imageUrl }
   }
 }''';
 
@@ -34,6 +60,8 @@ query StorefrontMobileProduct($locale: String, $id: UUID, $handle: String) {
   storefrontProduct(locale: $locale, id: $id, handle: $handle) {
     id status translations { locale title handle description }
     variants { id title sku inStock prices { currencyCode amount } }
+    brands { brandId isPrimary }
+    primaryBrand { id name }
   }
 }''';
 
@@ -205,11 +233,25 @@ class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
   }
 
   @override
-  Future<StorefrontCatalogPage> catalog({int page = 1, int perPage = 12}) async {
+  Future<StorefrontCatalogPage> catalog({int page = 1, int perPage = 12, String? brandId}) =>
+      _readCatalogPage(page: page, perPage: perPage, brandId: brandId, categoryId: null);
+
+  /// The authored category travels inside the catalog filter (web's
+  /// `/products?category_id=`); a blank category is the plain read.
+  @override
+  Future<StorefrontCatalogPage> categoryCatalog({int page = 1, int perPage = 12, String? brandId, String? categoryId}) =>
+      _readCatalogPage(page: page, perPage: perPage, brandId: brandId, categoryId: categoryId);
+
+  Future<StorefrontCatalogPage> _readCatalogPage({required int page, required int perPage,
+      String? brandId, String? categoryId}) async {
     if (page < 1 || perPage < 1 || perPage > 48) throw const FormatException('Catalog page is invalid');
+    if (brandId != null && brandId.trim().isEmpty) throw const FormatException('Brand products are invalid');
+    final normalizedCategoryId = categoryId == null || categoryId.trim().isEmpty ? null : categoryId.trim();
     final result = await _client.query(QueryOptions(document: gql(storefrontMobileCatalogPageQuery),
       fetchPolicy: FetchPolicy.networkOnly, variables: <String, dynamic>{'locale': locale,
-        'filter': <String, dynamic>{'page': page, 'perPage': perPage, 'sortBy': 'published_at', 'sortDirection': 'desc'}}));
+        'brandId': brandId,
+        'filter': <String, dynamic>{'page': page, 'perPage': perPage, 'categoryId': normalizedCategoryId,
+          'sortBy': 'published_at', 'sortDirection': 'desc'}}));
     if (result.hasException) throw result.exception!;
     final payload = result.data?['storefrontProductCatalog'];
     if (payload is! Map<String, dynamic>) throw const FormatException('Catalog response is incomplete');
@@ -226,6 +268,119 @@ class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
     }
     return StorefrontCatalogPage(items: List.unmodifiable(items.cast<Map<String, dynamic>>().map(_catalogProduct)),
       page: receivedPage, perPage: receivedPerPage, total: total, hasNext: hasNext);
+  }
+
+  /// Web's `fetchShopCategoryOptions`: the shop preview directory; a
+  /// failed read throws and is distinct from an empty list.
+  @override
+  Future<List<ShopCategoryOption>> shopCategoryOptions() async {
+    final result = await _client.query(QueryOptions(document: gql(storefrontMobileShopCategoriesQuery),
+      fetchPolicy: FetchPolicy.networkOnly, variables: <String, dynamic>{'locale': locale}));
+    if (result.hasException) throw result.exception!;
+    final payload = result.data?['storefrontCatalogSearchOptions'];
+    if (payload is! Map<String, dynamic>) throw const FormatException('Shop categories response is incomplete');
+    final options = payload['categoryOptions'];
+    if (options is! List || !options.every((option) => option is Map<String, dynamic>)) {
+      throw const FormatException('Shop categories are unavailable');
+    }
+    return List.unmodifiable(options.cast<Map<String, dynamic>>().map(ShopCategoryOption.fromJson));
+  }
+
+  @override
+  Future<List<StorefrontBrand>> brands() async {
+    final result = await _client.query(QueryOptions(document: gql(storefrontMobileBrandsQuery),
+      fetchPolicy: FetchPolicy.networkOnly, variables: <String, dynamic>{'locale': locale}));
+    if (result.hasException) throw result.exception!;
+    final data = result.data;
+    if (data == null || !data.containsKey('brands')) {
+      throw const FormatException('Brand directory response is incomplete');
+    }
+    final payload = data['brands'];
+    if (payload is! Map<String, dynamic>) throw const FormatException('Brand directory response is invalid');
+    final items = payload['items'];
+    if (items is! List || !items.every((item) => item is Map<String, dynamic>)) {
+      throw const FormatException('Brand directory response is invalid');
+    }
+    return List.unmodifiable(items.cast<Map<String, dynamic>>().map(_brandFromPayload));
+  }
+
+  @override
+  Future<StorefrontBrandDetail?> brand(String slug) async {
+    if (slug.trim().isEmpty) throw const FormatException('Brand slug is invalid');
+    final result = await _client.query(QueryOptions(document: gql(storefrontMobileBrandQuery),
+      fetchPolicy: FetchPolicy.networkOnly,
+      variables: <String, dynamic>{'slug': slug, 'locale': locale}));
+    if (result.hasException) throw result.exception!;
+    final data = result.data;
+    if (data == null || !data.containsKey('brandBySlug')) {
+      // Mirrors web's loadBrand: an unshaped response is a failed read.
+      throw const FormatException('Brand could not be loaded');
+    }
+    final payload = data['brandBySlug'];
+    if (payload == null) return null;
+    if (payload is! Map<String, dynamic>) throw const FormatException('Brand could not be loaded');
+    final isActive = payload['isActive'];
+    if (isActive is! bool) throw const FormatException('Brand could not be loaded');
+    // Inactive brands read as absence, exactly like web's `brand?.isActive ? brand : null`.
+    if (!isActive) return null;
+    final brand = _brandFromPayload(payload);
+    return StorefrontBrandDetail(id: brand.id, slug: brand.slug, name: brand.name,
+      isActive: true, description: brand.description, websiteUrl: brand.websiteUrl, logoUrl: brand.logoUrl);
+  }
+
+  @override
+  Future<StorefrontBrandDirectory?> brandDirectory({String search = ''}) async {
+    final result = await _client.query(QueryOptions(document: gql(storefrontMobileCatalogBrandsQuery),
+      fetchPolicy: FetchPolicy.networkOnly,
+      variables: <String, dynamic>{'locale': locale, 'search': search.isEmpty ? null : search}));
+    if (result.hasException) throw result.exception!;
+    final data = result.data;
+    if (data == null || !data.containsKey('storefrontCatalogBrands')) {
+      throw const FormatException('Brand directory response is incomplete');
+    }
+    final payload = data['storefrontCatalogBrands'];
+    // The owner returns absence for a disabled brand module: the section hides.
+    if (payload == null) return null;
+    if (payload is! Map<String, dynamic>) throw const FormatException('Brand directory is invalid');
+    final entries = payload['entries'];
+    final hasMore = payload['hasMore'];
+    if (entries is! List || entries.length > 24 || hasMore is! bool) {
+      throw const FormatException('Brand directory is invalid');
+    }
+    // Mirror web's row admission: canonical id, non-empty trimmed name, and
+    // a duplicate id cancels the entry (the null-overwrite semantics).
+    final rows = <String, StorefrontBrandOption?>{};
+    for (final entry in entries) {
+      if (entry is! Map<String, dynamic>) continue;
+      final id = parseStorefrontBrandId(entry['id'] is String ? entry['id'] as String : null);
+      if (id == null) continue;
+      final name = entry['name'] is String ? (entry['name'] as String).trim() : '';
+      rows[id] = (name.isNotEmpty && !rows.containsKey(id)) ? StorefrontBrandOption(id: id, name: name) : null;
+    }
+    return StorefrontBrandDirectory(
+      entries: List.unmodifiable(rows.values.whereType<StorefrontBrandOption>()),
+      hasMore: hasMore,
+    );
+  }
+
+  StorefrontBrand _brandFromPayload(Map<String, dynamic> payload) {
+    final id = payload['id'];
+    final slug = payload['slug'];
+    final name = payload['name'];
+    if (id is! String || id.trim().isEmpty || slug is! String || slug.trim().isEmpty ||
+        name is! String || name.trim().isEmpty) {
+      throw const FormatException('Brand response is invalid');
+    }
+    final logoImage = payload['logoImage'];
+    final logoUrl = logoImage is Map<String, dynamic> ? logoImage['url'] : null;
+    return StorefrontBrand(
+      id: id,
+      slug: slug,
+      name: name,
+      description: payload['description'] is String ? payload['description'] as String : null,
+      websiteUrl: payload['websiteUrl'] is String ? payload['websiteUrl'] as String : null,
+      logoUrl: logoUrl is String && logoUrl.trim().isNotEmpty ? logoUrl : null,
+    );
   }
 
   @override
@@ -258,8 +413,76 @@ class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
       variantItems.add(StorefrontProductVariant(id: variantId, title: _readString(item, 'title'),
         sku: _readOptionalString(item, 'sku'), inStock: item['inStock'] == true, priceLabel: _variantPriceLabel(item)));
     }
+    final (brandId, brandName) = _admittedPrimaryBrand(payload);
     return StorefrontProductDetail(id: productId, title: selected == null ? productId : (_nonEmpty(_readString(selected, 'title')) ?? productId),
-      description: selected == null ? null : _readOptionalString(selected, 'description'), variants: variantItems);
+      description: selected == null ? null : _readOptionalString(selected, 'description'), variants: variantItems,
+      brandId: brandId, brandName: brandName);
+  }
+
+  /// Mirrors web's `admittedPrimaryBrand`: exactly one primary link, a
+  /// canonical non-nil lowercase UUID, an exact id match against the
+  /// `primaryBrand` projection and a non-empty trimmed name.
+  (String?, String?) _admittedPrimaryBrand(Map<String, dynamic> payload) {
+    final links = payload['brands'];
+    if (links is! List) return (null, null);
+    final primary = links.whereType<Map<String, dynamic>>()
+        .where((link) => link['isPrimary'] == true)
+        .toList();
+    if (primary.length != 1) return (null, null);
+    final brandId = primary.first['brandId'];
+    final brand = payload['primaryBrand'];
+    if (brandId is! String ||
+        brandId.length != 36 ||
+        brandId == '00000000-0000-0000-0000-000000000000' ||
+        !RegExp(r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$').hasMatch(brandId) ||
+        brand is! Map<String, dynamic> ||
+        brand['id'] != brandId ||
+        brand['name'] is! String) {
+      return (null, null);
+    }
+    final name = (brand['name'] as String).trim();
+    if (name.isEmpty) return (null, null);
+    return (brandId, name);
+  }
+
+  @override
+  Future<List<StorefrontProductSummary>> sameBrandProducts(
+      {required String brandId, required String excludeProductId}) async {
+    if (parseStorefrontBrandId(brandId) == null) {
+      throw const FormatException('Same-brand products are invalid');
+    }
+    final exclude = parseStorefrontBrandId(excludeProductId);
+    if (exclude == null) throw const FormatException('Same-brand products are invalid');
+    final result = await _client.query(QueryOptions(document: gql(storefrontMobileCatalogPageQuery),
+      fetchPolicy: FetchPolicy.networkOnly, variables: <String, dynamic>{
+        'locale': locale, 'brandId': brandId,
+        'filter': <String, dynamic>{'page': 1, 'perPage': 9, 'sortBy': 'published_at', 'sortDirection': 'desc'}}));
+    if (result.hasException) throw result.exception!;
+    final payload = result.data?['storefrontProductCatalog'];
+    if (payload is! Map<String, dynamic>) throw const FormatException('Catalog response is incomplete');
+    final items = payload['items'];
+    if (payload['page'] != 1 || payload['perPage'] != 9 || items is! List ||
+        !items.every((item) => item is Map<String, dynamic>)) {
+      throw const FormatException('Catalog pagination is invalid');
+    }
+    final cards = <StorefrontProductSummary>[];
+    for (final raw in items.cast<Map<String, dynamic>>()) {
+      if (cards.length == 8) break;
+      // GraphQL uses GqlProductStatus::Active; archived and unpublished rows
+      // never become rail cards even if a projection is malformed.
+      final status = raw['status'];
+      final publishedAt = raw['publishedAt'];
+      final title = raw['title'];
+      final handle = raw['handle'];
+      if (status is! String || status.toLowerCase() != 'active') continue;
+      if (publishedAt is! String || publishedAt.trim().isEmpty) continue;
+      if (title is! String || title.trim().isEmpty) continue;
+      if (handle is! String) continue;
+      final id = parseStorefrontBrandId(raw['id'] is String ? raw['id'] as String : null);
+      if (id == null || id == exclude) continue;
+      cards.add(_catalogProduct(raw));
+    }
+    return List.unmodifiable(cards);
   }
 
   @override

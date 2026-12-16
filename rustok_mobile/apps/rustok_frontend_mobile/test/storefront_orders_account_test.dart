@@ -11,6 +11,7 @@ import 'package:rustok_order_mobile/rustok_order_mobile.dart';
 import 'package:rustok_frontend_mobile/app_shell/storefront_context.dart';
 import 'package:rustok_frontend_mobile/routes/storefront_router.dart';
 
+import 'support/fake_pages_repository.dart';
 import 'support/storefront_memory_storage.dart';
 
 void main() {
@@ -51,7 +52,7 @@ void main() {
   testWidgets('guest order detail returns to that exact order after sign-in', (tester) async {
     final auth = _Auth();
     final orders = _Orders(auth);
-    final router = buildStorefrontRouter(orderRepository: orders, authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, orderRepository: orders, authRepository: auth);
     await mount(tester, router, auth);
     router.go(storefrontOrderPath(orderId));
     await tester.pumpAndSettle();
@@ -77,7 +78,7 @@ void main() {
   testWidgets('guest list signs in and returns to Orders; an account alias redirects to the list', (tester) async {
     final auth = _Auth();
     final orders = _Orders(auth);
-    final router = buildStorefrontRouter(orderRepository: orders, authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, orderRepository: orders, authRepository: auth);
     await mount(tester, router, auth);
     router.go('$accountPath/orders');
     await tester.pumpAndSettle();
@@ -94,7 +95,7 @@ void main() {
   testWidgets('an already signed-in account is not automatically redirected from a forbidden order', (tester) async {
     final auth = _Auth()..signedIn = true;
     final orders = _Orders(auth)..alwaysGuest = true;
-    final router = buildStorefrontRouter(orderRepository: orders, authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, orderRepository: orders, authRepository: auth);
     await mount(tester, router, auth, session: const AuthSession(accessToken: 'token'));
     router.go('$accountPath/orders/$orderId');
     await tester.pumpAndSettle();
@@ -115,7 +116,7 @@ void main() {
   testWidgets('invalid return targets never navigate away from Account after sign-in', (tester) async {
     final auth = _Auth();
     final orders = _Orders(auth);
-    final router = buildStorefrontRouter(orderRepository: orders, authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, orderRepository: orders, authRepository: auth);
     await mount(tester, router, auth);
     router.go(Uri(path: accountPath, queryParameters: {'return_to': 'https://example.test'}).toString());
     await tester.pumpAndSettle();
@@ -130,7 +131,7 @@ void main() {
     const old = AuthSession(accessToken: 'old', refreshToken: 'old-refresh');
     await store.write(old);
     auth.emailError = const AuthFailure(AuthFailureKind.unauthenticated);
-    final router = buildStorefrontRouter(authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, authRepository: auth);
     await tester.pumpWidget(ProviderScope(overrides: [
       storefrontAuthSessionStoreProvider.overrideWithValue(store),
       storefrontSessionProvider.overrideWith((ref) async => store.read()),
@@ -151,7 +152,7 @@ void main() {
     const old = AuthSession(accessToken: 'old', refreshToken: 'old-refresh');
     await store.write(old);
     auth.emailError = StateError('network');
-    final router = buildStorefrontRouter(authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, authRepository: auth);
     await tester.pumpWidget(ProviderScope(overrides: [
       storefrontAuthSessionStoreProvider.overrideWithValue(store),
       storefrontSessionProvider.overrideWith((ref) async => store.read()),
@@ -175,7 +176,7 @@ void main() {
     final store = _FailingSessionStore();
     const session = AuthSession(accessToken: 'old', refreshToken: 'refresh');
     await store.write(session);
-    final router = buildStorefrontRouter(authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, authRepository: auth);
     await tester.pumpWidget(ProviderScope(overrides: [
       storefrontAuthSessionStoreProvider.overrideWithValue(store),
       storefrontSecureStorageProvider.overrideWithValue(MemoryStorefrontStorage()),
@@ -208,7 +209,7 @@ void main() {
     await store.write(session);
     final cart = _CartStore();
     auth.onSignOut = () async { await store.write(replacement); };
-    final router = buildStorefrontRouter(authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, authRepository: auth);
     await tester.pumpWidget(ProviderScope(overrides: [
       storefrontAuthSessionStoreProvider.overrideWithValue(store),
       storefrontCartIdStoreProvider.overrideWithValue(cart),
@@ -232,7 +233,7 @@ void main() {
     final auth = _Auth();
     final store = InMemoryAuthSessionStore();
     await store.write(const AuthSession(accessToken: 'old', refreshToken: 'refresh'));
-    final router = buildStorefrontRouter(authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, authRepository: auth);
     await tester.pumpWidget(ProviderScope(overrides: [
       storefrontAuthSessionStoreProvider.overrideWithValue(store),
       storefrontSessionProvider.overrideWith((ref) async {
@@ -259,7 +260,7 @@ void main() {
     const old = AuthSession(accessToken: 'old', refreshToken: 'refresh');
     const replacement = AuthSession(accessToken: 'new', refreshToken: 'new-refresh');
     await store.write(old);
-    final router = buildStorefrontRouter(authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, authRepository: auth);
     await tester.pumpWidget(ProviderScope(overrides: [
       storefrontAuthSessionStoreProvider.overrideWithValue(store),
       storefrontSessionProvider.overrideWith((ref) async {
@@ -303,7 +304,7 @@ void main() {
     final manager = AuthSessionManager(store: store, refreshTokenService: service);
     auth.emailError = OperationException(linkException: const ServerException(statusCode: 401));
     auth.emailFailOnce = true;
-    final router = buildStorefrontRouter(authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, authRepository: auth);
     await tester.pumpWidget(ProviderScope(overrides: [
       storefrontAuthSessionStoreProvider.overrideWithValue(store), storefrontSessionManagerProvider.overrideWithValue(manager),
       storefrontSessionProvider.overrideWith((ref) async => store.read()), storefrontAuthRepositoryProvider.overrideWithValue(auth),
@@ -325,7 +326,7 @@ void main() {
     final service = _RefreshService(null)..error = const RefreshUnconfirmed();
     final manager = AuthSessionManager(store: store, refreshTokenService: service);
     auth.emailError = OperationException(linkException: const ServerException(statusCode: 401));
-    final router = buildStorefrontRouter(authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, authRepository: auth);
     await tester.pumpWidget(ProviderScope(overrides: [
       storefrontAuthSessionStoreProvider.overrideWithValue(store), storefrontSessionManagerProvider.overrideWithValue(manager),
       storefrontSessionProvider.overrideWith((ref) async => store.read()), storefrontAuthRepositoryProvider.overrideWithValue(auth),
@@ -341,7 +342,7 @@ void main() {
     final auth = _Auth();
     final orders = _Orders(auth);
     final storage = MemoryStorefrontStorage();
-    final router = buildStorefrontRouter(orderRepository: orders, authRepository: auth);
+    final router = buildStorefrontRouter(pagesRepository: absentPagesRepository, orderRepository: orders, authRepository: auth);
     await mount(tester, router, auth, storage: storage);
     router.go(storefrontAccountSignInPath(orderId: orderId));
     await tester.pumpAndSettle();

@@ -17,6 +17,25 @@ SUGGESTIONS_OWNER = "crates/modules/rustok-search/src/suggestions.rs"
 SEARCH_TYPES = "crates/modules/rustok-search/src/graphql/types.rs"
 BLOG_TYPES = "crates/modules/rustok-blog/src/graphql/types.rs"
 BLOG_OWNER = "crates/modules/rustok-blog/src/integrations/public_comments_snapshot.rs"
+BLOG_MUTATION = "crates/modules/rustok-blog/src/graphql/mutation.rs"
+BLOG_RATE_LIMIT = "crates/modules/rustok-blog/src/graphql/rate_limit.rs"
+NEXT_COMMENT_COMPOSER = (
+    "apps/next-frontend/packages/rustok-comments/src/comment-composer.tsx"
+)
+NEXT_SUBMISSION_IDENTITY = (
+    "apps/next-frontend/packages/rustok-comments/src/submission-identity.mjs"
+)
+NEXT_BLOG_COMPOSER = (
+    "apps/next-frontend/packages/rustok-blog/src/components/blog-comment-composer.tsx"
+)
+NEXT_COMMENTS_SECTION = (
+    "apps/next-frontend/packages/rustok-blog/src/components/blog-comments-section.tsx"
+)
+NEXT_AVAILABILITY = (
+    "apps/next-frontend/packages/rustok-blog/src/utils/comments-availability.ts"
+)
+NEXT_POSTS_API = "apps/next-frontend/packages/rustok-blog/src/api/posts.ts"
+NEXT_MESSAGES = "apps/next-frontend/messages/en.ftl"
 
 
 def test_search_pagination_and_suggestions_match_the_owner_contract():
@@ -69,6 +88,170 @@ def test_blog_cursor_and_comment_availability_fail_closed():
     assert 'Comments timed out. Try again.' in screens
     assert '_failedCommentsPage = page;' in screens
     assert '_load(commentsPage: _failedCommentsPage ?? _page)' in screens
+
+
+def test_blog_comment_composer_matches_next_submission_semantics():
+    """The write slice mirrors the Next comment composer: owner boundary,
+    submission-identity journal, availability gates and verbatim copy."""
+    # --- owner boundary -------------------------------------------------
+    mutation = read(BLOG_MUTATION)
+    for marker in (
+        "async fn create_blog_comment",
+        "input: GqlCreateBlogCommentInput",
+        "Permission::new(Resource::Comments, Action::Create)",
+        "Permission denied: comments:create required",
+        "mutation_tenant_id(tenant, &auth, tenant_id)?",
+        "ensure_authenticated_blog_channel_enabled",
+    ):
+        assert marker in mutation, f"blog mutation missing `{marker}`"
+    types = read(BLOG_TYPES)
+    input_block = types.split("pub struct GqlCreateBlogCommentInput", 1)[1]
+    input_block = input_block.split("}", 1)[0]
+    for field in (
+        "pub command_id: Uuid",
+        "pub locale: String",
+        "pub content: RichTextDocument",
+        "pub parent_comment_id: Option<Uuid>",
+    ):
+        assert field in input_block, f"comment input missing `{field}`"
+    rate_limit = read(BLOG_RATE_LIMIT)
+    assert 'Self::CreateBlogComment => "create_blog_comment"' in rate_limit
+
+    # --- Next composer and submission identity --------------------------
+    composer = read(NEXT_COMMENT_COMPOSER)
+    for marker in (
+        "if (!richTextDocumentHasText(document)) {",
+        "setError(t('emptyError'));",
+        "const payloadFingerprint = JSON.stringify(document);",
+        "submissionJournal.current.commandIdFor(",
+        "submissionJournal.current.acknowledge(submissionCommandId)",
+        "if (!canSubmit || pendingRef.current) return;",
+        "setError(cause instanceof Error ? cause.message : t('submitError'));",
+        "{pending ? t('submitting') : t('submit')}",
+    ):
+        assert marker in composer, f"comment composer missing `{marker}`"
+    identity = read(NEXT_SUBMISSION_IDENTITY)
+    for marker in (
+        "commandIdFor(scope, payloadFingerprint, allocate)",
+        "if (this.#entries.size >= 32) return null;",
+        "const key = JSON.stringify([scope, payloadFingerprint]);",
+    ):
+        assert marker in identity, f"submission identity missing `{marker}`"
+    blog_composer = read(NEXT_BLOG_COMPOSER)
+    for marker in (
+        "submissionScope={`${tenantId}:${tenantSlug}:${postId}:${contentLocale}:${parentCommentId ?? 'root'}`}",
+        "canSubmit={Boolean(auth?.token)}",
+        "if (!auth?.token) throw new Error(t('signInRequired'));",
+        ">Replying to comment<",
+        "onCancelReply",
+        "commandId,",
+        "parentCommentId",
+    ):
+        assert marker in blog_composer, f"blog composer missing `{marker}`"
+    section = read(NEXT_COMMENTS_SECTION)
+    for marker in (
+        "if (disabled) return null;",
+        "{canReply && (",
+        "const canReply = canReplyToBlogComments(comments.availability);",
+    ):
+        assert marker in section, f"comments section missing `{marker}`"
+    availability = read(NEXT_AVAILABILITY)
+    assert 'availability === "AVAILABLE"' in availability
+    assert 'availability === "AVAILABLE" || availability === "READ_ONLY"' in availability
+    posts_api = read(NEXT_POSTS_API)
+    assert "mutation CreateBlogComment($tenantId: UUID!, $postId: UUID!, $input: CreateBlogCommentInput!)" in posts_api
+    assert "createBlogComment(tenantId: $tenantId, postId: $postId, input: $input)" in posts_api
+    assert "contentPlainText status parentCommentId createdAt updatedAt" in posts_api
+    assert "parentCommentId: parentCommentId ?? null" in posts_api
+    assert "commandId," in posts_api
+
+    # --- verbatim English copy -----------------------------------------
+    messages = read(NEXT_MESSAGES)
+    for marker in (
+        "Comments-composer-title = Join the discussion",
+        "Comments-composer-editorLabel = Comment",
+        "Comments-composer-hint = Write a useful, respectful comment.",
+        "Comments-composer-submit = Submit comment",
+        "Comments-composer-submitting = Submitting...",
+        "Comments-composer-success = Your comment was submitted for moderation.",
+        "Comments-composer-signInRequired = Sign in to publish a comment.",
+        "Comments-composer-emptyError = Enter a comment before publishing.",
+        "Comments-composer-submitError = The comment could not be submitted.",
+        "Blog-comments-reply = Reply",
+        "Blog-comments-totalSuffix = total comments",
+    ):
+        assert marker in messages, f"en.ftl comment copy missing `{marker}`"
+
+    # --- mobile repository and screens ---------------------------------
+    repository = read(BLOG + "repository.dart")
+    for marker in (
+        "const blogCreateCommentMutation = r'''",
+        "createBlogComment(tenantId: $tenantId, postId: $postId, input: $input)",
+        "id requestedLocale effectiveLocale postId authorId contentPlainText status parentCommentId createdAt updatedAt",
+        "Map<String, Object?> blogPlainTextDocument(String text)",
+        "class BlogCommentSubmissionJournal",
+        "commandIdFor(",
+        "acknowledge(",
+        "if (_entries.length >= 32) return null;",
+        "client.mutate(MutationOptions(",
+        "Future<String> createBlogComment({",
+        "A blog comment must contain text",
+        "'commandId': commandId",
+        "'parentCommentId': parentCommentId",
+        "final blogAuthenticatedProvider = Provider<bool>((_) => false);",
+        "blogNewCommandId()",
+        "bytes[6] = (bytes[6] & 0x0f) | 0x40;",
+        "bytes[8] = (bytes[8] & 0x3f) | 0x80;",
+    ):
+        assert marker in repository, f"blog repository missing `{marker}`"
+    # The rich payload stays owner-owned; only the plain projection travels.
+    create_document = repository.split("const blogCreateCommentMutation", 1)[1]
+    create_document = create_document.split("'''", 2)[1]
+    assert "content {" not in create_document
+    assert "document html" not in create_document
+    assert "tenantId: $tenantId" in create_document
+    # Admission precedes transport inside the implementation.
+    impl = repository.split("class GraphQlBlogRepository", 1)[1]
+    create_body = impl.split("Future<String> createBlogComment", 1)[1]
+    assert create_body.index("A blog comment must contain text") < create_body.index("_mutate(")
+
+    screens = read(BLOG + "screens.dart")
+    for marker in (
+        "const _copyCommentTitle = 'Join the discussion';",
+        "const _copyCommentEditorLabel = 'Comment';",
+        "const _copyCommentHint = 'Write a useful, respectful comment.';",
+        "const _copyCommentSubmit = 'Submit comment';",
+        "const _copyCommentSubmitting = 'Submitting...';",
+        "const _copyCommentSuccess = 'Your comment was submitted for moderation.';",
+        "const _copyCommentSignInRequired = 'Sign in to publish a comment.';",
+        "const _copyCommentEmptyError = 'Enter a comment before publishing.';",
+        "const _copyCommentSubmitError = 'The comment could not be submitted.';",
+        "const _copyCommentReplyingTo = 'Replying to comment';",
+        "const _copyCommentReply = 'Reply';",
+        "const _copyCancel = 'Cancel';",
+        "'blog-comment-composer'",
+        "'blog-comment-body'",
+        "'blog-comment-submit'",
+        "'blog-comment-reply-banner'",
+        "'blog-comment-error'",
+        "'blog-comment-success'",
+        "'blog-comment-reply-${comment.id}'",
+        "_replyToId",
+        "_journal",
+        "jsonEncode(",
+    ):
+        assert marker in screens, f"blog screens missing `{marker}`"
+    # Submit gates: session rendering first, then empty body, then the
+    # journal/submit — mirroring the Next order before any I/O.
+    submit = screens.split("Future<void> _submitComment() async {", 1)[1]
+    empty = submit.index("_copyCommentEmptyError")
+    journal = submit.index("_journal.commandIdFor(")
+    request = submit.index("final request = ++_request;")
+    assert empty < journal < request
+
+    # --- host wiring ----------------------------------------------------
+    router = read(ROUTER)
+    assert "blogAuthenticatedProvider.overrideWithValue(authenticated)" in router
 
 
 def test_host_only_maps_unambiguous_root_relative_search_links():

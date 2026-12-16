@@ -18,17 +18,35 @@ BLOG = "rustok_mobile/packages/rustok_blog_mobile/lib/src/repository.dart"
 SEARCH = "rustok_mobile/packages/rustok_search_mobile/lib/src/repository.dart"
 ORDER = "rustok_mobile/packages/rustok_order_mobile/lib/src/repository.dart"
 AUTH = "rustok_mobile/packages/rustok_auth_mobile/lib/src/repository.dart"
+NOTIFICATIONS = "rustok_mobile/packages/rustok_notifications_mobile/lib/src/repository.dart"
+PROFILES = "rustok_mobile/packages/rustok_profiles_mobile/lib/src/repository.dart"
+PRICING = "rustok_mobile/packages/rustok_pricing_mobile/lib/src/repository.dart"
+FORUM = "rustok_mobile/packages/rustok_forum_mobile/lib/src/repository.dart"
+PAGES = "rustok_mobile/packages/rustok_pages_mobile/lib/src/repository.dart"
 COMMERCE_QUERY = "crates/modules/rustok-commerce/src/graphql/query.rs"
 COMMERCE_TYPES = "crates/modules/rustok-commerce/src/graphql/types.rs"
 COMMERCE_CHECKOUT = "crates/modules/rustok-commerce/src/graphql/mutations/checkout.rs"
 COMMERCE_CART = "crates/modules/rustok-commerce/src/graphql/mutations/cart.rs"
 BLOG_QUERY = "crates/modules/rustok-blog/src/graphql/query.rs"
+BLOG_MUTATION = "crates/modules/rustok-blog/src/graphql/mutation.rs"
 BLOG_TYPES = "crates/modules/rustok-blog/src/graphql/types.rs"
 SEARCH_QUERY = "crates/modules/rustok-search/src/graphql/query.rs"
 SEARCH_TYPES = "crates/modules/rustok-search/src/graphql/types.rs"
 AUTH_QUERY = "crates/modules/rustok-auth/src/graphql/auth_query.rs"
 AUTH_MUTATION = "crates/modules/rustok-auth/src/graphql/auth_mutation.rs"
 AUTH_TYPES = "crates/modules/rustok-auth/src/graphql/auth_types.rs"
+NOTIFICATIONS_GRAPHQL = "crates/modules/rustok-notifications/src/graphql.rs"
+PROFILES_QUERY = "crates/modules/rustok-profiles/src/graphql/query.rs"
+SOCIAL_GRAPH = "crates/modules/rustok-social-graph/src/graphql.rs"
+COMMERCE_PRICING_QUERY = "crates/modules/rustok-commerce/src/graphql/query.rs"
+FORUM_QUERY_RUNTIME = "crates/modules/rustok-forum/src/graphql/query_runtime.rs"
+FORUM_AUDIENCE_TOPICS = "crates/modules/rustok-forum/src/graphql/storefront_audience_topics.rs"
+FORUM_AUDIENCE_TOPIC = "crates/modules/rustok-forum/src/graphql/storefront_audience_topic.rs"
+FORUM_MEMBER_CARDS = "crates/modules/rustok-forum/src/graphql/member_card_query.rs"
+FORUM_CONTENT_COMMANDS = "crates/modules/rustok-forum/src/graphql/content_commands.rs"
+FORUM_READ_STATE = "crates/modules/rustok-forum/src/graphql/storefront_read_state.rs"
+PAGES_QUERY = "crates/modules/rustok-pages/src/graphql/query.rs"
+PAGES_TYPES = "crates/modules/rustok-pages/src/graphql/types.rs"
 
 
 @pytest.mark.parametrize(("mobile", "constant", "root", "evidence"), [
@@ -39,6 +57,7 @@ AUTH_TYPES = "crates/modules/rustok-auth/src/graphql/auth_types.rs"
     (CHECKOUT, "storefrontMobileCheckoutMutation", "completeStorefrontCheckout", [(COMMERCE_CHECKOUT, "async fn complete_storefront_checkout"), (COMMERCE_TYPES, "pub struct CompleteStorefrontCheckoutInput"), (COMMERCE_TYPES, "pub struct GqlCompleteCheckout")]),
     (BLOG, "blogPostsQuery", "publicBlogPosts", [(BLOG_QUERY, "async fn public_blog_posts"), (BLOG_TYPES, "pub struct PublicPostsFilter")]),
     (BLOG, "blogPostQuery", "postBySlug", [(BLOG_QUERY, "async fn post_by_slug"), (BLOG_TYPES, "async fn public_comments")]),
+    (BLOG, "blogCreateCommentMutation", "createBlogComment", [(BLOG_MUTATION, "async fn create_blog_comment"), (BLOG_TYPES, "pub struct GqlCreateBlogCommentInput")]),
     (SEARCH, "mobileSearchQuery", "storefrontSearch", [(SEARCH_QUERY, "async fn storefront_search"), (SEARCH_TYPES, "pub struct SearchPreviewInput")]),
     (SEARCH, "mobileSearchSuggestionsQuery", "storefrontSearchSuggestions", [(SEARCH_QUERY, "async fn storefront_search_suggestions"), (SEARCH_TYPES, "pub struct SearchSuggestionsInput")]),
     (SEARCH, "mobileSearchPresetsQuery", "storefrontSearchFilterPresets", [(SEARCH_QUERY, "async fn storefront_search_filter_presets")]),
@@ -49,6 +68,29 @@ AUTH_TYPES = "crates/modules/rustok-auth/src/graphql/auth_types.rs"
     (AUTH, "mobileSignInMutation", "signIn", [(AUTH_MUTATION, "async fn sign_in"), (AUTH_TYPES, "pub struct SignInInput"), (AUTH_TYPES, "pub struct AuthPayload")]),
     (AUTH, "mobileCurrentUserQuery", "me", [(AUTH_QUERY, "async fn me")]),
     (AUTH, "mobileLogoutMutation", "logout", [(AUTH_MUTATION, "async fn logout"), (AUTH_TYPES, "pub struct SignOutPayload")]),
+    (NOTIFICATIONS, "mobileNotificationUnreadCountQuery", "notificationInboxUnreadCount", [(NOTIFICATIONS_GRAPHQL, "async fn notification_inbox_unread_count")]),
+    (NOTIFICATIONS, "mobileNotificationGroupSummariesQuery", "notificationInboxGroupSummaries", [(NOTIFICATIONS_GRAPHQL, "async fn notification_inbox_group_summaries")]),
+    (NOTIFICATIONS, "mobileNotificationGroupItemsQuery", "notificationInboxGroupItems", [(NOTIFICATIONS_GRAPHQL, "async fn notification_inbox_group_items")]),
+    (NOTIFICATIONS, "mobileNotificationApplyGroupStateMutation", "notificationInboxApplyGroupState", [(NOTIFICATIONS_GRAPHQL, "async fn notification_inbox_apply_group_state")]),
+    (NOTIFICATIONS, "mobileNotificationAuthorizeOpenQuery", "notificationInboxAuthorizeOpen", [(NOTIFICATIONS_GRAPHQL, "async fn notification_inbox_authorize_open")]),
+    (PROFILES, "mobileProfilesProfileQuery", "profileByHandle", [(PROFILES_QUERY, "async fn profile_by_handle")]),
+    (PROFILES, "mobileProfilesViewerQuery", "me", [(AUTH_QUERY, "async fn me")]),
+    (PROFILES, "mobileProfilesFollowStateQuery", "followState", [(SOCIAL_GRAPH, "async fn follow_state")]),
+    (PROFILES, "mobileProfilesFollowMutation", "followUser", [(SOCIAL_GRAPH, "async fn follow_user")]),
+    (PROFILES, "mobileProfilesUnfollowMutation", "unfollowUser", [(SOCIAL_GRAPH, "async fn unfollow_user")]),
+    (PRICING, "mobilePricingCatalogQuery", "storefrontPricingCatalog", [(COMMERCE_PRICING_QUERY, "async fn storefront_pricing_catalog")]),
+    (PRICING, "mobilePricingCatalogQuery", "storefrontPricingChannels", [(COMMERCE_PRICING_QUERY, "async fn storefront_pricing_channels")]),
+    (PRICING, "mobilePricingCatalogQuery", "storefrontActivePriceLists", [(COMMERCE_PRICING_QUERY, "async fn storefront_active_price_lists")]),
+    (PRICING, "mobilePricingProductQuery", "storefrontPricingProduct", [(COMMERCE_PRICING_QUERY, "async fn storefront_pricing_product")]),
+    (FORUM, "forumCategoriesQuery", "forumStorefrontCategories", [(FORUM_QUERY_RUNTIME, "async fn forum_storefront_categories")]),
+    (FORUM, "forumTopicsQuery", "forumStorefrontAudienceTopics", [(FORUM_AUDIENCE_TOPICS, "async fn forum_storefront_audience_topics")]),
+    (FORUM, "forumTopicQuery", "forumStorefrontAudienceTopic", [(FORUM_AUDIENCE_TOPIC, "async fn forum_storefront_audience_topic")]),
+    (FORUM, "forumRepliesQuery", "forumStorefrontReplies", [(FORUM_QUERY_RUNTIME, "async fn forum_storefront_replies")]),
+    (FORUM, "forumMemberCardsQuery", "forumMemberCards", [(FORUM_MEMBER_CARDS, "async fn forum_member_cards")]),
+    (FORUM, "forumCreateTopicMutation", "createForumTopicWithQuotes", [(FORUM_CONTENT_COMMANDS, "async fn create_forum_topic_with_quotes"), (FORUM_CONTENT_COMMANDS, "pub struct CreateForumTopicWithQuotesInput")]),
+    (FORUM, "forumCreateReplyMutation", "createForumReplyWithQuotes", [(FORUM_CONTENT_COMMANDS, "async fn create_forum_reply_with_quotes"), (FORUM_CONTENT_COMMANDS, "pub struct CreateForumReplyWithQuotesInput")]),
+    (FORUM, "forumMarkTopicReadMutation", "markForumStorefrontTopicRead", [(FORUM_READ_STATE, "async fn mark_forum_storefront_topic_read")]),
+    (PAGES, "pagesPageQuery", "pageBySlug", [(PAGES_QUERY, "async fn page_by_slug"), (PAGES_TYPES, "pub struct GqlPublishedLanding")]),
 ])
 def test_module_graphql_documents_match_server_resolvers(mobile, constant, root, evidence):
     source = read(mobile)
