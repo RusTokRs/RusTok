@@ -376,7 +376,7 @@ Product registers `ProductSearchProjectionSourceFactory` in runtime extensions;
 Search materializes the source from the embedded Product catalog runtime and
 writes its localized documents through `SearchProjectionDriver`. Product and
 Variant events re-read current owner facts, Product deletion is a refetch, and
-Taxonomy category create/update/delete events rebuild the Product scope. The
+CatalogCategory create/update/delete events rebuild the Product scope. The
 Product channel repair worker also uses the registered source and driver.
 Search no longer contains a direct Commerce SQL writer. The query engine now reads owner-projected facets for category and attribute
 filters, attribute facets and sort keys. This source-only rewrite still needs

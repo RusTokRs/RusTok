@@ -98,7 +98,7 @@ invalidations through the registered `ProductSearchProjectionSource` and
 `SearchProjectionDriver`. The driver reads current Product-owned catalog facts and
 replaces only the `commerce/product` scope. ProductDeleted is also a refetch rather
 than an unconditional delete, so a delayed delete cannot erase a later republication.
-Taxonomy category create/update/delete events rebuild the Product owner scope.
+CatalogCategory create/update/delete events rebuild the Product owner scope.
 
 Entity refresh, entity deletion and tenant rebuild use the same per-tenant/source
 PostgreSQL transaction advisory lock for sources that declare a reindex entity type.

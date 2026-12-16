@@ -175,7 +175,7 @@ still references retired Index tables; no serving-query switch has occurred.
 
 - [ ] Complete related-owner invalidation for Taxonomy category moves,
       activation/deletion and Product membership changes. Product now reads
-      direct plus active ancestor category IDs. Taxonomy category lifecycle events
+      direct plus active ancestor category IDs. CatalogCategory lifecycle events
       now rebuild the Product scope; Product membership and Variant changes
       refresh the affected Product. Channel withdrawal without a Product event,
       complete locale/channel admission parity and replay convergence remain open.

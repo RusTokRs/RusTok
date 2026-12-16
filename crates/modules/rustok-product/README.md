@@ -94,7 +94,7 @@ normalized attribute facts in their facets as well as the existing payload.
 Search now writes Product documents only through the registered Product owner
 source and `SearchProjectionDriver`; the direct Commerce SQL writer and its
 fallback have been removed. Product/Variant invalidation, Product deletion
-refetch, taxonomy category lifecycle rebuilds and driver-locked entity deletion
+refetch, taxonomy CatalogCategory lifecycle rebuilds and driver-locked entity deletion
 are source-wired. Existing Product documents still require bounded owner rebuild
 and PostgreSQL verification. The query engine is now source-wired to owner facets for category filters,
 attribute filters, facets and sort keys. This remains uncompiled and unverified
