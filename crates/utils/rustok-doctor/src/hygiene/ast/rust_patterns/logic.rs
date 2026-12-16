@@ -1289,7 +1289,8 @@ impl RustPatternVisitor<'_> {
             && let Expr::Binary(divided) = strip_parens(&item.expr)
             && divided.attrs.is_empty() && matches!(&divided.op, BinOp::Div(_))
             && percentage_name(&divided.left)
-            && super::unsigned_literal(&divided.right).is_some_and(|(value, _)| value == 100)
+            && super::unsigned_literal(&divided.right)
+                .is_some_and(|(value, suffix)| value == 100 && !matches!(suffix, "f32" | "f64"))
         {
             self.add(
                 line, RUST_PERCENT_DIVISION_BEFORE_FLOAT, "Percentage Divided Before Float Conversion", super::Severity::Medium,

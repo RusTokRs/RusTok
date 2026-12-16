@@ -404,13 +404,14 @@ target work and evidence, not functionality that already exists.
   IDs, titles, severity and lexical interpolation in a regression fixture.
   No rule activation or detector removal. Fixture authored, unrun.
   Input main: `6d5e046a2fea92d59561c33ac98ab07805300f7e`.
-- Next implementation task: D04.3 — execute scoped checks and corpus runner,
-  identify representative verified production positives for missing rules,
-  review remaining diagnostic-anchor and semantic deltas, and record per-rule
-  acceptance decisions. Do not infer approval from a ready-for-review row.
-  D04.1/D04.2 scoped verification, D03 real-consumer exit evidence and
-  actual corpus results remain outstanding. The rehearsal is not a
-  production selector, and no rule is approved for cutover.
+- Immediate follow-up: fix the percentage-before-float rule so an
+  explicitly floating divisor such as `100f32` is not treated as an integer
+  divisor; retain coverage for integer divisors. Re-run
+  `cargo test --locked -p rustok-doctor`. Once clean, continue D04.3 —
+  execute scoped checks and the selected corpus runner, review per-rule
+  parity deltas, and record acceptance decisions. D04.1/D04.2 scoped
+  verification, D03 real-consumer exit evidence and actual corpus results
+  remain outstanding. No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Latest implementation slice: D05.2 success-before-mutation CFG preview (see D05; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -645,10 +646,13 @@ remain negative controls. Positive parity fixtures cover assignment,
 same-scope shadow, direct replacement and named decisions. Fixtures
 authored, unrun. Negative parity assertions cover fresh revalidation,
 self-assignment, named-decision recomputation, unknown effects and detached
-replacement. The automatic Doctor job was blocked before compilation or
-tests because `cargo test --locked -p rustok-doctor` detected a pre-existing
-`Cargo.lock` drift; the same `--locked` blocker was present on the
-pre-change main head. No producer switch. D04.2 remains unchecked.
+replacement. The former `--locked` blocker is resolved on main: the
+`icu_list` entry in `Cargo.lock` now includes its missing `serde`
+dependency (lock update `aaa5bae8`). CI run `49729960695` compiled the
+Doctor crate, passed all 276 unit tests and the CLI suite (50 passed, one
+ignored), and passed the other 108 integration tests. One logic integration
+test still exposes a false positive for a `100f32` percentage divisor.
+No producer switch. D04.2 remains unchecked pending a clean rerun.
 
 #### D05.1 — Authority, identity and guarded query facts (13)
 
@@ -1731,30 +1735,32 @@ verification until actual execution or maintainer-provided results exist.
 
 ## Latest verification checkpoint — 2026-12-16
 
-- CI run `49724800414` on `ff3cabc2` reached and completed
-  `cargo test --locked -p rustok-doctor`. Compilation succeeded, including
-  the prior `sources.get(&id)` correction. The test result was **263 passed,
-  12 failed, 1 ignored** out of 276 tests. The Doctor job failed on regression
-  assertions, not a lockfile-resolution or compiler error.
-- The 12 failures were localized to four shared mechanics: endpoint-call
-  selection did not unwrap `return` and `.await`; empty statement macros
-  were misread as hidden consumers; retry analysis excluded the checked local
-  rather than the complete `is_err` condition; and declaration replacement
-  candidates used the source-validation span instead of the replacement
-  statement span. Source remediation for all four is included in this
-  checkpoint; verification remains pending until a new run completes.
-- The explicitly ignored `compare_selected_repository_corpus` runner was not
-  executed by the ordinary CI job and still requires its separate invocation.
-  No local `cargo`, `rustc`, or `rustfmt` is installed in this execution
-  environment, so no local command result is claimed.
-- The workspace-wide Formatting job in the same run failed with 7,667
-  rustfmt diff hunks across the repository, including Doctor files. This is
-  not evidence of a scoped Doctor-only formatting result; do not mass-format
-  unrelated workspace code as part of this task.
-- A later merge moved `main` to `6cd4c876` and cancelled the remaining
-  workflow jobs. The Doctor test job had already completed, so its result is
-  valid for the unchanged Doctor sources at that point. Re-run all scoped
-  checks against the new main head before accepting D04.3.
-- Next: verify this regression remediation with the Doctor unit suite; then
-  execute the separate selected-corpus runner, review every per-rule parity
-  delta and production-positive coverage gap, and record acceptance decisions.
+- CI run `49729960695` on `2836a2a1` ran
+  `cargo test --locked -p rustok-doctor`. The unit suite passed:
+  **276 passed, 0 failed, 1 ignored**. CLI integration passed
+  **50 passed, 0 failed, 1 ignored**; the other integration target passed
+  **108 tests**. The logic integration target passed 29 tests and exposed
+  one false positive in `numeric_business_rules_preserve_explicit_conversions_and_error_handling`.
+- The false positive is `P-RUST-PERCENT-DIVISION-BEFORE-FLOAT` on
+  `(discount_percent / 100f32) as f64`. The rule currently discards the
+  numeric literal suffix returned by `unsigned_literal`, so a floating
+  divisor is treated like integer `100`. Preserve the suffix and reject
+  `f32`/`f64` divisors; keep integer-suffix divisors eligible.
+- The former Cargo.lock drift is resolved: the `icu_list` lock entry now
+  includes `serde` (commit `aaa5bae8`). The Syn 3 guarded-pattern collector
+  and its regression are included in the passing unit suite; no Syn 3 API
+  compile error surfaced in the Doctor build.
+- The two CLI fixture corrections are now verified: strict mode only fails
+  high-confidence findings, and invalid `--diff` reference coverage runs
+  inside a Git repository.
+- Workspace-wide Formatting failed with **818 distinct paths**, including
+  27 Doctor paths. This is not a scoped formatting result; do not mass-format
+  unrelated workspace code. No scoped Doctor-only formatting result exists.
+- At the last poll, Clippy and both workspace Cargo Check jobs were still
+  running. Cargo Deny failed in the prior run on current RustSec advisories
+  and yanked packages, independently of Cargo.lock resolution.
+- No local `cargo`, `rustc`, or `rustfmt` is installed in this execution
+  environment. The separate selected-corpus run and D03 real-consumer exit
+  evidence remain outstanding.
+- Next: fix the floating-divisor false positive, rerun the Doctor suite, then
+  collect the remaining scoped Clippy/check and corpus evidence.
