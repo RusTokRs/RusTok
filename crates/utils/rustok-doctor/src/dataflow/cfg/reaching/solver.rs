@@ -653,6 +653,12 @@ fn project_result_lifecycle(
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<()>::solve(&flow);
     let mut incomplete = solved.incomplete;
+    #[cfg(test)]
+    if solved.incomplete {
+        eprintln!("lifecycle solved incomplete: flow={} discovery={} root-errors={}",
+            flow.flow_incomplete, flow.discovery_incomplete.is_some(),
+            flow.roots.iter().filter(|root| root.result.is_err()).count());
+    }
     let mut work = QueryBudget::default();
     for (root, solution) in flow.roots.iter().zip(&solved.roots) {
         let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
@@ -724,7 +730,11 @@ fn project_result_lifecycle(
                                 Err(_) => return true,
                             }
                         }
-                        Ok(true) => incomplete = true,
+                        Ok(true) => {
+                            #[cfg(test)]
+                            eprintln!("lifecycle hidden consumer on route: binding={binding:?} exit={exit:?}");
+                            incomplete = true;
+                        },
                         Err(_) => return true,
                     }
                 }
@@ -769,6 +779,8 @@ fn project_result_lifecycle(
                         continue;
                     }
                     let Some(use_node) = analysis.use_nodes[index] else {
+                        #[cfg(test)]
+                        eprintln!("lifecycle unmapped local use: binding={binding:?} usage={usage:?}");
                         incomplete = true;
                         consumed = true;
                         break;
@@ -792,7 +804,11 @@ fn project_result_lifecycle(
                                 Err(_) => return true,
                             }
                         }
-                        Ok(true) => incomplete = true,
+                        Ok(true) => {
+                            #[cfg(test)]
+                            eprintln!("lifecycle hidden consumer on route: binding={binding:?} exit={exit:?}");
+                            incomplete = true;
+                        },
                         Err(_) => return true,
                     }
                 }
@@ -818,6 +834,12 @@ pub(crate) fn visit_ordered_targets(
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<()>::solve(&flow);
     let mut incomplete = solved.incomplete;
+    #[cfg(test)]
+    if solved.incomplete {
+        eprintln!("targets solved incomplete: flow={} discovery={} root-errors={}",
+            flow.flow_incomplete, flow.discovery_incomplete.is_some(),
+            flow.roots.iter().filter(|root| root.result.is_err()).count());
+    }
     let mut work = QueryBudget::default();
     for (root, solution) in flow.roots.iter().zip(&solved.roots) {
         let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
@@ -836,24 +858,34 @@ pub(crate) fn visit_ordered_targets(
                 return Ok(OperandResolution::Unsupported);
             };
             let Some(&index) = paths.get(&std::ptr::from_ref(path)) else {
+                #[cfg(test)]
+                eprintln!("targets operand missing path index: {expr:?}");
                 return Ok(OperandResolution::Incomplete);
             };
             let usage = &analysis.root.uses[index];
             let binding = match usage.resolution {
                 Resolution::Local(binding) => binding,
-                Resolution::Unknown => return Ok(OperandResolution::Incomplete),
+                Resolution::Unknown => {
+                    #[cfg(test)]
+                    eprintln!("targets operand unknown resolution: {expr:?}");
+                    return Ok(OperandResolution::Incomplete);
+                },
                 Resolution::Unbound => return Ok(OperandResolution::Unsupported),
             };
             if usage.access != Access::Value {
                 return Ok(OperandResolution::Unsupported);
             }
             let Some(node) = analysis.use_nodes[index] else {
+                #[cfg(test)]
+                eprintln!("targets operand unmapped use: {expr:?}");
                 return Ok(OperandResolution::Incomplete);
             };
             let (definitions, unknown) = analysis.reaching_at(node, binding, work)?;
             if definitions.len() == 1 {
                 Ok(OperandResolution::Proven((binding, definitions[0], node)))
             } else if unknown {
+                #[cfg(test)]
+                eprintln!("targets operand unknown reaching: {expr:?} definitions={definitions:?}");
                 Ok(OperandResolution::Incomplete)
             } else {
                 // A fully modeled merge is a known ambiguity, not a failed
@@ -918,6 +950,8 @@ pub(crate) fn visit_ordered_targets(
             }
         }
         if !guards.is_empty() && unresolved_operations {
+            #[cfg(test)]
+            eprintln!("targets unresolved operation: guards={} operations={}", guards.len(), operations.len());
             incomplete = true;
         }
         for &(continuation, guard, (checked, checked_definition, check_node), validated_at, named) in &guards {
@@ -946,7 +980,11 @@ pub(crate) fn visit_ordered_targets(
                                 }
                                 match analysis.graph.definition_may_repeat(prior, definition.node, operation, &mut work) {
                                     Ok(false) => { previously_validated = true; break; }
-                                    Ok(true) => incomplete = true,
+                                    Ok(true) => {
+                                    #[cfg(test)]
+                                    eprintln!("targets definition_may_repeat returned true");
+                                    incomplete = true;
+                                },
                                     Err(_) => return true,
                                 }
                             }
@@ -955,7 +993,11 @@ pub(crate) fn visit_ordered_targets(
                             match analysis.graph.definition_may_repeat(operation, definition.node, check_node, &mut work) {
                                 Ok(false) => visit(guard, expression, TargetRelation::OperationBeforeSameDefinition,
                             root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(guard.cond.as_ref())) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))),
-                                Ok(true) => incomplete = true,
+                                Ok(true) => {
+                                    #[cfg(test)]
+                                    eprintln!("targets definition_may_repeat returned true");
+                                    incomplete = true;
+                                },
                                 Err(_) => return true,
                             }
                         }
@@ -1070,7 +1112,11 @@ pub(crate) fn visit_ordered_targets(
                         }
                         match analysis.graph.definition_may_repeat(fresh, actual_definition.node, target_node, &mut work) {
                             Ok(false) => { matched = true; break; }
-                            Ok(true) => incomplete = true,
+                            Ok(true) => {
+                                    #[cfg(test)]
+                                    eprintln!("targets definition_may_repeat returned true");
+                                    incomplete = true;
+                                },
                             Err(_) => return true,
                         }
                     }
@@ -1079,7 +1125,11 @@ pub(crate) fn visit_ordered_targets(
                     match analysis.graph.definition_may_repeat(continuation, definition.node, target_node, &mut work) {
                         Ok(false) => visit(guard, expression, TargetRelation::GuardBeforeDifferentBinding,
                             root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(guard.cond.as_ref())) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))),
-                        Ok(true) => incomplete = true,
+                        Ok(true) => {
+                                    #[cfg(test)]
+                                    eprintln!("targets definition_may_repeat returned true");
+                                    incomplete = true;
+                                },
                         Err(_) => return true,
                     }
                 }
