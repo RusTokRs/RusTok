@@ -4,11 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
-    Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget, UseLink,
+    Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget,
     transfer::{Mutation, Transfers, rhs},
 };
 #[cfg(test)]
-use super::evidence::{Evidence, EvidenceError};
+use super::{UseLink, evidence::{Evidence, EvidenceError}};
 use crate::dataflow::{Classification, GuardOutcome, GuardSink, MutationPolicy, TargetRelation, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
 
@@ -137,7 +137,6 @@ struct Solution<P> {
 }
 
 impl<P: Clone + Ord> Solution<P> {
-    #[cfg(test)]
     fn at(&self, node: NodeId) -> Option<&State<Literal, P>> {
         self.incoming.get(node.0)
     }
@@ -1580,7 +1579,7 @@ pub(crate) fn visit_ordered_mutations(
                     if node == first_node || !reached[node.0] { continue; }
                     let Some(value) = analysis.graph.node(node) else { return true; };
                     if node != entry && matches!(&value.kind, NodeKind::Call(_) | NodeKind::Await(_)
-                        | NodeKind::Try(_) | NodeKind::Opaque | NodeKind::Deferred(_)
+                        | NodeKind::Try(_) | NodeKind::Opaque | NodeKind::Deferred
                         | NodeKind::Compound(_) | NodeKind::IteratorNext | NodeKind::FieldAssign(_))
                     {
                         intervening = true;
@@ -1803,7 +1802,7 @@ pub(crate) fn visit_success_before_mutations(
                     if current != sink_node && current != call_node && Some(current) != awaited_node {
                         let Some(value) = analysis.graph.node(current) else { return true; };
                         if matches!(&value.kind, NodeKind::Call(_) | NodeKind::Await(_)
-                            | NodeKind::Try(_) | NodeKind::Opaque | NodeKind::Deferred(_)
+                            | NodeKind::Try(_) | NodeKind::Opaque | NodeKind::Deferred
                             | NodeKind::Compound(_) | NodeKind::IteratorNext | NodeKind::FieldAssign(_)) {
                             intervening = true;
                             break;

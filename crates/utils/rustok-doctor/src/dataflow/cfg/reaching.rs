@@ -17,9 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{Graph, GraphError, Lower, NodeId, NodeKind, QueryBudget, MAX_QUERY_WORK};
 use crate::dataflow::{
     bindings::{BindingId, Limit, Limits as BindingLimits, Resolution},
-    facts::Origins,
-    traversal::{Access, Body, FileAnalysis, Root, RootKind},
+    traversal::{Access, Body, FileAnalysis, Root},
 };
+#[cfg(test)]
+use crate::dataflow::{facts::Origins, traversal::RootKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::dataflow) struct DefinitionId(pub(in crate::dataflow) usize);
@@ -208,7 +209,7 @@ impl<'ast> Analysis<'ast> {
                     continue;
                 }
                 NodeKind::Call(_) | NodeKind::Await(_) | NodeKind::Opaque | NodeKind::Compound(_) | NodeKind::IteratorNext
-                | NodeKind::Deferred(_) | NodeKind::Try(_) => {
+                | NodeKind::Deferred | NodeKind::Try(_) => {
                     barrier[index] = true;
                     continue;
                 }
