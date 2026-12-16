@@ -6,7 +6,7 @@ use rustok_channel_ports::{
     ChannelShopLocaleRoute, ChannelShopRoutes, DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
 };
 use rustok_core::tenant_validation::TenantIdentifierValidator;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set, TransactionTrait};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
