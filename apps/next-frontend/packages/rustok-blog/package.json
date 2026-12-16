@@ -9,7 +9,7 @@
     "@rustok/comments-frontend": "file:../rustok-comments",
     "@rustok/richtext": "file:../../../../packages/richtext",
     "next": "16.4.5",
-    "@rustok/next-fluent": "github:RusTokRs/next-fluent",
+    "@rustok/next-fluent": "github:RusTokRs/next-fluent#87ec3d224203dbae5e911938c43763df1b05fcb4",
     "react": "^19.2.7"
   },
   "license": "BUSL-1.1"

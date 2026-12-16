@@ -8,7 +8,7 @@
   "license": "BUSL-1.1",
   "dependencies": {
     "lucide-react": "^1.48.0",
-    "@rustok/next-fluent": "github:RusTokRs/next-fluent#14f870bb900069762054dc882427c654a69822be",
+    "@rustok/next-fluent": "github:RusTokRs/next-fluent#87ec3d224203dbae5e911938c43763df1b05fcb4",
     "@rustok/order-frontend": "file:../rustok-order",
     "@rustok/pricing-frontend": "file:../rustok-pricing"
   },
