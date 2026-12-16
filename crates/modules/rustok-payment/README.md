@@ -10,6 +10,8 @@
 - Provide cart collection read and create-or-reuse ports selected by the host for REST,
   GraphQL and the native storefront. Commerce admits the Cart first, and native collection
   operations do not fall back to local Payment storage when a provider is absent.
+  Native refund summaries use the host-selected Order read for customer ownership and
+  the selected Payment order-read port for the bounded refund list.
 - Own refund record storage and basic refund lifecycle for the default manual flow.
 - Own tenant-scoped provider-operation journals; operation reads and lifecycle mutations require the canonical tenant identity, and collection/refund ownership is enforced before journaling.
 - Prepare a stable payment boundary for checkout orchestration.

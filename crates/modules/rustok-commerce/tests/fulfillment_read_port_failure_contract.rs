@@ -967,6 +967,185 @@ async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_
     );
 }
 
+struct NativeRefundRead {
+    tenant_id: Uuid,
+    calls: Mutex<Vec<(PortContext, rustok_payment::ListRefundsByOrderRequest)>>,
+}
+
+#[async_trait]
+impl rustok_payment::PaymentOrderReadPort for NativeRefundRead {
+    async fn find_latest_collection_by_order(
+        &self,
+        _: PortContext,
+        _: rustok_payment::LatestPaymentCollectionByOrderRequest,
+    ) -> Result<Option<rustok_payment::PaymentCollectionResponse>, PortError> {
+        panic!("refund summaries must use the order-scoped refund operation")
+    }
+
+    async fn list_refunds_by_order(
+        &self,
+        context: PortContext,
+        request: rustok_payment::ListRefundsByOrderRequest,
+    ) -> Result<rustok_payment::PaymentOrderRefundPage, PortError> {
+        self.calls.lock().unwrap().push((context, request));
+        let now = chrono::Utc::now();
+        Ok(rustok_payment::PaymentOrderRefundPage {
+            items: vec![rustok_payment::RefundResponse {
+                id: Uuid::new_v4(),
+                tenant_id: self.tenant_id,
+                payment_collection_id: Uuid::new_v4(),
+                status: "refunded".into(),
+                currency_code: "EUR".into(),
+                amount: Decimal::ONE,
+                reason: None,
+                metadata: json!({}),
+                created_at: now,
+                updated_at: now,
+                refunded_at: Some(now),
+                cancelled_at: None,
+            }],
+            total: 1,
+        })
+    }
+}
+
+#[tokio::test]
+async fn native_refund_summary_uses_selected_owners_only_after_order_admission() {
+    use rustok_api::OptionalAuthContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        StorefrontCheckoutRuntime, read_storefront_order_refunds,
+    };
+    use rustok_customer::{CustomerService, dto::CreateCustomerInput};
+    use rustok_payment::PaymentOrderReadRuntime;
+
+    let db = setup_test_db().await;
+    let order_db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema(&order_db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    seed_tenant(&order_db, tenant_id).await;
+    let owner = Uuid::new_v4();
+    let stranger = Uuid::new_v4();
+    for user_id in [owner, stranger] {
+        CustomerService::new(db.clone())
+            .create_customer(
+                tenant_id,
+                CreateCustomerInput {
+                    user_id: Some(user_id),
+                    email: format!("{user_id}@example.test"),
+                    first_name: None,
+                    last_name: None,
+                    phone: None,
+                    locale: None,
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let customer = CustomerService::new(db.clone())
+        .get_customer_by_user(tenant_id, owner)
+        .await
+        .unwrap();
+    let event_bus = mock_transactional_event_bus();
+    let order = OrderService::new(order_db.clone(), event_bus.clone())
+        .create_order(
+            tenant_id,
+            owner,
+            CreateOrderInput {
+                customer_id: Some(customer.id),
+                currency_code: "EUR".into(),
+                shipping_total: Decimal::ZERO,
+                line_items: vec![CreateOrderLineItemInput {
+                    product_id: None,
+                    variant_id: None,
+                    fulfillment_requirement: OrderLineFulfillmentRequirement::Physical,
+                    shipping_profile_slug: Some("default".into()),
+                    seller_id: None,
+                    sku: Some("REFUND-SCOPE".into()),
+                    title: "Refund scope".into(),
+                    quantity: 1,
+                    unit_price: Decimal::ONE,
+                    metadata: json!({}),
+                }],
+                adjustments: vec![],
+                tax_lines: vec![],
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+
+    let probe = Arc::new(NativeRefundRead {
+        tenant_id,
+        calls: Mutex::new(vec![]),
+    });
+    let host = HostRuntimeContext::new(db.clone()).with_shared_value(
+        CommerceOrderReadRuntime::in_process(order_db, event_bus.clone()),
+    );
+    let runtime = StorefrontCheckoutRuntime::new(db, event_bus).with_host_order_read_port(&host);
+    let tenant = tenant_context(tenant_id);
+    let request = request_context(tenant_id);
+    let auth = |user_id| OptionalAuthContext(Some(auth_context(tenant_id, user_id)));
+    assert!(
+        read_storefront_order_refunds(&runtime, &tenant, &request, auth(owner), order.id)
+            .await
+            .is_err(),
+        "without Payment the runtime must not read local storage"
+    );
+
+    let host = host.with_shared_value(PaymentOrderReadRuntime::new(probe.clone()));
+    let runtime = runtime.with_host_payment_ports(&host);
+    for caller in [auth(stranger), OptionalAuthContext(None)] {
+        assert!(
+            read_storefront_order_refunds(&runtime, &tenant, &request, caller, order.id)
+                .await
+                .is_err()
+        );
+    }
+    let (missing, count) =
+        read_storefront_order_refunds(&runtime, &tenant, &request, auth(owner), Uuid::new_v4())
+            .await
+            .unwrap();
+    assert!(missing.is_empty());
+    assert_eq!(count, 0);
+    assert!(
+        probe.calls.lock().unwrap().is_empty(),
+        "Payment is not read before Order admission"
+    );
+
+    let (refunds, count) =
+        read_storefront_order_refunds(&runtime, &tenant, &request, auth(owner), order.id)
+            .await
+            .unwrap();
+    assert_eq!(refunds.len(), 1);
+    assert_eq!(count, 1);
+    {
+        let calls = probe.calls.lock().unwrap();
+        let [(context, lookup)] = calls.as_slice() else {
+            panic!("expected one Payment lookup");
+        };
+        assert_eq!(lookup.order_id, order.id);
+        assert_eq!(lookup.page, 1);
+        assert_eq!(lookup.per_page, 50);
+        assert_eq!(context.actor.id, owner.to_string());
+        assert_eq!(context.tenant_id, tenant_id.to_string());
+        assert_eq!(context.correlation_id, request.correlation_id);
+    }
+    let foreign_host =
+        host.with_shared_value(PaymentOrderReadRuntime::new(Arc::new(NativeRefundRead {
+            tenant_id: Uuid::new_v4(),
+            calls: Mutex::new(vec![]),
+        })));
+    let foreign_runtime = runtime.with_host_payment_ports(&foreign_host);
+    let foreign =
+        read_storefront_order_refunds(&foreign_runtime, &tenant, &request, auth(owner), order.id)
+            .await
+            .expect_err("a foreign refund must never reach the storefront");
+    assert!(!foreign.retryable());
+}
+
 #[tokio::test]
 async fn legacy_manual_fulfillment_uses_order_owner_storage() {
     use rustok_commerce::services::{
