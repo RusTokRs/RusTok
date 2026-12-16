@@ -780,7 +780,7 @@ fn project_result_lifecycle(
                     }
                     let Some(use_node) = analysis.use_nodes[index] else {
                         #[cfg(test)]
-                        eprintln!("lifecycle unmapped local use: binding={binding:?} usage={usage:?}");
+                        eprintln!("lifecycle unmapped local use: binding={binding:?} resolution={:?} access={:?}", usage.resolution, usage.access);
                         incomplete = true;
                         consumed = true;
                         break;
