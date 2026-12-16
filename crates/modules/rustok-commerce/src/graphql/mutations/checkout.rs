@@ -289,6 +289,10 @@ impl CommerceCheckoutMutation {
                 db.clone(),
                 event_bus.clone(),
             ),
+        )
+        .with_host_stored_channel_admission(
+            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                .map(|inputs| inputs.host()),
         );
         let response = crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input(
             &runtime,

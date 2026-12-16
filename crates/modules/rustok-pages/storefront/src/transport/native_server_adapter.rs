@@ -18,7 +18,7 @@ pub async fn read_published_storefront_home(
 ) -> Option<crate::model::PublishedStorefrontHome> {
     let scope = trusted_storefront_pages_scope(locale, &[MODULE_SLUG]).await?;
     match scope.service
-        .storefront_home(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_deref(), scope.web_target.as_deref())
+        .storefront_home(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_ref())
         .await
     {
         Ok(home) => home.map(|home| crate::model::PublishedStorefrontHome {
@@ -39,7 +39,7 @@ pub async fn read_published_storefront_home(
 pub async fn read_published_storefront_category_layout(locale: &str) -> Option<PublishedLanding> {
     let scope = trusted_storefront_pages_scope(locale, &[MODULE_SLUG, "commerce", "product"]).await?;
     match scope.service
-        .storefront_category_layout(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_deref(), scope.web_target.as_deref())
+        .storefront_category_layout(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_ref())
         .await
     {
         Ok(artifact) => artifact.map(published_landing),
@@ -66,7 +66,7 @@ pub async fn read_published_storefront_section_home(
         return Ok(None);
     };
     match scope.service.storefront_section_home(
-        scope.tenant.id, section, &scope.locale, &scope.default_locale, scope.channel.as_deref(), scope.web_target.as_deref(),
+        scope.tenant.id, section, &scope.locale, &scope.default_locale, scope.channel.as_ref(),
     ).await {
         Ok(artifact) => Ok(artifact.map(published_landing)),
         Err(_) => {
@@ -127,7 +127,7 @@ pub async fn read_admitted_section_routes(
         }
     }
     let routes = read_section_routes(
-        host.db(), tenant.id, locales, if pages_enabled { selected.as_ref() } else { None },
+        Some(&host), tenant.id, locales, if pages_enabled { selected.as_ref() } else { None },
         blog_enabled, forum_enabled,
     ).await.map_err(|_| ())?;
     Ok(Some(AdmittedStorefrontSectionRoutes { routes, blog_enabled, forum_enabled }))
@@ -139,8 +139,7 @@ struct TrustedStorefrontPagesScope {
     tenant: rustok_api::TenantContext,
     locale: String,
     default_locale: String,
-    channel: Option<String>,
-    web_target: Option<String>,
+    channel: Option<rustok_pages::ChannelHomepageSelection>,
 }
 
 #[cfg(feature = "ssr")]
@@ -201,12 +200,14 @@ async fn admitted_storefront_pages_scope(
     let default_locale = normalize_tenant_fallback_locale(&tenant.default_locale);
     let events = host.shared_get::<TransactionalEventBus>().ok_or(())?;
     Ok(Some(TrustedStorefrontPagesScope {
-        service: rustok_pages::PageService::new(host.db_clone(), events),
+        service: rustok_pages::PageService::new(host.db_clone(), events)
+            .with_homepage_channel_host(Some(&host)),
         tenant,
         locale,
         default_locale,
-        channel,
-        web_target,
+        channel: request.channel_id.zip(channel).map(|(id, slug)| rustok_pages::ChannelHomepageSelection {
+            id, slug, web_domain: web_target,
+        }),
     }))
 }
 

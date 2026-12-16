@@ -11,7 +11,9 @@ use rustok_api::{
     graphql::{GraphQLError, GraphqlRuntimeInputs, require_module_enabled},
 };
 use rustok_cart::{CartStorefrontReadRequest, in_process_cart_storefront_port};
-use rustok_channel_ports::{CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort};
+use rustok_channel_ports::{
+    CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort, StoredChannelAdmissionPort,
+};
 use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 use rustok_fulfillment::{
     FulfillmentService, ListAllShippingOptionProjectionsRequest,
@@ -39,11 +41,11 @@ use crate::{
         product_mutation_actor,
     },
     storefront_channel::{
-        is_metadata_visible_for_public_channel, normalize_public_channel_slug,
+        is_metadata_visible_for_public_channel,
         public_channel_slug_from_request,
     },
     storefront_shipping::{
-        enrich_cart_delivery_groups, is_shipping_option_compatible_with_profiles,
+        enrich_cart_delivery_groups_from_options, is_shipping_option_compatible_with_profiles,
         load_cart_shipping_profile_slugs,
     },
 };
@@ -136,7 +138,6 @@ impl CommerceQuery {
         rustok_api::graphql::require_modules_enabled(ctx, &[MODULE_SLUG, PRODUCT_MODULE_SLUG]).await?;
         let tenant = ctx.data::<TenantContext>()?;
         let request = ctx.data::<RequestContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
         let host = ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
             .map(|inputs| inputs.host());
         if !tenant.is_active
@@ -156,7 +157,7 @@ impl CommerceQuery {
         if request.channel_id.is_some() && selected.is_none() {
             return Err(<FieldError as GraphQLError>::permission_denied("Shop channel is unavailable"));
         }
-        read_shop_routes(db, tenant.id, &locales, selected).await.map_err(|_| {
+        read_shop_routes(host, tenant.id, &locales, selected).await.map_err(|_| {
             <FieldError as GraphQLError>::internal_error("Shop addresses are unavailable")
         })
     }
@@ -674,6 +675,7 @@ impl CommerceQuery {
                     .await
                     .map_err(|error| async_graphql::Error::new(error.message))?;
                 ensure_storefront_cart_access(&cart, customer_id)?;
+                let saved_channel = resolve_cart_shipping_channel(ctx, tenant_id, &cart).await?;
                 let required_shipping_profiles =
                     load_cart_shipping_profile_slugs(db, tenant_id, &cart).await?;
                 (
@@ -687,7 +689,7 @@ impl CommerceQuery {
                         Some(cart.currency_code.clone()),
                     )
                     .await?,
-                    storefront_public_channel_slug_for_cart(&cart, ctx),
+                    saved_channel,
                     required_shipping_profiles,
                 )
             } else {
@@ -1091,18 +1093,41 @@ impl CommerceQuery {
         };
 
         ensure_storefront_cart_access(&cart, customer_id)?;
+        if cart.delivery_groups.is_empty() {
+            return Ok(Some(cart.into()));
+        }
         let request_context = ctx.data::<RequestContext>()?;
-        let public_channel_slug = storefront_public_channel_slug_for_cart(&cart, ctx)
-            .or_else(|| public_channel_slug_from_request(request_context));
-        let cart = enrich_cart_delivery_groups(
-            db,
+        let channel = resolve_cart_shipping_channel(ctx, tenant_id, &cart).await?;
+        let actor = ctx
+            .data_opt::<AuthContext>()
+            .map(|auth| rustok_api::PortActor::user(auth.user_id.to_string()))
+            .unwrap_or_else(|| rustok_api::PortActor::service("commerce-storefront-graphql"));
+        let owner_context = shipping_option_graphql_read_port_context(
             tenant_id,
-            cart,
-            public_channel_slug.as_deref(),
-            Some(request_context.locale.as_str()),
-            Some(tenant.default_locale.as_str()),
-        )
-        .await?;
+            "storefront_cart",
+            request_context.locale.as_str(),
+            channel.as_deref(),
+            Some(cart.id),
+            actor,
+        );
+        let shipping_option_read_runtime =
+            crate::graphql_runtime::shipping_option_read_runtime_for_current_graphql_scope(
+                db.clone(),
+            );
+        let options = shipping_option_read_runtime
+            .shipping_option_read_port()
+            .list_shipping_option_projections(
+                owner_context.clone(),
+                ListShippingOptionProjectionsRequest {
+                    requested_locale: Some(request_context.locale.clone()),
+                    tenant_default_locale: Some(tenant.default_locale.clone()),
+                },
+            )
+            .await
+            .map_err(|error| {
+                super::query_error_boundary::shipping_option_port_error(&owner_context, error)
+            })?;
+        let cart = enrich_cart_delivery_groups_from_options(cart, options, channel.as_deref());
         Ok(Some(cart.into()))
     }
 
@@ -3134,12 +3159,23 @@ fn request_public_channel_slug(ctx: &Context<'_>) -> Option<String> {
         .and_then(public_channel_slug_from_request)
 }
 
-fn storefront_public_channel_slug_for_cart(
-    cart: &crate::dto::CartResponse,
+pub(super) async fn resolve_cart_shipping_channel(
     ctx: &Context<'_>,
-) -> Option<String> {
-    normalize_public_channel_slug(cart.channel_slug.as_deref())
-        .or_else(|| request_public_channel_slug(ctx))
+    tenant_id: Uuid,
+    cart: &crate::dto::CartResponse,
+) -> Result<Option<String>> {
+    let channel_admission = ctx
+        .data_opt::<GraphqlRuntimeInputs>()
+        .and_then(|inputs| {
+            inputs.shared_get::<std::sync::Arc<dyn StoredChannelAdmissionPort>>()
+        });
+    crate::storefront_channel::resolve_cart_channel_with_port(
+        channel_admission.as_deref(),
+        &graphql_cart_port_context(tenant_id, cart.id),
+        cart,
+    )
+    .await
+    .map_err(super::query_error_boundary::shipping_channel_port_error)
 }
 
 async fn resolve_optional_storefront_customer_id(

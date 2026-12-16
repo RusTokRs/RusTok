@@ -1,14 +1,20 @@
 //! Channel-owned channel/target landing assignments. Pages owns the linked publication.
 use std::collections::BTreeMap;
 
-use rustok_api::TenantLocale;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait};
+use async_trait::async_trait;
+use rustok_api::{PortActorKind, PortContext, PortError, TenantLocale};
+use rustok_channel_ports::{
+    CHANNEL_HOMEPAGE_READ_CLAIM, ChannelHomepageAssignment, ChannelHomepageReadPort,
+    ChannelHomepageSelection, ChannelHomepageSlot,
+};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{ChannelError, ChannelResult, ChannelService, ChannelTargetType};
-use crate::entities::channel_target;
+use crate::entities::{channel, channel_target};
+use crate::services::channel_service::normalize_channel_slug;
 
 pub const HOMEPAGE_ASSIGNMENTS_KEY: &str = "pages_homepage_assignments";
 
@@ -66,6 +72,110 @@ impl ChannelHomepages {
         })?;
         object.insert(HOMEPAGE_ASSIGNMENTS_KEY.to_owned(), serde_json::to_value(self)?);
         Ok(settings)
+    }
+}
+
+pub fn in_process_homepage_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelHomepageReadPort> {
+    std::sync::Arc::new(ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelHomepageReadPort for ChannelService {
+    async fn read_homepage(
+        &self,
+        context: PortContext,
+        selected: Option<&ChannelHomepageSelection>,
+        slot: ChannelHomepageSlot,
+    ) -> Result<ChannelHomepageAssignment, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != PortActorKind::Service
+            || context.actor.id.trim().is_empty()
+            || !context.claims.iter().any(|claim| claim == CHANNEL_HOMEPAGE_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.homepage_read_forbidden",
+                "Channel homepage reads require the dedicated service grant",
+            ));
+        }
+        let tenant_id = crate::ports::parse_tenant_id(&context)?;
+        let deadline = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default());
+        let invalid = || PortError::validation(
+            "channel.homepage_read_invalid", "Invalid Channel homepage selection or deadline",
+        );
+        let locale = TenantLocale::new(&context.locale).map_err(|_| invalid())?.into_inner();
+        if deadline > std::time::Duration::from_secs(30)
+            || selected.is_some_and(|value| value.id.is_nil()
+                || !normalize_channel_slug(&value.slug).is_ok_and(|slug| slug == value.slug)
+                || value.web_domain.as_ref().is_some_and(|domain| domain.len() > 253))
+        {
+            return Err(invalid());
+        }
+        let section = match slot {
+            ChannelHomepageSlot::Site => "site",
+            ChannelHomepageSlot::Category => "category",
+            ChannelHomepageSlot::Shop => "shop",
+            ChannelHomepageSlot::Blog => "blog",
+            ChannelHomepageSlot::Forum => "forum",
+        };
+        tokio::time::timeout(
+            deadline, self.read_homepage_snapshot(tenant_id, selected, &locale, section),
+        ).await.map_err(|_| PortError::timeout(
+            "channel.homepage_read_timeout", "Channel homepage read timed out",
+        ))?.map_err(crate::ports::map_channel_error)
+    }
+}
+
+impl ChannelService {
+    async fn read_homepage_snapshot(
+        &self,
+        tenant_id: Uuid,
+        selected: Option<&ChannelHomepageSelection>,
+        locale: &str,
+        section: &str,
+    ) -> ChannelResult<ChannelHomepageAssignment> {
+        use ChannelHomepageAssignment::{Assigned, TenantWithoutChannels, Unassigned};
+
+        let scoped = channel::Entity::find().filter(channel::Column::TenantId.eq(tenant_id));
+        let Some(selected) = selected else {
+            let existing = scoped.select_only().column(channel::Column::Id)
+                .into_tuple::<Uuid>().one(&self.db).await?;
+            return Ok(if existing.is_some() { Unassigned } else { TenantWithoutChannels });
+        };
+
+        let txn = self.begin_resolution_snapshot().await?;
+        let row = scoped
+            .filter(channel::Column::Id.eq(selected.id))
+            .filter(channel::Column::Slug.eq(selected.slug.as_str()))
+            .filter(channel::Column::IsActive.eq(true))
+            .one(&txn).await?;
+        let Some(row) = row else {
+            txn.commit().await?;
+            return Ok(Unassigned);
+        };
+        let profile = ChannelHomepages::from_channel_settings(&row.settings)?;
+        let target = if let Some(domain) = selected.web_domain.as_deref()
+            .and_then(|value| ChannelTargetType::WebDomain.normalize_value(value))
+        {
+            channel_target::Entity::find()
+                .filter(channel_target::Column::TenantId.eq(tenant_id))
+                .filter(channel_target::Column::ChannelId.eq(row.id))
+                .filter(channel_target::Column::TargetType.eq("web_domain"))
+                .filter(channel_target::Column::Value.eq(domain))
+                .order_by_asc(channel_target::Column::CreatedAt)
+                .order_by_asc(channel_target::Column::Id)
+                .one(&txn).await?.map(|row| row.id)
+        } else {
+            None
+        };
+        txn.commit().await?;
+
+        let allow_locale_fallback = profile.explicit(target, locale, section).is_none()
+            && !profile.shared.get(locale).is_some_and(|entries| entries.contains_key(section));
+        Ok(profile.effective(target, locale, section)
+            .filter(|page_id| !page_id.is_nil())
+            .map_or(Unassigned, |page_id| Assigned { page_id, allow_locale_fallback }))
     }
 }
 

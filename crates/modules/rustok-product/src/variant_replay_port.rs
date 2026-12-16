@@ -15,7 +15,7 @@ use rustok_api::{PortActorKind, PortContext, PortError};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, QueryResult, Statement, Value};
 use uuid::Uuid;
 
-use crate::index_projection::{PRODUCT_VARIANT_ROW_SELECT, PRODUCT_VARIANT_ROWS_CTE};
+use crate::index_projection::{PRODUCT_VARIANT_ROWS_CTE, product_variant_row_select};
 use crate::{
     PRODUCT_VARIANT_REPLAY_READ_CLAIM, ProductVariantReplayEntry, ProductVariantReplayFields,
     ProductVariantReplayPage, ProductVariantReplayPort, ProductVariantReplayScan,
@@ -33,7 +33,8 @@ impl PostgresProductVariantReplay {
     }
 
     pub async fn verify_readable_schema(&self) -> Result<(), sea_orm::DbErr> {
-        let sql = format!("WITH {PRODUCT_VARIANT_ROWS_CTE}\n{PRODUCT_VARIANT_ROW_SELECT}\nLIMIT 0");
+        let select = product_variant_row_select();
+        let sql = format!("WITH {PRODUCT_VARIANT_ROWS_CTE}\n{select}\nLIMIT 0");
         self.db
             .query_all_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -77,8 +78,8 @@ impl PostgresProductVariantReplay {
         predicate: &str,
         parameters: Vec<Value>,
     ) -> Result<Vec<ProductVariantReplayEntry>, PortError> {
-        let sql =
-            format!("WITH {PRODUCT_VARIANT_ROWS_CTE}\n{PRODUCT_VARIANT_ROW_SELECT}\n{predicate}");
+        let select = product_variant_row_select();
+        let sql = format!("WITH {PRODUCT_VARIANT_ROWS_CTE}\n{select}\n{predicate}");
         let query = Statement::from_sql_and_values(
             DbBackend::Postgres,
             sql,
@@ -174,6 +175,15 @@ fn decode_row(
     let state = if column::<bool>(row, "is_deleted")? {
         ProductVariantReplayState::Deleted
     } else {
+        let axis_values: Vec<rustok_product_ports::VariantAxisValueInput> =
+            serde_json::from_value(column::<serde_json::Value>(row, "axis_values")?)
+                .map_err(|_| invalid_row())?;
+        let axis_count = usize::try_from(column::<i64>(row, "axis_count")?)
+            .map_err(|_| invalid_row())?;
+        if axis_count != axis_values.len() {
+            return Err(invalid_row());
+        }
+        rustok_product_ports::variant_axis_index_terms(&axis_values).map_err(|_| invalid_row())?;
         let fields = ProductVariantReplayFields {
             product_id: column(row, "product_id")?,
             sku: column(row, "sku")?,
@@ -186,6 +196,7 @@ fn decode_row(
             inventory_quantity: column(row, "inventory_quantity")?,
             weight_unit: column(row, "weight_unit")?,
             combination_identity: column(row, "combination_identity")?,
+            axis_values,
             position: column(row, "position")?,
         };
         if fields.product_id.is_nil()

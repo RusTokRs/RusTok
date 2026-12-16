@@ -191,10 +191,25 @@ pub mod module_event_dispatcher {
 
         if registry.contains("channel") {
             extensions.get_or_insert_with(|| {
+                rustok_channel::in_process_stored_channel_admission_port(db.clone())
+            });
+            extensions.get_or_insert_with(|| {
                 rustok_channel::in_process_public_module_read_port(db.clone())
             });
             extensions.get_or_insert_with(|| {
                 rustok_channel::in_process_storefront_module_admission_port(db.clone())
+            });
+            extensions.get_or_insert_with(|| {
+                rustok_channel::ports::in_process_locale_prefix_read_port(db.clone())
+            });
+            extensions.get_or_insert_with(|| {
+                rustok_channel::ports::in_process_section_routes_read_port(db.clone())
+            });
+            extensions.get_or_insert_with(|| {
+                rustok_channel::ports::in_process_shop_routes_read_port(db.clone())
+            });
+            extensions.get_or_insert_with(|| {
+                rustok_channel::homepage_assignments::in_process_homepage_read_port(db.clone())
             });
             extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_active_identity_read_port(db.clone())

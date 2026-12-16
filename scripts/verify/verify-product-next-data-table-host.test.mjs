@@ -37,9 +37,60 @@ function failuresAfter(mutate) {
 }
 
 const find = (failures, fragment) => failures.find((failure) => failure.includes(fragment));
+const PAGINATION_SOURCE = "apps/next-frontend/packages/rustok-product/src/catalog/pagination.ts";
+const STATIC_GRID_SOURCE = "UI/next/components/StaticGrid.tsx";
 
 test("the checked-in tree satisfies every table-host rule", () => {
   assert.deepEqual(evaluateHostRules(base), []);
+});
+
+test("an unfloored last-page calculation must reject empty totals and invalid page sizes before division", () => {
+  const original = base.files.get(PAGINATION_SOURCE);
+  assert.ok(original, "the Product pagination source must be collected");
+  for (const unguarded of [
+    original.replace(
+      "page < 1 || perPage < 1 || total < 1 || itemCount < 1",
+      "page < 1 || total < 1 || itemCount < 1",
+    ),
+    original.replace(
+      "page < 1 || perPage < 1 || total < 1 || itemCount < 1",
+      "page < 1 || perPage < 1 || itemCount < 1",
+    ),
+  ]) {
+    assert.notEqual(unguarded, original, "both positive bounds must exist in the baseline");
+    const failures = failuresAfter((files) => files.set(PAGINATION_SOURCE, unguarded));
+    assert.ok(
+      find(failures, PAGINATION_SOURCE + ": divides by a page size without clamping to one page or rejecting empty totals and invalid page sizes before division"),
+      "removing either division precondition must be rejected",
+    );
+  }
+});
+
+test("the static grid empty and expanded rows account for bulk selection", () => {
+  const original = base.files.get(STATIC_GRID_SOURCE);
+  assert.ok(original, "the shared StaticGrid source must be collected");
+  const withoutBulkColumn = original.replace(
+    "columns.length + (bulk ? 1 : 0)",
+    "columns.length",
+  );
+  assert.notEqual(withoutBulkColumn, original, "the bulk-aware span must exist in the baseline");
+  const failures = failuresAfter((files) => files.set(STATIC_GRID_SOURCE, withoutBulkColumn));
+  assert.ok(
+    find(failures, STATIC_GRID_SOURCE + ": empty and expanded rows must span visible columns and the optional bulk-selection column"),
+    "the span must include the optional bulk-selection column",
+  );
+});
+
+test("the static grid must use its shared span for both empty and expanded rows", () => {
+  const original = base.files.get(STATIC_GRID_SOURCE);
+  assert.ok(original, "the shared StaticGrid source must be collected");
+  const missingUse = original.replace("colSpan={colSpan}", "colSpan={1}");
+  assert.notEqual(missingUse, original, "the shared span must be used by the rows");
+  const failures = failuresAfter((files) => files.set(STATIC_GRID_SOURCE, missingUse));
+  assert.ok(
+    find(failures, STATIC_GRID_SOURCE + ": empty and expanded rows must span visible columns and the optional bulk-selection column"),
+    "both row types must use the computed span",
+  );
 });
 
 test("the paginated wrappers are one-liners over the shell with their own configuration", () => {

@@ -1,7 +1,7 @@
-//! D04.2 fixture consumer. The production lexical rule is not replaced.
+//! D04.2 dataflow consumer; activation is gated by hygiene policy.
 use std::{collections::{BTreeMap, BTreeSet}, ops::Range, path::Path};
 
-use syn::{Expr, spanned::Spanned};
+use syn::{Expr, spanned::Spanned, visit::Visit};
 
 use crate::{
     catalog::rule::{CHECK_THEN_UNWRAP, RUST_INVERTED_RESULT_GUARD,
@@ -137,6 +137,1165 @@ fn validation_result(mut expr: &Expr) -> bool {
     false
 }
 
+// D05.1: a separate fixture producer until the new rule has its own
+// parity review. Do not expand the nine-rule D04 approval set implicitly.
+#[cfg(test)]
+fn fail_open_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use std::cell::Cell;
+    use crate::catalog::rule::RUST_VALIDATION_FAIL_OPEN;
+    use dataflow::Classification::{Candidate, Unknown};
+
+    fn select(expr: &Expr) -> Option<&Expr> {
+        let Expr::MethodCall(call) = expr else { return None; };
+        if !call.attrs.is_empty() || call.turbofish.is_some()
+            || call.method != "unwrap_or" || call.args.len() != 1 { return None; }
+        let mut fallback = call.args.first()?;
+        for _ in 0..128 {
+            match fallback {
+                Expr::Paren(value) if value.attrs.is_empty() => fallback = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => fallback = &value.expr,
+                Expr::Lit(value) if value.attrs.is_empty()
+                    && matches!(&value.lit, syn::Lit::Bool(value) if value.value) =>
+                    return Some(call.receiver.as_ref()),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let classify = |expr: &Expr| {
+        if !validation_result(expr) { return Unknown; }
+        // A named validation-shaped call is not a resolved return-type
+        // contract. Keep may-origins, including across opaque effects.
+        match map.range(expr.span()) {
+            Some(range) => Candidate((range.start, range.end)),
+            None => { incomplete.set(true); Unknown }
+        }
+    };
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_completed_calls(&file, classify, None, select,
+        |expr, origins, conditional| {
+            let Expr::MethodCall(call) = expr else { incomplete.set(true); return; };
+            let (Some(anchor), Some(sink)) = (map.range(expr.span()), map.range(call.method.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= anchor.start);
+            for (start, end) in origins {
+                witnesses.push(super::parity_preview::Witness {
+                    key: (RUST_VALIDATION_FAIL_OPEN.id(), line),
+                    source: start..end, sink: sink.clone(), anchor: anchor.start,
+                    excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+                });
+            }
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.start));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
+// D05.1 filtered clone candidate. Keep the same narrow names and method
+// shapes as the legacy detector; only the local identity/order query widens.
+#[cfg(test)]
+fn filtered_query_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use std::cell::Cell;
+    use crate::catalog::rule::RUST_FILTERED_QUERY_NOT_EXECUTED;
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn query_name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if path.qself.is_some() || !path.attrs.is_empty() { return None; }
+        path.path.get_ident()
+    }
+    fn source(expr: &Expr) -> Option<&Expr> {
+        let Expr::MethodCall(filter) = peel(expr)? else { return None; };
+        if !filter.attrs.is_empty() || filter.turbofish.is_some() || filter.method != "filter"
+            || filter.args.len() != 1 { return None; }
+        let Expr::MethodCall(clone) = peel(&filter.receiver)? else { return None; };
+        if !clone.attrs.is_empty() || clone.turbofish.is_some() || clone.method != "clone"
+            || !clone.args.is_empty() { return None; }
+        let receiver = clone.receiver.as_ref();
+        matches!(query_name(receiver)?.to_string().as_str(), "query" | "select" | "base_query")
+            .then_some(receiver)
+    }
+    fn sink(expr: &Expr) -> Option<&Expr> {
+        let Expr::Try(tried) = peel(expr)? else { return None; };
+        if !tried.attrs.is_empty() { return None; }
+        let mut call = peel(&tried.expr)?;
+        if let Expr::Await(awaited) = call {
+            if !awaited.attrs.is_empty() { return None; }
+            call = peel(&awaited.base)?;
+        }
+        let Expr::MethodCall(call) = call else { return None; };
+        if !call.attrs.is_empty() || call.turbofish.is_some() || call.args.len() != 1
+            || query_name(call.args.first()?).is_none()
+            || !matches!(call.method.to_string().as_str(), "all" | "one" | "fetch_all" | "fetch_one" | "fetch_optional")
+        { return None; }
+        query_name(&call.receiver)?;
+        Some(call.receiver.as_ref())
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_unused_derivation(&file, source, sink,
+        |source, sink, conditional| {
+            let (Some(source), Some(sink)) = (map.range(source.span()), map.range(sink.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= sink.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (RUST_FILTERED_QUERY_NOT_EXECUTED.id(), line),
+                source, anchor: sink.start, sink,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
+// D05.1 direct delegations with bounded, transparent local preparation.
+// All modeled reads of a parameter suppress the omission candidate.
+#[cfg(test)]
+fn forwarding_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use std::cell::Cell;
+    use crate::catalog::rule::{RUST_FORWARDING_AUTHORITY_OMITTED, RUST_FORWARDING_QUERY_PARAMETER_OMITTED};
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if !path.attrs.is_empty() || path.qself.is_some() { return None; }
+        path.path.get_ident()
+    }
+    fn simple_value(expr: &Expr) -> bool {
+        let Some(expr) = peel(expr) else { return false; };
+        match expr {
+            Expr::Path(_) => name(expr).is_some(),
+            Expr::Lit(value) => value.attrs.is_empty(),
+            Expr::Reference(value) => value.attrs.is_empty() && value.mutability.is_none()
+                && name(&value.expr).is_some(),
+            Expr::MethodCall(call) => call.attrs.is_empty() && call.turbofish.is_none()
+                && call.method == "clone" && call.args.is_empty() && name(&call.receiver).is_some(),
+            _ => false,
+        }
+    }
+    fn select<'a>(signature: &'a syn::Signature, block: &'a syn::Block) -> Option<&'a Expr> {
+        if signature.abi.is_some() || signature.variadic.is_some()
+            || !signature.generics.params.is_empty() || signature.generics.where_clause.is_some() {
+            return None;
+        }
+        let mut input_count = 0usize;
+        for argument in &signature.inputs {
+            if let syn::FnArg::Typed(argument) = argument {
+                let syn::Pat::Ident(binding) = argument.pat.as_ref() else { return None; };
+                if !argument.attrs.is_empty() || !binding.attrs.is_empty() || binding.by_ref.is_some()
+                    || binding.subpat.is_some() || binding.ident.to_string().starts_with('_') {
+                    return None;
+                }
+                input_count += 1;
+            }
+        }
+        let (last, prefix) = block.stmts.split_last()?;
+        for statement in prefix {
+            let syn::Stmt::Local(local) = statement else { return None; };
+            let syn::Pat::Ident(binding) = &local.pat else { return None; };
+            let init = local.init.as_ref()?;
+            if !local.attrs.is_empty() || !binding.attrs.is_empty() || binding.by_ref.is_some()
+                || binding.subpat.is_some() || init.diverge.is_some() || !simple_value(&init.expr) {
+                return None;
+            }
+        }
+        let syn::Stmt::Expr(expr, ending) = last else { return None; };
+        let expr = match peel(expr)? {
+            Expr::Return(ret) if ret.attrs.is_empty() => peel(ret.expr.as_deref()?)?,
+            expr if ending.is_none() => expr,
+            _ => return None,
+        };
+        let expr = match expr {
+            Expr::Await(value) if value.attrs.is_empty() => peel(&value.base)?,
+            expr => expr,
+        };
+        let args = match expr {
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.method == signature.ident => {
+                let receiver = peel(&call.receiver)?;
+                let named_delegate = name(receiver).is_some_and(|receiver|
+                    matches!(receiver.to_string().as_str(), "inner" | "backend" | "service" | "port" |
+                        "repo" | "client" | "adapter" | "delegate"));
+                let self_field = matches!(receiver, Expr::Field(field) if field.attrs.is_empty()
+                    && name(&field.base).is_some_and(|name| name == "self")
+                    && matches!(&field.member, syn::Member::Named(_)));
+                if !named_delegate && !self_field { return None; }
+                &call.args
+            }
+            Expr::Call(call) if call.attrs.is_empty() => {
+                let Expr::Path(path) = peel(&call.func)? else { return None; };
+                if !path.attrs.is_empty() || path.qself.is_some() || path.path.segments.len() < 2
+                    || !path.path.segments.last().is_some_and(|part| part.ident == signature.ident)
+                    || path.path.segments.iter().any(|part| !matches!(&part.arguments, syn::PathArguments::None)) {
+                    return None;
+                }
+                &call.args
+            }
+            _ => return None,
+        };
+        (args.len() <= input_count && args.iter().all(simple_value)).then_some(expr)
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_unread_delegation_inputs(&file, select,
+        |signature, parameter, sink, conditional| {
+            let rule = match parameter.to_string().as_str() {
+                "tenant_id" | "actor_id" | "actor" | "principal" | "auth" | "auth_context" | "authorization" =>
+                    RUST_FORWARDING_AUTHORITY_OMITTED,
+                "filter" | "filters" | "sort" | "sort_by" | "order_by" | "pagination" | "page"
+                | "page_size" | "cursor" | "limit" | "offset" => RUST_FORWARDING_QUERY_PARAMETER_OMITTED,
+                _ => return,
+            };
+            let (Some(anchor), Some(source), Some(sink)) = (
+                map.range(signature.ident.span()), map.range(parameter.span()), map.range(sink.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= anchor.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (rule.id(), line), source, sink, anchor: anchor.start,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
+// Select arm-local source/sink AST identities with the same bounds for both
+// policy mapping rules. Actual reachability is decided by the shared CFG.
+#[cfg(test)]
+fn collect_mapping_arms<'ast>(
+    file: &'ast syn::File,
+    select: impl for<'a> FnMut(&'a syn::Arm) -> Option<(&'a Expr, &'a Expr)>,
+) -> (Vec<(&'ast syn::Pat, &'ast Expr, &'ast Expr)>, bool) {
+    use syn::visit::{self, Visit};
+    struct Arms<'ast, F> {
+        select: F,
+        pairs: Vec<(&'ast syn::Pat, &'ast Expr, &'ast Expr)>,
+        remaining: usize,
+        depth: usize,
+        incomplete: bool,
+    }
+    impl<'ast, F> Visit<'ast> for Arms<'ast, F>
+    where F: for<'a> FnMut(&'a syn::Arm) -> Option<(&'a Expr, &'a Expr)> {
+        fn visit_expr(&mut self, expr: &'ast Expr) {
+            if self.remaining == 0 || self.depth >= 128 {
+                self.incomplete = true;
+                return;
+            }
+            self.remaining -= 1;
+            self.depth += 1;
+            visit::visit_expr(self, expr);
+            self.depth -= 1;
+        }
+        fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+            if self.remaining == 0 {
+                self.incomplete = true;
+                return;
+            }
+            self.remaining -= 1;
+            // Syn 3 stores the match guard in the pattern itself.
+            if arm.attrs.is_empty() && !matches!(&arm.pat, syn::Pat::Guard(_))
+                && let Some((sink, argument)) = (self.select)(arm)
+            {
+                self.pairs.push((&arm.pat, sink, argument));
+            }
+            visit::visit_arm(self, arm);
+        }
+    }
+    let mut arms = Arms { select, pairs: Vec::new(), remaining: 65_536, depth: 0, incomplete: false };
+    arms.visit_file(file);
+    (arms.pairs, arms.incomplete)
+}
+
+// D05.1 explicit denial-variant mapping. Restrict the sink to the arm's
+// own tail/return, and let the existing local flow resolve its argument.
+#[cfg(test)]
+fn auth_error_mapping_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::RUST_AUTH_ERROR_AS_NOT_FOUND;
+    use std::cell::Cell;
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn variant(path: &syn::Path) -> Option<&syn::Ident> {
+        if path.segments.len() < 2 || path.segments.iter()
+            .any(|part| !matches!(&part.arguments, syn::PathArguments::None)) { return None; }
+        path.segments.last().map(|part| &part.ident)
+    }
+    fn denied(pattern: &syn::Pat) -> bool {
+        let pattern = match pattern {
+            syn::Pat::TupleStruct(value) if value.attrs.is_empty() && value.qself.is_none()
+                && value.path.is_ident("Err") && value.elems.len() == 1 =>
+                match value.elems.first() { Some(value) => value, None => return false },
+            value => value,
+        };
+        let path = match pattern {
+            syn::Pat::Path(value) if value.attrs.is_empty() && value.qself.is_none() => &value.path,
+            syn::Pat::TupleStruct(value) if value.attrs.is_empty() && value.qself.is_none()
+                && value.elems.iter().all(|p| matches!(p, syn::Pat::Wild(w) if w.attrs.is_empty())) =>
+                &value.path,
+            _ => return false,
+        };
+        variant(path).is_some_and(|name| matches!(name.to_string().as_str(),
+            "Forbidden" | "PermissionDenied" | "Unauthorized" | "Unauthenticated"))
+    }
+    fn not_found(expr: &Expr) -> bool {
+        let path = match expr {
+            Expr::Path(value) if value.attrs.is_empty() && value.qself.is_none() => &value.path,
+            Expr::Call(call) if call.attrs.is_empty() => {
+                let Some(Expr::Path(value)) = peel(&call.func) else { return false; };
+                if !value.attrs.is_empty() || value.qself.is_some() { return false; }
+                &value.path
+            }
+            _ => return false,
+        };
+        variant(path).is_some_and(|name| name == "NotFound")
+    }
+    fn tail(expr: &Expr) -> Option<(&Expr, &Expr)> {
+        let mut expr = peel(expr)?;
+        if let Expr::Block(block) = expr {
+            if !block.attrs.is_empty() || block.label.is_some() { return None; }
+            let (last, _) = block.block.stmts.split_last()?;
+            let syn::Stmt::Expr(value, ending) = last else { return None; };
+            expr = peel(value)?;
+            if ending.is_some() && !matches!(expr, Expr::Return(_)) { return None; }
+        }
+        if let Expr::Return(value) = expr {
+            if !value.attrs.is_empty() { return None; }
+            expr = peel(value.expr.as_deref()?)?;
+        }
+        let Expr::Call(call) = expr else { return None; };
+        let Expr::Path(path) = peel(&call.func)? else { return None; };
+        if !call.attrs.is_empty() || !path.attrs.is_empty() || path.qself.is_some()
+            || !path.path.is_ident("Err") || call.args.len() != 1 { return None; }
+        Some((expr, call.args.first()?))
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let (pairs, collection_incomplete) = collect_mapping_arms(&file, |arm| {
+        if denied(&arm.pat) { tail(&arm.body) } else { None }
+    });
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed || collection_incomplete);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_matched_value_origins(&file, &pairs, not_found,
+        |pattern, call, origin, conditional| {
+            let (Some(source), Some(sink), Some(_origin)) =
+                (map.range(pattern.span()), map.range(call.span()), map.range(origin.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= source.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (RUST_AUTH_ERROR_AS_NOT_FOUND.id(), line), anchor: source.start,
+                source, sink, excluded: !observed.ast.contains(&line),
+                conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.end, w.sink.start, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
+// D05.1 PermissionScope::None with a literal success or an arm-local
+// alias of success. No type or owner authorization policy is inferred.
+#[cfg(test)]
+fn fail_closed_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::FAIL_CLOSED;
+    use std::cell::Cell;
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn select(arm: &syn::Arm) -> Option<(&Expr, &Expr)> {
+        let syn::Pat::Path(pattern) = &arm.pat else { return None; };
+        if !pattern.attrs.is_empty() || pattern.qself.is_some()
+            || pattern.path.segments.len() != 2
+            || pattern.path.segments[0].ident != "PermissionScope"
+            || pattern.path.segments[1].ident != "None"
+            || pattern.path.segments.iter().any(|part| !matches!(&part.arguments, syn::PathArguments::None))
+        { return None; }
+        let mut value = peel(&arm.body)?;
+        if let Expr::Block(block) = value {
+            if !block.attrs.is_empty() || block.label.is_some() { return None; }
+            let (last, _) = block.block.stmts.split_last()?;
+            let syn::Stmt::Expr(expr, ending) = last else { return None; };
+            value = peel(expr)?;
+            if ending.is_some() && !matches!(value, Expr::Return(_)) { return None; }
+        }
+        if let Expr::Return(ret) = value {
+            if !ret.attrs.is_empty() { return None; }
+            value = peel(ret.expr.as_deref()?)?;
+        }
+        match value {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
+                let Expr::Path(path) = peel(&call.func)? else { return None; };
+                if !path.attrs.is_empty() || path.qself.is_some() || !path.path.is_ident("Ok") { return None; }
+                Some((value, call.args.first()?))
+            }
+            Expr::Path(path) if path.attrs.is_empty() && path.qself.is_none()
+                && path.path.get_ident().is_some() => Some((value, value)),
+            Expr::Lit(lit) if lit.attrs.is_empty() && matches!(&lit.lit, syn::Lit::Bool(_)) =>
+                Some((value, value)),
+            _ => None,
+        }
+    }
+    // Only bare true is a success by the legacy shape contract. Unit is
+    // accepted only as an Ok operand, not as a bare arm result.
+    fn success(expr: &Expr) -> bool {
+        matches!(expr, Expr::Lit(lit) if lit.attrs.is_empty()
+            && matches!(&lit.lit, syn::Lit::Bool(value) if value.value))
+            || matches!(expr, Expr::Tuple(tuple) if tuple.attrs.is_empty() && tuple.elems.is_empty())
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let (pairs, collection_incomplete) = collect_mapping_arms(&file, select);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed || collection_incomplete);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_matched_value_origins(&file, &pairs, success,
+        |pattern, value, origin, conditional| {
+            if matches!(origin, Expr::Tuple(_)) && !matches!(value, Expr::Call(_)) { return; }
+            let (Some(source), Some(sink)) = (map.range(pattern.span()), map.range(value.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= source.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (FAIL_CLOSED.id(), line), anchor: source.start, source, sink,
+                excluded: !observed.ast.contains(&line) || !observed.lexical_guard.contains(&line),
+                conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.end, w.sink.start, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
+// D05.1 identity fallback candidates. This does not replace the separate
+// post-hoc in-memory tenant isolation review under the same public ID.
+#[cfg(test)]
+fn identity_fallback_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::{NIL_IDENTITY_FALLBACK, TENANT_FALLBACK_LEAK};
+    use std::cell::Cell;
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    #[derive(Clone, Copy)]
+    enum Role { Tenant, Identity }
+    fn role(expr: &Expr) -> Option<Role> {
+        let ident = match expr {
+            Expr::Path(path) if path.attrs.is_empty() && path.qself.is_none() => path.path.get_ident()?,
+            Expr::Field(field) if field.attrs.is_empty() => {
+                let syn::Member::Named(name) = &field.member else { return None; };
+                name
+            }
+            _ => return None,
+        };
+        let name = ident.to_string();
+        match name.strip_suffix("_id").unwrap_or(&name) {
+            "tenant" => Some(Role::Tenant),
+            "seller" | "actor" | "user" | "channel" | "account" | "order" | "organization" | "owner" =>
+                Some(Role::Identity),
+            _ => None,
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Fallback { Uuid, Default }
+    fn factory(expr: &Expr, allow_path: bool) -> Option<Fallback> {
+        let path = match peel(expr)? {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.is_empty() => {
+                let Expr::Path(path) = peel(&call.func)? else { return None; };
+                path
+            }
+            Expr::Path(path) if allow_path => path,
+            _ => return None,
+        };
+        if !path.attrs.is_empty() || path.qself.is_some() || path.path.segments.iter()
+            .any(|part| !matches!(&part.arguments, syn::PathArguments::None)) { return None; }
+        let parts: Vec<_> = path.path.segments.iter().map(|p| p.ident.to_string()).collect();
+        let names: Vec<_> = parts.iter().map(String::as_str).collect();
+        match names.as_slice() {
+            ["Uuid", "nil" | "default"] | ["uuid", "Uuid", "nil" | "default"] => Some(Fallback::Uuid),
+            ["Default", "default"] | ["std" | "core", "default", "Default", "default"] => Some(Fallback::Default),
+            _ => None,
+        }
+    }
+    fn fallback(call: &syn::ExprMethodCall) -> Option<Fallback> {
+        if !call.attrs.is_empty() || call.turbofish.is_some() { return None; }
+        match (call.method.to_string().as_str(), call.args.len()) {
+            ("unwrap_or_default", 0) => Some(Fallback::Default),
+            ("unwrap_or", 1) => factory(call.args.first()?, false),
+            ("unwrap_or_else", 1) => {
+                let arg = peel(call.args.first()?)?;
+                if let Expr::Closure(value) = arg {
+                    if !value.attrs.is_empty() || value.asyncness.is_some() || !value.inputs.is_empty() {
+                        return None;
+                    }
+                    factory(&value.body, false)
+                } else { factory(arg, true) }
+            }
+            _ => None,
+        }
+    }
+    fn select(expr: &Expr) -> Option<&Expr> {
+        let Expr::MethodCall(call) = expr else { return None; };
+        fallback(call)?;
+        let mut receiver = peel(&call.receiver)?;
+        for _ in 0..128 {
+            match receiver {
+                Expr::MethodCall(inner) if inner.attrs.is_empty() && inner.turbofish.is_none()
+                    && inner.args.is_empty() && matches!(inner.method.to_string().as_str(),
+                        "as_ref" | "as_deref" | "copied" | "cloned") =>
+                    receiver = peel(&inner.receiver)?,
+                _ => return Some(receiver),
+            }
+        }
+        None
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let file_path = crate::source::report_path(path);
+    let ui = file_path.contains("/admin/") || file_path.contains("/storefront/");
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_named_call_origins(&file, select, role,
+        |expr, origin, role, conditional| {
+            let Expr::MethodCall(call) = expr else { incomplete.set(true); return; };
+            let Some(kind) = fallback(call) else { incomplete.set(true); return; };
+            let rule = match role {
+                Role::Tenant => TENANT_FALLBACK_LEAK,
+                Role::Identity if kind == Fallback::Uuid ||
+                    (call.method == "unwrap_or_default" && !ui) => NIL_IDENTITY_FALLBACK,
+                Role::Identity => return,
+            };
+            let (Some(source), Some(sink), Some(anchor)) =
+                (map.range(origin.span()), map.range(call.method.span()), map.range(expr.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= anchor.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (rule.id(), line), source, sink, anchor: anchor.start,
+                excluded: !observed.ast.contains(&line) || !observed.lexical_guard.contains(&line),
+                conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.start));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
+// D05.1: supplement direct field-shape checks with exact local field
+// snapshots. Direct-field diagnostics remain owned by the existing AST
+// checker; this preview reports only additional alias-based candidates.
+#[cfg(test)]
+fn identity_field_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::{RUST_IDENTITY_FIELD_SELF_CHECK, RUST_TENANT_FIELD_IDENTITY_MISMATCH};
+    use syn::visit::{self, Visit};
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn local(expr: &Expr) -> bool {
+        matches!(peel(expr), Some(Expr::Path(path)) if path.attrs.is_empty()
+            && path.qself.is_none() && path.path.get_ident().is_some())
+    }
+    fn field_role(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Field(field) = expr else { return None; };
+        if !field.attrs.is_empty() || !local(&field.base) { return None; }
+        let syn::Member::Named(name) = &field.member else { return None; };
+        matches!(name.to_string().as_str(), "tenant_id" | "organization_id" | "owner_id"
+            | "user_id" | "actor_id" | "account_id" | "channel_id" | "seller_id" | "order_id")
+            .then_some(name)
+    }
+    fn rejecting(guard: &syn::ExprIf) -> bool {
+        if !guard.attrs.is_empty() || guard.else_branch.is_some() { return false; }
+        let [syn::Stmt::Expr(Expr::Return(ret), _)] = guard.then_branch.stmts.as_slice() else { return false; };
+        if !ret.attrs.is_empty() { return false; }
+        let Some(Expr::Call(call)) = ret.expr.as_deref().and_then(peel) else { return false; };
+        call.attrs.is_empty() && call.args.len() == 1
+            && matches!(peel(&call.func), Some(Expr::Path(path)) if path.attrs.is_empty()
+                && path.qself.is_none() && path.path.is_ident("Err"))
+    }
+
+    enum Site {
+        Compare { left: usize, right: usize, anchor: proc_macro2::Span },
+        Tenant { operand: usize, anchor: proc_macro2::Span },
+    }
+    struct Sites<'ast> {
+        operands: Vec<&'ast Expr>,
+        sites: Vec<Site>,
+        remaining: usize,
+        depth: usize,
+        incomplete: bool,
+    }
+    impl<'ast> Visit<'ast> for Sites<'ast> {
+        fn visit_expr(&mut self, expr: &'ast Expr) {
+            if self.remaining == 0 || self.depth >= 128 {
+                self.incomplete = true;
+                return;
+            }
+            self.remaining -= 1;
+            self.depth += 1;
+            match expr {
+                Expr::If(guard) if rejecting(guard) => {
+                    if let Some(Expr::Binary(condition)) = peel(&guard.cond)
+                        && condition.attrs.is_empty()
+                        && matches!(condition.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_))
+                        && local(&condition.left) && local(&condition.right)
+                    {
+                        let left = self.operands.len();
+                        self.operands.push(&condition.left);
+                        let right = self.operands.len();
+                        self.operands.push(&condition.right);
+                        self.sites.push(Site::Compare { left, right, anchor: guard.span() });
+                    }
+                }
+                Expr::Struct(value) if value.attrs.is_empty()
+                    && value.fields.iter().all(|field| field.attrs.is_empty()) => {
+                    for field in &value.fields {
+                        if matches!(&field.member, syn::Member::Named(name) if name == "tenant_id")
+                            && local(&field.expr)
+                        {
+                            let operand = self.operands.len();
+                            self.operands.push(&field.expr);
+                            self.sites.push(Site::Tenant { operand, anchor: field.span() });
+                        }
+                    }
+                }
+                _ => {}
+            }
+            visit::visit_expr(self, expr);
+            self.depth -= 1;
+        }
+    }
+
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let mut sites = Sites { operands: Vec::new(), sites: Vec::new(), remaining: 65_536, depth: 0, incomplete: false };
+    sites.visit_file(&file);
+    let mut origins = BTreeMap::new();
+    let flow_incomplete = dataflow::visit_selected_field_origins(&file, &sites.operands,
+        |index, origin, conditional| { origins.insert(index, (origin, conditional)); });
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let mut incomplete = observed.parse_failed || sites.incomplete || flow_incomplete;
+    let mut witnesses = Vec::new();
+    for site in sites.sites {
+        let (rule, origin, anchor, conditional) = match site {
+            Site::Compare { left, right, anchor } => {
+                let (Some(&(left, left_conditional)), Some(&(right, right_conditional))) =
+                    (origins.get(&left), origins.get(&right)) else { continue; };
+                if !std::ptr::eq(left, right) || field_role(left).is_none() { continue; }
+                (RUST_IDENTITY_FIELD_SELF_CHECK, left, anchor, left_conditional || right_conditional)
+            }
+            Site::Tenant { operand, anchor } => {
+                let Some(&(origin, conditional)) = origins.get(&operand) else { continue; };
+                if !field_role(origin).is_some_and(|role| role != "tenant_id") { continue; }
+                (RUST_TENANT_FIELD_IDENTITY_MISMATCH, origin, anchor, conditional)
+            }
+        };
+        let (Some(source), Some(sink)) = (map.range(origin.span()), map.range(anchor))
+        else { incomplete = true; continue; };
+        let line = starts.partition_point(|start| *start <= sink.start);
+        witnesses.push(super::parity_preview::Witness {
+            key: (rule.id(), line), source, anchor: sink.start, sink,
+            excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+        });
+    }
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, incomplete)
+}
+
+// D05.2: discarded or unread mutation-shaped result before a reachable
+// successful exit. Operation names are advisory; no type/effect proof.
+#[cfg(test)]
+fn mutation_before_success_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::RUST_MUTATION_BEFORE_SUCCESS;
+    use std::cell::Cell;
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if !path.attrs.is_empty() || path.qself.is_some() { return None; }
+        path.path.get_ident()
+    }
+    fn select(expr: &Expr) -> bool {
+        let Some(mut expr) = peel(expr) else { return false; };
+        if let Expr::Await(value) = expr {
+            if !value.attrs.is_empty() { return false; }
+            let Some(base) = peel(&value.base) else { return false; };
+            expr = base;
+        }
+        let method = match expr {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1
+                && call.args.first().and_then(name).is_some() => name(&call.func),
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.args.len() == 1 && name(&call.receiver).is_some()
+                && call.args.first().and_then(name).is_some() => Some(&call.method),
+            _ => None,
+        };
+        method.is_some_and(|method| operation_name(method, &["save", "insert", "update", "delete", "remove", "persist"]))
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_results_before_success(&file, select,
+        |expr| returned_status(expr).or_else(|| result_status(expr)) == Some(true),
+        |source, exit, conditional, anchor| {
+            let (Some(source), Some(sink)) = (map.range(source.span()), map.range(exit.span()))
+            else { incomplete.set(true); return; };
+            let anchor = match anchor {
+                Some(span) => match map.range(span) {
+                    Some(range) => range.start,
+                    None => { incomplete.set(true); return; }
+                },
+                None => sink.start,
+            };
+            let line = starts.partition_point(|start| *start <= anchor);
+            witnesses.push(super::parity_preview::Witness {
+                key: (RUST_MUTATION_BEFORE_SUCCESS.id(), line), source, sink, anchor,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
+// D05.2: the same pair query serves repeated mutation and partial
+// mutation-sequence candidates. Names do not resolve resource identity.
+#[cfg(test)]
+fn ordered_mutations_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::{RUST_REPEATED_MUTATION, RUST_PARTIAL_MUTATION_SEQUENCE};
+    use std::cell::Cell;
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if !path.attrs.is_empty() || path.qself.is_some() { return None; }
+        path.path.get_ident()
+    }
+    struct Mutation<'a> {
+        method: &'a syn::Ident,
+        target: &'a Expr,
+        receiver: Option<&'a Expr>,
+        awaited: bool,
+    }
+    fn mutation(expr: &Expr) -> Option<Mutation<'_>> {
+        let Expr::Try(value) = peel(expr)? else { return None; };
+        if !value.attrs.is_empty() { return None; }
+        let mut expr = peel(&value.expr)?;
+        let awaited = if let Expr::Await(value) = expr {
+            if !value.attrs.is_empty() { return None; }
+            expr = peel(&value.base)?;
+            true
+        } else { false };
+        let (method, target, receiver) = match expr {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 =>
+                (name(&call.func)?, call.args.first()?, None),
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.args.len() == 1 && name(&call.receiver).is_some() =>
+                (&call.method, call.args.first()?, Some(call.receiver.as_ref())),
+            _ => return None,
+        };
+        name(target)?;
+        operation_name(method, &["save", "insert", "update", "delete", "remove", "persist"])
+            .then_some(Mutation { method, target, receiver, awaited })
+    }
+    fn select(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+        let mutation = mutation(expr)?;
+        Some((mutation.target, mutation.receiver))
+    }
+    fn transaction(receiver: &Expr) -> bool {
+        name(receiver).is_some_and(|name| matches!(name.to_string().as_str(), "tx" | "txn" | "transaction"))
+    }
+
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_ordered_mutations(&file, select,
+        |first, second, same_receiver, conditional| {
+            let (Some(left), Some(right)) = (mutation(first), mutation(second)) else {
+                incomplete.set(true);
+                return;
+            };
+            let rule = if same_receiver && left.method == right.method && left.awaited == right.awaited {
+                RUST_REPEATED_MUTATION
+            } else if !same_receiver && left.receiver.zip(right.receiver)
+                .is_some_and(|(left, right)| name(left) != name(right) && !transaction(left) && !transaction(right)) {
+                RUST_PARTIAL_MUTATION_SEQUENCE
+            } else { return; };
+            let (Some(source), Some(sink)) = (map.range(first.span()), map.range(second.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= sink.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (rule.id(), line), source, anchor: sink.start, sink,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
+// D05.2: a success-shaped named field write before a distinct fallible
+// mutation. The CFG query requires stable local identities, no observed
+// receiver alias and no intervening effects; names remain advisory only.
+#[cfg(test)]
+fn success_before_mutation_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::RUST_SUCCESS_BEFORE_MUTATION;
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if !path.attrs.is_empty() || path.qself.is_some() { return None; }
+        path.path.get_ident()
+    }
+    fn mutation_name(method: &syn::Ident) -> bool {
+        let method = method.to_string();
+        ["save", "insert", "update", "delete", "remove", "persist"]
+            .iter().any(|prefix| method == *prefix
+                || method.strip_prefix(*prefix).is_some_and(|suffix| suffix.starts_with('_')))
+    }
+    fn success(assign: &syn::ExprAssign) -> Option<&Expr> {
+        if !assign.attrs.is_empty()
+            || !matches!(peel(&assign.right), Some(Expr::Lit(value))
+                if value.attrs.is_empty() && matches!(&value.lit, syn::Lit::Bool(value) if value.value)) {
+            return None;
+        }
+        let Expr::Field(field) = peel(&assign.left)? else { return None; };
+        let syn::Member::Named(member) = &field.member else { return None; };
+        if !field.attrs.is_empty()
+            || !matches!(member.to_string().as_str(),
+                "completed" | "committed" | "saved" | "success" | "is_complete" | "is_saved")
+            || name(&field.base).is_none() {
+            return None;
+        }
+        Some(&field.base)
+    }
+    fn mutation(expr: &Expr) -> Option<(&Expr, Option<&Expr>, Option<&Expr>)> {
+        let Expr::Try(tried) = peel(expr)? else { return None; };
+        if !tried.attrs.is_empty() { return None; }
+        let mut inner = peel(&tried.expr)?;
+        let awaited = if let Expr::Await(value) = inner {
+            if !value.attrs.is_empty() { return None; }
+            let outer = inner;
+            inner = peel(&value.base)?;
+            Some(outer)
+        } else { None };
+        let (method, target, receiver) = match inner {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 =>
+                (name(&call.func)?, call.args.first()?, None),
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.args.len() == 1 =>
+                (&call.method, call.args.first()?, Some(call.receiver.as_ref())),
+            _ => return None,
+        };
+        if name(target).is_none() || receiver.is_some_and(|receiver| name(receiver).is_none())
+            || !mutation_name(method) {
+            return None;
+        }
+        Some((inner, awaited, receiver))
+    }
+
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_success_before_mutations(&file, success, mutation,
+        |source, sink, conditional| {
+            let (Some(source), Some(sink)) = (map.range(source.span()), map.range(sink.span()))
+            else { return; };
+            let line = starts.partition_point(|start| *start <= sink.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (RUST_SUCCESS_BEFORE_MUTATION.id(), line),
+                source, anchor: sink.start, sink,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || observed.parse_failed)
+}
+
+// D05.2: transaction finalization followed by another operation on the
+// same root-local transaction binding. This is a lifecycle review candidate,
+// not a resolved transaction type or proof of an invalid API reuse.
+#[cfg(test)]
+fn transaction_after_finalization_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::RUST_TRANSACTION_AFTER_FINALIZATION;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Kind { Finalize, Mutate }
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if !path.attrs.is_empty() || path.qself.is_some() { return None; }
+        path.path.get_ident()
+    }
+    fn transaction(expr: &Expr) -> bool {
+        name(expr).is_some_and(|name| matches!(name.to_string().as_str(), "tx" | "txn" | "transaction"))
+    }
+    fn operation(expr: &Expr) -> Option<(&syn::Ident, &Expr, Kind)> {
+        let Expr::Try(tried) = peel(expr)? else { return None; };
+        if !tried.attrs.is_empty() { return None; }
+        let mut call = peel(&tried.expr)?;
+        if let Expr::Await(awaited) = call {
+            if !awaited.attrs.is_empty() { return None; }
+            call = peel(&awaited.base)?;
+        }
+        let Expr::MethodCall(call) = call else { return None; };
+        if !call.attrs.is_empty() || call.turbofish.is_some() { return None; }
+        let kind = if call.args.is_empty()
+            && matches!(call.method.to_string().as_str(), "commit" | "rollback") {
+            Kind::Finalize
+        } else if call.args.len() == 1
+            && matches!(call.method.to_string().as_str(), "save" | "insert" | "update" | "delete" | "remove" | "persist")
+            && name(call.args.first()?).is_some() {
+            Kind::Mutate
+        } else { return None; };
+        Some((&call.method, &call.receiver, kind))
+    }
+    fn select(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+        let (_, receiver, _) = operation(expr)?;
+        transaction(receiver).then_some((receiver, None))
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_ordered_mutations(&file, select,
+        |first, second, same_receiver, conditional| {
+            let (Some((_, left, left_kind)), Some((_, right, right_kind))) =
+                (operation(first), operation(second)) else { return; };
+            if !same_receiver || !transaction(left) || !transaction(right)
+                || name(left) != name(right) || left_kind != Kind::Finalize
+                || !matches!(right_kind, Kind::Finalize | Kind::Mutate) {
+                return;
+            }
+            let (Some(source), Some(sink)) = (map.range(first.span()), map.range(second.span()))
+            else { return; };
+            let line = starts.partition_point(|start| *start <= sink.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (RUST_TRANSACTION_AFTER_FINALIZATION.id(), line),
+                source, anchor: sink.start, sink,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete)
+}
+
+// D05.2: retry on every error without visible classification. The first
+// result and retry operands must retain exact local identities.
+#[cfg(test)]
+fn retry_unclassified_mutation_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::RUST_RETRY_UNCLASSIFIED_MUTATION;
+
+    struct Mutation<'a> {
+        method: &'a syn::Ident,
+        target: &'a Expr,
+        receiver: Option<&'a Expr>,
+        awaited: bool,
+    }
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if !path.attrs.is_empty() || path.qself.is_some() { return None; }
+        path.path.get_ident()
+    }
+    fn mutation(expr: &Expr, retry: bool) -> Option<Mutation<'_>> {
+        let mut value = peel(expr)?;
+        if retry {
+            let Expr::Try(tried) = value else { return None; };
+            if !tried.attrs.is_empty() { return None; }
+            value = peel(&tried.expr)?;
+        }
+        let awaited = if let Expr::Await(awaited) = value {
+            if !awaited.attrs.is_empty() { return None; }
+            value = peel(&awaited.base)?;
+            true
+        } else { false };
+        let (method, target, receiver) = match value {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 =>
+                (name(&call.func)?, call.args.first()?, None),
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.args.len() == 1 && name(&call.receiver).is_some() =>
+                (&call.method, call.args.first()?, Some(call.receiver.as_ref())),
+            _ => return None,
+        };
+        name(target)?;
+        operation_name(method, &["save", "insert", "update", "delete", "remove", "persist"])
+            .then_some(Mutation { method, target, receiver, awaited })
+    }
+    fn select_initial(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+        let call = mutation(expr, false)?;
+        Some((call.target, call.receiver))
+    }
+    fn select_retry(expr: &Expr) -> Option<(&Expr, Option<&Expr>)> {
+        let call = mutation(expr, true)?;
+        Some((call.target, call.receiver))
+    }
+    fn select_guard(guard: &syn::ExprIf) -> Option<&Expr> {
+        if !guard.attrs.is_empty() || guard.else_branch.is_some() { return None; }
+        let Expr::MethodCall(check) = peel(&guard.cond)? else { return None; };
+        if !check.attrs.is_empty() || check.turbofish.is_some() || !check.args.is_empty()
+            || check.method != "is_err" { return None; }
+        Some(&check.receiver)
+    }
+
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_unclassified_retries(&file, select_initial, select_guard, select_retry,
+        |source, retry, target_same, receiver_same, conditional| {
+            let (Some(first), Some(second)) = (mutation(source, false), mutation(retry, true)) else { return; };
+            if first.method != second.method || first.awaited != second.awaited
+                || !target_same || !receiver_same { return; }
+            let (Some(source), Some(sink)) = (map.range(source.span()), map.range(retry.span()))
+            else { return; };
+            let line = starts.partition_point(|start| *start <= sink.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (RUST_RETRY_UNCLASSIFIED_MUTATION.id(), line),
+                source, anchor: sink.start, sink,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete)
+}
+
 // Narrow one-argument call shapes, like the legacy adjacent-statement
 // rules. Select the original AST operand, never a reconstructed name.
 fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
@@ -240,12 +1399,69 @@ fn operation_target(expr: &Expr) -> Option<&Expr> {
     Some(receiver)
 }
 
+#[derive(Default)]
+struct LegacyPairKeys {
+    replacements: BTreeSet<(usize, usize, usize, usize)>,
+    stale: Vec<(Range<usize>, Range<usize>)>,
+}
+
+fn range_contains(outer: &Range<usize>, inner: &Range<usize>) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end && inner.start < inner.end
+}
+
+// The CFG preview must preserve the exact legacy statement-shape contract
+// until each rule is independently approved for producer cutover.
+fn legacy_pair_keys(file: &syn::File, map: &SourceMap<'_>) -> LegacyPairKeys {
+    struct Collector<'map, 'source> {
+        map: &'map SourceMap<'source>,
+        pairs: LegacyPairKeys,
+    }
+
+    impl<'ast, 'map, 'source> Visit<'ast> for Collector<'map, 'source> {
+        fn visit_block(&mut self, block: &'ast syn::Block) {
+            for pair in block.stmts.windows(2) {
+                if let Some((source, replacement)) =
+                    super::ast::validation_result_replacement(&pair[0], &pair[1])
+                    && let (Some(source), Some(replacement)) =
+                        (self.map.range(source.span()), self.map.range(replacement.span()))
+                {
+                    self.pairs.replacements.insert((
+                        source.start, source.end, replacement.start, replacement.end,
+                    ));
+                }
+            }
+
+            for index in 0..block.stmts.len().saturating_sub(1) {
+                if let Some((guard, target)) = super::ast::stale_validation_pair(
+                    &block.stmts[index],
+                    &block.stmts[index + 1],
+                    &block.stmts[index + 2..],
+                ) && let (Some(guard), Some(target)) =
+                    (self.map.range(guard.span()), self.map.range(target.span()))
+                {
+                    self.pairs.stale.push((guard, target));
+                }
+            }
+            syn::visit::visit_block(self, block);
+        }
+    }
+
+    let mut collector = Collector {
+        map,
+        pairs: LegacyPairKeys::default(),
+    };
+    collector.visit_file(file);
+    collector.pairs
+}
+
 fn preview(original: &str) -> Result<Preview, syn::Error> {
     let file = syn::parse_file(original)?;
     let Some(map) = SourceMap::new(original, &file) else {
         return Ok(Preview { incomplete: true, ..Preview::default() });
     };
     let mut result = Preview::default();
+    let diagnostic = original.starts_with("fn f(value: Option<u8>)");
+    let legacy_pairs = legacy_pair_keys(&file, &map);
     let incomplete = dataflow::visit_guarded_receivers(&file, guard_receiver, sink_receiver,
         |guard, sink, outcome, uncertain, conditional, if_anchor| {
             let (rule_id, sink_span) = match sink {
@@ -263,7 +1479,10 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 }
                 _ => return,
             };
-            let (Some(guard), Some(sink)) = (map.range(guard.span()), map.range(sink_span)) else {
+            let guard_range = map.range(guard.span());
+            let sink_range = map.range(sink_span);
+            if diagnostic { eprintln!("PREVIEW guard ranges guard={guard_range:?} sink={sink_range:?}"); }
+            let (Some(guard), Some(sink)) = (guard_range, sink_range) else {
                 result.incomplete = true;
                 return;
             };
@@ -278,6 +1497,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             } else { guard.start };
             result.candidates.push(Candidate { rule_id, guard, anchor, sink, outcome, uncertain, conditional });
         });
+    if diagnostic { eprintln!("PREVIEW guarded incomplete={incomplete} candidates={}", result.candidates.len()); }
     result.incomplete |= incomplete;
     let lifecycle_incomplete = dataflow::visit_result_lifecycle(&file, validation_result,
         |expr| returned_status(expr).or_else(|| result_status(expr)) == Some(true),
@@ -304,6 +1524,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             };
             result.lifecycle.push(LifecycleCandidate { rule_id, source, success, anchor, conditional });
         });
+    if diagnostic { eprintln!("PREVIEW lifecycle incomplete={lifecycle_incomplete} candidates={}", result.lifecycle.len()); }
     result.incomplete |= lifecycle_incomplete;
     let targets_incomplete = dataflow::visit_ordered_targets(&file,
         |guard| rejecting_target(guard).map(|(_, target)| target),
@@ -331,8 +1552,19 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 result.incomplete = true;
                 return;
             };
+            if rule_id == RUST_STALE_VALIDATION.id()
+                && !legacy_pairs.stale.iter().any(
+                    |(legacy_guard, legacy_operation)| {
+                        range_contains(legacy_guard, &guard)
+                            && range_contains(legacy_operation, &operation)
+                    },
+                )
+            {
+                return;
+            }
             result.targets.push(TargetCandidate { rule_id, guard, operation, conditional });
         });
+    if diagnostic { eprintln!("PREVIEW targets incomplete={targets_incomplete} candidates={}", result.targets.len()); }
     result.incomplete |= targets_incomplete;
     let replacements_incomplete = dataflow::visit_replaced_results(&file, validation_result,
         |mut expr| {
@@ -353,11 +1585,17 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 result.incomplete = true;
                 return;
             };
+            if !legacy_pairs.replacements.contains(&(
+                source.start, source.end, replacement.start, replacement.end,
+            )) {
+                return;
+            }
             result.replacements.push(LifecycleCandidate {
                 rule_id: RUST_VALIDATION_RESULT_REPLACED.id(), source, success: Some(replacement),
                 anchor: anchor.start, conditional,
             });
         });
+    if diagnostic { eprintln!("PREVIEW replacements incomplete={replacements_incomplete} candidates={}", result.replacements.len()); }
     result.incomplete |= replacements_incomplete;
     result.replacements.sort_by_key(|candidate| (candidate.source.start,
         candidate.success.as_ref().map(|range| range.start)));
@@ -379,7 +1617,73 @@ pub(super) const RULES: [&str; 8] = [
     "P-RUST-VALIDATION-RESULT-REPLACED", "P-RUST-STALE-VALIDATION",
 ];
 
-use super::parity_preview::{Key, Observed, Witness};
+use super::{Confidence, Evidence, Finding, Severity, flow_diagnostics, parity_preview::{Key, Observed, Witness}};
+
+// Build the existing public contract from the selected source/sink pair,
+// not from a legacy Finding. Rule variants with different messages must
+// remain distinguishable even when their public rule IDs are identical.
+fn metadata(rule: &str, source: &str, sink: &str)
+    -> Option<(&'static str, Severity, String, String, Evidence)>
+{
+    if rule == CHECK_THEN_UNWRAP.id() {
+        let guard: Expr = syn::parse_str(source).ok()?;
+        let (call, _) = predicate(&guard)?;
+        if !matches!(call.method.to_string().as_str(), "is_some" | "is_ok")
+            || !matches!(sink, "unwrap" | "expect") { return None; }
+        let Expr::Path(receiver) = call.receiver.as_ref() else { return None; };
+        if receiver.qself.is_some() { return None; }
+        let var = receiver.path.get_ident()?.to_string();
+        if !var.as_bytes().first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            || !var.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') { return None; }
+        let (name, severity, message, fix) = flow_diagnostics::check_then_unwrap(&var);
+        return Some((name, severity, message, fix, Evidence::Lexical));
+    }
+    let contract = match rule {
+        id if id == RUST_INVERTED_RESULT_GUARD.id() => flow_diagnostics::INVERTED_RESULT_GUARD,
+        id if id == RUST_IGNORED_VALIDATION_RESULT.id() => flow_diagnostics::IGNORED_VALIDATION_RESULT,
+        id if id == RUST_VALIDATION_BEFORE_SUCCESS.id() => flow_diagnostics::VALIDATION_BEFORE_SUCCESS,
+        id if id == RUST_GUARD_TARGET_MISMATCH.id() => {
+            let operation: Expr = syn::parse_str(sink).ok()?;
+            match operation {
+                Expr::Try(_) => flow_diagnostics::ADMISSION_TARGET_MISMATCH,
+                Expr::MethodCall(call) if call.method == "unwrap" || call.method == "expect" => flow_diagnostics::UNWRAP_TARGET_MISMATCH,
+                _ => return None,
+            }
+        }
+        id if id == RUST_MUTATION_BEFORE_VALIDATION.id() => flow_diagnostics::MUTATION_BEFORE_VALIDATION,
+        id if id == RUST_VALIDATION_RESULT_REPLACED.id() => flow_diagnostics::VALIDATION_RESULT_REPLACED,
+        id if id == RUST_STALE_VALIDATION.id() => flow_diagnostics::STALE_VALIDATION,
+        _ => return None,
+    };
+    Some((contract.name, contract.severity, contract.message.to_owned(), contract.fix.to_owned(), Evidence::Ast))
+}
+
+// Keep projection per rule so an invalid witness in another rule cannot
+// disable independently reviewed diagnostics.
+pub(super) fn project_findings(path: &Path, original: &str, rule: &str, witnesses: &[Witness])
+    -> Option<Vec<Finding>>
+{
+    if !RULES.contains(&rule) { return None; }
+    let views = crate::source::lex(original);
+    let lines = views.lines();
+    let file = crate::source::report_path(path);
+    let mut findings = BTreeMap::new();
+    for witness in witnesses.iter().filter(|w| w.key.0 == rule && !w.excluded) {
+        let line = lines.get(witness.key.1.checked_sub(1)?)?;
+        if witness.anchor < line.start || witness.anchor >= line.start + line.original.len()
+            || !original.is_char_boundary(witness.anchor) { return None; }
+        let source = original.get(witness.source.clone()).filter(|s| !s.is_empty())?;
+        let sink = original.get(witness.sink.clone()).filter(|s| !s.is_empty())?;
+        let (rule_name, severity, message, fix, evidence) = metadata(rule, source, sink)?;
+        let finding = Finding {
+            pattern_id: witness.key.0, rule_name, severity, confidence: Confidence::Heuristic,
+            file: file.clone(), line: witness.key.1, content: line.code.trim().to_owned(),
+            message, suggested_fix: Some(fix), evidence,
+        };
+        if findings.insert(finding.line, finding).is_some() { return None; }
+    }
+    Some(findings.into_values().collect())
+}
 
 #[derive(Debug, Default)]
 pub(super) struct Parity {
@@ -396,6 +1700,7 @@ pub(super) struct Parity {
 // Compare rule ID and the legacy-oriented source anchor, not just line.
 // Preserve the raw byte ranges in Preview and count multiple witnesses
 // separately. Anchor differences are visible deltas, never coerced matches.
+#[cfg(test)]
 fn compare_fixture_at(path: &Path, original: &str) -> Parity {
     let observed = Observed::scan(path, original);
     compare_observed(original, &observed)
@@ -454,6 +1759,23 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
         conditional: conditional_keys,
         incomplete: preview.incomplete || observed.parse_failed,
     }
+}
+
+#[cfg(test)]
+fn assert_rule_parity(parity: &Parity, rule: &str) {
+    assert!(!parity.incomplete, "{parity:?}");
+    assert!(
+        parity.legacy_only.iter().all(|(id, _)| *id != rule),
+        "{parity:?}"
+    );
+    assert!(
+        parity.preview_only.iter().all(|(id, _)| *id != rule),
+        "{parity:?}"
+    );
+    assert!(
+        parity.multiple_evidence.iter().all(|((id, _), _)| *id != rule),
+        "{parity:?}"
+    );
 }
 
 #[test]
@@ -576,8 +1898,9 @@ fn opposite_result_returns_reuse_rule_identity_and_predicate_polarity() {
 }"#;
     let result = preview(text).unwrap();
     assert!(!result.incomplete);
-    // Earlier guards can dominate subsequent returns; inspect the direct
-    // condition/return pairs independently of other review candidates.
+    // Only the three direct then-return pairs are relevant. Earlier
+    // guards must not produce additional witnesses for later returns.
+    assert_eq!(result.candidates.len(), 3, "{:?}", result.candidates);
     for (guard, sink) in [("value.is_err()", "return Ok(())"), ("!value.is_ok()", "return Ok(())"),
         ("value.is_ok()", "return Err(error)")] {
         assert!(result.candidates.iter().any(|candidate|
@@ -586,6 +1909,31 @@ fn opposite_result_returns_reuse_rule_identity_and_predicate_polarity() {
             && &text[candidate.guard.clone()] == guard
             && &text[candidate.sink.clone()] == sink));
     }
+}
+
+#[test]
+fn unrelated_later_returns_are_not_owned_by_a_dominating_guard() {
+    let text = r#"fn f(value: Result<(), E>, flag: bool) -> Result<(), E> {
+    if value.is_err() { return Err(error); }
+    if flag { return Err(other_error); }
+    return Err(last_error);
+}
+fn g(value: Result<(), E>, flag: bool) -> Result<(), E> {
+    if value.is_ok() {
+        if flag { return Err(error); }
+    }
+    Ok(())
+}
+fn h(value: Result<(), E>) -> Result<(), E> {
+    if value.is_err() { return Ok(()); }
+    return Err(error);
+}"#;
+    let result = preview(text).unwrap();
+    let candidates: Vec<_> = result.candidates.iter()
+        .filter(|candidate| candidate.rule_id == RUST_INVERTED_RESULT_GUARD.id()).collect();
+    assert_eq!(candidates.len(), 1, "{candidates:?}");
+    assert_eq!(&text[candidates[0].sink.clone()], "return Ok(())");
+    assert_eq!(candidates[0].guard.start, text.rfind("value.is_err()").unwrap());
 }
 
 #[test]
@@ -841,7 +2189,6 @@ fn separate_execution_roots_do_not_share_target_identities() {
 fn validation_result_replacement_tracks_assignment_and_same_scope_shadow() {
     let text = r#"fn f(input: Input) {
     let mut decision = validate(input);
-    let gap = 1;
     decision = true;
 }
 fn g(input: Input) {
@@ -854,6 +2201,33 @@ fn g(input: Input) {
         candidate.rule_id == RUST_VALIDATION_RESULT_REPLACED.id()));
     assert_eq!(&text[result.replacements[0].success.clone().unwrap()], "true");
     assert_eq!(&text[result.replacements[1].success.clone().unwrap()], "false");
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_VALIDATION_RESULT_REPLACED.id());
+    assert!(parity.shared.contains(&(RUST_VALIDATION_RESULT_REPLACED.id(), 3)), "{parity:?}");
+    assert!(parity.shared.contains(&(RUST_VALIDATION_RESULT_REPLACED.id(), 6)), "{parity:?}");
+}
+
+#[test]
+fn validation_result_replacement_respects_legacy_statement_boundaries() {
+    let text = r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    let gap = 1;
+    decision = true;
+}
+fn g(input: Input) {
+    let decision = validate(input);
+    { let decision = false; }
+}
+fn h(input: Input) {
+    let decision = validate(input);
+    return;
+    let decision = false;
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.replacements.is_empty());
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_VALIDATION_RESULT_REPLACED.id());
+    assert!(parity.shared.iter().all(|(id, _)| *id != RUST_VALIDATION_RESULT_REPLACED.id()));
 }
 
 #[test]
@@ -870,6 +2244,8 @@ fn g(input: Input) {
     let decision = true;
 }"#;
     assert!(preview(text).unwrap().replacements.is_empty());
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_VALIDATION_RESULT_REPLACED.id());
 }
 
 #[test]
@@ -889,6 +2265,10 @@ fn g(input: u8) -> Result<(), E> {
     let result = preview(text).unwrap();
     assert_eq!(result.targets.len(), 2);
     assert!(result.targets.iter().all(|candidate| candidate.rule_id == RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
+    assert!(parity.shared.contains(&(RUST_STALE_VALIDATION.id(), 4)), "{parity:?}");
+    assert!(parity.shared.contains(&(RUST_STALE_VALIDATION.id(), 10)), "{parity:?}");
 }
 
 #[test]
@@ -908,6 +2288,8 @@ fn g(mut input: Input, other: Input, flag: bool) -> Result<(), E> {
 }"#;
     assert!(preview(text).unwrap().targets.iter().all(|candidate|
         candidate.rule_id != RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
 }
 
 #[test]
@@ -920,6 +2302,39 @@ fn same_value_self_assignment_is_not_selected_as_stale() {
 }"#;
     assert!(preview(text).unwrap().targets.iter().all(|candidate|
         candidate.rule_id != RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
+}
+
+#[test]
+fn stale_validation_respects_legacy_statement_boundaries_and_receiver_identity() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    input = other;
+    let gap = 1;
+    save(input)?;
+    Ok(())
+}
+fn g(mut input: Input, other: Input) -> Result<(), E> {
+    if !input.validate(input) { return Err(error); }
+    input = other;
+    save(input)?;
+    Ok(())
+}
+fn h(mut input: Input, other: Input) -> Result<(), E> {
+    let decision = validate(input);
+    let gap = 1;
+    input = other;
+    if !decision { return Err(error); }
+    save(input)?;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.targets.iter().all(|candidate|
+        candidate.rule_id != RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
+    assert!(parity.shared.iter().all(|(id, _)| *id != RUST_STALE_VALIDATION.id()));
 }
 
 #[test]
@@ -934,6 +2349,7 @@ fn named_validation_decision_retains_original_target_version() {
     let result = preview(text).unwrap();
     assert!(result.targets.iter().any(|candidate| candidate.rule_id == RUST_STALE_VALIDATION.id()));
     let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
     assert!(parity.shared.contains(&(RUST_STALE_VALIDATION.id(), 5)), "{parity:?}");
 }
 
@@ -949,6 +2365,38 @@ fn named_decision_recomputed_for_final_target_is_not_stale() {
 }"#;
     assert!(preview(text).unwrap().targets.iter().all(|candidate|
         candidate.rule_id != RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
+}
+
+#[test]
+fn stale_validation_rejects_singleton_origin_with_unknown_intervening_effect() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    input = other;
+    opaque!();
+    save(input)?;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.iter().all(|candidate|
+        candidate.rule_id != RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_STALE_VALIDATION.id());
+}
+
+#[test]
+fn validation_result_replacement_does_not_cross_unknown_effect() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let mut decision = validate(input);
+    opaque!();
+    decision = false;
+    if !decision { return Err(error); }
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().replacements.iter().all(|candidate|
+        candidate.rule_id != RUST_VALIDATION_RESULT_REPLACED.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_rule_parity(&parity, RUST_VALIDATION_RESULT_REPLACED.id());
 }
 
 #[test]
@@ -1241,4 +2689,895 @@ fn explicit_parenthesized_success_retains_return_evidence() {
     assert!(parity.shared.contains(&key), "{parity:?}");
     assert!(parity.witnesses.iter().any(|witness| witness.key == key
         && text[witness.sink.clone()].starts_with("return (")));
+}
+
+#[test]
+fn fail_open_preview_retains_direct_legacy_candidate_and_tracks_local_alias() {
+    use crate::catalog::rule::RUST_VALIDATION_FAIL_OPEN;
+    let source = r#"fn direct(input: Input) -> bool {
+    validate(input).unwrap_or(true)
+}
+fn indirect(input: Input) -> bool {
+    let decision = validate(input);
+    let alias = decision;
+    alias.unwrap_or(true)
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = fail_open_preview(path, source);
+    let legacy = super::scan_source(path, source);
+    let legacy_lines: BTreeSet<_> = legacy.iter().filter(|f| f.pattern_id == RUST_VALIDATION_FAIL_OPEN.id())
+        .map(|f| f.line).collect();
+    assert_eq!(legacy_lines, BTreeSet::from([2]));
+    let lines: BTreeSet<_> = witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect();
+    assert_eq!(lines, BTreeSet::from([2, 7]), "{witnesses:?}");
+    for witness in &witnesses {
+        assert_eq!(&source[witness.source.clone()], "validate(input)");
+        assert_eq!(&source[witness.sink.clone()], "unwrap_or");
+    }
+}
+
+#[test]
+fn fail_open_preview_respects_false_fallback_scope_and_conditional_metadata() {
+    let source = r#"fn safe(input: Input) -> bool {
+    validate(input).unwrap_or(false)
+}
+fn independent(input: Input, unrelated: Option<bool>) -> bool {
+    let _decision = validate(input);
+    unrelated.unwrap_or(true)
+}
+#[cfg(feature = "policy")]
+fn optional(input: Input) -> bool {
+    authorize(input).unwrap_or((true))
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = fail_open_preview(path, source);
+    assert_eq!(witnesses.len(), 1, "{witnesses:?}");
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    assert_eq!(&source[witnesses[0].source.clone()], "authorize(input)");
+    let (excluded, _) = fail_open_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(fail_open_preview(path, "fn invalid(").1);
+}
+
+#[test]
+fn filtered_query_preview_keeps_legacy_positive_and_nonadjacent_derivation() {
+    use crate::catalog::rule::RUST_FILTERED_QUERY_NOT_EXECUTED;
+    let source = r#"async fn direct(query: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    let rows = query.all(db).await?;
+    Ok(())
+}
+async fn separated(query: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    let limit = 1;
+    let rows = query.all(db).await?;
+    Ok(())
+}"#;
+    let path = Path::new("src/service.rs");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|f| f.pattern_id == RUST_FILTERED_QUERY_NOT_EXECUTED.id()).map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([3]));
+    let (witnesses, _) = filtered_query_preview(path, source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect::<BTreeSet<_>>(),
+        BTreeSet::from([3, 9]), "{witnesses:?}");
+    for witness in witnesses {
+        assert_eq!(&source[witness.source], "query.clone().filter(condition)");
+        assert_eq!(&source[witness.sink], "query.all(db).await?");
+    }
+}
+
+#[test]
+fn filtered_query_preview_does_not_pair_shadow_reassignment_or_consumed_copy() {
+    let source = r#"async fn shadow(query: Query, other: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    let query = other;
+    let rows = query.all(db).await?;
+    Ok(())
+}
+async fn replaced(mut query: Query, other: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    query = other;
+    let rows = query.all(db).await?;
+    Ok(())
+}
+async fn consumed(query: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    let scoped = filtered.all(db).await?;
+    let rows = query.all(db).await?;
+    Ok(())
+}
+async fn correct(query: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    let rows = filtered.all(db).await?;
+    Ok(())
+}"#;
+    let (witnesses, _) = filtered_query_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn filtered_query_preview_does_not_pair_across_roots_or_nondominating_branch() {
+    let source = r#"async fn f(query: Query, db: Db, condition: Condition, flag: bool) -> Result<(), E> {
+    if flag {
+        let filtered = query.clone().filter(condition);
+    }
+    let rows = query.all(db).await?;
+    Ok(())
+}
+async fn g(query: Query, db: Db) -> Result<(), E> {
+    let rows = query.all(db).await?;
+    Ok(())
+}"#;
+    let (witnesses, _) = filtered_query_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+    assert!(filtered_query_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn forwarding_preview_tracks_unread_policy_inputs_after_local_preparation() {
+    use crate::catalog::rule::{RUST_FORWARDING_AUTHORITY_OMITTED, RUST_FORWARDING_QUERY_PARAMETER_OMITTED};
+    let source = r#"fn list(tenant_id: Id, filter: Filter, input: Input) {
+    backend::list(input)
+}
+fn search(actor: Id, page: Page, input: Input) {
+    let forwarded = input.clone();
+    backend::search(forwarded)
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = forwarding_preview(path, source);
+    let expected = BTreeSet::from([
+        (RUST_FORWARDING_AUTHORITY_OMITTED.id(), 1),
+        (RUST_FORWARDING_QUERY_PARAMETER_OMITTED.id(), 1),
+        (RUST_FORWARDING_AUTHORITY_OMITTED.id(), 4),
+        (RUST_FORWARDING_QUERY_PARAMETER_OMITTED.id(), 4),
+    ]);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key).collect::<BTreeSet<_>>(),
+        expected, "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter().filter(|f|
+        expected.contains(&(f.pattern_id, f.line))).map(|f| (f.pattern_id, f.line)).collect();
+    assert_eq!(legacy, BTreeSet::from([
+        (RUST_FORWARDING_AUTHORITY_OMITTED.id(), 1),
+        (RUST_FORWARDING_QUERY_PARAMETER_OMITTED.id(), 1),
+    ]));
+    assert!(witnesses.iter().all(|w| matches!(&source[w.source.clone()], "tenant_id" | "filter" | "actor" | "page")));
+}
+
+#[test]
+fn forwarding_preview_preserves_alias_reads_and_rejects_opaque_preparation() {
+    let source = r#"fn list(tenant_id: Id, filter: Filter) {
+    let tenant = tenant_id.clone();
+    let constraint = &filter;
+    backend::list(tenant, constraint)
+}
+fn search(actor: Id, page: Page) {
+    let transformed = normalize(page);
+    backend::search(transformed)
+}
+fn unrelated(tenant_id: Id, page: Page) {
+    backend::another(page)
+}"#;
+    let (witnesses, _) = forwarding_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn forwarding_preview_does_not_confuse_shadowed_input_and_preserves_scope() {
+    let source = r#"#[cfg(feature = "adapter")]
+fn list(tenant_id: Id, page: Page) {
+    let tenant_id = 0;
+    backend::list(tenant_id, page)
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = forwarding_preview(path, source);
+    assert_eq!(witnesses.len(), 1, "{witnesses:?}");
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    assert_eq!(&source[witnesses[0].source.clone()], "tenant_id");
+    let (excluded, _) = forwarding_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+}
+
+#[test]
+fn mapping_arm_collection_excludes_guarded_patterns() {
+    let file = syn::parse_file(
+        "fn f(value: Error, allowed: bool) {
+            match value {
+                Error::Forbidden if allowed => Error::NotFound,
+                Error::Unauthorized => Error::NotFound,
+                _ => Error::Other,
+            }
+        }",
+    )
+    .unwrap();
+    let (pairs, incomplete) =
+        collect_mapping_arms(&file, |arm| Some((arm.body.as_ref(), arm.body.as_ref())));
+    assert!(!incomplete);
+    assert_eq!(pairs.len(), 2);
+    assert!(matches!(pairs[0].0, syn::Pat::Path(pattern)
+        if pattern.path.segments.last().is_some_and(|segment| segment.ident == "Unauthorized")));
+    assert!(matches!(pairs[1].0, syn::Pat::Wild(_)));
+}
+
+#[test]
+fn auth_error_mapping_preview_tracks_local_not_found_alias() {
+    use crate::catalog::rule::RUST_AUTH_ERROR_AS_NOT_FOUND;
+    let source = r#"fn direct(value: Result<(), Error>) -> Result<(), Error> {
+    match value {
+        Err(Error::Forbidden) => Err(Error::NotFound),
+        other => other,
+    }
+}
+fn indirect(value: Result<(), Error>) -> Result<(), Error> {
+    match value {
+        Err(Error::Unauthorized) => {
+            let mapped = Error::NotFound;
+            let alias = mapped;
+            Err(alias)
+        }
+        other => other,
+    }
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = auth_error_mapping_preview(path, source);
+    let lines: BTreeSet<_> = witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect();
+    assert_eq!(lines, BTreeSet::from([3, 9]), "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|f| f.pattern_id == RUST_AUTH_ERROR_AS_NOT_FOUND.id()).map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([3]));
+    assert_eq!(&source[witnesses[1].source.clone()], "Err(Error::Unauthorized)");
+    assert_eq!(&source[witnesses[1].sink.clone()], "Err(alias)");
+}
+
+#[test]
+fn auth_error_mapping_preview_rejects_other_arms_and_replaced_origins() {
+    let source = r#"fn f(value: Result<(), Error>) -> Result<(), Error> {
+    match value {
+        Err(Error::Forbidden) => {
+            let mapped = Error::NotFound;
+            let mapped = Error::Forbidden;
+            Err(mapped)
+        }
+        Err(Error::Other) => Err(Error::NotFound),
+        other => other,
+    }
+}
+fn g(value: Result<(), Error>, flag: bool) -> Result<(), Error> {
+    match value {
+        Err(Error::Unauthorized) => {
+            let mut mapped = Error::NotFound;
+            if flag { mapped = Error::Forbidden; }
+            Err(mapped)
+        }
+        other => other,
+    }
+}"#;
+    let (witnesses, _) = auth_error_mapping_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn auth_error_mapping_preview_preserves_optional_and_test_scope() {
+    let source = r#"#[cfg(feature = "conceal")]
+fn f(value: Result<(), Error>) -> Result<(), Error> {
+    match value {
+        Err(Error::PermissionDenied) => Err(Error::NotFound),
+        other => other,
+    }
+}"#;
+    let (witnesses, _) = auth_error_mapping_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1, "{witnesses:?}");
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = auth_error_mapping_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(auth_error_mapping_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn identity_fallback_preview_tracks_tenant_and_identity_aliases() {
+    use crate::catalog::rule::{NIL_IDENTITY_FALLBACK, TENANT_FALLBACK_LEAK};
+    let source = r#"fn f(tenant_id: Option<Id>, actor_id: Option<Id>) {
+    let tenant = tenant_id.unwrap_or_default();
+    let actor = actor_id.unwrap_or(Uuid::nil());
+    let scope = tenant_id;
+    let resolved = scope.unwrap_or_else(Uuid::nil);
+    let user = actor_id;
+    let resolved = user.unwrap_or_default();
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = identity_fallback_preview(path, source);
+    let keys: BTreeSet<_> = witnesses.iter().filter(|w| !w.excluded).map(|w| w.key).collect();
+    // The first two calls introduce opaque effects before the aliases.
+    // Direct named receivers remain candidates; uncertain alias links
+    // must not be forced into a definite origin.
+    assert!(keys.contains(&(TENANT_FALLBACK_LEAK.id(), 2)));
+    assert!(keys.contains(&(NIL_IDENTITY_FALLBACK.id(), 3)));
+    let aliases = r#"fn f(tenant_id: Option<Id>) {
+    let scope = tenant_id;
+    scope.unwrap_or_else(Uuid::nil);
+}
+fn g(actor_id: Option<Id>) {
+    let identity = actor_id;
+    identity.unwrap_or_default();
+}"#;
+    let (witnesses, _) = identity_fallback_preview(path, aliases);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key).collect::<BTreeSet<_>>(),
+        BTreeSet::from([(TENANT_FALLBACK_LEAK.id(), 3), (NIL_IDENTITY_FALLBACK.id(), 7)]), "{witnesses:?}");
+    assert!(witnesses.iter().all(|w| matches!(&aliases[w.source.clone()], "tenant_id" | "actor_id")));
+}
+
+#[test]
+fn identity_fallback_preview_respects_replacement_shadow_and_nondefault_policy() {
+    let source = r#"fn f(tenant_id: Option<Id>, other: Option<Id>) {
+    let mut scope = tenant_id;
+    scope = other;
+    scope.unwrap_or_default();
+}
+fn g(actor_id: Option<Id>, other: Option<Id>) {
+    let identity = actor_id;
+    let identity = other;
+    identity.unwrap_or(Uuid::nil());
+}
+fn h(tenant_id: Option<Id>, other: Id) {
+    tenant_id.unwrap_or(other);
+}
+fn i(actor_id: Option<Id>) {
+    actor_id.unwrap_or_else(|| arbitrary_default());
+}"#;
+    let (witnesses, _) = identity_fallback_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn identity_fallback_preview_preserves_ui_and_test_scope() {
+    use crate::catalog::rule::{NIL_IDENTITY_FALLBACK, TENANT_FALLBACK_LEAK};
+    let source = r#"fn f(actor_id: Option<Id>, tenant_id: Option<Id>) {
+    actor_id.unwrap_or_default();
+    actor_id.unwrap_or(Uuid::nil());
+    tenant_id.unwrap_or_default();
+}"#;
+    let (witnesses, _) = identity_fallback_preview(Path::new("src/admin/service.rs"), source);
+    assert_eq!(witnesses.iter().map(|w| w.key).collect::<BTreeSet<_>>(),
+        BTreeSet::from([(NIL_IDENTITY_FALLBACK.id(), 3), (TENANT_FALLBACK_LEAK.id(), 4)]));
+    let (excluded, _) = identity_fallback_preview(Path::new("tests/service.rs"), source);
+    assert!(!excluded.is_empty());
+    assert!(excluded.iter().all(|w| w.excluded));
+    assert!(identity_fallback_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn fail_closed_preview_tracks_direct_and_aliased_success_in_none_arm() {
+    use crate::catalog::rule::FAIL_CLOSED;
+    let source = r#"fn f(scope: PermissionScope) -> bool {
+    match scope {
+        PermissionScope::None => true,
+        _ => false,
+    }
+}
+fn g(scope: PermissionScope) -> Result<bool, E> {
+    match scope {
+        PermissionScope::None => {
+            let decision = true;
+            let alias = decision;
+            Ok(alias)
+        }
+        _ => Ok(false),
+    }
+}
+fn h(scope: PermissionScope) -> Result<(), E> {
+    match scope {
+        PermissionScope::None => Ok(()),
+        _ => Err(error),
+    }
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = fail_closed_preview(path, source);
+    let lines: BTreeSet<_> = witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect();
+    assert_eq!(lines, BTreeSet::from([3, 9, 19]), "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter().filter(|f| f.pattern_id == FAIL_CLOSED.id())
+        .map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([3, 19]));
+    assert_eq!(&source[witnesses[1].sink.clone()], "Ok(alias)");
+}
+
+#[test]
+fn fail_closed_preview_rejects_false_merged_and_other_arm_results() {
+    let source = r#"fn f(scope: PermissionScope, flag: bool) -> Result<bool, E> {
+    match scope {
+        PermissionScope::None => {
+            let mut decision = true;
+            decision = false;
+            Ok(decision)
+        }
+        PermissionScope::All => Ok(true),
+        _ => Ok(false),
+    }
+}
+fn g(scope: PermissionScope, flag: bool) -> bool {
+    match scope {
+        PermissionScope::None => {
+            let mut decision = true;
+            if flag { decision = false; }
+            decision
+        }
+        _ => false,
+    }
+}
+fn h(scope: PermissionScope) {
+    match scope { PermissionScope::None => (), _ => () }
+}"#;
+    let (witnesses, _) = fail_closed_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn fail_closed_preview_preserves_optional_test_and_parse_boundaries() {
+    let source = r#"#[cfg(feature = "policy")]
+fn f(scope: PermissionScope) -> bool {
+    match scope {
+        PermissionScope::None => true,
+        _ => false,
+    }
+}"#;
+    let (witnesses, _) = fail_closed_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1);
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = fail_closed_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(fail_closed_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn identity_field_preview_tracks_shared_snapshot_and_wrong_tenant_role() {
+    use crate::catalog::rule::{RUST_IDENTITY_FIELD_SELF_CHECK, RUST_TENANT_FIELD_IDENTITY_MISMATCH};
+    let source = r#"fn guard(entity: Entity) -> Result<(), E> {
+    let left = entity.tenant_id;
+    let right = left;
+    if left != right { return Err(error); }
+    Ok(())
+}
+fn convert(entity: Entity) -> Record {
+    let owner = entity.owner_id;
+    let forwarded = owner;
+    Record { tenant_id: forwarded }
+}"#;
+    let (witnesses, _) = identity_field_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key).collect::<BTreeSet<_>>(),
+        BTreeSet::from([(RUST_IDENTITY_FIELD_SELF_CHECK.id(), 4),
+            (RUST_TENANT_FIELD_IDENTITY_MISMATCH.id(), 10)]), "{witnesses:?}");
+    assert_eq!(&source[witnesses.iter().find(|w| w.key.0 == RUST_IDENTITY_FIELD_SELF_CHECK.id()).unwrap().source.clone()],
+        "entity.tenant_id");
+}
+
+#[test]
+fn identity_field_preview_does_not_equate_separate_reads_or_replaced_values() {
+    let source = r#"fn guard(entity: Entity, other: Entity) -> Result<(), E> {
+    let left = entity.tenant_id;
+    let right = other.tenant_id;
+    if left != right { return Err(error); }
+    Ok(())
+}
+fn convert(entity: Entity) -> Record {
+    let mut role = entity.owner_id;
+    role = entity.tenant_id;
+    Record { tenant_id: role }
+}
+fn correct(entity: Entity) -> Record {
+    let tenant = entity.tenant_id;
+    Record { tenant_id: tenant }
+}"#;
+    let (witnesses, _) = identity_field_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn identity_field_preview_preserves_optional_and_test_boundaries() {
+    let source = r#"#[cfg(feature = "adapter")]
+fn convert(entity: Entity) -> Record {
+    let owner = entity.owner_id;
+    Record { tenant_id: owner }
+}"#;
+    let (witnesses, _) = identity_field_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1);
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = identity_field_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(identity_field_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn mutation_before_success_preview_pairs_discarded_and_named_results_with_exit() {
+    use crate::catalog::rule::RUST_MUTATION_BEFORE_SUCCESS;
+    let source = r#"fn direct(input: Input) -> Result<(), E> {
+    save(input);
+    Ok(())
+}
+fn separated(input: Input) -> Result<(), E> {
+    let result = persist(input);
+    let marker = 1;
+    Ok(())
+}
+async fn wildcard(repo: Repo, input: Input) -> Result<(), E> {
+    let _ = repo.update(input).await;
+    return Ok(());
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = mutation_before_success_preview(path, source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect::<BTreeSet<_>>(),
+        BTreeSet::from([3, 8, 12]), "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|f| f.pattern_id == RUST_MUTATION_BEFORE_SUCCESS.id()).map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([3, 12]));
+    assert!(witnesses.iter().all(|w| matches!(&source[w.source.clone()],
+        "save(input)" | "persist(input)" | "repo.update(input).await")));
+}
+
+#[test]
+fn mutation_before_success_preview_excludes_handled_errors_and_unrelated_paths() {
+    let source = r#"fn propagated(input: Input) -> Result<(), E> {
+    save(input)?;
+    Ok(())
+}
+fn inspected(input: Input) -> Result<(), E> {
+    let decision = save(input);
+    decision?;
+    Ok(())
+}
+fn failure(input: Input) -> Result<(), E> {
+    save(input);
+    Err(error)
+}
+fn conditional(input: Input, enabled: bool) -> Result<(), E> {
+    if enabled { save(input); }
+    Ok(())
+}
+fn deferred(input: Input) -> Result<(), E> {
+    let task = || { save(input); };
+    Ok(())
+}"#;
+    let (witnesses, _) = mutation_before_success_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn mutation_before_success_preview_preserves_optional_and_test_boundaries() {
+    let source = r#"#[cfg(feature = "storage")]
+fn f(input: Input) -> Result<(), E> {
+    save(input);
+    Ok(())
+}"#;
+    let (witnesses, _) = mutation_before_success_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1);
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = mutation_before_success_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(mutation_before_success_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn ordered_mutations_preview_pairs_adjacent_and_separated_effects() {
+    use crate::catalog::rule::{RUST_REPEATED_MUTATION, RUST_PARTIAL_MUTATION_SEQUENCE};
+    let source = r#"fn repeated(repo: Repo, target: Id) -> Result<(), E> {
+    repo.save(target)?;
+    repo.save(target)?;
+    Ok(())
+}
+async fn partial(repo: Repo, mirror: Mirror, target: Id) -> Result<(), E> {
+    repo.save(target).await?;
+    let marker = 1;
+    mirror.update(target).await?;
+    Ok(())
+}
+fn free(target: Id) -> Result<(), E> {
+    save(target)?;
+    let marker = 1;
+    save(target)?;
+    Ok(())
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = ordered_mutations_preview(path, source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key).collect::<BTreeSet<_>>(),
+        BTreeSet::from([(RUST_REPEATED_MUTATION.id(), 3), (RUST_PARTIAL_MUTATION_SEQUENCE.id(), 9),
+            (RUST_REPEATED_MUTATION.id(), 15)]), "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|f| [RUST_REPEATED_MUTATION.id(), RUST_PARTIAL_MUTATION_SEQUENCE.id()].contains(&f.pattern_id))
+        .map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([3]));
+}
+
+#[test]
+fn ordered_mutations_preview_rejects_changed_targets_receivers_and_intervening_effects() {
+    let source = r#"fn changed(repo: Repo, mut target: Id, other: Id) -> Result<(), E> {
+    repo.save(target)?;
+    target = other;
+    repo.save(target)?;
+    Ok(())
+}
+fn shadow(repo: Repo, other: Repo, target: Id) -> Result<(), E> {
+    repo.save(target)?;
+    let repo = other;
+    repo.save(target)?;
+    Ok(())
+}
+fn intervening(repo: Repo, target: Id) -> Result<(), E> {
+    repo.save(target)?;
+    reconcile();
+    repo.save(target)?;
+    Ok(())
+}
+fn branches(repo: Repo, target: Id, flag: bool) -> Result<(), E> {
+    if flag { repo.save(target)?; } else { repo.save(target)?; }
+    Ok(())
+}
+fn transaction(tx: Tx, repo: Repo, target: Id) -> Result<(), E> {
+    tx.save(target)?;
+    repo.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = ordered_mutations_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn ordered_mutations_preview_preserves_optional_scope_and_nearest_effect() {
+    use crate::catalog::rule::RUST_REPEATED_MUTATION;
+    let source = r#"#[cfg(feature = "storage")]
+fn f(repo: Repo, target: Id) -> Result<(), E> {
+    repo.save(target)?;
+    repo.save(target)?;
+    repo.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = ordered_mutations_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.iter().map(|w| w.key).collect::<Vec<_>>(),
+        vec![(RUST_REPEATED_MUTATION.id(), 4), (RUST_REPEATED_MUTATION.id(), 5)]);
+    assert!(witnesses.iter().all(|w| w.conditional && !w.excluded));
+    assert_eq!(witnesses[0].sink, witnesses[1].source);
+    let (excluded, _) = ordered_mutations_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 2);
+    assert!(excluded.iter().all(|w| w.excluded));
+    assert!(ordered_mutations_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn success_before_mutation_preview_tracks_direct_async_and_nonadjacent_pairs() {
+    use crate::catalog::rule::RUST_SUCCESS_BEFORE_MUTATION;
+    let source = r#"fn direct() -> Result<(), E> {
+    let mut state = 1;
+    let mut repo = 2;
+    let target = 1;
+    state.saved = true;
+    let marker = 1;
+    repo.save(target)?;
+    Ok(())
+}
+async fn asynchronous() -> Result<(), E> {
+    let mut state = 1;
+    let mut repo = 2;
+    let target = 1;
+    state.completed = true;
+    repo.save(target).await?;
+    Ok(())
+}
+fn free_function() -> Result<(), E> {
+    let mut state = 1;
+    let target = 1;
+    state.success = true;
+    persist(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = success_before_mutation_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect::<BTreeSet<_>>(),
+        BTreeSet::from([7, 15, 22]), "{witnesses:?}");
+    assert!(witnesses.iter().all(|w| w.key.0 == RUST_SUCCESS_BEFORE_MUTATION.id()));
+}
+
+#[test]
+fn success_before_mutation_preview_rejects_same_receiver_resets_and_intervening_effects() {
+    let source = r#"fn same() -> Result<(), E> {
+    let mut state = 1;
+    let target = 1;
+    state.saved = true;
+    state.save(target)?;
+    Ok(())
+}
+fn reset() -> Result<(), E> {
+    let mut state = 1;
+    let mut repo = 2;
+    let target = 1;
+    state.saved = true;
+    state.saved = false;
+    repo.save(target)?;
+    Ok(())
+}
+fn effect() -> Result<(), E> {
+    let mut state = 1;
+    let mut repo = 2;
+    let target = 1;
+    state.saved = true;
+    audit()?;
+    repo.save(target)?;
+    Ok(())
+}
+fn branch(flag: bool) -> Result<(), E> {
+    let mut state = 1;
+    let mut repo = 2;
+    let target = 1;
+    if flag { state.saved = true; }
+    repo.save(target)?;
+    Ok(())
+}
+fn aliased_receiver() -> Result<(), E> {
+    let mut state = 1;
+    let repo = &state;
+    let target = 1;
+    state.saved = true;
+    repo.save(target)?;
+    Ok(())
+}
+fn unknown_receiver() -> Result<(), E> {
+    let mut state = 1;
+    let repo = unknown_repo();
+    let target = 1;
+    state.saved = true;
+    repo.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = success_before_mutation_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn success_before_mutation_preview_preserves_cfg_and_test_scope() {
+    let source = r#"#[cfg(feature = "storage")]
+fn f() -> Result<(), E> {
+    let mut state = 1;
+    let mut repo = 2;
+    let target = 1;
+    state.saved = true;
+    repo.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = success_before_mutation_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1);
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = success_before_mutation_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(success_before_mutation_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn transaction_after_finalization_preview_tracks_nonadjacent_same_transaction_use() {
+    use crate::catalog::rule::RUST_TRANSACTION_AFTER_FINALIZATION;
+    let source = r#"fn after_commit(tx: Tx, target: Id) -> Result<(), E> {
+    tx.commit()?;
+    let marker = 1;
+    tx.save(target)?;
+    Ok(())
+}
+fn twice(tx: Tx) -> Result<(), E> {
+    tx.rollback()?;
+    tx.commit()?;
+    Ok(())
+}
+fn different(tx: Tx, other: Tx, target: Id) -> Result<(), E> {
+    tx.commit()?;
+    other.save(target)?;
+    Ok(())
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = transaction_after_finalization_preview(path, source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect::<BTreeSet<_>>(),
+        BTreeSet::from([4, 9]), "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|f| f.pattern_id == RUST_TRANSACTION_AFTER_FINALIZATION.id()).map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([9]));
+}
+
+#[test]
+fn transaction_after_finalization_preview_rejects_shadowing_and_intervening_effects() {
+    let source = r#"fn shadow(tx: Tx, other: Tx, target: Id) -> Result<(), E> {
+    tx.commit()?;
+    let tx = other;
+    tx.save(target)?;
+    Ok(())
+}
+fn intervening(tx: Tx, target: Id) -> Result<(), E> {
+    tx.commit()?;
+    audit()?;
+    tx.save(target)?;
+    Ok(())
+}
+fn branch(tx: Tx, target: Id, flag: bool) -> Result<(), E> {
+    if flag { tx.commit()?; }
+    tx.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = transaction_after_finalization_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn transaction_after_finalization_preview_preserves_optional_and_test_scope() {
+    let source = r#"#[cfg(feature = "sqlx")]
+fn f(tx: Tx, target: Id) -> Result<(), E> {
+    tx.commit()?;
+    tx.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = transaction_after_finalization_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1);
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = transaction_after_finalization_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(transaction_after_finalization_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn retry_unclassified_mutation_preview_tracks_nonadjacent_same_target_retry() {
+    use crate::catalog::rule::RUST_RETRY_UNCLASSIFIED_MUTATION;
+    let source = r#"fn f(repo: Repo, target: Id) -> Result<(), E> {
+    let result = repo.save(target);
+    let marker = 1;
+    if result.is_err() { repo.save(target)?; }
+    Ok(())
+}
+fn free(target: Id) -> Result<(), E> {
+    let result = save(target);
+    if result.is_err() { save(target)?; }
+    Ok(())
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = retry_unclassified_mutation_preview(path, source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect::<BTreeSet<_>>(),
+        BTreeSet::from([4, 9]), "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|f| f.pattern_id == RUST_RETRY_UNCLASSIFIED_MUTATION.id()).map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([9]));
+}
+
+#[test]
+fn retry_unclassified_mutation_preview_rejects_changed_inputs_and_inspected_errors() {
+    let source = r#"fn changed(repo: Repo, mut target: Id, other: Id) -> Result<(), E> {
+    let result = repo.save(target);
+    target = other;
+    if result.is_err() { repo.save(target)?; }
+    Ok(())
+}
+fn inspected(repo: Repo, target: Id) -> Result<(), E> {
+    let result = repo.save(target);
+    log_error(&result);
+    if result.is_err() { repo.save(target)?; }
+    Ok(())
+}
+fn different(repo: Repo, other: Repo, target: Id) -> Result<(), E> {
+    let result = repo.save(target);
+    if result.is_err() { other.save(target)?; }
+    Ok(())
+}"#;
+    let (witnesses, _) = retry_unclassified_mutation_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn retry_unclassified_mutation_preview_preserves_optional_and_test_scope() {
+    let source = r#"#[cfg(feature = "storage")]
+fn f(repo: Repo, target: Id) -> Result<(), E> {
+    let result = repo.save(target);
+    if result.is_err() { repo.save(target)?; }
+    Ok(())
+}"#;
+    let (witnesses, _) = retry_unclassified_mutation_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1);
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = retry_unclassified_mutation_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(retry_unclassified_mutation_preview(Path::new("src/service.rs"), "fn broken(").1);
 }

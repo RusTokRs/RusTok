@@ -364,7 +364,7 @@ pub async fn list_products(
     request_context: RequestContext,
     Query(params): Query<StoreListProductsParams>,
 ) -> HttpResult<Json<PaginatedResponse<ProductListItem>>> {
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let pagination = params.pagination.unwrap_or_default();
     let page = pagination.page.max(1);
@@ -470,7 +470,7 @@ pub async fn show_product(
         "handling show_product"
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let public_channel_slug = public_channel_slug_from_request(&request_context);
     let port_context = storefront_product_port_context(
@@ -533,7 +533,7 @@ pub async fn list_regions(
         "handling list_regions with bounded diagnostics"
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let regions = rustok_region::in_process_region_read_port(runtime.db_clone())
         .list_regions_for_tenant(
@@ -599,7 +599,7 @@ pub async fn list_shipping_options(
         "handling list_shipping_options with bounded diagnostics"
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -629,6 +629,26 @@ pub async fn list_shipping_options(
                     )
                 })?;
             super::ensure_store_cart_access(&cart, customer_id, auth.0.as_ref())?;
+            let admission_context = storefront_shipping_option_port_context(
+                tenant.id,
+                &request_context,
+                auth.0.as_ref(),
+                None,
+                Some(cart_id),
+            );
+            let saved_channel = crate::storefront_channel::resolve_cart_channel_with_port(
+                runtime.stored_channel_admission.as_deref(),
+                &admission_context,
+                &cart,
+            )
+            .await
+            .map_err(|error| match error.kind {
+                PortErrorKind::Forbidden => HttpError::forbidden(
+                    "commerce_store_shipping_channel_denied",
+                    "Shipping is not available in the saved cart channel",
+                ),
+                _ => super::map_storefront_channel_error(error, &request_context),
+            })?;
             let required_shipping_profiles =
                 load_cart_shipping_profile_slugs(runtime.db(), tenant.id, &cart)
                     .await
@@ -648,7 +668,7 @@ pub async fn list_shipping_options(
                     &cart,
                 )
                 .await?,
-                super::storefront_public_channel_slug_for_cart(&cart, &request_context),
+                saved_channel,
                 required_shipping_profiles,
             )
         } else {

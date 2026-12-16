@@ -3,10 +3,13 @@
 //! A bounded reverse walk stops at whole-binding definitions; unknown effects
 //! remain visible and never erase uncertainty from the returned answer.
 
+#[cfg(test)]
 mod evidence;
 mod solver;
 
 pub(crate) use solver::{visit_completed_calls, visit_guarded_receivers, visit_result_lifecycle, visit_ordered_targets, visit_replaced_results};
+#[cfg(test)]
+pub(crate) use solver::{visit_unused_derivation, visit_unread_delegation_inputs, visit_matched_value_origins, visit_named_call_origins, visit_selected_field_origins, visit_results_before_success, visit_ordered_mutations, visit_unclassified_retries, visit_success_before_mutations};
 mod transfer;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,9 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{Graph, GraphError, Lower, NodeId, NodeKind, QueryBudget, MAX_QUERY_WORK};
 use crate::dataflow::{
     bindings::{BindingId, Limit, Limits as BindingLimits, Resolution},
-    facts::Origins,
-    traversal::{Access, Body, FileAnalysis, Root, RootKind},
+    traversal::{Access, Body, FileAnalysis, Root},
 };
+#[cfg(test)]
+use crate::dataflow::{facts::Origins, traversal::RootKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::dataflow) struct DefinitionId(pub(in crate::dataflow) usize);
@@ -51,6 +55,7 @@ enum UseLink {
 impl UseLink {
     /// Project bounded origin facts without truncating the diagnostic links.
     /// An unreachable use has no incoming state; a write is not a read.
+    #[cfg(test)]
     fn origins(&self) -> Option<Origins> {
         match self {
             Self::Reached { definitions, unknown } => {
@@ -91,6 +96,7 @@ struct Analysis<'ast> {
 }
 
 impl<'ast> Analysis<'ast> {
+    #[cfg(test)]
     fn build(body: Body<'ast>, external: bool, work: &mut QueryBudget) -> Result<Self, Error> {
         let root = Root::for_body(body, external, BindingLimits::default()).map_err(Error::Binding)?;
         Self::from_root(body, root, work)
@@ -203,7 +209,7 @@ impl<'ast> Analysis<'ast> {
                     continue;
                 }
                 NodeKind::Call(_) | NodeKind::Await(_) | NodeKind::Opaque | NodeKind::Compound(_) | NodeKind::IteratorNext
-                | NodeKind::Deferred(_) | NodeKind::Try(_) => {
+                | NodeKind::Deferred | NodeKind::Try(_) => {
                     barrier[index] = true;
                     continue;
                 }
@@ -299,7 +305,9 @@ impl<'ast> Analysis<'ast> {
 /// Root metadata stays separate from local identity. Failed roots are explicit;
 /// completed roots remain usable for local evidence, never as a complete scan.
 struct RootAnalysis<'ast> {
+    #[cfg(test)]
     kind: RootKind,
+    #[cfg(test)]
     parent: Option<usize>,
     optional: bool,
     body: Body<'ast>,
@@ -337,7 +345,9 @@ impl<'ast> FileFlow<'ast> {
             let exhausted = matches!(&analysis, Err(Error::Graph(GraphError::QueryWork)));
             result.flow_incomplete |= analysis.is_err();
             result.roots.push(RootAnalysis {
+                #[cfg(test)]
                 kind: entry.kind,
+                #[cfg(test)]
                 parent: entry.parent,
                 optional: entry.optional,
                 body: entry.body,

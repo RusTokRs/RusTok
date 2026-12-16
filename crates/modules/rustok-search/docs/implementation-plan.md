@@ -21,8 +21,141 @@ authoritative on every request. No Query Graph strategy can restore the retired 
 | Populate Search documents | Ranked filtering must work without runtime SQL against another module's storage. | Full rebuild and incremental refresh produce identical eligible documents after changes and deletes. |
 | Replace all query paths together | Results, counts and facets must use the same eligible set. | Clean-schema regression, transport parity and negative dependency checks pass. |
 
-- [ ] Record the source of each supported category membership, including
-      Taxonomy changes. Product resolves schema and channel overrides,
+Product axis owner-read checkpoint (2026-12-15): Product now exposes
+`CatalogService::project_search_variant_axes_in` for a bounded, explicit
+channel/locale read of actual Variant tuples, source revisions and localized
+option labels after current dictionary/effective-category filterability
+admission. Complete tuple validation precedes visibility reduction. This is
+only one building block for owner-backed documents; it is not yet wired into
+SearchProjectionDriver, does not cover root attributes, all category
+memberships, price/stock or channel overrides, and does not remove the retired
+table references below. No public query or existing document writer changes,
+and no runtime verification (Cargo unavailable).
+
+Owner-read graph admission continuation (2026-12-15): reject missing,
+archived or incompatible configured definitions instead of treating them as
+non-filterable; reject empty SKU graphs and multiple no-axis defaults.
+Validate actual canonical tuple uniqueness before filtering by effective
+category policy. Distinct tuples with the same filterable subset remain
+separate SKUs. Two focused unit regression definitions added; no Cargo or
+PostgreSQL execution (local tools unavailable). Existing Product and Variant
+events already refetch the parent through the direct projector; the neutral
+driver still reserves the direct product keys and excludes those rows from
+scope replacement. Do not register a second writer or switch the serving path
+until the complete owner document contract, scope ownership and query cutover
+are implemented together. Root attributes, memberships, price/stock,
+channel overrides and retired Index table removal remain open.
+
+Owner document input continuation (2026-12-15): Product now exposes
+`CatalogService::project_search_document_facts_in` with exact-locale title,
+handle, description, vendor, metadata keywords, publication/timestamps,
+canonical Product channel allowlist, actual axis facts and bounded direct
+category IDs in the caller's repeatable-read transaction. Missing exact
+translation returns no document; fallback locale is only used for option
+labels. Both owner reads reuse the same actual-axis implementation. Direct
+memberships combine the canonical primary category and explicit navigation/
+collection assignments, deduplicate, require same tenant and live active
+structural/collection categories, and ignore primary mirrors and virtual
+assignments. The new `category_ids` also contains active, live structural/
+collection ancestors returned by the strict transaction-bound Taxonomy owner
+read; inactive, deleted and virtual ancestors are omitted. The shared 16-edge
+Taxonomy depth bound and 10,000-identity bound fail closed, and cycles or missing
+parent proofs are rejected. Virtual-rule evaluation, category/channel policy
+parity and related-owner invalidation remain open.
+A SQLite regression definition covers duplicate, inactive, deleted, virtual,
+foreign and stale primary-mirror assignments; the pure Product category-ancestor assembly
+regressions additionally cover shared parents, inactive/virtual ancestor
+omission, missing proof, cycles and depth bounds. Unrun. Root attribute
+terms/sort keys, channel-selected base prices and per-SKU stock/backorder facts
+are now present in the owner read; full effective Pricing, per-SKU channel
+visibility beyond stock/backorder, channel-specific overlays, document paging,
+driver ownership transfer and retired Index SQL removal remain open. No serving route or document writer changed.
+
+Owner root attribute continuation (2026-12-15): the document input now
+includes typed root EAV values, effective filter/search/numeric-sort flags,
+stable option IDs/codes, localized option labels and the existing facet-label
+resolver. Shared owner row/option/locale readers are reused; active option
+admission now requires same tenant and attribute in the shared option reader.
+Disabled or out-of-form bindings cannot enter a categorized Product's Search
+facts. Explicit false overrides win; no JSON or floating-point numeric
+conversion. Localized Search text does not fall back to base display text.
+Read bounds refuse over 1,000 attributes or 10,000 option assignments.
+Two focused unit definitions cover flag overrides and raw scalar preservation;
+uncompiled/unrun. Existing root list/facet query semantics and localized blank
+edge cases still need parity reconciliation, as do full effective-form costs,
+Pricing/Inventory, channel overlays and owner event invalidation. No query
+switch, storage change, or runtime coverage claimed.
+
+Owner commerce input continuation (2026-12-15): the document read now
+uses the selected transaction-bound ProductPricingPort and ProductInventoryPort
+for the actual SKU IDs from the same Product snapshot. Unscoped base prices
+remain typed Decimal/currency pairs, with exact minor-unit validation, bounded
+per-SKU cardinality and duplicate/foreign identity rejection. Channel Inventory
+uses the selected public-channel operation and preserves signed values only
+while validating and deriving per-SKU availability flags; raw inventory counts
+are not projected. Missing stock proof remains distinct from explicit zero.
+No fallback to Product's stored stock, no currency mixing, no absent-provider
+success; errors propagate.
+These are not effective channel/list prices, availability admission or sellability;
+per-SKU channel overlays and selected effective Pricing remain open. Two focused
+regression definitions cover SKU/currency correlation, signed/absent stock and
+invalid provider responses. Cargo/rustc unavailable; tests and runtime unverified.
+No new schema, dependency, adapter or active Search writer; existing query paths
+and retired Index references remain unchanged.
+
+Owner channel base price continuation (2026-12-15): Product Search
+now reads selected channel base prices through the existing ProductPricingPort
+in the caller transaction. The Pricing owner independently proves all requested
+SKU/parent/tenant identities and resolves the supplied Channel identity before
+reading its tenant-less rows. The existing storefront candidate and precedence
+functions select exact-channel over neutral rows separately for every SKU and
+currency; no product-wide minimum, unrelated channel, price list, region or
+quantity tier. Bounded reads refuse overflow and ambiguous selected currency
+rows. The document calls the result channel_base_prices instead of unscoped
+base_prices. Missing capability is an explicit error. Two Pricing test definitions
+cover per-SKU/currency selection and ambiguity; uncompiled/unrun. Full quote resolution, per-SKU channel visibility beyond stock/backorder,
+event invalidation, driver cutover and Index query retirement remain open. No schema, dependencies or legacy adapter added.
+
+Owner per-SKU channel availability continuation (2026-12-15):
+the Product Search input now carries the Product-owned backorder decision from
+each exact Variant and combines it with Inventory's public-channel stock
+projection. It distinguishes proven stock identity, positive stock, backorder
+permission and whether the SKU can be ordered. The calculation matches the
+existing storefront rule (positive channel stock OR the Variant's continue
+policy); a missing Inventory identity never falls back to unscoped stock.
+Raw quantity counts are not included in Search facts. Focused source coverage
+covers negative, zero, positive and missing stock under restrictive and
+continue policies; uncompiled/unrun. This is owner input only: no Search
+document writer, query/facet switch, event refresh or legacy Index retirement.
+
+Product source handoff continuation (2026-12-16): the Product module
+toggle branch is now a separate, well-formed match arm on main; a regression
+definition pins the Product module slug to the registered `commerce` source
+key, and operation labels distinguish Product scope rebuild from deletion.
+
+The Product source already opts into replacing its legacy direct-projector
+document keys. Wired that existing contract into both Search scope and entity
+deletes: the Product/Commerce source may now remove its own legacy
+`product:<uuid>:<locale>` rows during atomic replacement, while legacy Content
+keys and all other direct rows remain protected. Added focused SQL-clause
+regression definitions and updated the projection ownership ADR. Not compiled
+or executed; no runtime cutover or PostgreSQL evidence claimed.
+
+Product/Search continuation (2026-12-16): repaired the misplaced ingestion
+reindex function declaration and hardened the registered Product source so
+missing catalog runtime returns an External error on both standalone and
+transaction-bound reads rather than a successful empty page/entity. Product
+documents expose the primary category, category memberships and existing
+normalized attribute terms in Search facets. Existing payload fields remain
+unchanged. Added unavailable-runtime and facet-shape regression definitions;
+compilation and tests are unverified. No serving-query switch or tenant rebuild
+was performed. The single-writer handoff, channel/locale admission parity,
+retired Index SQL replacement and clean-schema runtime checks remain open.
+
+- [ ] Complete related-owner invalidation for Taxonomy category moves,
+      activation/deletion and Product membership changes. Product now reads
+      direct plus active ancestor category IDs, but event fanout must refresh all
+      affected documents. Product resolves schema and channel overrides,
       explicit false flags, localized values and typed numeric sort keys.
       Keep global and channel-specific values distinct. Publish only facts
       authorized for the public corpus.

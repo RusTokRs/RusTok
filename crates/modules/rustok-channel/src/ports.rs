@@ -2,7 +2,8 @@ use async_trait::async_trait;
 use rustok_channel_ports::{
     ActiveChannelOption, AdminChannelOption, CHANNEL_ACTIVE_IDENTITY_READ_CLAIM,
     CHANNEL_ADMIN_OPTIONS_READ_CLAIM, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM,
-    ChannelActiveIdentityReadPort, ChannelAdminOptionsReadPort, ChannelPublicOptionsReadPort,
+    CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelActiveIdentityReadPort, ChannelAdminOptionsReadPort,
+    ChannelLocalePrefixReadPort, ChannelPublicOptionsReadPort,
 };
 use rustok_channel_ports::{
     ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
@@ -11,6 +12,11 @@ use rustok_channel_ports::{
 use rustok_channel_ports::{
     ChannelIdentity, ChannelReferenceConnection, ChannelReferenceReadError,
     ChannelReferenceReadPort, ChannelWriteReferenceError, ChannelWriteReferencePort,
+};
+use rustok_channel_ports::{
+    CHANNEL_SECTION_ROUTES_READ_CLAIM, ChannelSectionAliases, ChannelSectionRoutesReadPort,
+    CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopRoutes, ChannelShopRoutesReadPort,
+    DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
@@ -114,6 +120,144 @@ impl ChannelActiveIdentityReadPort for crate::ChannelService {
             Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// Build the owner-controlled adapter for the storefront language URL policy.
+pub fn in_process_locale_prefix_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelLocalePrefixReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelLocalePrefixReadPort for crate::ChannelService {
+    async fn hide_locale_prefix(
+        &self,
+        context: PortContext,
+        selected: &rustok_api::ChannelContext,
+    ) -> Result<Option<bool>, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::Service
+            || context.actor.id.trim().is_empty()
+            || !context.claims.iter().any(|claim| claim == CHANNEL_LOCALE_PREFIX_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.locale_prefix_forbidden",
+                "Channel locale prefix reads require the dedicated service grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        if selected.id.is_nil() || budget > std::time::Duration::from_secs(30) {
+            return Err(PortError::validation(
+                "channel.locale_prefix_request_invalid",
+                "Channel locale prefix requires a non-nil ID and a deadline within 30 seconds",
+            ));
+        }
+        let routing = bounded_channel_read(
+            budget,
+            self.storefront_homepage_web_routing(tenant_id, selected),
+            map_channel_error,
+        )
+        .await?;
+        Ok(routing.hide_locale_prefix)
+    }
+}
+
+pub fn in_process_section_routes_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelSectionRoutesReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelSectionRoutesReadPort for crate::ChannelService {
+    async fn read_section_aliases(
+        &self,
+        context: PortContext,
+        selected: &rustok_api::ChannelContext,
+        locales: &[String],
+    ) -> Result<Vec<ChannelSectionAliases>, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::Service
+            || context.actor.id.trim().is_empty()
+            || !context.claims.iter().any(|claim| claim == CHANNEL_SECTION_ROUTES_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.section_routes_forbidden",
+                "Channel section routes require the dedicated service grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        if selected.id.is_nil()
+            || !matches!(selected.target_type.as_deref(), None | Some("web_domain"))
+            || budget > std::time::Duration::from_secs(30)
+        {
+            return Err(PortError::validation(
+                "channel.section_routes_request_invalid",
+                "Channel section routes require Web scope and a deadline within 30 seconds",
+            ));
+        }
+        let routing = bounded_channel_read(
+            budget,
+            self.storefront_homepage_web_routing(tenant_id, selected),
+            map_channel_error,
+        )
+        .await?;
+        Ok(locales.iter().map(|locale| {
+            let blog = routing.blog_segment(locale, locales);
+            let forum = routing.forum_segment(locale, locales);
+            ChannelSectionAliases {
+                locale: locale.clone(),
+                blog_segment: (blog != DEFAULT_BLOG_SEGMENT).then_some(blog),
+                forum_segment: (forum != DEFAULT_FORUM_SEGMENT).then_some(forum),
+            }
+        }).collect())
+    }
+}
+
+pub fn in_process_shop_routes_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelShopRoutesReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelShopRoutesReadPort for crate::ChannelService {
+    async fn read_shop_routes(
+        &self,
+        context: PortContext,
+        selected: Option<&rustok_api::ChannelContext>,
+        locales: &[String],
+    ) -> Result<ChannelShopRoutes, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::Service
+            || context.actor.id.trim().is_empty()
+            || !context.claims.iter().any(|claim| claim == CHANNEL_SHOP_ROUTES_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.shop_routes_forbidden",
+                "Channel Shop routes require the dedicated service grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        if selected.is_some_and(|channel| channel.id.is_nil())
+            || budget > std::time::Duration::from_secs(30)
+        {
+            return Err(PortError::validation(
+                "channel.shop_routes_request_invalid",
+                "Channel Shop routes require a valid selection and a deadline within 30 seconds",
+            ));
+        }
+        bounded_channel_read(
+            budget,
+            self.read_shop_route_projection(tenant_id, selected, locales),
+            map_channel_error,
+        )
+        .await
     }
 }
 
@@ -660,7 +804,7 @@ pub(crate) fn parse_tenant_id(context: &PortContext) -> Result<Uuid, PortError> 
     Ok(id)
 }
 
-fn validate_slug_selector(raw: &str) -> Result<String, PortError> {
+pub(crate) fn validate_slug_selector(raw: &str) -> Result<String, PortError> {
     if raw.trim().is_empty() {
         return Err(PortError::validation(
             "channel.slug_empty",

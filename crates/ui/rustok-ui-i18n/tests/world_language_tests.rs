@@ -112,7 +112,7 @@ items = { $count ->
 }
 
 #[test]
-fn cardinal_plural_rules_preserve_language_fallback_and_english_default() {
+fn cardinal_plural_rules_preserve_language_fallback_and_root_policy() {
     const RU: &str = r#"
 items = { $count ->
     [few] few
@@ -127,6 +127,7 @@ items = { $count ->
 "#;
     static RUSSIAN: UiMessages = UiMessages::new("ru-RU", &[("ru-RU", RU)]);
     static UNKNOWN_LOCALE: UiMessages = UiMessages::new("zz", &[("zz", UNKNOWN)]);
+    static UNDETERMINED: UiMessages = UiMessages::new("und", &[("und", UNKNOWN)]);
 
     let args = fluent_args!(count = 2);
     assert_eq!(
@@ -137,6 +138,10 @@ items = { $count ->
     let args = fluent_args!(count = 1);
     assert_eq!(
         UNKNOWN_LOCALE.format(Some("zz"), "items", Some(&args), "fallback"),
+        "other"
+    );
+    assert_eq!(
+        UNDETERMINED.format(Some("und"), "items", Some(&args), "fallback"),
         "one"
     );
 }

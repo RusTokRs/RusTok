@@ -116,6 +116,208 @@ pub(super) async fn load_catalog_attribute_filter_conditions(
     Ok(conditions)
 }
 
+/// Resolve the entire axis selection against the canonical tenant dictionary.
+/// Structural validation already happened in the published selection type; neither
+/// an unknown option nor an option of another attribute is a legitimate zero match.
+pub(super) async fn admit_catalog_axis_selection(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    selection: &rustok_product_ports::ProductVariantAxisSelection,
+) -> CommerceResult<()> {
+    if selection.is_empty() {
+        return Ok(());
+    }
+    let backend = db.get_database_backend();
+    let mut values = vec![tenant_id.into()];
+    let mut predicates = Vec::with_capacity(selection.pairs().len());
+    for pair in selection.pairs() {
+        values.push(pair.attribute_id.into());
+        let attribute = sql_placeholder(backend, values.len());
+        values.push(pair.option_id.into());
+        let option = sql_placeholder(backend, values.len());
+        predicates.push(format!("(a.id = {attribute} AND o.id = {option})"));
+    }
+    let rows = CatalogAxisDictionaryPair::find_by_statement(Statement::from_sql_and_values(
+        backend,
+        format!(
+            "SELECT a.id AS attribute_id, o.id AS option_id
+             FROM product_attributes a
+             JOIN product_attribute_options o
+               ON o.tenant_id = a.tenant_id AND o.attribute_id = a.id
+             WHERE a.tenant_id = {tenant} AND a.archived_at IS NULL
+               AND a.is_filterable = TRUE AND a.value_type = 'select'
+               AND a.scope IN ('variant', 'both') AND o.archived_at IS NULL
+               AND ({pairs}) LIMIT {limit}",
+            tenant = sql_placeholder(backend, 1),
+            pairs = predicates.join(" OR "),
+            limit = selection.pairs().len() + 1,
+        ),
+        values,
+    ))
+    .all(db)
+    .await?;
+    let admitted = rows.iter()
+        .map(|row| (row.attribute_id, row.option_id))
+        .collect::<std::collections::HashSet<_>>();
+    if rows.len() != selection.pairs().len()
+        || selection.pairs().iter().any(|pair| !admitted.contains(&(pair.attribute_id, pair.option_id)))
+    {
+        return Err(CommerceError::Validation(
+            "variant axis selection contains an unavailable attribute or option".into(),
+        ));
+    }
+    Ok(())
+}
+
+impl super::CatalogService {
+    /// Resolve current dictionary and effective-category admission in the caller's
+    /// Product read transaction. This is not a cacheable authorization token.
+    /// Index composition must establish the same owner snapshot for execution.
+    /// None means no axis filter; Some(empty) means a valid selection has no
+    /// eligible categories. Never fall back from the selected Taxonomy capability.
+    pub async fn resolve_catalog_axis_categories_in(
+        &self,
+        db: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        selection: &rustok_product_ports::ProductVariantAxisSelection,
+    ) -> CommerceResult<Option<Vec<Uuid>>> {
+        if selection.is_empty() {
+            return Ok(None);
+        }
+        let admission = self.load_catalog_axis_admission_in(db, tenant_id, selection).await?;
+        let attributes = selection.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
+        Ok(Some(admission.categories_for_attributes(&attributes)))
+    }
+
+    pub(super) async fn load_catalog_axis_admission_in(
+        &self,
+        db: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        selection: &rustok_product_ports::ProductVariantAxisSelection,
+    ) -> CommerceResult<crate::services::catalog_schema_service::policy::CatalogAxisCategoryAdmission> {
+        if self.category_parents_port.is_some() || self.taxonomy_port.is_none() {
+            return Err(rustok_core::error::Error::External(
+                "Scoped variant axis selection requires transaction-bound Taxonomy schema admission".into(),
+            ).into());
+        }
+        admit_catalog_axis_selection(db, tenant_id, selection).await?;
+        let taxonomy = self.taxonomy();
+        crate::ProductCatalogSchemaService::catalog_axis_category_admission_in(
+            db, taxonomy.as_ref(), tenant_id,
+        ).await
+    }
+
+    pub(super) async fn load_catalog_axis_conditions(
+        &self,
+        db: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        selection: &rustok_product_ports::ProductVariantAxisSelection,
+    ) -> CommerceResult<Option<Condition>> {
+        let Some(categories) = self.resolve_catalog_axis_categories_in(db, tenant_id, selection).await? else {
+            return Ok(None);
+        };
+        let assignments = catalog_axis_assignment_condition(db.get_database_backend(), tenant_id, selection)
+            .ok_or_else(|| CommerceError::Database(sea_orm::DbErr::Custom(
+                "Nonempty catalog axis admission lost its assignment predicate".into(),
+            )))?;
+        Ok(Some(assignments.add(catalog_axis_category_condition(categories))))
+    }
+}
+
+pub(super) fn catalog_axis_category_condition(categories: Vec<Uuid>) -> Condition {
+    use sea_orm::ColumnTrait;
+    if categories.is_empty() {
+        Condition::all().add(Expr::cust("1 = 0"))
+    } else {
+        Condition::all().add(crate::entities::product::Column::PrimaryCategoryId.is_in(categories))
+    }
+}
+
+#[derive(FromQueryResult)]
+struct CatalogAxisDictionaryPair {
+    attribute_id: Uuid,
+    option_id: Uuid,
+}
+
+/// The assignment-only part of one Variant existential predicate. Every selected
+/// axis is correlated to the SAME variant alias, and every match is backed by an
+/// active actual EAV row, its allowed axis value and its dictionary ownership.
+/// The list/facet caller must first admit dictionary selections, add effective
+/// category schema and selected visibility/availability evidence, and run all
+/// root predicates before count/order/page. This is not a standalone public query.
+pub(super) fn catalog_axis_assignment_condition(
+    backend: DbBackend,
+    tenant_id: Uuid,
+    selection: &rustok_product_ports::ProductVariantAxisSelection,
+) -> Option<Condition> {
+    if selection.is_empty() {
+        return None;
+    }
+    let mut values = vec![tenant_id.into()];
+    let mut sql = String::from(
+        "EXISTS (SELECT 1 FROM product_variants axis_variant
+         WHERE axis_variant.tenant_id = {p1}
+           AND axis_variant.tenant_id = products.tenant_id
+           AND axis_variant.product_id = products.id",
+    );
+    append_axis_variant_predicates(&mut sql, &mut values, selection, None);
+    sql.push(')');
+    Some(custom_condition(backend, &sql, values))
+}
+
+/// The caller's FROM clause binds axis_variant and facet_selected. Match the
+/// bucket and the remaining selected axes against the very same Variant.
+pub(super) fn catalog_axis_bucket_condition(
+    backend: DbBackend,
+    tenant_id: Uuid,
+    selection: &rustok_product_ports::ProductVariantAxisSelection,
+    facet_attribute: Uuid,
+) -> Condition {
+    let mut values = vec![tenant_id.into()];
+    let mut sql = String::from("axis_variant.tenant_id = {p1}");
+    append_axis_variant_predicates(&mut sql, &mut values, selection, Some(facet_attribute));
+    custom_condition(backend, &sql, values)
+}
+
+fn append_axis_variant_predicates(
+    sql: &mut String,
+    values: &mut Vec<sea_orm::Value>,
+    selection: &rustok_product_ports::ProductVariantAxisSelection,
+    facet_attribute: Option<Uuid>,
+) {
+    for choices in selection.pairs().chunk_by(|left, right| left.attribute_id == right.attribute_id) {
+        values.push(choices[0].attribute_id.into());
+        let attribute = format!("{{p{}}}", values.len());
+        let mut options = Vec::with_capacity(choices.len());
+        for choice in choices {
+            values.push(choice.option_id.into());
+            options.push(format!("{{p{}}}", values.len()));
+        }
+        let options = format!("pvao.option_id IN ({})", options.join(", "));
+        append_axis_assignment_predicate(sql, &attribute, &options);
+    }
+    if let Some(attribute_id) = facet_attribute {
+        values.push(attribute_id.into());
+        let attribute = format!("{{p{}}}", values.len());
+        append_axis_assignment_predicate(sql, &attribute, "pvao.option_id = facet_selected.option_id");
+    }
+}
+
+fn append_axis_assignment_predicate(sql: &mut String, attribute: &str, options: &str) {
+    sql.push_str(&format!(
+        " AND EXISTS (
+            SELECT 1 {assignment_from}
+            WHERE pv.id = axis_variant.id
+              AND pv.tenant_id = axis_variant.tenant_id
+              AND pv.product_id = axis_variant.product_id
+              AND pvav.attribute_id = {attribute}
+              AND a.is_filterable = TRUE
+              AND {options}
+         )",
+        assignment_from = crate::index_projection::PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM,
+    ));
+}
+
 fn build_attribute_filter_condition(
     backend: DbBackend,
     tenant_id: Uuid,
@@ -405,6 +607,106 @@ fn custom_condition(
 mod tests {
     use super::*;
     use sea_orm::sea_query::{Alias, Query, SqliteQueryBuilder};
+
+    #[tokio::test]
+    async fn axis_assignments_match_one_variant_and_admit_exact_dictionary_pairs() {
+        use rustok_product_ports::{ProductVariantAxisSelection, VariantAxisValueInput};
+        use sea_orm::Database;
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE products (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);
+             CREATE TABLE product_variants (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, product_id TEXT NOT NULL);
+             CREATE TABLE product_attributes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, archived_at TEXT, is_filterable BOOLEAN NOT NULL, value_type TEXT NOT NULL, scope TEXT NOT NULL);
+             CREATE TABLE product_attribute_options (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, attribute_id TEXT NOT NULL, archived_at TEXT);
+             CREATE TABLE product_variant_axes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, product_id TEXT NOT NULL, attribute_id TEXT NOT NULL);
+             CREATE TABLE product_variant_axis_values (tenant_id TEXT NOT NULL, axis_id TEXT NOT NULL, option_id TEXT NOT NULL);
+             CREATE TABLE product_variant_attribute_values (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, variant_id TEXT NOT NULL, attribute_id TEXT NOT NULL, detached_at TEXT);
+             CREATE TABLE product_variant_attribute_value_options (tenant_id TEXT NOT NULL, value_id TEXT NOT NULL, option_id TEXT NOT NULL);",
+        ).await.unwrap();
+        let id = Uuid::from_u128;
+        let tenant = id(1);
+        let product = id(2);
+        let insert = |sql: &str, ids: &[Uuid]| {
+            Statement::from_sql_and_values(DbBackend::Sqlite, sql, ids.iter().copied().map(Into::into).collect::<Vec<sea_orm::Value>>())
+        };
+        db.execute_raw(insert("INSERT INTO products VALUES ($1,$2)", &[product, tenant])).await.unwrap();
+        for variant in [id(10), id(11)] {
+            db.execute_raw(insert("INSERT INTO product_variants VALUES ($1,$2,$3)", &[variant, tenant, product])).await.unwrap();
+        }
+        for (attribute, axis) in [(id(3), id(30)), (id(4), id(40))] {
+            db.execute_raw(insert("INSERT INTO product_attributes VALUES ($1,$2,NULL,TRUE,'select','both')", &[attribute, tenant])).await.unwrap();
+            db.execute_raw(insert("INSERT INTO product_variant_axes VALUES ($1,$2,$3,$4)", &[axis, tenant, product, attribute])).await.unwrap();
+        }
+        for (attribute, axis, option) in [(3,30,31),(3,30,32),(3,30,33),(4,40,41),(4,40,42)] {
+            db.execute_raw(insert("INSERT INTO product_attribute_options VALUES ($1,$2,$3,NULL)", &[id(option), tenant, id(attribute)])).await.unwrap();
+            db.execute_raw(insert("INSERT INTO product_variant_axis_values VALUES ($1,$2,$3)", &[tenant,id(axis),id(option)])).await.unwrap();
+        }
+        for (value, variant, attribute, option) in [(101,10,3,31),(102,10,4,41),(103,11,3,32),(104,11,4,42)] {
+            db.execute_raw(insert("INSERT INTO product_variant_attribute_values VALUES ($1,$2,$3,$4,NULL)", &[id(value),tenant,id(variant),id(attribute)])).await.unwrap();
+            db.execute_raw(insert("INSERT INTO product_variant_attribute_value_options VALUES ($1,$2,$3)", &[tenant,id(value),id(option)])).await.unwrap();
+        }
+        let select = |pairs: &[(u128,u128)]| {
+            ProductVariantAxisSelection::try_from(pairs.iter().map(|&(a,o)| VariantAxisValueInput {
+                attribute_id: id(a), option_id: id(o),
+            }).collect::<Vec<_>>()).unwrap()
+        };
+        async fn matches(
+            db: &sea_orm::DatabaseConnection,
+            tenant: Uuid,
+            selection: &ProductVariantAxisSelection,
+        ) -> bool {
+            let mut query = Query::select();
+            query.column(Alias::new("id")).from(Alias::new("products"));
+            if let Some(condition) = catalog_axis_assignment_condition(DbBackend::Sqlite, tenant, selection) {
+                query.cond_where(condition);
+            }
+            let statement = DbBackend::Sqlite.build(&query);
+            db.query_one_raw(statement).await.unwrap().is_some()
+        }
+
+        let red_m = select(&[(3,31),(4,41)]);
+        let red_l = select(&[(3,31),(4,42)]);
+        let both = select(&[(3,31),(3,32)]);
+        let green = select(&[(3,33)]);
+        for selection in [&red_m,&red_l,&both,&green] {
+            admit_catalog_axis_selection(&db,tenant,selection).await.unwrap();
+        }
+        assert!(matches(&db,tenant,&red_m).await);
+        assert!(!matches(&db,tenant,&red_l).await);
+        assert!(matches(&db,tenant,&both).await);
+        assert!(!matches(&db,tenant,&green).await);
+        assert!(admit_catalog_axis_selection(&db,tenant,&select(&[(3,41)])).await.is_err());
+        assert!(admit_catalog_axis_selection(&db,id(99),&red_m).await.is_err());
+
+        // Filterability is mutable query admission, not the actual SKU tuple.
+        // A stored Index term can remain unchanged while the current owner
+        // rejects that selection. Re-enabling the flag must work without
+        // rewriting an assignment or changing its canonical identity.
+        let canonical = format!(
+            "SELECT pvav.attribute_id, pvao.option_id {} WHERE pv.tenant_id = $1 AND pv.id = $2 ORDER BY pvav.attribute_id",
+            crate::index_projection::PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM,
+        );
+        let before = CatalogAxisDictionaryPair::find_by_statement(insert(&canonical, &[tenant,id(10)]))
+            .all(&db).await.unwrap().into_iter()
+            .map(|row| (row.attribute_id, row.option_id)).collect::<Vec<_>>();
+        db.execute_raw(insert("UPDATE product_attributes SET is_filterable = FALSE WHERE id = $1", &[id(3)])).await.unwrap();
+        assert!(admit_catalog_axis_selection(&db,tenant,&red_m).await.is_err());
+        assert!(!matches(&db,tenant,&red_m).await);
+        let after = CatalogAxisDictionaryPair::find_by_statement(insert(&canonical, &[tenant,id(10)]))
+            .all(&db).await.unwrap().into_iter()
+            .map(|row| (row.attribute_id, row.option_id)).collect::<Vec<_>>();
+        assert_eq!(before, after);
+        db.execute_raw(insert("UPDATE product_attributes SET is_filterable = TRUE WHERE id = $1", &[id(3)])).await.unwrap();
+        admit_catalog_axis_selection(&db,tenant,&red_m).await.unwrap();
+        assert!(matches(&db,tenant,&red_m).await);
+
+        db.execute_raw(insert("UPDATE product_variant_attribute_values SET detached_at = 'detached' WHERE id = $1", &[id(101)])).await.unwrap();
+        assert!(!matches(&db,tenant,&red_m).await);
+        db.execute_raw(insert("UPDATE product_attribute_options SET archived_at = 'archived' WHERE id = $1", &[id(32)])).await.unwrap();
+        assert!(admit_catalog_axis_selection(&db,tenant,&both).await.is_err());
+        assert!(!matches(&db,tenant,&both).await);
+    }
 
     #[test]
     fn localized_text_filter_falls_back_when_requested_translation_is_blank() {

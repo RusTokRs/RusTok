@@ -3,8 +3,7 @@
 mod catalog;
 mod cli;
 mod compiler;
-// Stage the binding core under unit tests until its AST consumer is wired.
-#[cfg(test)]
+// Private dataflow core; rule activation remains gated in hygiene.
 mod dataflow;
 mod discovery;
 mod hotspots;

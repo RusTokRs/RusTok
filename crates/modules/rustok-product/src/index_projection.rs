@@ -7,6 +7,42 @@
 use sea_orm::{DbBackend, Statement};
 use uuid::Uuid;
 
+/// Canonical actual axis assignments, not the space of configured choices.
+///
+/// Consumers select `pv.tenant_id`, `pv.product_id`, `pv.id`, `pvav.attribute_id`
+/// and `pvao.option_id` from this relation and supply a bounded tenant/identity
+/// predicate. Dictionary aliases `a` and `pao` support owner-local presentation.
+/// Locale, filterability, category policy, visibility, price and stock admission
+/// are intentionally not baked into the canonical assignment relation.
+/// This fragment is shared by owner reads and the current Index replay source.
+pub const PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM: &str = r#"
+FROM product_variant_attribute_values pvav
+JOIN product_variants pv
+  ON pv.id = pvav.variant_id AND pv.tenant_id = pvav.tenant_id
+ AND pvav.detached_at IS NULL
+JOIN product_variant_axes axis
+  ON axis.tenant_id = pv.tenant_id
+ AND axis.product_id = pv.product_id
+ AND axis.attribute_id = pvav.attribute_id
+JOIN product_variant_attribute_value_options pvao
+  ON pvao.tenant_id = pvav.tenant_id AND pvao.value_id = pvav.id
+ AND NOT EXISTS (
+     SELECT 1 FROM product_variant_attribute_value_options other
+     WHERE other.tenant_id = pvao.tenant_id AND other.value_id = pvao.value_id
+       AND other.option_id <> pvao.option_id
+ )
+JOIN product_variant_axis_values allowed
+  ON allowed.tenant_id = axis.tenant_id AND allowed.axis_id = axis.id
+ AND allowed.option_id = pvao.option_id
+JOIN product_attributes a
+  ON a.id = pvav.attribute_id AND a.tenant_id = pvav.tenant_id
+ AND a.archived_at IS NULL AND a.value_type = 'select'
+ AND a.scope IN ('variant', 'both')
+JOIN product_attribute_options pao
+  ON pao.id = pvao.option_id AND pao.tenant_id = pvao.tenant_id
+ AND pao.attribute_id = pvav.attribute_id AND pao.archived_at IS NULL
+"#;
+
 pub(crate) const PRODUCT_VARIANT_ROWS_CTE: &str = r#"
 product_variant_index_union AS (
     SELECT
@@ -79,9 +115,39 @@ SELECT
     row.inventory_quantity,
     row.weight_unit,
     row.combination_identity,
-    row.position
+    row.position,
+    CASE WHEN row.is_deleted THEN 0 ELSE (
+        SELECT COUNT(*) FROM (
+            SELECT 1 FROM product_variant_axes configured
+            WHERE configured.tenant_id = row.tenant_id
+              AND configured.product_id = row.product_id
+            LIMIT __axis_read_limit__
+        ) configured_axes
+    ) END AS axis_count,
+    CASE WHEN row.is_deleted THEN '[]'::jsonb ELSE COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+            'attribute_id', assignment.attribute_id,
+            'option_id', assignment.option_id
+        ) ORDER BY assignment.attribute_id, assignment.option_id)
+        FROM (
+            SELECT pvav.attribute_id, pvao.option_id
+            __axis_assignments_from__
+            WHERE pv.tenant_id = row.tenant_id AND pv.product_id = row.product_id
+              AND pv.id = row.variant_id
+            ORDER BY pvav.attribute_id, pvao.option_id
+            LIMIT __axis_read_limit__
+        ) assignment
+    ), '[]'::jsonb) END AS axis_values
 FROM product_variant_index_rows row
 "#;
+
+/// Assemble the owner SQL with only trusted static fragments and the owner bound.
+/// One SQL statement gives revision, membership and actual tuples from one snapshot.
+pub(crate) fn product_variant_row_select() -> String {
+    PRODUCT_VARIANT_ROW_SELECT
+        .replace("__axis_assignments_from__", PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM)
+        .replace("__axis_read_limit__", &(rustok_product_ports::MAX_VARIANT_AXES + 1).to_string())
+}
 
 /// PostgreSQL CTE fragment used by the replacement Product source to materialize every active,
 /// Product-scoped, filterable EAV value into the Product-owned canonical term grammar.

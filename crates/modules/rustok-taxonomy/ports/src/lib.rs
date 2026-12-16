@@ -50,6 +50,8 @@ pub trait TaxonomyTermNamesReadPort: Send + Sync {
 
 pub const TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM: &str =
     "taxonomy.product_category_parents.read";
+/// Shared maximum parent-edge depth for every Taxonomy category path.
+pub const MAX_TAXONOMY_CATEGORY_DEPTH: usize = 16;
 /// Bound for a single membership snapshot, including Product rows retained after deletion.
 pub const MAX_PRODUCT_CATEGORY_PARENT_IDS: usize = 10_000;
 

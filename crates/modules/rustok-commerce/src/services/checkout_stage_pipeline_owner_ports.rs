@@ -168,6 +168,14 @@ impl CheckoutStagePipeline {
         self
     }
 
+    pub(crate) fn with_stored_channel_admission(
+        mut self,
+        owner: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+    ) -> Self {
+        self.order_stage = self.order_stage.with_stored_channel_admission(owner);
+        self
+    }
+
     pub fn with_payment_provider_registry(
         mut self,
         payment_provider_registry: PaymentProviderRegistry,

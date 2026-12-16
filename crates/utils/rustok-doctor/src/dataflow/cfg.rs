@@ -54,9 +54,11 @@ enum NodeKind<'ast> {
     Await(&'ast Expr),
     /// Direct syntactic local-place write after evaluating the RHS.
     Assign(&'ast syn::ExprAssign),
+    /// Direct named-field write through a local base after evaluating the RHS.
+    FieldAssign(&'ast syn::ExprAssign),
     Bind(&'ast Local),
     Borrow(&'ast syn::ExprReference),
-    Deferred(&'ast Expr),
+    Deferred,
     Condition(&'ast Expr),
     Pattern,
     PatternBind(&'ast Pat),
@@ -261,7 +263,7 @@ impl<'ast> Graph<'ast> {
             work.charge(1)?;
             if !reached[id.0] || id == from { continue; }
             if id != to && matches!(&self.nodes[id.0].kind,
-                NodeKind::Opaque | NodeKind::Deferred(_) | NodeKind::Compound(_))
+                NodeKind::Opaque | NodeKind::Deferred | NodeKind::Compound(_))
             {
                 return Ok(true);
             }
@@ -359,10 +361,12 @@ struct Lower<'ast> {
 }
 
 impl<'ast> Lower<'ast> {
+    #[cfg(test)]
     fn block(block: &'ast Block, limits: Limits) -> Result<Graph<'ast>, GraphError> {
         Self::build(limits, |lower, entry| lower.statements(block, entry, limits.depth))
     }
 
+    #[cfg(test)]
     fn build(
         limits: Limits,
         lower_body: impl FnOnce(&mut Self, NodeId) -> Result<NodeId, GraphError>,
@@ -375,6 +379,7 @@ impl<'ast> Lower<'ast> {
         Ok(lower.graph)
     }
 
+    #[cfg(test)]
     fn expression(expression: &'ast Expr, limits: Limits) -> Result<Graph<'ast>, GraphError> {
         Self::build(limits, |lower, entry| lower.expr(expression, entry, limits.depth))
     }
@@ -849,10 +854,24 @@ impl<'ast> Lower<'ast> {
                 let tail = self.expr(&value.right, from, depth)?;
                 self.append(tail, NodeKind::Assign(value), expr.span())
             }
+            Expr::Assign(value) if matches!(transparent(&value.left, MAX_DEPTH),
+                Some(Expr::Field(field)) if field.attrs.is_empty()
+                    && matches!(&field.member, syn::Member::Named(_))
+                    && matches!(transparent(&field.base, MAX_DEPTH),
+                        Some(Expr::Path(path)) if path.qself.is_none()
+                            && path.path.get_ident().is_some() && path.attrs.is_empty())) =>
+            {
+                let tail = self.expr(&value.right, from, depth)?;
+                let Some(Expr::Field(field)) = transparent(&value.left, MAX_DEPTH) else {
+                    return self.opaque(tail, expr.span());
+                };
+                let tail = self.expr(&field.base, tail, depth)?;
+                self.append(tail, NodeKind::FieldAssign(value), expr.span())
+            }
             Expr::Reference(value) if matches!(transparent(&value.expr, MAX_DEPTH),
                 Some(Expr::Path(path)) if path.qself.is_none() && path.path.get_ident().is_some() && path.attrs.is_empty()) =>
                 self.append(from, NodeKind::Borrow(value), expr.span()),
-            Expr::Closure(_) | Expr::Async(_) => self.append(from, NodeKind::Deferred(expr), expr.span()),
+            Expr::Closure(_) | Expr::Async(_) => self.append(from, NodeKind::Deferred, expr.span()),
             Expr::If(value) => {
                 let no = self.add(NodeKind::IfFalse(value), value.span())?;
                 let join = self.join(value.span())?;
@@ -878,6 +897,23 @@ impl<'ast> Lower<'ast> {
                 self.graph.connect(yes, join, EdgeKind::Normal)?;
                 self.graph.connect(no, join, EdgeKind::Normal)?;
                 Ok(join)
+            }
+            // Preserve operand evaluation without claiming overloaded
+            // equality is pure or assigning semantics to struct construction.
+            Expr::Binary(value) if matches!(&value.op, BinOp::Eq(_) | BinOp::Ne(_)) => {
+                let tail = self.expr(&value.left, from, depth)?;
+                let tail = self.expr(&value.right, tail, depth)?;
+                self.opaque(tail, expr.span())
+            }
+            Expr::Struct(value) if value.fields.iter().all(|field| field.attrs.is_empty()) => {
+                let mut tail = from;
+                for field in &value.fields {
+                    tail = self.expr(&field.expr, tail, depth)?;
+                }
+                if let Some(rest) = &value.rest {
+                    tail = self.expr(rest, tail, depth)?;
+                }
+                self.opaque(tail, expr.span())
             }
             Expr::Binary(value) if matches!(&value.op, BinOp::AddAssign(_)) =>
                 self.opaque_kind(from, NodeKind::Compound(expr), expr.span()),
@@ -954,8 +990,7 @@ mod tests {
     fn unsupported_flow_has_unknown_exit_but_deferred_body_is_not_executed() {
         let block = block("{\n let f = || { return 1; };\n unsupported!();\n 2\n}");
         let graph = Lower::block(&block, Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
-        let NodeKind::Deferred(expr) = &graph.nodes[2].kind else { panic!("deferred node"); };
-        assert!(matches!(expr, Expr::Closure(_)));
+        assert!(matches!(&graph.nodes[2].kind, NodeKind::Deferred));
         assert!(matches!(&graph.nodes[4].kind, NodeKind::Opaque));
         assert_eq!(graph.nodes[4].successors, [
             Edge { target: graph.exit, kind: EdgeKind::UnknownExit },
@@ -1266,6 +1301,18 @@ mod tests {
         let reached = reachable_from(&graph, graph.entry);
         assert!(!reached[evaluation(&graph, "after").0]);
         assert!(graph.nodes.iter().zip(reached).all(|(node, reachable)| !matches!(&node.kind, NodeKind::Assign(_)) || !reachable));
+    }
+
+    #[test]
+    fn direct_field_assignment_is_reached_only_after_rhs_completes() {
+        let source = block("{ state.saved = input?; after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let field = graph.nodes.iter().position(|node| matches!(&node.kind, NodeKind::FieldAssign(_))).unwrap();
+        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
+        let residual = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TryResidual).unwrap();
+        let success = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TrySuccess).unwrap();
+        assert!(!reachable_from(&graph, residual.target)[field]);
+        assert!(reachable_from(&graph, success.target)[field]);
     }
 
     #[test]

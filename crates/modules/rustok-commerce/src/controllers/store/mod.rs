@@ -15,9 +15,8 @@ mod tests;
 
 use axum::http::StatusCode;
 use rust_decimal::Decimal;
-use rustok_api::{PortActor, PortContext, PortError, RequestContext};
+use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContext};
 use rustok_cart::{CartStatus, CartStorefrontPort, CartStorefrontRepriceRequest};
-use rustok_channel::error::ChannelError;
 use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 
 #[cfg(test)]
@@ -36,10 +35,7 @@ use super::common::PaginationParams;
 use crate::{
     StoreContextError, StoreContextService,
     dto::{CartResponse, ResolveStoreContextInput, StoreContextResponse},
-    storefront_channel::{
-        is_module_enabled_for_request_channel, normalize_public_channel_slug,
-        public_channel_slug_from_request,
-    },
+    storefront_channel::public_channel_modules_available_with_port,
 };
 
 pub const MODULE_SLUG: &str = "commerce";
@@ -113,46 +109,35 @@ fn map_storefront_customer_port_error(
 }
 
 fn map_storefront_channel_error(
-    error: ChannelError,
+    error: PortError,
     request_context: &RequestContext,
 ) -> HttpError {
-    let (status, code, message, error_kind) = match &error {
-        ChannelError::NotFound(_) | ChannelError::InactiveChannel(_) => (
+    let (status, code, message, error_kind) = match error.kind {
+        PortErrorKind::NotFound => (
             StatusCode::NOT_FOUND,
             "commerce_store_channel_not_found",
             "Store channel was not found",
             "not_found",
         ),
-        ChannelError::Validation(_) => (
+        PortErrorKind::Validation => (
             StatusCode::BAD_REQUEST,
             "commerce_store_channel_invalid",
             "Store channel request is invalid",
             "validation",
         ),
-        ChannelError::Database(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "commerce_store_channel_unavailable",
-            "Store channel is temporarily unavailable",
-            "database",
-        ),
-        // The storefront path only reads the channel, so a `Conflict` means the
-        // owner observed a lost write race against its own invariants: the state is
-        // momentarily inconsistent, which is a retry, not a `500` and not a `409`
-        // on a `GET`.
-        ChannelError::Conflict(_) => (
+        PortErrorKind::Conflict => (
             StatusCode::SERVICE_UNAVAILABLE,
             "commerce_store_channel_conflict",
             "Store channel is temporarily unavailable",
             "conflict",
         ),
-        ChannelError::SlugAlreadyExists(_)
-        | ChannelError::InvalidTargetType(_)
-        | ChannelError::InvalidTargetValue(_)
-        | ChannelError::InvalidPolicyDefinition(_)
-        | ChannelError::TargetAlreadyExists(_, _)
-        | ChannelError::PolicySetSlugAlreadyExists(_)
-        | ChannelError::InvalidPolicyOperation(_)
-        | ChannelError::Serialization(_) => (
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "commerce_store_channel_unavailable",
+            "Store channel is temporarily unavailable",
+            "unavailable",
+        ),
+        _ => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "commerce_store_channel_failed",
             "Store channel could not be resolved safely",
@@ -172,7 +157,7 @@ fn map_storefront_channel_error(
         "storefront channel resolution failed with bounded diagnostics"
     );
     let error = HttpError::new(status, code, message);
-    if matches!(error_kind, "conflict" | "database") {
+    if matches!(error_kind, "conflict" | "unavailable") {
         // Retry advice comes from the owner's error kind, not from the status code.
         error.with_retryable(true)
     } else {
@@ -343,13 +328,18 @@ pub(crate) fn storefront_cart_port_context(
     }
 }
 
-pub(crate) async fn ensure_storefront_channel_enabled_for_db(
-    db: &DatabaseConnection,
+pub(crate) async fn ensure_storefront_channel_enabled(
+    runtime: &super::CommerceHttpRuntime,
     request_context: &RequestContext,
 ) -> HttpResult<()> {
-    let enabled = is_module_enabled_for_request_channel(db, request_context, MODULE_SLUG)
-        .await
-        .map_err(|error| map_storefront_channel_error(error, request_context))?;
+    let enabled = public_channel_modules_available_with_port(
+        runtime.channel_public_module_read_port.as_deref(),
+        request_context.tenant_id,
+        request_context,
+        &[MODULE_SLUG],
+    )
+    .await
+    .map_err(|error| map_storefront_channel_error(error, request_context))?;
 
     if !enabled {
         return Err(HttpError::unauthorized(
@@ -359,14 +349,6 @@ pub(crate) async fn ensure_storefront_channel_enabled_for_db(
     }
 
     Ok(())
-}
-
-pub(crate) fn storefront_public_channel_slug_for_cart(
-    cart: &CartResponse,
-    request_context: &RequestContext,
-) -> Option<String> {
-    normalize_public_channel_slug(cart.channel_slug.as_deref())
-        .or_else(|| public_channel_slug_from_request(request_context))
 }
 
 pub(crate) fn ensure_store_cart_access(

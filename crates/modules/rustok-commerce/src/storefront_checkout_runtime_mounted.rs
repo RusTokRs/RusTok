@@ -225,6 +225,7 @@ pub async fn create_storefront_payment_collection(
 
 pub async fn select_storefront_shipping_option(
     runtime: &StorefrontCheckoutRuntime,
+    host: &rustok_api::HostRuntimeContext,
     tenant: &rustok_api::TenantContext,
     request_context: Option<&rustok_api::RequestContext>,
     auth: rustok_api::OptionalAuthContext,
@@ -238,7 +239,7 @@ pub async fn select_storefront_shipping_option(
         "select_storefront_shipping_option",
     );
 
-    legacy::select_storefront_shipping_option(runtime, tenant, request_context, auth, command)
+    legacy::select_storefront_shipping_option(runtime, host, tenant, request_context, auth, command)
         .await
         .map_err(|error| map_legacy_runtime_error(error_context, SHIPPING_SELECTION_POLICY, error))
 }

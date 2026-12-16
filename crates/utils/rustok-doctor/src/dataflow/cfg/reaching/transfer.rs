@@ -80,6 +80,12 @@ impl Transfers {
                     local(&reference.expr, &paths, Access::MutableBorrow)
                         .map_or(Operation::Unknown, Operation::Mutate)
                 }
+                NodeKind::FieldAssign(assign) => match transparent(&assign.left, DEPTH) {
+                    Some(syn::Expr::Field(field)) if field.attrs.is_empty() =>
+                        local(&field.base, &paths, Access::IndirectPlace)
+                            .map_or(Operation::Unknown, Operation::Mutate),
+                    _ => Operation::Unknown,
+                },
                 // Reuse the identity/link pass's uncertainty boundaries.
                 // In particular unresolved writes and unmapped patterns
                 // must not silently become no-ops in the forward solver.
@@ -176,12 +182,14 @@ impl Transfers {
         Ok(mutations)
     }
 
+    #[cfg(test)]
     pub(super) fn apply_node<P: Clone + Ord>(
         &self, node: NodeId, state: &mut State<Literal, P>,
     ) -> Result<(), FactError> {
         self.apply_node_metered(node, state, &mut |_| Ok(()))
     }
 
+    #[cfg(test)]
     pub(super) fn apply_node_metered<P: Clone + Ord, E: From<FactError>>(
         &self, node: NodeId, state: &mut State<Literal, P>,
         charge: &mut impl FnMut(usize) -> Result<(), E>,
@@ -232,6 +240,7 @@ impl Transfers {
 
     /// Drop locals from scopes actually left by this edge (including early
     /// exits and loop backedges). The common prefix remains in scope.
+    #[cfg(test)]
     pub(super) fn apply_edge<P: Clone + Ord>(
         &self, analysis: &Analysis<'_>, from: NodeId, to: NodeId,
         state: &mut State<Literal, P>,

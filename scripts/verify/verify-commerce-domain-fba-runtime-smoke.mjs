@@ -222,8 +222,8 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
   }
   for (const marker of [
     '.create_storefront_cart(',
-    '.add_line_item(',
-    '.update_line_item_quantity(',
+    '.commit_add_line_item(',
+    '.commit_line_item_quantity(',
     '.update_storefront_context(',
     '.remove_storefront_line_item(',
   ]) {
@@ -344,16 +344,16 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     if (body.includes('PricingService::new(') || body.includes('.resolve_variant_price(')) fail(`${surface} bypasses PricingReadPort`);
   }
   for (const [source, name, operation] of [
-    [cartStorefrontMutationSource, 'add_storefront_cart_line_item', '.add_line_item('],
-    [cartStorefrontMutationSource, 'update_storefront_cart_line_item', '.update_line_item_quantity('],
-    [cartStorefrontRestSource, 'add_cart_line_item', '.add_line_item('],
-    [cartStorefrontRestSource, 'update_cart_line_item', '.update_line_item_quantity('],
+    [cartStorefrontMutationSource, 'add_storefront_cart_line_item', '.commit_add_line_item('],
+    [cartStorefrontMutationSource, 'update_storefront_cart_line_item', '.commit_line_item_quantity('],
+    [cartStorefrontRestSource, 'add_cart_line_item', '.commit_add_line_item('],
+    [cartStorefrontRestSource, 'update_cart_line_item', '.commit_line_item_quantity('],
   ]) {
     const body = functionBody(source, name);
     if (!body || !body.includes('StorefrontCartRuntime::new(') || !body.includes(operation)) fail(`${name} must use the actual shared workflow`);
     if (body.includes('PricingService::new(')) fail(`${name} must not select an embedded Pricing fallback`);
   }
-  const quantityBody = functionBody(cartWorkflowSource, 'update_line_item_quantity');
+  const quantityBody = functionBody(cartWorkflowSource, 'prepare_line_item_quantity');
   for (const marker of ['read_storefront_cart_line_quote(', 'require_cart_inventory(', 'CartStorefrontLineItemPricingRequest', 'pricing_context']) {
     if (!quantityBody?.includes(marker)) fail(`shared quantity workflow missing ${marker}`);
   }

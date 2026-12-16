@@ -582,11 +582,7 @@ async fn storefront_graphql_rejects_disabled_channel_module() {
     let response = schema.execute(Request::new(mutation)).await;
     assert_eq!(response.errors.len(), 1, "expected module gate error");
     let error = &response.errors[0];
-    assert!(
-        error.message.contains("not enabled"),
-        "unexpected error message: {}",
-        error.message
-    );
+    assert_eq!(error.message, "Cart is not available in this storefront scope");
     assert!(matches!(
         error
             .extensions

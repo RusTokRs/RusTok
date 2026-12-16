@@ -332,6 +332,78 @@ target work and evidence, not functionality that already exists.
   Use a type-valid explicit match binding and separate migration-only from
   migration/test-path exclusion fixtures. Added two focused regressions.
   Authored, not executed. Input main: `23bc723b42b439dac079eed22510aa4df16bcc1d`.
+- D04.3 direct-return ownership reconciliation: pair Result polarity only
+  with the exact sole explicit then-return AST node of its owning direct
+  if predicate, rather than every dominated later return. Preserve
+  compound-condition receiver review and the existing origin/CFG checks.
+  Add a cross-branch and later-return regression and require exact
+  multiplicity for the existing polarity fixture. Authored, unrun;
+  prior CI cancelled and current CI queued. Input main: `f53d32cdf125ee7102803d465fd7b4bd64d1cf15`.
+- D04.3 exact AST primary-anchor slice: retain original byte anchors for
+  the seven migrated AST rules before legacy line deduplication; compare
+  eligible preview anchor multisets on shared keys. Missing or different
+  anchors block rehearsal and corpus readiness independently of line parity.
+  Public diagnostics and lexical comparison are unchanged. Unicode/same-line
+  regression authored, unrun. Input main: `8fe9155881633000e4a118b41b22f70fa8516ec1`.
+- D04.3 lexical primary-anchor slice: observe the actual matched SQL call
+  dot and lexical guard predicate (including negation) in the existing scan.
+  Extend shared-key anchor reconciliation to all nine rules; repeated SQL
+  origin witnesses do not duplicate a lexical call anchor, while multiple
+  origins/sinks still block review. Preserve first-positive lexical reporting
+  and existing public findings. Two regression fixtures authored, unrun.
+  Input main: `5f5325a900e75673e203f2658feb63a272fdf23a`.
+- D04.3 AST endpoint reconciliation slice: capture source and sink spans
+  at the seven migrated AST reporting sites. Compare both endpoints of
+  eligible shared occurrences; missing, incompatible or ambiguous pairs
+  block rehearsal and corpus readiness. Scope containment is not semantic
+  proof; lexical rules still have primary-anchor comparison only. One
+  regression authored, unrun. Input main: `92a5b9306ef66b98efc8e3f751c58acec6ee2793`.
+- D04.3 lexical endpoint reconciliation slice: preserve one original SQL
+  format origin through lexical assignments, aliases and appends; multiple
+  possible origins are explicit ambiguity, retaining the previous positive
+  reporting policy. Capture the actual SQL method and unique unwrap/expect
+  match in the existing guard window. Apply endpoint compatibility to all
+  nine rules; missing or ambiguous evidence blocks readiness. Two regression
+  fixtures authored, unrun. Input main: `5deb426b8dec2beb4968fa36057197d1b6b23903`.
+- D04.3 full-record handoff rehearsal: retain the original complete public
+  Finding stream from the single legacy observation. Associate preview
+  witnesses only for approved rules with an exact one-to-one match of
+  selected keys, public occurrences and eligible witnesses; otherwise keep
+  the whole rule on legacy. Preserve order, unrelated findings, metadata
+  and multiplicity. JSON/CSV and missing/duplicate handoff fixtures authored,
+  unrun. Test-only; no production selector or producer switch. Input main:
+  `1c5f1bcabbcc64a7846142cceec769989ef66bec`.
+- D04.3 independent SQL record projection: build public Finding records
+  from eligible dataflow witnesses, original masked source and the existing
+  SQL rule contract, without cloning legacy records. Test-only handoff
+  compares all fields, preserves order/unselected rules and falls back on
+  mismatch, invalid evidence or multiplicity. Retain the current public
+  lexical evidence label pending schema review. Two regression fixtures
+  authored, unrun. Input main: `81fddc0f21320166e1fa3607a362fe8a93e29186`.
+- D04.3 independent validation record projection: build all eight public
+  rule contracts from preview witnesses and original source; distinguish
+  the two guard-target mismatch variants and derive lexical receiver text
+  from the predicate. Generalize full-record handoff to all nine rules,
+  with per-rule atomic fallback on invalid evidence or metadata drift.
+  Extend known-positive fixtures and add two regressions; unrun. The
+  selector remains test-only and preserves existing evidence labels.
+  Input main: `d29ebb6f136b50c3f645edb337b623697b8f7851`.
+- D04.3 dormant production wiring: compile private dataflow and its two
+  consumers in the normal build. Route the existing scanner through a
+  private approval list (empty by default); the default path does not run
+  dataflow or construct its AST position map. Preserve crate dev-dependency
+  context and parse status on the gated path. Invalid comparison evidence
+  now fails closed instead of asserting in production selection. No CLI
+  switch, no approved rules and no legacy removal. Two regression fixtures
+  authored, unrun; input main: `05a014afa01e6e9e024ecea76d785c9f7b9cd736`.
+- D04.3 diagnostic contract consolidation (D04.4 preparation): share the
+  existing public IDs, titles, severity, messages and fixes between legacy
+  and dataflow, including separate guard-target mismatch variants and
+  dynamic receiver messages. Detection/evidence remain independent; the
+  common metadata is no longer an independent parity oracle, so pin rule
+  IDs, titles, severity and lexical interpolation in a regression fixture.
+  No rule activation or detector removal. Fixture authored, unrun.
+  Input main: `6d5e046a2fea92d59561c33ac98ab07805300f7e`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -340,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 guard and shadow reconciliation (see above).
+- Latest implementation slice: D05.2 success-before-mutation CFG preview (see D05; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -562,7 +634,21 @@ candidate is advisory; absence is not proof of a safe operation. Run
 `cargo check -p rustok-doctor`, `cargo test -p rustok-doctor`, scoped
 Clippy and the repository remediation gate; review selected D04.3 corpus
 deltas and CLI/JSON contracts. No production producer switch or legacy
-removal before evidence is recorded. D04.2 remains unchecked.
+removal before evidence is recorded.
+
+D04.2 validation-pair parity follow-up: legacy and CFG preview now share
+the same syntactic pair selectors for VALIDATION-RESULT-REPLACED and
+STALE-VALIDATION. Preview candidates are additionally restricted to the
+legacy statement windows; benign intervening statements, nested-scope
+shadows, detached replacements and receiver/target identity exclusions
+remain negative controls. Positive parity fixtures cover assignment,
+same-scope shadow, direct replacement and named decisions. Fixtures
+authored, unrun. Negative parity assertions cover fresh revalidation,
+self-assignment, named-decision recomputation, unknown effects and detached
+replacement. The automatic Doctor job was blocked before compilation or
+tests because `cargo test --locked -p rustok-doctor` detected a pre-existing
+`Cargo.lock` drift; the same `--locked` blocker was present on the
+pre-change main head. No producer switch. D04.2 remains unchecked.
 
 #### D05.1 — Authority, identity and guarded query facts (13)
 
@@ -583,6 +669,13 @@ Named roles, guard/fallback shapes and adjacent query use; owner policy, actual 
 | `P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts` |
 | `P-RUST-AUTH-ERROR-AS-NOT-FOUND` | `F::check_error_mapping` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
 | `P-TENANT-FALLBACK-LEAK` | `L::check_rules` | `examples::identifies_post_hoc_in_memory_tenant_checks`; `examples::tenant_fallback_prefers_specific_diagnostic_without_hiding_independent_identity`; JSON 51, 52, 53, 54, 55 |
+
+D05.1 compiler compatibility follow-up: the shared mapping-arm collector now
+recognizes Syn 3 guarded patterns (`Pat::Guard`) instead of the removed
+`Arm::guard` field. Guarded denial and permission-scope arms remain outside
+the unconditional mapping preview. The focused collector regression was
+authored, not executed. Input main: `0a5aac39cb29480990d9ec02ec34f7dfbbec77f7`.
+The D04 verification gates and production producer selection are unchanged.
 
 #### D05.2 — Mutation, lifecycle and effect ordering (22)
 
@@ -613,6 +706,24 @@ Adjacent effects, local transaction evidence and call names; external effects, r
 | `P-SILENT-EVENT-DISCARD` | `L::check_rules` | `examples::event_discard_is_advisory_and_excludes_propagated_results` |
 | `P-TXN-ROLLBACK-SWALLOW` | `L::check_rules` | `examples::identifies_transaction_error_to_option_without_duplicate_let_findings`; `examples::propagated_errors_are_not_reported_as_discarded`; JSON 5, 58 |
 
+  Fifth implementation slice: singleton origin consumers now reject a tracked
+  candidate when the same fact also contains an unknown alternative. Applied
+  to result lifecycle, ordered validation targets, replaced validation
+  results and derivation queries; unknown is not silently treated as a
+  one-definition proof. Two preview regressions cover unknown effects between
+  validation/replacement and mutation. Fixtures authored, unrun; no activation.
+  Input main: `f49dcfc03ba892e77a0166a22dfa2d02caebf6c3`.
+  Sixth implementation slice: direct named-field assignments through a local
+  base now have an explicit CFG node and a bounded place-mutation transfer.
+  The test-only success-before-mutation preview links a true success-shaped
+  field write to a later ?-propagated mutation only when the write dominates,
+  the base is not rebound, any method receiver remains the same singleton
+  local definition with a known disjoint local alias set, and no
+  intervening call, await, fallible operation, opaque effect or field write
+  exists. Unknown aliases suppress candidates. Direct free-function and awaited
+  method forms are covered. Four regression fixtures plus a CFG residual-edge
+  fixture authored, unrun;
+  preview is not activated. Input main: `3a6ba8a87822e0a55137b36d0e29340bc2d9433e`.
 #### D05.3 — Lost values and branch invariants (26)
 
 Adjacent statements, bounded literal gaps and syntactic predicates; reaching definitions, side effects, aliasing and path coverage unresolved.
@@ -1311,10 +1422,115 @@ checks pass and no permanent parallel analysis path exists for the same facts.
 - [ ] D05.1 — Authorization, fail-open, tenant identity/isolation, filtered
   query use and bounded owner facts: check final targets and all relevant
   paths, preserve independent defense-in-depth and explicit owner policy.
+  First implementation slice (in parallel with pending D04 verification):
+  test-only `fail_open_preview` reuses completed-call property propagation
+  for `P-RUST-VALIDATION-FAIL-OPEN`, retaining original validation origin
+  and fallback method spans through local bindings/aliases. Direct legacy
+  positive and newly proposed indirect candidates remain distinct; false
+  fallback, unrelated receiver, optional cfg and test-path controls are
+  covered by authored, unrun fixtures. May-origins are not resolved types
+  or a proof of unauthorized access. No production activation or D04
+  approval-set expansion. Input main: `7c4cd742d31bd539eca7506239988b10b43c8a22`.
+  Second implementation slice: test-only `visit_unused_derivation` queries
+  completed root-local definitions, dominance, repetition and potential
+  consumers for `P-RUST-FILTERED-QUERY-NOT-EXECUTED`. The consumer retains
+  original clone/filter and propagated query execution spans; legacy
+  adjacency and nonadjacent candidates are compared without assuming clone
+  purity, query type or tenant-policy semantics. Shadow/reassignment,
+  filtered-copy consumption, different roots and non-dominating branches
+  are negative controls. Three regression fixtures authored, unrun. No
+  production activation or D04 approval-set expansion. Input main:
+  `cbb2fb555d29a118f85a72ecc202be5d173ca9ca`.
+  Third implementation slice: test-only `visit_unread_delegation_inputs`
+  projects root-local unread parameter identities at reachable same-named
+  delegations. The two authority/query omission rules accept only narrow
+  local preparation (direct values, references, clone-shaped expressions)
+  and suppress candidates on modeled reads; unknown transformations are
+  outside coverage. This is not proof that a read forwards a value or that
+  an omitted value violates the owner contract. Three authored regression
+  fixtures, unrun; no production activation. Input main: `1b852857cb04a3328db98ef2341f0005ff81e1e0`.
+  Fourth implementation slice: test-only auth-error mapping projects explicit
+  denial match-arm tails/returns through exact singleton reaching definitions
+  of local Err operands. Pattern and sink must belong to the same completed
+  root and the selected arm must dominate the call. Shadowing, alternative
+  definitions, unrelated arms, optional/test paths have authored regressions.
+  No type resolution or concealment-policy verdict; ambiguous and opaque
+  origins remain unassessed. Three fixtures authored, unrun; no production
+  activation. Input main: `119cc658fce19a058a9f808ef556946941884edb`.
+  Fifth implementation slice: test-only identity fallback provenance traces
+  narrow tenant/identity receiver roles through singleton reaching local
+  aliases, including nil/default fallback syntax and UI exemptions. Unknown
+  effects, merges and replacements do not establish alias identity. The
+  destination-binding lexical variant and independent post-hoc tenant
+  isolation review remain on legacy; no claim of missing owner-query scope.
+  Three regression fixtures authored, unrun; no production activation.
+  Input main: `df8479d008868ea708500be5670f6bd838cad57c`.
+  Sixth implementation slice: fail-closed preview reuses the bounded
+  match-arm collector and generalizes matched operand provenance to
+  reachable evaluated values as well as calls. PermissionScope::None
+  literal true/Ok success and arm-local aliases are candidates; false,
+  unrelated arms, ambiguous definitions, optional and test paths have
+  authored regressions. No owner-policy or actual authorization proof.
+  BOUNDED-OWNER-FACTS remains lexical for its present raw tracing-field
+  shape: CFG currently treats macro contents as opaque, so moving that
+  check would not improve coverage. Revisit raw-value alias provenance
+  only with bounded macro argument contracts; not counted as a migrated
+  rule. Three fixtures authored, unrun; no production activation.
+  Input main: `64de5e3a9592041a246a1eb160d2de78988010ba`.
+  Seventh implementation slice: preserve equality and struct operand
+  evaluation in the existing CFG while retaining the opaque operation
+  boundary. Test-only identity-field preview supplements (does not replace)
+  direct AST shape checks for IDENTITY-FIELD-SELF-CHECK and
+  TENANT-FIELD-IDENTITY-MISMATCH. Exact local aliases must trace to the
+  same field-read expression for self-check; different reads are not
+  equated. Tenant destination candidates require a distinct named role.
+  RELEASE-SECURITY-MODE-DRIFT remains lexical: its present contract is
+  an owner-location restriction on cfg!(debug_assertions), not a local
+  value-flow claim. Three regression fixtures authored, unrun; no rule
+  activation or resolved-type claims. Input main: `9500bfe10b94dec10753704770799c76c039879f`.
+  Eighth implementation slice: NIL-UUID-COMPARE remains lexical because
+  its current contract is direct idiom review, not an identity or value-flow
+  guarantee. The initial inventory of 13 D05.1 rules is reviewed: ten have
+  preview consumers (some partial), three retain independent checks. No
+  activation or acceptance claimed; tenant post-hoc/destination-binding
+  coverage and corpus reconciliation remain outstanding.
 - [ ] D05.2 — Transaction lifetime/finalization, outbox, event and cache
   ordering, retries, state transitions and mutation/result propagation:
   distinguish deferred execution and changed identities; do not claim actual
   transaction atomicity or external side effects from syntax.
+  First implementation slice: test-only mutation-before-success preview
+  reuses result lifecycle projection, adding an opt-in discarded-result
+  pairing with dominated successful exits. Existing D04 behavior remains
+  unchanged. Named results retain the existing consumer checks. Propagated
+  errors, inspected results, failure-only paths, nondominating branches,
+  deferred roots and cfg/test scope are regression controls. Three fixtures
+  authored, unrun; no activation. Input main: `bacc46fbaa913404829152b373c20dd2983f287f`.
+  Second implementation slice: test-only ordered-mutation query pairs
+  propagated operations using root-local target/receiver definitions,
+  dominance and bounded route checks. REPEATED-MUTATION and
+  PARTIAL-MUTATION-SEQUENCE retain separate shape contracts; changed
+  definitions, intervening effects, cyclic order, reference overlap and
+  transaction-named receivers (partial sequence) limit candidates.
+  Singleton syntactic origins across the selected effect are may-identity,
+  not value preservation, actual I/O or proof of absent atomicity. Three
+  regression fixtures authored, unrun; no activation. Input main:
+  `0d39913753638859decbd1af0374b1291f2f1f23`.
+  Third implementation slice: test-only transaction-after-finalization
+  preview reuses ordered mutation projection with the transaction binding
+  as the selected target. It finds non-adjacent `?`-propagated commit/rollback
+  followed by another finalization or a mutation on the same singleton local
+  definition. Shadowing, intervening fallible effects, unrelated receivers,
+  branch-only finalization and cfg/test scope have authored regressions.
+  Transaction-named identifiers remain heuristics, not resolved SQLx/DB
+  transaction types. Three fixtures authored, unrun; no activation. Input
+  main: `aba955611190e570b53adcd72d210f21002575a6`.
+  Fourth implementation slice: test-only retry-on-unclassified-error preview
+  links a mutation result declaration to a direct `is_err()` guard and a
+  same-operation retry in that guard's then branch. The result binding,
+  mutation target and receiver must retain singleton root-local identities;
+  extra reads, changed operands, unknown origins and non-dominating paths
+  suppress candidates. Three fixtures authored, unrun; no activation. Input
+  main: `5579005a1bf7926404e4dae552b095704936364f`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.

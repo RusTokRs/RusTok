@@ -25,8 +25,8 @@ mod variant_replay_postgres_tests;
 pub(crate) const PRODUCT_VARIANT_INDEX_SOURCE: &str = "product-variant-postgres-primary";
 const PRODUCT_VARIANT_EVENT_DOMAIN: &str = "rustok-product.product-variant-replay";
 
-// Index core requires a numeric SchemaVersion. Only this one current ProductVariant contract is
-// registered; there is no runtime compatibility branch for the removed historical contract.
+// Index core requires a numeric routing key. One current ProductVariant contract;
+// incompatible development materializations must be rebuilt, not read through a fallback.
 const PRODUCT_VARIANT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Error)]
@@ -92,6 +92,15 @@ fn product_variant_schema() -> Result<IndexSchema, ProductVariantIndexBridgeErro
                 true,
                 false,
             )?,
+            IndexField {
+                name: field_name("axis_terms")?,
+                value_type: IndexValueType::String,
+                cardinality: FieldCardinality::Many,
+                nullable: false,
+                selectable: false,
+                filterable: true,
+                sortable: false,
+            },
             scalar_field("position", IndexValueType::Integer, false, true, true)?,
         ],
         links: Vec::new(),
@@ -372,6 +381,8 @@ fn into_mutation(
     {
         return Err(ProductVariantIndexBridgeError::InvalidRow);
     }
+    let axis_terms = rustok_product_ports::variant_axis_index_terms(&live.axis_values)
+        .map_err(|_| ProductVariantIndexBridgeError::InvalidRow)?;
     let fields = BTreeMap::from([
         (field_name("id")?, IndexValue::Uuid(entry.variant_id)),
         (field_name("product_id")?, IndexValue::Uuid(live.product_id)),
@@ -402,6 +413,10 @@ fn into_mutation(
         (
             field_name("combination_identity")?,
             optional_string_value(live.combination_identity),
+        ),
+        (
+            field_name("axis_terms")?,
+            IndexValue::List(axis_terms.into_iter().map(IndexValue::String).collect()),
         ),
         (
             field_name("position")?,
@@ -448,7 +463,10 @@ mod tests {
     fn canonical_product_variant_schema_contains_identity_once() {
         let schema = product_variant_schema().unwrap();
         assert_eq!(schema.reference, product_variant_schema_ref().unwrap());
-        assert_eq!(schema.fields.len(), 13);
+        assert_eq!(schema.fields.len(), 14);
+        let axis_terms = schema.fields.iter().find(|field| field.name.as_str() == "axis_terms").unwrap();
+        assert_eq!(axis_terms.cardinality, FieldCardinality::Many);
+        assert!(axis_terms.filterable && !axis_terms.selectable && !axis_terms.sortable);
         assert!(
             schema
                 .fields
@@ -528,6 +546,10 @@ mod tests {
                 inventory_quantity: -3,
                 weight_unit: None,
                 combination_identity: None,
+                axis_values: vec![rustok_product_ports::VariantAxisValueInput {
+                    attribute_id: Uuid::from_u128(4),
+                    option_id: Uuid::from_u128(5),
+                }],
                 position: 2,
             }),
         };
@@ -548,6 +570,9 @@ mod tests {
                 IndexValue::String("standard".into()),
             ),
             ("inventory_quantity", IndexValue::Integer(-3)),
+            ("axis_terms", IndexValue::List(vec![IndexValue::String(format!(
+                "{}:{}", Uuid::from_u128(4), Uuid::from_u128(5),
+            ))])),
         ] {
             assert_eq!(record.fields[&FieldName::new(field).unwrap()], expected);
         }

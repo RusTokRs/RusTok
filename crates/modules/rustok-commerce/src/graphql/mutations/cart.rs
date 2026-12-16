@@ -1,5 +1,5 @@
 use async_graphql::{Context, Object, Result};
-use rustok_api::{AuthContext, RequestContext, TenantContext};
+use rustok_api::{AuthContext, RequestContext, TenantContext, graphql::GraphqlRuntimeInputs};
 use uuid::Uuid;
 
 use crate::StoreContextService;
@@ -7,7 +7,9 @@ use rustok_cart::{
     CartStorefrontCreateRequest, CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,
     in_process_cart_storefront_port,
 };
+use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_pricing::in_process_pricing_read_port;
+use std::sync::Arc;
 
 use super::super::{current_tenant_scope, types::*};
 use super::helpers::*;
@@ -27,7 +29,6 @@ impl CommerceCartMutation {
         super::super::require_storefront_cart_enabled(ctx).await?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Storefront cart creation")?;
         let customer_id =
@@ -87,14 +88,6 @@ impl CommerceCartMutation {
             )
             .await
             .map_err(cart_port_error)?;
-        let cart = enrich_storefront_cart(
-            db,
-            tenant_id,
-            request_context,
-            tenant.default_locale.as_str(),
-            cart,
-        )
-        .await?;
 
         Ok(GqlStoreCart {
             cart: cart.into(),
@@ -130,16 +123,17 @@ impl CommerceCartMutation {
             in_process_cart_storefront_port(db.clone()),
             rustok_inventory::in_process_inventory_reservation_port(db.clone(), event_bus.clone()),
         );
-        let updated = runtime
-            .add_line_item(
-                storefront_cart_port_context(
-                    tenant_id,
-                    request_context,
-                    ctx.data_opt::<AuthContext>(),
-                    cart_id,
-                    "add-line-item",
-                    true,
-                ),
+        let write_context = storefront_cart_port_context(
+            tenant_id,
+            request_context,
+            ctx.data_opt::<AuthContext>(),
+            cart_id,
+            "add-line-item",
+            true,
+        );
+        let (cart, command) = runtime
+            .prepare_add_line_item(
+                write_context.clone(),
                 customer_id,
                 tenant.default_locale.as_str(),
                 crate::storefront_cart_runtime::StorefrontCartAddCommand {
@@ -154,15 +148,33 @@ impl CommerceCartMutation {
             )
             .await
             .map_err(cart_port_error)?;
-        Ok(enrich_storefront_cart(
-            db,
-            tenant_id,
-            request_context,
-            tenant.default_locale.as_str(),
-            updated,
+        let (channel, options) =
+            super::typed_shipping_enrichment_helper::prepare_line_mutation_shipping_response(
+                ctx,
+                db,
+                tenant_id,
+                &cart,
+                cart.locale_code
+                    .as_deref()
+                    .unwrap_or(&request_context.locale),
+                tenant.default_locale.as_str(),
+                !cart.delivery_groups.is_empty()
+                    || command.input.fulfillment_requirement
+                        == rustok_cart::CartLineFulfillmentRequirement::Physical,
+            )
+            .await?;
+        let updated = runtime
+            .commit_add_line_item(write_context, command)
+            .await
+            .map_err(cart_port_error)?;
+        Ok(
+            crate::storefront_shipping::enrich_cart_delivery_groups_from_options(
+                updated,
+                options,
+                channel.as_deref(),
+            )
+            .into(),
         )
-        .await?
-        .into())
     }
 
     async fn update_storefront_cart_context(
@@ -266,10 +278,16 @@ impl CommerceCartMutation {
             "update-context",
             true,
         );
-        let public_channel_slug =
-            crate::storefront_channel::resolve_cart_channel(db, &write_context, &target)
-                .await
-                .map_err(cart_port_error)?;
+        let channel_admission = ctx
+            .data_opt::<GraphqlRuntimeInputs>()
+            .and_then(|inputs| inputs.shared_get::<Arc<dyn StoredChannelAdmissionPort>>());
+        let public_channel_slug = crate::storefront_channel::resolve_cart_channel_with_port(
+            channel_admission.as_deref(),
+            &write_context,
+            &target,
+        )
+        .await
+        .map_err(cart_port_error)?;
         validate_selected_shipping_option(
             db,
             tenant_id,
@@ -298,18 +316,28 @@ impl CommerceCartMutation {
         )
         .await
         .map_err(super::typed_reprice_helper::cart_context_preparation_error)?;
+        let options = if target.delivery_groups.is_empty() {
+            Vec::new()
+        } else {
+            super::typed_shipping_enrichment_helper::load_cart_shipping_options(
+                db,
+                tenant_id,
+                &target,
+                target.locale_code.as_deref().unwrap_or(&request_context.locale),
+                tenant.default_locale.as_str(),
+                public_channel_slug.as_deref(),
+            )
+            .await?
+        };
         let updated = cart_storefront_port
             .update_storefront_context(write_context, command)
             .await
             .map_err(cart_port_error)?;
-        let updated = enrich_storefront_cart(
-            db,
-            tenant_id,
-            request_context,
-            tenant.default_locale.as_str(),
+        let updated = crate::storefront_shipping::enrich_cart_delivery_groups_from_options(
             updated,
-        )
-        .await?;
+            options,
+            public_channel_slug.as_deref(),
+        );
 
         Ok(GqlStoreCart {
             cart: updated.into(),
@@ -362,33 +390,50 @@ impl CommerceCartMutation {
             cart_storefront_port,
             rustok_inventory::in_process_inventory_reservation_port(db.clone(), event_bus.clone()),
         );
-        let updated = workflow
-            .update_line_item_quantity(
-                storefront_cart_port_context(
-                    tenant_id,
-                    request_context,
-                    ctx.data_opt::<AuthContext>(),
-                    cart_id,
-                    "update-line-item",
-                    true,
-                ),
+        let write_context = storefront_cart_port_context(
+            tenant_id,
+            request_context,
+            ctx.data_opt::<AuthContext>(),
+            cart_id,
+            "update-line-item",
+            true,
+        );
+        let command = workflow
+            .prepare_line_item_quantity(
+                write_context.clone(),
                 customer_id,
                 tenant.default_locale.as_str(),
-                cart,
+                &cart,
                 line_id,
                 input.quantity,
             )
             .await
             .map_err(cart_port_error)?;
-        Ok(enrich_storefront_cart(
-            db,
-            tenant_id,
-            request_context,
-            tenant.default_locale.as_str(),
-            updated,
+        let (channel, options) =
+            super::typed_shipping_enrichment_helper::prepare_line_mutation_shipping_response(
+                ctx,
+                db,
+                tenant_id,
+                &cart,
+                cart.locale_code
+                    .as_deref()
+                    .unwrap_or(&request_context.locale),
+                tenant.default_locale.as_str(),
+                !cart.delivery_groups.is_empty(),
+            )
+            .await?;
+        let updated = workflow
+            .commit_line_item_quantity(write_context, command)
+            .await
+            .map_err(cart_port_error)?;
+        Ok(
+            crate::storefront_shipping::enrich_cart_delivery_groups_from_options(
+                updated,
+                options,
+                channel.as_deref(),
+            )
+            .into(),
         )
-        .await?
-        .into())
     }
 
     async fn remove_storefront_cart_line_item(
@@ -423,6 +468,23 @@ impl CommerceCartMutation {
             .await
             .map_err(cart_port_error)?;
         ensure_storefront_cart_access(&cart, customer_id)?;
+        let pricing_context = rustok_cart::CartPricingContextGuard::capture_removal(&cart, line_id)
+            .map_err(cart_port_error)?;
+        let (channel, options) =
+            super::typed_shipping_enrichment_helper::prepare_line_mutation_shipping_response(
+                ctx,
+                db,
+                tenant_id,
+                &cart,
+                cart.locale_code
+                    .as_deref()
+                    .unwrap_or(&request_context.locale),
+                tenant.default_locale.as_str(),
+                cart.delivery_groups
+                    .iter()
+                    .any(|group| group.line_item_ids.iter().any(|&id| id != line_id)),
+            )
+            .await?;
         let updated = cart_storefront_port
             .remove_storefront_line_item(
                 storefront_cart_port_context(
@@ -436,22 +498,18 @@ impl CommerceCartMutation {
                 CartStorefrontRemoveLineItemRequest {
                     cart_id,
                     line_item_id: line_id,
-                    pricing_context: rustok_cart::CartPricingContextGuard::capture_removal(
-                        &cart, line_id,
-                    )
-                    .map_err(cart_port_error)?,
+                    pricing_context,
                 },
             )
             .await
             .map_err(cart_port_error)?;
-        Ok(enrich_storefront_cart(
-            db,
-            tenant_id,
-            request_context,
-            tenant.default_locale.as_str(),
-            updated,
+        Ok(
+            crate::storefront_shipping::enrich_cart_delivery_groups_from_options(
+                updated,
+                options,
+                channel.as_deref(),
+            )
+            .into(),
         )
-        .await?
-        .into())
     }
 }

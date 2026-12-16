@@ -27,6 +27,7 @@ pub(super) enum Access {
 }
 
 pub(super) struct Occurrence {
+    #[cfg(test)]
     pub(super) origin: Span,
     // Identity only, never dereferenced. Link construction uses the same live AST.
     pub(super) path: *const syn::ExprPath,
@@ -37,6 +38,7 @@ pub(super) struct Occurrence {
 
 /// Syntactic transfer shape only. A clone candidate is not a proven
 /// identity-preserving operation; a borrow may alias its source place.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TransferKind {
     Value,
@@ -45,6 +47,7 @@ enum TransferKind {
     CloneCandidate,
 }
 
+#[cfg(test)]
 struct Transfer {
     origin: Span,
     source: BindingId,
@@ -78,6 +81,7 @@ pub(super) struct Root {
     pub(super) shadows: BTreeMap<BindingId, BindingId>,
     pub(super) parameter_count: usize,
     pub(super) scopes: BTreeMap<ScopeKey, ScopeId>,
+    #[cfg(test)]
     transfers: Vec<Transfer>,
     opaque: Vec<Span>,
     remaining: usize,
@@ -103,6 +107,7 @@ pub(super) fn transparent(mut expression: &Expr, limit: usize) -> Option<&Expr> 
     None
 }
 
+#[cfg(test)]
 fn direct_ident(expression: &Expr, limit: usize) -> Option<&Ident> {
     let Expr::Path(path) = transparent(expression, limit)? else {
         return None;
@@ -154,6 +159,7 @@ impl Root {
             shadows: BTreeMap::new(),
             parameter_count: 0,
             scopes: BTreeMap::new(),
+            #[cfg(test)]
             transfers: Vec::new(),
             opaque: Vec::new(),
             remaining: nodes,
@@ -166,10 +172,12 @@ impl Root {
         }
     }
 
+    #[cfg(test)]
     fn function(sig: &Signature, block: &Block, limits: Limits) -> Result<Self, Limit> {
         Self::for_body(Body::Function(sig, block), false, limits)
     }
 
+    #[cfg(test)]
     pub(super) fn for_body(body: Body<'_>, external: bool, limits: Limits) -> Result<Self, Limit> {
         let mut root = Self::new(limits, MAX_TRAVERSAL_NODES);
         root.external = external;
@@ -331,7 +339,14 @@ impl Root {
         } else {
             resolution
         };
-        self.uses.push(Occurrence { origin: path.span(), path: std::ptr::from_ref(path), resolution, access, optional: self.optional || conditional(&path.attrs) });
+        self.uses.push(Occurrence {
+            #[cfg(test)]
+            origin: path.span(),
+            path: std::ptr::from_ref(path),
+            resolution,
+            access,
+            optional: self.optional || conditional(&path.attrs),
+        });
     }
 
     // Projections are not whole-binding replacements. The index is a value
@@ -357,6 +372,7 @@ impl Root {
         }));
     }
 
+    #[cfg(test)]
     fn transfer_source(&self, expression: &Expr) -> Option<(BindingId, TransferKind)> {
         if self.optional { return None; }
         let expression = transparent(expression, self.nesting)?;
@@ -377,6 +393,7 @@ impl Root {
         Some((id, kind))
     }
 
+    #[cfg(test)]
     fn transfer(&mut self, origin: Span, source: Option<(BindingId, TransferKind)>, destination: Option<&Ident>) {
         if self.failure.is_some() {
             return;
@@ -425,19 +442,24 @@ impl<'ast> Visit<'ast> for Root {
         }
         self.with_attrs(statement_attributes(statement), |this| match statement {
             Stmt::Local(local) => {
+                #[cfg(test)]
                 let mut source = None;
                 if let Some(init) = &local.init {
                     this.visit_expr(&init.expr);
                     if let Some((_, diverge)) = &init.diverge {
                         this.visit_expr(diverge);
-                    } else if !conditional(&local.attrs) {
-                        // Resolve the old name before introducing the shadow.
-                        source = this.transfer_source(&init.expr);
+                    } else {
+                        #[cfg(test)]
+                        if !conditional(&local.attrs) {
+                            // Resolve the old name before introducing the shadow.
+                            source = this.transfer_source(&init.expr);
+                        }
                     }
                 }
                 // The diverging else block cannot see the new pattern.
                 this.declare(&local.pat, conditional(&local.attrs),
                     local.init.as_ref().is_some_and(|init| init.diverge.is_some()));
+                #[cfg(test)]
                 this.transfer(local.span(), source, direct_pattern(&local.pat, this.nesting));
             }
             Stmt::Expr(expression, semi) => {
@@ -503,14 +525,18 @@ impl<'ast> Visit<'ast> for Root {
             // Simple assignment evaluates RHS before the destination place.
             Expr::Assign(value) => {
                 this.visit_expr(&value.right);
+                #[cfg(test)]
                 let source = if value.attrs.is_empty() {
                     this.transfer_source(&value.right)
                 } else {
                     None
                 };
                 this.place(&value.left, Access::Write);
-                let destination = direct_ident(&value.left, this.nesting);
-                this.transfer(value.span(), source, destination);
+                #[cfg(test)]
+                {
+                    let destination = direct_ident(&value.left, this.nesting);
+                    this.transfer(value.span(), source, destination);
+                }
             }
             Expr::Binary(value) if compound(&value.op) => {
                 // Primitive and overloaded compound assignments can differ
@@ -599,7 +625,9 @@ fn item_attrs(item: &syn::Item) -> &[Attribute] {
 
 struct Spec<'ast> {
     kind: RootKind,
+    #[cfg(test)]
     origin: Span,
+    #[cfg(test)]
     parent: Option<usize>,
     optional: bool,
     body: Body<'ast>,
@@ -607,6 +635,7 @@ struct Spec<'ast> {
 
 struct Discovery<'ast> {
     roots: Vec<Spec<'ast>>,
+    #[cfg(test)]
     parent: Option<usize>,
     remaining: usize,
     depth: usize,
@@ -642,18 +671,30 @@ impl<'ast> Discovery<'ast> {
         self.depth -= 1;
     }
 
-    fn root(&mut self, kind: RootKind, origin: Span, body: Body<'ast>) {
+    fn root(&mut self, kind: RootKind, _origin: Span, body: Body<'ast>) {
         self.nested(|this| {
+            #[cfg(test)]
             let previous = this.parent;
+            #[cfg(test)]
             let index = this.roots.len();
-            this.roots.push(Spec { kind, origin, parent: previous, optional: this.optional, body });
-            this.parent = Some(index);
+            this.roots.push(Spec {
+                kind,
+                #[cfg(test)]
+                origin: _origin,
+                #[cfg(test)]
+                parent: previous,
+                optional: this.optional,
+                body,
+            });
+            #[cfg(test)]
+            { this.parent = Some(index); }
             match body {
                 Body::Function(_, block) | Body::Block(block) => this.visit_block(block),
                 Body::Closure(closure) => this.visit_expr(&closure.body),
                 Body::Expression(expression) => this.visit_expr(expression),
             }
-            this.parent = previous;
+            #[cfg(test)]
+            { this.parent = previous; }
         });
     }
 }
@@ -748,8 +789,11 @@ impl<'ast> Visit<'ast> for Discovery<'ast> {
 }
 
 pub(super) struct AnalyzedRoot<'ast> {
+    #[cfg(test)]
     pub(super) kind: RootKind,
+    #[cfg(test)]
     pub(super) origin: Span,
+    #[cfg(test)]
     pub(super) parent: Option<usize>,
     pub(super) optional: bool,
     pub(super) body: Body<'ast>,
@@ -770,6 +814,7 @@ impl<'ast> FileAnalysis<'ast> {
     fn bounded(file: &'ast syn::File, limits: Limits, work: usize) -> Self {
         let mut discovery = Discovery {
             roots: Vec::new(),
+            #[cfg(test)]
             parent: None,
             remaining: work,
             depth: 0,
@@ -804,7 +849,15 @@ impl<'ast> FileAnalysis<'ast> {
                 None => Ok(root),
             };
             result.roots.push(AnalyzedRoot {
-                kind: spec.kind, origin: spec.origin, parent: spec.parent, optional: spec.optional, body: spec.body, result: analysis,
+                #[cfg(test)]
+                kind: spec.kind,
+                #[cfg(test)]
+                origin: spec.origin,
+                #[cfg(test)]
+                parent: spec.parent,
+                optional: spec.optional,
+                body: spec.body,
+                result: analysis,
             });
             if result.incomplete == Some(Limit::FileWork) { break; }
         }

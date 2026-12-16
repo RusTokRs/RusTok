@@ -23,7 +23,8 @@ pub struct InitialPrice {
     pub compare_at_amount: Option<Decimal>,
 }
 
-/// Bounded snapshot of an unscoped base price for catalog projections.
+/// Bounded snapshot of a base price for catalog projections. The calling
+/// operation defines whether the row is unscoped or channel-selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogBasePriceSnapshot {
     pub id: Uuid,
@@ -115,6 +116,24 @@ pub trait ProductPricingPort: Send + Sync {
         conn: PricingConnection<'_>,
         variant_ids: &[Uuid],
     ) -> Result<Vec<CatalogBasePriceSnapshot>, CommerceError>;
+
+    /// Read all eligible channel-selected base currencies per exact SKU, in the
+    /// caller's transaction. The owner proves tenant/parent and channel identity;
+    /// exact channel rows shadow neutral rows only for the same SKU/currency.
+    /// Price-list, region and quantity tiers are excluded. No price is a
+    /// legitimate absence; an unavailable capability is not an empty result.
+    async fn load_storefront_variant_base_prices_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _product_id: Uuid,
+        _variant_ids: &[Uuid],
+        _public_channel_slug: Option<&str>,
+    ) -> Result<Vec<CatalogBasePriceSnapshot>, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Transaction-bound storefront SKU Pricing is unavailable".into(),
+        ).into())
+    }
 
     /// Resolves storefront minimum "from" prices for a product listing.
     ///

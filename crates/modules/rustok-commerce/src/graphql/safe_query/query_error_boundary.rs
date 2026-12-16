@@ -116,6 +116,21 @@ pub(crate) fn pricing_channel_options_port_error(kind: PortErrorKind) -> Boundar
     BoundaryError::public(message, code, retryable)
 }
 
+/// Saved Channel admission is separate from the Fulfillment owner's option read.
+pub(crate) fn shipping_channel_port_error(error: PortError) -> BoundaryError {
+    let (message, code) = match error.kind {
+        PortErrorKind::Forbidden | PortErrorKind::NotFound | PortErrorKind::Validation => (
+            "Shipping is not available in the saved cart channel",
+            "SHIPPING_CHANNEL_DENIED",
+        ),
+        _ => (
+            "Saved cart channel could not be verified",
+            "SHIPPING_CHANNEL_UNAVAILABLE",
+        ),
+    };
+    BoundaryError::public(message, code, error.retryable)
+}
+
 pub(crate) struct ShippingOptionGraphqlMessage {
     context: PortContext,
     error: PortError,

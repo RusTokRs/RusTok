@@ -184,6 +184,9 @@ pub use services::{
 #[cfg(feature = "server")]
 pub use translation_target::PagesMetadataTranslationTargetProvider;
 
+#[cfg(feature = "server")]
+pub use rustok_channel_ports::ChannelHomepageSelection;
+
 #[cfg(test)]
 #[cfg(feature = "server")]
 mod contract_tests;

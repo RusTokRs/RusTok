@@ -63,7 +63,7 @@ mod attached_values_storage {
 
 async fn setup() -> (DatabaseConnection, CatalogService) {
     let db = setup_test_db().await;
-    support::ensure_inventory_events_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let event_bus = mock_transactional_event_bus();
     let owner_events = support::outbox_event_bus(&db);
     let service = CatalogService::new(db.clone(), event_bus)

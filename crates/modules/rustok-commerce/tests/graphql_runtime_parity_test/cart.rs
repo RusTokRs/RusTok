@@ -452,6 +452,8 @@ async fn storefront_graphql_cart_context_patch_keeps_tristate_semantics() {
     support::ensure_commerce_schema(&db).await;
     let tenant_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
+    let channel_id = Uuid::new_v4();
+    seed_channel_binding(&db, tenant_id, channel_id, "saved-cart", true).await;
 
     let region = RegionService::new(db.clone())
         .create_region(
@@ -494,7 +496,7 @@ async fn storefront_graphql_cart_context_patch_keeps_tristate_semantics() {
         serde_json::json!({ "source": "storefront-graphql-cart-context" }),
     );
     let cart = CartService::new(db.clone())
-        .create_cart(
+        .create_cart_with_channel(
             tenant_id,
             CreateCartInput {
                 customer_id: None,
@@ -506,6 +508,8 @@ async fn storefront_graphql_cart_context_patch_keeps_tristate_semantics() {
                 currency_code: "eur".to_string(),
                 metadata,
             },
+            Some(channel_id),
+            Some("saved-cart".into()),
         )
         .await
         .expect("cart should be created");

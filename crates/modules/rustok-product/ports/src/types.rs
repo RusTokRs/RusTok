@@ -302,6 +302,24 @@ pub struct StorefrontCatalogFacet {
     pub total_products: u64,
 }
 
+/// One Product read snapshot, with independent facet identities for root and SKU.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorefrontScopedCatalogFacets {
+    pub product_facets: Vec<StorefrontCatalogFacet>,
+    pub axis_facets: Vec<StorefrontVariantAxisFacet>,
+}
+
+/// Axis-scoped facet identity is the dictionary UUID, not a product facet code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorefrontVariantAxisFacet {
+    pub attribute_id: Uuid,
+    pub code: String,
+    pub label: String,
+    pub values: Vec<StorefrontCatalogFacetValue>,
+    pub total_products: u64,
+    pub is_truncated: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StorefrontProductSortBy {
     #[default]

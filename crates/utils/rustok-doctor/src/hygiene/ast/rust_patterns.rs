@@ -1,6 +1,7 @@
 use super::{AstFinding, Severity, is_test_item};
 
 mod logic;
+pub(in crate::hygiene) use logic::{stale_validation_pair, validation_result_replacement};
 use crate::catalog::rule::*;
 pub(super) use crate::syntax::{conditional_attributes, expression_attributes, statement_attributes};
 use std::collections::BTreeSet;
@@ -14,10 +15,12 @@ use syn::{
     Signature, Token, Type, TypeParamBound, TypePath, UnOp, WherePredicate,
 };
 
+pub(in crate::hygiene) type EvidenceSpans = (proc_macro2::Span, proc_macro2::Span, proc_macro2::Span);
+
 pub(super) fn scan_observed(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
-) -> (Vec<AstFinding>, Vec<(usize, &'static str)>) {
+) -> (Vec<AstFinding>, Vec<(usize, &'static str, Option<EvidenceSpans>)>) {
     let mut visitor = RustPatternVisitor {
         source_lines: lines,
         ..RustPatternVisitor::default()
@@ -29,7 +32,7 @@ pub(super) fn scan_observed(
 #[derive(Default)]
 struct RustPatternVisitor<'a> {
     findings: Vec<AstFinding>,
-    observations: Vec<(usize, &'static str)>,
+    observations: Vec<(usize, &'static str, Option<EvidenceSpans>)>,
     reported: BTreeSet<(usize, &'static str)>,
     source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
@@ -76,6 +79,21 @@ pub(super) fn conditional_statement(statement: &syn::Stmt) -> bool {
 }
 
 impl RustPatternVisitor<'_> {
+    // Preserve the precise primary anchor for migration comparison without
+    // changing the public line-based finding or its deduplication policy.
+    fn add_at(
+        &mut self,
+        spans: EvidenceSpans,
+        contract: crate::hygiene::flow_diagnostics::Contract,
+    ) {
+        let line = spans.0.start().line;
+        if line == 0 { return; }
+        self.add(line, contract.rule, contract.name, contract.severity, contract.message, contract.fix);
+        if let Some(observation) = self.observations.last_mut() {
+            observation.2 = Some(spans);
+        }
+    }
+
     fn add(
         &mut self,
         line: usize,
@@ -86,7 +104,7 @@ impl RustPatternVisitor<'_> {
         suggested_fix: impl Into<String>,
     ) {
         if line == 0 { return; }
-        self.observations.push((line, pattern_id.id()));
+        self.observations.push((line, pattern_id.id(), None));
         if !self.reported.insert((line, pattern_id.id())) { return; }
         self.findings.push(AstFinding {
             line,

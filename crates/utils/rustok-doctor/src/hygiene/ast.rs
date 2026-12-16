@@ -1,8 +1,8 @@
 use crate::catalog::{Rule, rule::*};
 
 mod rust_patterns;
-#[cfg(test)]
 pub(super) use rust_patterns::predicate_method_name;
+pub(super) use rust_patterns::{stale_validation_pair, validation_result_replacement};
 mod suppressions;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +36,7 @@ pub(super) fn scan_observed(
     lines: &[crate::source::SourceLine<'_>],
     test_file: bool,
     scan_production: bool,
-) -> (Vec<AstFinding>, Vec<(usize, &'static str)>) {
+) -> (Vec<AstFinding>, Vec<(usize, &'static str, Option<rust_patterns::EvidenceSpans>)>) {
     let mut findings = suppressions::scan(file, test_file);
     let mut observations = Vec::new();
     if scan_production {

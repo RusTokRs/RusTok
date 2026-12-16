@@ -70,6 +70,9 @@ pub(crate) const NUMBER_FUNCTION: &str = "NUMBER";
 pub(crate) const DATETIME_FUNCTION: &str = "DATETIME";
 pub(crate) const CURRENCY_FUNCTION: &str = "CURRENCY";
 pub(crate) const PERCENT_FUNCTION: &str = "PERCENT";
+pub(crate) const UNIT_FUNCTION: &str = "UNIT";
+pub(crate) const RELATIVE_TIME_FUNCTION: &str = "RELATIVETIME";
+pub(crate) const LIST_FUNCTION: &str = "LIST";
 
 /// A thread-safe, sorted map of normalized locale tags to their concurrent `FluentBundle`.
 pub type FluentCatalog = BTreeMap<String, FluentBundle<FluentResource>>;
@@ -147,6 +150,8 @@ fn build_fluent_bundle_with_schema(
     for (name, style) in [
         (CURRENCY_FUNCTION, "currency"),
         (PERCENT_FUNCTION, "percent"),
+        (UNIT_FUNCTION, "unit"),
+        (RELATIVE_TIME_FUNCTION, "relative"),
     ] {
         let dimensions = Arc::clone(&dimensions);
         bundle
@@ -158,6 +163,15 @@ fn build_fluent_bundle_with_schema(
                 errors: vec![error],
             })?;
     }
+    let list_locale = normalized_locale.to_string();
+    bundle
+        .add_function(LIST_FUNCTION, move |positional, named| {
+            crate::list::format_list(&list_locale, positional, named)
+        })
+        .map_err(|error| BundleBuildError::AddResource {
+            locale: normalized_locale.to_string(),
+            errors: vec![error],
+        })?;
     let datetime = DateTimeCache::new(normalized_locale);
     bundle
         .add_function(DATETIME_FUNCTION, move |positional, named| {

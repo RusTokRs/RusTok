@@ -88,6 +88,10 @@ impl RusToKModule for ProductModule {
         extensions.insert(rustok_search_ports::embedded::ProductSearchConsistencyPort(
             std::sync::Arc::new(crate::search_consistency::SearchConsistencyReader),
         ));
+        rustok_search_ports::embedded::register_search_projection_source(
+            extensions,
+            crate::search_projection::ProductSearchProjectionSourceFactory,
+        )?;
         let category_seo: std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoCopyReader> =
             std::sync::Arc::new(seo_targets::ProductCategorySeoReader);
         extensions.insert(category_seo);

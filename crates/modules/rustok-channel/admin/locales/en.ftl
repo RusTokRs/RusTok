@@ -166,6 +166,7 @@ common-cancel = Cancel
 common-delete = Delete
 common-edit = Edit
 
+# plural-exempt: page position indicator, not a count noun.
 channel-pagination-page = Page { $page } of { $total }
 channel-pagination-previous = Previous
 channel-pagination-next = Next

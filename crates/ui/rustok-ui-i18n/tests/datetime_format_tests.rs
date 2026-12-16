@@ -1113,3 +1113,260 @@ nested = { DATETIME(DATETIME($date, dateStyle: "long", calendar: "buddhist", num
         }
     }
 }
+
+#[test]
+fn explicit_time_components_and_fractional_seconds_share_portable_vectors() {
+    const SOURCE: &str = r#"
+minutes = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23") }
+seconds = { DATETIME($date, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23") }
+one = { DATETIME($date, hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 1, hourCycle: "h23") }
+two = { DATETIME($date, hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 2, hourCycle: "h23") }
+three = { DATETIME($date, hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hourCycle: "h23") }
+nested = { DATETIME(DATETIME($date, hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 1, hourCycle: "h23", timeZone: "Asia/Tokyo"), fractionalSecondDigits: 3, timeZone: "UTC") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-GB", SOURCE)];
+    let eager = UiMessages::new("en-GB", BUNDLES);
+    let lazy = LazyUiMessages::new("en-GB", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(date = "2025-01-15T09:04:05.987654321Z");
+    for (key, expected) in [
+        ("minutes", "09:04"),
+        ("seconds", "09:04:05"),
+        ("one", "09:04:05.9"),
+        ("two", "09:04:05.98"),
+        ("three", "09:04:05.987"),
+        ("nested", "09:04:05.987"),
+    ] {
+        for result in [
+            eager.try_format(Some("en-GB"), key, Some(&args)),
+            lazy.try_format(Some("en-GB"), key, Some(&args)),
+            prepared.try_format(Some("en-GB"), key, Some(&args)),
+        ] {
+            assert_eq!(strip_isolates(&result.unwrap()), expected, "{key}");
+        }
+    }
+    let civil = fluent_args!(date = "2025-01-15");
+    assert!(matches!(
+        eager.try_format(Some("en-GB"), "three", Some(&civil)),
+        Err(I18nError::DateTimeFormattingFailed { .. })
+    ));
+}
+
+#[test]
+fn invalid_time_component_options_fail_catalog_admission() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for options in [
+        r#"hour: "2-digit", minute: "2-digit", fractionalSecondDigits: 2"#,
+        r#"hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 0"#,
+        r#"hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 4"#,
+        r#"hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: "2""#,
+        r#"hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 1.5"#,
+        r#"hour: "2-digit", minute: "2-digit", timeStyle: "short""#,
+    ] {
+        let source = format!("value = {{ DATETIME($date, {options}) }}\n");
+        assert!(
+            matches!(
+                build_fluent_bundle("en-GB", &source),
+                Err(BundleBuildError::InvalidDateTime { .. })
+            ),
+            "{options}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en-GB", &source),
+                Err(BundleBuildError::InvalidDateTime { .. })
+            ),
+            "{options}"
+        );
+    }
+}
+
+#[test]
+fn explicit_date_components_share_portable_vectors() {
+    const SOURCE: &str = r#"
+year = { DATETIME($date, year: "numeric", calendar: "gregory") }
+month = { DATETIME($date, month: "long", calendar: "gregory") }
+short-month = { DATETIME($date, month: "short", calendar: "gregory") }
+day = { DATETIME($date, day: "numeric", calendar: "gregory") }
+weekday = { DATETIME($date, weekday: "long", calendar: "gregory") }
+month-day = { DATETIME($date, month: "long", day: "numeric", calendar: "gregory") }
+year-month = { DATETIME($date, year: "numeric", month: "long", calendar: "gregory") }
+date = { DATETIME($date, year: "numeric", month: "long", day: "numeric", calendar: "gregory") }
+full-date = { DATETIME($date, year: "numeric", month: "long", day: "numeric", weekday: "long", calendar: "gregory") }
+era = { DATETIME($date, year: "numeric", era: "short", calendar: "gregory") }
+nested = { DATETIME(DATETIME($date, year: "numeric", month: "short", calendar: "gregory"), month: "long") }
+rollover = { DATETIME($instant, year: "numeric", month: "long", day: "numeric", calendar: "gregory", timeZone: "Asia/Tokyo") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(date = "2025-01-15", instant = "2025-01-15T23:30:00Z");
+    for (key, expected) in [
+        ("year", "2025"),
+        ("month", "January"),
+        ("short-month", "Jan"),
+        ("day", "15"),
+        ("weekday", "Wednesday"),
+        ("month-day", "January 15"),
+        ("year-month", "January 2025"),
+        ("date", "January 15, 2025"),
+        ("full-date", "Wednesday, January 15, 2025"),
+        ("era", "2025 AD"),
+        ("nested", "January 2025"),
+        ("rollover", "January 16, 2025"),
+    ] {
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(strip_isolates(&result.unwrap()), expected, "{key}");
+        }
+    }
+}
+
+#[test]
+fn unsupported_date_component_combinations_are_rejected() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for options in [
+        r#"year: "invalid""#,
+        r#"month: "invalid""#,
+        r#"day: "invalid""#,
+        r#"weekday: "invalid""#,
+        r#"era: "invalid", year: "numeric""#,
+        r#"month: "long", dateStyle: "long""#,
+        r#"year: "numeric", day: "numeric""#,
+        r#"month: "numeric", day: "2-digit""#,
+        r#"month: "long", weekday: "short", day: "numeric""#,
+        r#"era: "short""#,
+    ] {
+        let source = format!("value = {{ DATETIME($date, {options}) }}\n");
+        assert!(
+            matches!(
+                build_fluent_bundle("en-US", &source),
+                Err(BundleBuildError::InvalidDateTime { .. })
+            ),
+            "{options}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en-US", &source),
+                Err(BundleBuildError::InvalidDateTime { .. })
+            ),
+            "{options}"
+        );
+    }
+}
+
+#[test]
+fn localized_offset_components_use_the_instant_at_dst_transitions() {
+    const SOURCE: &str = r#"
+short = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "shortOffset") }
+long = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "longOffset") }
+india = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Kolkata", timeZoneName: "longOffset") }
+utc = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "shortOffset") }
+nested = { DATETIME(DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "shortOffset"), timeZone: "Asia/Kolkata", timeZoneName: "longOffset") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, instant, expected) in [
+        ("short", "2025-03-09T06:59:00Z", "01:59 GMT-5"),
+        ("short", "2025-03-09T07:00:00Z", "03:00 GMT-4"),
+        ("long", "2025-11-02T01:30:00-04:00", "01:30 GMT-04:00"),
+        ("long", "2025-11-02T01:30:00-05:00", "01:30 GMT-05:00"),
+        ("india", "2025-01-15T04:00:00Z", "09:30 GMT+05:30"),
+        ("nested", "2025-01-15T04:00:00Z", "09:30 GMT+05:30"),
+        // ICU4X 2.2 uses a numeric localized offset even for zero.
+        // Intl uses the locale's zero-offset name ("GMT" in en-US).
+        ("utc", "2025-01-15T04:00:00Z", "04:00 GMT+0"),
+    ] {
+        let args = fluent_args!(date = instant);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            let actual = strip_isolates(&result.unwrap())
+                .replace(['\u{a0}', '\u{202f}'], " ")
+                .replace('\u{2212}', "-");
+            assert_eq!(actual, expected, "{key}: {instant}");
+        }
+    }
+    for date in ["2025-01-15", "2025-01-15T04:00:00"] {
+        let args = fluent_args!(date = date);
+        assert!(matches!(
+            eager.try_format(Some("en-US"), "utc", Some(&args)),
+            Err(I18nError::DateTimeFormattingFailed { .. })
+        ));
+    }
+}
+
+#[test]
+fn unsupported_or_civil_offset_component_literals_fail_admission() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        r#"value = { DATETIME("2025-01-15T04:00:00", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset") }"#,
+        r#"value = { DATETIME($date, hour: "2-digit", minute: "2-digit", timeZoneName: "invalid") }"#,
+        r#"value = { DATETIME($date, timeStyle: "short", timeZoneName: "longOffset") }"#,
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en-US", source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en-US", source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ));
+    }
+}
+
+#[test]
+fn localized_specific_and_generic_zone_names_share_portable_vectors() {
+    const SOURCE: &str = r#"
+short = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "short") }
+long = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "long") }
+short-generic = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "shortGeneric") }
+long-generic = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "longGeneric") }
+nested = { DATETIME(DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "short"), timeZone: "America/Los_Angeles", timeZoneName: "long") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, instant, expected) in [
+        ("short", "2025-01-15T12:00:00Z", "07:00 EST"),
+        ("short", "2025-07-15T12:00:00Z", "08:00 EDT"),
+        (
+            "long",
+            "2025-01-15T12:00:00Z",
+            "07:00 Eastern Standard Time",
+        ),
+        (
+            "long",
+            "2025-07-15T12:00:00Z",
+            "08:00 Eastern Daylight Time",
+        ),
+        ("short-generic", "2025-01-15T12:00:00Z", "07:00 ET"),
+        ("long-generic", "2025-07-15T12:00:00Z", "08:00 Eastern Time"),
+        ("short", "2025-11-02T01:30:00-04:00", "01:30 EDT"),
+        ("short", "2025-11-02T01:30:00-05:00", "01:30 EST"),
+        (
+            "nested",
+            "2025-07-15T12:00:00Z",
+            "05:00 Pacific Daylight Time",
+        ),
+    ] {
+        let args = fluent_args!(date = instant);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            let actual = strip_isolates(&result.unwrap()).replace(['\u{a0}', '\u{202f}'], " ");
+            assert_eq!(actual, expected, "{key}: {instant}");
+        }
+    }
+}

@@ -66,6 +66,7 @@ pub(in crate::dataflow) enum Effect<'a> {
     /// The caller has bounded all possible directly affected places.
     Places(&'a [BindingId]),
     /// A mutation through a reference, or an escaping/call argument.
+    #[cfg(test)]
     Through(BindingId),
     /// Unsupported effects whose affected set cannot be established.
     Unknown,
@@ -74,6 +75,7 @@ pub(in crate::dataflow) enum Effect<'a> {
 }
 
 impl<P: Clone + Ord> BindingFacts<Literal, P> {
+    #[cfg(test)]
     pub(in crate::dataflow) fn aliases(&self) -> &Aliases {
         &self.aliases
     }
@@ -121,6 +123,7 @@ impl<P: Clone + Ord> BindingFacts<Literal, P> {
 impl<P: Clone + Ord> State<Literal, P> {
     /// Apply a whole-binding replacement atomically. Snapshot RHS facts
     /// before the destination is changed (including self-assignment).
+    #[cfg(test)]
     pub(in crate::dataflow) fn assign(
         &mut self, binding: BindingId, definition: DefinitionId, value: Value,
     ) -> Result<(), FactError> {
@@ -278,6 +281,7 @@ impl<P: Clone + Ord> State<Literal, P> {
         let mut next = self.clone();
         match effect {
             Effect::Places(places) => next.invalidate(places, false)?,
+            #[cfg(test)]
             Effect::Through(binding) => {
                 match self.referenced_places(binding) {
                     Some(targets) => next.invalidate(&targets, false)?,
@@ -305,24 +309,6 @@ impl<P: Clone + Ord> State<Literal, P> {
         }
         *self = next;
         Ok(())
-    }
-
-    // Follow nested references and cycles without assuming that an unknown
-    // intermediate reference has no targets. Include the argument itself.
-    fn referenced_places(&self, binding: BindingId) -> Option<Vec<BindingId>> {
-        let facts = self.facts.as_ref()?;
-        let mut visited = BTreeSet::from([binding]);
-        let mut pending = VecDeque::from([binding]);
-        while let Some(current) = pending.pop_front() {
-            let value = facts.get(&current)?;
-            let Aliases::Local(targets) = &value.aliases else { return None; };
-            for &target in targets {
-                if visited.insert(target) {
-                    pending.push_back(target);
-                }
-            }
-        }
-        Some(visited.into_iter().collect())
     }
 
     // Build a bounded reverse alias index from existing sparse entries.

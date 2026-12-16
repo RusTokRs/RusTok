@@ -38,7 +38,7 @@ for (const [value, label] of [
   ["mod shipping_owner_reads;", "mounted helper module"],
   ["runtime.shipping_option_read_port()", "host-selected shipping port access"],
   [
-    "shipping_owner_reads::enrich_storefront_cart(",
+    "shipping_owner_reads::prepare_line_mutation_shipping_response(",
     "mounted enrichment handoff",
   ],
   [
@@ -50,9 +50,9 @@ for (const [value, label] of [
 
 const runtimePortUses =
   carts.match(/runtime\.shipping_option_read_port\(\)/g) ?? [];
-if (runtimePortUses.length !== 6) {
+if (runtimePortUses.length !== 2) {
   failures.push(
-    `expected six mounted shipping read-port acquisitions, found ${runtimePortUses.length}`,
+    `expected a read and context-patch shipping read-port acquisition, found ${runtimePortUses.length}`,
   );
 }
 
@@ -77,7 +77,7 @@ for (const [value, label] of [
   ["ReadShippingOptionProjectionRequest", "owner detail request"],
   [".read_shipping_option_projection(", "owner detail call"],
   [
-    "requested_locale: Some(request_context.locale.clone())",
+    "requested_locale: Some(requested_locale.to_owned())",
     "requested locale forwarding",
   ],
   [
@@ -105,7 +105,8 @@ for (const [value, label] of [
     "crate::prepare_storefront_cart_context(",
     "target-context quotes before a single Cart owner write",
   ],
-  ["enrich_storefront_cart(", "post-reprice enrichment"],
+  ["runtime.shipping_option_read_port()", "host-selected line-mutation shipping port"],
+  ["resolve_cart_channel_with_port(", "saved Channel checked before shipping read"],
 ])
   requireText(helper, value, label);
 

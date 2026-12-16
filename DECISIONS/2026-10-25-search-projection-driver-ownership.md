@@ -74,6 +74,13 @@ would force every module to reimplement the same transactional replacement.
   with their entity type and, for Commerce, its source module. These key shapes
   are reserved at the generic driver boundary. Entity-type names remain local to
   each source, so a native module can project its own `node` or `product`.
+- A registered source normally preserves direct-projector rows during scope and
+  entity replacement. It may explicitly opt into replacing its own legacy key
+  namespace through `replaces_legacy_document_keys()`. The driver still scopes
+  deletion by tenant and source module; the opt-in only removes the matching
+  direct-projector key within that same owner scope. Product/Commerce is the
+  first migration using this handoff. All other direct projector keys remain
+  protected.
 - A bounded page that returns a non-advancing cursor fails closed.
 - A document whose entity type is blank or longer than 64 bytes fails closed.
 
@@ -129,7 +136,8 @@ A scope replacement is one database transaction on the caller's connection:
 2. bounded pages from `source.list_public_documents` are validated and inserted
    into that stage table;
 3. the driver deletes this module's previous scope by tenant and source module,
-   excluding the rows identified by the direct projector keys;
+   excluding the rows identified by direct projector keys unless the source has
+   explicitly opted into replacing its own legacy key namespace;
 4. the staged rows are inserted into `search_documents` and the transaction
    commits.
 
@@ -149,8 +157,9 @@ serialisation for the Forum projection lives in `forum_inbox`
 - tenant: every query and every validation is tenant-scoped; a document for
   another tenant fails closed;
 - source module: taken from the source rather than from a caller argument.
-  The delete also excludes direct projector rows and key validation reserves
-  their identity before writing;
+  The delete excludes direct projector rows by default; an explicit owner
+  handoff may replace only legacy keys inside that same source-module scope.
+  Key validation continues to reserve legacy identities for new documents;
 - entity: `(entity_type, document_id)` for `Entity` refreshes; `entity_type` is
   owner-defined but must be non-empty and bounded;
 - locale: a source returns one document per locale; the driver never derives a

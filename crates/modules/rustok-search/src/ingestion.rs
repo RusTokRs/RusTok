@@ -135,6 +135,42 @@ impl SearchIngestionHandler {
         ]
     }
 
+    fn product_projection_driver(&self) -> Option<&SearchProjectionDriver> {
+        self.additional_drivers.get("commerce")
+    }
+
+    async fn refresh_product_projection(
+        &self,
+        tenant_id: Uuid,
+        product_id: Uuid,
+    ) -> HandlerResult {
+        if let Some(driver) = self.product_projection_driver() {
+            driver.refresh_entity(tenant_id, "product", product_id).await
+        } else {
+            self.projector.upsert_product(tenant_id, product_id).await
+        }
+    }
+
+    async fn delete_product_projection(
+        &self,
+        tenant_id: Uuid,
+        product_id: Uuid,
+    ) -> HandlerResult {
+        if let Some(driver) = self.product_projection_driver() {
+            driver.delete_entity(tenant_id, "product", product_id).await
+        } else {
+            self.projector.delete_product(tenant_id, product_id).await
+        }
+    }
+
+    async fn rebuild_product_projection_scope(&self, tenant_id: Uuid) -> HandlerResult {
+        if let Some(driver) = self.product_projection_driver() {
+            driver.rebuild_tenant(tenant_id).await
+        } else {
+            self.projector.rebuild_product_scope(tenant_id).await
+        }
+    }
+
     async fn handle_reindex_request(
         &self,
         tenant_id: Uuid,
@@ -160,9 +196,9 @@ impl SearchIngestionHandler {
             ("content", Some(node_id)) => self.projector.upsert_node(tenant_id, node_id).await,
             ("content", None) => self.projector.rebuild_content_scope(tenant_id).await,
             ("product", Some(product_id)) => {
-                self.projector.upsert_product(tenant_id, product_id).await
+                self.refresh_product_projection(tenant_id, product_id).await
             }
-            ("product", None) => self.projector.rebuild_product_scope(tenant_id).await,
+            ("product", None) => self.rebuild_product_projection_scope(tenant_id).await,
             ("blog", Some(post_id)) => {
                 refresh_owner_entity(self.blog_driver.as_ref(), tenant_id, "blog_post", post_id)
                     .await
@@ -395,7 +431,7 @@ impl EventHandler for SearchIngestionHandler {
             }) => {
                 // Refetch current state, never apply a quantity/delta from this fact. This is
                 // the existing Search-owned Product facade, not Product's Index refresh ledger.
-                self.projector.upsert_product(envelope.tenant_id(), *product_id)
+                self.refresh_product_projection(envelope.tenant_id(), *product_id)
                     .instrument(tracing::info_span!(
                         "search.reservation_refetch",
                         handler = self.name(), event_id = %envelope.id(),
@@ -424,6 +460,26 @@ impl EventHandler for SearchIngestionHandler {
             | DomainEvent::ProductUnpublished { .. }
             | DomainEvent::ProductArchived { .. }
             | DomainEvent::ProductDeleted { .. }
+
+            | DomainEvent::ProductPrimaryCategoryChanged { .. }
+            | DomainEvent::ProductCategoryAssignmentsChanged { .. }
+            | DomainEvent::ProductAttributeValuesChanged { .. }
+            | DomainEvent::ProductAttributeCreated { .. }
+            | DomainEvent::ProductAttributeUpdated { .. }
+            | DomainEvent::ProductAttributeDeleted { .. }
+            | DomainEvent::ProductAttributeOptionCreated { .. }
+            | DomainEvent::ProductAttributeOptionUpdated { .. }
+            | DomainEvent::ProductAttributeOptionDeleted { .. }
+            | DomainEvent::ProductAttributeSchemaCreated { .. }
+            | DomainEvent::ProductAttributeSchemaUpdated { .. }
+            | DomainEvent::ProductAttributeSchemaDeleted { .. }
+            | DomainEvent::ProductAttributeSchemaBindingsChanged { .. }
+            | DomainEvent::CatalogCategoryCreated { .. }
+            | DomainEvent::CatalogCategoryUpdated { .. }
+            | DomainEvent::CatalogCategoryDeleted { .. }
+            | DomainEvent::CatalogCategorySchemaModeChanged { .. }
+            | DomainEvent::CatalogCategoryAttributesChanged { .. }
+            | DomainEvent::InventoryLow { .. }
             | DomainEvent::VariantCreated { .. }
             | DomainEvent::VariantUpdated { .. }
             | DomainEvent::VariantDeleted { .. }
@@ -457,6 +513,8 @@ impl EventHandler for SearchIngestionHandler {
                     || (module_slug == "forum" && self.forum_driver.is_some())
                     || (module_slug == "pages" && self.pages_driver.is_some())
                     || (module_slug == "docs" && self.docs_driver.is_some())
+                    || (module_slug == "product"
+                        && self.additional_drivers.contains_key("commerce"))
                     || self.additional_drivers.contains_key(module_slug.as_str())
             }
             DomainEvent::ReindexRequested {
@@ -593,24 +651,39 @@ impl EventHandler for SearchIngestionHandler {
                 | DomainEvent::ProductUpdated { product_id }
                 | DomainEvent::ProductPublished { product_id }
                 | DomainEvent::ProductUnpublished { product_id }
-                | DomainEvent::ProductArchived { product_id } => {
-                    self.projector
-                        .upsert_product(envelope.tenant_id, *product_id)
-                        .await
-                }
-                DomainEvent::ProductDeleted { product_id } => {
-                    self.projector
-                        .delete_product(envelope.tenant_id, *product_id)
-                        .await
-                }
-                DomainEvent::VariantCreated { product_id, .. }
+                | DomainEvent::ProductArchived { product_id }
+                | DomainEvent::ProductPrimaryCategoryChanged { product_id, .. }
+                | DomainEvent::ProductCategoryAssignmentsChanged { product_id }
+                | DomainEvent::ProductAttributeValuesChanged { product_id }
+                | DomainEvent::VariantCreated { product_id, .. }
                 | DomainEvent::VariantUpdated { product_id, .. }
                 | DomainEvent::VariantDeleted { product_id, .. }
                 | DomainEvent::InventoryUpdated { product_id, .. }
+                | DomainEvent::InventoryLow { product_id, .. }
                 | DomainEvent::PriceUpdated { product_id, .. } => {
-                    self.projector
-                        .upsert_product(envelope.tenant_id, *product_id)
+                    self.refresh_product_projection(envelope.tenant_id, *product_id)
                         .await
+                }
+                DomainEvent::ProductDeleted { product_id } => {
+                    self.delete_product_projection(envelope.tenant_id, *product_id)
+                        .await
+                }
+                DomainEvent::ProductAttributeCreated { .. }
+                | DomainEvent::ProductAttributeUpdated { .. }
+                | DomainEvent::ProductAttributeDeleted { .. }
+                | DomainEvent::ProductAttributeOptionCreated { .. }
+                | DomainEvent::ProductAttributeOptionUpdated { .. }
+                | DomainEvent::ProductAttributeOptionDeleted { .. }
+                | DomainEvent::ProductAttributeSchemaCreated { .. }
+                | DomainEvent::ProductAttributeSchemaUpdated { .. }
+                | DomainEvent::ProductAttributeSchemaDeleted { .. }
+                | DomainEvent::ProductAttributeSchemaBindingsChanged { .. }
+                | DomainEvent::CatalogCategoryCreated { .. }
+                | DomainEvent::CatalogCategoryUpdated { .. }
+                | DomainEvent::CatalogCategoryDeleted { .. }
+                | DomainEvent::CatalogCategorySchemaModeChanged { .. }
+                | DomainEvent::CatalogCategoryAttributesChanged { .. } => {
+                    self.rebuild_product_projection_scope(envelope.tenant_id).await
                 }
                 // Draft creation does not change the public corpus. A create-and-publish
                 // command emits BlogPostPublished in the same owner transaction, so
@@ -662,6 +735,18 @@ impl EventHandler for SearchIngestionHandler {
                 } if module_slug == "docs" => {
                     toggle_owner_scope(self.docs_driver.as_ref(), envelope.tenant_id, *enabled)
                         .await
+                }
+                DomainEvent::TenantModuleToggled {
+                    module_slug,
+                    enabled,
+                    ..
+                } if module_slug == "product" => {
+                    toggle_owner_scope(
+                        self.product_projection_driver(),
+                        envelope.tenant_id,
+                        *enabled,
+                    )
+                    .await
                 }
                 DomainEvent::TenantModuleToggled {
                     module_slug,
@@ -752,6 +837,60 @@ mod tests {
         assert!(handler.handles(&DomainEvent::TenantModuleToggled {
             tenant_id: Uuid::new_v4(),
             module_slug: "blog".to_string(),
+            enabled: false,
+        }));
+    }
+
+    struct TestCommerceSearchSource;
+
+    #[async_trait]
+    impl SearchProjectionSource for TestCommerceSearchSource {
+        fn source_module(&self) -> &'static str {
+            "commerce"
+        }
+
+        fn reindex_entity_type(&self) -> Option<&'static str> {
+            Some("product")
+        }
+
+        async fn list_public_documents(
+            &self,
+            _tenant_id: Uuid,
+            _after: Option<String>,
+            _limit: usize,
+        ) -> rustok_core::Result<rustok_search_ports::embedded::SearchProjectionPage> {
+            Ok(rustok_search_ports::embedded::SearchProjectionPage {
+                documents: Vec::new(),
+                next_cursor: None,
+            })
+        }
+
+        async fn load_public_entity(
+            &self,
+            _tenant_id: Uuid,
+            _entity_type: &str,
+            _entity_id: Uuid,
+        ) -> rustok_core::Result<Vec<rustok_search_ports::embedded::SearchProjectionDocument>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn product_module_toggle_is_routed_to_the_commerce_source() {
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite");
+        let handler = SearchIngestionHandler::new(db.clone())
+            .with_additional_projection_sources(&db, vec![Arc::new(TestCommerceSearchSource)]);
+
+        assert!(handler.handles(&DomainEvent::TenantModuleToggled {
+            tenant_id: Uuid::new_v4(),
+            module_slug: "product".to_string(),
+            enabled: false,
+        }));
+        assert!(!handler.handles(&DomainEvent::TenantModuleToggled {
+            tenant_id: Uuid::new_v4(),
+            module_slug: "commerce".to_string(),
             enabled: false,
         }));
     }
@@ -851,6 +990,17 @@ fn projector_operation_for_event(event: &DomainEvent) -> &'static str {
             module_slug,
             enabled,
             ..
+        } if module_slug == "product" => {
+            if *enabled {
+                "rebuild_product_projection_scope"
+            } else {
+                "delete_product_projection_scope"
+            }
+        }
+        DomainEvent::TenantModuleToggled {
+            module_slug,
+            enabled,
+            ..
         } if module_slug == "blog" => {
             if *enabled {
                 "rebuild_blog_scope"
@@ -889,17 +1039,36 @@ fn projector_operation_for_event(event: &DomainEvent) -> &'static str {
         | DomainEvent::NodePublished { .. }
         | DomainEvent::NodeUnpublished { .. } => "upsert_node",
         DomainEvent::CategoryUpdated { .. } => "reindex_category",
-        DomainEvent::ProductDeleted { .. } => "delete_product",
+        DomainEvent::ProductDeleted { .. } => "delete_product_projection",
         DomainEvent::ProductCreated { .. }
         | DomainEvent::ProductUpdated { .. }
         | DomainEvent::ProductPublished { .. }
         | DomainEvent::ProductUnpublished { .. }
         | DomainEvent::ProductArchived { .. }
+        | DomainEvent::ProductPrimaryCategoryChanged { .. }
+        | DomainEvent::ProductCategoryAssignmentsChanged { .. }
+        | DomainEvent::ProductAttributeValuesChanged { .. }
         | DomainEvent::VariantCreated { .. }
         | DomainEvent::VariantUpdated { .. }
         | DomainEvent::VariantDeleted { .. }
         | DomainEvent::InventoryUpdated { .. }
-        | DomainEvent::PriceUpdated { .. } => "upsert_product",
+        | DomainEvent::InventoryLow { .. }
+        | DomainEvent::PriceUpdated { .. } => "refresh_product_projection",
+        DomainEvent::ProductAttributeCreated { .. }
+        | DomainEvent::ProductAttributeUpdated { .. }
+        | DomainEvent::ProductAttributeDeleted { .. }
+        | DomainEvent::ProductAttributeOptionCreated { .. }
+        | DomainEvent::ProductAttributeOptionUpdated { .. }
+        | DomainEvent::ProductAttributeOptionDeleted { .. }
+        | DomainEvent::ProductAttributeSchemaCreated { .. }
+        | DomainEvent::ProductAttributeSchemaUpdated { .. }
+        | DomainEvent::ProductAttributeSchemaDeleted { .. }
+        | DomainEvent::ProductAttributeSchemaBindingsChanged { .. }
+        | DomainEvent::CatalogCategoryCreated { .. }
+        | DomainEvent::CatalogCategoryUpdated { .. }
+        | DomainEvent::CatalogCategoryDeleted { .. }
+        | DomainEvent::CatalogCategorySchemaModeChanged { .. }
+        | DomainEvent::CatalogCategoryAttributesChanged { .. } => "rebuild_product_projection_scope",
         DomainEvent::BlogPostPublished { .. } | DomainEvent::BlogPostUpdated { .. } => {
             "upsert_blog_post"
         }
@@ -970,4 +1139,26 @@ mod reservation_contract_tests {
             .expect_err("SQLite cannot fabricate a Search projection");
         assert!(matches!(error, Error::External(_)));
     }
+    
+    #[tokio::test]
+    async fn product_variant_and_membership_events_are_search_relevant() {
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite");
+        let handler = SearchIngestionHandler::new(db);
+        let product_id = Uuid::from_u128(502);
+        let variant_id = Uuid::from_u128(503);
+
+        assert!(handler.handles(&DomainEvent::VariantUpdated {
+            variant_id,
+            product_id,
+        }));
+        assert!(handler.handles(&DomainEvent::ProductCategoryAssignmentsChanged {
+            product_id,
+        }));
+        assert!(handler.handles(&DomainEvent::ProductAttributeValuesChanged {
+            product_id,
+        }));
+    }
+
 }

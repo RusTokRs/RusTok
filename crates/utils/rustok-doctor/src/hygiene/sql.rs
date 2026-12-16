@@ -1,4 +1,32 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::{BTreeMap, BTreeSet}, ops::Range};
+
+// The legacy boolean still determines reporting. Retain a bounded origin
+// alongside it; ambiguous provenance never masquerades as an exact witness.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum FormatOrigin {
+    Static,
+    One(Range<usize>),
+    Multiple,
+}
+
+impl FormatOrigin {
+    fn dynamic(&self) -> bool { !matches!(self, Self::Static) }
+
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Static, value) | (value, Self::Static) => value,
+            (Self::One(a), Self::One(b)) if a == b => Self::One(a),
+            _ => Self::Multiple,
+        }
+    }
+
+    fn endpoints(&self, sink: Range<usize>) -> Option<(Range<usize>, Range<usize>)> {
+        match self {
+            Self::One(source) => Some((source.clone(), sink)),
+            _ => None,
+        }
+    }
+}
 
 macro_rules! re {
     ($pattern:expr) => {{
@@ -49,11 +77,12 @@ fn literal(value: &str) -> bool {
     syn::parse_str::<syn::LitStr>(value).is_ok()
 }
 
-fn dynamic_format(code: &str, syntax: &str, opening: usize) -> bool {
+fn dynamic_format(code: &str, syntax: &str, opening: usize) -> Option<usize> {
     let mut closings = match syntax.as_bytes().get(opening).and_then(|byte| close(*byte)) {
         Some(value) => vec![value],
-        None => return false,
+        None => return None,
     };
+    let mut end = None;
     let mut arguments = Vec::new();
     let mut start = opening + 1;
     for (offset, delimiter) in syntax.bytes().enumerate().skip(start) {
@@ -63,6 +92,7 @@ fn dynamic_format(code: &str, syntax: &str, opening: usize) -> bool {
             closings.pop();
             if closings.is_empty() {
                 arguments.push(code[start..offset].trim());
+                end = Some(offset + 1);
                 break;
             }
         } else if delimiter == b',' && closings.len() == 1 {
@@ -71,7 +101,7 @@ fn dynamic_format(code: &str, syntax: &str, opening: usize) -> bool {
         }
     }
     if !closings.is_empty() || arguments.is_empty() {
-        return false;
+        return None;
     }
     let mut explicit_names = BTreeSet::new();
     for argument in arguments.iter().skip(1) {
@@ -85,27 +115,31 @@ fn dynamic_format(code: &str, syntax: &str, opening: usize) -> bool {
             value = &value[capture.get(0).expect("assignment exists").end()..];
         }
         if !literal(value) {
-            return true;
+            return end;
         }
     }
     let template = arguments[0].replace("{{", "").replace("}}", "");
     re!(r"\{([A-Za-z_]\w*)[:}]")
         .captures_iter(&template)
         .any(|capture| !explicit_names.contains(&capture[1]))
+        .then_some(end).flatten()
 }
 
 pub(super) fn check(
     code: &str,
     syntax: &str,
     depth: usize,
-    bindings: &mut BTreeMap<usize, BTreeMap<String, bool>>,
-) -> bool {
+    base: usize,
+    bindings: &mut BTreeMap<usize, BTreeMap<String, FormatOrigin>>,
+) -> Option<(usize, Option<(Range<usize>, Range<usize>)>)> {
     let declaration = re!(r"^\s*let\s+(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:\s*[^=;]+)?\s*=\s*")
         .captures(syntax);
     let is_declaration = declaration.is_some();
     let assignment = declaration
         .or_else(|| re!(r"^\s*([A-Za-z_]\w*)\s*=\s*").captures(syntax));
     let format_call = re!(r"(?:(?:std|alloc)::)?format\s*!\s*[({\[]");
+    let origin = |found: regex::Match<'_>| dynamic_format(code, syntax, found.end() - 1)
+        .map_or(FormatOrigin::Static, |end| FormatOrigin::One(base + found.start()..base + end));
     if let Some(assignment) = assignment {
         let name = &assignment[1];
         // INVARIANT: assignment matched, group 0 always present.
@@ -123,14 +157,11 @@ pub(super) fn check(
             let alias = re!(r"^\s*&?\s*([A-Za-z_]\w*)\s*(?:\.\s*clone\s*\(\s*\)\s*)?;")
                 .captures(&syntax[after..])
                 .and_then(|capture| {
-                    bindings.values().rev().find_map(|scope| scope.get(&capture[1]).copied())
+                    bindings.values().rev().find_map(|scope| scope.get(&capture[1]).cloned())
                 });
             // Keep declaration ownership even for initially unknown values.
             if is_declaration || format.is_some() || existing_depth.is_some() || alias.is_some() {
-                let dynamic = format.map_or_else(
-                    || alias.unwrap_or(false),
-                    |found| dynamic_format(code, syntax, found.end() - 1),
-                );
+                let dynamic = format.map_or_else(|| alias.unwrap_or(FormatOrigin::Static), origin);
                 if is_declaration {
                     bindings.entry(depth).or_default().insert(name.to_owned(), dynamic);
                 } else if let Some(owner_depth) = existing_depth {
@@ -138,8 +169,11 @@ pub(super) fn check(
                     // A nested write may be conditional: do not erase earlier
                     // dynamic evidence on a path we cannot prove executes.
                     let scope = bindings.entry(owner_depth).or_default();
-                    if owner_depth == depth || dynamic {
+                    if owner_depth == depth {
                         scope.insert(name.to_owned(), dynamic);
+                    } else if dynamic.dynamic() {
+                        let prior = scope.get(name).cloned().unwrap_or(FormatOrigin::Static);
+                        scope.insert(name.to_owned(), prior.merge(dynamic));
                     }
                 } else {
                     bindings.entry(depth).or_default().insert(name.to_owned(), dynamic);
@@ -158,25 +192,26 @@ pub(super) fn check(
         // INVARIANT: a matched capture has group zero.
         let after = mutation.get(0).expect("mutation exists").end();
         let value = &syntax[after..];
-        let dynamic = format_call.find_at(syntax, after)
+        let direct = format_call.find_at(syntax, after)
             .filter(|found| found.start() == after)
-            .is_some_and(|found| dynamic_format(code, syntax, found.end() - 1))
-            || {
+            .map_or(FormatOrigin::Static, origin);
+        let dynamic = if direct.dynamic() { direct } else {
                 let alias = if is_push {
                     re!(r"^([A-Za-z_]\w*)\s*,?\s*\)\s*;").captures(value)
                 } else {
                     re!(r"^([A-Za-z_]\w*)\s*;").captures(value)
                 };
-                alias.is_some_and(|capture| {
-                    bindings.values().rev().find_map(|scope| scope.get(&capture[1]))
-                        .copied().unwrap_or(false)
-                })
+                alias.and_then(|capture| {
+                    bindings.values().rev().find_map(|scope| scope.get(&capture[1])).cloned()
+                }).unwrap_or(FormatOrigin::Static)
             };
-        if dynamic {
+        if dynamic.dynamic() {
             let owner = bindings.iter().rev()
                 .find_map(|(scope_depth, scope)| scope.contains_key(name).then_some(*scope_depth))
                 .unwrap_or(depth);
-            bindings.entry(owner).or_default().insert(name.to_owned(), true);
+            let scope = bindings.entry(owner).or_default();
+            let prior = scope.get(name).cloned().unwrap_or(FormatOrigin::Static);
+            scope.insert(name.to_owned(), prior.merge(dynamic));
         }
     }
     if let Some(clear) = re!(r"^\s*([A-Za-z_]\w*)\s*\.\s*clear\s*\(\s*\)\s*;").captures(syntax) {
@@ -185,7 +220,7 @@ pub(super) fn check(
             .find(|(_, scope)| scope.contains_key(name))
             && *owner == depth
         {
-            scope.insert(name.to_owned(), false);
+            scope.insert(name.to_owned(), FormatOrigin::Static);
         }
     }
     let first_line_end = syntax.find('\n').unwrap_or(syntax.len());
@@ -193,33 +228,74 @@ pub(super) fn check(
         if call.start() > first_line_end {
             break;
         }
+        let method_start = call.start() + syntax[call.start()..call.end()].find("execute_unprepared")
+            .expect("SQL call regex contains its method");
+        let sink = base + method_start..base + method_start + "execute_unprepared".len();
         if let Some(found) = format_call
             .find_at(syntax, call.end())
             .filter(|found| found.start() == call.end())
-            && dynamic_format(code, syntax, found.end() - 1)
         {
-            return true;
+            let direct = origin(found);
+            if direct.dynamic() {
+                return Some((base + call.start(), direct.endpoints(sink.clone())));
+            }
         }
         if let Some(argument) = re!(r"^([A-Za-z_]\w*)\s*,?\s*\)").captures(&syntax[call.end()..]) {
             for scope in bindings.values().rev() {
                 if let Some(dynamic) = scope.get(&argument[1]) {
-                    if *dynamic {
-                        return true;
+                    if dynamic.dynamic() {
+                        return Some((base + call.start(), dynamic.endpoints(sink)));
                     }
                     break;
                 }
             }
         }
     }
-    false
+    None
 }
 
 
-// D04.1 migration fixture producer. It deliberately does not enter the
-// public finding pipeline; the lexical rule remains the sole reporter.
-#[cfg(test)]
+// D04.1 dataflow producer, compiled but not approved for default reporting.
 pub(super) mod flow_preview {
     use crate::{catalog::rule::RAW_SQL_INTERP, dataflow};
+    use super::super::{Confidence, Evidence, Finding, flow_diagnostics, parity_preview::Witness};
+    use std::path::Path;
+
+    // Render independently from legacy findings. Keep the existing public
+    // lexical evidence label for compatibility; the byte-level dataflow
+    // witness remains private until the public schema is explicitly reviewed.
+    pub(in crate::hygiene) fn project_findings(path: &Path, original: &str, witnesses: &[Witness])
+        -> Option<Vec<Finding>>
+    {
+        let views = crate::source::lex(original);
+        let lines = views.lines();
+        let file = crate::source::report_path(path);
+        let mut findings = BTreeMap::new();
+        for witness in witnesses.iter().filter(|w| w.key.0 == RAW_SQL_INTERP.id() && !w.excluded) {
+            let line = lines.get(witness.key.1.checked_sub(1)?)?;
+            if witness.anchor < line.start || witness.anchor >= line.start + line.original.len()
+                || original.as_bytes().get(witness.anchor) != Some(&b'.')
+                || original.get(witness.sink.clone()) != Some("execute_unprepared")
+                || !original.get(witness.source.clone()).is_some_and(|text| !text.is_empty())
+            { return None; }
+            let contract = flow_diagnostics::RAW_SQL;
+            let finding = Finding {
+                pattern_id: contract.rule.id(),
+                rule_name: contract.name,
+                severity: contract.severity,
+                confidence: Confidence::Heuristic,
+                file: file.clone(),
+                line: witness.key.1,
+                content: line.code.trim().to_owned(),
+                message: contract.message.to_owned(),
+                suggested_fix: Some(contract.fix.to_owned()),
+                evidence: Evidence::Lexical,
+            };
+            // A public line key cannot silently collapse multiple witnesses.
+            if findings.insert(finding.line, finding).is_some() { return None; }
+        }
+        Some(findings.into_values().collect())
+    }
     use std::{cell::Cell, collections::{BTreeMap, BTreeSet}, ops::Range};
     use syn::{Expr, parse::Parser, punctuated::Punctuated, spanned::Spanned};
 
@@ -572,10 +648,12 @@ pub(super) mod flow_preview {
         pub(in crate::hygiene) witnesses: Vec<super::super::parity_preview::Witness>,
     }
 
+    #[cfg(test)]
     fn compare_fixture(original: &str) -> Result<Parity, syn::Error> {
         compare_fixture_at(std::path::Path::new("src/service.rs"), original)
     }
 
+    #[cfg(test)]
     fn compare_fixture_at(path: &std::path::Path, original: &str) -> Result<Parity, syn::Error> {
         let observed = super::super::parity_preview::Observed::scan(path, original);
         compare_observed(original, &observed)

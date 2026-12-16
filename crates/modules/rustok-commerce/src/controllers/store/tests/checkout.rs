@@ -4,7 +4,7 @@ use super::*;
 async fn store_payment_collection_transport_reuses_active_collection_and_preserves_cart_context_metadata()
  {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -213,7 +213,7 @@ async fn store_payment_collection_transport_reuses_active_collection_and_preserv
 #[tokio::test]
 async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -569,7 +569,7 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
 #[tokio::test]
 async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and_no_fulfillment() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -782,7 +782,7 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
 #[tokio::test]
 async fn store_checkout_transport_rejects_customer_owned_cart_without_auth() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let owner_user_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -878,7 +878,7 @@ async fn store_checkout_transport_rejects_customer_owned_cart_without_auth() {
 #[tokio::test]
 async fn store_payment_collection_transport_returns_not_found_for_unknown_cart() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
     let tenant = TenantContext {
@@ -925,7 +925,7 @@ async fn store_payment_collection_transport_returns_not_found_for_unknown_cart()
 #[tokio::test]
 async fn store_checkout_transport_rejects_payment_collection_for_completed_cart() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
     let tenant = TenantContext {
@@ -1053,7 +1053,7 @@ async fn store_checkout_transport_rejects_payment_collection_for_completed_cart(
 #[tokio::test]
 async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -1085,12 +1085,51 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     channel.tenant_id = tenant_id;
     let channel_id = channel.id;
     seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
-    let app = commerce_transport_router_with_context(
-        test_app_context(db.clone()),
-        tenant,
-        None,
-        Some(channel),
-    );
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct SelectedChannel {
+        deny: AtomicBool,
+        owner: Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>,
+        calls: Mutex<
+            Vec<(
+                rustok_api::PortContext,
+                rustok_channel_ports::ChannelSelection,
+            )>,
+        >,
+    }
+
+    #[async_trait::async_trait]
+    impl rustok_channel_ports::StoredChannelAdmissionPort for SelectedChannel {
+        async fn read_stored_channel_admission(
+            &self,
+            context: rustok_api::PortContext,
+            selector: rustok_channel_ports::ChannelSelection,
+            required_modules: &[&str],
+        ) -> Result<rustok_channel_ports::StoredChannelAdmission, rustok_api::PortError> {
+            assert_eq!(required_modules, ["commerce", "cart"]);
+            self.calls
+                .lock()
+                .unwrap()
+                .push((context.clone(), selector.clone()));
+            let mut admission = self
+                .owner
+                .read_stored_channel_admission(context, selector, required_modules)
+                .await?;
+            if self.deny.load(Ordering::Relaxed) {
+                admission.permits_modules = false;
+            }
+            Ok(admission)
+        }
+    }
+
+    let selected = Arc::new(SelectedChannel {
+        deny: AtomicBool::new(true),
+        owner: rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+        calls: Mutex::new(Vec::new()),
+    });
+    let mut runtime = test_app_context(db.clone());
+    runtime.stored_channel_admission = Some(selected.clone());
+    let app = commerce_transport_router_with_context(runtime, tenant, None, Some(channel));
 
     let create_cart_response = app
         .clone()
@@ -1143,25 +1182,33 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
         )
         .await
         .expect("shipping option should be created");
-    let update_cart_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/store/carts/{cart_id}"))
-                .header("content-type", "application/json")
-                .header("X-Tenant-ID", tenant_id.to_string())
-                .body(Body::from(
-                    json!({
-                        "selected_shipping_option_id": shipping_option.id
-                    })
-                    .to_string(),
-                ))
-                .expect("request"),
-        )
+    let patch = || {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/store/carts/{cart_id}"))
+            .header("content-type", "application/json")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .body(Body::from(
+                json!({ "selected_shipping_option_id": shipping_option.id }).to_string(),
+            ))
+            .expect("request")
+    };
+    let denied = app.clone().oneshot(patch()).await.expect("patch response");
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let cart = CartService::new(db.clone())
+        .get_cart(tenant_id, Uuid::parse_str(cart_id).expect("cart UUID"))
         .await
-        .expect("update cart request should succeed");
+        .expect("cart remains available");
+    assert_eq!(cart.selected_shipping_option_id, None);
+    assert_eq!(selected.calls.lock().unwrap().len(), 1);
+    selected.deny.store(false, Ordering::Relaxed);
+    let update_cart_response = app.clone().oneshot(patch()).await.expect("patch response");
     assert_eq!(update_cart_response.status(), StatusCode::OK);
+    assert_eq!(
+        selected.calls.lock().unwrap().len(),
+        2,
+        "the context patch must resolve the saved channel through the selected provider"
+    );
 
     let add_line_item_response = app
         .clone()
@@ -1184,6 +1231,11 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
         .await
         .expect("add line item request should succeed");
     assert_eq!(add_line_item_response.status(), StatusCode::OK);
+    assert_eq!(
+        selected.calls.lock().unwrap().len(),
+        3,
+        "the physical line addition must use the selected provider for its response options"
+    );
 
     let payment_collection_response = app
         .clone()
@@ -1235,12 +1287,27 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
         .expect("complete checkout response should be JSON");
     assert_eq!(completed["order"]["channel_id"], json!(channel_id));
     assert_eq!(completed["order"]["channel_slug"], json!("marketplace-eu"));
+    let calls = selected.calls.lock().unwrap();
+    assert_eq!(
+        calls.len(),
+        6,
+        "two cart patches, physical line addition, plan, reservation, and order must use the selected provider"
+    );
+    for (context, selector) in calls.iter() {
+        assert_eq!(context.tenant_id, tenant_id.to_string());
+        assert_eq!(context.channel.as_deref(), Some("marketplace-eu"));
+        assert!(matches!(
+            selector,
+            rustok_channel_ports::ChannelSelection::IdAndSlug { id, slug }
+                if *id == channel_id && slug == "marketplace-eu"
+        ));
+    }
 }
 
 #[tokio::test]
 async fn store_order_transport_returns_customer_owned_order_after_checkout() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;
@@ -1466,7 +1533,7 @@ async fn store_order_transport_returns_customer_owned_order_after_checkout() {
 #[tokio::test]
 async fn store_order_transport_rejects_order_for_another_customer() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let owner_user_id = Uuid::new_v4();
     let other_user_id = Uuid::new_v4();
@@ -1691,7 +1758,7 @@ async fn store_order_transport_rejects_order_for_another_customer() {
 #[tokio::test]
 async fn store_customer_me_transport_returns_customer_for_authenticated_user() {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
     seed_store_tenant_context(&db, tenant_id).await;

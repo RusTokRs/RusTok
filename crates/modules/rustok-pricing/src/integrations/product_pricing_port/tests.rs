@@ -225,6 +225,47 @@ fn channel_precedence_does_not_hide_another_currency() {
 }
 
 #[test]
+fn sku_base_projection_retains_all_currencies_and_channel_precedence() {
+    let channel = Uuid::from_u128(2);
+    let other = Uuid::from_u128(3);
+    let rows = vec![
+        candidate(1, Some(channel), Some("web"), None, None, None, 12),
+        candidate(2, None, None, None, None, None, 1),
+        candidate(3, Some(other), Some("mobile"), None, None, None, 2),
+        price::Model {
+            currency_code: "EUR".into(),
+            ..candidate(4, None, None, None, None, None, 8)
+        },
+        price::Model {
+            variant_id: Uuid::from_u128(101),
+            ..candidate(5, None, None, None, None, None, 9)
+        },
+        candidate(6, Some(channel), Some("web"), Some(Uuid::from_u128(99)), None, None, 1),
+        candidate(7, Some(channel), Some("web"), None, Some(2), None, 1),
+        price::Model {
+            price_list_id: Some(Uuid::from_u128(99)),
+            ..candidate(8, Some(channel), Some("web"), None, None, None, 1)
+        },
+    ];
+    let result = select_storefront_variant_base_price_rows(&rows, Some((channel, "web"))).unwrap();
+    assert_eq!(result.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![Uuid::from_u128(4), Uuid::from_u128(1), Uuid::from_u128(5)]);
+    let neutral = select_storefront_variant_base_price_rows(&rows, None).unwrap();
+    assert_eq!(neutral.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![Uuid::from_u128(4), Uuid::from_u128(2), Uuid::from_u128(5)]);
+}
+
+#[test]
+fn sku_base_projection_refuses_ambiguous_selected_currency() {
+    let channel = Uuid::from_u128(2);
+    let rows = vec![
+        candidate(1, Some(channel), Some("web"), None, None, None, 12),
+        candidate(2, Some(channel), Some("web"), None, None, None, 10),
+    ];
+    assert!(select_storefront_variant_base_price_rows(&rows, Some((channel, "web"))).is_err());
+}
+
+#[test]
 fn equal_minimum_prices_have_deterministic_sale_metadata() {
     let first = candidate(1, None, None, None, None, None, 10);
     let second = price::Model {

@@ -62,7 +62,7 @@ for (const [value, label] of [
 ]) requireText(serverRuntime, value, label);
 
 for (const [value, label] of [
-  ['super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;', 'storefront channel guard'],
+  ['super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;', 'storefront channel guard'],
   ['super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;', 'customer resolution'],
   ['in_process_cart_storefront_port(runtime.db_clone())', 'cart storefront port'],
   ['super::ensure_store_cart_access(&cart, customer_id)?;', 'cart access guard'],

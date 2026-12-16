@@ -177,7 +177,10 @@ Catalog-resultsRegion = Результаты каталога
 Catalog-pageNumber = Страница { $page }
 Catalog-previousPage = Предыдущая страница
 Catalog-nextPage = Следующая страница
-Catalog-pageStatus = Показано { $first }–{ $last } из { $total } товаров
+Catalog-pageStatus = { $total ->
+    [one] Показано { $first }–{ $last } из { $total } товара
+   *[other] Показано { $first }–{ $last } из { $total } товаров
+}
 PageBuilder-buyerHandoffError = Ссылка для покупки неполна или недействительна. Свяжитесь с магазином или откройте страницу товара.
 PageBuilder-catalogHandoffError = В этой ссылке на каталог указаны недействительные фильтры.
 PageBuilder-productHandoffError = В ссылке на товар указан недействительный идентификатор товара или варианта.

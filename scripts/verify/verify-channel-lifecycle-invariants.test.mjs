@@ -299,15 +299,7 @@ test("fails when the storefront read turns a channel conflict into a 500", () =>
   expectFailure(({ write, original }) => {
     write(
       COMMERCE_STORE,
-      original(COMMERCE_STORE)
-        .replace(
-          /        ChannelError::Conflict\(_\) => \(\s*StatusCode::SERVICE_UNAVAILABLE,\s*"commerce_store_channel_conflict",\s*"Store channel is temporarily unavailable",\s*"conflict",\s*\),/,
-          "",
-        )
-        .replace(
-          "        | ChannelError::InvalidPolicyOperation(_)\n        | ChannelError::Serialization(_) => (",
-          "        | ChannelError::InvalidPolicyOperation(_)\n        | ChannelError::Conflict(_)\n        | ChannelError::Serialization(_) => (",
-        ),
+      original(COMMERCE_STORE).replace("PortErrorKind::Conflict =>", "PortErrorKind::Forbidden =>"),
     );
   }, "must map the typed channel conflict explicitly");
 });

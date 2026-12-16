@@ -1400,15 +1400,15 @@ fn ProductGalleryImage(
     }
 }
 
-fn gallery_position(locale: Option<&str>, index: usize, count: usize) -> String {
+fn gallery_position(locale: Option<&str>, index: usize, total: usize) -> String {
     let mut args = rustok_ui_i18n::FluentArgs::new();
     args.set("index", index.to_string());
-    args.set("count", count.to_string());
+    args.set("total", total.to_string());
     crate::i18n::format(
         locale,
         "product-selected-galleryPosition",
         Some(&args),
-        &format!("Photo {index} of {count}"),
+        &format!("Photo {index} of {total}"),
     )
 }
 

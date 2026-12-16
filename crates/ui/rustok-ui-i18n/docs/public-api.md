@@ -205,8 +205,42 @@ or catalog language. Nested DATETIME calls inherit explicit options and the
 underlying date, wall time or instant; a new time zone converts the instant,
 rather than reparsing the inner localized output. The implicit medium date
 default is not an inherited explicit style. DATETIME is not a direct selector.
+For time-only component formatting, use `DATETIME($instant, hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hourCycle: "h23")`.
+The hour may also be `numeric`; minutes are required, seconds are optional,
+and fractional digits require seconds and an integer from 1 to 3. Component
+options inherit across nested calls, cannot mix with date/time styles, and
+reject date-only input. ICU4X supplies localized patterns and truncates subseconds.
+Date-only components also use localized ICU4X patterns, not concatenated fields.
+The admitted field sets are year, month, year/month, day, weekday, day/weekday,
+month/day, month/day/weekday, year/month/day and year/month/day/weekday.
+Use numeric year, numeric or 2-digit day, numeric/2-digit/short/long month,
+short or long weekday, and short era with numeric year alone or numeric
+year/month[/day]. A numeric month and day must request matching padding;
+when both month and weekday appear, long weekday requires long month, and
+short weekday requires a non-long month. Other combinations, year 2-digit,
+narrow names, independent era widths, and mixed date/time components are not
+admitted. Widths are mapped to ICU4X length and alignment; locale-specific
+patterns may differ from Intl. Date-only components accept civil dates without
+a zone, inherit explicit options and follow the existing instant/zone policy.
+
+Explicit time-only components can also include `timeZoneName: "shortOffset"`
+or `"longOffset"`. These require an instant, even when the zone defaults to UTC.
+The effective IANA offset is calculated from the original instant, including
+DST overlaps and gaps; ICU4X owns localized offset text and layout. The
+pinned ICU4X 2.2 formatter uses a numeric zero offset (en-US `GMT+0` for
+shortOffset); Intl can render `GMT` or `GMT+0` depending on its ICU data.
+The regression suite
+records this explicit engine difference; localized output is not rewritten. The
+formatter cache includes the offset display style, not the date or zone.
+The same time-only field sets support `short`, `long`, `shortGeneric`
+and `longGeneric` zone names. ICU4X receives the IANA identity and the
+instant-derived offset and reference time, and owns CLDR name fallback.
+Historical metazone name changes before 1970 are outside ICU4X's name
+timestamp range; identical text across CLDR versions is not guaranteed.
+Zone display with other field sets remains pending.
+
 The style cache remains finite (14 default combinations plus at most
-64 explicit preference/style combinations per bundle). ICU4X owns data availability.
+64 explicit preference/style/component combinations per bundle). ICU4X owns data availability.
 
 For an explicit IANA zone (ASCII case-insensitive identifier), use `format_in_time_zone(value, zone)` or
 `format_unix_millis_in_time_zone(millis, zone)`, or `DATETIME($instant, timeZone: "Europe/Paris")`.
@@ -229,18 +263,36 @@ validation. Use the canonical money owner for validation, minor-unit conversion 
 Both return display strings. Use them directly or use
 `NUMBER($amount, style: "currency", currency: "EUR")` and
 `NUMBER($ratio, style: "percent", maximumFractionDigits: 2)` in FTL.
+Both spellings are supported in the Next Fluent source as well. For portable
+catalogs use exact currency strings with domain-supplied scale and the common
+percent precision options; Next-specific currency rounding is not portable.
 The direct forms `CURRENCY($amount, currency: "EUR")` and
 `PERCENT($ratio, maximumFractionDigits: 2)` use the same implementation and options,
 except that an explicit `style` option is rejected.
-Currency requires an exact decimal string and rejects rounding options. Percent accepts
+Currency requires an exact decimal string and rejects rounding options.
+Both Fluent forms accept `currencyDisplay: "symbol"`, `"narrowSymbol"` or
+`"name"`. The direct Rust API offers
+`UiCurrencyFormatter::new_with_display(locale, UiCurrencyDisplay::Name)`
+(and Symbol/NarrowSymbol). Name formatting uses ICU4X plural-sensitive
+currency data; missing name data is a formatting failure, not a fabricated
+label. Only fixed display-mode slots are retained per catalog; currency
+specific name formatters are constructed on demand. The code-only display
+mode remains a Next extension.
+Percent accepts
 an exact ratio string or a bounded Fluent numeric ratio (absolute value at most
 9,007,199,254,740,991 and at most 19 fractional digits); optional fraction precision
 applies after scaling. The maximum clamps the scaled input's visible fractional
 scale without stripping in-range trailing zeroes; the minimum is a padding floor.
 Signed zero is accepted for precision options that permit zero. Percent retains the
 negative sign when a negative ratio rounds to zero after scaling.
-Both use the source catalog locale and locale-default grouping,
-return strings and must not be direct selectors. Use a separate numeric argument
+Both use the source catalog locale. Percent accepts `useGrouping: "false"`
+or numeric 0 to disable grouping, including through the direct Rust constructor
+`UiPercentFormatter::new_with_grouping`. Currency retains default grouping.
+Both dimension styles support `signDisplay` auto/always/never/exceptZero/negative.
+Signs are applied to the exact decimal after percent rounding; negative zero
+is hidden by negative and exceptZero. Decimal NUMBER sign options and
+accounting patterns remain unsupported.
+Both return strings and must not be direct selectors. Use a separate numeric argument
 for plural selection. For a runtime-selected currency use the explicit Rust formatter.
 
 ### Shared admission boundaries
@@ -315,3 +367,31 @@ scalar values. The accepted escaped opening brace decodes to a literal brace.
 produces `ResolverError::ResolutionLimitExceeded`; raw formatting discards the
 result, streaming returns an error, and strict UI rendering reports
 `FormattingFailed`. The count is a work proxy, not a timing guarantee.
+
+### Unit display
+
+Use `UNIT($value, unit: "meter", unitDisplay: "long")` or
+`NUMBER($value, style: "unit", unit: "meter")`. The shared bounded unit
+set is documented in the README. `unitDisplay` accepts long/short/narrow;
+`signDisplay` accepts the five dimension modes. Exact decimal strings and
+safe Fluent numbers preserve scale without rounding or conversion. Missing
+data produces the numeric formatting error. Unit output is display-only
+and cannot be used as a direct selector or nested numeric operand.
+
+### Relative time display
+
+Use `RELATIVETIME($offset, unit: "day", numeric: "auto", style: "long")`.
+The signed numeric offset and chosen unit are provided by the caller. All eight
+ECMA-402 relative-time units and three widths are supported. `numeric` accepts
+always/auto. Safe numeric operands with at most three meaningful fractional
+digits are admitted; authored scale is ignored, strings and selectors are
+rejected. ICU4X owns locale-specific phrases and plural patterns.
+
+### List display
+
+Use `LIST($first, $second, type: "conjunction", style: "long")`.
+The bounded variadic string contract admits zero to 32 items and at most
+16 KiB of total UTF-8 item text. Options are literal strings; types are
+conjunction/disjunction/unit and styles long/short/narrow. Defaults are
+conjunction and long. It uses the existing display-function error channel;
+no numeric selector or implicit array coercion is supported.

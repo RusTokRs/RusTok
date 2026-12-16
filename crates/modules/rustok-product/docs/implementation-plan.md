@@ -151,9 +151,332 @@ editing UI code. The variant axis feature work has its own client tasks below.
 
 ## Variant axis delivery
 
-**Status on 2026-12-15** — Open. Start at step 1. Record the result of each step
-here, including tests actually run, remaining risks and the next action. Preserve
-the separate category review and downstream checkout work.
+**Status on 2026-12-15** — Step 1 in progress; stages 2–7 remain open.
+Record the result of each step here, including tests actually run, remaining risks
+and the next action. Preserve the separate category review and downstream checkout
+work.
+
+#### Step 1 — Search per-SKU channel availability (2026-12-15)
+
+Owner per-SKU channel availability continuation (2026-12-15):
+the Product Search input now carries the Product-owned backorder decision from
+each exact Variant and combines it with Inventory's public-channel stock
+projection. It distinguishes proven stock identity, positive stock, backorder
+permission and whether the SKU can be ordered. The calculation matches the
+existing storefront rule (positive channel stock OR the Variant's continue
+policy); a missing Inventory identity never falls back to unscoped stock.
+Raw quantity counts are not included in Search facts. Focused source coverage
+covers negative, zero, positive and missing stock under restrictive and
+continue policies; uncompiled/unrun. This is owner input only: no Search
+document writer, query/facet switch, event refresh or legacy Index retirement.
+
+#### Step 1 — Search channel base prices (2026-12-15)
+
+Owner channel base price continuation (2026-12-15): Product Search
+now reads selected channel base prices through the existing ProductPricingPort
+in the caller transaction. The Pricing owner independently proves all requested
+SKU/parent/tenant identities and resolves the supplied Channel identity before
+reading its tenant-less rows. The existing storefront candidate and precedence
+functions select exact-channel over neutral rows separately for every SKU and
+currency; no product-wide minimum, unrelated channel, price list, region or
+quantity tier. Bounded reads refuse overflow and ambiguous selected currency
+rows. The document calls the result channel_base_prices instead of unscoped
+base_prices. Missing capability is an explicit error. Two Pricing test definitions
+cover per-SKU/currency selection and ambiguity; uncompiled/unrun. Full quote
+resolution, SKU channel admission, event invalidation, driver cutover and Index
+query retirement remain open. No schema, dependencies or legacy adapter added.
+
+#### Step 1 — Search commerce inputs (2026-12-15)
+
+Owner commerce input continuation (2026-12-15): the document read now
+uses the selected transaction-bound ProductPricingPort and ProductInventoryPort
+for the actual SKU IDs from the same Product snapshot. Unscoped base prices
+remain typed Decimal/currency pairs, with exact minor-unit validation, bounded
+per-SKU cardinality and duplicate/foreign identity rejection. Channel Inventory
+uses the selected public-channel operation and preserves signed values only
+while validating and deriving per-SKU availability flags; raw inventory counts
+are not projected. Missing stock proof remains distinct from explicit zero.
+No fallback to Product's stored stock, no currency mixing, no absent-provider
+success; errors propagate.
+These are not effective channel/list prices, availability admission or sellability;
+per-SKU channel overlays and selected effective Pricing remain open. Two focused
+regression definitions cover SKU/currency correlation, signed/absent stock and
+invalid provider responses. Cargo/rustc unavailable; tests and runtime unverified.
+No new schema, dependency, adapter or active Search writer; existing query paths
+and retired Index references remain unchanged.
+
+#### Step 1 — Search root attribute inputs (2026-12-15)
+
+Owner root attribute continuation (2026-12-15): the document input now
+includes typed root EAV values, effective filter/search/numeric-sort flags,
+stable option IDs/codes, localized option labels and the existing facet-label
+resolver. Shared owner row/option/locale readers are reused; active option
+admission now requires same tenant and attribute in the shared option reader.
+Disabled or out-of-form bindings cannot enter a categorized Product's Search
+facts. Explicit false overrides win; no JSON or floating-point numeric
+conversion. Localized Search text does not fall back to base display text.
+Read bounds refuse over 1,000 attributes or 10,000 option assignments.
+Two focused unit definitions cover flag overrides and raw scalar preservation;
+uncompiled/unrun. Existing root list/facet query semantics and localized blank
+edge cases still need parity reconciliation, as do full effective-form costs,
+Pricing/Inventory, channel overlays and owner event invalidation. No query
+switch, storage change, or runtime coverage claimed.
+
+#### Step 1 — Search document input (2026-12-15)
+
+Product/Search continuation (2026-12-16): repaired the misplaced ingestion
+reindex function declaration and hardened the registered Product source so
+missing catalog runtime returns an External error on both standalone and
+transaction-bound reads rather than a successful empty page/entity. Product
+documents expose the primary category, category memberships and existing
+normalized attribute terms in Search facets. Existing payload fields remain
+unchanged. Added unavailable-runtime and facet-shape regression definitions;
+compilation and tests are unverified. No serving-query switch or tenant rebuild
+was performed. The single-writer handoff, channel/locale admission parity,
+retired Index SQL replacement and clean-schema runtime checks remain open.
+
+Owner document input continuation (2026-12-15): Product now exposes
+`CatalogService::project_search_document_facts_in` with exact-locale title,
+handle, description, vendor, metadata keywords, publication/timestamps,
+canonical Product channel allowlist, actual axis facts and bounded direct
+category IDs in the caller's repeatable-read transaction. Missing exact
+translation returns no document; fallback locale is only used for option
+labels. Both owner reads reuse the same actual-axis implementation. Direct
+memberships combine the canonical primary category and explicit navigation/
+collection assignments, deduplicate, require same tenant and live active
+structural/collection categories, and ignore primary mirrors and virtual
+assignments. The new `category_ids` also contains active, live structural/
+collection ancestors returned by the strict transaction-bound Taxonomy owner
+read; inactive, deleted and virtual ancestors are omitted. The shared 16-edge
+Taxonomy depth bound and 10,000-identity bound fail closed, and cycles or missing
+parent proofs are rejected. Virtual-rule evaluation, category/channel policy
+parity and related-owner invalidation remain open.
+A SQLite regression definition covers duplicate, inactive, deleted, virtual,
+foreign and stale primary-mirror assignments; the pure category-ancestor
+assembly regressions cover shared parents, inactive/virtual ancestor omission,
+missing proof, cycles and depth bounds. the pure category-ancestor assembly regressions cover shared parents,
+inactive/virtual ancestor omission, missing proof, cycles and depth bounds.
+Unrun. Root attribute terms/sort keys, channel-selected base prices and per-SKU
+stock/backorder facts are now present in the owner read; full effective Pricing,
+per-SKU channel visibility beyond stock/backorder, channel-specific overlays,
+document paging, driver ownership transfer and retired Index SQL removal remain open. No serving route or document writer changed.
+
+#### Step 1 — Search owner-read graph admission (2026-12-15)
+
+Owner-read graph admission continuation (2026-12-15): reject missing,
+archived or incompatible configured definitions instead of treating them as
+non-filterable; reject empty SKU graphs and multiple no-axis defaults.
+Validate actual canonical tuple uniqueness before filtering by effective
+category policy. Distinct tuples with the same filterable subset remain
+separate SKUs. Two focused unit regression definitions added; no Cargo or
+PostgreSQL execution (local tools unavailable). Existing Product and Variant
+events already refetch the parent through the direct projector; the neutral
+driver still reserves the direct product keys and excludes those rows from
+scope replacement. Do not register a second writer or switch the serving path
+until the complete owner document contract, scope ownership and query cutover
+are implemented together. Root attributes, memberships, price/stock,
+channel overrides and retired Index table removal remain open.
+
+#### Step 1 checkpoint — scoped selection contract (2026-12-15)
+
+- Starting main: `4a13f8cac02f65f624d587ee220f2093c959a994`.
+  Concurrent unrelated main commits were retained during integration.
+- The [owning ADR §11a](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md#11a-scoped-catalog-axis-predicates)
+  now specifies independent root and axis filters, exact canonical UUID pairs,
+  request budgets, dictionary admission vs no-match semantics, same-variant
+  predicates, scope-specific facet self-exclusion and selected-owner price/stock
+  admission. ADR commit `60c62ff0514b59bf0da73980e1ad9d279b8a13cc`
+  preceded source implementation.
+- `rustok-product-ports::ProductVariantAxisSelection` is implemented in
+  [storefront_filters.rs](../ports/src/storefront_filters.rs) at
+  `3a1fd542e7bb94cb96c6e6a1df5cf4438a7396ea`: normalized UUID pairs,
+  bounded structural admission including serde, repeated decoded URL-value
+  round trip, axis-only self-exclusion and a single-eligible-tuple reference
+  predicate. Three focused regression definitions cover these rules, including
+  Red/M, Blue/L and unused Green. This is a contract and test oracle only;
+  tenant/dictionary admission, root deduplication, owner snapshots and
+  production facet/visibility/stock/price execution are not implemented here.
+- Verification attempts: `cargo check -p rustok-product`,
+  `cargo test -p rustok-product --lib`, and
+  `cargo test -p rustok-product-ports --lib variant_axis_selection_tests`
+  each failed to start (Cargo unavailable, exit 127). The local environment has
+  no repository checkout, and `git ls-remote` could not resolve github.com.
+  GitHub repository reads and commits succeeded through the connector.
+  PostgreSQL, Flutter and rustfmt are unavailable; no behavioral test,
+  compilation, mounted-client test or capacity measurement has run.
+- Owner predicate checkpoint: `f2103a8bda0fa492a4a146ab3b71f840ce951d84`
+  adds exact tenant-owned active dictionary-pair admission and a correlated
+  assignment predicate in [attribute_filters.rs](../src/services/catalog/attribute_filters.rs).
+  The predicate requires configured/allowed axes, active EAV and option ownership,
+  and binds every axis to one Variant. The SQLite regression definition covers
+  Red/M, Red/L, OR colors, unused Green, foreign/mismatched dictionary IDs,
+  detached EAV and archived options. The owner list and facet paths do not yet
+  invoke these helpers: the effective-form and selected visibility/availability
+  admission are not established by an assignment predicate alone. No public
+  route accepts the new selection.
+- Verification retry: `cargo check -p rustok-product`,
+  `cargo test -p rustok-product --lib axis_assignments_match_one_variant_and_admit_exact_dictionary_pairs`
+  and the focused ports test all failed to start (Cargo missing, exit 127).
+  Local Git DNS access also failed. No runtime result is claimed.
+- Owner list continuation (2026-12-15): reuses the existing effective-category
+  policy resolver, including disabled/forbidden axes and category filterability
+  overrides, and admits the complete selected dictionary before matching. Bounds
+  category identity acquisition using the existing Taxonomy read budget, then
+  applies the correlated axis condition before count/order/page in the owner-local
+  `list_published_products_with_axis_selection`. The old owner list delegates
+  with an empty selection. A nonempty selection refuses remote-parent-only or
+  missing Taxonomy composition and the existing product-card price filter/probe;
+  neither can prove this scoped request. Existing Product publication/channel
+  visibility is used; separate Variant channel overlays and same-SKU price/stock
+  admission remain open. The current schema map loaders still read tenant-wide
+  schema/binding data; end-to-end capacity and deadlines need evidence before
+  public exposure. A focused category eligibility test is authored, not run.
+  No GraphQL/REST/gRPC or client admission is enabled by this checkpoint.
+  Cargo/PG/Flutter are unavailable locally, and Git DNS failed; source only.
+- Axis facet continuation (2026-12-15): adds the separate owner-only
+  `StorefrontVariantAxisFacet` response and `storefront_variant_axis_facets`
+  operation. Root predicates are retained, the facet's own axis selection is
+  removed, and the actual bucket and remaining axes are correlated through one
+  Variant. SQL counts distinct Product IDs before bucket truncation, shares
+  the assignment predicate with the list and reuses localized dictionary labels.
+  A facet with no active eligible assignments returns no buckets. A source
+  regression checks the correlation. Existing product facets do not yet accept
+  axis filters; combined facet snapshots, selected remote providers, per-SKU
+  visibility/stock/price, bounded schema resolver cost, and public adapters
+  remain open. No compilation or runtime evidence; Cargo/PG unavailable and
+  Git DNS access failed. No checkbox is closed.
+- Shared facet snapshot continuation (2026-12-15): adds the owner-only
+  `StorefrontScopedCatalogFacets` response and `storefront_scoped_catalog_facets`
+  operation. Product facets keep all selected axes while excluding only their
+  own product filter; axis facets keep all product filters and remove only their
+  own axis. Both execute within one read transaction, using one category subtree
+  and one effective axis policy snapshot, rather than resolving tenant forms per
+  facet. Combined requests share the eight-facet budget. Existing unscoped
+  requests keep the original price and remote-provider path. Scope-specific
+  price/stock and remote Taxonomy remain explicitly unsupported; no public
+  adapter or index admission changed. A focused source regression covers independent
+  self-exclusion with the same attribute in both scopes. Cargo check and lib test failed to start
+  (exit 127, Cargo missing); PostgreSQL unavailable. Source-only checkpoint.
+- Canonical assignment projection continuation (2026-12-15): the owning
+  [ADR §11b](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md#11b-canonical-axis-assignment-projection-and-version-admission)
+  now distinguishes canonical actual pairs from filter/visibility admission and
+  requires a coordinated Index schema/replay cutover. ADR committed first
+  (`92a5b9306ef66b98efc8e3f751c58acec6ee2793`). The Product-owned
+  `PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM` relation in
+  [index_projection.rs](../src/index_projection.rs) is reused by localized
+  buyer assignment projection and the correlated list/facet predicates. It
+  admits only configured, allowed, active, non-detached and unambiguous
+  assignments, never unused choices. Filterability stays at the predicate
+  boundary, not in canonical identity. A portable source regression covers
+  unused allowed options, ambiguous select values and archived options.
+  Source trace confirms axis reconfiguration touches affected Variant
+  revisions and publishes ProductUpdated through the existing refresh ledger;
+  standalone Variant events also enter that ledger. This is not replay or
+  convergence evidence. ProductVariant Index v2 still contains only the derived
+  combination string; it is deliberately unchanged. Search's clean-schema
+  migration away from retired Index tables remains open. Scoped Product,
+  Distribution and Search Cargo commands failed to start (exit 127).
+- Current Index contract continuation (2026-12-15): initial-development
+  decision supersedes the earlier schema-promotion proposal in ADR §11b
+  (`92a9bbb7a0d63dc948f6c190c21de2a9d6d2ea42`). Extend only the current
+  ProductVariant replay contract: required typed, ordered actual axis pairs
+  in the same SQL snapshot as Variant revision, bounded to the owner axis
+  limit, refusing incomplete and ambiguous tuples. Distribution projects
+  atomic attribute/option terms into a filterable many-valued `axis_terms`
+  field on the existing Variant schema. Existing numeric routing keys,
+  Product links, event identity, transport methods and deletion semantics
+  stay unchanged. No compatibility adapters or additional schemas.
+  Existing incompatible development Index materializations require a clean
+  rebuild including registrations and delivery dedupe; do not bypass schema
+  fingerprints or erase owner data. Source tests and verifier markers updated.
+  Cargo check and focused Distribution test failed to start (exit 127);
+  PostgreSQL, runtime replay/rebuild and ranked query admission are unverified.
+  Dictionary/schema invalidation and effective channel/price/stock admission
+  must still be proved before enabling a scoped Index query.
+- Query Graph continuation (2026-12-15): Distribution translates the canonical
+  selection into one `AnyLinked(variants, AND(OR(Contains(axis_terms))))`
+  predicate. The linked field path remains root-qualified. Existing root filters
+  remain outside the Variant scope; future same-SKU price/stock predicates must
+  be composed inside it. A unit regression checks the predicate structure and
+  an isolated PostgreSQL fixture checks real sparse Red/Small and Blue/Large
+  variants, unused Green, cross-variant refusal, distinct Product count and
+  pagination. This is a graph building block, not public serving admission.
+  The 128-node Index query budget is smaller than the Product maximum of 160
+  pairs; full-budget parity remains unresolved and oversized graph requests
+  must fail shape validation, never truncate. The fixture includes that refusal.
+  Dictionary/effective-schema admission and revision invalidation still require
+  proof before public routing. Cargo check failed to start (exit 127);
+  PostgreSQL fixture and unit test not executed. No new schema version,
+  fallback, migration or serving adapter.
+- Current admission continuation (2026-12-15): one Product owner operation
+  resolves active dictionary pairs and the effective category policy in the
+  caller's read transaction. Owner list and combined facets reuse it.
+  Distribution's graph builder combines the resulting primary-category
+  membership at the root with the single linked Variant predicate, refusing
+  absent evidence and producing a false condition for an empty eligible set.
+  The tuple projection deliberately does not contain mutable filterability or
+  effective-category flags: changing those flags must withdraw query admission,
+  not manufacture SKU revisions. Existing lifecycle archive inspection refuses
+  attributes/options referenced by configured axes, allowed choices or EAV.
+  Source regressions cover disabling/re-enabling filterability without altering
+  canonical pairs and independent graph category admission. The shared owner
+  snapshot must still extend to actual graph execution; no public route enabled.
+  Root Product term invalidation on dictionary flag changes, Search invalidation,
+  and same-SKU price/stock/channel authority remain open. No new version,
+  storage or compatibility path. Cargo check could not start (exit 127).
+- Embedded snapshot evidence continuation (2026-12-15): extends the axis
+  PostgreSQL equivalence fixture with a real Taxonomy category and its custom
+  effective Product form. Composes current owner dictionary/category admission
+  using the existing `PostgresIndexQueryPort::execute_query_from_snapshot`
+  boundary; page, exact count, owner admission and freshness use the same
+  transaction and deadline. The fixture commits a category filterability
+  withdrawal on a second connection between admission and execution, expects
+  the in-flight result to retain its snapshot and the next query to exclude
+  the product, then checks restoration and dictionary refusal without changing
+  Variant revisions. This is ordinary Index-query evidence only, not a public
+  storefront or remote/localized serving plan. The generic Index filter-node
+  budget is unchanged pending measured full-budget parity. Cargo check and
+  focused PostgreSQL test could not start (Cargo missing, exit 127); no
+  execution, performance or convergence claim.
+- Axis replay ordering continuation (2026-12-15): the PostgreSQL fixture
+  now changes the Blue/Large Variant to Blue/Small under the same UUID, checks
+  withdrawal of the stale projection before delivery, applies the current
+  owner replay mutation twice, retries the original already-delivered event,
+  and verifies that two matching SKUs still yield one Product. It also
+  captures an undelivered intermediate Large revision, delivers a newer Small
+  revision first, then expects the intermediate delivery to be stale-ignored.
+  The fixture writes owner EAV directly to exercise storage clocks and replay;
+  it does not prove merchant command/outbox delivery or rebuild convergence.
+  Index's existing scalar `In` is not list intersection; reusing it for
+  `axis_terms` would violate the typed query contract. The generic 128-node
+  budget and explicit oversize refusal remain unchanged until a measured
+  compact list-membership contract or budget change is justified.
+  Actual `cargo check -p rustok-distribution` and focused integration test
+  both failed to start (exit 127; Cargo missing). No runtime evidence.
+- Search owner facts continuation (2026-12-15): ADR §11c
+  (`a9e79d5477bf9c9047b00fbeeaecb12132177ba2`) specifies bounded complete
+  actual SKU tuples and separate current filterability/audience admission.
+  `CatalogService::project_search_variant_axes_in` reads one published
+  Product in an explicit channel/locale, retains its real Variant identities
+  and source revisions, validates the full canonical tuple against configured
+  axes before reducing it to the filterable effective form, and retains
+  localized option labels. Missing/invisible Product is None; invalid or
+  oversized tuples refuse rather than silently truncate. A unit regression
+  covers complete-before-filtering validation. The existing Search document
+  writer and ranked SQL remain unchanged; this owner read is not a serving
+  route or proof of projection freshness. The clean-schema Search migration,
+  bounded driver integration, category/attribute sort and facet parity,
+  invalidation, and pricing/stock overlays remain open. Cargo unavailable;
+  source-only, no compilation or runtime result.
+- Next: verify effective category admission from the existing schema resolver,
+  verify selected channel/Variant visibility and the owner list with real
+  PostgreSQL fixtures, then connect scope-specific facet operations before totals,
+  sorting and pagination. Then trace Index/Search projection and replay,
+  transport parity, stock/price owner joins and both web clients.
+  Do not enable an adapter that ignores the selection. No checkbox is closed;
+  the existing public list, facets, storage, clients and deployment stay unchanged.
+  Steps 5–7 must remain decisions grounded in actual use cases and measurements,
+  not automatic schema additions.
 
 ### Accepted variant-axis target
 

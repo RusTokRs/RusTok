@@ -6,7 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use proc_macro2::{Ident, Span};
+use proc_macro2::Ident;
+#[cfg(test)]
+use proc_macro2::Span;
 use syn::Pat;
 
 const MAX_BINDINGS: usize = 4_096;
@@ -15,7 +17,7 @@ const MAX_NESTING: usize = 128;
 const MAX_PATTERN_NODES: usize = 8_192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct BindingId(usize);
+pub(super) struct BindingId(pub(super) usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ScopeId(usize);
@@ -58,6 +60,7 @@ impl Default for Limits {
 
 pub(super) struct Binding {
     pub(super) scope: ScopeId,
+    #[cfg(test)]
     pub(super) origin: Span,
 }
 
@@ -144,6 +147,7 @@ impl Bindings {
     /// Call only after evaluating the initializer, and only on the success
     /// continuation of a refutable declaration. A conditional shadow is
     /// unknown rather than an unconditional reference to either binding.
+    #[cfg(test)]
     pub(super) fn declare_pattern(&mut self, pattern: &Pat, conditional: bool) -> Result<(), Limit> {
         let mut remaining = self.limits.pattern_nodes;
         self.declare_bounded(pattern, conditional, false, &mut remaining)
@@ -177,7 +181,11 @@ impl Bindings {
 
     pub(super) fn declare_ident(&mut self, ident: &Ident, conditional: bool) -> Result<(), Limit> {
         self.declare_names(
-            Names::from([(spelling(ident), PatternName { origin: ident.span(), explicit: true })]),
+            Names::from([(spelling(ident), PatternName {
+                #[cfg(test)]
+                origin: ident.span(),
+                explicit: true,
+            })]),
             conditional,
             false,
         )
@@ -201,6 +209,7 @@ impl Bindings {
             let id = BindingId(self.declarations.len());
             self.declarations.push(Binding {
                 scope: scope.id,
+                #[cfg(test)]
                 origin: pattern.origin,
             });
             let resolution = if conditional || (refutable && !pattern.explicit) {
@@ -235,6 +244,7 @@ fn spelling(ident: &Ident) -> String {
 
 #[derive(Clone, Copy)]
 struct PatternName {
+    #[cfg(test)]
     origin: Span,
     explicit: bool,
 }
@@ -286,6 +296,7 @@ fn pattern_names(
             let mut names = Names::from([(
                 spelling(&value.ident),
                 PatternName {
+                    #[cfg(test)]
                     origin: value.ident.span(),
                     explicit: value.by_ref.is_some() || value.mutability.is_some() || value.subpat.is_some(),
                 },

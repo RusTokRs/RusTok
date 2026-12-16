@@ -1,12 +1,9 @@
-use async_graphql::{ErrorExtensions, Result};
-use rustok_api::{PortContext, PortError, PortErrorKind, RequestContext};
-use rustok_fulfillment::ListShippingOptionProjectionsRequest;
+use async_graphql::{Context, ErrorExtensions, Result};
+use rustok_api::{PortContext, PortError, PortErrorKind};
+use rustok_fulfillment::{ListShippingOptionProjectionsRequest, dto::ShippingOptionResponse};
 use uuid::Uuid;
 
-use crate::{
-    dto::CartResponse, storefront_channel::normalize_public_channel_slug,
-    storefront_shipping::enrich_cart_delivery_groups_from_options,
-};
+use crate::dto::CartResponse;
 
 const STOREFRONT_SHIPPING_ENRICHMENT_GRAPHQL_BOUNDARY: &str =
     "commerce_graphql_storefront_shipping_enrichment";
@@ -154,35 +151,59 @@ fn shipping_enrichment_graphql_error(
     public_graphql_error()
 }
 
-pub(crate) async fn enrich_storefront_cart(
+pub(crate) async fn prepare_line_mutation_shipping_response(
+    ctx: &Context<'_>,
     db: &sea_orm::DatabaseConnection,
     tenant_id: Uuid,
-    request_context: &RequestContext,
+    cart: &CartResponse,
+    requested_locale: &str,
     tenant_default_locale: &str,
-    cart: CartResponse,
-) -> Result<CartResponse> {
+    has_delivery_groups: bool,
+) -> Result<(Option<String>, Vec<ShippingOptionResponse>)> {
+    if !has_delivery_groups {
+        return Ok((None, Vec::new()));
+    }
+    let channel = super::super::query::resolve_cart_shipping_channel(ctx, tenant_id, cart).await?;
+    let options = load_cart_shipping_options(
+        db,
+        tenant_id,
+        cart,
+        requested_locale,
+        tenant_default_locale,
+        channel.as_deref(),
+    )
+    .await?;
+    Ok((channel, options))
+}
+
+pub(crate) async fn load_cart_shipping_options(
+    db: &sea_orm::DatabaseConnection,
+    tenant_id: Uuid,
+    cart: &CartResponse,
+    requested_locale: &str,
+    tenant_default_locale: &str,
+    public_channel_slug: Option<&str>,
+) -> Result<Vec<ShippingOptionResponse>> {
     let cart_id = cart.id;
     let line_item_count = cart.line_items.len();
     let delivery_group_count = cart.delivery_groups.len();
     let currency_code_length = cart.currency_code.chars().count();
-    let public_channel_slug = normalize_public_channel_slug(cart.channel_slug.as_deref())
-        .or_else(|| normalize_public_channel_slug(request_context.channel_slug.as_deref()));
     let owner_context =
         super::shipping_option_read_context::storefront_shipping_option_read_context(
             tenant_id,
             cart.id,
-            request_context.locale.as_str(),
-            public_channel_slug.as_deref(),
+            requested_locale,
+            public_channel_slug,
             "list-options",
         );
     let shipping_option_read_port =
         super::shipping_option_read_context::storefront_shipping_option_read_port(db.clone());
 
-    let options = shipping_option_read_port
+    shipping_option_read_port
         .list_shipping_option_projections(
             owner_context.clone(),
             ListShippingOptionProjectionsRequest {
-                requested_locale: Some(request_context.locale.clone()),
+                requested_locale: Some(requested_locale.to_owned()),
                 tenant_default_locale: Some(tenant_default_locale.to_string()),
             },
         )
@@ -195,15 +216,9 @@ pub(crate) async fn enrich_storefront_cart(
                 line_item_count,
                 delivery_group_count,
                 currency_code_length,
-                public_channel_slug.as_deref(),
-                Some(request_context.locale.as_str()),
+                public_channel_slug,
+                Some(requested_locale),
                 Some(tenant_default_locale),
             )
-        })?;
-
-    Ok(enrich_cart_delivery_groups_from_options(
-        cart,
-        options,
-        public_channel_slug.as_deref(),
-    ))
+        })
 }

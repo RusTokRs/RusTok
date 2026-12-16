@@ -438,7 +438,8 @@ impl SearchProjectionDriver {
         Ok(())
     }
 
-    /// Deletes one registered source's rows while preserving direct projector rows.
+    /// Deletes one registered source's rows, preserving direct projector rows unless
+    /// this source explicitly takes over their legacy document-key namespace.
     async fn delete_scope<C>(&self, conn: &C, tenant_id: Uuid) -> Result<()>
     where
         C: ConnectionTrait,
@@ -447,7 +448,8 @@ impl SearchProjectionDriver {
             DbBackend::Postgres,
             format!(
                 "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2
-                 AND NOT ({CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL})"
+                 AND {}",
+                direct_projection_exclusion(self.source.replaces_legacy_document_keys())
             ),
             vec![tenant_id.into(), self.source_module().into()],
         );
@@ -470,7 +472,8 @@ impl SearchProjectionDriver {
             format!(
                 "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2
                  AND sd.entity_type = $3 AND sd.document_id = $4
-                 AND NOT ({CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL})"
+                 AND {}",
+                direct_projection_exclusion(self.source.replaces_legacy_document_keys())
             ),
             vec![
                 tenant_id.into(),
@@ -481,6 +484,34 @@ impl SearchProjectionDriver {
         );
         conn.execute_raw(statement).await.map_err(Error::Database)?;
         Ok(())
+    }
+}
+
+/// Keep legacy direct-projector rows protected by default. A source may opt in to
+/// replacing its own legacy namespace; the source-module predicate on every delete
+/// still prevents it from removing another owner's documents.
+fn direct_projection_exclusion(replaces_legacy_document_keys: bool) -> String {
+    if replaces_legacy_document_keys {
+        format!("NOT ({CORE_NODE_SCOPE_SQL})")
+    } else {
+        format!("NOT ({CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL})")
+    }
+}
+
+#[cfg(test)]
+mod legacy_key_replacement_tests {
+    use super::direct_projection_exclusion;
+    use crate::projector::{CORE_NODE_SCOPE_SQL, CORE_PRODUCT_SCOPE_SQL};
+
+    #[test]
+    fn legacy_product_keys_are_protected_unless_the_source_takes_over() {
+        let protected = direct_projection_exclusion(false);
+        assert!(protected.contains(CORE_NODE_SCOPE_SQL));
+        assert!(protected.contains(CORE_PRODUCT_SCOPE_SQL));
+
+        let replacement = direct_projection_exclusion(true);
+        assert!(replacement.contains(CORE_NODE_SCOPE_SQL));
+        assert!(!replacement.contains(CORE_PRODUCT_SCOPE_SQL));
     }
 }
 

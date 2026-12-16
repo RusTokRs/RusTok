@@ -263,10 +263,27 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
       `${name} cannot commit context then reprice`,
     );
   }
-  for (const key of ["rest", "graphql"])
-    require(sources[
-      key
-    ], "resolve_cart_channel(", "shipping scope resolves the saved Cart selector, not page scope");
+  for (const [key, name] of [
+    ["rest", "apply_cart_context_patch"],
+    ["graphql", "update_storefront_cart_context"],
+    ["native", "select_storefront_shipping_option"],
+  ]) {
+    before(
+      body(sources[key], name),
+      "resolve_cart_channel_with_port(",
+      ".update_storefront_context(",
+      `${name} checks the saved selector through the selected Channel port before writing`,
+    );
+  }
+  for (const [source, name, optionRead, responseMapper] of [
+    [sources.rest, "apply_cart_context_patch", "list_cart_shipping_options(", "apply_cart_shipping_options("],
+    [sources.graphql, "update_storefront_cart_context", "load_cart_shipping_options(", "enrich_cart_delivery_groups_from_options("],
+  ]) {
+    const mutation = body(source, name);
+    before(mutation, optionRead, ".update_storefront_context(", `${name} obtains response options before writing Cart`);
+    before(mutation, ".update_storefront_context(", responseMapper, `${name} projects the committed Cart in memory`);
+    forbid(mutation, "enrich_storefront_cart(", `${name} must not perform a second option read after writing`);
+  }
   forbid(
     body(sources.rest, "apply_cart_context_patch"),
     "region.countries.first()",

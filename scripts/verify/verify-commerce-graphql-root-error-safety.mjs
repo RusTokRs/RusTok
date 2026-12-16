@@ -104,9 +104,9 @@ for (const [value, label] of [
     'let diagnostic_context = CommerceGraphqlChannelDiagnosticContext::from(request_context);',
     'diagnostic projection',
   ],
-  ['let db = ctx.data::<DatabaseConnection>()?;', 'database dependency'],
+  ['.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()', 'selected host dependency'],
   [
-    'is_module_enabled_for_request_channel(db, request_context, MODULE_SLUG)',
+    'public_channel_modules_available(host, tenant_id, request_context, &[MODULE_SLUG])',
     'channel owner call',
   ],
   ['.map_err(|_error| {', 'discarded storage cause'],
@@ -140,7 +140,7 @@ for (const [value, label] of [
 requireBefore(
   channelAdmission,
   'let diagnostic_context = CommerceGraphqlChannelDiagnosticContext::from(request_context);',
-  'is_module_enabled_for_request_channel(db, request_context, MODULE_SLUG)',
+  'public_channel_modules_available(host, tenant_id, request_context, &[MODULE_SLUG])',
   'projection before owner call',
 );
 requireBefore(

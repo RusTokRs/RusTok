@@ -1,3 +1,83 @@
+use rustok_index::{DomainError, LinkName};
+use rustok_product_ports::ProductVariantAxisSelection;
+
+/// Translate a structurally admitted selection into one correlated Variant
+/// predicate. The caller must separately establish dictionary, category,
+/// visibility and projection freshness admission; this does not enable a
+/// storefront route. Root conditions are combined outside this scope.
+/// Additional SKU predicates (including future price/stock predicates) must
+/// join the returned child predicate, never a second independent AnyLinked.
+pub fn variant_axis_scope(
+    selection: &ProductVariantAxisSelection,
+) -> Result<Option<rustok_index::FilterExpr>, DomainError> {
+    use rustok_index::{FieldName, FieldPath, FilterExpr, IndexValue};
+    if selection.is_empty() {
+        return Ok(None);
+    }
+    let link = LinkName::new("variants")?;
+    let path = FieldPath::linked([link.clone()], FieldName::new("axis_terms")?);
+    let terms = selection.url_values();
+    let mut terms = terms.into_iter();
+    let mut axes = Vec::new();
+    for choices in selection.pairs().chunk_by(|left, right| left.attribute_id == right.attribute_id) {
+        let mut alternatives = terms.by_ref().take(choices.len())
+            .map(|term| FilterExpr::Contains(path.clone(), IndexValue::String(term)))
+            .collect::<Vec<_>>();
+        let predicate = if alternatives.len() == 1 {
+            alternatives.remove(0)
+        } else {
+            FilterExpr::Or(alternatives)
+        };
+        axes.push(predicate);
+    }
+    Ok(Some(FilterExpr::AnyLinked {
+        link,
+        predicate: Box::new(FilterExpr::And(axes)),
+    }))
+}
+
+/// Resolve current owner admission and compose it with the linked predicate.
+/// No public serving path uses this yet: executing the graph in a later
+/// independent snapshot could resurrect a withdrawn dictionary/category
+/// permission. Root channel, publication and freshness checks remain mandatory.
+pub async fn resolve_variant_axis_filter_in(
+    catalog: &rustok_product::CatalogService,
+    db: &sea_orm::DatabaseTransaction,
+    tenant_id: uuid::Uuid,
+    selection: &ProductVariantAxisSelection,
+) -> rustok_product::CommerceResult<Option<rustok_index::FilterExpr>> {
+    let categories = catalog.resolve_catalog_axis_categories_in(db, tenant_id, selection).await?;
+    admitted_variant_axis_filter(selection, categories)
+        .map_err(|error| rustok_product::CommerceError::Validation(error.to_string()))
+}
+
+fn admitted_variant_axis_filter(
+    selection: &ProductVariantAxisSelection,
+    categories: Option<Vec<uuid::Uuid>>,
+) -> Result<Option<rustok_index::FilterExpr>, DomainError> {
+    use rustok_index::{FieldName, FieldPath, FilterExpr, IndexValue};
+    let (Some(scope), Some(categories)) = (variant_axis_scope(selection)?, categories) else {
+        return if selection.is_empty() { Ok(None) } else {
+            // The owner must provide a category result for every nonempty selection.
+            Err(DomainError::EmptySelection)
+        };
+    };
+    if categories.is_empty() {
+        let field = FieldPath::new(FieldName::new("published_at")?);
+        return Ok(Some(FilterExpr::And(vec![
+            FilterExpr::IsNull(field.clone(), true),
+            FilterExpr::IsNull(field, false),
+        ])));
+    }
+    Ok(Some(FilterExpr::And(vec![
+        FilterExpr::In(
+            FieldPath::new(FieldName::new("primary_category_id")?),
+            categories.into_iter().map(IndexValue::Uuid).collect(),
+        ),
+        scope,
+    ])))
+}
+
 #[cfg(test)]
 use chrono::{DateTime, NaiveDate, Utc};
 #[cfg(test)]
@@ -127,6 +207,55 @@ pub(crate) fn attribute_terms_path() -> FieldPath {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axis_query_requires_current_category_admission_at_the_root() {
+        let selection = ProductVariantAxisSelection::try_from(vec![rustok_product_ports::VariantAxisValueInput {
+            attribute_id: Uuid::from_u128(1), option_id: Uuid::from_u128(2),
+        }]).unwrap();
+        assert!(admitted_variant_axis_filter(&selection, None).is_err());
+        let category = Uuid::from_u128(3);
+        let Some(FilterExpr::And(filters)) = admitted_variant_axis_filter(&selection, Some(vec![category])).unwrap() else {
+            panic!("root category and linked Variant predicates required");
+        };
+        assert_eq!(filters[0], FilterExpr::In(
+            FieldPath::new(FieldName::new("primary_category_id").unwrap()),
+            vec![IndexValue::Uuid(category)],
+        ));
+        assert_eq!(Some(filters[1].clone()), variant_axis_scope(&selection).unwrap());
+        let Some(FilterExpr::And(refusal)) = admitted_variant_axis_filter(&selection, Some(vec![])).unwrap() else {
+            panic!("empty eligible categories must not broaden the query");
+        };
+        assert!(matches!(&refusal[..], [FilterExpr::IsNull(_, true), FilterExpr::IsNull(_, false)]));
+        assert!(admitted_variant_axis_filter(&ProductVariantAxisSelection::default(), None).unwrap().is_none());
+    }
+
+    #[test]
+    fn axis_scope_groups_alternatives_under_one_variant_link() {
+        use rustok_product_ports::VariantAxisValueInput;
+        let pair = |attribute, option| VariantAxisValueInput {
+            attribute_id: Uuid::from_u128(attribute),
+            option_id: Uuid::from_u128(option),
+        };
+        let selection = ProductVariantAxisSelection::try_from(vec![
+            pair(2, 21), pair(1, 12), pair(1, 11),
+        ]).unwrap();
+        let FilterExpr::AnyLinked { link, predicate } = variant_axis_scope(&selection).unwrap().unwrap() else {
+            panic!("one Variant scope required");
+        };
+        assert_eq!(link.as_str(), "variants");
+        let FilterExpr::And(axes) = *predicate else { panic!("AND between axes"); };
+        assert_eq!(axes.len(), 2);
+        let FilterExpr::Or(colors) = &axes[0] else { panic!("OR within color"); };
+        let field = FieldPath::linked([link], FieldName::new("axis_terms").unwrap());
+        let terms = selection.url_values();
+        assert_eq!(colors, &vec![
+            FilterExpr::Contains(field.clone(), IndexValue::String(terms[0].clone())),
+            FilterExpr::Contains(field.clone(), IndexValue::String(terms[1].clone())),
+        ]);
+        assert_eq!(axes[1], FilterExpr::Contains(field, IndexValue::String(terms[2].clone())));
+        assert!(variant_axis_scope(&ProductVariantAxisSelection::default()).unwrap().is_none());
+    }
 
     #[test]
     fn scalar_terms_are_product_owned_and_materialization_compatible() {

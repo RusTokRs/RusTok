@@ -153,7 +153,7 @@ for (const [value, label] of [
 forbidRawContextLogging(failures, shippingPortMapper, 'storefront shipping port mapper');
 
 for (const [value, label] of [
-  ['ensure_storefront_channel_enabled_for_db(', 'region channel guard'],
+  ['ensure_storefront_channel_enabled(', 'region channel guard'],
   ['.list_regions_for_tenant(', 'region port operation'],
   ['PortActor::service("commerce.store-regions")', 'region actor'],
   ['with_deadline(std::time::Duration::from_secs(3))', 'region deadline'],
@@ -161,14 +161,16 @@ for (const [value, label] of [
 ]) requireText(regionHandler, value, label);
 
 for (const [value, label] of [
-  ['ensure_storefront_channel_enabled_for_db(', 'shipping channel guard'],
+  ['ensure_storefront_channel_enabled(', 'shipping channel guard'],
   ['current_customer_id_for_db(', 'customer lookup'],
   ['let requested_cart_id = query.cart_id;', 'cart identity'],
   ['in_process_cart_storefront_port(runtime.db_clone())', 'cart port'],
   ['CartStorefrontReadRequest { cart_id }', 'cart request'],
   ['ensure_store_cart_access(&cart, customer_id, auth.0.as_ref())', 'cart access'],
   ['load_cart_shipping_profile_slugs(runtime.db(), tenant.id, &cart)', 'profile projection'],
-  ['storefront_public_channel_slug_for_cart(&cart, &request_context)', 'cart effective channel'],
+  ['resolve_cart_channel_with_port(', 'verify saved Cart Channel'],
+  ['runtime.stored_channel_admission.as_deref()', 'host-selected saved Channel port'],
+  ['commerce_store_shipping_channel_denied', 'bounded saved Channel denial'],
   ['public_channel_slug_from_request(&request_context)', 'request effective channel'],
   ['storefront_shipping_option_port_context(', 'owner context'],
   ['.shipping_option_read_port()', 'host-composed port'],

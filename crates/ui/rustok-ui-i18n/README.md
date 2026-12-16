@@ -274,11 +274,17 @@ and are **not** implemented by the current runtime:
   The direct FTL functions `CURRENCY($amount, currency: "USD")` and
   `PERCENT($ratio, maximumFractionDigits: 2)` share the same options, validation and
   cached display formatters. They do not accept a `style` override.
-  Direct use of either style or display function as a Fluent selector is rejected. Both use locale-default
-  grouping (`useGrouping: "true"` or `1`; disabling grouping is unsupported);
-  currency display is the standard symbol only. ICU4X 2.2's experimental
-  formatters are pinned behind private adapters. Accounting patterns, currency name/code
-  options, significant-digit percent rounding and full ECMA-402 parity remain pending.
+  Direct use of either style or display function as a Fluent selector is rejected.
+  Percent supports locale-default or disabled grouping (`useGrouping: "false"`
+  or `0`); currency retains locale-default grouping only.
+  Both dimension styles accept `signDisplay` auto/always/never/exceptZero/negative,
+  applied after any percent rounding; decimal NUMBER sign options remain unsupported.
+  currency display supports `symbol`, `narrowSymbol` and `name` through
+  ICU4X's native currency formatters, without rounding. Name formatting uses
+  plural-sensitive data and fails if the requested currency name is unavailable.
+  ICU4X 2.2's experimental formatters are pinned behind private adapters.
+  Accounting patterns, currency code display, significant-digit percent
+  rounding and full ECMA-402 parity remain pending.
 - **Date/time formatting is a bounded ICU4X subset.** `UiDateTimeFormatter` and
   Fluent `DATETIME` support ISO dates, ISO wall times (optionally UTC Z), and UTC Unix
   milliseconds (integral numeric literals such as `0.0` are also accepted), with date styles
@@ -301,8 +307,27 @@ and are **not** implemented by the current runtime:
   including through nested calls. ISO strings accept 1–9 fractional digits.
   The direct Rust API additionally resolves unambiguous local wall times
   in a chosen zone and rejects gaps or overlaps. The host chooses the zone.
-  Localized zone-name display, fractional-second display, individual ECMA-402
-  fields and time styles long/full remain unsupported. The explicit formatter
+  Fluent DATETIME also supports explicit time-only components: `hour` (numeric or
+  2-digit), `minute: "2-digit"`, optional `second: "2-digit"`, and optional
+  integer `fractionalSecondDigits` from 1 to 3 when seconds are selected. These
+  options inherit across nested calls and cannot be mixed with style shortcuts.
+  Date-only component formatting supports numeric year, numeric/2-digit/short/long
+  month, numeric/2-digit day, short/long weekday and an abbreviated era with a
+  numeric year. Only ICU4X-representable combinations are admitted; incompatible
+  field widths, unsupported combinations and mixtures with time components or
+  style shortcuts are rejected. See the public API guide for the exact subset.
+  Time-only components also accept `timeZoneName: "shortOffset"` or
+  `"longOffset"` with an instant. Offsets are derived from the original instant
+  using chrono-tz and localized by ICU4X. Zero-offset names differ from Intl:
+  ICU4X 2.2 renders `GMT+0` for en-US shortOffset; Intl can render `GMT`
+  or `GMT+0` depending on the runtime's ICU data.
+  Specific (`short`, `long`) and
+  generic (`shortGeneric`, `longGeneric`) names are available for the same
+  time-only field sets. ICU4X owns localized name selection and fallback;
+  historical names before 1970 may differ from Intl because ICU4X's name
+  timestamps cannot represent earlier metazone transitions.
+  Remaining ECMA-402 field widths, mixed date/time
+  components and time styles long/full remain unsupported. The explicit formatter
   honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
   Malformed or unrecognized values rejected by ICU4X's strict preference parser
   return a typed error instead of being silently discarded. Unknown unrelated locale keys
@@ -457,3 +482,34 @@ Raw Rust function calls reject non-finite numeric arguments and results with
 an enclosing callback or selecting a default variant. This also applies to
 raw bundle use outside the checked UI facade. Finite custom numeric values
 retain the existing formatting and selector-specific admission rules.
+
+### Measurement units in Fluent
+
+`UNIT($amount, unit: "meter", unitDisplay: "long")` and the display-only
+`NUMBER($amount, style: "unit", unit: "meter")` alias use ICU4X unit data.
+The shared simple-unit set is byte, celsius, centimeter, day, fahrenheit,
+gigabyte, gram, hour, kilobyte, kilogram, kilometer, liter, megabyte, meter,
+milliliter, millimeter, millisecond, minute, second and week. Widths are
+long/short/narrow (default short). Exact decimal strings and bounded numeric
+operands preserve scale; `signDisplay` is supported. Unit display does not
+convert units, round, disable grouping, or serve as a selector. Unit data
+is loaded on demand without a retained unit-keyed cache.
+
+### Relative time in Fluent
+
+`RELATIVETIME($offset, unit: "day", numeric: "auto")` formats a signed
+numeric offset relative to a caller-selected reference time. Units: second,
+minute, hour, day, week, month, quarter, year. Style: long (default), short,
+narrow. Numeric: always (default), auto. The portable numeric operand is a
+safe Fluent number with at most three meaningful fractional digits; string
+inputs are rejected and authored trailing zeroes are not significant. No host
+clock or automatic unit selection is used. The result is display-only.
+
+### Localized lists in Fluent
+
+`LIST($first, $second, type: "conjunction", style: "long")` joins 0–32
+string arguments (up to 16 KiB of item text in total) through ICU4X list data.
+Types: conjunction (default), disjunction, unit. Styles: long (default), short,
+narrow. Numeric operands, direct nested built-ins and direct selectors are
+rejected. Use preformatted string variables for list items; no delimiter
+splitting or implicit array coercion is performed.

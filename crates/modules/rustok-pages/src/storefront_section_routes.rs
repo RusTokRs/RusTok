@@ -9,12 +9,10 @@
  */
 
 //! Consumer projection of Channel-owned custom Web section indexes.
-use rustok_api::ChannelContext;
-use rustok_channel::{
-    ChannelResult, ChannelService,
-    homepage_web_routing::{DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT, HomepageWebRouting},
-};
-use sea_orm::DatabaseConnection;
+use std::{sync::Arc, time::Duration};
+
+use rustok_api::{ChannelContext, HostRuntimeContext, PortActor, PortContext, PortError};
+use rustok_channel_ports::{CHANNEL_SECTION_ROUTES_READ_CLAIM, ChannelSectionRoutesReadPort};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,35 +22,52 @@ pub struct StorefrontSectionLocaleRoute {
     pub forum_segment: Option<String>,
 }
 
-/// The host supplies trusted request context, admitted locales and module policy.
-/// None on a row means the host keeps its native index path. No module data is
-/// returned here: only the two exact, validated route aliases for this context.
+/// The host supplies trusted context, admitted locales and module policy.
+/// No custom route is returned for an unavailable module or a non-Web target.
 pub async fn read_section_routes(
-    db: &DatabaseConnection,
+    host: Option<&HostRuntimeContext>,
     tenant_id: Uuid,
     locales: &[String],
     selected: Option<&ChannelContext>,
     blog_enabled: bool,
     forum_enabled: bool,
-) -> ChannelResult<Vec<StorefrontSectionLocaleRoute>> {
-    let routing = match selected {
-        Some(channel) if (blog_enabled || forum_enabled)
-            && matches!(channel.target_type.as_deref(), None | Some("web_domain")) =>
-        {
-            ChannelService::new(db.clone())
-                .storefront_homepage_web_routing(tenant_id, channel)
-                .await?
-        }
-        _ => HomepageWebRouting::default(),
+) -> Result<Vec<StorefrontSectionLocaleRoute>, PortError> {
+    let Some(channel) = selected.filter(|channel| {
+        (blog_enabled || forum_enabled)
+            && matches!(channel.target_type.as_deref(), None | Some("web_domain"))
+    }) else {
+        return Ok(locales.iter().map(|locale| StorefrontSectionLocaleRoute {
+            locale: locale.clone(),
+            blog_segment: None,
+            forum_segment: None,
+        }).collect());
     };
-
-    Ok(locales.iter().map(|locale| StorefrontSectionLocaleRoute {
-        locale: locale.clone(),
-        blog_segment: blog_enabled
-            .then(|| routing.blog_segment(locale, locales))
-            .filter(|segment| segment != DEFAULT_BLOG_SEGMENT),
-        forum_segment: forum_enabled
-            .then(|| routing.forum_segment(locale, locales))
-            .filter(|segment| segment != DEFAULT_FORUM_SEGMENT),
+    let port = host
+        .and_then(|host| host.shared_get::<Arc<dyn ChannelSectionRoutesReadPort>>())
+        .ok_or_else(|| PortError::unavailable(
+            "pages.section_routes_unavailable",
+            "Channel section routes are unavailable",
+        ))?;
+    let context = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::service("pages.section-routes"),
+        rustok_api::PLATFORM_FALLBACK_LOCALE,
+        format!("pages.section-routes:{}", channel.id),
+    )
+    .with_claim(CHANNEL_SECTION_ROUTES_READ_CLAIM)
+    .with_deadline(Duration::from_secs(2));
+    let aliases = port.read_section_aliases(context, channel, locales).await?;
+    if aliases.len() != locales.len()
+        || aliases.iter().zip(locales).any(|(row, locale)| row.locale != *locale)
+    {
+        return Err(PortError::invariant_violation(
+            "pages.section_routes_locale_mismatch",
+            "Channel returned section routes outside the requested locale list",
+        ));
+    }
+    Ok(aliases.into_iter().map(|row| StorefrontSectionLocaleRoute {
+        locale: row.locale,
+        blog_segment: if blog_enabled { row.blog_segment } else { None },
+        forum_segment: if forum_enabled { row.forum_segment } else { None },
     }).collect())
 }

@@ -2,14 +2,15 @@
 use async_graphql::{Context, FieldError, InputObject, MaybeUndefined, Object, Result, SimpleObject, Value};
 use rustok_api::{
     AuthContext, ChannelContext, Permission, PortActor, PortContext, RequestContext, SiteLocaleAdmission, TenantContext,
-    graphql::{GraphQLError, require_module_enabled, require_modules_enabled},
+    graphql::{GraphQLError, GraphqlRuntimeInputs, require_module_enabled, require_modules_enabled},
     has_any_effective_permission,
 };
 use rustok_channel::{
     ChannelError, ChannelService, ChannelTargetType,
     homepage_assignments::{ChannelHomepages, HomepageEdit, SECTIONS},
-    homepage_web_routing::{HomepageWebEdit, HomepageWebRouting, DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT, DEFAULT_SHOP_SEGMENT, normalize_shop_segment},
+    homepage_web_routing::{HomepageWebEdit, HomepageWebRouting, DEFAULT_SHOP_SEGMENT, normalize_shop_segment},
 };
+use rustok_channel_ports::{DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT};
 use rustok_tenant::{TenantLocalePolicyPort, TenantService};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -147,17 +148,16 @@ impl HomepageAssignmentsQuery {
             ),
             _ => return Err(<FieldError as GraphQLError>::permission_denied("Section route channel is unavailable")),
         };
-        let db = ctx.data::<DatabaseConnection>()?;
-        let channels = ChannelService::new(db.clone());
-        let channel_id = selected.map(|channel| channel.id);
-        let pages_available = web_module_enabled(ctx, &channels, tenant.id, channel_id, &["pages"]).await?;
-        let blog_enabled = web_module_enabled(ctx, &channels, tenant.id, channel_id, &["blog"]).await?;
-        let forum_enabled = web_module_enabled(ctx, &channels, tenant.id, channel_id, &["forum"]).await?;
+        let host = ctx.data_opt::<GraphqlRuntimeInputs>().map(GraphqlRuntimeInputs::host);
+        let channels = host.map(crate::PagesChannelAvailability::from_host).unwrap_or_default();
+        let pages_available = public_web_module_enabled(ctx, &channels, request, "pages").await?;
+        let blog_enabled = public_web_module_enabled(ctx, &channels, request, "blog").await?;
+        let forum_enabled = public_web_module_enabled(ctx, &channels, request, "forum").await?;
         let locales: Vec<_> = ctx.data::<SiteLocaleAdmission>()?.enabled_locales().map(str::to_owned).collect();
         let routes = crate::storefront_section_routes::read_section_routes(
-            db, tenant.id, &locales, if pages_available { selected } else { None },
+            host, tenant.id, &locales, if pages_available { selected } else { None },
             blog_enabled, forum_enabled,
-        ).await.map_err(channel_error)?;
+        ).await.map_err(public_section_route_error)?;
         Ok(StorefrontHomepageWebRoutes {
             default_blog_segment: DEFAULT_BLOG_SEGMENT.to_owned(),
             default_forum_segment: DEFAULT_FORUM_SEGMENT.to_owned(),
@@ -429,10 +429,28 @@ fn web_workspace(
     }
 }
 
-async fn web_module_enabled(
-    ctx: &Context<'_>, service: &ChannelService, tenant_id: Uuid, channel_id: Option<Uuid>,
-    modules: &[&str],
+fn public_section_route_error(error: rustok_api::PortError) -> FieldError {
+    if error.kind == rustok_api::PortErrorKind::NotFound {
+        <FieldError as GraphQLError>::not_found("Active channel or target not found")
+    } else {
+        <FieldError as GraphQLError>::internal_error("Channel section routes are unavailable")
+    }
+}
+
+async fn public_web_module_enabled(
+    ctx: &Context<'_>,
+    channels: &crate::PagesChannelAvailability,
+    request: &RequestContext,
+    module: &str,
 ) -> Result<bool> {
+    if !web_modules_configured(ctx, &[module]).await? {
+        return Ok(false);
+    }
+    channels.for_request(request.tenant_id, Some(request), module)
+        .await.map_err(public_section_route_error)
+}
+
+async fn web_modules_configured(ctx: &Context<'_>, modules: &[&str]) -> Result<bool> {
     match require_modules_enabled(ctx, modules).await {
         Ok(()) => {}
         Err(error) if matches!(
@@ -440,6 +458,16 @@ async fn web_module_enabled(
             Some(Value::String(code)) if code == "MODULE_NOT_ENABLED"
         ) => return Ok(false),
         Err(error) => return Err(error),
+    }
+    Ok(true)
+}
+
+async fn web_module_enabled(
+    ctx: &Context<'_>, service: &ChannelService, tenant_id: Uuid, channel_id: Option<Uuid>,
+    modules: &[&str],
+) -> Result<bool> {
+    if !web_modules_configured(ctx, modules).await? {
+        return Ok(false);
     }
     if let Some(channel_id) = channel_id {
         for module in modules {
@@ -550,5 +578,106 @@ fn channel_error(error: ChannelError) -> async_graphql::Error {
             <FieldError as GraphQLError>::bad_user_input("This homepage assignment is not allowed")
         }
         _ => <FieldError as GraphQLError>::internal_error("Channel homepage assignments are unavailable"),
+    }
+}
+
+#[cfg(test)]
+mod storefront_routes_tests {
+    use super::*;
+    use async_graphql::{EmptyMutation, EmptySubscription, Schema, value};
+    use rustok_api::{
+        ChannelResolutionSource, HostRuntimeContext, ModuleEffectivePolicyDecisionView,
+        ModuleEffectivePolicySelectionSource, ModuleEffectivePolicyView, PortError,
+        module_policy::{
+            ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError,
+            SharedModuleEffectivePolicyReader,
+        },
+    };
+    use rustok_channel_ports::{
+        CHANNEL_SECTION_ROUTES_READ_CLAIM, ChannelPublicModuleReadPort, ChannelSectionAliases,
+        ChannelSectionRoutesReadPort, ReadChannelPublicModule,
+    };
+    use std::sync::Arc;
+
+    struct EffectivePolicy;
+    #[async_trait::async_trait]
+    impl ModuleEffectivePolicyReader for EffectivePolicy {
+        async fn resolve(&self, _: Uuid) -> std::result::Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "test".into(),
+                decisions: ["pages", "blog", "forum"].into_iter().map(|slug| ModuleEffectivePolicyDecisionView {
+                    module_slug: slug.into(),
+                    enabled: true,
+                    selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
+                    policy_revision: "test".into(),
+                    denial_reasons: vec![],
+                }).collect(),
+            })
+        }
+    }
+
+    struct ChannelProvider;
+    #[async_trait::async_trait]
+    impl ChannelPublicModuleReadPort for ChannelProvider {
+        async fn is_public_module_available(
+            &self, _: PortContext, request: ReadChannelPublicModule,
+        ) -> std::result::Result<bool, PortError> {
+            Ok(request.module_slug != "forum")
+        }
+    }
+    #[async_trait::async_trait]
+    impl ChannelSectionRoutesReadPort for ChannelProvider {
+        async fn read_section_aliases(
+            &self, context: PortContext, selected: &ChannelContext, locales: &[String],
+        ) -> std::result::Result<Vec<ChannelSectionAliases>, PortError> {
+            assert_eq!(context.tenant_id, selected.tenant_id.to_string());
+            assert!(context.claims.iter().any(|claim| claim == CHANNEL_SECTION_ROUTES_READ_CLAIM));
+            assert_eq!(locales, ["en", "ru"]);
+            Ok(locales.iter().map(|locale| ChannelSectionAliases {
+                locale: locale.clone(),
+                blog_segment: (locale == "en").then(|| "stories".into()),
+                forum_segment: Some("private-forum-route".into()),
+            }).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn storefront_section_routes_use_host_ports_without_channel_tables() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let admission: Arc<dyn ChannelPublicModuleReadPort> = Arc::new(ChannelProvider);
+        let routes: Arc<dyn ChannelSectionRoutesReadPort> = Arc::new(ChannelProvider);
+        let host = HostRuntimeContext::new(db)
+            .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(EffectivePolicy)))
+            .with_shared_value(admission)
+            .with_shared_value(routes);
+        let schema = Schema::build(HomepageAssignmentsQuery, EmptyMutation, EmptySubscription)
+            .data(GraphqlRuntimeInputs::new(host))
+            .data(TenantContext {
+                id: tenant, name: "Tenant".into(), slug: "tenant".into(), domain: None,
+                settings: serde_json::Value::Null, default_locale: "en".into(), is_active: true,
+            })
+            .data(RequestContext {
+                tenant_id: tenant, user_id: None, channel_id: Some(id), channel_slug: Some("web".into()),
+                channel_resolution_source: Some(ChannelResolutionSource::Host),
+                locale: "en".into(), correlation_id: "routes-test".into(),
+            })
+            .data(ChannelContext {
+                id, tenant_id: tenant, slug: "web".into(), name: "Web".into(), is_active: true,
+                status: "active".into(), target_type: Some("web_domain".into()),
+                target_value: Some("store.example.test".into()), settings: serde_json::Value::Null,
+                resolution_source: ChannelResolutionSource::Host, resolution_trace: Vec::new(),
+            })
+            .data(SiteLocaleAdmission::new(["en", "ru"], "en".into()))
+            .finish();
+        let result = schema.execute("{ storefrontHomepageWebRoutes { routes { locale blogSegment forumSegment } } }").await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(result.data, value!({
+            "storefrontHomepageWebRoutes": { "routes": [
+                { "locale": "en", "blogSegment": "stories", "forumSegment": null },
+                { "locale": "ru", "blogSegment": "blog", "forumSegment": null }
+            ]}
+        }));
     }
 }

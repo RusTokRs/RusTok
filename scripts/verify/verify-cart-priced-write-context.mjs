@@ -157,7 +157,7 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
       failures.push(`Cart invocation descriptor missing ${operation}`);
   require(body(
     workflow,
-    "add_line_item",
+    "prepare_add_line_item",
   ), "CartPricingContextGuard::capture_add(&cart)?", "priced insertion capacity before foreign IO");
   require(body(
     cart,
@@ -290,10 +290,10 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
     "removal fence",
   );
 
-  const quantity = body(workflow, "update_line_item_quantity");
+  const quantity = body(workflow, "prepare_line_item_quantity");
   for (const marker of [
-    "CartPricingContextGuard::capture(&cart)?",
-    "cart_pricing_context(context.clone(), &cart)",
+    "CartPricingContextGuard::capture(cart)?",
+    "cart_pricing_context(context.clone(), cart)",
     "read_storefront_cart_line_quote(",
     "read_storefront_variant_product_projection(",
     "line.fulfillment_requirement != requirement",
@@ -311,8 +311,8 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
   before(
     quantity,
     "require_cart_inventory(",
-    "update_storefront_line_item_pricing(",
-    "stock observation before adoption",
+    "Ok(CartStorefrontLineItemPricingRequest",
+    "stock observation before constructing the guarded write",
   );
   const inventory = body(workflow, "require_cart_inventory");
   require(inventory, "Some(line.id) != replaced_line", "replace, do not double-add demand");
@@ -326,7 +326,11 @@ export function verifyCartPricedWriteContext({ root = repository } = {}) {
     [native, "storefront_cart_decrement_line_item"],
   ]) {
     const operationBody = body(source, operation);
-    require(operationBody, ".update_line_item_quantity(", `${operation} shared workflow`);
+    if (source === native) {
+      require(operationBody, ".update_line_item_quantity(", `${operation} shared workflow`);
+    } else {
+      before(operationBody, ".prepare_line_item_quantity(", ".commit_line_item_quantity(", `${operation} shared workflow`);
+    }
     forbid(
       operationBody,
       "validate_storefront_line_item_quantity(",

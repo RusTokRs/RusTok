@@ -17,7 +17,7 @@ use rustok_product::StorefrontProductListPrice;
 use rustok_product::ports::pricing::{
     CatalogBasePriceSnapshot, InitialPrice, PricingConnection, ProductPricingPort,
 };
-use sea_orm::{ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -472,6 +472,64 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
             .collect())
     }
 
+    async fn load_storefront_variant_base_prices_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        product_id: Uuid,
+        variant_ids: &[Uuid],
+        public_channel_slug: Option<&str>,
+    ) -> Result<Vec<CatalogBasePriceSnapshot>, ProductError> {
+        use rustok_product::services::catalog_references::find_variant_references_in_conn;
+
+        let requested: HashSet<_> = variant_ids.iter().copied().collect();
+        if tenant_id.is_nil() || product_id.is_nil() || requested.contains(&Uuid::nil())
+            || requested.len() != variant_ids.len()
+            || requested.len() > rustok_product::dto::MAX_PRODUCT_VARIANTS as usize
+        {
+            return Err(ProductError::Validation("Invalid storefront SKU base price scope".into()));
+        }
+        if requested.is_empty() {
+            return Ok(Vec::new());
+        }
+        let references = find_variant_references_in_conn(txn, tenant_id, variant_ids).await?;
+        let observed: HashSet<_> = references.iter().map(|sku| sku.variant_id).collect();
+        if observed != requested || references.len() != requested.len()
+            || references.iter().any(|sku| sku.product_id != product_id || sku.tenant_id != tenant_id)
+        {
+            return Err(ProductError::Conflict("Storefront SKU Pricing ownership could not be verified".into()));
+        }
+
+        let channel = if let Some(slug) = public_channel_slug {
+            Some(crate::services::pricing::scope::resolve_channel_identity(
+                self.channel_reference_read.as_ref(),
+                ChannelReferenceConnection::Transaction(txn),
+                tenant_id, None, Some(slug),
+            ).await.map_err(map_catalog_scope_error)?
+                .ok_or_else(|| ProductError::Validation("Invalid storefront Pricing channel".into()))?)
+        } else {
+            None
+        };
+
+        // INVARIANT: every requested SKU and its parent were proved tenant-scoped
+        // above in the same caller-owned transaction; prices have no tenant column.
+        let row_limit = variant_ids.len() * rustok_product::dto::MAX_VARIANT_PRICE_ROWS;
+        let prices = price::Entity::find()
+            .filter(price::Column::VariantId.is_in(variant_ids.iter().copied()))
+            .filter(price::Column::PriceListId.is_null())
+            .filter(price::Column::RegionId.is_null())
+            .filter(price::Column::MinQuantity.is_null())
+            .filter(price::Column::MaxQuantity.is_null())
+            .limit((row_limit + 1) as u64)
+            .all(txn).await?;
+        if prices.len() > row_limit {
+            return Err(ProductError::Conflict("Storefront SKU Pricing exceeds its read bound".into()));
+        }
+        select_storefront_variant_base_price_rows(
+            &prices, channel.as_ref().map(|channel| (channel.id, channel.slug.as_str())),
+        )
+    }
+
     async fn load_storefront_list_prices(
         &self,
         conn: PricingConnection<'_>,
@@ -606,6 +664,36 @@ pub(crate) fn project_storefront_base_prices(
     }
 
     result
+}
+
+/// Unlike a card minimum, retain every selected currency on every SKU. Do
+/// not resolve a duplicate candidate by choosing the cheapest corrupted row.
+fn select_storefront_variant_base_price_rows(
+    prices: &[price::Model],
+    channel: Option<(Uuid, &str)>,
+) -> Result<Vec<CatalogBasePriceSnapshot>, ProductError> {
+    let candidates = prices.iter().filter(|price| is_storefront_list_price_candidate(price)).collect();
+    let selected = select_storefront_list_price_candidates(candidates, channel);
+    let mut seen = HashSet::new();
+    let mut result = Vec::with_capacity(selected.len());
+    for model in selected {
+        if !seen.insert((model.variant_id, model.currency_code.to_ascii_uppercase())) {
+            return Err(ProductError::Conflict("Ambiguous storefront SKU base price".into()));
+        }
+        crate::services::pricing::types::validate_price_precision(
+            model.amount, model.compare_at_amount, &model.currency_code,
+        ).map_err(map_catalog_scope_error)?;
+        result.push(CatalogBasePriceSnapshot {
+            id: model.id,
+            variant_id: model.variant_id,
+            currency_code: model.currency_code.clone(),
+            amount: model.amount,
+            compare_at_amount: model.compare_at_amount,
+        });
+    }
+    result.sort_by(|left, right| left.variant_id.cmp(&right.variant_id)
+        .then_with(|| left.currency_code.cmp(&right.currency_code)));
+    Ok(result)
 }
 
 fn is_storefront_list_price_candidate(price: &price::Model) -> bool {

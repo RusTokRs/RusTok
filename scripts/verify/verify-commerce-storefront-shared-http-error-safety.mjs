@@ -67,15 +67,14 @@ const customerHandler = between(
 );
 const channelHandler = between(
   controller,
-  'pub(crate) async fn ensure_storefront_channel_enabled_for_db(',
-  'pub(crate) fn storefront_public_channel_slug_for_cart(',
+  'pub(crate) async fn ensure_storefront_channel_enabled(',
+  'pub(crate) fn ensure_store_cart_access(',
   'storefront channel handler',
 );
 
 for (const [value, label] of [
   ['use axum::http::StatusCode;', 'HTTP status import'],
-  ['PortActor, PortContext, PortError, RequestContext', 'typed port error import'],
-  ['use rustok_channel::error::ChannelError;', 'typed channel error import'],
+  ['PortActor, PortContext, PortError, PortErrorKind, RequestContext', 'typed port error import'],
   ['HttpError, HttpResult, port_error_to_http_error', 'shared port mapper import'],
   ['StoreContextError, StoreContextService', 'typed context error import'],
   ['boundary = "commerce_storefront_shared_http"', 'shared boundary log'],
@@ -139,17 +138,9 @@ for (const [value, label] of [
 }
 
 for (const [value, label] of [
-  ['ChannelError::NotFound(_)', 'channel not-found variant'],
-  ['ChannelError::InactiveChannel(_)', 'channel inactive variant'],
-  ['ChannelError::Database(_)', 'channel database variant'],
-  ['ChannelError::SlugAlreadyExists(_)', 'channel duplicate slug variant'],
-  ['ChannelError::InvalidTargetType(_)', 'channel target type variant'],
-  ['ChannelError::InvalidTargetValue(_)', 'channel target value variant'],
-  ['ChannelError::InvalidPolicyDefinition(_)', 'channel policy definition variant'],
-  ['ChannelError::TargetAlreadyExists(_, _)', 'channel target conflict variant'],
-  ['ChannelError::PolicySetSlugAlreadyExists(_)', 'channel policy set variant'],
-  ['ChannelError::InvalidPolicyOperation(_)', 'channel policy operation variant'],
-  ['ChannelError::Serialization(_)', 'channel serialization variant'],
+  ['PortErrorKind::NotFound', 'channel not-found kind'],
+  ['PortErrorKind::Validation', 'channel invalid kind'],
+  ['PortErrorKind::Unavailable | PortErrorKind::Timeout', 'channel unavailable kinds'],
   ['"commerce_store_channel_not_found"', 'channel not-found code'],
   ['"commerce_store_channel_unavailable"', 'channel unavailable code'],
   ['"commerce_store_channel_failed"', 'channel fail-closed code'],
@@ -213,7 +204,8 @@ for (const value of [
 }
 
 for (const [value, label] of [
-  ['is_module_enabled_for_request_channel(db, request_context, MODULE_SLUG)', 'channel module check'],
+  ['public_channel_modules_available_with_port(', 'channel module check'],
+  ['runtime.channel_public_module_read_port.as_deref()', 'selected Channel owner port'],
   ['map_storefront_channel_error(error, request_context)', 'typed channel mapper use'],
   ['if !enabled {', 'disabled module policy'],
   ['"commerce_store_denied"', 'disabled module public code'],
@@ -251,8 +243,10 @@ for (const [content, value, label] of [
   [channelOwner, 'InvalidPolicyOperation(String)', 'channel owner operation variant'],
   [channelOwner, 'Database(#[from] DbErr)', 'channel owner database variant'],
   [channelOwner, 'Serialization(#[from] SerdeJsonError)', 'channel owner serialization variant'],
-  [channelBoundary, '-> Result<bool, ChannelError>', 'typed channel boundary result'],
-  [channelBoundary, '.is_module_enabled_for_tenant(request_context.tenant_id, channel_id, module_slug)', 'tenant-scoped channel service operation'],
+  [channelBoundary, '-> Result<bool, PortError>', 'typed channel boundary result'],
+  [channelBoundary, '.is_public_module_available(', 'Channel owner port operation'],
+  [channelBoundary, 'request.tenant_id != tenant_id', 'tenant boundary check'],
+  [channelBoundary, 'ChannelPublicModuleSelector::IdAndSlug {', 'exact tenant-scoped Channel selector'],
   [apiPorts, 'pub struct PortError {', 'owner port error type'],
   [apiPorts, 'pub kind: PortErrorKind', 'owner port kind'],
   [apiPorts, 'pub retryable: bool', 'owner port retryability'],

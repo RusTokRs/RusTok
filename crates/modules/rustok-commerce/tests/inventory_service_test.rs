@@ -23,7 +23,7 @@ mod support;
 
 async fn setup() -> (DatabaseConnection, InventoryService, CatalogService) {
     let db = setup_test_db().await;
-    support::ensure_inventory_events_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let events = support::outbox_event_bus(&db);
     let inventory_service = InventoryService::new(db.clone(), events.clone());
     let catalog_service =

@@ -175,7 +175,10 @@ Catalog-resultsRegion = Catalog results
 Catalog-pageNumber = Page { $page }
 Catalog-previousPage = Previous page
 Catalog-nextPage = Next page
-Catalog-pageStatus = Showing { $first }–{ $last } of { $total } products
+Catalog-pageStatus = { $total ->
+    [one] Showing { $first }–{ $last } of { $total } product
+   *[other] Showing { $first }–{ $last } of { $total } products
+}
 PageBuilder-buyerHandoffError = This purchase link is incomplete or invalid. Please contact the store or open the product page.
 PageBuilder-catalogHandoffError = This catalog link contains invalid filters.
 PageBuilder-productHandoffError = This product link contains an invalid product or variant identifier.
@@ -213,6 +216,7 @@ Product-galleryClose = Close product photos
 Product-galleryZoom = 2× zoom
 Product-galleryZoomViewport = Enlarged photo, scroll to pan
 Product-galleryEnlarge = Enlarge product photo
+# plural-exempt: gallery position indicator, not a count noun.
 Product-galleryPosition = Photo { $number } of { $total }
 Product-galleryOpenImage = Open full-size image in a new tab
 Product-galleryPrevious = Previous image

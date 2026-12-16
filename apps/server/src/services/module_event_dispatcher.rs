@@ -633,6 +633,52 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     })?;
     install_configured_recovery_email_binding(&runtime_ctx, registry, &mut extensions, &auth_config)?;
     let db = runtime_ctx.db_clone();
+
+    #[cfg(feature = "mod-product")]
+    if !settings.runtime.is_registry_only() && registry.contains("product") {
+        let product_catalog_read_runtime = runtime_ctx
+            .shared_get::<rustok_product::ProductCatalogReadRuntime>()
+            .unwrap_or_else(|| {
+                let event_bus =
+                    crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
+                #[cfg(feature = "mod-pricing")]
+                let product_pricing = Some(rustok_pricing::in_process_product_pricing_port(
+                    db.clone(),
+                    event_bus.clone(),
+                ));
+                #[cfg(not(feature = "mod-pricing"))]
+                let product_pricing = None;
+
+                #[cfg(feature = "mod-inventory")]
+                let product_inventory = Some(rustok_inventory::in_process_product_inventory_port(
+                    db.clone(),
+                    event_bus.clone(),
+                ));
+                #[cfg(not(feature = "mod-inventory"))]
+                let product_inventory = None;
+
+                let product_taxonomy =
+                    Some(rustok_distribution::in_process_product_taxonomy_port(db.clone()));
+                let field_definitions =
+                    crate::services::field_definition_registry_bootstrap::build_field_def_registry(
+                        &event_bus,
+                    );
+                let flex_schema = Some(Arc::new(
+                    flex::FlexAttachedFieldReadService::new(db.clone(), field_definitions),
+                ));
+
+                rustok_product::ProductCatalogReadRuntime::in_process_with_flex_schema(
+                    db.clone(),
+                    event_bus,
+                    product_pricing,
+                    product_inventory,
+                    product_taxonomy,
+                    flex_schema,
+                )
+            });
+        runtime_ctx.shared_insert(product_catalog_read_runtime.clone());
+        extensions.insert(product_catalog_read_runtime);
+    }
     const CHANNEL_STOCK_ENV: &str = "RUSTOK_CHANNEL_STOCK_INDEX_SCOPES_JSON";
     match std::env::var(CHANNEL_STOCK_ENV) {
         Err(std::env::VarError::NotPresent) => {}

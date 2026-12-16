@@ -51,6 +51,23 @@ list in one Channel snapshot. Bindings can only remove candidates, never add
 them. An unscoped request keeps the existing tenant-wide policy. The batch
 port uses the same service claim and bounded deadline as the single read.
 
+## Storefront language URLs
+
+`ChannelLocalePrefixReadPort` returns only the selected Channel or verified Web
+target's locale-prefix override. No override means the consumer may inherit the
+tenant default; a missing provider or failed read keeps the language prefix.
+The port requires the dedicated service claim and a bounded deadline.
+
+`ChannelSectionRoutesReadPort` returns only custom Blog and Forum route
+segments for the admitted locales, in request order. It verifies the live
+Channel and Web target and excludes default, reserved, and locale segments.
+It does not grant module access or expose homepage assignments.
+
+`ChannelShopRoutesReadPort` returns effective Shop routes for the selected
+Channel, or default Shop routes for an unscoped request on a configured tenant.
+Only an unscoped request with no Channel records can read legacy tenant routes.
+Inactive Channel records also prevent that fallback.
+
 ## Public channel options
 
 `ChannelPublicOptionsReadPort` supplies the active tenant-owned directory for

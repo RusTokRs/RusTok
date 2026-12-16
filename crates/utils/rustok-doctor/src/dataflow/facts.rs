@@ -5,6 +5,8 @@
 pub(super) mod transfer;
 
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+use std::collections::VecDeque;
 
 use super::{bindings::BindingId, cfg::reaching::DefinitionId};
 
@@ -192,14 +194,17 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
         Self::new(Origins::unknown(), Constant::Unknown)
     }
 
+    #[cfg(test)]
     pub(super) fn origins(&self) -> &Origins {
         &self.origins
     }
 
+    #[cfg(test)]
     pub(super) fn constant(&self) -> &Constant<T> {
         &self.constant
     }
 
+    #[cfg(test)]
     pub(super) fn evidence(&self, definition: DefinitionId, property: P) -> Evidence {
         self.properties.get(&(PropertyOrigin::Definition(definition), property)).copied().unwrap_or(Evidence::None)
     }
@@ -320,6 +325,25 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
         })
     }
 
+    // Follow nested references and cycles without assuming that an unknown
+    // intermediate reference has no targets. Include the argument itself.
+    #[cfg(test)]
+    fn referenced_places(&self, binding: BindingId) -> Option<Vec<BindingId>> {
+        let facts = self.facts.as_ref()?;
+        let mut visited = BTreeSet::from([binding]);
+        let mut pending = VecDeque::from([binding]);
+        while let Some(current) = pending.pop_front() {
+            let value = facts.get(&current)?;
+            let Aliases::Local(targets) = &value.aliases else { return None; };
+            for &target in targets {
+                if visited.insert(target) {
+                    pending.push_back(target);
+                }
+            }
+        }
+        Some(visited.into_iter().collect())
+    }
+
     /// Positive local reference evidence only. A missing edge is not
     /// proof of disjoint objects. Include a shared directly observed target.
     pub(super) fn observed_reference_overlap(&self, left: BindingId, right: BindingId) -> bool {
@@ -329,6 +353,23 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
         a.is_some_and(|targets| targets.contains(&right))
             || b.is_some_and(|targets| targets.contains(&left))
             || a.zip(b).is_some_and(|(a, b)| !a.is_disjoint(b))
+    }
+
+    /// Require both bindings to have known, disjoint local reference sets.
+    /// Unknown aliases are not interpreted as proof that two receivers differ.
+    /// This is syntactic local-place evidence, not runtime object identity.
+    #[cfg(test)]
+    pub(super) fn observed_reference_disjoint(&self, left: BindingId, right: BindingId) -> bool {
+        if left == right { return false; }
+        let Some(entries) = &self.facts else { return false; };
+        let (Some(a), Some(b)) = (entries.get(&left), entries.get(&right)) else { return false; };
+        if a.possible_aliases.contains(&right) || b.possible_aliases.contains(&left)
+            || !a.possible_aliases.is_disjoint(&b.possible_aliases) {
+            return false;
+        }
+        let (Some(a), Some(b)) = (self.referenced_places(left), self.referenced_places(right))
+            else { return false; };
+        a.iter().all(|binding| !b.contains(binding))
     }
 
     pub(super) fn entries(&self) -> usize {
@@ -364,6 +405,7 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
 
     /// Join only modeled reachable predecessors. Return a complete new
     /// state or a typed error; no partial must facts escape an exhausted join.
+    #[cfg(test)]
     pub(super) fn join(&self, other: &Self) -> Result<Self, FactError> {
         self.join_bounded(other, MAX_FACT_ENTRIES)
     }
@@ -417,6 +459,43 @@ mod tests {
         let mut result = TestState::entry();
         result.replace(binding, facts).unwrap();
         result
+    }
+
+    #[test]
+    fn reference_disjointness_requires_known_local_nonoverlapping_alias_sets() {
+        let (first, second) = bindings();
+        let third = BindingId(2);
+        let fourth = BindingId(3);
+        let unknown = BindingId(4);
+        let other_target = BindingId(5);
+        let mut flow = TestState::entry();
+        let mut first_target = BindingFacts::new(Origins::definition(DefinitionId(6)), Constant::Unknown);
+        first_target.aliases = Aliases::none();
+        flow.replace(first, first_target).unwrap();
+        let mut other_target_facts = BindingFacts::new(Origins::definition(DefinitionId(7)), Constant::Unknown);
+        other_target_facts.aliases = Aliases::none();
+        flow.replace(other_target, other_target_facts).unwrap();
+
+        let mut first_ref = BindingFacts::new(Origins::definition(DefinitionId(0)), Constant::Unknown);
+        first_ref.aliases = Aliases::local(first);
+        first_ref.possible_aliases.insert(first);
+        flow.replace(second, first_ref).unwrap();
+
+        let mut same_ref = BindingFacts::new(Origins::definition(DefinitionId(1)), Constant::Unknown);
+        same_ref.aliases = Aliases::local(first);
+        same_ref.possible_aliases.insert(first);
+        flow.replace(third, same_ref).unwrap();
+
+        let mut other_ref = BindingFacts::new(Origins::definition(DefinitionId(2)), Constant::Unknown);
+        other_ref.aliases = Aliases::local(other_target);
+        other_ref.possible_aliases.insert(other_target);
+        flow.replace(fourth, other_ref).unwrap();
+
+        assert!(!flow.observed_reference_disjoint(second, second));
+        assert!(!flow.observed_reference_disjoint(second, third));
+        assert!(flow.observed_reference_disjoint(second, fourth));
+        flow.replace(unknown, BindingFacts::unknown()).unwrap();
+        assert!(!flow.observed_reference_disjoint(second, unknown));
     }
 
     #[test]

@@ -6619,6 +6619,7 @@ dependencies = [
  "icu_locale",
  "icu_provider",
  "regex-automata",
+ "serde",
  "writeable",
  "zerovec",
 ]
@@ -17754,7 +17755,6 @@ dependencies = [
  "rustok-calendar-storefront",
  "rustok-calls-storefront",
  "rustok-cart-storefront",
- "rustok-channel",
  "rustok-channel-ports",
  "rustok-commerce-storefront",
  "rustok-content",
@@ -18132,6 +18132,7 @@ dependencies = [
  "icu_datetime",
  "icu_decimal",
  "icu_experimental",
+ "icu_list",
  "icu_locale",
  "icu_provider",
  "intl-memoizer",

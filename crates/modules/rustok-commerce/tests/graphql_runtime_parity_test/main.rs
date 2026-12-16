@@ -477,6 +477,42 @@ fn customer_auth_context(tenant_id: Uuid, user_id: Uuid) -> AuthContext {
     }
 }
 
+const FIXTURE_MODULES: [&str; 3] = ["cart", "commerce", "product"];
+
+struct FixtureModulePolicy(DatabaseConnection);
+
+#[async_trait::async_trait]
+impl rustok_api::module_policy::ModuleEffectivePolicyReader for FixtureModulePolicy {
+    async fn resolve(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<rustok_api::ModuleEffectivePolicyView, rustok_api::module_policy::ModuleEffectivePolicyReaderError> {
+        use rustok_api::{
+            ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
+            ModuleEffectivePolicyView, module_policy::ModuleEffectivePolicyReaderError,
+        };
+
+        // This fixture models only the explicit tenant choices seeded by the suite.
+        let mut decisions = Vec::new();
+        for module_slug in FIXTURE_MODULES {
+            let enabled = rustok_api::is_tenant_module_enabled(&self.0, tenant_id, module_slug)
+                .await
+                .map_err(|_| ModuleEffectivePolicyReaderError::Unavailable)?;
+            decisions.push(ModuleEffectivePolicyDecisionView {
+                module_slug: module_slug.into(),
+                enabled,
+                selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                policy_revision: "fixture".into(),
+                denial_reasons: Vec::new(),
+            });
+        }
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: "fixture".into(),
+            decisions,
+        })
+    }
+}
+
 fn build_schema(
     db: &DatabaseConnection,
     tenant: TenantContext,
@@ -484,6 +520,13 @@ fn build_schema(
     auth: Option<AuthContext>,
 ) -> CommerceSchema {
     let event_bus = mock_transactional_event_bus();
+    let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_api::module_policy::SharedModuleEffectivePolicyReader(
+            Arc::new(FixtureModulePolicy(db.clone())),
+        ))
+        .with_shared_value(rustok_channel::in_process_public_module_read_port(db.clone()))
+        .with_shared_value(rustok_channel::in_process_stored_channel_admission_port(db.clone()))
+        .with_shared_value(rustok_channel::ports::in_process_active_selection_port(db.clone()));
     let mut builder = Schema::build(
         CommerceQuery,
         CommerceMutation::default(),
@@ -491,6 +534,7 @@ fn build_schema(
     )
     .data(db.clone())
     .data(event_bus)
+    .data(rustok_api::graphql::GraphqlRuntimeInputs::new(host))
     .data(tenant)
     .data(request_context)
     // Fixtures use random variant ids without inventory reservations; stock movement is covered
@@ -1563,7 +1607,7 @@ async fn seed_tenant_context(db: &DatabaseConnection, tenant_id: Uuid) {
         .unwrap();
     }
 
-    for module_slug in ["commerce", "cart", "product"] {
+    for module_slug in FIXTURE_MODULES {
         db.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at)

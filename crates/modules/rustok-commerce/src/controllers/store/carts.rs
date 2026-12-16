@@ -118,7 +118,7 @@ pub async fn create_cart(
     }
     log_storefront_cart_route_entry("create_cart", tenant.id, None, None);
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -170,16 +170,6 @@ pub async fn create_cart(
         )
         .await
         .map_err(|error| map_cart_port_error(error, "create_cart", tenant.id, None))?;
-    let shipping_option_read_port = runtime.shipping_option_read_port();
-    let cart = shipping_owner_reads::enrich_storefront_cart(
-        shipping_option_read_port.as_ref(),
-        tenant.id,
-        &request_context,
-        auth.0.as_ref(),
-        tenant.default_locale.as_str(),
-        cart,
-    )
-    .await?;
 
     Ok((
         StatusCode::CREATED,
@@ -221,7 +211,7 @@ pub async fn get_cart(
     }
     log_storefront_cart_route_entry("get_cart", tenant.id, Some(id), None);
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -242,8 +232,9 @@ pub async fn get_cart(
     super::ensure_store_cart_access(&cart, customer_id, auth.0.as_ref())?;
     let shipping_option_read_port = runtime.shipping_option_read_port();
     Ok(Json(
-        shipping_owner_reads::enrich_storefront_cart(
+        shipping_owner_reads::enrich_storefront_cart_for_read(
             shipping_option_read_port.as_ref(),
+            runtime.stored_channel_admission.as_deref(),
             tenant.id,
             &request_context,
             auth.0.as_ref(),
@@ -290,7 +281,7 @@ pub async fn update_cart_context(
     }
     log_storefront_cart_route_entry("update_cart_context", tenant.id, Some(id), None);
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -318,6 +309,7 @@ pub async fn update_cart_context(
         runtime.event_bus(),
         runtime.product_catalog_read_runtime(),
         shipping_option_read_port.as_ref(),
+        runtime.stored_channel_admission.as_deref(),
         tenant.id,
         &request_context,
         auth.0.as_ref(),
@@ -378,7 +370,7 @@ pub async fn add_cart_line_item(
     }
     log_storefront_cart_route_entry("add_cart_line_item", tenant.id, Some(id), None);
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -395,16 +387,17 @@ pub async fn add_cart_line_item(
             runtime.event_bus(),
         ),
     );
-    let cart = workflow
-        .add_line_item(
-            super::storefront_cart_port_context(
-                tenant.id,
-                &request_context,
-                auth.0.as_ref(),
-                id,
-                "add-line-item",
-                true,
-            ),
+    let write_context = super::storefront_cart_port_context(
+        tenant.id,
+        &request_context,
+        auth.0.as_ref(),
+        id,
+        "add-line-item",
+        true,
+    );
+    let (existing, command) = workflow
+        .prepare_add_line_item(
+            write_context.clone(),
             customer_id,
             tenant.default_locale.as_str(),
             crate::storefront_cart_runtime::StorefrontCartAddCommand {
@@ -419,18 +412,27 @@ pub async fn add_cart_line_item(
         )
         .await
         .map_err(|error| map_cart_port_error(error, "add_cart_line_item", tenant.id, Some(id)))?;
-    let shipping_option_read_port = runtime.shipping_option_read_port();
-    Ok(Json(
-        shipping_owner_reads::enrich_storefront_cart(
-            shipping_option_read_port.as_ref(),
-            tenant.id,
-            &request_context,
-            auth.0.as_ref(),
-            tenant.default_locale.as_str(),
-            cart,
-        )
-        .await?,
-    ))
+    let (channel, options) = shipping_owner_reads::prepare_line_mutation_shipping_response(
+        &runtime,
+        tenant.id,
+        &request_context,
+        auth.0.as_ref(),
+        tenant.default_locale.as_str(),
+        &existing,
+        !existing.delivery_groups.is_empty()
+            || command.input.fulfillment_requirement
+                == rustok_cart::CartLineFulfillmentRequirement::Physical,
+    )
+    .await?;
+    let cart = workflow
+        .commit_add_line_item(write_context, command)
+        .await
+        .map_err(|error| map_cart_port_error(error, "add_cart_line_item", tenant.id, Some(id)))?;
+    Ok(Json(shipping_owner_reads::apply_cart_shipping_options(
+        cart,
+        options,
+        channel.as_deref(),
+    )))
 }
 
 /// Update storefront cart line item quantity
@@ -482,7 +484,7 @@ pub async fn update_cart_line_item(
     }
     log_storefront_cart_route_entry("update_cart_line_item", tenant.id, Some(id), Some(line_id));
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -517,19 +519,20 @@ pub async fn update_cart_line_item(
             runtime.event_bus(),
         ),
     );
-    let cart = workflow
-        .update_line_item_quantity(
-            super::storefront_cart_port_context(
-                tenant.id,
-                &request_context,
-                auth.0.as_ref(),
-                id,
-                "update-line-item",
-                true,
-            ),
+    let write_context = super::storefront_cart_port_context(
+        tenant.id,
+        &request_context,
+        auth.0.as_ref(),
+        id,
+        "update-line-item",
+        true,
+    );
+    let command = workflow
+        .prepare_line_item_quantity(
+            write_context.clone(),
             customer_id,
             tenant.default_locale.as_str(),
-            existing,
+            &existing,
             line_id,
             input.quantity,
         )
@@ -537,18 +540,27 @@ pub async fn update_cart_line_item(
         .map_err(|error| {
             map_cart_port_error(error, "update_cart_line_item", tenant.id, Some(id))
         })?;
-    let shipping_option_read_port = runtime.shipping_option_read_port();
-    Ok(Json(
-        shipping_owner_reads::enrich_storefront_cart(
-            shipping_option_read_port.as_ref(),
-            tenant.id,
-            &request_context,
-            auth.0.as_ref(),
-            tenant.default_locale.as_str(),
-            cart,
-        )
-        .await?,
-    ))
+    let (channel, options) = shipping_owner_reads::prepare_line_mutation_shipping_response(
+        &runtime,
+        tenant.id,
+        &request_context,
+        auth.0.as_ref(),
+        tenant.default_locale.as_str(),
+        &existing,
+        !existing.delivery_groups.is_empty(),
+    )
+    .await?;
+    let cart = workflow
+        .commit_line_item_quantity(write_context, command)
+        .await
+        .map_err(|error| {
+            map_cart_port_error(error, "update_cart_line_item", tenant.id, Some(id))
+        })?;
+    Ok(Json(shipping_owner_reads::apply_cart_shipping_options(
+        cart,
+        options,
+        channel.as_deref(),
+    )))
 }
 
 /// Remove storefront cart line item
@@ -594,7 +606,7 @@ pub async fn remove_cart_line_item(
     }
     log_storefront_cart_route_entry("remove_cart_line_item", tenant.id, Some(id), Some(line_id));
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -617,6 +629,21 @@ pub async fn remove_cart_line_item(
         })?;
     super::ensure_store_cart_access(&existing, customer_id, auth.0.as_ref())?;
 
+    let pricing_context = rustok_cart::CartPricingContextGuard::capture_removal(&existing, line_id)
+        .map_err(port_error_to_http_error)?;
+    let (channel, options) = shipping_owner_reads::prepare_line_mutation_shipping_response(
+        &runtime,
+        tenant.id,
+        &request_context,
+        auth.0.as_ref(),
+        tenant.default_locale.as_str(),
+        &existing,
+        existing
+            .delivery_groups
+            .iter()
+            .any(|group| group.line_item_ids.iter().any(|&id| id != line_id)),
+    )
+    .await?;
     let cart = storefront_port
         .remove_storefront_line_item(
             super::storefront_cart_port_context(
@@ -630,26 +657,16 @@ pub async fn remove_cart_line_item(
             CartStorefrontRemoveLineItemRequest {
                 cart_id: id,
                 line_item_id: line_id,
-                pricing_context: rustok_cart::CartPricingContextGuard::capture_removal(
-                    &existing, line_id,
-                )
-                .map_err(port_error_to_http_error)?,
+                pricing_context,
             },
         )
         .await
         .map_err(|error| {
             map_cart_port_error(error, "remove_cart_line_item", tenant.id, Some(id))
         })?;
-    let shipping_option_read_port = runtime.shipping_option_read_port();
-    Ok(Json(
-        shipping_owner_reads::enrich_storefront_cart(
-            shipping_option_read_port.as_ref(),
-            tenant.id,
-            &request_context,
-            auth.0.as_ref(),
-            tenant.default_locale.as_str(),
-            cart,
-        )
-        .await?,
-    ))
+    Ok(Json(shipping_owner_reads::apply_cart_shipping_options(
+        cart,
+        options,
+        channel.as_deref(),
+    )))
 }

@@ -88,7 +88,7 @@ impl CheckoutOrderCreationError {
 }
 
 pub struct CheckoutOrderCreationExecutor {
-    db: sea_orm::DatabaseConnection,
+    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
     order_service: OrderService,
     order_identity_port: Arc<dyn CheckoutOrderIdentityPort>,
     operation_journal: CheckoutOperationJournal,
@@ -103,7 +103,9 @@ impl CheckoutOrderCreationExecutor {
         inventory_port: Arc<dyn InventoryReservationIdentityPort>,
     ) -> Self {
         Self {
-            db: db.clone(),
+            stored_channel_admission: Some(
+                rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+            ),
             order_service: OrderService::new(db.clone(), event_bus.clone()),
             order_identity_port: in_process_checkout_order_identity_port(db.clone()),
             operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
@@ -114,6 +116,14 @@ impl CheckoutOrderCreationExecutor {
             ),
             port_deadline: Duration::from_secs(ORDER_IDENTITY_PORT_DEADLINE_SECONDS),
         }
+    }
+
+    pub(crate) fn with_stored_channel_admission(
+        mut self,
+        owner: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+    ) -> Self {
+        self.stored_channel_admission = owner;
+        self
     }
 
     pub fn with_order_identity_port(
@@ -271,8 +281,8 @@ impl CheckoutOrderCreationExecutor {
                     "channel-admission",
                     false,
                 );
-                crate::storefront_channel::resolve_saved_checkout_channel(
-                    &self.db,
+                crate::storefront_channel::resolve_saved_checkout_channel_with_port(
+                    self.stored_channel_admission.as_deref(),
                     &channel_context,
                     channel_id,
                     channel_slug.as_deref(),

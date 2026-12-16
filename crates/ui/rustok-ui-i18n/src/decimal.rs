@@ -206,8 +206,11 @@ pub(crate) fn checked_number<'a>(
     // Fluent's upstream merge only recognizes string grouping flags. Accept
     // the numeric boolean spellings used by next-fluent as well, after the
     // shared admission/runtime option validator has checked their range.
-    if let Some(FluentValue::Number(grouping)) = named.get("useGrouping") {
-        number.options.use_grouping = grouping.value == 1.0;
+    if let Some(grouping) = named
+        .get("useGrouping")
+        .and_then(|value| bounded_integer(value, 0, 1))
+    {
+        number.options.use_grouping = grouping == 1;
     }
     // A minimum is a padding floor, not a request to erase scale already
     // present on a literal or nested NUMBER. Only a maximum (or significant

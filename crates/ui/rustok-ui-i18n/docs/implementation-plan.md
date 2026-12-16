@@ -1039,3 +1039,130 @@ own formatter, not asserted byte-identical across CLDR versions.
 Next's preceding generated-output sync reached main at
 `68fa3d1f2d6071846e3f15467847eca588c98095`; the new source changes and
 regression corpus still require build and test verification.
+
+### Portable NUMBER dimension style syntax
+
+Next source commit `27b5c55fbb527e4590c091ed8a47dbadd4efba98` adds
+NUMBER style currency and percent using its existing direct display
+formatters. The checker now recognizes these styles for operand probing,
+direct composition checks and display-only selector diagnostics, preserving
+custom-function overrides. The corresponding Rust runtime already supports
+both aliases; a matching corpus covers exact large currency strings,
+leading/trailing zeroes, percent rounding, nested numeric precision and
+decimal NUMBER. The shared subset retains domain-scaled currency strings
+and bounded percent options; Next-specific numeric currency operands,
+currency rounding and alternate currency display options remain extensions.
+This is source-level functional alignment. Generated Next output is owned
+by its build/sync workflow; scoped runtime verification is pending.
+
+### Explicit time components and fractional-second display
+
+Rust Fluent DATETIME now admits a bounded time-only component subset: numeric or
+2-digit hour, 2-digit minute, optional 2-digit second, and 1–3 fractional-second
+digits with seconds. ICU4X formats the components using localized patterns;
+explicit options survive nested calls and zone conversion. Style shortcuts and
+component options are mutually exclusive. Component combinations share the
+existing bounded preference cache. The direct Rust style API is unchanged.
+The matching Next component syntax is already supported in source. Shared
+regression vectors are authored; local Rust compilation, tests and Next runtime
+verification remain pending. Date components, localized zone names and the
+remaining number/unit/relative/list formatting extensions are not delivered here.
+
+### Explicit date-only components
+
+Rust Fluent DATETIME now uses ICU4X date and calendar-period field sets for
+standalone year/month/day/weekday and the supported combined date fields,
+including numeric-year and abbreviated-era display. Widths follow ICU4X
+length/alignment/year-style options; impossible combinations are rejected
+rather than synthesized from separate localized strings. The bounded cache
+keys include the authored date components. Matching Next regression vectors
+cover civil dates, nested options and zone rollover; Next retains broader
+Intl component options. This is a bounded source-level extension, not full
+ECMA-402 parity. Compilation, tests, and distribution verification are pending.
+
+### Localized UTC offset components
+
+Rust time-only component formatting accepts shortOffset and longOffset via
+ICU4X localized offset field sets, using chrono-tz's offset at the original
+instant rather than an ambiguous wall time. Both styles require an instant,
+even without an explicit zone. Nested calls retain display options and
+recompute the offset after a zone override. Shared DST/offset vectors are
+added to both runtimes; Next's specific/generic names remain extensions.
+Local compilation and runtime verification remain pending.
+
+### Specific and generic zone names
+
+The existing time-only component path now accepts all six ECMA-402 zone-name
+styles, using ICU4X's specific/generic field sets with the IANA identity and
+chrono-tz offset at the source instant. No new dependency or manually composed
+zone label is needed. CLDR name fallback and the pre-1970 metazone timestamp
+limitation remain engine-owned. Shared tests cover winter/summer names, DST
+overlap, and nested zone changes. Full compilation and tests remain pending.
+
+### Currency display modes
+
+Rust adds native ICU4X narrow-symbol and localized currency-name modes to
+CURRENCY and NUMBER currency aliases, with a public UiCurrencyDisplay option.
+The exact decimal input and domain-owned precision contract remain unchanged.
+Named currency data is loaded on demand without a currency-keyed retained
+cache; unavailable names fail explicitly. Code display remains a Next-only
+option because the pinned ICU4X currency width API does not expose it.
+Shared regression vectors cover symbol width, singular/plural names and
+amounts beyond binary64 exact integer range. Compilation and tests pending.
+
+### Dimension grouping and signs
+
+Percent now uses ICU4X's configurable decimal formatter for grouping and
+its signed percent pattern for explicit plus. Both dimension styles apply
+fixed_decimal's sign display strategy after precision normalization without
+changing exact currency scale. Fixed cache slots separate grouping modes;
+no input-driven cache keys are introduced. Currency grouping and accounting
+patterns are not exposed by the pinned formatter API. Decimal NUMBER must
+retain numeric selector identity; arbitrary sign metadata remains pending.
+Shared regression vectors exercise rounded negative zero and grouping.
+Compilation and full runtime verification remain pending.
+
+### Measurement unit display
+
+UNIT and NUMBER unit aliases use the pinned ICU4X unit formatter with a
+shared simple-unit allowlist and three widths. Exact scale and plural forms
+are preserved; sign modes reuse fixed_decimal. Admission rejects unsupported
+options, direct selectors and incompatible compositions. No new dependency
+or unbounded unit cache is introduced. Compound units, conversion and unit
+rounding remain outside this first portable subset. Tests pending.
+
+### Relative time display
+
+RELATIVETIME uses native ICU4X data for eight units, three widths and two
+numeric modes. The caller supplies the signed relative offset; no clock is
+read. The shared bounded numeric contract ignores authored trailing zeroes
+and admits at most three meaningful fractional digits. No retained input-keyed
+cache or dependency is added. Static validation and runtime failure paths
+reuse existing display-only number contracts. Shared tests pending execution.
+
+### Localized list display
+
+LIST uses the already locked ICU4X list formatter through an explicit
+workspace dependency. A bounded variadic string argument contract avoids
+custom list carriers in Fluent. All three list kinds and widths are exposed;
+static admission and runtime validation reject unsupported options and
+numeric operands. Shared vectors cover empty, singleton and contextual
+Spanish conjunctions. Runtime verification remains pending.
+
+### Verification: zero-offset presentation
+
+UI I18n Verify run 49584434277 compiled the crate and passed 34 of 35
+DATETIME tests. The remaining vector exposed ICU4X 2.2's numeric zero-offset
+presentation (en-US GMT+0), unlike Intl's GMT. Keep separate expected
+strings for this documented engine difference rather than rewriting localized
+text. The offset and instant semantics still agree; exact text parity does not.
+Full verification must continue through the remaining test binaries.
+
+### Verification: argument admission and runtime ICU versions
+
+Run 49585911231 passed all 35 datetime tests and 27 of 28 dimension tests.
+The remaining failure concerned an overprecision numeric argument rejected
+before the percent callback. Assert InvalidNumericArgument at that boundary
+and NumericFormattingFailed for otherwise admitted but unsafe shared
+operands. Preserve both validation layers. Node CI also produced GMT+0,
+so the zero-offset textual difference depends on the Intl runtime version.

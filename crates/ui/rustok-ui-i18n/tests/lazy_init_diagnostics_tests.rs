@@ -166,6 +166,10 @@ fn tracing_subscribers_can_reenter_cached_diagnostic_access() {
             }
         });
         tracing::subscriber::with_default(subscriber, || {
+            // Other tests may have registered these callsites with a no-op
+            // subscriber. Rebuild interest for this scoped subscriber so the
+            // reentrancy assertion observes the diagnostic event deterministically.
+            tracing::callsite::rebuild_interest_cache();
             assert_eq!(eager.initialization_diagnostics().len(), 1);
             assert_eq!(eager.initialization_diagnostics().len(), 1);
         });
@@ -183,6 +187,7 @@ fn tracing_subscribers_can_reenter_cached_diagnostic_access() {
             }
         });
         tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
             assert_eq!(lazy.declaration_diagnostics().len(), 1);
             assert_eq!(lazy.declaration_diagnostics().len(), 1);
         });
@@ -200,6 +205,7 @@ fn tracing_subscribers_can_reenter_cached_diagnostic_access() {
             }
         });
         tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
             assert_eq!(lazy.t(Some("de"), "title", "fallback"), "Title");
             assert_eq!(lazy.t(Some("de"), "title", "fallback"), "Title");
         });

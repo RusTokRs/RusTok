@@ -168,6 +168,38 @@ export function collectSources(root) {
 const isHostPrimitive = (relative) =>
   HOST_PRIMITIVE_DIRS.some((prefix) => relative.startsWith(prefix));
 
+/** A last-page division is safe only after a leading guard in the same function rejects empty totals and invalid page sizes. */
+function rejectsInvalidPageBoundsBeforeDivision(content, offset) {
+  const functionStart = content.lastIndexOf("function ", offset);
+  if (functionStart < 0) return false;
+  const parametersStart = content.indexOf("(", functionStart);
+  if (parametersStart < 0 || parametersStart >= offset) return false;
+
+  let depth = 0;
+  let parametersEnd = -1;
+  for (let index = parametersStart; index < offset; index += 1) {
+    if (content[index] === "(") depth += 1;
+    else if (content[index] === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        parametersEnd = index;
+        break;
+      }
+    }
+  }
+  if (parametersEnd < 0) return false;
+  const bodyStart = content.indexOf("{", parametersEnd + 1);
+  if (bodyStart < 0 || bodyStart >= offset) return false;
+
+  // Require the guard as the function's first statement: nested or conditional guards do not
+  // prove that every path reaching the division has validated both operands.
+  const prefix = content.slice(bodyStart + 1, offset);
+  const guard = prefix.match(/^\s*if\s*\(([\s\S]*?)\)\s*return\s+null\s*;/);
+  return guard !== null &&
+    /\bperPage\s*<\s*1\b/.test(guard[1]) &&
+    /\btotal\s*<\s*1\b/.test(guard[1]);
+}
+
 /** All rules; returns a list of human readable failures (empty means the gate passes). */
 export function evaluateHostRules({ files, manifests }) {
   const failures = [];
@@ -214,14 +246,17 @@ export function evaluateHostRules({ files, manifests }) {
         ...content.matchAll(
           /Math\.ceil\(\s*[A-Za-z_$][\w$.]*\s*\/\s*(?:pageSize|perPage|page_size)\b/g,
         ),
-      ].some(
-        (match) => !content.slice(Math.max(0, match.index - 14), match.index).includes("Math.max(1, "),
-      ),
+      ].some((match) => {
+        const preceding = content.slice(Math.max(0, match.index - 40), match.index);
+        const hasMinimumPageFloor = /Math\.max\(\s*1\s*,\s*$/.test(preceding);
+        return !hasMinimumPageFloor &&
+          !rejectsInvalidPageBoundsBeforeDivision(content, match.index);
+      }),
     )
     .map(([relative]) => relative);
   for (const relative of unflooredPageCount) {
     failures.push(
-      `${relative}: divides by a page size without a floor, so an empty list reports zero pages`,
+      relative + ": divides by a page size without clamping to one page or rejecting empty totals and invalid page sizes before division",
     );
   }
 
@@ -267,12 +302,16 @@ export function evaluateHostRules({ files, manifests }) {
     if (!staticHost.includes(marker)) failures.push(`${STATIC_HOST}: missing ${marker}`);
   }
   const sharedGrid = source(REACT_GRID) ?? "";
-  for (const marker of [
-    "export function DataTableStatic",
-    "emptyState",
-    "colSpan={Math.max(1, columns.length)}",
-  ]) {
-    if (!sharedGrid.includes(marker)) failures.push(`${REACT_GRID}: missing ${marker}`);
+  for (const marker of ["export function DataTableStatic", "emptyState"]) {
+    if (!sharedGrid.includes(marker)) failures.push(REACT_GRID + ": missing " + marker);
+  }
+  const hasBulkAwareColSpan =
+    /const\s+colSpan\s*=\s*Math\.max\(\s*1\s*,\s*columns\.length\s*\+\s*\(\s*bulk\s*\?\s*1\s*:\s*0\s*\)\s*\)\s*;/.test(sharedGrid);
+  const colSpanUses = [...sharedGrid.matchAll(/colSpan=\{\s*colSpan\s*\}/g)].length;
+  if (!hasBulkAwareColSpan || colSpanUses < 2) {
+    failures.push(
+      REACT_GRID + ": empty and expanded rows must span visible columns and the optional bulk-selection column",
+    );
   }
   const hostIndex = source(HOST_INDEX) ?? "";
   for (const exportLine of ["./data-table-shell", "./data-table-static"]) {

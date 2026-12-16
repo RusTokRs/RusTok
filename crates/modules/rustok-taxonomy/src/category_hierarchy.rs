@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use rustok_api::{Action, Resource};
 use rustok_core::{PermissionScope, SecurityContext};
+pub use rustok_taxonomy_ports::MAX_TAXONOMY_CATEGORY_DEPTH;
 
 use crate::dto::{
     SetTaxonomyCategoryPlacementInput, TaxonomyCategoryPlacement, TaxonomyScopeType, TaxonomyTermKind,
@@ -15,9 +16,6 @@ use crate::dto::{
 use crate::entities::{taxonomy_category_hierarchy, taxonomy_term};
 use crate::error::{TaxonomyError, TaxonomyResult};
 use crate::services::TaxonomyService;
-
-/// Shared platform maximum for a category path, expressed as parent edges from a node to its root.
-pub const MAX_TAXONOMY_CATEGORY_DEPTH: usize = 16;
 
 impl TaxonomyService {
     /// Return the effective shared placement for a Category term.

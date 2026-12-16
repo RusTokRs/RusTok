@@ -59,7 +59,52 @@ pub struct ProductVariantReplayFields {
     pub inventory_quantity: i32,
     pub weight_unit: Option<String>,
     pub combination_identity: Option<String>,
+    /// Complete canonical tuple, ordered by attribute UUID. Empty for a no-axis SKU.
+    pub axis_values: Vec<crate::VariantAxisValueInput>,
     pub position: i32,
+}
+
+/// Convert the already canonical tuple into indivisible Index filter terms.
+/// The wire has no compatibility default: absent assignments are not an empty tuple.
+pub fn variant_axis_index_terms(
+    values: &[crate::VariantAxisValueInput],
+) -> Result<Vec<String>, PortError> {
+    if values.len() > crate::MAX_VARIANT_AXES
+        || values.iter().any(|pair| pair.attribute_id.is_nil() || pair.option_id.is_nil())
+        || values.windows(2).any(|pair| pair[0].attribute_id >= pair[1].attribute_id)
+    {
+        return Err(PortError::invariant_violation(
+            "product.variant_replay_invalid_axis_tuple",
+            "Invalid canonical Product variant axis tuple",
+        ));
+    }
+    Ok(values.iter().map(|pair| format!("{}:{}", pair.attribute_id, pair.option_id)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn axis_terms_preserve_pairs_and_refuse_ambiguous_tuples() {
+        let pair = |attribute, option| crate::VariantAxisValueInput {
+            attribute_id: Uuid::from_u128(attribute),
+            option_id: Uuid::from_u128(option),
+        };
+        let red = pair(1, 11);
+        let medium = pair(2, 21);
+        assert_eq!(variant_axis_index_terms(&[red.clone(), medium.clone()]).unwrap(),
+            vec![format!("{}:{}", red.attribute_id, red.option_id),
+                 format!("{}:{}", medium.attribute_id, medium.option_id)]);
+        assert!(variant_axis_index_terms(&[medium, red.clone()]).is_err());
+        assert!(variant_axis_index_terms(&[red.clone(), pair(1, 12)]).is_err());
+        assert!(variant_axis_index_terms(&[pair(0, 11)]).is_err());
+        assert!(variant_axis_index_terms(&[pair(1, 0)]).is_err());
+        let over_limit = (1..=crate::MAX_VARIANT_AXES as u128 + 1)
+            .map(|id| pair(id, 100)).collect::<Vec<_>>();
+        assert!(variant_axis_index_terms(&over_limit).is_err());
+        assert!(variant_axis_index_terms(&[]).unwrap().is_empty());
+    }
 }
 
 /// Reads Product-owned revisions and retained deletion identities for Index replay.
