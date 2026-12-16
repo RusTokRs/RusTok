@@ -43,10 +43,12 @@ function countRawControls(source) {
   let total = 0;
   for (const [tag, element] of source.matchAll(/<(button|input|select|textarea)\b[^>]*>/g)) {
     if (element === "input") {
-      const attributes = tag.slice("<input".length, -1);
-      const isHiddenType = /\btype\s*=\s*(?:"hidden"|'hidden'|hidden(?=\s|\/?$))/i.test(attributes);
-      const isHiddenAttribute = /(?:^|\s)hidden(?=\s|=|\/?$)/i.test(attributes);
-      if (isHiddenType || isHiddenAttribute) continue;
+      const attributes = new Map();
+      const attributePattern = /(?:^|\s)([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s/>]+)))?/g;
+      for (const match of tag.slice("<input".length, -1).matchAll(attributePattern)) {
+        attributes.set(match[1].toLowerCase(), match[2] ?? match[3] ?? match[4] ?? null);
+      }
+      if (attributes.get("type")?.toLowerCase() === "hidden" || attributes.has("hidden")) continue;
     }
     total += 1;
   }
