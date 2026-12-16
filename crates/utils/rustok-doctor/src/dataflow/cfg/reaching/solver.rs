@@ -731,9 +731,10 @@ fn project_result_lifecycle(
                             }
                         }
                         Ok(true) => {
-                            #[cfg(test)]
-                            let location = exit_expression.span().start();
-                            eprintln!("lifecycle hidden consumer on route at {}:{}", location.line, location.column);
+                            #[cfg(test)] {
+                                let location = exit_expression.span().start();
+                                eprintln!("lifecycle hidden consumer on route at {}:{}", location.line, location.column);
+                            }
                             incomplete = true;
                         },
                         Err(_) => return true,
@@ -806,9 +807,10 @@ fn project_result_lifecycle(
                             }
                         }
                         Ok(true) => {
-                            #[cfg(test)]
-                            let location = exit_expression.span().start();
-                            eprintln!("lifecycle hidden consumer on route at {}:{}", location.line, location.column);
+                            #[cfg(test)] {
+                                let location = exit_expression.span().start();
+                                eprintln!("lifecycle hidden consumer on route at {}:{}", location.line, location.column);
+                            }
                             incomplete = true;
                         },
                         Err(_) => return true,
@@ -833,6 +835,8 @@ pub(crate) fn visit_ordered_targets(
     mut visit: impl FnMut(&syn::ExprIf, &syn::Expr, TargetRelation, bool),
 ) -> bool {
     use super::NodeKind;
+    #[cfg(test)]
+    use syn::spanned::Spanned;
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<()>::solve(&flow);
     let mut incomplete = solved.incomplete;
@@ -860,18 +864,20 @@ pub(crate) fn visit_ordered_targets(
                 return Ok(OperandResolution::Unsupported);
             };
             let Some(&index) = paths.get(&std::ptr::from_ref(path)) else {
-                #[cfg(test)]
-                let expr_span = expr.span().start();
-                eprintln!("targets operand missing path index at {}:{}", expr_span.line, expr_span.column);
+                #[cfg(test)] {
+                    let expr_span = expr.span().start();
+                    eprintln!("targets operand missing path index at {}:{}", expr_span.line, expr_span.column);
+                }
                 return Ok(OperandResolution::Incomplete);
             };
             let usage = &analysis.root.uses[index];
             let binding = match usage.resolution {
                 Resolution::Local(binding) => binding,
                 Resolution::Unknown => {
-                    #[cfg(test)]
-                    let expr_span = expr.span().start();
-                    eprintln!("targets operand unknown resolution at {}:{}", expr_span.line, expr_span.column);
+                    #[cfg(test)] {
+                        let expr_span = expr.span().start();
+                        eprintln!("targets operand unknown resolution at {}:{}", expr_span.line, expr_span.column);
+                    }
                     return Ok(OperandResolution::Incomplete);
                 },
                 Resolution::Unbound => return Ok(OperandResolution::Unsupported),
@@ -880,18 +886,20 @@ pub(crate) fn visit_ordered_targets(
                 return Ok(OperandResolution::Unsupported);
             }
             let Some(node) = analysis.use_nodes[index] else {
-                #[cfg(test)]
-                let expr_span = expr.span().start();
-                eprintln!("targets operand unmapped use at {}:{}", expr_span.line, expr_span.column);
+                #[cfg(test)] {
+                    let expr_span = expr.span().start();
+                    eprintln!("targets operand unmapped use at {}:{}", expr_span.line, expr_span.column);
+                }
                 return Ok(OperandResolution::Incomplete);
             };
             let (definitions, unknown) = analysis.reaching_at(node, binding, work)?;
             if definitions.len() == 1 {
                 Ok(OperandResolution::Proven((binding, definitions[0], node)))
             } else if unknown {
-                #[cfg(test)]
-                let expr_span = expr.span().start();
-                eprintln!("targets operand unknown reaching at {}:{}", expr_span.line, expr_span.column);
+                #[cfg(test)] {
+                    let expr_span = expr.span().start();
+                    eprintln!("targets operand unknown reaching at {}:{}", expr_span.line, expr_span.column);
+                }
                 Ok(OperandResolution::Incomplete)
             } else {
                 // A fully modeled merge is a known ambiguity, not a failed
