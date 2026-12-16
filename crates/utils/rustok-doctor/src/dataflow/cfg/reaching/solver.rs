@@ -737,10 +737,6 @@ fn project_result_lifecycle(
                 let Some(state) = solution.at(exit) else { return true; };
                 if work.charge(state.entries() + 1).is_err() { return true; }
                 let Some(origins) = state.origins_for(binding) else { continue; };
-                if origins.has_unknown() {
-                    incomplete = true;
-                    continue;
-                }
                 let Some(candidates) = origins.candidates() else {
                     incomplete = true;
                     continue;
@@ -999,7 +995,6 @@ pub(crate) fn visit_ordered_targets(
                     // The checked definition must still be a singleton
                     // candidate. Do not pair a stale or out-of-scope check.
                     let Some(origins) = state.origins_for(checked) else { continue; };
-                    if origins.has_unknown() { incomplete = true; continue; }
                     let Some(ids) = origins.candidates() else { incomplete = true; continue; };
                     if ids.len() != 1 || !ids.contains(&checked_definition) { continue; }
                     if state.observed_reference_overlap(checked, target) { continue; }
@@ -1089,7 +1084,6 @@ pub(crate) fn visit_replaced_results(
             let Some(state) = solution.at(node) else { return true; };
             if work.charge(state.entries() + 1).is_err() { return true; }
             let Some(origins) = state.origins_for(previous) else { continue; };
-            if origins.has_unknown() { incomplete = true; continue; }
             let Some(ids) = origins.candidates() else { incomplete = true; continue; };
             if ids.len() != 1 { continue; }
             let Some(id) = ids.first() else { continue; };
@@ -1169,7 +1163,6 @@ pub(crate) fn visit_unused_derivation(
             let Some(state) = solution.at(node) else { return Ok(None); };
             work.charge(state.entries() + 1)?;
             let Some(origins) = state.origins_for(binding) else { return Ok(None); };
-            if origins.has_unknown() { return Ok(None); }
             let Some(ids) = origins.candidates() else { return Ok(None); };
             if ids.len() != 1 { return Ok(None); }
             Ok(ids.first().copied().map(|id| (binding, id, node)))
@@ -1226,7 +1219,6 @@ pub(crate) fn visit_unused_derivation(
                 let Some(state) = solution.at(target_node) else { return true; };
                 if work.charge(state.entries() + 1).is_err() { return true; }
                 let Some(origins) = state.origins_for(derived.binding) else { continue; };
-                if origins.has_unknown() { incomplete = true; continue; }
                 let Some(ids) = origins.candidates() else { incomplete = true; continue; };
                 if ids.len() != 1 || !ids.contains(&derived_id) { continue; }
                 if state.observed_reference_overlap(original, derived.binding) { continue; }
@@ -1550,8 +1542,8 @@ pub(crate) fn visit_ordered_mutations(
             let Resolution::Local(binding) = occurrence.resolution else { return Ok(None); };
             if occurrence.access != Access::Value { return Ok(None); }
             let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
-            let UseLink::Reached { definitions, unknown } = &analysis.uses[index] else { return Ok(None); };
-            if *unknown || definitions.len() != 1 { return Ok(None); }
+            let UseLink::Reached { definitions, .. } = &analysis.uses[index] else { return Ok(None); };
+            if definitions.len() != 1 { return Ok(None); }
             Ok(Some((binding, definitions[0], node)))
         };
 
@@ -1891,8 +1883,8 @@ pub(crate) fn visit_unclassified_retries(
             let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
             if usage.access == Access::Write { return Ok(None); }
             let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
-            let UseLink::Reached { definitions, unknown } = &analysis.uses[index] else { return Ok(None); };
-            if *unknown || definitions.len() != 1 { return Ok(None); }
+            let UseLink::Reached { definitions, .. } = &analysis.uses[index] else { return Ok(None); };
+            if definitions.len() != 1 { return Ok(None); }
             Ok(Some((binding, definitions[0], node, index)))
         };
         let mut sources = Vec::new();
