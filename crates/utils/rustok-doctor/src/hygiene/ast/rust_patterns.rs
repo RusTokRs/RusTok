@@ -1,6 +1,7 @@
 use super::{AstFinding, Severity, is_test_item};
 
 mod logic;
+#[cfg(test)]
 pub(in crate::hygiene) use logic::{stale_validation_pair, validation_result_replacement};
 use crate::catalog::rule::*;
 pub(super) use crate::syntax::{conditional_attributes, expression_attributes, statement_attributes};

@@ -489,6 +489,7 @@ fn groups_keep_independent_exclusions() {
 // An intentionally fixed initial corpus, not a claim of repository-wide
 // coverage. Read current checkout bytes and print deterministic per-file
 // deltas. Missing or oversized inputs are errors rather than silent skips.
+#[cfg(test)]
 const CORPUS: &[&str] = &[
     "apps/server/src/services/auth_lifecycle.rs",
     "crates/libs/rustok-outbox-storage/src/consumers.rs",
