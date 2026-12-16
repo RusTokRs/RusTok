@@ -628,6 +628,114 @@ async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart
 }
 
 #[tokio::test]
+async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery() {
+    use rustok_api::OptionalAuthContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        StorefrontCheckoutRuntime, StorefrontPaymentCollectionCommand,
+        StorefrontShippingSelectionCommand, create_storefront_payment_collection,
+        read_storefront_payment_collection, select_storefront_shipping_option,
+    };
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let tenant = tenant_context(tenant_id);
+    let request = request_context(tenant_id);
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let probe = Arc::new(RejectCartContextPatch {
+        inner: rustok_cart::in_process_cart_storefront_port(db.clone()),
+        calls: Mutex::new(Vec::new()),
+    });
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(probe.clone());
+    let unbound = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus());
+    let missing = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        read_storefront_payment_collection(&unbound, &tenant, OptionalAuthContext(None), cart.id),
+    )
+    .await
+    .expect_err("a missing host Cart provider must not read the local database");
+    assert_eq!(
+        missing.public_code(),
+        "STOREFRONT_PAYMENT_COLLECTION_UNAVAILABLE"
+    );
+
+    let runtime = unbound.with_host_cart_storefront_port(&host);
+    let read = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        read_storefront_payment_collection(&runtime, &tenant, OptionalAuthContext(None), cart.id),
+    )
+    .await
+    .expect("the selected provider should authorize the guest Cart");
+    assert!(read.is_none());
+
+    let payment = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        create_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            StorefrontPaymentCollectionCommand {
+                cart_id: cart.id,
+                metadata: json!({}),
+            },
+        ),
+    )
+    .await
+    .expect_err("the selected Cart provider refused repricing before payment creation");
+    assert_eq!(
+        payment.public_code(),
+        "STOREFRONT_PAYMENT_COLLECTION_CREATE_FAILED"
+    );
+
+    let shipping = rustok_cart::with_guest_cart_request_scope(
+        token,
+        select_storefront_shipping_option(
+            &runtime,
+            &host,
+            &tenant,
+            Some(&request),
+            OptionalAuthContext(None),
+            StorefrontShippingSelectionCommand {
+                cart_id: cart.id,
+                delivery_country: Some("DE".into()),
+                shipping_selections: vec![],
+            },
+        ),
+    )
+    .await
+    .expect_err("the selected Cart provider refused the delivery write");
+    assert_eq!(
+        shipping.public_code(),
+        "STOREFRONT_SHIPPING_SELECTION_FAILED"
+    );
+    assert_eq!(
+        *probe.calls.lock().unwrap(),
+        [
+            ("read", cart.id, tenant_id.to_string()),
+            ("read", cart.id, tenant_id.to_string()),
+            ("update", cart.id, tenant_id.to_string()),
+            ("read", cart.id, tenant_id.to_string()),
+            ("update", cart.id, tenant_id.to_string()),
+        ],
+    );
+    let persisted = rustok_cart::CartService::new(db.clone())
+        .get_cart(tenant_id, cart.id)
+        .await
+        .unwrap();
+    assert_eq!(persisted.country_code, cart.country_code);
+    assert!(
+        rustok_payment::PaymentService::new(db)
+            .find_reusable_collection_by_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn legacy_manual_fulfillment_uses_order_owner_storage() {
     use rustok_commerce::services::{
         FulfillmentOrchestrationError, FulfillmentOrchestrationService,

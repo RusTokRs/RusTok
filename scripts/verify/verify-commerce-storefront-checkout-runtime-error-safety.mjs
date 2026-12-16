@@ -42,8 +42,8 @@ const forbidText = (source, value, label) => {
 const countText = (source, value) => source.split(value).length - 1;
 
 for (const marker of [
-  "mod legacy {",
-  'include!("storefront_checkout_runtime.rs");',
+  '#[path = "storefront_checkout_runtime.rs"]',
+  "mod legacy;",
   "pub struct StorefrontCheckoutRuntimeError {",
   "message: &'static str",
   "code: &'static str",
@@ -196,6 +196,22 @@ for (const marker of [
     marker,
     `${paths.legacy}: unchanged private compatibility source`,
   );
+}
+
+for (const marker of [
+  "shared_get::<Arc<dyn CartStorefrontPort>>()",
+  "runtime.cart_storefront_port()?",
+  ".read_storefront_cart(context, CartStorefrontReadRequest { cart_id })",
+  "cart.id != cart_id || cart.tenant_id != tenant_id",
+  '"commerce.storefront_cart_provider_missing"',
+]) {
+  requireText(legacy, marker, `${paths.legacy}: selected Cart or fail-closed admission`);
+}
+for (const marker of ["in_process_cart_storefront_port(", "in_process_cart_checkout_port("]) {
+  forbidText(legacy, marker, `${paths.legacy}: no native storefront Cart fallback`);
+}
+for (const [source, path] of [[paymentNative, paths.paymentNative], [fulfillmentNative, paths.fulfillmentNative]]) {
+  requireText(source, ".with_host_cart_storefront_port(&runtime_ctx)", `${path}: host Cart selection`);
 }
 
 for (const marker of [

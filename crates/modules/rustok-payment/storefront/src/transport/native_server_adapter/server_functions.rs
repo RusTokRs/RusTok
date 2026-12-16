@@ -349,7 +349,8 @@ fn checkout_runtime(
     let runtime = rustok_commerce::storefront_checkout_runtime::StorefrontCheckoutRuntime::new(
         runtime_ctx.db_clone(),
         event_bus,
-    );
+    )
+    .with_host_cart_storefront_port(&runtime_ctx);
     Ok(
         match runtime_ctx.shared_get::<rustok_product::ProductCatalogReadRuntime>() {
             Some(product) => runtime.with_product_catalog_read_runtime(product),

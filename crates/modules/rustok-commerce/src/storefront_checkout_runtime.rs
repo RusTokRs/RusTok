@@ -1,8 +1,5 @@
 use rustok_api::{OptionalAuthContext, PortActor, PortContext, RequestContext, TenantContext};
-use rustok_cart::{
-    CartCheckoutSnapshotRequest, CartStorefrontReadRequest, in_process_cart_checkout_port,
-    in_process_cart_storefront_port,
-};
+use rustok_cart::{CartStorefrontPort, CartStorefrontReadRequest};
 use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
@@ -17,6 +14,7 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct StorefrontCheckoutRuntime {
     db: DatabaseConnection,
+    cart_storefront_port: Option<Arc<dyn CartStorefrontPort>>,
     stored_channel_admission: Option<Arc<dyn StoredChannelAdmissionPort>>,
     event_bus: TransactionalEventBus,
     shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
@@ -40,6 +38,7 @@ impl StorefrontCheckoutRuntime {
         let product_catalog_read_runtime =
             rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
         Self {
+            cart_storefront_port: None,
             stored_channel_admission: Some(
                 rustok_channel::in_process_stored_channel_admission_port(db.clone()),
             ),
@@ -60,6 +59,22 @@ impl StorefrontCheckoutRuntime {
 
     pub fn product_catalog_read_runtime(&self) -> rustok_product::ProductCatalogReadRuntime {
         self.product_catalog_read_runtime.clone()
+    }
+
+    /// Cart-dependent storefront operations use the host selection. Order refunds
+    /// do not require Cart and missing Cart never falls back to a local adapter.
+    pub fn with_host_cart_storefront_port(mut self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.cart_storefront_port = host.shared_get::<Arc<dyn CartStorefrontPort>>();
+        self
+    }
+
+    fn cart_storefront_port(&self) -> Result<&dyn CartStorefrontPort, StorefrontCheckoutRuntimeError> {
+        self.cart_storefront_port.as_deref().ok_or_else(|| {
+            port_runtime_error(rustok_api::PortError::unavailable(
+                "commerce.storefront_cart_provider_missing",
+                "Storefront Cart provider is unavailable",
+            ))
+        })
     }
 
     /// Mounted callers use the host's selection, including an absent provider.
@@ -162,16 +177,14 @@ pub async fn read_storefront_payment_collection(
     cart_id: Uuid,
 ) -> Result<Option<rustok_payment::dto::PaymentCollectionResponse>, StorefrontCheckoutRuntimeError>
 {
-    let cart = in_process_cart_checkout_port(runtime.db_clone())
-        .read_cart_checkout_snapshot(
-            storefront_cart_port_context(tenant.id, cart_id),
-            CartCheckoutSnapshotRequest {
-                cart_id,
-                locale: None,
-            },
-        )
-        .await
-        .map_err(runtime_error)?;
+    let cart_storefront_port = runtime.cart_storefront_port()?;
+    let cart = read_storefront_cart(
+        cart_storefront_port,
+        storefront_cart_port_context(tenant.id, cart_id),
+        tenant.id,
+        cart_id,
+    )
+    .await?;
     let storefront_customer_id =
         resolve_storefront_customer_id(runtime.db_clone(), tenant.id, auth.0).await?;
     ensure_storefront_cart_access(&cart, storefront_customer_id)?;
@@ -242,22 +255,20 @@ pub async fn create_storefront_payment_collection(
     auth: OptionalAuthContext,
     command: StorefrontPaymentCollectionCommand,
 ) -> Result<rustok_payment::dto::PaymentCollectionResponse, StorefrontCheckoutRuntimeError> {
-    let cart_storefront_port = in_process_cart_storefront_port(runtime.db_clone());
-    let cart = cart_storefront_port
-        .read_storefront_cart(
-            storefront_cart_storefront_port_context(
-                tenant.id,
-                command.cart_id,
-                Some(request_context),
-                "read",
-                false,
-            ),
-            CartStorefrontReadRequest {
-                cart_id: command.cart_id,
-            },
-        )
-        .await
-        .map_err(runtime_error)?;
+    let cart_storefront_port = runtime.cart_storefront_port()?;
+    let cart = read_storefront_cart(
+        cart_storefront_port,
+        storefront_cart_storefront_port_context(
+            tenant.id,
+            command.cart_id,
+            Some(request_context),
+            "read",
+            false,
+        ),
+        tenant.id,
+        command.cart_id,
+    )
+    .await?;
     let auth_context = auth.0.clone();
     let storefront_customer_id =
         resolve_storefront_customer_id(runtime.db_clone(), tenant.id, auth.0).await?;
@@ -303,6 +314,7 @@ pub async fn create_storefront_payment_collection(
         .update_storefront_context(pricing_context, cart_update)
         .await
         .map_err(port_runtime_error)?;
+    ensure_storefront_cart_identity(&cart, tenant.id, command.cart_id)?;
 
     let service = rustok_payment::PaymentService::new(runtime.db_clone());
     if let Some(existing) = service
@@ -395,16 +407,14 @@ pub async fn select_storefront_shipping_option(
             .chain(auth.permissions.iter().map(ToString::to_string))
             .collect();
     }
-    let cart_storefront_port = in_process_cart_storefront_port(runtime.db_clone());
-    let cart = cart_storefront_port
-        .read_storefront_cart(
-            context.clone(),
-            CartStorefrontReadRequest {
-                cart_id: command.cart_id,
-            },
-        )
-        .await
-        .map_err(runtime_error)?;
+    let cart_storefront_port = runtime.cart_storefront_port()?;
+    let cart = read_storefront_cart(
+        cart_storefront_port,
+        context.clone(),
+        tenant.id,
+        command.cart_id,
+    )
+    .await?;
     let storefront_customer_id =
         resolve_storefront_customer_id(runtime.db_clone(), tenant.id, auth.0).await?;
     ensure_storefront_cart_access(&cart, storefront_customer_id)?;
@@ -506,8 +516,9 @@ pub async fn select_storefront_shipping_option(
     let updated = cart_storefront_port
         .update_storefront_context(context, command)
         .await
-        .map_err(runtime_error)?;
-    if updated.id != cart.id || (country_changed && updated.country_code != expected_country) {
+        .map_err(port_runtime_error)?;
+    ensure_storefront_cart_identity(&updated, cart.tenant_id, cart.id)?;
+    if country_changed && updated.country_code != expected_country {
         return Err(StorefrontCheckoutRuntimeError::new("Delivery context is unconfirmed"));
     }
     Ok(())
@@ -588,6 +599,34 @@ fn storefront_cart_storefront_port_context(
     } else {
         context
     }
+}
+
+async fn read_storefront_cart(
+    port: &dyn CartStorefrontPort,
+    context: PortContext,
+    tenant_id: Uuid,
+    cart_id: Uuid,
+) -> Result<rustok_cart::CartResponse, StorefrontCheckoutRuntimeError> {
+    let cart = port
+        .read_storefront_cart(context, CartStorefrontReadRequest { cart_id })
+        .await
+        .map_err(port_runtime_error)?;
+    ensure_storefront_cart_identity(&cart, tenant_id, cart_id)?;
+    Ok(cart)
+}
+
+fn ensure_storefront_cart_identity(
+    cart: &rustok_cart::CartResponse,
+    tenant_id: Uuid,
+    cart_id: Uuid,
+) -> Result<(), StorefrontCheckoutRuntimeError> {
+    if cart.id != cart_id || cart.tenant_id != tenant_id {
+        return Err(port_runtime_error(rustok_api::PortError::invariant_violation(
+            "commerce.storefront_cart_identity_mismatch",
+            "Cart provider returned an inconsistent identity",
+        )));
+    }
+    Ok(())
 }
 
 fn ensure_storefront_cart_access(
