@@ -376,16 +376,13 @@ Product registers `ProductSearchProjectionSourceFactory` in runtime extensions;
 Search materializes the source from the embedded Product catalog runtime and
 writes its localized documents through `SearchProjectionDriver`. Product and
 Variant events re-read current owner facts, Product deletion is a refetch, and
-Taxonomy category create/update/delete events rebuild the Product scope. The
+CatalogCategory create/update/delete events rebuild the Product scope. The
 Product channel repair worker also uses the registered source and driver.
-Search no longer contains a direct Commerce SQL writer. The query engine still
-references retired Index category/attribute tables; owner facets have not been
-switched into the serving query until existing documents are rebuilt and
-PostgreSQL coverage is verified. The host's Search audience registry remains
-an independent serving gate. The operator consistency comparison expects only
-the current neutral corpus (published active products with unrestricted
-visibility and exact tenant-owned translations). It is not a per-channel
-coverage or freshness signal.
+Search no longer contains a direct Commerce SQL writer. The query engine now reads owner-projected facets for category and attribute
+filters, attribute facets and sort keys. This source-only rewrite still needs
+clean-schema PostgreSQL verification and existing-document repair before the
+serving cutover can be considered complete. The host's Search audience registry remains
+an independent serving gate.
 
 ## Search metadata
 

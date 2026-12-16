@@ -89,6 +89,10 @@ struct Analysis<'ast> {
     uses: Vec<UseLink>,
     use_nodes: Vec<Option<NodeId>>,
     def_uses: Vec<Vec<usize>>,
+    // Binding identity is queried from reaching definitions, separately
+    // from Origins, which models value and alias provenance.
+    at: Vec<BTreeMap<BindingId, DefinitionId>>,
+    reachable: Vec<bool>,
     // The reverse walk, forward solver and evidence collector share the
     // same uncertainty boundaries. A barrier is potential, not proof of
     // a particular mutation.
@@ -111,6 +115,8 @@ impl<'ast> Analysis<'ast> {
             uses: Vec::new(),
             use_nodes: Vec::new(),
             def_uses: Vec::new(),
+            at: Vec::new(),
+            reachable: Vec::new(),
             barriers: Vec::new(),
         };
         result.link(work)?;
@@ -247,6 +253,8 @@ impl<'ast> Analysis<'ast> {
             };
             self.uses.push(link);
         }
+        self.at = at;
+        self.reachable = reachable;
         self.barriers = barrier;
         Ok(())
     }
@@ -299,6 +307,15 @@ impl<'ast> Analysis<'ast> {
         }
         unknown |= definitions.is_empty();
         Ok((definitions.into_iter().collect(), unknown))
+    }
+
+    fn reaching_at(
+        &self,
+        node: NodeId,
+        binding: BindingId,
+        work: &mut QueryBudget,
+    ) -> Result<(Vec<DefinitionId>, bool), Error> {
+        self.reaching(node, binding, &self.at, &self.barriers, &self.reachable, work)
     }
 }
 

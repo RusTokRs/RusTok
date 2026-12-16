@@ -343,8 +343,9 @@ Each one has a follow-up task in
   source/tenant transaction lock with refresh and rebuild. Product channel repair also
   rebuilds through the owner source. These changes are source-only and uncompiled/unrun;
   concurrent PostgreSQL convergence, channel withdrawal without a Product event and
-  locale/channel admission remain unverified. Query-time Index-table references remain
-  a separate cutover gate.
+  locale/channel admission remain unverified. PgSearchEngine now reads Product category/attribute filters, facets and sort
+  keys from owner-projected `facets`. Clean-schema PostgreSQL, channel/locale
+  parity and existing-document repair remain unverified.
 - The Forum-only Search filters are owner-side. `storefrontSearch` accepts no Forum
   argument: author, tag, solved-state, locale, inclusive published-date and trusted
   current-channel narrowing are owned by the Forum read surface

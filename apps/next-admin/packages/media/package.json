@@ -5,7 +5,7 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "dependencies": {
-    "@rustok/next-fluent": "github:RusTokRs/next-fluent#7f3d99173f0c96182fedebe4e696a1ceb17cc3ed",
+    "@rustok/next-fluent": "github:RusTokRs/next-fluent#87ec3d224203dbae5e911938c43763df1b05fcb4",
     "react": "^19.2.0"
   },
   "license": "BUSL-1.1"

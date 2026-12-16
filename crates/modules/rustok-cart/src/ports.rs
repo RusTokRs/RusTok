@@ -50,6 +50,10 @@ pub fn in_process_cart_checkout_port(db: DatabaseConnection) -> Arc<dyn CartChec
 }
 
 /// Transport-neutral owner boundary for storefront cart reads and mutations.
+///
+/// A host-selected provider must scope its operations to the caller's tenant, enforce
+/// guest Cart capabilities, and preserve the Cart owner's guarded write semantics.
+/// The transport checks customer ownership; a service actor is not a guest capability.
 #[async_trait]
 pub trait CartStorefrontPort: Send + Sync {
     async fn read_storefront_cart(

@@ -349,19 +349,17 @@ fn build_filter_clause(
         let category_facet_params = bind_list(&category_facet_values, &mut values, &mut next_param);
         clauses.push(format!(
             "(
-                (
-                    source_module = 'commerce' AND entity_type = 'product'
-                    AND EXISTS (
-                        SELECT 1
-                        FROM index_product_categories ipc
-                        WHERE ipc.tenant_id = $1
-                          AND ipc.product_id = id
-                          AND ($2 = '' OR ipc.locale = $2)
-                          AND ipc.category_id IN ({category_params})
-                    )
+                id IN ({category_params})
+                OR ranked.facets ->> 'category_id' IN ({category_facet_params})
+                OR (
+                    (
+                        CASE
+                            WHEN jsonb_typeof(ranked.facets -> 'category_ids') = 'array'
+                            THEN ranked.facets -> 'category_ids'
+                            ELSE '[]'::jsonb
+                        END
+                    ) ?| ARRAY[{category_facet_params}]
                 )
-                OR id IN ({category_params})
-                OR facets ->> 'category_id' IN ({category_facet_params})
             )"
         ));
     }
@@ -382,17 +380,15 @@ fn build_filter_clause(
         next_param += 1;
 
         let mut attribute_clauses = vec![
-            "iav.tenant_id = $1".to_string(),
-            "iav.product_id = id".to_string(),
-            "($2 = '' OR iav.locale = $2)".to_string(),
-            format!("iav.attribute_code = ${attribute_param}"),
-            "iav.is_detached = FALSE".to_string(),
+            format!("iav.value ->> 'attribute_code' = ${attribute_param}"),
+            "COALESCE(iav.value -> 'is_filterable', 'false'::jsonb) = 'true'::jsonb".to_string(),
+            "COALESCE(iav.value -> 'is_detached', 'false'::jsonb) = 'false'::jsonb".to_string(),
             channel_scope_clause("iav", query, &mut values, &mut next_param),
         ];
 
         if !filter.values.is_empty() {
             attribute_clauses.push(format!(
-                "iav.facet_bucket_key IN ({})",
+                "iav.value ->> 'facet_bucket_key' IN ({})",
                 bind_list(&filter.values, &mut values, &mut next_param)
             ));
         }
@@ -402,9 +398,10 @@ fn build_filter_clause(
             next_param += 1;
             attribute_clauses.push(format!(
                 "CASE
-                    WHEN iav.value_number IS NOT NULL AND ${min_param} ~ '^-?[0-9]+(\\.[0-9]+)?$'
-                    THEN iav.value_number >= ${min_param}::numeric
-                    ELSE iav.sort_value >= ${min_param}
+                    WHEN COALESCE(iav.value ->> 'value_number', '') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                         AND ${min_param} ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                    THEN (iav.value ->> 'value_number')::numeric >= ${min_param}::numeric
+                    ELSE iav.value ->> 'sort_value' >= ${min_param}
                 END"
             ));
         }
@@ -414,9 +411,10 @@ fn build_filter_clause(
             next_param += 1;
             attribute_clauses.push(format!(
                 "CASE
-                    WHEN iav.value_number IS NOT NULL AND ${max_param} ~ '^-?[0-9]+(\\.[0-9]+)?$'
-                    THEN iav.value_number <= ${max_param}::numeric
-                    ELSE iav.sort_value <= ${max_param}
+                    WHEN COALESCE(iav.value ->> 'value_number', '') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                         AND ${max_param} ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                    THEN (iav.value ->> 'value_number')::numeric <= ${max_param}::numeric
+                    ELSE iav.value ->> 'sort_value' <= ${max_param}
                 END"
             ));
         }
@@ -424,7 +422,13 @@ fn build_filter_clause(
         clauses.push(format!(
             "source_module = 'commerce' AND entity_type = 'product' AND EXISTS (
                 SELECT 1
-                FROM index_product_attribute_values iav
+                FROM jsonb_array_elements(
+                    CASE
+                        WHEN jsonb_typeof(ranked.facets -> 'attribute_values') = 'array'
+                        THEN ranked.facets -> 'attribute_values'
+                        ELSE '[]'::jsonb
+                    END
+                ) AS iav(value)
                 WHERE {}
             )",
             attribute_clauses.join(" AND ")
@@ -574,7 +578,7 @@ async fn finalize_ranked_search(
     if let Some(attribute_code) = normalized_sort_attribute_code(query) {
         paged_values.push(attribute_code.into());
         if let Some(channel_id) = query.channel_id {
-            paged_values.push(channel_id.into());
+            paged_values.push(channel_id.to_string().into());
         }
     }
     let items_statement = Statement::from_sql_and_values(
@@ -658,39 +662,60 @@ async fn query_product_attribute_facets(
     let mut attribute_facet_values = base_values;
     let mut next_param = 4 + filters.values.len();
     let attribute_facet_scope =
-        channel_scope_clause("iav", query, &mut attribute_facet_values, &mut next_param);
+        channel_scope_clause("attribute_value", query, &mut attribute_facet_values, &mut next_param);
     let attribute_facets_statement = Statement::from_sql_and_values(
         DbBackend::Postgres,
-        format!(
-            "{cte}
-             SELECT
-                ('attr:' || iav.attribute_code)::text AS facet_name,
-                COALESCE(iav.facet_bucket_key, iav.value_key)::text AS facet_value,
-                NULLIF(iav.value_label, '')::text AS facet_label,
-                COUNT(DISTINCT ranked.id)::bigint AS facet_count
-             FROM ranked
-             INNER JOIN index_product_attribute_values iav
-                ON iav.tenant_id = $1
-               AND iav.product_id = ranked.id
-               AND ($2 = '' OR iav.locale = $2)
-               AND {attribute_facet_scope}
-               AND iav.is_filterable = TRUE
-               AND iav.is_detached = FALSE
-               AND iav.facet_bucket_key IS NOT NULL
-               AND iav.facet_bucket_key <> ''
-             WHERE {}
-               AND ranked.source_module = 'commerce'
-               AND ranked.entity_type = 'product'
-             GROUP BY iav.attribute_code, COALESCE(iav.facet_bucket_key, iav.value_key), NULLIF(iav.value_label, '')
-             ORDER BY facet_name, facet_count DESC, facet_value ASC",
-            filters.clause
-        ),
+        build_product_attribute_facets_sql(cte, &filters.clause, &attribute_facet_scope),
         attribute_facet_values,
     );
     build_dynamic_facets(
         db.query_all_raw(attribute_facets_statement)
             .await
             .map_err(Error::Database)?,
+    )
+}
+
+fn build_product_attribute_facets_sql(
+    cte: &str,
+    filters_clause: &str,
+    attribute_facet_scope: &str,
+) -> String {
+    format!(
+        "{cte}
+         SELECT
+            ('attr:' || (attribute_value.value ->> 'attribute_code'))::text AS facet_name,
+            COALESCE(
+                NULLIF(attribute_value.value ->> 'facet_bucket_key', ''),
+                NULLIF(attribute_value.value ->> 'value_key', '')
+            )::text AS facet_value,
+            NULLIF(attribute_value.value ->> 'value_label', '')::text AS facet_label,
+            COUNT(DISTINCT ranked.id)::bigint AS facet_count
+         FROM ranked
+         CROSS JOIN LATERAL jsonb_array_elements(
+            CASE
+                WHEN jsonb_typeof(ranked.facets -> 'attribute_values') = 'array'
+                THEN ranked.facets -> 'attribute_values'
+                ELSE '[]'::jsonb
+            END
+         ) AS attribute_value(value)
+         WHERE {filters_clause}
+           AND ranked.source_module = 'commerce'
+           AND ranked.entity_type = 'product'
+           AND {attribute_facet_scope}
+           AND COALESCE(attribute_value.value -> 'is_filterable', 'false'::jsonb) = 'true'::jsonb
+           AND COALESCE(attribute_value.value -> 'is_detached', 'false'::jsonb) = 'false'::jsonb
+           AND COALESCE(
+                NULLIF(attribute_value.value ->> 'facet_bucket_key', ''),
+                NULLIF(attribute_value.value ->> 'value_key', '')
+           ) IS NOT NULL
+         GROUP BY
+            attribute_value.value ->> 'attribute_code',
+            COALESCE(
+                NULLIF(attribute_value.value ->> 'facet_bucket_key', ''),
+                NULLIF(attribute_value.value ->> 'value_key', '')
+            ),
+            NULLIF(attribute_value.value ->> 'value_label', '')
+         ORDER BY facet_name, facet_count DESC, facet_value ASC"
     )
 }
 
@@ -823,11 +848,33 @@ fn channel_scope_clause(
     match query.channel_id {
         Some(channel_id) => {
             let placeholder = format!("${}", *next_param);
-            bound_values.push(channel_id.into());
+            bound_values.push(channel_id.to_string().into());
             *next_param += 1;
-            format!("{alias}.channel_id = {placeholder}")
+            // A channel-specific value shadows the global value for this
+            // attribute; otherwise global Product attributes remain visible.
+            format!(
+                "(
+                    {alias}.value ->> 'channel_id' = {placeholder}
+                    OR (
+                        {alias}.value ->> 'channel_id' IS NULL
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM jsonb_array_elements(
+                                CASE
+                                    WHEN jsonb_typeof(ranked.facets -> 'attribute_values') = 'array'
+                                    THEN ranked.facets -> 'attribute_values'
+                                    ELSE '[]'::jsonb
+                                END
+                            ) AS channel_override(value)
+                            WHERE channel_override.value ->> 'attribute_code' =
+                                  {alias}.value ->> 'attribute_code'
+                              AND channel_override.value ->> 'channel_id' = {placeholder}
+                        )
+                    )
+                )"
+            )
         }
-        None => format!("{alias}.channel_id IS NULL"),
+        None => format!("{alias}.value ->> 'channel_id' IS NULL"),
     }
 }
 
@@ -850,29 +897,59 @@ fn build_order_by_clause(
     }
 
     let direction = if query.sort_desc { "DESC" } else { "ASC" };
-    let null_direction = "NULLS LAST";
+    let attribute_values = "CASE
+        WHEN jsonb_typeof(ranked.facets -> 'attribute_values') = 'array'
+        THEN ranked.facets -> 'attribute_values'
+        ELSE '[]'::jsonb
+    END";
     let channel_scope = if query.channel_id.is_some() {
-        format!("iav.channel_id = ${sort_channel_param}")
+        format!(
+            "(
+                attribute_value.value ->> 'channel_id' = ${sort_channel_param}
+                OR (
+                    attribute_value.value ->> 'channel_id' IS NULL
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM jsonb_array_elements({attribute_values}) AS channel_override(value)
+                        WHERE channel_override.value ->> 'attribute_code' =
+                              attribute_value.value ->> 'attribute_code'
+                          AND channel_override.value ->> 'channel_id' = ${sort_channel_param}
+                    )
+                )
+            )"
+        )
     } else {
-        "iav.channel_id IS NULL".to_string()
+        "attribute_value.value ->> 'channel_id' IS NULL".to_string()
     };
 
     format!(
         "ORDER BY (
-            SELECT iav.sort_value
-            FROM index_product_attribute_values iav
-            WHERE iav.tenant_id = $1
-              AND ranked.source_module = 'commerce'
+            SELECT (attribute_value.value ->> 'value_number')::numeric
+            FROM jsonb_array_elements({attribute_values}) AS attribute_value(value)
+            WHERE ranked.source_module = 'commerce'
               AND ranked.entity_type = 'product'
-              AND iav.product_id = ranked.id
-              AND ($2 = '' OR iav.locale = $2)
-              AND iav.attribute_code = ${sort_attribute_param}
+              AND attribute_value.value ->> 'attribute_code' = ${sort_attribute_param}
               AND {channel_scope}
-              AND iav.is_sortable = TRUE
-              AND iav.is_detached = FALSE
-            ORDER BY iav.sort_value {direction}
+              AND COALESCE(attribute_value.value -> 'is_sortable', 'false'::jsonb) = 'true'::jsonb
+              AND COALESCE(attribute_value.value -> 'is_detached', 'false'::jsonb) = 'false'::jsonb
+              AND COALESCE(attribute_value.value ->> 'value_number', '') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+            ORDER BY (attribute_value.value ->> 'value_number')::numeric {direction}
             LIMIT 1
-        ) {direction} {null_direction}, score DESC, updated_at DESC, document_key ASC"
+        ) {direction} NULLS LAST,
+        (
+            SELECT attribute_value.value ->> 'sort_value'
+            FROM jsonb_array_elements({attribute_values}) AS attribute_value(value)
+            WHERE ranked.source_module = 'commerce'
+              AND ranked.entity_type = 'product'
+              AND attribute_value.value ->> 'attribute_code' = ${sort_attribute_param}
+              AND {channel_scope}
+              AND COALESCE(attribute_value.value -> 'is_sortable', 'false'::jsonb) = 'true'::jsonb
+              AND COALESCE(attribute_value.value -> 'is_detached', 'false'::jsonb) = 'false'::jsonb
+              AND NOT (COALESCE(attribute_value.value ->> 'value_number', '') ~ '^-?[0-9]+(\\.[0-9]+)?$')
+            ORDER BY attribute_value.value ->> 'sort_value' {direction}
+            LIMIT 1
+        ) {direction} NULLS LAST,
+        score DESC, updated_at DESC, document_key ASC"
     )
 }
 
@@ -1038,9 +1115,12 @@ fn empty_facets() -> Vec<SearchFacetGroup> {
 mod tests {
     use super::{
         SearchAudienceDocumentScope, build_filter_clause, build_fts_cte, build_order_by_clause,
-        build_typo_cte, should_run_typo_fallback,
+        build_product_attribute_facets_sql, build_typo_cte, should_run_typo_fallback,
     };
-    use crate::{SearchRankingProfile, engine::SearchQuery};
+    use crate::{
+        SearchRankingProfile,
+        engine::{SearchAttributeFilter, SearchQuery},
+    };
     use rustok_api::search_publication::SearchPublicationCopy;
     use uuid::Uuid;
 
@@ -1122,22 +1202,91 @@ mod tests {
             None,
         );
 
-        // Products keep their normalized many-to-many index relation, while every other
-        // module is covered by the two neutral document declarations: the document may be
-        // the category itself, or it may carry the category in its facets. The engine must
-        // not name a domain module, otherwise a new module needs an engine change.
+        // Product category memberships are projected into the document. Other
+        // modules can still match their own document id or neutral category facet.
         for marker in [
-            "entity_type = 'product'",
-            "ipc.category_id IN ($4)",
             "OR id IN ($4)",
-            "OR facets ->> 'category_id' IN ($5)",
+            "OR ranked.facets ->> 'category_id' IN ($5)",
+            "ranked.facets -> 'category_ids'",
+            "?| ARRAY[$5]",
         ] {
             assert!(filters.clause.contains(marker), "missing {marker}");
         }
-        for forbidden in ["'forum'", "forum_category"] {
+        for forbidden in ["'forum'", "forum_category", "index_"] {
             assert!(!filters.clause.contains(forbidden), "leaked {forbidden}");
         }
         assert_eq!(filters.values.len(), 2);
+    }
+
+    #[test]
+    fn product_attribute_filters_use_owner_facets_and_keep_channel_scope() {
+        let mut query = query_with_categories(Vec::new());
+        query.channel_id = Some(Uuid::from_u128(99));
+        query.attribute_filters.push(SearchAttributeFilter {
+            attribute_code: "color".into(),
+            values: vec!["blue".into()],
+            min: None,
+            max: None,
+        });
+
+        let filters = build_filter_clause(&query, 4, None, None);
+        for marker in [
+            "jsonb_array_elements",
+            "iav.value ->> 'attribute_code' = $4",
+            "iav.value ->> 'channel_id' = $5",
+            "channel_override.value ->> 'channel_id' = $5",
+            "NOT EXISTS",
+            "iav.value ->> 'facet_bucket_key' IN ($6)",
+            "is_filterable",
+            "is_detached",
+        ] {
+            assert!(filters.clause.contains(marker), "missing {marker}");
+        }
+        assert!(!filters.clause.contains("index_"));
+        assert_eq!(filters.values.len(), 3);
+    }
+
+    #[test]
+    fn product_attribute_range_filters_use_numeric_owner_values() {
+        let mut query = query_with_categories(Vec::new());
+        query.attribute_filters.push(SearchAttributeFilter {
+            attribute_code: "weight".into(),
+            values: Vec::new(),
+            min: Some("1.5".into()),
+            max: Some("5".into()),
+        });
+
+        let filters = build_filter_clause(&query, 4, None, None);
+        assert!(filters.clause.contains("iav.value ->> 'value_number'"));
+        assert!(filters.clause.contains("::numeric >= $5::numeric"));
+        assert!(filters.clause.contains("::numeric <= $6::numeric"));
+        assert!(!filters.clause.contains("index_"));
+        assert_eq!(filters.values.len(), 3);
+    }
+
+    #[test]
+    fn product_attribute_facets_are_aggregated_from_owner_documents() {
+        let sql = build_product_attribute_facets_sql("WITH ranked AS (SELECT 1)", "TRUE", "TRUE");
+        for marker in [
+            "jsonb_array_elements",
+            "ranked.facets -> 'attribute_values'",
+            "attribute_value.value ->> 'attribute_code'",
+            "is_filterable",
+            "facet_bucket_key",
+            "COUNT(DISTINCT ranked.id)",
+        ] {
+            assert!(sql.contains(marker), "missing {marker}");
+        }
+        assert!(!sql.contains("index_"));
+    }
+
+    #[test]
+    fn postgres_product_query_builder_has_no_retired_index_table_dependency() {
+        let source = include_str!("pg_engine.rs");
+        let retired_category_table = ["index_", "product_categories"].join("");
+        let retired_attribute_table = ["index_", "product_attribute_values"].join("");
+        assert!(!source.contains(retired_category_table.as_str()));
+        assert!(!source.contains(retired_attribute_table.as_str()));
     }
 
     #[test]
@@ -1271,7 +1420,21 @@ mod tests {
         let mut query = query_with_categories(Vec::new());
         assert!(build_order_by_clause(&query, 6, 7).ends_with("updated_at DESC, document_key ASC"));
         query.sort_attribute_code = Some("price".into());
-        assert!(build_order_by_clause(&query, 6, 7).ends_with("updated_at DESC, document_key ASC"));
+        query.sort_desc = true;
+        query.channel_id = Some(Uuid::from_u128(99));
+        let sort = build_order_by_clause(&query, 6, 7);
+        for marker in [
+            "jsonb_array_elements",
+            "value_number",
+            "is_sortable",
+            "attribute_value.value ->> 'channel_id' = $7",
+            "channel_override.value ->> 'channel_id' = $7",
+            "NOT EXISTS",
+            "DESC",
+        ] {
+            assert!(sort.contains(marker), "missing {marker}");
+        }
+        assert!(!sort.contains("index_"));
         assert!(build_fts_cte(query.ranking_profile).contains("sd.document_key AS document_key"));
         let typo = build_typo_cte(query.ranking_profile);
         assert!(typo.contains("sd.document_key AS document_key"));

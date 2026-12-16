@@ -2,12 +2,16 @@
 
 ## Catalog search without retired Index tables
 
-**Open, 2026-12-12.** A clean [database](../../../../docs/architecture/database.md#indexread-side-tables)
-has neither `index_product_categories` nor `index_product_attribute_values`.
-[PostgreSQL Search](../src/pg_engine.rs) still generates queries for both.
-A text query that matches a Commerce product can reach the attribute facet
-join without any explicit attribute filter. A passing empty search therefore
-cannot establish a working catalog.
+**Query rewrite source-only, 2026-12-16; runtime gate open.** A clean
+[database](../../../../docs/architecture/database.md#indexread-side-tables) has
+neither `index_product_categories` nor `index_product_attribute_values`.
+[PostgreSQL Search](../src/pg_engine.rs) now reads Product category memberships,
+attribute filters, dynamic facets and sort keys from owner-projected
+`search_documents.facets`. Missing or malformed facet arrays fail closed;
+the Product repair worker detects incomplete documents and rebuilds them through
+the registered owner source. Cargo/PostgreSQL execution is unavailable here:
+no compilation, clean-schema query, channel/locale parity, transport parity or
+existing-tenant backfill is confirmed. The cutover remains unverified.
 
 This migration can proceed alongside the [Index join comparison](../../rustok-index/docs/implementation-plan.md#shared-postgresql-joins).
 Product defines public catalog facts. Search owns the [projection transaction](../../../../DECISIONS/2026-10-25-search-projection-driver-ownership.md),
@@ -19,7 +23,7 @@ authoritative on every request. No Query Graph strategy can restore the retired 
 | Reproduce a product hit on fresh PostgreSQL | Empty results miss the automatic facet path. | Capture category, attribute, ranked facet and attribute sort behavior independently, including the initial failure. |
 | Define bounded Product reads | A primary category and filter terms alone omit other memberships, bucket labels and numeric order. | Owner fixtures cover supported category assignments, effective flags, detached values, channel scope and localized labels. Record unsupported virtual rules explicitly. |
 | Populate Search documents | Ranked filtering must work without runtime SQL against another module's storage. | Full rebuild and incremental refresh produce identical eligible documents after changes and deletes. |
-| Replace all query paths together | Results, counts and facets must use the same eligible set. | Clean-schema regression, transport parity and negative dependency checks pass. |
+| Replace all query paths together | Results, counts and facets must use the same eligible set. | Query builder now reads owner facets; clean-schema regression, transport parity, numeric sort and negative dependency checks still need PostgreSQL/test evidence. |
 
 Product axis owner-read checkpoint (2026-12-15): Product now exposes
 `CatalogService::project_search_variant_axes_in` for a bounded, explicit
@@ -43,8 +47,9 @@ events already refetch the parent through the direct projector; the neutral
 driver still reserves the direct product keys and excludes those rows from
 scope replacement. Do not register a second writer or switch the serving path
 until the complete owner document contract, scope ownership and query cutover
-are implemented together. Root attributes, memberships, price/stock,
-channel overrides and retired Index table removal remain open.
+are implemented together. Root attributes, memberships, price/stock and channel override parity are
+source-wired; query-facet use is now implemented but remains unverified on
+PostgreSQL. Channel-specific attribute values and locale admission parity remain open.
 
 Owner document input continuation (2026-12-15): Product now exposes
 `CatalogService::project_search_document_facts_in` with exact-locale title,
@@ -181,7 +186,7 @@ isolated PostgreSQL 18.7. No database was rebuilt outside the fixture.
 
 - [ ] Complete related-owner invalidation for Taxonomy category moves,
       activation/deletion and Product membership changes. Product now reads
-      direct plus active ancestor category IDs. Taxonomy category lifecycle events
+      direct plus active ancestor category IDs. CatalogCategory lifecycle events
       now rebuild the Product scope; Product membership and Variant changes
       refresh the affected Product. Channel withdrawal without a Product event,
       complete locale/channel admission parity and replay convergence remain open.
@@ -531,7 +536,7 @@ category filtering through the existing bounded `category_ids` query field.
 Complete Forum category-subtree filtering is not part of that field: an exact id matches
 only the documents Forum projects with that identifier, and subtree expansion happens in
 the Forum-owned scope port below.
-Product queries still reference the [retired category table](#catalog-search-without-retired-index-tables). Forum
+Product queries now match the owner-projected `facets.category_ids`; Forum
 category documents match their document identifier, while topic and reply
 documents match the owner-projected `facets.category_id`.
 

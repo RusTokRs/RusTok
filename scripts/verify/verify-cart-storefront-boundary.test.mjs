@@ -71,6 +71,8 @@ pub fn CartCheckoutHandoffCard() {}
   writeFixtureFile(root, "crates/modules/rustok-cart/contracts/evidence/storefront-native-error-safety-source.json", readFileSync(path.join(repoRoot, "crates/modules/rustok-cart/contracts/evidence/storefront-native-error-safety-source.json"), "utf8"));
   writeFixtureFile(root, "crates/modules/rustok-cart/contracts/evidence/storefront-graphql-error-safety-source.json", readFileSync(path.join(repoRoot, "crates/modules/rustok-cart/contracts/evidence/storefront-graphql-error-safety-source.json"), "utf8"));
   writeFixtureFile(root, "crates/modules/rustok-cart/contracts/evidence/storefront-graphql-error-safety-source-review.json", readFileSync(path.join(repoRoot, "crates/modules/rustok-cart/contracts/evidence/storefront-graphql-error-safety-source-review.json"), "utf8"));
+  const providerComposition = "apps/server/src/services/module_event_dispatcher.rs";
+  writeFixtureFile(root, providerComposition, readFileSync(path.join(repoRoot, providerComposition), "utf8"));
   const commerceShipping = "crates/modules/rustok-commerce/src/storefront_shipping.rs";
   writeFixtureFile(root, commerceShipping, readFileSync(path.join(repoRoot, commerceShipping), "utf8"));
   for (const file of pricedWritePaths) {
@@ -192,5 +194,32 @@ test("native cart must replace the page channel with the admitted saved channel"
   }, (result) => {
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /host-selected Cart shipping observation/);
+  });
+});
+
+test("native cart must not bypass the host-selected provider", () => {
+  withTempFixture({
+    mutation: [
+      "crates/modules/rustok-cart/storefront/src/transport/native_server_adapter_ssr.rs",
+      (source) => source.replace(
+        "super::buyer_native::selected_cart_storefront_port(&scope.host)\n        .map_err(super::buyer_native::port_error)?",
+        "rustok_cart::in_process_cart_storefront_port(scope.host.db_clone())",
+      ),
+    ],
+  }, (result) => {
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /storefront_cart_native: selected owner provider/);
+  });
+});
+
+test("server must publish the Cart port for the native consumer", () => {
+  withTempFixture({
+    mutation: [
+      "apps/server/src/services/module_event_dispatcher.rs",
+      (source) => source.replace("extensions.insert(storefront);", "drop(storefront);"),
+    ],
+  }, (result) => {
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /server-selected Cart provider registration/);
   });
 });

@@ -640,11 +640,7 @@ impl EventHandler for SearchIngestionHandler {
                 | DomainEvent::CategoryDeleted { category_id } => {
                     self.projector
                         .reindex_category(envelope.tenant_id, *category_id)
-                        .await?;
-                    // Taxonomy moves and lifecycle changes can alter the active ancestor
-                    // set for many Products, so rebuild the owner scope rather than
-                    // guessing which documents were affected.
-                    self.rebuild_product_projection_scope(envelope.tenant_id).await
+                        .await
                 }
                 DomainEvent::ProductCreated { product_id }
                 | DomainEvent::ProductUpdated { product_id }
@@ -1036,7 +1032,7 @@ fn projector_operation_for_event(event: &DomainEvent) -> &'static str {
         | DomainEvent::NodeUnpublished { .. } => "upsert_node",
         DomainEvent::CategoryCreated { .. }
         | DomainEvent::CategoryUpdated { .. }
-        | DomainEvent::CategoryDeleted { .. } => "refresh_category_projection_scopes",
+        | DomainEvent::CategoryDeleted { .. } => "reindex_category",
         DomainEvent::ProductDeleted { .. } => "refresh_product_projection",
         DomainEvent::ProductCreated { .. }
         | DomainEvent::ProductUpdated { .. }
@@ -1174,6 +1170,18 @@ mod reservation_contract_tests {
         assert_eq!(
             projector_operation_for_event(&DomainEvent::ProductDeleted { product_id }),
             "refresh_product_projection",
+        );
+        assert_eq!(
+            projector_operation_for_event(&DomainEvent::CategoryUpdated {
+                category_id: Uuid::new_v4(),
+            }),
+            "reindex_category",
+        );
+        assert_eq!(
+            projector_operation_for_event(&DomainEvent::CatalogCategoryUpdated {
+                category_id: Uuid::new_v4(),
+            }),
+            "rebuild_product_projection_scope",
         );
         assert!(handler.handles(&DomainEvent::ProductCategoryAssignmentsChanged {
             product_id,

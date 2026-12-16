@@ -97,6 +97,19 @@ pub(super) async fn buyer_scope(operation: &'static str) -> Result<BuyerScope, S
 }
 
 #[cfg(feature = "ssr")]
+pub(super) fn selected_cart_storefront_port(
+    host: &rustok_api::HostRuntimeContext,
+) -> Result<std::sync::Arc<dyn rustok_cart::CartStorefrontPort>, rustok_api::PortError> {
+    host.shared_get::<std::sync::Arc<dyn rustok_cart::CartStorefrontPort>>()
+        .ok_or_else(|| {
+            rustok_api::PortError::unavailable(
+                "cart.storefront_provider_missing",
+                "Storefront cart is temporarily unavailable",
+            )
+        })
+}
+
+#[cfg(feature = "ssr")]
 pub(super) fn port_context(scope: &BuyerScope, operation: &'static str) -> rustok_api::PortContext {
     let actor = scope
         .auth
@@ -132,8 +145,9 @@ async fn storefront_cart_create_native(
         .map_err(|error| ServerFnError::new(error.to_string()))?;
     #[cfg(feature = "ssr")]
     {
-        use rustok_cart::{CartStorefrontCreateRequest, in_process_cart_storefront_port};
+        use rustok_cart::CartStorefrontCreateRequest;
         let scope = buyer_scope("create_cart").await?;
+        let port = selected_cart_storefront_port(&scope.host).map_err(port_error)?;
         let region_id = request
             .region_id
             .as_deref()
@@ -167,7 +181,7 @@ async fn storefront_cart_create_native(
         let currency_code = context
             .currency_code
             .ok_or_else(|| ServerFnError::new("Cart currency is required"))?;
-        let cart = in_process_cart_storefront_port(scope.host.db_clone())
+        let cart = port
             .create_storefront_cart(
                 port_context(&scope, "create"),
                 CartStorefrontCreateRequest {
@@ -214,6 +228,7 @@ async fn storefront_cart_add_variant_native(
             StorefrontCartAddCommand, StorefrontCartRuntime,
         };
         let scope = buyer_scope("add_variant").await?;
+        let port = selected_cart_storefront_port(&scope.host).map_err(port_error)?;
         let events = super::native_server_adapter_ssr::transactional_event_bus_from_runtime(
             &scope.host,
             "cart/storefront-add-variant",
@@ -234,7 +249,7 @@ async fn storefront_cart_add_variant_native(
                 events.clone(),
                 product,
             ),
-            rustok_cart::in_process_cart_storefront_port(scope.host.db_clone()),
+            port,
             rustok_inventory::in_process_inventory_reservation_port(scope.host.db_clone(), events),
         );
         let parse = |value: &str| {
@@ -275,5 +290,32 @@ async fn storefront_cart_add_variant_native(
         Err(ServerFnError::new(
             "Native cart commands require the SSR server",
         ))
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::selected_cart_storefront_port;
+    use std::sync::Arc;
+
+    #[test]
+    fn native_cart_uses_the_selected_port_and_fails_closed_without_one() {
+        let db = sea_orm::DatabaseConnection::default();
+        let host = rustok_api::HostRuntimeContext::new(db.clone());
+
+        match selected_cart_storefront_port(&host) {
+            Err(error) => {
+                assert_eq!(error.kind, rustok_api::PortErrorKind::Unavailable);
+                assert_eq!(error.code, "cart.storefront_provider_missing");
+            }
+            Ok(_) => panic!("native Cart must not use an implicit local fallback"),
+        }
+
+        let port = rustok_cart::in_process_cart_storefront_port(db);
+        let host = host.with_shared_value(port.clone());
+        let first = selected_cart_storefront_port(&host).expect("selected Cart provider");
+        let second = selected_cart_storefront_port(&host).expect("same host Cart provider");
+        assert!(Arc::ptr_eq(&port, &first));
+        assert!(Arc::ptr_eq(&first, &second));
     }
 }
