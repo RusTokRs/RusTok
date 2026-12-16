@@ -2223,7 +2223,7 @@ mod tests {
             },
             |_, _, _, _, _, _| visited += 1,
         );
-        panic!("DIAGNOSTIC END flow={:?} roots={}", flow.discovery_incomplete, flow.roots.len());
+        panic!("DIAGNOSTIC END discovery={:?} flow_incomplete={} roots={} solved_incomplete={} guarded_incomplete={} visited={}", flow.discovery_incomplete, flow.flow_incomplete, flow.roots.len(), solved.incomplete, incomplete, visited);
     }
 
     #[test]
