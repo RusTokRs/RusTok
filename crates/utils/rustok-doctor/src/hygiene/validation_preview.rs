@@ -2196,7 +2196,7 @@ fn g(input: Input) {
     let parity = compare_fixture_at(Path::new("src/service.rs"), text);
     assert_rule_parity(&parity, RUST_VALIDATION_RESULT_REPLACED.id());
     assert!(parity.shared.contains(&(RUST_VALIDATION_RESULT_REPLACED.id(), 3)), "{parity:?}");
-    assert!(parity.shared.contains(&(RUST_VALIDATION_RESULT_REPLACED.id(), 6)), "{parity:?}");
+    assert!(parity.shared.contains(&(RUST_VALIDATION_RESULT_REPLACED.id(), 7)), "{parity:?}");
 }
 
 #[test]
@@ -3202,7 +3202,7 @@ async fn wildcard(repo: Repo, input: Input) -> Result<(), E> {
         BTreeSet::from([3, 8, 12]), "{witnesses:?}");
     let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
         .filter(|f| f.pattern_id == RUST_MUTATION_BEFORE_SUCCESS.id()).map(|f| f.line).collect();
-    assert_eq!(legacy, BTreeSet::from([3, 12]));
+    assert_eq!(legacy, BTreeSet::from([3, 8, 12]));
     assert!(witnesses.iter().all(|w| matches!(&source[w.source.clone()],
         "save(input)" | "persist(input)" | "repo.update(input).await")));
 }

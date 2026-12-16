@@ -75,6 +75,8 @@ enum NodeKind<'ast> {
     /// The operation may have effects or internal control flow not modeled
     /// by this graph. No must-fact may be justified by passing this node.
     Opaque,
+    /// Macro syntax retains its token stream for exact hidden-consumer classification.
+    OpaqueMacro(&'ast syn::Macro),
     /// Retain AST identity for selected compound-assignment candidates,
     /// while preserving the opaque control-flow and effect boundary.
     Compound(&'ast Expr),
@@ -123,6 +125,18 @@ struct Graph<'ast> {
     exit: NodeId,
     edge_count: usize,
     limits: Limits,
+}
+
+fn selected_call_matches(expression: &syn::Expr, selected: &syn::Expr) -> bool {
+    match expression {
+        syn::Expr::Call(_) | syn::Expr::MethodCall(_) => std::ptr::eq(expression, selected),
+        syn::Expr::Paren(value) => selected_call_matches(&value.expr, selected),
+        syn::Expr::Group(value) => selected_call_matches(&value.expr, selected),
+        syn::Expr::Try(value) => selected_call_matches(&value.expr, selected),
+        syn::Expr::Await(value) => selected_call_matches(&value.base, selected),
+        syn::Expr::Unary(value) => selected_call_matches(&value.expr, selected),
+        _ => false,
+    }
 }
 
 impl<'ast> Graph<'ast> {
@@ -254,6 +268,7 @@ impl<'ast> Graph<'ast> {
         to: NodeId,
         barriers: &[bool],
         excluded_calls: &[&syn::Expr],
+        ignore_calls: bool,
         work: &mut QueryBudget,
     ) -> Result<bool, GraphError> {
         let count = self.nodes.len();
@@ -283,12 +298,16 @@ impl<'ast> Graph<'ast> {
         while let Some(node) = pending.pop() {
             work.charge(1)?;
             if node != from && node != to && barriers[node.0] {
-                let selected_call = match &self.nodes[node.0].kind {
-                    NodeKind::Call(call) => excluded_calls.iter()
-                        .any(|excluded| std::ptr::eq(*call, *excluded)),
+                let selected_effect = match &self.nodes[node.0].kind {
+                    NodeKind::Call(call) => {
+                        ignore_calls || excluded_calls.iter()
+                            .any(|excluded| std::ptr::eq(*call, *excluded))
+                    }
+                    NodeKind::Await(awaited) => excluded_calls.iter()
+                        .any(|excluded| selected_call_matches(awaited, excluded)),
                     _ => false,
                 };
-                if !selected_call {
+                if !selected_effect {
                     return Ok(true);
                 }
             }
@@ -323,20 +342,8 @@ impl<'ast> Graph<'ast> {
             if !reached[id.0] || id == from { continue; }
             if id != to {
                 let hidden = match &self.nodes[id.0].kind {
-                    NodeKind::Opaque => {
-                        let empty_macro = self.nodes[id.0].origin
-                            .and_then(|span| span.source_text())
-                            .and_then(|source| syn::parse_str::<syn::Stmt>(&source).ok())
-                            .is_some_and(|statement| match statement {
-                                syn::Stmt::Macro(value) => value.mac.tokens.is_empty(),
-                                syn::Stmt::Expr(expression, _) => matches!(
-                                    expression,
-                                    syn::Expr::Macro(value) if value.mac.tokens.is_empty()
-                                ),
-                                _ => false,
-                            });
-                        !empty_macro
-                    }
+                    NodeKind::Opaque => true,
+                    NodeKind::OpaqueMacro(value) => !value.tokens.is_empty(),
                     NodeKind::Deferred | NodeKind::Compound(_) => true,
                     _ => false,
                 };
@@ -529,6 +536,15 @@ impl<'ast> Lower<'ast> {
         self.opaque_kind(from, NodeKind::Opaque, origin)
     }
 
+    fn opaque_macro(
+        &mut self,
+        from: NodeId,
+        mac: &'ast syn::Macro,
+        origin: Span,
+    ) -> Result<NodeId, GraphError> {
+        self.opaque_kind(from, NodeKind::OpaqueMacro(mac), origin)
+    }
+
     fn opaque_kind(&mut self, from: NodeId, kind: NodeKind<'ast>, origin: Span) -> Result<NodeId, GraphError> {
         let node = self.append(from, kind, origin)?;
         let exit = self.graph.exit;
@@ -653,7 +669,7 @@ impl<'ast> Lower<'ast> {
                     self.local(local, from, depth)
                 }
             }
-            Stmt::Item(_) | Stmt::Macro(_) => {
+            Stmt::Item(_) => {
                 if is_test_item(statement_attributes(stmt)) {
                     return Ok(from);
                 }
@@ -661,6 +677,18 @@ impl<'ast> Lower<'ast> {
                     self.optional(from, stmt.span(), |this, start| this.opaque(start, stmt.span()))
                 } else {
                     self.opaque(from, stmt.span())
+                }
+            }
+            Stmt::Macro(value) => {
+                if is_test_item(statement_attributes(stmt)) {
+                    return Ok(from);
+                }
+                if conditional_attributes(statement_attributes(stmt)) {
+                    self.optional(from, stmt.span(), |this, start| {
+                        this.opaque_macro(start, &value.mac, stmt.span())
+                    })
+                } else {
+                    self.opaque_macro(from, &value.mac, stmt.span())
                 }
             }
         }
@@ -914,6 +942,7 @@ impl<'ast> Lower<'ast> {
                 }
                 self.call_effect(tail, expr)
             }
+            Expr::Macro(value) => self.opaque_macro(from, &value.mac, expr.span()),
             Expr::Await(value) => {
                 let tail = self.expr(&value.base, from, depth)?;
                 self.opaque_kind(tail, NodeKind::Await(expr), expr.span())
@@ -1068,7 +1097,7 @@ mod tests {
         let block = block("{\n let f = || { return 1; };\n unsupported!();\n 2\n}");
         let graph = Lower::block(&block, Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
         assert!(matches!(&graph.nodes[2].kind, NodeKind::Deferred));
-        assert!(matches!(&graph.nodes[4].kind, NodeKind::Opaque));
+        assert!(matches!(&graph.nodes[4].kind, NodeKind::OpaqueMacro(_)));
         assert_eq!(graph.nodes[4].successors, [
             Edge { target: graph.exit, kind: EdgeKind::UnknownExit },
             Edge { target: NodeId(5), kind: EdgeKind::Normal },

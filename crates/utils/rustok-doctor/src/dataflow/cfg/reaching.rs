@@ -214,7 +214,7 @@ impl<'ast> Analysis<'ast> {
                     }
                     continue;
                 }
-                NodeKind::Call(_) | NodeKind::Await(_) | NodeKind::Opaque | NodeKind::Compound(_) | NodeKind::IteratorNext
+                NodeKind::Call(_) | NodeKind::Await(_) | NodeKind::Opaque | NodeKind::OpaqueMacro(_) | NodeKind::Compound(_) | NodeKind::IteratorNext
                 | NodeKind::Deferred | NodeKind::Try(_) => {
                     barrier[index] = true;
                     continue;

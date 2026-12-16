@@ -716,7 +716,7 @@ fn project_result_lifecycle(
                     match analysis.graph.hidden_consumer_on_route(node, exit, &reached, &mut work) {
                         Ok(false) => {
                             let excluded_calls = selected_call_expression(exit_expression).into_iter().collect::<Vec<_>>();
-                            match analysis.graph.barrier_on_route(node, exit, &analysis.barriers, &excluded_calls, &mut work) {
+                            match analysis.graph.barrier_on_route(node, exit, &analysis.barriers, &excluded_calls, true, &mut work) {
                                 Ok(false) => visit(expression, Some(exit_expression),
                                     root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))
                                         || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression)), exit_anchor),
@@ -784,7 +784,7 @@ fn project_result_lifecycle(
                     match analysis.graph.hidden_consumer_on_route(node, exit, &reachable, &mut work) {
                         Ok(false) => {
                             let excluded_calls = selected_call_expression(exit_expression).into_iter().collect::<Vec<_>>();
-                            match analysis.graph.barrier_on_route(node, exit, &analysis.barriers, &excluded_calls, &mut work) {
+                            match analysis.graph.barrier_on_route(node, exit, &analysis.barriers, &excluded_calls, true, &mut work) {
                                 Ok(false) => visit(expression, Some(exit_expression),
                                     root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))
                                         || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression)), exit_anchor),
@@ -824,18 +824,42 @@ pub(crate) fn visit_ordered_targets(
         if work.charge(analysis.root.uses.len()).is_err() { return true; }
         let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
             .map(|(index, usage)| (usage.path, index)).collect();
+        enum OperandResolution {
+            Proven((BindingId, DefinitionId, NodeId)),
+            Unsupported,
+            Incomplete,
+        }
         let operand = |expr: &syn::Expr, work: &mut QueryBudget|
-            -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::Error> {
+            -> Result<OperandResolution, super::Error> {
             work.charge(128)?;
-            let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
-            let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
+            let Some(syn::Expr::Path(path)) = transparent(expr, 128) else {
+                return Ok(OperandResolution::Unsupported);
+            };
+            let Some(&index) = paths.get(&std::ptr::from_ref(path)) else {
+                return Ok(OperandResolution::Incomplete);
+            };
             let usage = &analysis.root.uses[index];
-            let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
-            if usage.access != Access::Value { return Ok(None); }
-            let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
-            let (definitions, _) = analysis.reaching_at(node, binding, work)?;
-            if definitions.len() != 1 { return Ok(None); }
-            Ok(Some((binding, definitions[0], node)))
+            let binding = match usage.resolution {
+                Resolution::Local(binding) => binding,
+                Resolution::Unknown => return Ok(OperandResolution::Incomplete),
+                Resolution::Unbound => return Ok(OperandResolution::Unsupported),
+            };
+            if usage.access != Access::Value {
+                return Ok(OperandResolution::Unsupported);
+            }
+            let Some(node) = analysis.use_nodes[index] else {
+                return Ok(OperandResolution::Incomplete);
+            };
+            let (definitions, unknown) = analysis.reaching_at(node, binding, work)?;
+            if definitions.len() == 1 {
+                Ok(OperandResolution::Proven((binding, definitions[0], node)))
+            } else if unknown {
+                Ok(OperandResolution::Incomplete)
+            } else {
+                // A fully modeled merge is a known ambiguity, not a failed
+                // analysis and must not poison the completeness of other roots.
+                Ok(OperandResolution::Unsupported)
+            }
         };
         let mut guards = Vec::new();
         let mut operations = Vec::new();
@@ -848,16 +872,18 @@ pub(crate) fn visit_ordered_targets(
                 NodeKind::IfFalse(owner) => {
                     if let Some(target) = select_guard(owner) {
                         match operand(target, &mut work) {
-                            Ok(Some(identity)) => guards.push((id, *owner, identity, id, false)),
-                            Ok(None) => incomplete = true,
+                            Ok(OperandResolution::Proven(identity)) => guards.push((id, *owner, identity, id, false)),
+                            Ok(OperandResolution::Unsupported) => {}
+                            Ok(OperandResolution::Incomplete) => incomplete = true,
                             Err(_) => return true,
                         }
                     } else if let Some(decision) = select_decision(owner) {
                         // Resolve the decision at its condition operand,
                         // then recover the original validation argument.
                         let (decision_binding, version, decision_node) = match operand(decision, &mut work) {
-                            Ok(Some(identity)) => identity,
-                            Ok(None) => { incomplete = true; continue; }
+                            Ok(OperandResolution::Proven(identity)) => identity,
+                            Ok(OperandResolution::Unsupported) => continue,
+                            Ok(OperandResolution::Incomplete) => { incomplete = true; continue; }
                             Err(_) => return true,
                         };
                         let Some(definition) = analysis.definitions.get(version.0) else { return true; };
@@ -866,8 +892,9 @@ pub(crate) fn visit_ordered_targets(
                         let Some(value) = rhs(&node.kind, definition.kind) else { continue; };
                         let Some(target) = select_validation(value) else { continue; };
                         let identity = match operand(target, &mut work) {
-                            Ok(Some(identity)) => identity,
-                            Ok(None) => { incomplete = true; continue; }
+                            Ok(OperandResolution::Proven(identity)) => identity,
+                            Ok(OperandResolution::Unsupported) => continue,
+                            Ok(OperandResolution::Incomplete) => { incomplete = true; continue; }
                             Err(_) => return true,
                         };
                         if identity.0 == decision_binding { continue; }
@@ -881,8 +908,9 @@ pub(crate) fn visit_ordered_targets(
                 NodeKind::Try(expression) | NodeKind::Call(expression) => {
                     let Some(target) = select_operation(expression) else { continue; };
                     match operand(target, &mut work) {
-                        Ok(Some(identity)) => operations.push((id, *expression, identity)),
-                        Ok(None) => unresolved_operations = true,
+                        Ok(OperandResolution::Proven(identity)) => operations.push((id, *expression, identity)),
+                        Ok(OperandResolution::Unsupported) => {}
+                        Ok(OperandResolution::Incomplete) => unresolved_operations = true,
                         Err(_) => return true,
                     }
                 }
@@ -942,16 +970,20 @@ pub(crate) fn visit_ordered_targets(
                     // the target after validation. Exclude the selected sink
                     // and its own call node: they are the operation being reviewed.
                     let mut interrupted = false;
+                    let selected_sink_call = selected_call_expression(expression);
                     for (index, barrier) in analysis.barriers.iter().enumerate() {
                         if !barrier { continue; }
                         let effect = NodeId(index);
                         if effect == operation { continue; }
-                        if let NodeKind::Call(call) = &analysis.graph.nodes[index].kind
-                            && matches!(expression, syn::Expr::Try(value)
-                                if std::ptr::eq(*call, value.expr.as_ref()))
-                        {
-                            continue;
-                        }
+                        let selected_effect = match &analysis.graph.nodes[index].kind {
+                            NodeKind::Call(call) => selected_sink_call
+                                .is_some_and(|selected| std::ptr::eq(*call, selected)),
+                            NodeKind::Await(awaited) => selected_sink_call
+                                .zip(selected_call_expression(awaited))
+                                .is_some_and(|(selected, actual)| std::ptr::eq(selected, actual)),
+                            _ => false,
+                        };
+                        if selected_effect { continue; }
                         if work.charge(1).is_err() { return true; }
                         let after_guard = match analysis.graph.may_reach(continuation, effect, &mut work) {
                             Ok(value) => value,
@@ -973,8 +1005,9 @@ pub(crate) fn visit_ordered_targets(
                     let replacement = if Literal::from_expr(value).is_some() { true }
                     else {
                         match operand(value, &mut work) {
-                            Ok(Some((source, _, _))) => source != checked && source != target,
-                            Ok(None) => false,
+                            Ok(OperandResolution::Proven((source, _, _))) => source != checked && source != target,
+                            Ok(OperandResolution::Unsupported) => false,
+                            Ok(OperandResolution::Incomplete) => { incomplete = true; false }
                             Err(_) => return true,
                         }
                     };
@@ -1141,7 +1174,7 @@ pub(crate) fn visit_replaced_results(
             if !consumed {
                 match analysis.graph.hidden_consumer_on_route(definition.node, node, &reached, &mut work) {
                     Ok(false) => {
-                        match analysis.graph.barrier_on_route(definition.node, node, &analysis.barriers, &[], &mut work) {
+                        match analysis.graph.barrier_on_route(definition.node, node, &analysis.barriers, &[], true, &mut work) {
                             Ok(true) => continue,
                             Ok(false) => {}
                             Err(_) => return true,
@@ -1272,7 +1305,7 @@ pub(crate) fn visit_unused_derivation(
                 match analysis.graph.hidden_consumer_on_route(derived.node, sink_node, &reached, &mut work) {
                     Ok(false) => {
                         let excluded_calls = selected_call_expression(sink).into_iter().collect::<Vec<_>>();
-                        match analysis.graph.barrier_on_route(derived.node, sink_node, &analysis.barriers, &excluded_calls, &mut work) {
+                        match analysis.graph.barrier_on_route(derived.node, sink_node, &analysis.barriers, &excluded_calls, false, &mut work) {
                             Ok(false) => visit(source, sink, root.optional
                                 || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source))
                                 || analysis.root.optional_expressions.contains(&std::ptr::from_ref(sink))),
@@ -1638,7 +1671,7 @@ pub(crate) fn visit_ordered_mutations(
                     if node == first_node || !reached[node.0] { continue; }
                     let Some(value) = analysis.graph.node(node) else { return true; };
                     if node != entry && matches!(&value.kind, NodeKind::Call(_) | NodeKind::Await(_)
-                        | NodeKind::Try(_) | NodeKind::Opaque | NodeKind::Deferred
+                        | NodeKind::Try(_) | NodeKind::Opaque | NodeKind::OpaqueMacro(_) | NodeKind::Deferred
                         | NodeKind::Compound(_) | NodeKind::IteratorNext | NodeKind::FieldAssign(_))
                     {
                         intervening = true;
@@ -1861,7 +1894,7 @@ pub(crate) fn visit_success_before_mutations(
                     if current != sink_node && current != call_node && Some(current) != awaited_node {
                         let Some(value) = analysis.graph.node(current) else { return true; };
                         if matches!(&value.kind, NodeKind::Call(_) | NodeKind::Await(_)
-                            | NodeKind::Try(_) | NodeKind::Opaque | NodeKind::Deferred
+                            | NodeKind::Try(_) | NodeKind::Opaque | NodeKind::OpaqueMacro(_) | NodeKind::Deferred
                             | NodeKind::Compound(_) | NodeKind::IteratorNext | NodeKind::FieldAssign(_)) {
                             intervening = true;
                             break;
@@ -2043,7 +2076,7 @@ pub(crate) fn visit_unclassified_retries(
                     selected_call_expression(&owner.cond),
                     selected_call_expression(retry_core),
                 ].into_iter().flatten().collect::<Vec<_>>();
-                match analysis.graph.barrier_on_route(source_call, retry_node, &analysis.barriers, &excluded_calls, &mut work) {
+                match analysis.graph.barrier_on_route(source_call, retry_node, &analysis.barriers, &excluded_calls, false, &mut work) {
                     Ok(false) => {}
                     Ok(true) => continue,
                     Err(_) => return true,
