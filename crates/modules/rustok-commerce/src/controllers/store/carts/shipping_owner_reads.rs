@@ -3,7 +3,7 @@ use rustok_cart::in_process_cart_storefront_port;
 use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_fulfillment::{
     ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
-    ShippingOptionReadPort,
+    ShippingOptionReadPort, dto::ShippingOptionResponse,
 };
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
@@ -192,8 +192,27 @@ async fn enrich_storefront_cart_in_channel(
     cart: CartResponse,
     public_channel_slug: Option<&str>,
 ) -> HttpResult<CartResponse> {
-    let cart_id = cart.id;
-    let options = shipping_option_read_port
+    let options = list_cart_shipping_options(
+        shipping_option_read_port,
+        tenant_id,
+        context,
+        requested_locale,
+        tenant_default_locale,
+        cart.id,
+    )
+    .await?;
+    Ok(apply_cart_shipping_options(cart, options, public_channel_slug))
+}
+
+async fn list_cart_shipping_options(
+    shipping_option_read_port: &dyn ShippingOptionReadPort,
+    tenant_id: Uuid,
+    context: PortContext,
+    requested_locale: &str,
+    tenant_default_locale: &str,
+    cart_id: Uuid,
+) -> HttpResult<Vec<ShippingOptionResponse>> {
+    shipping_option_read_port
         .list_shipping_option_projections(
             context.clone(),
             ListShippingOptionProjectionsRequest {
@@ -210,8 +229,14 @@ async fn enrich_storefront_cart_in_channel(
                 tenant_id,
                 cart_id,
             )
-        })?;
+        })
+}
 
+fn apply_cart_shipping_options(
+    cart: CartResponse,
+    options: Vec<ShippingOptionResponse>,
+    public_channel_slug: Option<&str>,
+) -> CartResponse {
     let mut cart =
         enrich_cart_delivery_groups_from_options(cart, options, public_channel_slug);
 
@@ -234,7 +259,7 @@ async fn enrich_storefront_cart_in_channel(
         cart.selected_shipping_option_id = selected_id;
     }
 
-    Ok(cart)
+    cart
 }
 
 async fn validate_selected_shipping_option(
@@ -423,20 +448,39 @@ pub(super) async fn apply_cart_context_patch(
     )
     .await
     .map_err(rustok_web::port_error_to_http_error)?;
+    // Read the response options before the write, using the same Channel observation
+    // as selection validation. No provider call is needed after Cart has committed.
+    let options = if target.delivery_groups.is_empty() {
+        Vec::new()
+    } else {
+        let mut context = shipping_read_context(
+            tenant_id,
+            request_context,
+            auth,
+            cart.id,
+            "shipping-options-list",
+        );
+        context.channel = public_channel_slug.clone();
+        list_cart_shipping_options(
+            shipping_option_read_port,
+            tenant_id,
+            context,
+            target.locale_code.as_deref().unwrap_or(&request_context.locale),
+            tenant_default_locale,
+            cart.id,
+        )
+        .await?
+    };
     let storefront_port = in_process_cart_storefront_port(db.clone());
     let updated_cart = storefront_port
         .update_storefront_context(write_context, command)
         .await
         .map_err(rustok_web::port_error_to_http_error)?;
-    let updated_cart = enrich_storefront_cart(
-        shipping_option_read_port,
-        tenant_id,
-        request_context,
-        auth,
-        tenant_default_locale,
+    let updated_cart = apply_cart_shipping_options(
         updated_cart,
-    )
-    .await?;
+        options,
+        public_channel_slug.as_deref(),
+    );
 
     Ok(StoreCartResponse {
         cart: updated_cart,

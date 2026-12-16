@@ -306,18 +306,28 @@ impl CommerceCartMutation {
         )
         .await
         .map_err(super::typed_reprice_helper::cart_context_preparation_error)?;
+        let options = if target.delivery_groups.is_empty() {
+            Vec::new()
+        } else {
+            super::typed_shipping_enrichment_helper::load_cart_shipping_options(
+                db,
+                tenant_id,
+                &target,
+                target.locale_code.as_deref().unwrap_or(&request_context.locale),
+                tenant.default_locale.as_str(),
+                public_channel_slug.as_deref(),
+            )
+            .await?
+        };
         let updated = cart_storefront_port
             .update_storefront_context(write_context, command)
             .await
             .map_err(cart_port_error)?;
-        let updated = enrich_storefront_cart(
-            db,
-            tenant_id,
-            request_context,
-            tenant.default_locale.as_str(),
+        let updated = crate::storefront_shipping::enrich_cart_delivery_groups_from_options(
             updated,
-        )
-        .await?;
+            options,
+            public_channel_slug.as_deref(),
+        );
 
         Ok(GqlStoreCart {
             cart: updated.into(),

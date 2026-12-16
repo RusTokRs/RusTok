@@ -252,7 +252,7 @@ for (const [value, label] of [
     "super::super::storefront_public_channel_slug_for_cart(&cart, request_context)",
     "effective channel",
   ],
-  ["let cart_id = cart.id;", "cart identity capture"],
+  ["        cart.id,", "cart identity supplied to option read"],
   ['"shipping-options-list"', "list operation label"],
   [".list_shipping_option_projections(", "typed owner list call"],
   ["context.clone(),", "owner context forwarding"],
@@ -520,8 +520,8 @@ requireCount(
 requireCount(
   helpers,
   /shipping_read_context\(/g,
-  4,
-  "context builder, Channel admission, and Fulfillment contexts",
+  5,
+  "context builder and contexts for cart read, update and validation",
 );
 requireCount(
   shipping,

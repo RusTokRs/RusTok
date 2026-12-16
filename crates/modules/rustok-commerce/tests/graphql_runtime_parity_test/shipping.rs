@@ -991,7 +991,7 @@ async fn storefront_graphql_shipping_options_reject_foreign_customer_cart_access
 
 #[tokio::test]
 async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without_page_scope() {
-    let (db, _, carts) = setup().await;
+    let (db, catalog, carts) = setup().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
     let channel_id = Uuid::new_v4();
@@ -1016,13 +1016,20 @@ async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without
         )
         .await
         .unwrap();
+    let actor = Uuid::new_v4();
+    let product = catalog
+        .create_product(tenant_id, actor, create_product_input())
+        .await
+        .unwrap();
+    let product = catalog.publish_product(tenant_id, actor, product.id).await.unwrap();
+    let variant_id = product.variants[0].id;
     carts
         .add_line_item(
             tenant_id,
             cart.id,
             AddCartLineItemInput {
-                product_id: None,
-                variant_id: None,
+                product_id: Some(product.id),
+                variant_id: Some(variant_id),
                 fulfillment_requirement: CartLineFulfillmentRequirement::Physical,
                 shipping_profile_slug: None,
                 sku: None,
@@ -1086,6 +1093,27 @@ async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
         response.data.into_json().unwrap()["storefrontCart"]["deliveryGroups"][0]["availableShippingOptions"],
+        serde_json::json!([{"id": option.id}]),
+    );
+
+    let update = format!(
+        r#"mutation {{ updateStorefrontCartContext(
+            cartId: "{}",
+            input: {{ selectedShippingOptionId: "{}" }}
+        ) {{ cart {{ deliveryGroups {{ selectedShippingOptionId availableShippingOptions {{ id }} }} }} }} }}"#,
+        cart.id, option.id,
+    );
+    let response = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        schema.execute(Request::new(update)),
+    )
+    .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let updated = response.data.into_json().unwrap();
+    let group = &updated["updateStorefrontCartContext"]["cart"]["deliveryGroups"][0];
+    assert_eq!(group["selectedShippingOptionId"], serde_json::json!(option.id));
+    assert_eq!(
+        group["availableShippingOptions"],
         serde_json::json!([{"id": option.id}]),
     );
 
