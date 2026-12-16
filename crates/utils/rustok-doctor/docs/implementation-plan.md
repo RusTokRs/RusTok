@@ -1803,3 +1803,43 @@ verification until actual execution or maintainer-provided results exist.
 - Formatting remains blocked by 7,676 repository-wide rustfmt diffs; no
   mass-formatting was applied. Stable, Rust 1.100.1, and Clippy checks from
   run `49730510090` were still in progress at this checkpoint.
+
+## Selected corpus results and Syn 3 verification — 2026-12-16
+
+- CI run `49731012495` on `fbd0b6a8` completed the dedicated RusToK Doctor job
+  successfully under Rust `1.100.1` with `RUSTFLAGS=-Dwarnings`.
+  Library tests: **276 passed, 0 failed, 1 ignored**; CLI: **50 passed,
+  0 failed, 1 ignored**; hygiene examples: **108 passed, 0 failed**;
+  logic: **30 passed, 0 failed**.
+- `cargo test --locked -p rustok-doctor` compiles the crate against workspace
+  Syn `3.0.10`. The guarded-pattern collector using `syn::Pat::Guard` and
+  its regression test are included in this passing build. No remaining Syn 3
+  compile incompatibility was observed in the Doctor package.
+- The former lockfile drift is resolved and verified by the same
+  `--locked` build: the `icu_list` entry in `Cargo.lock` includes its
+  `serde` dependency (lock update `aaa5bae8`).
+- The observation-only `compare_selected_repository_corpus` run completed
+  for all 15 selected files. No file had a parse failure or invalid comparison.
+  Across the eight D04 rules there were no shared, legacy-only, unassessed, or
+  preview-only keys. The SQL migration file had 25 excluded SQL occurrences.
+- Coverage is not ready for acceptance: validation preview is incomplete in
+  `consumers.rs`, `idempotency.rs`, `migration.rs`,
+  `category_presentation.rs`, and `owner_category_sync.rs`; SQL preview is
+  incomplete in `migration.rs`. Every one of the eight rules remains blocked
+  by the absence of a non-control shared positive. The validation rules also
+  remain blocked by five incomplete files; SQL remains blocked by the one
+  incomplete migration file. This is not evidence of parity or production
+  readiness. No producer switch or production activation is approved.
+- D04.2 remains unchecked: the package tests are green, but a separate
+  `cargo check -p rustok-doctor`, scoped Doctor Clippy, and the repository
+  remediation gate have not been confirmed. Workspace-wide check and Clippy
+  failures are not substitutes: the observed failures include an unused
+  `TransactionTrait` import in `rustok-channel` and a
+  `collapsible_if` lint in `rustok-notifications`, outside this task.
+- Workspace Formatting still reports 818 paths, including 27 Doctor paths;
+  this is not a scoped Doctor formatting result. Do not mass-format the
+  workspace or unrelated modules.
+- Next: expose stage-level reasons for validation/SQL incompleteness in the
+  observation report, then add representative non-control source files with
+  real legacy positives. Review every delta before changing any resource limit,
+  approving a rule, or changing the production producer.
