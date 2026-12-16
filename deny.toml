@@ -2,7 +2,6 @@
 db-urls = ["https://github.com/RustSec/advisory-db"]
 unmaintained = "workspace"
 unsound = "workspace"
-git-fetch-with-cli = true
 # Advisory exceptions must be time-bounded and registered in
 # docs/security/advisory-exceptions.md.
 ignore = [
