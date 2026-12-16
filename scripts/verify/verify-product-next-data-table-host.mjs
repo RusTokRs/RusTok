@@ -168,6 +168,19 @@ export function collectSources(root) {
 const isHostPrimitive = (relative) =>
   HOST_PRIMITIVE_DIRS.some((prefix) => relative.startsWith(prefix));
 
+/** A verified last-page calculation must reject empty totals and invalid page sizes before division. */
+function rejectsInvalidPageBoundsBeforeDivision(content, offset) {
+  const functionStart = content.lastIndexOf("function ", offset);
+  if (functionStart < 0) return false;
+  const bodyStart = content.indexOf("{", functionStart);
+  if (bodyStart < 0 || bodyStart >= offset) return false;
+  const prefix = content.slice(bodyStart + 1, offset);
+  const guard = prefix.match(/if\s*\(([\s\S]*?)\)\s*return\s+null\s*;/);
+  return guard !== null &&
+    /\bperPage\s*<\s*1\b/.test(guard[1]) &&
+    /\btotal\s*<\s*1\b/.test(guard[1]);
+}
+
 /** All rules; returns a list of human readable failures (empty means the gate passes). */
 export function evaluateHostRules({ files, manifests }) {
   const failures = [];
@@ -214,14 +227,17 @@ export function evaluateHostRules({ files, manifests }) {
         ...content.matchAll(
           /Math\.ceil\(\s*[A-Za-z_$][\w$.]*\s*\/\s*(?:pageSize|perPage|page_size)\b/g,
         ),
-      ].some(
-        (match) => !content.slice(Math.max(0, match.index - 14), match.index).includes("Math.max(1, "),
-      ),
+      ].some((match) => {
+        const preceding = content.slice(Math.max(0, match.index - 40), match.index);
+        const hasMinimumPageFloor = /Math\.max\(\s*1\s*,\s*$/.test(preceding);
+        return !hasMinimumPageFloor &&
+          !rejectsInvalidPageBoundsBeforeDivision(content, match.index);
+      }),
     )
     .map(([relative]) => relative);
   for (const relative of unflooredPageCount) {
     failures.push(
-      `${relative}: divides by a page size without a floor, so an empty list reports zero pages`,
+      relative + ": page-count division must clamp to one page or reject empty totals and invalid page sizes before division",
     );
   }
 
@@ -267,12 +283,16 @@ export function evaluateHostRules({ files, manifests }) {
     if (!staticHost.includes(marker)) failures.push(`${STATIC_HOST}: missing ${marker}`);
   }
   const sharedGrid = source(REACT_GRID) ?? "";
-  for (const marker of [
-    "export function DataTableStatic",
-    "emptyState",
-    "colSpan={Math.max(1, columns.length)}",
-  ]) {
-    if (!sharedGrid.includes(marker)) failures.push(`${REACT_GRID}: missing ${marker}`);
+  for (const marker of ["export function DataTableStatic", "emptyState"]) {
+    if (!sharedGrid.includes(marker)) failures.push(REACT_GRID + ": missing " + marker);
+  }
+  const hasBulkAwareColSpan =
+    /const\s+colSpan\s*=\s*Math\.max\(\s*1\s*,\s*columns\.length\s*\+\s*\(\s*bulk\s*\?\s*1\s*:\s*0\s*\)\s*\)\s*;/.test(sharedGrid);
+  const colSpanUses = [...sharedGrid.matchAll(/colSpan=\{\s*colSpan\s*\}/g)].length;
+  if (!hasBulkAwareColSpan || colSpanUses < 2) {
+    failures.push(
+      REACT_GRID + ": empty and expanded rows must span visible columns and the optional bulk-selection column",
+    );
   }
   const hostIndex = source(HOST_INDEX) ?? "";
   for (const exportLine of ["./data-table-shell", "./data-table-static"]) {

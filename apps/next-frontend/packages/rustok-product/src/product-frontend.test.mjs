@@ -233,6 +233,7 @@ test("catalog page routes use whole GraphQL Int values and recover after pages d
 });
 
 test("numbered catalog jumps require a consistent bounded owner slice", () => {
+  assert.equal(verifiedCatalogLastPage(1, 12, 0, true, 1), null);
   assert.equal(verifiedCatalogLastPage(5, 12, 120, true, 12), 10);
   assert.equal(verifiedCatalogLastPage(3, 12, 25, false, 1), 3);
   assert.equal(verifiedCatalogLastPage(3, 12, 25, true, 1), null);
