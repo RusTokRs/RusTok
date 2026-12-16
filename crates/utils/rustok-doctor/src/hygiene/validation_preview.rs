@@ -1411,13 +1411,13 @@ fn range_contains(outer: &Range<usize>, inner: &Range<usize>) -> bool {
 
 // The CFG preview must preserve the exact legacy statement-shape contract
 // until each rule is independently approved for producer cutover.
-fn legacy_pair_keys(file: &syn::File, map: &SourceMap) -> LegacyPairKeys {
-    struct Collector<'a> {
-        map: &'a SourceMap,
+fn legacy_pair_keys(file: &syn::File, map: &SourceMap<'_>) -> LegacyPairKeys {
+    struct Collector<'map, 'source> {
+        map: &'map SourceMap<'source>,
         pairs: LegacyPairKeys,
     }
 
-    impl<'ast> Visit<'ast> for Collector<'_> {
+    impl<'ast, 'map, 'source> Visit<'ast> for Collector<'map, 'source> {
         fn visit_block(&mut self, block: &'ast syn::Block) {
             for pair in block.stmts.windows(2) {
                 if let Some((source, replacement)) =

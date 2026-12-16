@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
-    Analysis, DefinitionId, Error, FileFlow, NodeId, NodeKind, QueryBudget, UseLink,
+    Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget, UseLink,
     evidence::{Evidence, EvidenceError}, transfer::{Mutation, Transfers, rhs},
 };
 use crate::dataflow::{Classification, GuardOutcome, GuardSink, MutationPolicy, TargetRelation, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};

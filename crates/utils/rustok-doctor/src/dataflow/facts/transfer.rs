@@ -307,24 +307,6 @@ impl<P: Clone + Ord> State<Literal, P> {
         Ok(())
     }
 
-    // Follow nested references and cycles without assuming that an unknown
-    // intermediate reference has no targets. Include the argument itself.
-    fn referenced_places(&self, binding: BindingId) -> Option<Vec<BindingId>> {
-        let facts = self.facts.as_ref()?;
-        let mut visited = BTreeSet::from([binding]);
-        let mut pending = VecDeque::from([binding]);
-        while let Some(current) = pending.pop_front() {
-            let value = facts.get(&current)?;
-            let Aliases::Local(targets) = &value.aliases else { return None; };
-            for &target in targets {
-                if visited.insert(target) {
-                    pending.push_back(target);
-                }
-            }
-        }
-        Some(visited.into_iter().collect())
-    }
-
     // Build a bounded reverse alias index from existing sparse entries.
     // Visit each connected local once. Unknown observers may be affected
     // by any seed, and their dependents must also be weakened. Otherwise

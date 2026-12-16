@@ -4,7 +4,7 @@
 
 pub(super) mod transfer;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{bindings::BindingId, cfg::reaching::DefinitionId};
 
@@ -318,6 +318,24 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
         self.facts.as_ref().map(|facts| {
             facts.get(&binding).map_or_else(Origins::unknown, |value| value.origins.clone())
         })
+    }
+
+    // Follow nested references and cycles without assuming that an unknown
+    // intermediate reference has no targets. Include the argument itself.
+    fn referenced_places(&self, binding: BindingId) -> Option<Vec<BindingId>> {
+        let facts = self.facts.as_ref()?;
+        let mut visited = BTreeSet::from([binding]);
+        let mut pending = VecDeque::from([binding]);
+        while let Some(current) = pending.pop_front() {
+            let value = facts.get(&current)?;
+            let Aliases::Local(targets) = &value.aliases else { return None; };
+            for &target in targets {
+                if visited.insert(target) {
+                    pending.push_back(target);
+                }
+            }
+        }
+        Some(visited.into_iter().collect())
     }
 
     /// Positive local reference evidence only. A missing edge is not

@@ -246,7 +246,7 @@ impl Evidence {
         let sink = analysis.use_nodes.get(self.sink).copied().flatten()
             .ok_or(EvidenceError::InvalidIdentity)?;
         work.charge(guard.successors.len())?;
-        if !matches!(&guard.kind, NodeKind::Condition(_) | NodeKind::Pattern(_))
+        if !matches!(&guard.kind, NodeKind::Condition(_) | NodeKind::Pattern)
             || !guard.successors.iter().any(|edge| edge.target == successor
                 && matches!(edge.kind, EdgeKind::True | EdgeKind::False | EdgeKind::Match | EdgeKind::NoMatch))
             || !graph.may_reach(graph.entry, node, work)?
