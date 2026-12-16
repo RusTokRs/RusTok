@@ -429,7 +429,8 @@ fn collect_mapping_arms<'ast>(
                 return;
             }
             self.remaining -= 1;
-            if arm.attrs.is_empty() && arm.guard.is_none()
+            // Syn 3 stores the match guard in the pattern itself.
+            if arm.attrs.is_empty() && !matches!(&arm.pat, syn::Pat::Guard(_))
                 && let Some((sink, argument)) = (self.select)(arm)
             {
                 self.pairs.push((&arm.pat, sink, argument));
@@ -2867,6 +2868,27 @@ fn list(tenant_id: Id, page: Page) {
     let (excluded, _) = forwarding_preview(Path::new("tests/service.rs"), source);
     assert_eq!(excluded.len(), 1);
     assert!(excluded[0].excluded);
+}
+
+#[test]
+fn mapping_arm_collection_excludes_guarded_patterns() {
+    let file = syn::parse_file(
+        "fn f(value: Error, allowed: bool) {
+            match value {
+                Error::Forbidden if allowed => Error::NotFound,
+                Error::Unauthorized => Error::NotFound,
+                _ => Error::Other,
+            }
+        }",
+    )
+    .unwrap();
+    let (pairs, incomplete) =
+        collect_mapping_arms(&file, |arm| Some((arm.body.as_ref(), arm.body.as_ref())));
+    assert!(!incomplete);
+    assert_eq!(pairs.len(), 2);
+    assert!(matches!(pairs[0].0, syn::Pat::Path(pattern)
+        if pattern.path.segments.last().is_some_and(|segment| segment.ident == "Unauthorized")));
+    assert!(matches!(pairs[1].0, syn::Pat::Wild(_)));
 }
 
 #[test]
