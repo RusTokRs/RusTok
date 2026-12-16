@@ -606,6 +606,17 @@ pub(crate) fn visit_results_before_success(
         })
 }
 
+fn selected_call_expression(expression: &syn::Expr) -> Option<&syn::Expr> {
+    match expression {
+        syn::Expr::Call(_) | syn::Expr::MethodCall(_) => Some(expression),
+        syn::Expr::Paren(value) => selected_call_expression(&value.expr),
+        syn::Expr::Group(value) => selected_call_expression(&value.expr),
+        syn::Expr::Try(value) => selected_call_expression(&value.expr),
+        syn::Expr::Unary(value) => selected_call_expression(&value.expr),
+        _ => None,
+    }
+}
+
 fn project_result_lifecycle(
     file: &syn::File,
     mut select: impl FnMut(&syn::Expr) -> bool,
@@ -701,9 +712,16 @@ fn project_result_lifecycle(
                         Err(_) => return true,
                     }
                     match analysis.graph.hidden_consumer_on_route(node, exit, &reached, &mut work) {
-                        Ok(false) => visit(expression, Some(exit_expression),
-                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))
-                                || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression)), exit_anchor),
+                        Ok(false) => {
+                            let excluded_calls = selected_call_expression(exit_expression).into_iter().collect::<Vec<_>>();
+                            match analysis.graph.barrier_on_route(node, exit, &analysis.barriers, &excluded_calls, &mut work) {
+                                Ok(false) => visit(expression, Some(exit_expression),
+                                    root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))
+                                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression)), exit_anchor),
+                                Ok(true) => {}
+                                Err(_) => return true,
+                            }
+                        }
                         Ok(true) => incomplete = true,
                         Err(_) => return true,
                     }
@@ -734,11 +752,11 @@ fn project_result_lifecycle(
                     Ok(false) => continue,
                     Err(_) => return true,
                 }
-                let Some(state) = solution.at(exit) else { return true; };
-                if work.charge(state.entries() + 1).is_err() { return true; }
-                let Some(origins) = state.origins_for(binding) else { continue; };
-                let Some(origin) = origins.known() else { continue; };
-                if origin != definition { continue; }
+                let (reaching, _) = match analysis.reaching_at(exit, binding, &mut work) {
+                    Ok(value) => value,
+                    Err(_) => return true,
+                };
+                if reaching.len() != 1 || reaching[0] != definition { continue; }
                 // Any modeled consumer on a route to this success suppresses
                 // the narrow candidate. We do not infer that a read enforces
                 // validation. Unmapped reads prevent a complete query.
@@ -762,8 +780,16 @@ fn project_result_lifecycle(
                 }
                 if !consumed {
                     match analysis.graph.hidden_consumer_on_route(node, exit, &reachable, &mut work) {
-                        Ok(false) => visit(expression, Some(exit_expression),
-                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression)), exit_anchor),
+                        Ok(false) => {
+                            let excluded_calls = selected_call_expression(exit_expression).into_iter().collect::<Vec<_>>();
+                            match analysis.graph.barrier_on_route(node, exit, &analysis.barriers, &excluded_calls, &mut work) {
+                                Ok(false) => visit(expression, Some(exit_expression),
+                                    root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))
+                                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression)), exit_anchor),
+                                Ok(true) => {}
+                                Err(_) => return true,
+                            }
+                        }
                         Ok(true) => incomplete = true,
                         Err(_) => return true,
                     }
@@ -797,7 +823,7 @@ pub(crate) fn visit_ordered_targets(
         let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
             .map(|(index, usage)| (usage.path, index)).collect();
         let operand = |expr: &syn::Expr, work: &mut QueryBudget|
-            -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::GraphError> {
+            -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::Error> {
             work.charge(128)?;
             let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
             let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
@@ -805,13 +831,9 @@ pub(crate) fn visit_ordered_targets(
             let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
             if usage.access != Access::Value { return Ok(None); }
             let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
-            let Some(state) = solution.at(node) else { return Ok(None); };
-            work.charge(state.entries() + 1)?;
-            let Some(origins) = state.origins_for(binding) else { return Ok(None); };
-            // A target relation requires a proven singleton, not one known
-            // candidate alongside an unmodeled alternative.
-            let Some(id) = origins.known() else { return Ok(None); };
-            Ok(Some((binding, id, node)))
+            let (definitions, _) = analysis.reaching_at(node, binding, work)?;
+            if definitions.len() != 1 { return Ok(None); }
+            Ok(Some((binding, definitions[0], node)))
         };
         let mut guards = Vec::new();
         let mut operations = Vec::new();
@@ -988,11 +1010,11 @@ pub(crate) fn visit_ordered_targets(
                     }
                     let Some(state) = solution.at(target_node) else { return true; };
                     if work.charge(state.entries() + 1).is_err() { return true; }
-                    // The checked definition must still be a singleton
-                    // candidate. Do not pair a stale or out-of-scope check.
-                    let Some(origins) = state.origins_for(checked) else { continue; };
-                    let Some(origin) = origins.known() else { continue; };
-                    if origin != checked_definition { continue; }
+                    let (checked_definitions, _) = match analysis.reaching_at(target_node, checked, &mut work) {
+                        Ok(value) => value,
+                        Err(_) => return true,
+                    };
+                    if checked_definitions.len() != 1 || checked_definitions[0] != checked_definition { continue; }
                     if state.observed_reference_overlap(checked, target) { continue; }
                     // A separate compatible rejecting check of the actual
                     // target can make the earlier different-target check
@@ -1041,6 +1063,7 @@ pub(crate) fn visit_replaced_results(
     mut replacement: impl FnMut(&syn::Expr) -> bool,
     mut visit: impl FnMut(&syn::Expr, &syn::Expr, proc_macro2::Span, bool),
 ) -> bool {
+    use syn::spanned::Spanned;
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<()>::solve(&flow);
     let mut incomplete = solved.incomplete;
@@ -1072,15 +1095,17 @@ pub(crate) fn visit_replaced_results(
                 };
                 if let Some(previous) = previous {
                     let Some(anchor) = node.origin else { incomplete = true; continue; };
-                    replacements.push((definition.node, previous, value, anchor));
+                    replacements.push((definition.node, previous, value, anchor, definition.kind));
                 }
             }
         }
-        for (node, previous, value, anchor) in replacements {
-            let Some(state) = solution.at(node) else { return true; };
-            if work.charge(state.entries() + 1).is_err() { return true; }
-            let Some(origins) = state.origins_for(previous) else { continue; };
-            let Some(id) = origins.known() else { continue; };
+        for (node, previous, value, anchor, replacement_kind) in replacements {
+            let (definitions, _) = match analysis.reaching_at(node, previous, &mut work) {
+                Ok(value) => value,
+                Err(_) => return true,
+            };
+            if definitions.len() != 1 { continue; }
+            let id = definitions[0];
             let Some(&source) = sources.get(id) else { continue; };
             let Some(definition) = analysis.definitions.get(id.0) else { return true; };
             match analysis.graph.dominates(definition.node, node, &mut work) {
@@ -1114,7 +1139,21 @@ pub(crate) fn visit_replaced_results(
             }
             if !consumed {
                 match analysis.graph.hidden_consumer_on_route(definition.node, node, &reached, &mut work) {
-                    Ok(false) => visit(source, value, anchor, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(value))),
+                    Ok(false) => {
+                        match analysis.graph.barrier_on_route(definition.node, node, &analysis.barriers, &[], &mut work) {
+                            Ok(true) => continue,
+                            Ok(false) => {}
+                            Err(_) => return true,
+                        }
+                        let anchor = if replacement_kind == super::DefinitionKind::Declaration {
+                            source.span()
+                        } else {
+                            anchor
+                        };
+                        visit(source, value, anchor, root.optional
+                            || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source))
+                            || analysis.root.optional_expressions.contains(&std::ptr::from_ref(value)));
+                    }
                     Ok(true) => incomplete = true,
                     Err(_) => return true,
                 }
@@ -1146,7 +1185,7 @@ pub(crate) fn visit_unused_derivation(
         let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
             .map(|(index, usage)| (usage.path, index)).collect();
         let operand = |expr: &syn::Expr, work: &mut QueryBudget|
-            -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::GraphError> {
+            -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::Error> {
             work.charge(128)?;
             let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
             let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
@@ -1154,11 +1193,9 @@ pub(crate) fn visit_unused_derivation(
             let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
             if usage.access != Access::Value { return Ok(None); }
             let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
-            let Some(state) = solution.at(node) else { return Ok(None); };
-            work.charge(state.entries() + 1)?;
-            let Some(origins) = state.origins_for(binding) else { return Ok(None); };
-            let Some(id) = origins.known() else { return Ok(None); };
-            Ok(Some((binding, id, node)))
+            let (definitions, _) = analysis.reaching_at(node, binding, work)?;
+            if definitions.len() != 1 { return Ok(None); }
+            Ok(Some((binding, definitions[0], node)))
         };
         let mut sources = Vec::new();
         let mut sinks = Vec::new();
@@ -1211,9 +1248,11 @@ pub(crate) fn visit_unused_derivation(
                 }
                 let Some(state) = solution.at(target_node) else { return true; };
                 if work.charge(state.entries() + 1).is_err() { return true; }
-                let Some(origins) = state.origins_for(derived.binding) else { continue; };
-                let Some(origin) = origins.known() else { continue; };
-                if origin != derived_id { continue; }
+                let (definitions, _) = match analysis.reaching_at(target_node, derived.binding, &mut work) {
+                    Ok(value) => value,
+                    Err(_) => return true,
+                };
+                if definitions.len() != 1 || definitions[0] != derived_id { continue; }
                 if state.observed_reference_overlap(original, derived.binding) { continue; }
                 let mut consumed = false;
                 for (index, usage) in analysis.root.uses.iter().enumerate() {
@@ -1235,9 +1274,16 @@ pub(crate) fn visit_unused_derivation(
                 }
                 if consumed { continue; }
                 match analysis.graph.hidden_consumer_on_route(derived.node, sink_node, &reached, &mut work) {
-                    Ok(false) => visit(source, sink, root.optional
-                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source))
-                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(sink))),
+                    Ok(false) => {
+                        let excluded_calls = selected_call_expression(sink).into_iter().collect::<Vec<_>>();
+                        match analysis.graph.barrier_on_route(derived.node, sink_node, &analysis.barriers, &excluded_calls, &mut work) {
+                            Ok(false) => visit(source, sink, root.optional
+                                || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source))
+                                || analysis.root.optional_expressions.contains(&std::ptr::from_ref(sink))),
+                            Ok(true) => {}
+                            Err(_) => return true,
+                        }
+                    }
                     Ok(true) => incomplete = true,
                     Err(_) => return true,
                 }
@@ -1535,8 +1581,8 @@ pub(crate) fn visit_ordered_mutations(
             let Resolution::Local(binding) = occurrence.resolution else { return Ok(None); };
             if occurrence.access != Access::Value { return Ok(None); }
             let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
-            let UseLink::Reached { definitions, unknown } = &analysis.uses[index] else { return Ok(None); };
-            if *unknown || definitions.len() != 1 { return Ok(None); }
+            let UseLink::Reached { definitions, .. } = &analysis.uses[index] else { return Ok(None); };
+            if definitions.len() != 1 { return Ok(None); }
             Ok(Some((binding, definitions[0], node)))
         };
 
@@ -1876,8 +1922,8 @@ pub(crate) fn visit_unclassified_retries(
             let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
             if usage.access == Access::Write { return Ok(None); }
             let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
-            let UseLink::Reached { definitions, unknown } = &analysis.uses[index] else { return Ok(None); };
-            if *unknown || definitions.len() != 1 { return Ok(None); }
+            let UseLink::Reached { definitions, .. } = &analysis.uses[index] else { return Ok(None); };
+            if definitions.len() != 1 { return Ok(None); }
             Ok(Some((binding, definitions[0], node, index)))
         };
         let mut sources = Vec::new();
@@ -1995,6 +2041,15 @@ pub(crate) fn visit_unclassified_retries(
                 match analysis.graph.hidden_consumer_on_route(source_call, checked.2, &reached, &mut work) {
                     Ok(false) => {}
                     Ok(true) => { incomplete = true; continue; }
+                    Err(_) => return true,
+                }
+                let excluded_calls = [
+                    selected_call_expression(checked_expr),
+                    selected_call_expression(retry_core),
+                ].into_iter().flatten().collect::<Vec<_>>();
+                match analysis.graph.barrier_on_route(source_call, retry_node, &analysis.barriers, &excluded_calls, &mut work) {
+                    Ok(false) => {}
+                    Ok(true) => continue,
                     Err(_) => return true,
                 }
                 visit(source_expr, retry_expr, target_same, receiver_same,

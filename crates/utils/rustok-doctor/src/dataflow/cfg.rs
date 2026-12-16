@@ -245,9 +245,68 @@ impl<'ast> Graph<'ast> {
         Ok(self.reachable(definition, Some(check), work)?[usage.0])
     }
 
-    /// A macro, deferred body or other opaque syntax may hide a local
-    /// read. Walk only predecessors on routes from the selected source.
-    /// No capture or macro-expansion claim is made.
+    /// Find any modeled effect barrier on a path from `from` to `to`.
+    /// Selected endpoint calls can be excluded because their own effects are
+    /// part of the rule's operation, not an intervening mutation.
+    fn barrier_on_route(
+        &self,
+        from: NodeId,
+        to: NodeId,
+        barriers: &[bool],
+        excluded_calls: &[&syn::Expr],
+        work: &mut QueryBudget,
+    ) -> Result<bool, GraphError> {
+        let count = self.nodes.len();
+        if barriers.len() != count || self.node(from).is_none() || self.node(to).is_none() {
+            return Err(GraphError::InvalidNode);
+        }
+        work.charge(count)?;
+        let mut reaches_to = vec![false; count];
+        let mut pending = vec![to];
+        reaches_to[to.0] = true;
+        while let Some(node) = pending.pop() {
+            work.charge(1)?;
+            for edge in self.predecessors(node)? {
+                work.charge(1)?;
+                if !reaches_to[edge.target.0] {
+                    reaches_to[edge.target.0] = true;
+                    pending.push(edge.target);
+                }
+            }
+        }
+        if !reaches_to[from.0] {
+            return Ok(false);
+        }
+        let mut seen = vec![false; count];
+        let mut pending = vec![from];
+        seen[from.0] = true;
+        while let Some(node) = pending.pop() {
+            work.charge(1)?;
+            if node != from && node != to && barriers[node.0] {
+                let selected_call = match &self.nodes[node.0].kind {
+                    NodeKind::Call(call) => excluded_calls.iter()
+                        .any(|excluded| std::ptr::eq(*call, *excluded)),
+                    _ => false,
+                };
+                if !selected_call {
+                    return Ok(true);
+                }
+            }
+            for edge in &self.nodes[node.0].successors {
+                work.charge(1)?;
+                let next = edge.target;
+                if reaches_to[next.0] && !seen[next.0] {
+                    seen[next.0] = true;
+                    pending.push(next);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// A macro with tokens can mention a local that is invisible to
+    /// ordinary traversal. A zero-token macro is instead handled as an
+    /// effect barrier by `barrier_on_route`.
     fn hidden_consumer_on_route(
         &self, from: NodeId, to: NodeId, reached: &[bool], work: &mut QueryBudget,
     ) -> Result<bool, GraphError> {
@@ -262,10 +321,21 @@ impl<'ast> Graph<'ast> {
         while let Some(id) = pending.pop() {
             work.charge(1)?;
             if !reached[id.0] || id == from { continue; }
-            if id != to && matches!(&self.nodes[id.0].kind,
-                NodeKind::Opaque | NodeKind::Deferred | NodeKind::Compound(_))
-            {
-                return Ok(true);
+            if id != to {
+                let hidden = match &self.nodes[id.0].kind {
+                    NodeKind::Opaque => {
+                        let empty_macro = self.nodes[id.0].origin
+                            .and_then(|span| span.source_text())
+                            .and_then(|source| syn::parse_str::<syn::ExprMacro>(&source).ok())
+                            .is_some_and(|expression| expression.mac.tokens.is_empty());
+                        !empty_macro
+                    }
+                    NodeKind::Deferred | NodeKind::Compound(_) => true,
+                    _ => false,
+                };
+                if hidden {
+                    return Ok(true);
+                }
             }
             for edge in self.predecessors(id)? {
                 work.charge(1)?;
