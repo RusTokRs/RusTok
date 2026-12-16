@@ -737,11 +737,8 @@ fn project_result_lifecycle(
                 let Some(state) = solution.at(exit) else { return true; };
                 if work.charge(state.entries() + 1).is_err() { return true; }
                 let Some(origins) = state.origins_for(binding) else { continue; };
-                let Some(candidates) = origins.candidates() else {
-                    incomplete = true;
-                    continue;
-                };
-                if candidates.len() != 1 || !candidates.contains(&definition) { continue; }
+                let Some(origin) = origins.known() else { continue; };
+                if origin != definition { continue; }
                 // Any modeled consumer on a route to this success suppresses
                 // the narrow candidate. We do not infer that a read enforces
                 // validation. Unmapped reads prevent a complete query.
@@ -811,11 +808,10 @@ pub(crate) fn visit_ordered_targets(
             let Some(state) = solution.at(node) else { return Ok(None); };
             work.charge(state.entries() + 1)?;
             let Some(origins) = state.origins_for(binding) else { return Ok(None); };
-            // Preserve a singleton may-origin; the selected relation checks
-            // whether an intervening effect makes that identity unusable.
-            let Some(ids) = origins.candidates() else { return Ok(None); };
-            if ids.len() != 1 { return Ok(None); }
-            Ok(ids.first().copied().map(|id| (binding, id, node)))
+            // A target relation requires a proven singleton, not one known
+            // candidate alongside an unmodeled alternative.
+            let Some(id) = origins.known() else { return Ok(None); };
+            Ok(Some((binding, id, node)))
         };
         let mut guards = Vec::new();
         let mut operations = Vec::new();
@@ -995,8 +991,8 @@ pub(crate) fn visit_ordered_targets(
                     // The checked definition must still be a singleton
                     // candidate. Do not pair a stale or out-of-scope check.
                     let Some(origins) = state.origins_for(checked) else { continue; };
-                    let Some(ids) = origins.candidates() else { incomplete = true; continue; };
-                    if ids.len() != 1 || !ids.contains(&checked_definition) { continue; }
+                    let Some(origin) = origins.known() else { continue; };
+                    if origin != checked_definition { continue; }
                     if state.observed_reference_overlap(checked, target) { continue; }
                     // A separate compatible rejecting check of the actual
                     // target can make the earlier different-target check
@@ -1084,9 +1080,7 @@ pub(crate) fn visit_replaced_results(
             let Some(state) = solution.at(node) else { return true; };
             if work.charge(state.entries() + 1).is_err() { return true; }
             let Some(origins) = state.origins_for(previous) else { continue; };
-            let Some(ids) = origins.candidates() else { incomplete = true; continue; };
-            if ids.len() != 1 { continue; }
-            let Some(id) = ids.first() else { continue; };
+            let Some(id) = origins.known() else { continue; };
             let Some(&source) = sources.get(id) else { continue; };
             let Some(definition) = analysis.definitions.get(id.0) else { return true; };
             match analysis.graph.dominates(definition.node, node, &mut work) {
@@ -1163,9 +1157,8 @@ pub(crate) fn visit_unused_derivation(
             let Some(state) = solution.at(node) else { return Ok(None); };
             work.charge(state.entries() + 1)?;
             let Some(origins) = state.origins_for(binding) else { return Ok(None); };
-            let Some(ids) = origins.candidates() else { return Ok(None); };
-            if ids.len() != 1 { return Ok(None); }
-            Ok(ids.first().copied().map(|id| (binding, id, node)))
+            let Some(id) = origins.known() else { return Ok(None); };
+            Ok(Some((binding, id, node)))
         };
         let mut sources = Vec::new();
         let mut sinks = Vec::new();
@@ -1219,8 +1212,8 @@ pub(crate) fn visit_unused_derivation(
                 let Some(state) = solution.at(target_node) else { return true; };
                 if work.charge(state.entries() + 1).is_err() { return true; }
                 let Some(origins) = state.origins_for(derived.binding) else { continue; };
-                let Some(ids) = origins.candidates() else { incomplete = true; continue; };
-                if ids.len() != 1 || !ids.contains(&derived_id) { continue; }
+                let Some(origin) = origins.known() else { continue; };
+                if origin != derived_id { continue; }
                 if state.observed_reference_overlap(original, derived.binding) { continue; }
                 let mut consumed = false;
                 for (index, usage) in analysis.root.uses.iter().enumerate() {
@@ -1542,8 +1535,8 @@ pub(crate) fn visit_ordered_mutations(
             let Resolution::Local(binding) = occurrence.resolution else { return Ok(None); };
             if occurrence.access != Access::Value { return Ok(None); }
             let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
-            let UseLink::Reached { definitions, .. } = &analysis.uses[index] else { return Ok(None); };
-            if definitions.len() != 1 { return Ok(None); }
+            let UseLink::Reached { definitions, unknown } = &analysis.uses[index] else { return Ok(None); };
+            if *unknown || definitions.len() != 1 { return Ok(None); }
             Ok(Some((binding, definitions[0], node)))
         };
 
@@ -1883,8 +1876,8 @@ pub(crate) fn visit_unclassified_retries(
             let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
             if usage.access == Access::Write { return Ok(None); }
             let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
-            let UseLink::Reached { definitions, .. } = &analysis.uses[index] else { return Ok(None); };
-            if definitions.len() != 1 { return Ok(None); }
+            let UseLink::Reached { definitions, unknown } = &analysis.uses[index] else { return Ok(None); };
+            if *unknown || definitions.len() != 1 { return Ok(None); }
             Ok(Some((binding, definitions[0], node, index)))
         };
         let mut sources = Vec::new();
