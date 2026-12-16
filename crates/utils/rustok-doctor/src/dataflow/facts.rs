@@ -319,7 +319,6 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
 
     /// Read origin metadata without cloning constants, alias sets or
     /// rule-owned property evidence. Missing reachable facts are unknown.
-    #[cfg(test)]
     pub(super) fn origins_for(&self, binding: BindingId) -> Option<Origins> {
         self.facts.as_ref().map(|facts| {
             facts.get(&binding).map_or_else(Origins::unknown, |value| value.origins.clone())
