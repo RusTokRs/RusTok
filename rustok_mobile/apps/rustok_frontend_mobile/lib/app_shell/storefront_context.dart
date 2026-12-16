@@ -8,7 +8,12 @@ import 'package:graphql/client.dart';
 import 'package:rustok_auth_mobile/rustok_auth_mobile.dart';
 import 'package:rustok_blog_mobile/rustok_blog_mobile.dart';
 import 'package:rustok_catalog_mobile/rustok_catalog_mobile.dart';
+import 'package:rustok_forum_mobile/rustok_forum_mobile.dart';
+import 'package:rustok_notifications_mobile/rustok_notifications_mobile.dart';
 import 'package:rustok_order_mobile/rustok_order_mobile.dart';
+import 'package:rustok_pages_mobile/rustok_pages_mobile.dart';
+import 'package:rustok_pricing_mobile/rustok_pricing_mobile.dart';
+import 'package:rustok_profiles_mobile/rustok_profiles_mobile.dart';
 import 'package:rustok_search_mobile/rustok_search_mobile.dart';
 
 import '../data/storefront_checkout_attempt_store.dart';
@@ -176,6 +181,12 @@ final storefrontBlogRepositoryProvider = Provider<BlogRepository>((ref) => Graph
   resolveTenantId: () => ref.read(storefrontTenantIdProvider.future),
 ));
 
+final storefrontPagesRepositoryProvider = Provider<PagesRepository>((ref) => GraphQlPagesRepository(
+  client: ref.watch(storefrontGraphQlClientProvider),
+  locale: ref.watch(storefrontRuntimeContextProvider).locale,
+  resolveTenantId: () => ref.read(storefrontTenantIdProvider.future),
+));
+
 final storefrontSearchRepositoryProvider = Provider<SearchRepository>((ref) => GraphQlSearchRepository(
   client: ref.watch(storefrontGraphQlClientProvider),
   locale: ref.watch(storefrontRuntimeContextProvider).locale,
@@ -184,6 +195,27 @@ final storefrontSearchRepositoryProvider = Provider<SearchRepository>((ref) => G
 final storefrontOrderRepositoryProvider = Provider<OrderRepository>((ref) => GraphQlOrderRepository(
   client: ref.watch(storefrontGraphQlClientProvider),
 ));
+
+final storefrontNotificationRepositoryProvider = Provider<NotificationRepository>((ref) =>
+  GraphQlNotificationRepository(client: ref.watch(storefrontGraphQlClientProvider)));
+
+final storefrontProfilesRepositoryProvider = Provider<ProfilesRepository>((ref) =>
+  GraphQlProfilesRepository(
+    client: ref.watch(storefrontGraphQlClientProvider),
+    locale: ref.watch(storefrontRuntimeContextProvider).locale,
+  ));
+
+final storefrontPricingRepositoryProvider = Provider<PricingRepository>((ref) =>
+  GraphQlPricingRepository(
+    client: ref.watch(storefrontGraphQlClientProvider),
+    locale: ref.watch(storefrontRuntimeContextProvider).locale,
+  ));
+
+final storefrontForumRepositoryProvider = Provider<ForumRepository>((ref) =>
+  GraphQlForumRepository(
+    client: ref.watch(storefrontGraphQlClientProvider),
+    locale: ref.watch(storefrontRuntimeContextProvider).locale,
+  ));
 
 // Legacy synchronous adapter for explicit file-backed setups and callers that
 // override it; the default host cart store below uses secure storage instead.

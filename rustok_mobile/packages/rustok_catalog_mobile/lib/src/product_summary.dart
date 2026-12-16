@@ -74,9 +74,14 @@ class StorefrontProductVariant {
 
 class StorefrontProductDetail {
   const StorefrontProductDetail({required this.id, required this.title, this.description,
-    required this.variants});
+    required this.variants, this.brandId, this.brandName});
   final String id;
   final String title;
   final String? description;
   final List<StorefrontProductVariant> variants;
+
+  /// The web `admittedPrimaryBrand` result: exactly one valid primary link
+  /// matched against the `primaryBrand` projection; both null otherwise.
+  final String? brandId;
+  final String? brandName;
 }

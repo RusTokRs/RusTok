@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +7,21 @@ import 'repository.dart';
 
 const _commentsPerPage = 20;
 const _maxCommentsPage = 10000;
+
+// Comment composer copy (verbatim Comments.composer-* / Blog-comments-*
+// en.ftl keys; the Reply banner text is the web composer's literal span).
+const _copyCommentTitle = 'Join the discussion';
+const _copyCommentEditorLabel = 'Comment';
+const _copyCommentHint = 'Write a useful, respectful comment.';
+const _copyCommentSubmit = 'Submit comment';
+const _copyCommentSubmitting = 'Submitting...';
+const _copyCommentSuccess = 'Your comment was submitted for moderation.';
+const _copyCommentSignInRequired = 'Sign in to publish a comment.';
+const _copyCommentEmptyError = 'Enter a comment before publishing.';
+const _copyCommentSubmitError = 'The comment could not be submitted.';
+const _copyCommentReplyingTo = 'Replying to comment';
+const _copyCommentReply = 'Reply';
+const _copyCancel = 'Cancel';
 
 class BlogScreen extends ConsumerStatefulWidget {
   const BlogScreen({super.key, required this.onOpenPost});
@@ -97,6 +114,17 @@ class _BlogPostScreenState extends ConsumerState<BlogPostScreen> {
   String? _commentsError;
   String? _redirectedSlug;
 
+  // Comment composer state, ported from the Next CommentComposer: one
+  // journal per screen, a single reply target and explicit error/success
+  // copy instead of raw GraphQL messages.
+  final _commentBody = TextEditingController();
+  final _journal = BlogCommentSubmissionJournal();
+  final _composerKey = GlobalKey(debugLabel: 'blog-comment-composer');
+  String? _replyToId;
+  bool _submitting = false;
+  String? _commentError;
+  bool _commentSuccess = false;
+
   @override
   void initState() { super.initState(); _load(); }
   @override
@@ -106,11 +134,95 @@ class _BlogPostScreenState extends ConsumerState<BlogPostScreen> {
       _request++;
       _page = 1; _failedCommentsPage = null; _detail = null; _comments.clear(); _commentIds.clear();
       _commentsExhausted = false; _commentsLoading = false; _commentsError = null; _redirectedSlug = null;
+      _replyToId = null; _submitting = false; _commentError = null; _commentSuccess = false;
+      _commentBody.clear();
       _load();
     }
   }
   @override
-  void dispose() { _request++; super.dispose(); }
+  void dispose() { _request++; _commentBody.dispose(); super.dispose(); }
+
+  /// Mirrors the Next `canReplyToBlogComments`: only an available thread
+  /// accepts new comments; read-only and degraded states never render the
+  /// composer.
+  bool _commentsReplyable(String availability) => availability == 'AVAILABLE';
+
+  void _startReply(String commentId) {
+    setState(() {
+      _replyToId = commentId;
+      _commentError = null;
+      _commentSuccess = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final composer = _composerKey.currentContext;
+      if (composer != null) {
+        Scrollable.ensureVisible(
+          composer,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  /// Submit order from the Next composer: session render, empty body,
+  /// submission journal, then the request — each gate before any I/O.
+  Future<void> _submitComment() async {
+    if (_submitting) return;
+    if (!ref.read(blogAuthenticatedProvider)) {
+      setState(() { _commentError = _copyCommentSignInRequired; _commentSuccess = false; });
+      return;
+    }
+    final content = _commentBody.text;
+    final document = blogPlainTextDocument(content);
+    if ((document['content'] as List<Object?>).isEmpty) {
+      setState(() { _commentError = _copyCommentEmptyError; _commentSuccess = false; });
+      return;
+    }
+    final detail = _detail;
+    if (detail == null) return;
+    final commandId = _journal.commandIdFor(
+      '${detail.post.id}:${_replyToId ?? 'root'}',
+      jsonEncode(document),
+      blogNewCommandId,
+    );
+    if (commandId == null) {
+      setState(() { _commentError = _copyCommentSubmitError; _commentSuccess = false; });
+      return;
+    }
+    final parentCommentId = _replyToId;
+    final request = ++_request;
+    setState(() {
+      _submitting = true;
+      _commentError = null;
+      _commentSuccess = false;
+    });
+    try {
+      await ref.read(blogRepositoryProvider).createBlogComment(
+        postId: detail.post.id,
+        content: content,
+        commandId: commandId,
+        parentCommentId: parentCommentId,
+      );
+      if (!mounted || request != _request) return;
+      _journal.acknowledge(commandId);
+      setState(() {
+        _submitting = false;
+        _commentSuccess = true;
+        _replyToId = null;
+        _commentBody.clear();
+      });
+      // The Next composer refreshes the route after a successful submit.
+      await _load();
+    } catch (_) {
+      if (!mounted || request != _request) return;
+      setState(() {
+        _submitting = false;
+        _commentError = _copyCommentSubmitError;
+        _commentSuccess = false;
+      });
+    }
+  }
 
   Future<void> _load({int? commentsPage}) async {
     final slug = widget.slug;
@@ -161,6 +273,107 @@ class _BlogPostScreenState extends ConsumerState<BlogPostScreen> {
     }
   }
 
+  /// The composer box: the Next section renders the sign-in notice when the
+  /// session gate is closed and the form otherwise, with the reply banner
+  /// above the field.
+  Widget _commentComposer(BuildContext context) {
+    final authenticated = ref.watch(blogAuthenticatedProvider);
+    return Container(
+      key: _composerKey,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        border: Border.all(color: Theme.of(context).dividerColor),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(_copyCommentTitle, style: Theme.of(context).textTheme.titleMedium),
+          if (!authenticated) ...[
+            const SizedBox(height: 12),
+            Text(
+              _copyCommentSignInRequired,
+              key: const Key('blog-comment-signin'),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ] else ...[
+            if (_replyToId != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                key: const Key('blog-comment-reply-banner'),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    const Expanded(child: Text(_copyCommentReplyingTo)),
+                    TextButton(
+                      onPressed: () => setState(() => _replyToId = null),
+                      child: const Text(_copyCancel),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Text(
+              _copyCommentEditorLabel,
+              key: const Key('blog-comment-label'),
+              style: Theme.of(context)
+                  .textTheme
+                  .labelSmall
+                  ?.copyWith(letterSpacing: 2),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('blog-comment-body'),
+              controller: _commentBody,
+              maxLines: 6,
+              minLines: 3,
+              onChanged: (_) {
+                if (_commentError != null) setState(() => _commentError = null);
+              },
+              decoration: const InputDecoration(border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _copyCommentHint,
+              key: const Key('blog-comment-hint'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (_commentError != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _commentError!,
+                key: const Key('blog-comment-error'),
+                style: Theme.of(context)
+                    .textTheme
+                    .bodyMedium
+                    ?.copyWith(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            if (_commentSuccess) ...[
+              const SizedBox(height: 8),
+              Text(
+                _copyCommentSuccess,
+                key: const Key('blog-comment-success'),
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ],
+            const SizedBox(height: 12),
+            FilledButton(
+              key: const Key('blog-comment-submit'),
+              onPressed: _submitting ? null : _submitComment,
+              child: Text(_submitting ? _copyCommentSubmitting : _copyCommentSubmit),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   bool _commentsVisible(String availability) => availability == 'AVAILABLE' || availability == 'READ_ONLY';
 
   @override
@@ -183,7 +396,20 @@ class _BlogPostScreenState extends ConsumerState<BlogPostScreen> {
         if (detail.commentsAvailability == 'READ_ONLY') const Text('Comments are read-only.'),
         if (detail.commentsAvailability == 'UNAVAILABLE') const Text('Comments are temporarily unavailable.'),
         if (detail.commentsAvailability == 'TIMEOUT') const Text('Comments timed out. Try again.'),
-        if (visible) for (final comment in _comments) Card(child: ListTile(title: Text(comment.content))),
+        if (_commentsReplyable(detail.commentsAvailability)) ...[
+          const SizedBox(height: 12),
+          _commentComposer(context),
+        ],
+        if (visible) for (final comment in _comments) Card(child: ListTile(
+          title: Text(comment.content),
+          trailing: _commentsReplyable(detail.commentsAvailability)
+              ? TextButton(
+                  key: Key('blog-comment-reply-${comment.id}'),
+                  onPressed: () => _startReply(comment.id),
+                  child: const Text(_copyCommentReply),
+                )
+              : null,
+        )),
         if (_commentsLoading) const Center(child: CircularProgressIndicator()),
         if (_commentsError != null) Column(children: [Text(_commentsError!),
           TextButton(onPressed: () => _load(commentsPage: _failedCommentsPage ?? _page), child: const Text('Retry comments'))]),

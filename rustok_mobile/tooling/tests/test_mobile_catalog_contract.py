@@ -24,7 +24,7 @@ def test_catalog_page_uses_product_owner_and_validates_echoed_scope():
     assert "pub price_from: Option<GqlProductListPrice>" in types
     assert "pub compare_at_amount: Option<String>" in types
     assert "pub on_sale: bool" in types
-    assert "storefrontProductCatalog(locale: $locale, filter: $filter)" in host
+    assert "storefrontProductCatalog(locale: $locale, filter: $filter, brandId: $brandId)" in host
     assert "total page perPage hasNext" in host
     assert "priceFrom { currencyCode amount compareAtAmount onSale }" in host
     assert "async fn storefront_product_catalog" in owner
@@ -40,9 +40,9 @@ def test_catalog_page_uses_product_owner_and_validates_echoed_scope():
 def test_catalog_pagination_preserves_failed_page_and_refresh_snapshot():
     screens = read(PACKAGE + "catalog_screens.dart")
     repository = read(PACKAGE + "catalog_repository.dart")
-    assert "Future<StorefrontCatalogPage> catalog({int page = 1, int perPage = 12})" in repository
+    assert "Future<StorefrontCatalogPage> catalog({int page = 1, int perPage = 12, String? brandId})" in repository
     assert "final requested = _page;" in screens
-    assert "repository.catalog(page: requested)" in screens
+    assert "repository.catalog(page: requested, brandId: widget.initialBrandId)" in screens
     assert "if (requested == 1) { _items.clear(); _seen.clear(); }" in screens
     assert "if (_hasNext) _page = page.page + 1;" in screens
     assert "if (refresh) { _page = 1; _hasNext = false; }" in screens

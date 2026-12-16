@@ -163,6 +163,9 @@ StorefrontProductDetail _detail(String id, {List<StorefrontProductVariant>? vari
 
 class _Catalog extends StorefrontCatalogRepository {
   _Catalog();
+
+  @override
+  Future<List<ShopCategoryOption>> shopCategoryOptions() async => const [];
   Future<StorefrontCatalogPage> Function(int)? cataloger;
   Future<StorefrontProductDetail?> Function(String?, String?)? producter;
   Future<StorefrontCartWriteResult> Function(StorefrontAddCartLineDraft)? adder;
@@ -173,7 +176,19 @@ class _Catalog extends StorefrontCatalogRepository {
   @override
   Future<List<StorefrontProductSummary>> featuredProducts() async => [];
   @override
-  Future<StorefrontCatalogPage> catalog({int page = 1, int perPage = 12}) async {
+  Future<List<StorefrontBrand>> brands() async => const [];
+
+  @override
+  Future<StorefrontBrandDetail?> brand(String slug) async => null;
+
+  @override
+  Future<StorefrontBrandDirectory?> brandDirectory({String search = ''}) async => null;
+
+  @override
+  Future<List<StorefrontProductSummary>> sameBrandProducts(
+      {required String brandId, required String excludeProductId}) async => const [];
+  @override
+  Future<StorefrontCatalogPage> catalog({int page = 1, int perPage = 12, String? brandId}) async {
     pages.add(page);
     if (cataloger != null) return cataloger!(page);
     return StorefrontCatalogPage(items: const [], page: page, perPage: perPage, total: 0, hasNext: false);

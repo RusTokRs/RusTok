@@ -29,11 +29,45 @@ def test_workspace_includes_hosts_and_mobile_module_packages():
         "packages/rustok_auth_mobile",
         "packages/rustok_blog_mobile",
         "packages/rustok_catalog_mobile",
+        "packages/rustok_notifications_mobile",
+        "packages/rustok_profiles_mobile",
+        "packages/rustok_pricing_mobile",
+        "packages/rustok_forum_mobile",
+        "packages/rustok_pages_mobile",
         "packages/rustok_order_mobile",
         "packages/rustok_search_mobile",
     ):
         assert f"  - {member}" in root
     assert "packages/rustok_modules_mobile" not in root
+
+
+def test_app_package_imports_declare_their_path_dependencies():
+    """Every `package:<name>` import under an app's lib/ must be a declared
+    path dependency of that app — an import without a dependency compiles
+    nowhere, and the Dart toolchain is not part of this test run."""
+    root = (WORKSPACE / "pubspec.yaml").read_text(encoding="utf-8")
+    members = re.findall(r"^  - (.+)$", root, re.MULTILINE)
+    workspace_names = set()
+    for member in members:
+        source = (WORKSPACE / member / "pubspec.yaml").read_text(encoding="utf-8")
+        name = re.search(r"^name: ([a-zA-Z0-9_]+)$", source, re.MULTILINE)
+        assert name, member
+        workspace_names.add(name.group(1))
+    for host in ("rustok_admin_mobile", "rustok_frontend_mobile"):
+        app = WORKSPACE / "apps" / host
+        pubspec = (app / "pubspec.yaml").read_text(encoding="utf-8")
+        declared = set(
+            re.findall(r"^  ([a-zA-Z0-9_]+):\n    path: ", pubspec, re.MULTILINE)
+        )
+        imported = set()
+        for dart in (app / "lib").rglob("*.dart"):
+            for name in re.findall(
+                r"package:([a-zA-Z0-9_]+)/", dart.read_text(encoding="utf-8")
+            ):
+                if name in workspace_names and name != host:
+                    imported.add(name)
+        missing = sorted(imported - declared)
+        assert not missing, (host, missing)
 
 
 def test_workspace_path_dependencies_resolve_to_declared_members():

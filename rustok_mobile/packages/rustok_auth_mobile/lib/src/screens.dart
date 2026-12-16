@@ -98,10 +98,12 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
 }
 
 class AccountScreen extends StatefulWidget {
-  const AccountScreen({super.key, required this.email, required this.onOrders, required this.onSignOut});
+  const AccountScreen({super.key, required this.email, required this.onOrders, required this.onSignOut,
+    this.onNotifications});
   final String email;
   final VoidCallback onOrders;
   final Future<void> Function() onSignOut;
+  final VoidCallback? onNotifications;
   @override
   State<AccountScreen> createState() => _AccountScreenState();
 }
@@ -120,6 +122,9 @@ class _AccountScreenState extends State<AccountScreen> {
   Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(16), children: [
     Text('Account', style: Theme.of(context).textTheme.headlineMedium), Text(widget.email),
     ListTile(leading: const Icon(Icons.receipt_long_outlined), title: const Text('Orders'), onTap: widget.onOrders),
+    if (widget.onNotifications != null)
+      ListTile(leading: const Icon(Icons.notifications_outlined), title: const Text('Notifications'),
+        onTap: widget.onNotifications),
     ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), onTap: _busy ? null : _signOut),
     if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
   ]);

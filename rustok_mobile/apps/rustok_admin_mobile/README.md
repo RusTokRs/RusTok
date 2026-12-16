@@ -6,15 +6,15 @@ Flutter host for business/operator mobile surfaces. It does not provide module t
 
 - Own routing, authenticated bootstrap, secure tenant-scoped sessions and shared GraphQL transport.
 - Provide sign-in and sign-out; validate the authenticated user and current tenant before mounting operator features. Sign-in uses a public client; an explicit unauthenticated bootstrap discards only the matching local session and returns to sign-in. HTTP 401 on the authenticated probe forces one revisioned refresh and retries the read with the recovered bearer; a second rejection clears only that effective session. Mixed/unknown probe errors stay retryable without clearing the session. The host schedules refresh at access-token expiry. Confirmed logout retries only local cleanup if storage fails; an unconfirmed refresh offers explicit reauthentication rather than retrying a pinned claim.
-- Mount business order list/detail from `rustok_order_mobile` at `/orders` and `/orders/:id`, with generated registry links for supported business modules only.
+- Mount business order list/detail from `rustok_order_mobile` at `/orders` and `/orders/:id`, and the operator notification inbox/group from `rustok_notifications_mobile` at `/notifications`, `/notifications/:groupKey` and the generated `/modules/notifications` registry paths. Home tiles resolve through the single `operatorModulePaths` map; generated registry links exist for supported business modules only. Notification open routes are host-validated: only `/orders/...` and `/notifications/...` resolve, every other owner route fails closed with an explicit message.
 - Consume server GraphQL operations from `apps/server`; no Flutter-only API or package-local transport conventions.
 
 ## Entry points
 
 - `lib/main.dart` — app and router provider bootstrap.
-- `lib/app_shell/auth_bootstrap.dart` — secure session, refresh and GraphQL providers; current user/tenant probe; order repository wiring.
+- `lib/app_shell/auth_bootstrap.dart` — secure session, refresh and GraphQL providers; current user/tenant probe; order and notification repository wiring.
 - `lib/app_shell/app_shell_page.dart` — authenticated shell and sign-out.
-- `lib/routes/app_router.dart` — business order route registration and module filtering.
+- `lib/routes/app_router.dart` — business order and notification route registration, operator module path map and module filtering.
 - `lib/registry/mobile_manifest.g.dart` — generated admin registry (not all entries are mounted on mobile).
 
 ## Runtime defines

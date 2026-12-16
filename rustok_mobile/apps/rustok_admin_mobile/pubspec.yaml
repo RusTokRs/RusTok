@@ -27,6 +27,8 @@ dependencies:
     path: ../../packages/rustok_order_mobile
   rustok_auth_mobile:
     path: ../../packages/rustok_auth_mobile
+  rustok_notifications_mobile:
+    path: ../../packages/rustok_notifications_mobile
 
 dev_dependencies:
   flutter_test:
