@@ -17,7 +17,10 @@ use rustok_search_ports::embedded::{
     SearchConsistencyEntry, SearchConsistencyKey, SearchConsistencyReadPort,
 };
 
-use crate::projector::{CORE_NODE_SCOPE_SQL, CORE_PRODUCT_SCOPE_SQL, SearchNativeProjectionScopes};
+use crate::projector::{CORE_NODE_SCOPE_SQL, SearchNativeProjectionScopes};
+
+const PRODUCT_DOCUMENT_SCOPE_SQL: &str =
+    "(sd.source_module = 'commerce' AND sd.entity_type = 'product')";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchDiagnosticsSnapshot {
@@ -145,7 +148,7 @@ impl SearchDiagnosticsService {
                 COUNT(*)::bigint AS total_documents,
                 COUNT(*) FILTER (WHERE is_public)::bigint AS public_documents,
                 COUNT(*) FILTER (WHERE {CORE_NODE_SCOPE_SQL})::bigint AS content_documents,
-                COUNT(*) FILTER (WHERE {CORE_PRODUCT_SCOPE_SQL})::bigint AS product_documents,
+                COUNT(*) FILTER (WHERE {PRODUCT_DOCUMENT_SCOPE_SQL})::bigint AS product_documents,
                 COUNT(*) FILTER (WHERE indexed_at < updated_at)::bigint AS stale_documents,
                 MAX(indexed_at) AS newest_indexed_at,
                 MIN(indexed_at) AS oldest_indexed_at,
@@ -391,7 +394,7 @@ fn selected_native_sources(
         (
             scopes.product,
             "product",
-            CORE_PRODUCT_SCOPE_SQL,
+            PRODUCT_DOCUMENT_SCOPE_SQL,
             extensions
                 .get::<ProductSearchConsistencyPort>()
                 .map(|p| p.0.as_ref()),
@@ -480,11 +483,20 @@ async fn compare_source(
         if !index_done && indexed.is_empty() {
             let page = index_page(tx, tenant_id, scope, index_cursor.as_ref()).await?;
             index_done = page.is_empty();
-            index_cursor = page.last().map(index_key).or(index_cursor);
+            if let Some(last) = page.last() {
+                index_cursor = Some((
+                    last.document_id,
+                    last.locale.clone(),
+                    last.document_key.clone(),
+                ));
+            }
             indexed.extend(page);
         }
         let order = match (source.front(), indexed.front()) {
-            (Some(expected), Some(actual)) => expected.key().cmp(&index_key(actual)),
+            (Some(expected), Some(actual)) => expected
+                .key()
+                .cmp(&index_key(actual))
+                .then_with(|| expected_document_key(entity_type, expected).cmp(&actual.document_key)),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
             (None, None) => break,
@@ -496,7 +508,7 @@ async fn compare_source(
                 comparison.push(
                     SearchConsistencyIssue {
                         issue_kind: "missing".into(),
-                        document_key: format!("{entity_type}:{}:{}", row.document_id, row.locale),
+                        document_key: expected_document_key(entity_type, &row),
                         document_id: row.document_id,
                         source_module: row.source_module,
                         entity_type: entity_type.to_owned(),
@@ -525,6 +537,15 @@ async fn compare_source(
     Ok(())
 }
 
+fn expected_document_key(entity_type: &str, entry: &SearchConsistencyEntry) -> String {
+    let prefix = if entity_type == "product" {
+        "commerce:product"
+    } else {
+        entity_type
+    };
+    format!("{prefix}:{}:{}", entry.document_id, entry.locale)
+}
+
 fn index_key(issue: &SearchConsistencyIssue) -> SearchConsistencyKey {
     SearchConsistencyKey {
         document_id: issue.document_id,
@@ -536,16 +557,17 @@ async fn index_page(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
     scope: &str,
-    after: Option<&SearchConsistencyKey>,
+    after: Option<&(Uuid, String, String)>,
 ) -> Result<Vec<SearchConsistencyIssue>> {
     let mut values = vec![
         tenant_id.into(),
         (MAX_SEARCH_PROJECTION_PAGE_SIZE as i64).into(),
     ];
-    let seek = if let Some(after) = after {
-        values.push(after.document_id.into());
-        values.push(after.locale.clone().into());
-        r#" AND (sd.document_id, sd.locale COLLATE "C") > ($3, $4)"#
+    let seek = if let Some((document_id, locale, document_key)) = after {
+        values.push((*document_id).into());
+        values.push(locale.clone().into());
+        values.push(document_key.clone().into());
+        r#" AND (sd.document_id, sd.locale COLLATE "C", sd.document_key COLLATE "C") > ($3, $4, $5)"#
     } else {
         ""
     };
@@ -554,7 +576,7 @@ async fn index_page(
                   sd.source_module, sd.entity_type, sd.locale, sd.status, sd.title,
                   sd.updated_at, sd.indexed_at
            FROM search_documents sd WHERE sd.tenant_id = $1 AND {scope}{seek}
-           ORDER BY sd.document_id, sd.locale COLLATE "C" LIMIT $2"#
+           ORDER BY sd.document_id, sd.locale COLLATE "C", sd.document_key COLLATE "C" LIMIT $2"#
     );
     let rows = tx
         .query_all_raw(Statement::from_sql_and_values(

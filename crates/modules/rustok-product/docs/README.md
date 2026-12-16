@@ -382,7 +382,10 @@ Search no longer contains a direct Commerce SQL writer. The query engine still
 references retired Index category/attribute tables; owner facets have not been
 switched into the serving query until existing documents are rebuilt and
 PostgreSQL coverage is verified. The host's Search audience registry remains
-an independent serving gate.
+an independent serving gate. The operator consistency comparison expects only
+the current neutral corpus (published active products with unrestricted
+visibility and exact tenant-owned translations). It is not a per-channel
+coverage or freshness signal.
 
 ## Search metadata
 

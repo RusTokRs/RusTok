@@ -168,6 +168,17 @@ guards were updated. Cargo/PostgreSQL remain unavailable here: no compile,
 test, tenant-wide rebuild or runtime convergence is claimed. The query engine
 still references retired Index tables; no serving-query switch has occurred.
 
+Product coverage checkpoint (2026-12-16): operator diagnostics compare
+today's neutral public Product projection by exact tenant/entity/locale and
+current owner document key. A legacy row is orphaned even if its Product and
+locale still exist. An existing canonical row does not hide a legacy duplicate
+at a page boundary. Nonpublic and restricted products do not count as missing
+from this neutral corpus. This does not certify per-channel facts or permit the
+serving-query switch. The Product module toggle resolves the `commerce`
+storage source; toggling the separate Commerce module cannot mutate Product
+documents. The identity/pagination and source replacement fixtures passed on
+isolated PostgreSQL 18.7. No database was rebuilt outside the fixture.
+
 - [ ] Complete related-owner invalidation for Taxonomy category moves,
       activation/deletion and Product membership changes. Product now reads
       direct plus active ancestor category IDs. Taxonomy category lifecycle events

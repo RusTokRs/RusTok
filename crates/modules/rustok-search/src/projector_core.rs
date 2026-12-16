@@ -592,7 +592,7 @@ mod tests {
         }
     }
 
-    struct FixtureProductSource;
+    struct FixtureProductSource(Vec<SearchProjectionDocument>);
 
     #[async_trait::async_trait]
     impl SearchProjectionSource for FixtureProductSource {
@@ -615,7 +615,7 @@ mod tests {
             _limit: usize,
         ) -> Result<SearchProjectionPage> {
             Ok(SearchProjectionPage {
-                documents: Vec::new(),
+                documents: self.0.clone(),
                 next_cursor: None,
             })
         }
@@ -644,13 +644,16 @@ mod tests {
                 payload jsonb NOT NULL DEFAULT '{}',
                 facets jsonb NOT NULL DEFAULT '{}', is_public bool NOT NULL DEFAULT true,
                 status text NOT NULL DEFAULT 'published', title text NOT NULL DEFAULT '',
+                body text NOT NULL DEFAULT '', keywords_text text NOT NULL DEFAULT '',
+                subtitle text, slug text, handle text, published_at timestamptz,
+                created_at timestamptz NOT NULL DEFAULT now(),
                 indexed_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
             );",
         )
         .await
         .unwrap();
         let tenant_id = Uuid::new_v4();
-        let id = Uuid::new_v4();
+        let id = Uuid::from_u128(1 << 64);
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "INSERT INTO search_documents (document_key, tenant_id, document_id, source_module, entity_type, locale)
@@ -690,19 +693,101 @@ mod tests {
         );
         assert_eq!(before.orphaned_documents, 2);
 
+        // A legacy copy of the exact owner locale is still an orphan, not proof
+        // that the registered Product writer materialized the current document.
+        let product_entry = rustok_search_ports::embedded::SearchConsistencyEntry {
+            document_id: id,
+            locale: "en".into(),
+            source_module: "commerce".into(),
+            status: "active".into(),
+            title: "Public product".into(),
+            updated_at: chrono::Utc::now(),
+        };
+        extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(FixtureOwner(
+            vec![product_entry],
+        ))));
+        let legacy = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
+            .await
+            .unwrap();
+        assert_eq!((legacy.missing_documents, legacy.orphaned_documents), (1, 2));
+        let issues =
+            SearchDiagnosticsService::consistency_issues(&db, tenant_id, 10, &extensions)
+                .await
+                .unwrap();
+        let current_product_key = format!("commerce:product:{id}:en");
+        assert!(issues.iter().any(|issue| {
+            issue.issue_kind == "missing" && issue.document_key == current_product_key
+        }));
+
+        // Fill the first page through the current key. The legacy copy of
+        // that same locale must still be visible when the next page is read.
+        let preceding = (crate::MAX_SEARCH_PROJECTION_PAGE_SIZE - 1) as i64;
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO search_documents
+                (document_key, tenant_id, document_id, source_module, entity_type, locale)
+             SELECT CONCAT('commerce:product:', fixture.id, ':en'), $1::uuid, fixture.id,
+                    'commerce', 'product', 'en'
+             FROM (SELECT lpad(n::text, 32, '0')::uuid AS id FROM generate_series(1, $3::bigint) n) fixture
+             UNION ALL SELECT $4::text, $1::uuid, $2::uuid, 'commerce', 'product', 'en'",
+            [tenant_id.into(), id.into(), preceding.into(), current_product_key.clone().into()],
+        ))
+        .await
+        .unwrap();
+        let mixed = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
+            .await
+            .unwrap();
+        assert_eq!(mixed.missing_documents, 0);
+        assert_eq!(mixed.orphaned_documents, preceding as u64 + 2);
+
+        let now = chrono::Utc::now();
+        let product_source: std::sync::Arc<dyn SearchProjectionSource> =
+            std::sync::Arc::new(FixtureProductSource(vec![SearchProjectionDocument {
+                document_key: current_product_key,
+                tenant_id,
+                document_id: id,
+                source_module: "commerce".into(),
+                entity_type: "product".into(),
+                locale: "en".into(),
+                status: "active".into(),
+                is_public: true,
+                title: "Public product".into(),
+                subtitle: None,
+                slug: None,
+                handle: Some("public-product".into()),
+                body: String::new(),
+                keywords_text: String::new(),
+                facets: serde_json::json!({"category_ids": [], "attribute_values": []}),
+                payload: serde_json::json!({
+                    "channel_visibility": {"allowed_channel_slugs": []},
+                    "variant_axes": [],
+                    "variant_commerce": [],
+                }),
+                published_at: Some(now),
+                created_at: now,
+                updated_at: now,
+            }]));
+        let driver = SearchProjectionDriver::new(db.clone(), product_source.clone());
+        driver.rebuild_tenant(tenant_id).await.unwrap();
+        let current = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
+            .await
+            .unwrap();
+        assert_eq!(
+            (current.product_documents, current.missing_documents, current.orphaned_documents),
+            (1, 0, 1), // Only the unrelated, pre-existing Content orphan remains.
+        );
+
         let projector =
             SearchProjector::with_native_scopes(db.clone(), SearchNativeProjectionScopes::ALL);
         projector
             .delete_node_locale(tenant_id, id, "en")
             .await
             .unwrap();
-        let product_source: std::sync::Arc<dyn SearchProjectionSource> =
-            std::sync::Arc::new(FixtureProductSource);
-        SearchProjectionDriver::new(db.clone(), product_source.clone())
-            .delete_entity(tenant_id, "product", id)
-            .await
-            .unwrap();
+        driver.delete_entity(tenant_id, "product", id).await.unwrap();
 
+        extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(FixtureOwner(
+            Vec::new(),
+        ))));
         let after = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
             .await
             .unwrap();

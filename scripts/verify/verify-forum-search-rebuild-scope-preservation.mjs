@@ -83,13 +83,13 @@ for (const marker of [
   "sd.document_key = CONCAT('node:'",
   "sd.document_key = CONCAT('product:'",
   "self.core.rebuild_content_scope(tenant_id).await",
-  "self.core.rebuild_product_scope(tenant_id).await",
   '"rebuild_tenant"',
 ]) {
   requireMarker(active, marker, activePath);
 }
 for (const forbidden of [
   "projector_legacy",
+  "self.core.rebuild_product_scope",
   "self.core.rebuild_tenant_deleting_every_scope",
   '"DELETE FROM search_documents WHERE tenant_id = $1"',
 ]) {
@@ -102,21 +102,18 @@ for (const marker of [
   requireMarker(core, marker, corePath);
 }
 // Every core deletion must check the stored projector identity as well as tenant.
-for (const marker of [
-  "{CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL}",
-  "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_NODE_SCOPE_SQL}",
-  "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_PRODUCT_SCOPE_SQL}",
-]) {
-  requireMarker(core, marker, corePath);
+requireMarker(core, "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND {CORE_NODE_SCOPE_SQL}", corePath);
+for (const forbidden of ["CORE_PRODUCT_SCOPE_SQL", "rebuild_product_scope", "upsert_product_documents_in"]) {
+  rejectMarker(core, forbidden, corePath);
 }
 for (const [, statement] of core.matchAll(/format!\s*\(\s*(?:r#)?"(DELETE FROM search_documents[^"]*)"/g)) {
-  if (!/\{CORE_(NODE|PRODUCT)_SCOPE_SQL\}/.test(statement)) {
+  if (!/\{CORE_NODE_SCOPE_SQL\}/.test(statement)) {
     failures.push(`${corePath}: tenant-wide delete without a core owner scope`);
   }
 }
 for (const marker of [
   "pub mod projector;",
-  "pub use projector::SearchProjector;",
+  "pub use projector::{SearchNativeProjectionScopes, SearchProjector};",
 ]) {
   requireMarker(lib, marker, libPath);
 }
@@ -131,12 +128,14 @@ const ownersIndex = rebuild.indexOf(".owner_drivers()");
 if (!(coreIndex >= 0 && ownersIndex > coreIndex)) {
   failures.push(
     `${ingestionPath}: the core scopes must rebuild before every owner source, because the ` +
-      `core projector only replaces its own node/product scopes`,
+      `core projector only replaces its own Content scope`,
   );
 }
 // Every owner source (Blog included) is reached through the neutral driver loop, never
 // through a module-named writer in the ingestion path.
 rejectMarker(ingestion, "blog_projector", ingestionPath);
+const commerceLookup = ingestion.split("fn product_projection_driver(")[1]?.split("async fn")[0] ?? "";
+requireMarker(commerceLookup, 'self.additional_drivers.get("commerce")', ingestionPath);
 for (const marker of [".owner_drivers()", ".chain(self.additional_drivers.values())", "driver.rebuild_tenant(tenant_id).await?"]) {
   requireMarker(rebuild, marker, ingestionPath);
 }

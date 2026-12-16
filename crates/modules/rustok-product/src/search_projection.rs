@@ -31,7 +31,9 @@ use crate::{
     product_attribute_text_term, CatalogService, ProductCatalogReadRuntime,
     ProductSearchAttributeValue, ProductSearchDocumentFacts,
 };
-use crate::search_consistency::SearchConsistencyReader;
+use crate::search_consistency::{
+    NEUTRAL_SEARCH_PRODUCT_SQL, SearchConsistencyReader, load_neutral_search_product_locales,
+};
 
 const COMMERCE_SEARCH_SOURCE_MODULE: &str = "commerce";
 const PRODUCT_SEARCH_PROJECTION_PAGE_SIZE: usize = 16;
@@ -63,11 +65,6 @@ impl SearchProjectionSourceFactory for ProductSearchProjectionSourceFactory {
 struct ProductSearchProjectionSource {
     db: DatabaseConnection,
     catalog: Option<Arc<CatalogService>>,
-}
-
-#[derive(Debug, FromQueryResult)]
-struct ProductLocaleRow {
-    locale: String,
 }
 
 #[derive(Debug, FromQueryResult)]
@@ -138,8 +135,8 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
             ));
         }
 
-        // Advance over bounded owner translation candidates, including non-public rows, so
-        // skipped rows cannot stall a tenant rebuild.
+        // Advance over bounded owner candidates, even when a candidate has
+        // become ineligible by the time its facts are read.
         let page_limit = limit.clamp(1, PRODUCT_SEARCH_PROJECTION_PAGE_SIZE);
         let after_key = decode_cursor(after.as_deref())?;
         let candidates = SearchConsistencyReadPort::page(
@@ -214,43 +211,33 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
         }
         let catalog = self.require_catalog()?;
 
-        let rows = ProductLocaleRow::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"SELECT t.locale
-               FROM products p
-               INNER JOIN product_translations t ON t.product_id = p.id
-               WHERE p.tenant_id = $1 AND p.id = $2
-               ORDER BY t.locale COLLATE "C"
-               LIMIT $3"#,
-            vec![
-                tenant_id.into(),
-                entity_id.into(),
-                ((MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY + 1) as i64).into(),
-            ],
-        ))
-        .all(transaction)
-        .await
-        .map_err(Error::Database)?;
+        let locales = load_neutral_search_product_locales(
+            transaction,
+            tenant_id,
+            entity_id,
+            (MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY + 1) as i64,
+        )
+        .await?;
 
-        if rows.len() > MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY {
+        if locales.len() > MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY {
             return Err(Error::Validation(format!(
                 "Product {entity_id} exceeds the Search projection limit of \
                  {MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY} locale documents"
             )));
         }
 
-        let mut documents = Vec::with_capacity(rows.len());
-        for row in rows {
-            let normalized = rustok_api::normalize_locale_tag(&row.locale).ok_or_else(|| {
+        let mut documents = Vec::with_capacity(locales.len());
+        for locale in locales {
+            let normalized = rustok_api::normalize_locale_tag(&locale).ok_or_else(|| {
                 Error::Validation(format!(
                     "Product {entity_id} has an invalid Search locale '{}'",
-                    row.locale
+                    locale
                 ))
             })?;
-            if normalized != row.locale {
+            if normalized != locale {
                 return Err(Error::Validation(format!(
                     "Product {entity_id} has a non-canonical Search locale '{}'",
-                    row.locale
+                    locale
                 )));
             }
 
@@ -259,7 +246,7 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
                     transaction,
                     tenant_id,
                     entity_id,
-                    &row.locale,
+                    &locale,
                     rustok_api::PLATFORM_FALLBACK_LOCALE,
                     None,
                 )
@@ -270,7 +257,7 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
 
             if let Some(facts) = facts {
                 documents.push(build_search_projection_document(
-                    tenant_id, entity_id, &row.locale, facts,
+                    tenant_id, entity_id, &locale, facts,
                 )?);
             }
         }
@@ -330,8 +317,9 @@ async fn ensure_locale_document_bound(
     let sql = format!(
         "SELECT t.product_id, COUNT(*)::bigint AS locale_count
          FROM products p
-         INNER JOIN product_translations t ON t.product_id = p.id
-         WHERE p.tenant_id = $1 AND p.id IN ({placeholders})
+         INNER JOIN product_translations t
+           ON t.product_id = p.id AND t.tenant_id = p.tenant_id
+         WHERE p.tenant_id = $1 AND {NEUTRAL_SEARCH_PRODUCT_SQL} AND p.id IN ({placeholders})
          GROUP BY t.product_id"
     );
     let rows = ProductLocaleCountRow::find_by_statement(Statement::from_sql_and_values(

@@ -1588,7 +1588,6 @@ mod tests {
         assert!(validate_catalog_price_snapshot_scope(&[first, second], &[price, other_sku]).is_ok());
     }
 
-    #[test]
     fn search_variant(variant_id: Uuid, allows_backorder: bool) -> crate::ProductSearchVariantAxisFacts {
         crate::ProductSearchVariantAxisFacts {
             variant_id,

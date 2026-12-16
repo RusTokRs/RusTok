@@ -143,7 +143,9 @@ for (const retired of [
   }
 }
 
-const coreProjector = read(`${srcDir}/projector_core.rs`);
+const coreProjectorPath = `${srcDir}/projector_core.rs`;
+// A missing allowlisted file was already reported above.
+const coreProjector = exists(coreProjectorPath) ? read(coreProjectorPath) : "";
 for (const retired of [
   "upsert_product_documents_in",
   "rebuild_product_scope",

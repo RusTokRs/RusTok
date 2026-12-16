@@ -139,6 +139,15 @@ impl SearchIngestionHandler {
         self.additional_drivers.get("commerce")
     }
 
+    fn additional_module_toggle_driver(&self, module_slug: &str) -> Option<&SearchProjectionDriver> {
+        match module_slug {
+            "product" => self.product_projection_driver(),
+            // This is the Product storage-source key, not the owning module toggle.
+            "commerce" => None,
+            other => self.additional_drivers.get(other),
+        }
+    }
+
     async fn refresh_product_projection(
         &self,
         tenant_id: Uuid,
@@ -499,9 +508,7 @@ impl EventHandler for SearchIngestionHandler {
                     || (module_slug == "forum" && self.forum_driver.is_some())
                     || (module_slug == "pages" && self.pages_driver.is_some())
                     || (module_slug == "docs" && self.docs_driver.is_some())
-                    || (module_slug == "product"
-                        && self.additional_drivers.contains_key("commerce"))
-                    || self.additional_drivers.contains_key(module_slug.as_str())
+                    || self.additional_module_toggle_driver(module_slug).is_some()
             }
             DomainEvent::ReindexRequested {
                 target_type,
@@ -732,21 +739,9 @@ impl EventHandler for SearchIngestionHandler {
                     module_slug,
                     enabled,
                     ..
-                } if module_slug == "product" => {
+                } => {
                     toggle_owner_scope(
-                        self.product_projection_driver(),
-                        envelope.tenant_id,
-                        *enabled,
-                    )
-                    .await
-                }
-                DomainEvent::TenantModuleToggled {
-                    module_slug,
-                    enabled,
-                    ..
-                } if self.additional_drivers.contains_key(module_slug.as_str()) => {
-                    toggle_owner_scope(
-                        self.additional_drivers.get(module_slug.as_str()),
+                        self.additional_module_toggle_driver(module_slug),
                         envelope.tenant_id,
                         *enabled,
                     )
@@ -813,6 +808,10 @@ mod tests {
             kind: "page".to_string(),
             author_id: None,
         }));
+        // Content also consumes shared Taxonomy category events.
+        assert!(handler.handles(&DomainEvent::CategoryCreated {
+            category_id: Uuid::new_v4(),
+        }));
         assert!(!handler.handles(&DomainEvent::ProductUpdated {
             product_id: Uuid::new_v4(),
         }));
@@ -871,13 +870,17 @@ mod tests {
         }
     }
 
+    pub(super) fn commerce_source() -> Arc<dyn SearchProjectionSource> {
+        Arc::new(TestCommerceSearchSource)
+    }
+
     #[tokio::test]
     async fn product_module_toggle_is_routed_to_the_commerce_source() {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("in-memory sqlite");
         let handler = SearchIngestionHandler::new(db.clone())
-            .with_additional_projection_sources(&db, vec![Arc::new(TestCommerceSearchSource)]);
+            .with_additional_projection_sources(&db, [commerce_source()]);
 
         assert!(handler.handles(&DomainEvent::TenantModuleToggled {
             tenant_id: Uuid::new_v4(),
@@ -919,9 +922,6 @@ mod tests {
             user_id: Uuid::new_v4(),
             handle: "public-author".to_string(),
             locale: Some("en".to_string()),
-        }));
-        assert!(!handler.handles(&DomainEvent::CategoryCreated {
-            category_id: Uuid::new_v4(),
         }));
     }
 
@@ -1083,14 +1083,15 @@ fn projector_operation_for_event(event: &DomainEvent) -> &'static str {
 
 #[cfg(test)]
 mod reservation_contract_tests {
-    use super::*;
+    use super::{tests::commerce_source, *};
     use rustok_events::ProductIndexRefreshEvent;
     use sea_orm::Database;
 
     #[tokio::test]
     async fn search_opts_into_inventory_without_impersonating_product_refresh() {
-        let handler =
-            SearchIngestionHandler::new(Database::connect("sqlite::memory:").await.unwrap());
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let handler = SearchIngestionHandler::new(db.clone())
+            .with_additional_projection_sources(&db, [commerce_source()]);
         let inventory = ContractEventEnvelope::new(
             Uuid::new_v4(),
             None,
@@ -1100,7 +1101,9 @@ mod reservation_contract_tests {
             },
         )
         .unwrap();
-        assert!(handler.handles_contract(inventory.payload().unwrap()));
+        let inventory = inventory.payload().unwrap();
+        assert!(!SearchIngestionHandler::new(db).handles_contract(inventory));
+        assert!(handler.handles_contract(inventory));
         let product = ContractEventEnvelope::new(
             Uuid::new_v4(),
             None,
@@ -1120,8 +1123,9 @@ mod reservation_contract_tests {
 
     #[tokio::test]
     async fn search_backend_refusal_propagates_before_sealed_delivery_can_acknowledge() {
-        let handler =
-            SearchIngestionHandler::new(Database::connect("sqlite::memory:").await.unwrap());
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let handler = SearchIngestionHandler::new(db.clone())
+            .with_additional_projection_sources(&db, [commerce_source()]);
         let envelope = ContractEventEnvelope::new(
             Uuid::new_v4(),
             Some(Uuid::new_v4()),
@@ -1137,14 +1141,14 @@ mod reservation_contract_tests {
             .expect_err("SQLite cannot fabricate a Search projection");
         assert!(matches!(error, Error::External(_)));
     }
-    
+
     #[tokio::test]
     async fn product_variant_and_membership_events_are_search_relevant() {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("in-memory sqlite");
         let handler = SearchIngestionHandler::new(db.clone())
-            .with_additional_projection_sources(&db, vec![Arc::new(TestCommerceSearchSource)]);
+            .with_additional_projection_sources(&db, [commerce_source()]);
         let product_id = Uuid::from_u128(502);
         let variant_id = Uuid::from_u128(503);
 

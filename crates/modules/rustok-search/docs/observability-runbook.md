@@ -176,8 +176,11 @@ Expected `status` values:
 When reviewing `searchDiagnostics`:
 
 - high `stale_documents` means ingestion is falling behind or failing on a subset of entities
-- non-zero `missing_documents` means source rows exist but search projection rows are absent
-- non-zero `orphaned_documents` means `search_documents` still contains rows whose source entity or locale is gone
+- non-zero `missing_documents` means an expected canonical projection row is absent
+- non-zero `orphaned_documents` means an unexpected row remains, including a
+  retired Product key for an otherwise live Product/locale
+- Product consistency only covers the current neutral public corpus; it does
+  not certify restricted-channel coverage or that indexed facts are current
 - high `max_lag_seconds` means some records were updated much later than they were indexed
 - `bootstrap_pending` means a first rebuild is required or ingestion never caught up after module enablement
 

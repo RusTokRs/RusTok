@@ -2477,3 +2477,30 @@ unverified. The Search query engine still references retired Index category
 and attribute tables; no serving-query switch or tenant-wide rebuild has been
 performed. Do not serve the new Product facets until the bounded owner rebuild,
 coverage checks and PostgreSQL query tests pass.
+
+### Verify Product document identity before the Search cutover
+
+Product enumerates the exact translations eligible for its current neutral
+public corpus for coverage, for owner rebuild pages and before applying the
+locale limit during entity refresh. Drafts,
+archived or unpublished products, restricted/malformed channel visibility and
+foreign translation rows do not satisfy that scope. This is deliberately not a
+channel-specific rebuild or proof of all Product availability.
+
+Search compares the current owner document key; a same-locale legacy row is
+reported as orphaned and does not cover a missing current key. The coverage
+fixture exercises both the merge-page boundary and replacement through the
+neutral projection driver using a fixture source, without erasing other sources. This checks identity
+coverage only, not fact freshness, channel admission, relay convergence or the
+retired Index query paths. Base: `87ee19dae493aafbd912da0ad0664cf28199be30`.
+
+Local verification on PostgreSQL 18.7: the Product corpus fixture passed
+tenant/locale separation, pagination and withdrawal; the Search fixture passed
+legacy-key replacement and preserved the other sources. The PostgreSQL Search
+ranked-pagination fixture also passed. `cargo check --locked -p rustok-product -p rustok-search`
+and both crate library suites passed (340 Product and 108 Search tests before
+the separate three PostgreSQL tests). Also verified that the Product module
+toggle addresses the `commerce` storage source but the Commerce module toggle
+does not. The existing whole-tree Search UI source guard still flags frontend
+markers outside this checkpoint. No mounted application or live relay/restart
+test was run; tenant-wide deployment and query cutover remain open.

@@ -598,6 +598,52 @@ mod document_facts_tests {
     }
 }
 
+// Mirrors the neutral-channel visibility in project_search_document_facts_in:
+// an absent allowlist or an explicit empty array admits a published active product.
+pub(crate) const NEUTRAL_SEARCH_PRODUCT_SQL: &str = r#"
+    p.status = 'active' AND p.published_at IS NOT NULL
+    AND jsonb_typeof(p.metadata) = 'object'
+    AND (
+        NOT (p.metadata ? 'channel_visibility')
+        OR p.metadata #> '{channel_visibility,allowed_channel_slugs}' = '[]'::jsonb
+    )
+"#;
+
+#[derive(FromQueryResult)]
+struct NeutralSearchLocaleRow {
+    locale: String,
+}
+
+/// Select only eligible exact-locale copies before applying the entity bound.
+pub(crate) async fn load_neutral_search_product_locales(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    product_id: Uuid,
+    limit: i64,
+) -> Result<Vec<String>> {
+    let sql = format!(
+        r#"SELECT t.locale
+           FROM products p
+           INNER JOIN product_translations t
+             ON t.product_id = p.id AND t.tenant_id = p.tenant_id
+           WHERE p.tenant_id = $1 AND p.id = $2 AND {NEUTRAL_SEARCH_PRODUCT_SQL}
+           ORDER BY t.locale COLLATE "C"
+           LIMIT $3"#,
+    );
+    let rows = NeutralSearchLocaleRow::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        sql,
+        [tenant_id.into(), product_id.into(), limit.into()],
+    ))
+    .all(transaction)
+    .await
+    .map_err(Error::Database)?;
+    Ok(rows.into_iter().map(|row| row.locale).collect())
+}
+
+/// Enumerates the exact-locale candidates of today's neutral public corpus.
+/// A restricted product needs a separate admitted channel read. Its facts must
+/// not be counted as expected in the unscoped projection.
 pub(crate) struct SearchConsistencyReader;
 
 #[async_trait]
@@ -621,8 +667,9 @@ impl SearchConsistencyReadPort for SearchConsistencyReader {
         let sql = format!(
             r#"SELECT p.id AS document_id, t.locale, 'commerce'::text AS source_module,
                       p.status::text AS status, COALESCE(t.title, '') AS title, p.updated_at
-               FROM products p JOIN product_translations t ON t.product_id = p.id
-               WHERE p.tenant_id = $1{seek}
+               FROM products p JOIN product_translations t
+                 ON t.product_id = p.id AND t.tenant_id = p.tenant_id
+               WHERE p.tenant_id = $1 AND {NEUTRAL_SEARCH_PRODUCT_SQL}{seek}
                ORDER BY p.id, t.locale COLLATE "C" LIMIT $2"#
         );
         SearchConsistencyEntry::find_by_statement(Statement::from_sql_and_values(
@@ -664,5 +711,94 @@ impl SearchConsistencyReadPort for SearchConsistencyReader {
             .into_iter()
             .map(|row| row.try_get("", "tenant_id").map_err(Error::Database))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod postgres_corpus_tests {
+    use super::*;
+    use sea_orm::{Database, TransactionTrait};
+
+    #[tokio::test]
+    #[ignore = "requires an isolated RUSTOK_SEARCH_TEST_DATABASE_URL"]
+    async fn neutral_search_corpus_pages_only_exact_public_product_copies() {
+        let db = Database::connect(std::env::var("RUSTOK_SEARCH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        let txn = db.begin().await.unwrap();
+        txn.execute_unprepared(
+            r#"CREATE TEMP TABLE products (
+                   id uuid PRIMARY KEY, tenant_id uuid NOT NULL, status text NOT NULL,
+                   published_at timestamptz, updated_at timestamptz NOT NULL, metadata jsonb NOT NULL
+               ) ON COMMIT DROP;
+               CREATE TEMP TABLE product_translations (
+                   product_id uuid NOT NULL, tenant_id uuid NOT NULL,
+                   locale text NOT NULL, title text NOT NULL
+               ) ON COMMIT DROP;
+               INSERT INTO products
+               SELECT lpad(n::text, 32, '0')::uuid,
+                      (CASE WHEN n = 7 THEN '00000000-0000-0000-0000-000000000002'
+                            ELSE '00000000-0000-0000-0000-000000000001' END)::uuid,
+                      CASE n WHEN 2 THEN 'draft' WHEN 3 THEN 'archived' ELSE 'active' END,
+                      CASE WHEN n = 4 THEN NULL ELSE now() END, now(),
+                      CASE n WHEN 5 THEN '{"channel_visibility":{"allowed_channel_slugs":["web"]}}'::jsonb
+                             WHEN 6 THEN '{"channel_visibility":{"allowed_channel_slugs":[null]}}'::jsonb
+                             WHEN 8 THEN '{"channel_visibility":{"allowed_channel_slugs":[]}}'::jsonb
+                             ELSE '{}'::jsonb END
+               FROM generate_series(1, 8) n;
+               INSERT INTO product_translations
+               SELECT id, tenant_id, 'en', 'English' FROM products;
+               INSERT INTO product_translations
+               SELECT id, tenant_id, 'ru', 'Russian' FROM products
+               WHERE id = '00000000-0000-0000-0000-000000000001';
+               INSERT INTO product_translations
+               SELECT id, '00000000-0000-0000-0000-000000000002', 'de', 'Foreign copy'
+               FROM products WHERE id = '00000000-0000-0000-0000-000000000001';"#,
+        )
+        .await
+        .unwrap();
+        let reader = SearchConsistencyReader;
+        let mut next = None;
+        for (product_id, locale) in [(1, "en"), (1, "ru"), (8, "en")] {
+            let page = reader
+                .page(&txn, Uuid::from_u128(1), next.as_ref(), 1)
+                .await
+                .unwrap();
+            assert_eq!(page.len(), 1);
+            let key = page[0].key();
+            assert_eq!(
+                (key.document_id, key.locale.as_str()),
+                (Uuid::from_u128(product_id), locale),
+            );
+            next = Some(key);
+        }
+        assert!(reader
+            .page(&txn, Uuid::from_u128(1), next.as_ref(), 1)
+            .await
+            .unwrap()
+            .is_empty());
+        let tenant_id = Uuid::from_u128(1);
+        for (id, expected) in [(1, &["en", "ru"][..]), (2, &[][..]), (5, &[][..])] {
+            assert_eq!(
+                load_neutral_search_product_locales(&txn, tenant_id, Uuid::from_u128(id), 2)
+                    .await
+                    .unwrap(),
+                expected,
+            );
+        }
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE products SET published_at = NULL WHERE tenant_id = $1 AND id = $2",
+            [tenant_id.into(), Uuid::from_u128(1).into()],
+        ))
+        .await
+        .unwrap();
+        assert!(
+            load_neutral_search_product_locales(&txn, tenant_id, Uuid::from_u128(1), 2)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        txn.rollback().await.unwrap();
     }
 }
