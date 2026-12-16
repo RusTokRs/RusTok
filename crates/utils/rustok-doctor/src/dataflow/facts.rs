@@ -195,17 +195,17 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
     }
 
     #[cfg(test)]
-pub(super) fn origins(&self) -> &Origins {
+    pub(super) fn origins(&self) -> &Origins {
         &self.origins
     }
 
     #[cfg(test)]
-pub(super) fn constant(&self) -> &Constant<T> {
+    pub(super) fn constant(&self) -> &Constant<T> {
         &self.constant
     }
 
     #[cfg(test)]
-pub(super) fn evidence(&self, definition: DefinitionId, property: P) -> Evidence {
+    pub(super) fn evidence(&self, definition: DefinitionId, property: P) -> Evidence {
         self.properties.get(&(PropertyOrigin::Definition(definition), property)).copied().unwrap_or(Evidence::None)
     }
 
@@ -320,7 +320,7 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
     /// Read origin metadata without cloning constants, alias sets or
     /// rule-owned property evidence. Missing reachable facts are unknown.
     #[cfg(test)]
-pub(super) fn origins_for(&self, binding: BindingId) -> Option<Origins> {
+    pub(super) fn origins_for(&self, binding: BindingId) -> Option<Origins> {
         self.facts.as_ref().map(|facts| {
             facts.get(&binding).map_or_else(Origins::unknown, |value| value.origins.clone())
         })
@@ -329,7 +329,7 @@ pub(super) fn origins_for(&self, binding: BindingId) -> Option<Origins> {
     // Follow nested references and cycles without assuming that an unknown
     // intermediate reference has no targets. Include the argument itself.
     #[cfg(test)]
-fn referenced_places(&self, binding: BindingId) -> Option<Vec<BindingId>> {
+    fn referenced_places(&self, binding: BindingId) -> Option<Vec<BindingId>> {
         let facts = self.facts.as_ref()?;
         let mut visited = BTreeSet::from([binding]);
         let mut pending = VecDeque::from([binding]);
@@ -360,7 +360,7 @@ fn referenced_places(&self, binding: BindingId) -> Option<Vec<BindingId>> {
     /// Unknown aliases are not interpreted as proof that two receivers differ.
     /// This is syntactic local-place evidence, not runtime object identity.
     #[cfg(test)]
-pub(super) fn observed_reference_disjoint(&self, left: BindingId, right: BindingId) -> bool {
+    pub(super) fn observed_reference_disjoint(&self, left: BindingId, right: BindingId) -> bool {
         if left == right { return false; }
         let Some(entries) = &self.facts else { return false; };
         let (Some(a), Some(b)) = (entries.get(&left), entries.get(&right)) else { return false; };
@@ -407,7 +407,7 @@ pub(super) fn observed_reference_disjoint(&self, left: BindingId, right: Binding
     /// Join only modeled reachable predecessors. Return a complete new
     /// state or a typed error; no partial must facts escape an exhausted join.
     #[cfg(test)]
-pub(super) fn join(&self, other: &Self) -> Result<Self, FactError> {
+    pub(super) fn join(&self, other: &Self) -> Result<Self, FactError> {
         self.join_bounded(other, MAX_FACT_ENTRIES)
     }
 
