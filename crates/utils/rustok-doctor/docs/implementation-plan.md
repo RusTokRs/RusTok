@@ -1764,3 +1764,26 @@ verification until actual execution or maintainer-provided results exist.
   evidence remain outstanding.
 - Next: fix the floating-divisor false positive, rerun the Doctor suite, then
   collect the remaining scoped Clippy/check and corpus evidence.
+
+## Numeric literal follow-up — 2026-12-16
+
+- CI run `49729960695` on `2836a2a` completed the Doctor test binaries
+  with: library **276 passed, 0 failed, 1 ignored**; CLI **50 passed,
+  0 failed, 1 ignored**; hygiene examples **108 passed, 0 failed**; logic
+  **29 passed, 1 failed**.
+- The remaining logic failure is a false positive from
+  `P-RUST-PERCENT-DIVISION-BEFORE-FLOAT` on
+  `discount_percent / 100f32`. The AST literal helper accepted the numeric
+  value while ignoring its `f32` suffix; suffix-only float literals can be
+  represented through the integer-literal node. `unsigned_literal` now
+  rejects float suffixes, preserving integer-only divisor detection. The
+  existing regression test remains unchanged.
+- The earlier CLI integration failures are resolved: strict mode intentionally
+  gates only high-confidence findings, and the invalid-revision fixture now
+  initializes a temporary Git repository before testing `rev-parse`.
+- The selected-corpus runner
+  `compare_selected_repository_corpus` remains unexecuted and is still the
+  next acceptance step after the complete package suite is green.
+- Workspace Formatting continues to report 7,676 rustfmt diff hunks. Stable,
+  Rust 1.100.1 and Clippy jobs from this run were still executing at this
+  checkpoint; no result is claimed.

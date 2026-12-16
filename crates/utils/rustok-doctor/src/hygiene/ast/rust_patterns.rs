@@ -2705,7 +2705,12 @@ fn unsigned_literal(expression: &Expr) -> Option<(u128, &str)> {
     let Lit::Int(number) = &literal.lit else {
         return None;
     };
-    Some((number.base10_parse().ok()?, number.suffix()))
+    let suffix = number.suffix();
+    // Suffix-only float literals such as `100f32` can arrive as LitInt.
+    if suffix.starts_with('f') {
+        return None;
+    }
+    Some((number.base10_parse().ok()?, suffix))
 }
 
 fn unsigned_max(primitive: &str) -> Option<u128> {
