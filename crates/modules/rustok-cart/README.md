@@ -133,5 +133,8 @@ REST, GraphQL and native buyer context writes share `CartContextUpdateRequest` w
 observation and a complete target price plan. Country choice/null, group clear and single-group
 scalar clear remain explicit; overlapping resolved groups refuse. Snapshot preparation delegates
 to atomic owner preparation, while locked/completed recovery only reads its frozen state.
+Mounted storefront completion starts with the guarded Cart owner read. The admitted Cart binds
+atomic preparation, checkout identity and recovery to that same embedded storage; a separately
+selected storefront read provider does not authorize these local writes.
 This is Cart-local database atomicity, not cross-owner IO atomicity or durable outcome evidence.
 New regression sources are unrun; see the [handoff](docs/implementation-plan.md#atomic-context-pricing-adoption-2026-10-31).

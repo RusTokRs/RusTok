@@ -368,6 +368,23 @@ forbidText(
   "legacy checkout completion must stay removed",
 );
 
+for (const operation of [
+  "admit_in_process_storefront_checkout_cart(",
+  "admitted.bind_atomic_checkout(",
+  "cart_binding.identity_read_port",
+  "cart_binding.recovery_port",
+]) {
+  requireText(stagedRuntime, operation, "single Cart owner for storefront checkout");
+}
+for (const constructor of [
+  "in_process_cart_storefront_port(",
+  "bind_in_process_atomic_cart_checkout_with_pricing(",
+  "in_process_cart_checkout_identity_read_port(",
+  "in_process_cart_checkout_port(",
+]) {
+  forbidText(stagedRuntime, constructor, "split Cart owner in storefront checkout");
+}
+
 for (const [source, label] of forbiddenCheckoutSources) {
   for (const value of [
     "CheckoutService::new",
@@ -375,6 +392,7 @@ for (const [source, label] of forbiddenCheckoutSources) {
     "CheckoutPlanBuilder::new",
     "CheckoutStagePipeline::new",
     "RecoveringStagedCheckoutService::new",
+    "admit_in_process_storefront_checkout_cart",
     "bind_in_process_atomic_cart_checkout_with_pricing",
     "PrepareCartCheckoutSnapshotRequest",
     "rustok_marketplace_allocation::MarketplaceAllocationService::new(",

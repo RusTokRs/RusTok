@@ -217,7 +217,7 @@ pub fn bind_in_process_atomic_cart_checkout(
     bind_atomic_cart_checkout(db, prepare_request, None)
 }
 
-pub fn bind_in_process_atomic_cart_checkout_with_pricing(
+pub(crate) fn bind_in_process_atomic_cart_checkout_with_pricing(
     db: DatabaseConnection,
     prepare_request: PrepareCartCheckoutSnapshotRequest,
     pricing_resolver: Arc<dyn AtomicCartCheckoutPricingResolver>,

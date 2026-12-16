@@ -720,24 +720,25 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         .expect("create payment collection request should succeed");
     assert_eq!(payment_collection_response.status(), StatusCode::CREATED);
 
+    let complete_checkout_request = || {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/store/carts/{cart_id}/complete"))
+            .header("content-type", "application/json")
+            .header("idempotency-key", "transport-checkout-test-complete")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .body(Body::from(
+                json!({
+                    "create_fulfillment": false,
+                    "metadata": { "source": "transport-checkout-test-complete" }
+                })
+                .to_string(),
+            ))
+            .expect("request")
+    };
     let complete_checkout_response = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/store/carts/{cart_id}/complete"))
-                .header("content-type", "application/json")
-                .header("idempotency-key", "transport-checkout-test-complete")
-                .header("X-Tenant-ID", tenant_id.to_string())
-                .body(Body::from(
-                    json!({
-                        "create_fulfillment": false,
-                        "metadata": { "source": "transport-checkout-test-complete" }
-                    })
-                    .to_string(),
-                ))
-                .expect("request"),
-        )
+        .oneshot(complete_checkout_request())
         .await
         .expect("complete checkout request should succeed");
     let complete_checkout_status = complete_checkout_response.status();
@@ -758,6 +759,26 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
     assert_eq!(completed["payment_collection"]["status"], json!("captured"));
     assert!(completed["fulfillment"].is_null());
     assert_eq!(completed["context"]["locale"], json!("de"));
+
+    let replay = app
+        .clone()
+        .oneshot(complete_checkout_request())
+        .await
+        .expect("guest checkout replay should complete");
+    assert_eq!(replay.status(), StatusCode::OK);
+    let replay_body = to_bytes(replay.into_body(), usize::MAX)
+        .await
+        .expect("guest checkout replay body should read");
+    let replayed: serde_json::Value =
+        serde_json::from_slice(&replay_body).expect("guest checkout replay should be JSON");
+    assert_eq!(replayed["order"]["id"], completed["order"]["id"]);
+
+    app.clear_guest_cart_token();
+    let replay_without_access = app
+        .oneshot(complete_checkout_request())
+        .await
+        .expect("guest checkout replay without capability should respond");
+    assert_eq!(replay_without_access.status(), StatusCode::NOT_FOUND);
 
     let get_order_response = authed_app
         .clone()

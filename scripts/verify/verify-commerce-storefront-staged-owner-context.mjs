@@ -12,6 +12,10 @@ const source = readFileSync(
   new URL('crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs', root),
   'utf8',
 );
+const cartOwner = readFileSync(
+  new URL('crates/modules/rustok-cart/src/atomic_checkout_guard.rs', root),
+  'utf8',
+);
 const failures = [];
 
 const requireText = (content, value, label) => {
@@ -35,6 +39,12 @@ const completion = between(
   'pub async fn complete_storefront_checkout_input(',
   'async fn resolve_customer_id(',
   'staged checkout completion',
+);
+const cartAdmission = between(
+  cartOwner,
+  'pub async fn admit_in_process_storefront_checkout_cart(',
+  'impl AdmittedStorefrontCheckoutCart',
+  'Cart owner admission',
 );
 const customerLookup = between(
   source,
@@ -70,7 +80,7 @@ for (const [content, values, label] of [
     completion,
     [
       'let cart_port_context = cart_context(',
-      'read_storefront_cart(',
+      'admit_in_process_storefront_checkout_cart(',
       'cart_port_context.clone(),',
       '&cart_port_context,',
       'STOREFRONT_STAGED_CHECKOUT_CART_OWNER,',
@@ -78,6 +88,11 @@ for (const [content, values, label] of [
       'StorefrontStagedCheckoutRuntimeError::CartAccess,',
     ],
     'cart owner delegation',
+  ],
+  [
+    cartAdmission,
+    ['.read_storefront_cart(context, CartStorefrontReadRequest { cart_id })', '.await?'],
+    'guarded Cart owner read',
   ],
   [
     customerLookup,
@@ -178,8 +193,8 @@ for (const [value, label] of [
 forbidText(
   source,
   `map_owner_port_error(
-                &cart_port_context,
-                "read_storefront_cart",`,
+            &cart_port_context,
+            "read_storefront_cart",`,
   'owner-free cart mapper call',
 );
 forbidText(
