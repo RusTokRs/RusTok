@@ -1728,3 +1728,33 @@ No compiled/test/benchmark evidence was obtained while authoring this plan.
 The GitHub connector permits source and diff review but the project toolchain
 and checkout are unavailable in that execution context. Do not close pending
 verification until actual execution or maintainer-provided results exist.
+
+## Latest verification checkpoint — 2026-12-16
+
+- CI run `49724800414` on `ff3cabc2` reached and completed
+  `cargo test --locked -p rustok-doctor`. Compilation succeeded, including
+  the prior `sources.get(&id)` correction. The test result was **263 passed,
+  12 failed, 1 ignored** out of 276 tests. The Doctor job failed on regression
+  assertions, not a lockfile-resolution or compiler error.
+- The 12 failures were localized to four shared mechanics: endpoint-call
+  selection did not unwrap `return` and `.await`; empty statement macros
+  were misread as hidden consumers; retry analysis excluded the checked local
+  rather than the complete `is_err` condition; and declaration replacement
+  candidates used the source-validation span instead of the replacement
+  statement span. Source remediation for all four is included in this
+  checkpoint; verification remains pending until a new run completes.
+- The explicitly ignored `compare_selected_repository_corpus` runner was not
+  executed by the ordinary CI job and still requires its separate invocation.
+  No local `cargo`, `rustc`, or `rustfmt` is installed in this execution
+  environment, so no local command result is claimed.
+- The workspace-wide Formatting job in the same run failed with 7,667
+  rustfmt diff hunks across the repository, including Doctor files. This is
+  not evidence of a scoped Doctor-only formatting result; do not mass-format
+  unrelated workspace code as part of this task.
+- A later merge moved `main` to `6cd4c876` and cancelled the remaining
+  workflow jobs. The Doctor test job had already completed, so its result is
+  valid for the unchanged Doctor sources at that point. Re-run all scoped
+  checks against the new main head before accepting D04.3.
+- Next: verify this regression remediation with the Doctor unit suite; then
+  execute the separate selected-corpus runner, review every per-rule parity
+  delta and production-positive coverage gap, and record acceptance decisions.

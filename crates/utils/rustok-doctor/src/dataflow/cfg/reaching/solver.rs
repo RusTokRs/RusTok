@@ -612,6 +612,8 @@ fn selected_call_expression(expression: &syn::Expr) -> Option<&syn::Expr> {
         syn::Expr::Paren(value) => selected_call_expression(&value.expr),
         syn::Expr::Group(value) => selected_call_expression(&value.expr),
         syn::Expr::Try(value) => selected_call_expression(&value.expr),
+        syn::Expr::Await(value) => selected_call_expression(&value.base),
+        syn::Expr::Return(value) => value.expr.as_deref().and_then(selected_call_expression),
         syn::Expr::Unary(value) => selected_call_expression(&value.expr),
         _ => None,
     }
@@ -1063,7 +1065,6 @@ pub(crate) fn visit_replaced_results(
     mut replacement: impl FnMut(&syn::Expr) -> bool,
     mut visit: impl FnMut(&syn::Expr, &syn::Expr, proc_macro2::Span, bool),
 ) -> bool {
-    use syn::spanned::Spanned;
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<()>::solve(&flow);
     let mut incomplete = solved.incomplete;
@@ -1095,11 +1096,11 @@ pub(crate) fn visit_replaced_results(
                 };
                 if let Some(previous) = previous {
                     let Some(anchor) = node.origin else { incomplete = true; continue; };
-                    replacements.push((definition.node, previous, value, anchor, definition.kind));
+                    replacements.push((definition.node, previous, value, anchor));
                 }
             }
         }
-        for (node, previous, value, anchor, replacement_kind) in replacements {
+        for (node, previous, value, anchor) in replacements {
             let (definitions, _) = match analysis.reaching_at(node, previous, &mut work) {
                 Ok(value) => value,
                 Err(_) => return true,
@@ -1145,11 +1146,6 @@ pub(crate) fn visit_replaced_results(
                             Ok(false) => {}
                             Err(_) => return true,
                         }
-                        let anchor = if replacement_kind == super::DefinitionKind::Declaration {
-                            source.span()
-                        } else {
-                            anchor
-                        };
                         visit(source, value, anchor, root.optional
                             || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source))
                             || analysis.root.optional_expressions.contains(&std::ptr::from_ref(value)));
@@ -2044,7 +2040,7 @@ pub(crate) fn visit_unclassified_retries(
                     Err(_) => return true,
                 }
                 let excluded_calls = [
-                    selected_call_expression(checked_expr),
+                    selected_call_expression(&owner.cond),
                     selected_call_expression(retry_core),
                 ].into_iter().flatten().collect::<Vec<_>>();
                 match analysis.graph.barrier_on_route(source_call, retry_node, &analysis.barriers, &excluded_calls, &mut work) {

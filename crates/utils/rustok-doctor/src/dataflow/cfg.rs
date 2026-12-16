@@ -326,8 +326,15 @@ impl<'ast> Graph<'ast> {
                     NodeKind::Opaque => {
                         let empty_macro = self.nodes[id.0].origin
                             .and_then(|span| span.source_text())
-                            .and_then(|source| syn::parse_str::<syn::ExprMacro>(&source).ok())
-                            .is_some_and(|expression| expression.mac.tokens.is_empty());
+                            .and_then(|source| syn::parse_str::<syn::Stmt>(&source).ok())
+                            .is_some_and(|statement| match statement {
+                                syn::Stmt::Macro(value) => value.mac.tokens.is_empty(),
+                                syn::Stmt::Expr(expression, _) => matches!(
+                                    expression,
+                                    syn::Expr::Macro(value) if value.mac.tokens.is_empty()
+                                ),
+                                _ => false,
+                            });
                         !empty_macro
                     }
                     NodeKind::Deferred | NodeKind::Compound(_) => true,
