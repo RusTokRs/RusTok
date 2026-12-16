@@ -87,10 +87,12 @@ The [variant axis delivery plan](docs/implementation-plan.md#variant-axis-delive
 covers these gaps, editor and mobile workflows, and decisions on local
 options, capacity and numeric values.
 
-Product's Search document input remains source-only: Product has not yet
-registered a Search projection source or connected SearchProjectionDriver for
-the Product corpus. Search still has its legacy Commerce read path and retired
-Index-table references. The owner input now derives per-SKU channel availability
+Product registers its Search projection source factory and constructs
+owner documents from the embedded catalog runtime. Unavailable runtime input
+is an explicit error, not an empty catalog. Documents include category and
+normalized attribute facts in their facets as well as the existing payload.
+The complete single-writer cutover is not established: Search still has its
+legacy Commerce read path and retired Index-table references. The owner input now derives per-SKU channel availability
 from Inventory's channel-scoped stock evidence and Product's backorder policy,
 preserving missing stock proof without exporting raw counts. It also carries
 channel-selected base prices, not personalized or tiered quotes. Product

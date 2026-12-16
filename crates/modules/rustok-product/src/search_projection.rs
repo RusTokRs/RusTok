@@ -100,9 +100,7 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
         after: Option<String>,
         limit: usize,
     ) -> Result<SearchProjectionPage> {
-        if self.catalog.is_none() {
-            return Ok(empty_page());
-        }
+        self.require_catalog()?;
         let transaction = self.db.begin().await.map_err(Error::Database)?;
         let page = self
             .list_public_documents_in_transaction(&transaction, tenant_id, after, limit)
@@ -117,9 +115,7 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
         entity_type: &str,
         entity_id: Uuid,
     ) -> Result<Vec<SearchProjectionDocument>> {
-        if self.catalog.is_none() {
-            return Ok(Vec::new());
-        }
+        self.require_catalog()?;
         let transaction = self.db.begin().await.map_err(Error::Database)?;
         let documents = self
             .load_public_entity_in_transaction(&transaction, tenant_id, entity_type, entity_id)
@@ -135,9 +131,7 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
         after: Option<String>,
         limit: usize,
     ) -> Result<SearchProjectionPage> {
-        let Some(catalog) = self.catalog.as_ref() else {
-            return Ok(empty_page());
-        };
+        let catalog = self.require_catalog()?;
         if tenant_id.is_nil() {
             return Err(Error::Validation(
                 "Product Search projection requires a non-nil tenant id".to_string(),
@@ -218,9 +212,7 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
                     .to_string(),
             ));
         }
-        let Some(catalog) = self.catalog.as_ref() else {
-            return Ok(Vec::new());
-        };
+        let catalog = self.require_catalog()?;
 
         let rows = ProductLocaleRow::find_by_statement(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -286,10 +278,11 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
     }
 }
 
-fn empty_page() -> SearchProjectionPage {
-    SearchProjectionPage {
-        documents: Vec::new(),
-        next_cursor: None,
+impl ProductSearchProjectionSource {
+    fn require_catalog(&self) -> Result<&CatalogService> {
+        self.catalog.as_deref().ok_or_else(|| {
+            Error::External("Product Search projection catalog runtime is unavailable".to_owned())
+        })
     }
 }
 
@@ -436,7 +429,13 @@ fn build_search_projection_document(
         "price_max": &price_max,
         "published_at": &facts.published_at
     });
-    let facets = json!({ "in_stock": in_stock, "has_price": has_price });
+    let facets = json!({
+        "in_stock": in_stock,
+        "has_price": has_price,
+        "category_id": facts.axes.primary_category_id,
+        "category_ids": &category_ids,
+        "attribute_values": &attribute_values,
+    });
 
     Ok(SearchProjectionDocument {
         document_key: format!("commerce:product:{product_id}:{locale}"),
@@ -615,6 +614,38 @@ mod tests {
         ProductSearchVariantAxisFacts, ProductSearchVariantCommerceFacts,
     };
 
+    #[tokio::test]
+    async fn unavailable_catalog_is_not_an_empty_projection() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let source = ProductSearchProjectionSource {
+            db: db.clone(),
+            catalog: None,
+        };
+        let tenant_id = Uuid::from_u128(1);
+        let product_id = Uuid::from_u128(2);
+
+        assert!(!source.is_available());
+        assert!(matches!(
+            source.list_public_documents(tenant_id, None, 1).await,
+            Err(Error::External(_))
+        ));
+        assert!(matches!(
+            source.load_public_entity(tenant_id, "product", product_id).await,
+            Err(Error::External(_))
+        ));
+
+        let tx = db.begin().await.unwrap();
+        assert!(matches!(
+            source.list_public_documents_in_transaction(&tx, tenant_id, None, 1).await,
+            Err(Error::External(_))
+        ));
+        assert!(matches!(
+            source.load_public_entity_in_transaction(&tx, tenant_id, "product", product_id).await,
+            Err(Error::External(_))
+        ));
+        tx.rollback().await.unwrap();
+    }
+
     #[test]
     fn document_uses_product_owned_categories_attributes_and_variant_commerce() {
         let tenant_id = Uuid::from_u128(1);
@@ -687,6 +718,9 @@ mod tests {
             json!(["web"])
         );
         assert_eq!(document.facets["in_stock"], true);
+        assert_eq!(document.facets["category_id"], json!(category_id));
+        assert_eq!(document.facets["category_ids"], document.payload["category_ids"]);
+        assert_eq!(document.facets["attribute_values"], document.payload["attribute_values"]);
         assert_eq!(document.payload["price_ranges"][0]["currency_code"], "USD");
         assert_eq!(document.payload["price_ranges"][0]["min_amount"], "19.99");
         assert!(document.payload.get("sku").is_none());

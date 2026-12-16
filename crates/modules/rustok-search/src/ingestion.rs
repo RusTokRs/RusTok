@@ -135,7 +135,6 @@ impl SearchIngestionHandler {
         ]
     }
 
-    async fn handle_reindex_request(
     fn product_projection_driver(&self) -> Option<&SearchProjectionDriver> {
         self.additional_drivers.get("commerce")
     }
@@ -172,6 +171,7 @@ impl SearchIngestionHandler {
         }
     }
 
+    async fn handle_reindex_request(
         &self,
         tenant_id: Uuid,
         target_type: &str,

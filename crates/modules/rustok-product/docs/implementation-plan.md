@@ -224,6 +224,17 @@ switch, storage change, or runtime coverage claimed.
 
 #### Step 1 — Search document input (2026-12-15)
 
+Product/Search continuation (2026-12-16): repaired the misplaced ingestion
+reindex function declaration and hardened the registered Product source so
+missing catalog runtime returns an External error on both standalone and
+transaction-bound reads rather than a successful empty page/entity. Product
+documents expose the primary category, category memberships and existing
+normalized attribute terms in Search facets. Existing payload fields remain
+unchanged. Added unavailable-runtime and facet-shape regression definitions;
+compilation and tests are unverified. No serving-query switch or tenant rebuild
+was performed. The single-writer handoff, channel/locale admission parity,
+retired Index SQL replacement and clean-schema runtime checks remain open.
+
 Owner document input continuation (2026-12-15): Product now exposes
 `CatalogService::project_search_document_facts_in` with exact-locale title,
 handle, description, vendor, metadata keywords, publication/timestamps,
