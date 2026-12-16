@@ -1021,26 +1021,12 @@ async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without
         .create_product(tenant_id, actor, create_product_input())
         .await
         .unwrap();
-    let product = catalog.publish_product(tenant_id, actor, product.id).await.unwrap();
-    let variant_id = product.variants[0].id;
-    carts
-        .add_line_item(
-            tenant_id,
-            cart.id,
-            AddCartLineItemInput {
-                product_id: Some(product.id),
-                variant_id: Some(variant_id),
-                fulfillment_requirement: CartLineFulfillmentRequirement::Physical,
-                shipping_profile_slug: None,
-                sku: None,
-                title: "Physical item".into(),
-                quantity: 1,
-                unit_price: Decimal::ONE,
-                metadata: serde_json::json!({}),
-            },
-        )
+    let product = catalog
+        .publish_product(tenant_id, actor, product.id)
         .await
         .unwrap();
+    let variant_id = product.variants[0].id;
+    set_stock_location_channel_visibility(&db, tenant_id, &["saved-cart"]).await;
     let option = FulfillmentService::new(db.clone())
         .create_shipping_option(
             tenant_id,
@@ -1066,6 +1052,79 @@ async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without
         request_context(tenant_id, "en"),
         None,
     );
+    let add = format!(
+        r#"mutation {{ addStorefrontCartLineItem(cartId: "{}", input: {{ variantId: "{}", quantity: 1 }}) {{
+            lineItems {{ id quantity }} deliveryGroups {{ availableShippingOptions {{ id }} }}
+        }} }}"#,
+        cart.id, variant_id,
+    );
+    let add_response = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        schema.execute(Request::new(add.clone())),
+    )
+    .await;
+    assert!(add_response.errors.is_empty(), "{:?}", add_response.errors);
+    let added = add_response.data.into_json().unwrap();
+    let line_id: Uuid =
+        serde_json::from_value(added["addStorefrontCartLineItem"]["lineItems"][0]["id"].clone())
+            .unwrap();
+    let assert_saved_option = |cart: &serde_json::Value| {
+        assert_eq!(
+            cart["deliveryGroups"][0]["availableShippingOptions"],
+            serde_json::json!([{"id": option.id}]),
+        );
+    };
+    assert_saved_option(&added["addStorefrontCartLineItem"]);
+
+    let update_line = format!(
+        r#"mutation {{ updateStorefrontCartLineItem(
+            cartId: "{}", lineId: "{}", input: {{ quantity: 2 }}
+        ) {{ lineItems {{ quantity }} deliveryGroups {{ availableShippingOptions {{ id }} }} }} }}"#,
+        cart.id, line_id,
+    );
+    let response = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        schema.execute(Request::new(update_line)),
+    )
+    .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let updated = response.data.into_json().unwrap();
+    assert_eq!(
+        updated["updateStorefrontCartLineItem"]["lineItems"][0]["quantity"],
+        2
+    );
+    assert_saved_option(&updated["updateStorefrontCartLineItem"]);
+
+    let add_response = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        schema.execute(Request::new(add)),
+    )
+    .await;
+    assert!(add_response.errors.is_empty(), "{:?}", add_response.errors);
+    let cart_state = carts.get_cart(tenant_id, cart.id).await.unwrap();
+    let second = cart_state
+        .line_items
+        .iter()
+        .find(|item| item.id != line_id)
+        .unwrap()
+        .id;
+    let remove = |line_id: Uuid| {
+        format!(
+            r#"mutation {{ removeStorefrontCartLineItem(cartId: "{}", lineId: "{}") {{
+            lineItems {{ id }} deliveryGroups {{ availableShippingOptions {{ id }} }}
+        }} }}"#,
+            cart.id, line_id,
+        )
+    };
+    let response = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        schema.execute(Request::new(remove(second))),
+    )
+    .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let removed = response.data.into_json().unwrap();
+    assert_saved_option(&removed["removeStorefrontCartLineItem"]);
+
     let query = format!(
         r#"{{ storefrontShippingOptions(filter: {{ cartId: "{}" }}) {{ id }} }}"#,
         cart.id
@@ -1111,7 +1170,10 @@ async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let updated = response.data.into_json().unwrap();
     let group = &updated["updateStorefrontCartContext"]["cart"]["deliveryGroups"][0];
-    assert_eq!(group["selectedShippingOptionId"], serde_json::json!(option.id));
+    assert_eq!(
+        group["selectedShippingOptionId"],
+        serde_json::json!(option.id)
+    );
     assert_eq!(
         group["availableShippingOptions"],
         serde_json::json!([{"id": option.id}]),
@@ -1136,4 +1198,14 @@ async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without
             "Shipping is not available in the saved cart channel",
         );
     }
+    let response = rustok_cart::with_guest_cart_request_scope(
+        guest_token,
+        schema.execute(Request::new(remove(line_id))),
+    )
+    .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap()["removeStorefrontCartLineItem"]["deliveryGroups"],
+        serde_json::json!([]),
+    );
 }

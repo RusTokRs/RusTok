@@ -509,8 +509,8 @@ for (const source of [moduleSource, facadeSource, legacySource, layeredSource, m
 }
 
 for (const [resolver, nextResolver, operation] of [
-  ["add_storefront_cart_line_item", "update_storefront_cart_context", "add_line_item"],
-  ["update_storefront_cart_line_item", "remove_storefront_cart_line_item", "update_line_item_quantity"],
+  ["add_storefront_cart_line_item", "update_storefront_cart_context", "commit_add_line_item"],
+  ["update_storefront_cart_line_item", "remove_storefront_cart_line_item", "commit_line_item_quantity"],
 ]) {
   const body = between(mountedSource, `async fn ${resolver}(`, `async fn ${nextResolver}(`, resolver);
   requireText(body, `.${operation}(`, resolver);

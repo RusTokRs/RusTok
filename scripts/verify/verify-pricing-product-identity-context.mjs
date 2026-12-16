@@ -317,7 +317,7 @@ export function verifyPricingProductIdentityContext(sources) {
   for (const name of ["restCart", "mutations"]) {
     require(sources[
       name
-    ], ".update_line_item_quantity(", `${name}: shared quantity observation workflow`);
+    ], ".prepare_line_item_quantity(", `${name}: shared quantity observation workflow`);
   }
   require(sources.typedReprice, "super::cart::contextual_pricing_read_port( db.clone(), event_bus.clone(), crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(", "mounted GraphQL alias receives selected runtime as its third argument");
   require(sources.typedReprice, "public_graphql_error(failure.error.retryable)", "typed GraphQL repricing keeps owner retryability");

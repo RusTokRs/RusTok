@@ -1,12 +1,9 @@
-use async_graphql::{ErrorExtensions, Result};
-use rustok_api::{PortContext, PortError, PortErrorKind, RequestContext};
+use async_graphql::{Context, ErrorExtensions, Result};
+use rustok_api::{PortContext, PortError, PortErrorKind};
 use rustok_fulfillment::{ListShippingOptionProjectionsRequest, dto::ShippingOptionResponse};
 use uuid::Uuid;
 
-use crate::{
-    dto::CartResponse, storefront_channel::normalize_public_channel_slug,
-    storefront_shipping::enrich_cart_delivery_groups_from_options,
-};
+use crate::dto::CartResponse;
 
 const STOREFRONT_SHIPPING_ENRICHMENT_GRAPHQL_BOUNDARY: &str =
     "commerce_graphql_storefront_shipping_enrichment";
@@ -154,29 +151,29 @@ fn shipping_enrichment_graphql_error(
     public_graphql_error()
 }
 
-pub(crate) async fn enrich_storefront_cart(
+pub(crate) async fn prepare_line_mutation_shipping_response(
+    ctx: &Context<'_>,
     db: &sea_orm::DatabaseConnection,
     tenant_id: Uuid,
-    request_context: &RequestContext,
+    cart: &CartResponse,
+    requested_locale: &str,
     tenant_default_locale: &str,
-    cart: CartResponse,
-) -> Result<CartResponse> {
-    let public_channel_slug = normalize_public_channel_slug(cart.channel_slug.as_deref())
-        .or_else(|| normalize_public_channel_slug(request_context.channel_slug.as_deref()));
+    has_delivery_groups: bool,
+) -> Result<(Option<String>, Vec<ShippingOptionResponse>)> {
+    if !has_delivery_groups {
+        return Ok((None, Vec::new()));
+    }
+    let channel = super::super::query::resolve_cart_shipping_channel(ctx, tenant_id, cart).await?;
     let options = load_cart_shipping_options(
         db,
         tenant_id,
-        &cart,
-        request_context.locale.as_str(),
+        cart,
+        requested_locale,
         tenant_default_locale,
-        public_channel_slug.as_deref(),
+        channel.as_deref(),
     )
     .await?;
-    Ok(enrich_cart_delivery_groups_from_options(
-        cart,
-        options,
-        public_channel_slug.as_deref(),
-    ))
+    Ok((channel, options))
 }
 
 pub(crate) async fn load_cart_shipping_options(

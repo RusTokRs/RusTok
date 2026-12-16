@@ -69,6 +69,21 @@ impl StorefrontCartRuntime {
         fallback_locale: &str,
         command: StorefrontCartAddCommand,
     ) -> Result<CartResponse, PortError> {
+        let (_, request) = self
+            .prepare_add_line_item(context.clone(), customer_id, fallback_locale, command)
+            .await?;
+        self.commit_add_line_item(context, request).await
+    }
+
+    /// Prepare the guarded command without writing Cart so mounted adapters can collect
+    /// response options from Fulfillment against the same Cart observation.
+    pub(crate) async fn prepare_add_line_item(
+        &self,
+        context: PortContext,
+        customer_id: Option<Uuid>,
+        fallback_locale: &str,
+        command: StorefrontCartAddCommand,
+    ) -> Result<(CartResponse, CartStorefrontAddLineItemRequest), PortError> {
         context.require_write_semantics()?;
         if command.cart_id.is_nil()
             || command.variant_id.is_nil()
@@ -260,36 +275,45 @@ impl StorefrontCartRuntime {
         };
         let (unit_price, pricing_adjustment) = cart_line_pricing_snapshot(command.quantity, &price);
         let metadata = cart_line_metadata(command.metadata, &product);
-        self.cart
-            .add_storefront_line_item(
-                context,
-                CartStorefrontAddLineItemRequest {
-                    cart_id: command.cart_id,
-                    pricing_context,
-                    input: AddCartLineItemInput {
-                        product_id: Some(product.id),
-                        variant_id: Some(variant.id),
-                        fulfillment_requirement: match product.fulfillment_requirement {
-                            ProductFulfillmentRequirement::Digital => {
-                                CartLineFulfillmentRequirement::Digital
-                            }
-                            ProductFulfillmentRequirement::Physical => {
-                                CartLineFulfillmentRequirement::Physical
-                            }
-                        },
-                        shipping_profile_slug,
-                        sku: variant.sku.clone(),
-                        title,
-                        quantity: command.quantity,
-                        unit_price,
-                        metadata,
+        Ok((
+            cart,
+            CartStorefrontAddLineItemRequest {
+                cart_id: command.cart_id,
+                pricing_context,
+                input: AddCartLineItemInput {
+                    product_id: Some(product.id),
+                    variant_id: Some(variant.id),
+                    fulfillment_requirement: match product.fulfillment_requirement {
+                        ProductFulfillmentRequirement::Digital => {
+                            CartLineFulfillmentRequirement::Digital
+                        }
+                        ProductFulfillmentRequirement::Physical => {
+                            CartLineFulfillmentRequirement::Physical
+                        }
                     },
-                    pricing_adjustment,
+                    shipping_profile_slug,
+                    sku: variant.sku.clone(),
+                    title,
+                    quantity: command.quantity,
+                    unit_price,
+                    metadata,
                 },
-            )
+                pricing_adjustment,
+            },
+        ))
+    }
+
+    pub(crate) async fn commit_add_line_item(
+        &self,
+        context: PortContext,
+        request: CartStorefrontAddLineItemRequest,
+    ) -> Result<CartResponse, PortError> {
+        self.cart
+            .add_storefront_line_item(context, request)
             .await
             .map_err(|error| dependency_error("cart", error))
     }
+
     /// Adopt an explicit quantity against the same admitted Cart observation used for the quote
     /// and aggregate stock check. In particular, native decrement must not reread/rebase here.
     pub async fn update_line_item_quantity(
@@ -301,21 +325,45 @@ impl StorefrontCartRuntime {
         line_item_id: Uuid,
         quantity: i32,
     ) -> Result<CartResponse, PortError> {
+        let request = self
+            .prepare_line_item_quantity(
+                context.clone(),
+                customer_id,
+                fallback_locale,
+                &cart,
+                line_item_id,
+                quantity,
+            )
+            .await?;
+        self.commit_line_item_quantity(context, request).await
+    }
+
+    /// Keep the original Cart observation until the guarded owner write. A response read
+    /// between preparation and commit is not a new Cart observation.
+    pub(crate) async fn prepare_line_item_quantity(
+        &self,
+        context: PortContext,
+        customer_id: Option<Uuid>,
+        fallback_locale: &str,
+        cart: &CartResponse,
+        line_item_id: Uuid,
+        quantity: i32,
+    ) -> Result<CartStorefrontLineItemPricingRequest, PortError> {
         context.require_write_semantics()?;
-        let pricing_context = CartPricingContextGuard::capture(&cart)?;
+        let pricing_context = CartPricingContextGuard::capture(cart)?;
         if cart.customer_id.is_some() && cart.customer_id != customer_id {
             return Err(PortError::forbidden(
                 "commerce.cart_customer_mismatch",
                 "This cart belongs to another customer",
             ));
         }
-        require_active_cart(&cart)?;
+        require_active_cart(cart)?;
         let mut read_context =
-            crate::storefront_checkout_pricing::cart_pricing_context(context.clone(), &cart)?;
+            crate::storefront_checkout_pricing::cart_pricing_context(context.clone(), cart)?;
         let price = crate::read_storefront_cart_line_quote(
             self.pricing.as_ref(),
             read_context.clone(),
-            &cart,
+            cart,
             line_item_id,
             quantity,
         )
@@ -397,25 +445,30 @@ impl StorefrontCartRuntime {
         require_cart_inventory(
             self.inventory.as_ref(),
             read_context,
-            &cart,
+            cart,
             variant_id,
             quantity,
             Some(line_item_id),
         )
         .await?;
         let (unit_price, pricing_adjustment) = cart_line_pricing_snapshot(quantity, &price);
+        Ok(CartStorefrontLineItemPricingRequest {
+            cart_id: cart.id,
+            line_item_id,
+            quantity,
+            unit_price,
+            pricing_adjustment,
+            pricing_context,
+        })
+    }
+
+    pub(crate) async fn commit_line_item_quantity(
+        &self,
+        context: PortContext,
+        request: CartStorefrontLineItemPricingRequest,
+    ) -> Result<CartResponse, PortError> {
         self.cart
-            .update_storefront_line_item_pricing(
-                context,
-                CartStorefrontLineItemPricingRequest {
-                    cart_id: cart.id,
-                    line_item_id,
-                    quantity,
-                    unit_price,
-                    pricing_adjustment,
-                    pricing_context,
-                },
-            )
+            .update_storefront_line_item_pricing(context, request)
             .await
             .map_err(|error| dependency_error("cart", error))
     }

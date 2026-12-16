@@ -1231,6 +1231,11 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
         .await
         .expect("add line item request should succeed");
     assert_eq!(add_line_item_response.status(), StatusCode::OK);
+    assert_eq!(
+        selected.calls.lock().unwrap().len(),
+        3,
+        "the physical line addition must use the selected provider for its response options"
+    );
 
     let payment_collection_response = app
         .clone()
@@ -1285,8 +1290,8 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     let calls = selected.calls.lock().unwrap();
     assert_eq!(
         calls.len(),
-        5,
-        "denied and accepted cart patch, plan, new reservation, and new order must use the selected provider"
+        6,
+        "two cart patches, physical line addition, plan, reservation, and order must use the selected provider"
     );
     for (context, selector) in calls.iter() {
         assert_eq!(context.tenant_id, tenant_id.to_string());

@@ -12,9 +12,7 @@ const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8')
 const failures = [];
 
 const moduleSource = read('crates/modules/rustok-commerce/src/graphql/mutations/mod.rs');
-const layeredSource = read(
-  'crates/modules/rustok-commerce/src/graphql/mutations/layered_order_helpers.rs',
-);
+const cartSource = read('crates/modules/rustok-commerce/src/graphql/mutations/cart.rs');
 const contextSource = read(
   'crates/modules/rustok-commerce/src/graphql/mutations/shipping_option_read_context.rs',
 );
@@ -51,11 +49,11 @@ const publicEnvelope = between(
 const mapper = between(
   typedSource,
   'fn shipping_enrichment_graphql_error(',
-  'pub(crate) async fn enrich_storefront_cart(',
+  'pub(crate) async fn prepare_line_mutation_shipping_response(',
   'typed enrichment mapper',
 );
 const mountedHelper = typedSource.slice(
-  typedSource.indexOf('pub(crate) async fn enrich_storefront_cart('),
+  typedSource.indexOf('pub(crate) async fn prepare_line_mutation_shipping_response('),
 );
 
 for (const [source, value, label] of [
@@ -70,9 +68,9 @@ for (const [source, value, label] of [
     'private typed helper module',
   ],
   [
-    layeredSource,
-    'pub(crate) use super::typed_shipping_enrichment_helper::enrich_storefront_cart;',
-    'mounted typed override',
+    cartSource,
+    'super::typed_shipping_enrichment_helper::prepare_line_mutation_shipping_response(',
+    'mounted typed preparation',
   ],
   [safeSource, 'pub(crate) async fn enrich_storefront_cart(', 'compatibility facade'],
   [safeSource, 'super::legacy_helpers::enrich_storefront_cart(', 'compatibility delegation'],
@@ -152,15 +150,13 @@ for (const [value, label] of [
   ['let line_item_count = cart.line_items.len();', 'line item fact retained'],
   ['let delivery_group_count = cart.delivery_groups.len();', 'delivery group fact retained'],
   ['let currency_code_length = cart.currency_code.chars().count();', 'currency length retained'],
-  ['normalize_public_channel_slug(cart.channel_slug.as_deref())', 'cart channel normalization'],
-  ['normalize_public_channel_slug(request_context.channel_slug.as_deref())', 'request channel fallback'],
+  ['resolve_cart_shipping_channel(ctx, tenant_id, cart)', 'owner-verified saved Channel'],
   ['storefront_shipping_option_read_context(', 'owner context construction'],
   ['storefront_shipping_option_read_port(db.clone())', 'owner port construction'],
   ['ListShippingOptionProjectionsRequest {', 'typed owner request'],
   ['.list_shipping_option_projections(', 'owner list call'],
   ['owner_context.clone(),', 'delegated owner context'],
   ['ShippingEnrichmentFailure::from_owner(error)', 'typed owner mapping'],
-  ['enrich_cart_delivery_groups_from_options(', 'pure projection delegation'],
 ]) {
   requireText(mountedHelper, value, label);
 }
@@ -169,21 +165,29 @@ const ownerCalls = mountedHelper.match(/\.list_shipping_option_projections\(/g) 
 if (ownerCalls.length !== 1) {
   failures.push(`expected one shipping-option owner read, found ${ownerCalls.length}`);
 }
-const projectionCalls = mountedHelper.match(/enrich_cart_delivery_groups_from_options\(/g) ?? [];
-if (projectionCalls.length !== 1) {
-  failures.push(`expected one pure delivery-group projection, found ${projectionCalls.length}`);
-}
-const mountedOverrides = layeredSource.match(/enrich_storefront_cart/g) ?? [];
-if (mountedOverrides.length !== 1) {
-  failures.push(`expected one mounted enrichment override, found ${mountedOverrides.length}`);
+for (const [route, write] of [
+  ['add_storefront_cart_line_item', '.commit_add_line_item('],
+  ['update_storefront_cart_line_item', '.commit_line_item_quantity('],
+  ['remove_storefront_cart_line_item', '.remove_storefront_line_item('],
+]) {
+  const start = cartSource.indexOf(`async fn ${route}(`);
+  const end = cartSource.indexOf('\n    async fn ', start + 1);
+  const body = cartSource.slice(start, end < 0 ? undefined : end);
+  const prepare = body.indexOf('prepare_line_mutation_shipping_response(');
+  const commit = body.indexOf(write);
+  const project = body.indexOf('enrich_cart_delivery_groups_from_options(');
+  if (!(prepare >= 0 && prepare < commit && commit < project)) {
+    failures.push(`${route}: prefetch options before Cart write and map the response afterward`);
+  }
+  forbidText(body, 'enrich_storefront_cart(', `${route} legacy enrichment`);
 }
 
 for (const [value, label] of [
   ['PortActor::service("rustok-commerce.storefront-shipping")', 'service actor'],
   ['.with_deadline(std::time::Duration::from_secs(2))', 'read deadline'],
   [
-    'rustok_fulfillment::in_process_shipping_option_read_port(db)',
-    'canonical root factory',
+    'shipping_option_read_runtime_for_current_graphql_scope(db)',
+    'selected read runtime',
   ],
 ]) {
   requireText(contextSource, value, label);

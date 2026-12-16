@@ -74,6 +74,16 @@ mod source;
 
 pub use source::CommerceQuery;
 
+pub(super) async fn resolve_cart_shipping_channel(
+    ctx: &::async_graphql::Context<'_>,
+    tenant_id: uuid::Uuid,
+    cart: &crate::dto::CartResponse,
+) -> ::async_graphql::Result<Option<String>> {
+    source::resolve_cart_shipping_channel(ctx, tenant_id, cart)
+        .await
+        .map_err(Into::into)
+}
+
 /// Typed GraphQL product error mapper owned by the query boundary, mirroring the
 /// root GraphQL facade mapper: the public envelope stays static and bounded.
 pub(crate) fn map_product_service_error(

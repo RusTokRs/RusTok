@@ -68,7 +68,7 @@ const customerHandler = between(
 const channelHandler = between(
   controller,
   'pub(crate) async fn ensure_storefront_channel_enabled(',
-  'pub(crate) fn storefront_public_channel_slug_for_cart(',
+  'pub(crate) fn ensure_store_cart_access(',
   'storefront channel handler',
 );
 

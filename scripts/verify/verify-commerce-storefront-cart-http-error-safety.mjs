@@ -179,9 +179,9 @@ for (const operation of [
 }
 
 const mapperUses = controller.match(/map_cart_port_error\(/g) ?? [];
-if (mapperUses.length !== 9) {
+if (mapperUses.length !== 11) {
   failures.push(
-    `expected mapper definition plus eight Cart/workflow callsites, found ${mapperUses.length}`,
+    `expected mapper definition plus ten Cart/workflow callsites, found ${mapperUses.length}`,
   );
 }
 const directSharedMapperUses =
@@ -206,7 +206,7 @@ for (const [value, label] of [
     "runtime.shipping_option_read_port()",
     "host-selected Fulfillment shipping read port",
   ],
-  ["shipping_owner_reads::enrich_storefront_cart(", "cart shipping enrichment"],
+  ["shipping_owner_reads::prepare_line_mutation_shipping_response(", "cart shipping enrichment"],
   [
     "shipping_owner_reads::apply_cart_context_patch(",
     "cart context shipping validation",
@@ -253,7 +253,7 @@ for (const [value, label] of [
 
 for (const [value, label] of [
   ["workflow", "shared quantity orchestration"],
-  [".update_line_item_quantity(", "authoritative quoted quantity path"],
+  [".commit_line_item_quantity(", "authoritative quoted quantity path"],
   ["customer_id,", "admitted customer"],
   ["existing,", "original saved Cart observation"],
   ["input.quantity", "requested quantity"],

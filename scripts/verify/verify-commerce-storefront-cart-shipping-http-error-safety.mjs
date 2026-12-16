@@ -86,12 +86,12 @@ const contextBuilder = between(
 const mapper = between(
   helpers,
   "fn map_shipping_port_error(",
-  "pub(super) async fn enrich_storefront_cart(",
+  "pub(super) async fn enrich_storefront_cart_for_read(",
   "shipping port mapper",
 );
 const enrichment = between(
   helpers,
-  "pub(super) async fn enrich_storefront_cart(",
+  "pub(super) async fn enrich_storefront_cart_for_read(",
   "async fn validate_selected_shipping_option(",
   "cart shipping enrichment",
 );
@@ -132,7 +132,7 @@ requireText(
   "shipping owner read helper module",
 );
 for (const [value, label] of [
-  ["shipping_owner_reads::enrich_storefront_cart(", "enrichment helper use"],
+  ["shipping_owner_reads::prepare_line_mutation_shipping_response(", "enrichment helper use"],
   [
     "shipping_owner_reads::apply_cart_context_patch(",
     "context patch helper use",
@@ -249,11 +249,11 @@ for (const [value, label] of [
   ["tenant_default_locale: &str,", "tenant default locale"],
   ["cart: CartResponse,", "owned cart input"],
   [
-    "super::super::storefront_public_channel_slug_for_cart(&cart, request_context)",
+    "resolve_cart_channel_with_port(",
     "effective channel",
   ],
   ["        cart.id,", "cart identity supplied to option read"],
-  ['"shipping-options-list"', "list operation label"],
+  ['"shipping-channel"', "list operation label"],
   [".list_shipping_option_projections(", "typed owner list call"],
   ["context.clone(),", "owner context forwarding"],
   ["ListShippingOptionProjectionsRequest {", "typed owner list request"],
@@ -520,7 +520,7 @@ requireCount(
 requireCount(
   helpers,
   /shipping_read_context\(/g,
-  5,
+  4,
   "context builder and contexts for cart read, update and validation",
 );
 requireCount(
@@ -537,18 +537,33 @@ requireCount(
 );
 requireCount(
   carts,
-  /shipping_owner_reads::enrich_storefront_cart\(/g,
-  4,
-  "four mutation routes using mutation response enrichment",
+  /shipping_owner_reads::prepare_line_mutation_shipping_response\(/g,
+  3,
+  "three line mutation routes prepare shipping response options",
 );
+for (const [route, write] of [
+  ["add_cart_line_item", ".commit_add_line_item("],
+  ["update_cart_line_item", ".commit_line_item_quantity("],
+  ["remove_cart_line_item", ".remove_storefront_line_item("],
+]) {
+  const start = carts.indexOf(`pub async fn ${route}(`);
+  const end = carts.indexOf("\n///", start);
+  const body = carts.slice(start, end < 0 ? undefined : end);
+  const prepare = body.indexOf("prepare_line_mutation_shipping_response(");
+  const commit = body.indexOf(write);
+  const project = body.indexOf("apply_cart_shipping_options(");
+  if (!(prepare >= 0 && prepare < commit && commit < project)) {
+    failures.push(`${route}: prefetch options before Cart write and map the response afterward`);
+  }
+}
 const cartRead = between(carts, "pub async fn get_cart(", "/// Update storefront cart context", "cart read route");
 for (const signature of ["enrich_storefront_cart_for_read(", "runtime.stored_channel_admission.as_deref()"]) {
   requireText(cartRead, signature, "cart read uses server-selected saved Channel");
 }
 const readEnrichment = between(
   helpers,
-  "pub(super) async fn enrich_storefront_cart_for_read(",
-  "async fn enrich_storefront_cart_in_channel(",
+  "async fn prepare_cart_shipping_response(",
+  "async fn list_cart_shipping_options(",
   "saved cart Channel enrichment",
 );
 for (const signature of ["resolve_cart_channel_with_port(", "context.channel = saved_channel.clone()"]) {

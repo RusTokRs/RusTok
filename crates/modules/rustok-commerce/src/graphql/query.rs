@@ -3159,7 +3159,7 @@ fn request_public_channel_slug(ctx: &Context<'_>) -> Option<String> {
         .and_then(public_channel_slug_from_request)
 }
 
-async fn resolve_cart_shipping_channel(
+pub(super) async fn resolve_cart_shipping_channel(
     ctx: &Context<'_>,
     tenant_id: Uuid,
     cart: &crate::dto::CartResponse,

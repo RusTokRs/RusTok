@@ -35,10 +35,7 @@ use super::common::PaginationParams;
 use crate::{
     StoreContextError, StoreContextService,
     dto::{CartResponse, ResolveStoreContextInput, StoreContextResponse},
-    storefront_channel::{
-        normalize_public_channel_slug, public_channel_modules_available_with_port,
-        public_channel_slug_from_request,
-    },
+    storefront_channel::public_channel_modules_available_with_port,
 };
 
 pub const MODULE_SLUG: &str = "commerce";
@@ -352,14 +349,6 @@ pub(crate) async fn ensure_storefront_channel_enabled(
     }
 
     Ok(())
-}
-
-pub(crate) fn storefront_public_channel_slug_for_cart(
-    cart: &CartResponse,
-    request_context: &RequestContext,
-) -> Option<String> {
-    normalize_public_channel_slug(cart.channel_slug.as_deref())
-        .or_else(|| public_channel_slug_from_request(request_context))
 }
 
 pub(crate) fn ensure_store_cart_access(

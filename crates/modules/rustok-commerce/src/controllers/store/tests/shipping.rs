@@ -695,47 +695,37 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     assert!(cart.channel_slug.is_none());
     let catalog = test_catalog_service(db.clone());
     let actor = Uuid::new_v4();
+    let mut input = storefront_product_input();
+    input.variants[0].inventory_quantity = 5;
     let product = catalog
-        .create_product(tenant_id, actor, storefront_product_input())
+        .create_product(tenant_id, actor, input)
         .await
         .unwrap();
-    let product = catalog.publish_product(tenant_id, actor, product.id).await.unwrap();
+    let product = catalog
+        .publish_product(tenant_id, actor, product.id)
+        .await
+        .unwrap();
     let variant_id = product.variants[0].id;
-    CartService::new(db.clone())
-        .add_line_item(
-            tenant_id,
-            cart.id,
-            AddCartLineItemInput {
-                product_id: Some(product.id),
-                variant_id: Some(variant_id),
-                fulfillment_requirement: CartLineFulfillmentRequirement::Physical,
-                shipping_profile_slug: None,
-                sku: None,
-                title: "Physical item".into(),
-                quantity: 1,
-                unit_price: Decimal::ONE,
-                metadata: serde_json::json!({}),
-            },
-        )
-        .await
-        .unwrap();
+    set_stock_location_channel_visibility(&db, tenant_id, &["saved-cart"]).await;
 
     let app = commerce_transport_router_with_context(
-        test_app_context(db.clone()), tenant.clone(), None, Some(page.clone()),
+        test_app_context(db.clone()),
+        tenant.clone(),
+        None,
+        Some(page.clone()),
     )
     .with_guest_cart_token(token.clone().expect("guest cart capability"));
     let list = |with_cart: bool| {
         let uri = if with_cart {
-            format!("/store/shipping-options?currency_code=eur&cart_id={}", cart.id)
+            format!(
+                "/store/shipping-options?currency_code=eur&cart_id={}",
+                cart.id
+            )
         } else {
             "/store/shipping-options?currency_code=eur".into()
         };
-        app.clone().oneshot(
-            Request::builder()
-                .uri(uri)
-                .body(Body::empty())
-                .unwrap(),
-        )
+        app.clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
     };
     for (with_cart, option) in [(true, &options[0]), (false, &options[1])] {
         let response = list(with_cart).await.unwrap();
@@ -745,6 +735,117 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         assert_eq!(rows.as_array().unwrap().len(), 1);
         assert_eq!(rows[0]["id"], json!(option.id));
     }
+    struct FailingOptionList {
+        owner: Arc<dyn rustok_fulfillment::ShippingOptionReadPort>,
+    }
+
+    #[async_trait::async_trait]
+    impl rustok_fulfillment::ShippingOptionReadPort for FailingOptionList {
+        async fn list_shipping_option_projections(
+            &self,
+            context: rustok_api::PortContext,
+            _: rustok_fulfillment::ListShippingOptionProjectionsRequest,
+        ) -> Result<Vec<rustok_fulfillment::dto::ShippingOptionResponse>, rustok_api::PortError>
+        {
+            assert_eq!(context.channel.as_deref(), Some("saved-cart"));
+            Err(rustok_api::PortError::unavailable(
+                "test.options_unavailable",
+                "unavailable",
+            ))
+        }
+
+        async fn read_shipping_option_projection(
+            &self,
+            context: rustok_api::PortContext,
+            request: rustok_fulfillment::ReadShippingOptionProjectionRequest,
+        ) -> Result<rustok_fulfillment::dto::ShippingOptionResponse, rustok_api::PortError>
+        {
+            self.owner
+                .read_shipping_option_projection(context, request)
+                .await
+        }
+    }
+    let mut unavailable = test_app_context(db.clone());
+    unavailable.shipping_option_read_runtime =
+        crate::graphql_runtime::CommerceShippingOptionReadRuntime::new(
+            Arc::new(FailingOptionList {
+                owner: rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
+            }),
+            rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
+        );
+    let failing_app = commerce_transport_router_with_context(unavailable, tenant, None, Some(page))
+        .with_guest_cart_token(token.expect("guest cart capability"));
+    let line_mutation = |method: &str, line: Option<Uuid>, quantity: i32| {
+        let mut uri = format!("/store/carts/{}/line-items", cart.id);
+        let body = if let Some(id) = line {
+            uri.push_str(&format!("/{id}"));
+            json!({"quantity": quantity})
+        } else {
+            json!({"variant_id": variant_id, "quantity": quantity})
+        };
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let cart_owner = CartService::new(db.clone());
+    let failure = failing_app
+        .clone()
+        .oneshot(line_mutation("POST", None, 1))
+        .await
+        .unwrap();
+    assert_eq!(failure.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        cart_owner
+            .get_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .line_items
+            .is_empty()
+    );
+
+    let response = app
+        .clone()
+        .oneshot(line_mutation("POST", None, 1))
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let added: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let line_id: Uuid = serde_json::from_value(added["line_items"][0]["id"].clone()).unwrap();
+    let assert_saved_option = |response: &serde_json::Value| {
+        let quotes = response["delivery_groups"][0]["available_shipping_options"]
+            .as_array()
+            .unwrap();
+        assert_eq!(quotes.len(), 1);
+        assert_eq!(quotes[0]["id"], json!(options[0].id));
+    };
+    assert_saved_option(&added);
+
+    let failure = failing_app
+        .clone()
+        .oneshot(line_mutation("POST", Some(line_id), 2))
+        .await
+        .unwrap();
+    assert_eq!(failure.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let saved_cart = cart_owner.get_cart(tenant_id, cart.id).await.unwrap();
+    assert_eq!(saved_cart.line_items[0].quantity, 1);
+
+    let response = app
+        .clone()
+        .oneshot(line_mutation("POST", Some(line_id), 2))
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let updated: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(updated["line_items"][0]["quantity"], 2);
+    assert_saved_option(&updated);
+
     let read_cart = || {
         app.clone().oneshot(
             Request::builder()
@@ -778,7 +879,9 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         .await
         .unwrap();
     let status = update_response.status();
-    let body = to_bytes(update_response.into_body(), usize::MAX).await.unwrap();
+    let body = to_bytes(update_response.into_body(), usize::MAX)
+        .await
+        .unwrap();
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let updated: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let group = &updated["cart"]["delivery_groups"][0];
@@ -787,44 +890,16 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     assert_eq!(quotes.len(), 1);
     assert_eq!(quotes[0]["id"], json!(options[0].id));
 
-    struct FailingOptionList {
-        owner: Arc<dyn rustok_fulfillment::ShippingOptionReadPort>,
-    }
-
-    #[async_trait::async_trait]
-    impl rustok_fulfillment::ShippingOptionReadPort for FailingOptionList {
-        async fn list_shipping_option_projections(
-            &self,
-            context: rustok_api::PortContext,
-            _: rustok_fulfillment::ListShippingOptionProjectionsRequest,
-        ) -> Result<Vec<rustok_fulfillment::dto::ShippingOptionResponse>, rustok_api::PortError> {
-            assert_eq!(context.channel.as_deref(), Some("saved-cart"));
-            Err(rustok_api::PortError::unavailable("test.options_unavailable", "unavailable"))
-        }
-
-        async fn read_shipping_option_projection(
-            &self,
-            context: rustok_api::PortContext,
-            request: rustok_fulfillment::ReadShippingOptionProjectionRequest,
-        ) -> Result<rustok_fulfillment::dto::ShippingOptionResponse, rustok_api::PortError> {
-            self.owner.read_shipping_option_projection(context, request).await
-        }
-    }
-    let mut unavailable = test_app_context(db.clone());
-    unavailable.shipping_option_read_runtime = crate::graphql_runtime::CommerceShippingOptionReadRuntime::new(
-        Arc::new(FailingOptionList {
-            owner: rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
-        }),
-        rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
-    );
-    let response = commerce_transport_router_with_context(unavailable, tenant, None, Some(page))
-        .with_guest_cart_token(token.expect("guest cart capability"))
+    let response = failing_app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
                 .uri(format!("/store/carts/{}", cart.id))
                 .header("content-type", "application/json")
-                .body(Body::from(json!({"email": "not-saved@example.com"}).to_string()))
+                .body(Body::from(
+                    json!({"email": "not-saved@example.com"}).to_string(),
+                ))
                 .unwrap(),
         )
         .await
@@ -833,8 +908,52 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(error["code"], "commerce_store_shipping_unavailable");
-    let persisted = CartService::new(db.clone()).get_cart(tenant_id, cart.id).await.unwrap();
-    assert!(persisted.email.is_none(), "no Cart write after a failed option read");
+    let persisted = CartService::new(db.clone())
+        .get_cart(tenant_id, cart.id)
+        .await
+        .unwrap();
+    assert!(
+        persisted.email.is_none(),
+        "no Cart write after a failed option read"
+    );
+
+    let response = app
+        .clone()
+        .oneshot(line_mutation("POST", None, 1))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved_cart = cart_owner.get_cart(tenant_id, cart.id).await.unwrap();
+    let second = saved_cart
+        .line_items
+        .iter()
+        .find(|item| item.id != line_id)
+        .unwrap()
+        .id;
+    let failure = failing_app
+        .clone()
+        .oneshot(line_mutation("DELETE", Some(second), 0))
+        .await
+        .unwrap();
+    assert_eq!(failure.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        cart_owner
+            .get_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .line_items
+            .len(),
+        2
+    );
+    let response = app
+        .clone()
+        .oneshot(line_mutation("DELETE", Some(second), 0))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let removed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_saved_option(&removed);
 
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Sqlite,
@@ -849,4 +968,13 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     let failure: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(failure["code"], "commerce_store_shipping_channel_denied");
     assert_eq!(read_cart().await.unwrap().status(), StatusCode::FORBIDDEN);
+    // Removing the last physical item still works while shipping is unavailable.
+    let response = failing_app
+        .oneshot(line_mutation("DELETE", Some(line_id), 0))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let empty: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(empty["delivery_groups"], json!([]));
 }
