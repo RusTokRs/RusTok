@@ -208,8 +208,10 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     ['REST storefront shipping-options adapter', cartShippingOptionsSource],
   ]) {
     const mountedRest = surface.startsWith('REST ');
+    const mountedGraphql = surface.startsWith('GraphQL ');
     for (const marker of [
-      mountedRest ? 'runtime.cart_storefront_port()' : 'in_process_cart_storefront_port(',
+      mountedRest ? 'runtime.cart_storefront_port()' :
+        mountedGraphql ? 'selected_cart_storefront_port(ctx)' : 'in_process_cart_storefront_port(',
       '.read_storefront_cart(',
       'CartStorefrontReadRequest',
     ]) {
@@ -217,7 +219,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
         fail(`${surface} missing CartStorefrontPort consumer marker: ${marker}`);
       }
     }
-    if (source.includes('CartService::new(') || (mountedRest && source.includes('in_process_cart_storefront_port('))) {
+    if (source.includes('CartService::new(') || ((mountedRest || mountedGraphql) && source.includes('in_process_cart_storefront_port('))) {
       fail(`${surface} must not construct a Cart owner outside host composition`);
     }
   }

@@ -328,6 +328,24 @@ async fn commerce_graphql_requires_host_selected_payment_reads_and_commands() {
 }
 
 #[tokio::test]
+async fn commerce_graphql_requires_host_selected_cart_port() {
+    use rustok_commerce::graphql_runtime::{CommerceGraphqlRuntimeError, attach_schema_data};
+
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let registry = PaymentProviderRegistry::with_manual_provider();
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(registry.clone())
+        .with_shared_value(CommercePaymentReadRuntime::in_process(db.clone()))
+        .with_shared_value(CommercePaymentCommandRuntime::in_process(db, registry));
+    assert!(matches!(
+        attach_schema_data(&GraphqlRuntimeInputs::new(host)),
+        Err(CommerceGraphqlRuntimeError::MissingHostDependency(
+            "CartStorefrontPort"
+        ))
+    ));
+}
+
+#[tokio::test]
 async fn commerce_http_requires_host_selected_payment_registry() {
     use rustok_commerce::controllers::{CommerceControllerError, axum_router};
 
@@ -432,15 +450,12 @@ impl rustok_cart::CartStorefrontPort for RejectCartContextPatch {
     }
 }
 
-#[tokio::test]
-async fn rest_cart_context_patch_reads_and_writes_through_the_same_host_cart_port() {
-    let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
-    let tenant_id = Uuid::new_v4();
-    seed_tenant(&db, tenant_id).await;
+async fn guest_cart_for_port_test(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+) -> (rustok_cart::CartResponse, Option<String>) {
     let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
-    let cart_owner = rustok_cart::CartService::new(db.clone());
-    let cart = cart_owner
+    let cart = rustok_cart::CartService::new(db.clone())
         .create_cart(
             tenant_id,
             rustok_cart::CreateCartInput {
@@ -456,6 +471,17 @@ async fn rest_cart_context_patch_reads_and_writes_through_the_same_host_cart_por
         )
         .await
         .unwrap();
+    (cart, token)
+}
+
+#[tokio::test]
+async fn rest_cart_context_patch_reads_and_writes_through_the_same_host_cart_port() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let cart_owner = rustok_cart::CartService::new(db.clone());
     let selected = Arc::new(RejectCartContextPatch {
         inner: rustok_cart::in_process_cart_storefront_port(db.clone()),
         calls: Mutex::new(Vec::new()),
@@ -509,6 +535,95 @@ async fn rest_cart_context_patch_reads_and_writes_through_the_same_host_cart_por
             .unwrap()
             .email
             .is_none()
+    );
+}
+
+#[tokio::test]
+async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    enable_module(&db, tenant_id, "cart").await;
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let probe = Arc::new(RejectCartContextPatch {
+        inner: rustok_cart::in_process_cart_storefront_port(db.clone()),
+        calls: Mutex::new(Vec::new()),
+    });
+    let ordinary = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()));
+    let mounted = ordinary
+        .clone()
+        .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(probe.clone());
+    let runtime_data =
+        rustok_commerce::graphql_runtime::attach_schema_data(&GraphqlRuntimeInputs::new(mounted))
+            .expect("Commerce GraphQL needs the selected Cart port");
+    let schema = || {
+        Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(db.clone())
+        .data(mock_transactional_event_bus())
+        .data(tenant_context(tenant_id))
+        .data(request_context(tenant_id))
+    };
+    let mounted = schema()
+        .data(runtime_data)
+        .data(GraphqlRuntimeInputs::new(ordinary))
+        .finish();
+    let read = format!(r#"{{ storefrontCart(id: "{}") {{id}} }}"#, cart.id);
+    let found =
+        rustok_cart::with_guest_cart_request_scope(token.clone(), mounted.execute(read.clone()))
+            .await;
+    assert!(found.errors.is_empty(), "{:?}", found.errors);
+    assert_eq!(
+        found.data.into_json().unwrap()["storefrontCart"]["id"],
+        json!(cart.id)
+    );
+
+    let patch = format!(
+        r#"mutation {{ updateStorefrontCartContext(cartId: "{}", input: {{email: "unsaved@example.com"}}) {{ cart {{email}} }} }}"#,
+        cart.id,
+    );
+    let refused =
+        rustok_cart::with_guest_cart_request_scope(token.clone(), mounted.execute(patch)).await;
+    assert_eq!(refused.errors.len(), 1, "{:?}", refused.errors);
+    assert!(!refused.errors[0].message.contains(OWNER_SENTINEL));
+    assert_eq!(
+        refused.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("CART_TEMPORARILY_UNAVAILABLE")),
+    );
+    assert_eq!(
+        *probe.calls.lock().unwrap(),
+        [
+            ("read", cart.id, tenant_id.to_string()),
+            ("read", cart.id, tenant_id.to_string()),
+            ("update", cart.id, tenant_id.to_string()),
+        ],
+    );
+    let cart_owner = rustok_cart::CartService::new(db.clone());
+    assert!(
+        cart_owner
+            .get_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .email
+            .is_none()
+    );
+
+    let unbound = schema().finish();
+    let refused = rustok_cart::with_guest_cart_request_scope(token, unbound.execute(read)).await;
+    assert_eq!(refused.errors.len(), 1, "{:?}", refused.errors);
+    assert_eq!(
+        refused.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("CART_TEMPORARILY_UNAVAILABLE")),
     );
 }
 

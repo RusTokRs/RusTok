@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::StoreContextService;
 use rustok_cart::{
     CartStorefrontCreateRequest, CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,
-    in_process_cart_storefront_port,
+    contextual_cart_storefront_port,
 };
 use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_pricing::in_process_pricing_read_port;
@@ -61,7 +61,10 @@ impl CommerceCartMutation {
                 )
             })?;
 
-        let cart = in_process_cart_storefront_port(db.clone())
+        let cart_storefront_port = contextual_cart_storefront_port(
+            crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
+        );
+        let cart = cart_storefront_port
             .create_storefront_cart(
                 storefront_cart_port_context(
                     tenant_id,
@@ -117,10 +120,13 @@ impl CommerceCartMutation {
                 db.clone(),
                 event_bus.clone(),
             );
+        let cart_storefront_port = contextual_cart_storefront_port(
+            crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
+        );
         let runtime = crate::storefront_cart_runtime::StorefrontCartRuntime::new(
             product_runtime.read_port(),
             in_process_pricing_read_port(db.clone(), event_bus.clone(), product_runtime),
-            in_process_cart_storefront_port(db.clone()),
+            cart_storefront_port,
             rustok_inventory::in_process_inventory_reservation_port(db.clone(), event_bus.clone()),
         );
         let write_context = storefront_cart_port_context(
@@ -193,7 +199,9 @@ impl CommerceCartMutation {
         let customer_id =
             resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
-        let cart_storefront_port = in_process_cart_storefront_port(db.clone());
+        let cart_storefront_port = contextual_cart_storefront_port(
+            crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
+        );
         let cart = cart_storefront_port
             .read_storefront_cart(
                 storefront_cart_port_context(
@@ -362,7 +370,9 @@ impl CommerceCartMutation {
         let customer_id =
             resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
-        let cart_storefront_port = in_process_cart_storefront_port(db.clone());
+        let cart_storefront_port = contextual_cart_storefront_port(
+            crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
+        );
         let cart = cart_storefront_port
             .read_storefront_cart(
                 storefront_cart_port_context(
@@ -452,7 +462,9 @@ impl CommerceCartMutation {
             resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         let request_context = ctx.data::<RequestContext>()?;
-        let cart_storefront_port = in_process_cart_storefront_port(db.clone());
+        let cart_storefront_port = contextual_cart_storefront_port(
+            crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
+        );
         let cart = cart_storefront_port
             .read_storefront_cart(
                 storefront_cart_port_context(

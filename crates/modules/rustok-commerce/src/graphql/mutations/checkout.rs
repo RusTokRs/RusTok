@@ -4,7 +4,7 @@ use rustok_api::{
     AuthContext, PortActor, PortContext, RequestContext,
     PortError, PortErrorKind, graphql::require_module_enabled,
 };
-use rustok_cart::{CartStorefrontReadRequest, in_process_cart_storefront_port};
+use rustok_cart::CartStorefrontReadRequest;
 use rustok_fulfillment::{
     CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
     ReactivateAdminShippingOptionRequest, UpdateAdminShippingOptionRequest,
@@ -121,7 +121,7 @@ impl CommerceCheckoutMutation {
         let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let tenant_id =
             current_tenant_scope(ctx, tenant_id, "Storefront payment collection creation")?;
-        let cart_storefront_port = in_process_cart_storefront_port(db.clone());
+        let cart_storefront_port = crate::graphql_runtime::selected_cart_storefront_port(ctx)?;
         let cart = cart_storefront_port
             .read_storefront_cart(
                 storefront_cart_port_context(

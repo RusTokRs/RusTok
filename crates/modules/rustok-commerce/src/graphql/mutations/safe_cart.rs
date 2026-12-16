@@ -326,12 +326,10 @@ mod cart_storefront_owner_boundary {
         }
     }
 
-    pub(crate) fn in_process_cart_storefront_port(
-        db: sea_orm::DatabaseConnection,
+    pub(crate) fn contextual_cart_storefront_port(
+        inner: Arc<dyn CartStorefrontPort>,
     ) -> Arc<dyn CartStorefrontPort> {
-        Arc::new(ContextualCartStorefrontPort {
-            inner: ::rustok_cart::in_process_cart_storefront_port(db),
-        })
+        Arc::new(ContextualCartStorefrontPort { inner })
     }
 }
 
@@ -592,7 +590,7 @@ mod pricing_read_owner_boundary {
 pub(crate) use pricing_read_owner_boundary::in_process_pricing_read_port as contextual_pricing_read_port;
 
 mod rustok_cart_shim {
-    pub(crate) use super::cart_storefront_owner_boundary::in_process_cart_storefront_port;
+    pub(crate) use super::cart_storefront_owner_boundary::contextual_cart_storefront_port;
     pub use ::rustok_cart::{
         CartLineFulfillmentRequirement, CartPricingContextGuard, CartStorefrontCreateRequest,
         CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,

@@ -4005,13 +4005,11 @@ async fn storefront_graphql_checkout_preserves_typed_adjustments_and_net_payment
 
 #[tokio::test]
 async fn storefront_graphql_checkout_preserves_shipping_total_and_shipping_promotion_amount() {
-    let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    let (db, catalog, cart_service, _, fulfillment) = setup_checkout().await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    let catalog = CatalogService::new(db.clone(), mock_transactional_event_bus());
-    let fulfillment = FulfillmentService::new(db.clone()).with_shipment_stock_port(
+    let fulfillment = fulfillment.with_shipment_stock_port(
         std::sync::Arc::new(rustok_fulfillment::NoopShipmentStockPort),
     );
     let created = catalog
@@ -4044,7 +4042,6 @@ async fn storefront_graphql_checkout_preserves_shipping_total_and_shipping_promo
         )
         .await
         .unwrap();
-    let cart_service = CartService::new(db.clone());
     let (metadata, guest_token) = rustok_cart::prepare_guest_cart_metadata(
         None,
         serde_json::json!({ "source": "storefront-graphql-shipping-promotion" }),

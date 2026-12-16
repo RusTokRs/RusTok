@@ -10,7 +10,7 @@ use rustok_api::{
     AuthContext, RequestContext, TenantContext,
     graphql::{GraphQLError, GraphqlRuntimeInputs, require_module_enabled},
 };
-use rustok_cart::{CartStorefrontReadRequest, in_process_cart_storefront_port};
+use rustok_cart::{CartStorefrontReadRequest, contextual_cart_storefront_port};
 use rustok_channel_ports::{
     CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort, StoredChannelAdmissionPort,
 };
@@ -667,7 +667,10 @@ impl CommerceQuery {
         });
         let (context, public_channel_slug, required_shipping_profiles) =
             if let Some(cart_id) = filter.cart_id {
-                let cart = in_process_cart_storefront_port(db.clone())
+                let cart_port = contextual_cart_storefront_port(
+                    crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
+                );
+                let cart = cart_port
                     .read_storefront_cart(
                         graphql_cart_port_context(tenant_id, cart_id),
                         CartStorefrontReadRequest { cart_id },
@@ -1080,7 +1083,10 @@ impl CommerceQuery {
         let customer_id =
             resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
-        let cart = match in_process_cart_storefront_port(db.clone())
+        let cart_port = contextual_cart_storefront_port(
+            crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
+        );
+        let cart = match cart_port
             .read_storefront_cart(
                 graphql_cart_port_context(tenant_id, id),
                 CartStorefrontReadRequest { cart_id: id },
@@ -1144,7 +1150,10 @@ impl CommerceQuery {
         let customer_id =
             resolve_optional_storefront_customer_id(db, tenant.id, ctx.data_opt::<AuthContext>())
                 .await?;
-        let cart = match in_process_cart_storefront_port(db.clone())
+        let cart_port = contextual_cart_storefront_port(
+            crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
+        );
+        let cart = match cart_port
             .read_storefront_cart(
                 graphql_cart_port_context(tenant.id, cart_id),
                 CartStorefrontReadRequest { cart_id },
