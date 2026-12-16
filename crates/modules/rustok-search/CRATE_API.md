@@ -108,8 +108,9 @@ been removed; the direct Content projector remains.
 
 This is source-only. Cargo and PostgreSQL execution have not been confirmed, and
 concurrent relay/restart convergence, channel withdrawal without a Product event,
-and complete locale/channel admission remain open. The query engine still contains
-retired Index category/attribute table references. Existing Product documents have
-not had a tenant-wide owner rebuild, and no serving-query switch has occurred. Do
+and complete locale/channel admission remain open. The query engine now reads Product category/attribute filters, facets and sort
+keys from owner-projected `search_documents.facets`. The change is source-only:
+clean-schema PostgreSQL verification and existing-document backfill remain open,
+and no full tenant-wide owner rebuild has been executed. Do
 not enable owner-facet filtering until the rebuild, coverage checks and PostgreSQL
 query tests pass.

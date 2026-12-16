@@ -96,9 +96,10 @@ source and `SearchProjectionDriver`; the direct Commerce SQL writer and its
 fallback have been removed. Product/Variant invalidation, Product deletion
 refetch, taxonomy category lifecycle rebuilds and driver-locked entity deletion
 are source-wired. Existing Product documents still require bounded owner rebuild
-and PostgreSQL verification. The query engine still references retired Index
-category/attribute tables, so category filters, attribute filters, facets and
-sorting have not switched to owner facets. The owner input derives per-SKU
+and PostgreSQL verification. The query engine is now source-wired to owner facets for category filters,
+attribute filters, facets and sort keys. This remains uncompiled and unverified
+on clean PostgreSQL; existing Product documents require repair and channel/locale
+parity remains open. The owner input derives per-SKU
 channel availability from Inventory's channel-scoped stock evidence and
 Product's backorder policy, preserving missing stock proof without exporting
 raw counts. It also carries channel-selected base prices, not personalized or

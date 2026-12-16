@@ -2473,7 +2473,7 @@ with refresh/rebuild by the tenant/source transaction lock.
 
 This is source-only progress. Cargo and PostgreSQL execution were unavailable,
 so compilation, tests, existing-tenant coverage and event convergence remain
-unverified. The Search query engine still references retired Index category
-and attribute tables; no serving-query switch or tenant-wide rebuild has been
-performed. Do not serve the new Product facets until the bounded owner rebuild,
+unverified. The Search query engine now reads Product category and attribute facets from
+owner-projected `search_documents.facets`; clean-schema PostgreSQL verification
+and tenant-wide coverage remain unproven. Do not serve the new Product facets until the bounded owner rebuild,
 coverage checks and PostgreSQL query tests pass.
