@@ -648,11 +648,23 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
         calls: Mutex::new(Vec::new()),
     });
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(probe.clone());
+        .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(probe.clone())
+        .with_shared_value(rustok_payment::PaymentCartReadRuntime::in_process(
+            db.clone(),
+        ))
+        .with_shared_value(rustok_payment::PaymentCollectionRuntime::in_process(
+            db.clone(),
+        ));
     let unbound = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus());
     let missing = rustok_cart::with_guest_cart_request_scope(
         token.clone(),
-        read_storefront_payment_collection(&unbound, &tenant, OptionalAuthContext(None), cart.id),
+        read_storefront_payment_collection(
+            &unbound,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            cart.id,
+        ),
     )
     .await
     .expect_err("a missing host Cart provider must not read the local database");
@@ -661,10 +673,18 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
         "STOREFRONT_PAYMENT_COLLECTION_UNAVAILABLE"
     );
 
-    let runtime = unbound.with_host_cart_storefront_port(&host);
+    let runtime = unbound
+        .with_host_cart_storefront_port(&host)
+        .with_host_payment_ports(&host);
     let read = rustok_cart::with_guest_cart_request_scope(
         token.clone(),
-        read_storefront_payment_collection(&runtime, &tenant, OptionalAuthContext(None), cart.id),
+        read_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            cart.id,
+        ),
     )
     .await
     .expect("the selected provider should authorize the guest Cart");
@@ -728,6 +748,218 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
     assert_eq!(persisted.country_code, cart.country_code);
     assert!(
         rustok_payment::PaymentService::new(db)
+            .find_reusable_collection_by_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[derive(Default)]
+struct RefusingNativePayment(
+    Mutex<
+        Vec<(
+            PortContext,
+            rustok_payment::PaymentCollectionCreateOrReuseRequest,
+        )>,
+    >,
+);
+
+#[async_trait]
+impl rustok_payment::PaymentCollectionPort for RefusingNativePayment {
+    async fn create_or_reuse_collection(
+        &self,
+        context: PortContext,
+        request: rustok_payment::PaymentCollectionCreateOrReuseRequest,
+    ) -> Result<rustok_payment::PaymentCollectionResponse, PortError> {
+        self.0.lock().unwrap().push((context, request));
+        Err(PortError::unavailable(
+            "payment.test_owner_refused",
+            OWNER_SENTINEL,
+        ))
+    }
+
+    async fn read_collection_status(
+        &self,
+        _: PortContext,
+        _: rustok_payment::PaymentCollectionStatusRequest,
+    ) -> Result<rustok_payment::PaymentCollectionStatusSnapshot, PortError> {
+        panic!("storefront Cart reads must use PaymentCartReadPort")
+    }
+}
+
+struct ForeignPaymentRead(rustok_payment::PaymentCollectionResponse);
+
+#[async_trait]
+impl rustok_payment::PaymentCartReadPort for ForeignPaymentRead {
+    async fn find_reusable_collection_by_cart(
+        &self,
+        _: PortContext,
+        _: rustok_payment::ReusablePaymentCollectionByCartRequest,
+    ) -> Result<Option<rustok_payment::PaymentCollectionResponse>, PortError> {
+        Ok(Some(self.0.clone()))
+    }
+}
+
+#[tokio::test]
+async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_on_denial() {
+    use rustok_api::OptionalAuthContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        StorefrontCheckoutRuntime, StorefrontPaymentCollectionCommand,
+        create_storefront_payment_collection, read_storefront_payment_collection,
+    };
+    use rustok_payment::{
+        CreatePaymentCollectionInput, PaymentCartReadRuntime, PaymentCollectionRuntime,
+        PaymentService,
+    };
+
+    let db = setup_test_db().await;
+    let payment_db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema(&payment_db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    seed_tenant(&payment_db, tenant_id).await;
+    let tenant = tenant_context(tenant_id);
+    let request = request_context(tenant_id);
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let refusal = Arc::new(RefusingNativePayment::default());
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+        .with_shared_value(PaymentCartReadRuntime::in_process(payment_db.clone()));
+    let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus())
+        .with_host_cart_storefront_port(&host)
+        .with_host_payment_ports(&host);
+    let command = || StorefrontPaymentCollectionCommand {
+        cart_id: cart.id,
+        metadata: json!({}),
+    };
+    let missing = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        create_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            command(),
+        ),
+    )
+    .await
+    .expect_err("missing command provider must fail closed");
+    assert_eq!(
+        missing.public_code(),
+        "STOREFRONT_PAYMENT_COLLECTION_CREATE_FAILED"
+    );
+
+    let host = host.with_shared_value(PaymentCollectionRuntime::new(refusal.clone()));
+    let runtime = runtime.with_host_payment_ports(&host);
+    let denied = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        create_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            command(),
+        ),
+    )
+    .await
+    .expect_err("selected Payment refused the command");
+    assert!(!denied.to_string().contains(OWNER_SENTINEL));
+    {
+        let calls = refusal.0.lock().unwrap();
+        let [(context, request_sent)] = calls.as_slice() else {
+            panic!("expected one Payment command, got {}", calls.len());
+        };
+        assert_eq!(request_sent.cart_id, Some(cart.id));
+        assert_eq!(context.tenant_id, tenant_id.to_string());
+        assert_eq!(context.correlation_id, request.correlation_id);
+        assert_eq!(context.actor.kind, PortActorKind::Service);
+        assert_eq!(
+            context.idempotency_key.as_deref(),
+            Some(format!("storefront-payment-collection:{}", cart.id).as_str())
+        );
+    }
+
+    let expected = PaymentService::new(payment_db)
+        .create_collection(
+            tenant_id,
+            CreatePaymentCollectionInput {
+                cart_id: Some(cart.id),
+                order_id: None,
+                customer_id: None,
+                currency_code: "EUR".into(),
+                amount: Decimal::ONE,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let selected = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        read_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            cart.id,
+        ),
+    )
+    .await
+    .unwrap()
+    .expect("collection exists only in the selected Payment store");
+    assert_eq!(selected.id, expected.id);
+    let no_guest_access = read_storefront_payment_collection(
+        &runtime,
+        &tenant,
+        &request,
+        OptionalAuthContext(None),
+        cart.id,
+    )
+    .await
+    .expect_err("reading from a selected owner still requires guest Cart admission");
+    assert_eq!(
+        no_guest_access.public_code(),
+        "STOREFRONT_PAYMENT_COLLECTION_UNAVAILABLE"
+    );
+
+    let reused = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        create_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            command(),
+        ),
+    )
+    .await
+    .expect("creation reuses the selected owner's existing collection");
+    assert_eq!(reused.id, expected.id);
+    assert_eq!(refusal.0.lock().unwrap().len(), 1);
+    let foreign = rustok_payment::PaymentCollectionResponse {
+        tenant_id: Uuid::new_v4(),
+        ..expected
+    };
+    let foreign_host = host.with_shared_value(PaymentCartReadRuntime::new(Arc::new(
+        ForeignPaymentRead(foreign),
+    )));
+    let foreign_runtime = runtime.with_host_payment_ports(&foreign_host);
+    let wrong_scope = rustok_cart::with_guest_cart_request_scope(
+        token,
+        read_storefront_payment_collection(
+            &foreign_runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            cart.id,
+        ),
+    )
+    .await
+    .expect_err("a collection from another tenant must not be returned");
+    assert!(!wrong_scope.retryable());
+    assert!(
+        PaymentService::new(db)
             .find_reusable_collection_by_cart(tenant_id, cart.id)
             .await
             .unwrap()

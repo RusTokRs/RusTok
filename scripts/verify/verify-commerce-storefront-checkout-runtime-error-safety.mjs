@@ -214,6 +214,28 @@ for (const [source, path] of [[paymentNative, paths.paymentNative], [fulfillment
   requireText(source, ".with_host_cart_storefront_port(&runtime_ctx)", `${path}: host Cart selection`);
 }
 
+requireText(
+  paymentNative,
+  ".with_host_payment_ports(&runtime_ctx)",
+  `${paths.paymentNative}: host Payment selection`,
+);
+for (const [operation, end, required] of [
+  ["read_storefront_payment_collection", "read_storefront_order_refunds", "read_reusable_payment_collection("],
+  ["create_storefront_payment_collection", "select_storefront_shipping_option", ".create_or_reuse_collection("],
+]) {
+  const start = legacy.indexOf(`pub async fn ${operation}(`);
+  const finish = legacy.indexOf(`pub async fn ${end}(`, start);
+  const source = legacy.slice(start, finish);
+  requireText(source, required, `${operation}: Payment owner operation`);
+  forbidText(source, "PaymentService::new(", `${operation}: no embedded Payment fallback`);
+}
+for (const marker of [
+  "shared_get::<PaymentCartReadRuntime>()",
+  "shared_get::<PaymentCollectionRuntime>()",
+  "collection.cart_id != Some(cart.id)",
+  "collection.tenant_id != cart.tenant_id",
+]) requireText(legacy, marker, `${paths.legacy}: selected Payment and scoped response`);
+
 for (const marker of [
   "map_owner_runtime_error(",
   '"Storefront refund summary is temporarily unavailable"',

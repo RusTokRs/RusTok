@@ -212,7 +212,11 @@ async fn storefront_payment_collection_native(
         }
 
         storefront_checkout_runtime::read_storefront_payment_collection(
-            &runtime, &tenant, auth, cart_id,
+            &runtime,
+            &tenant,
+            &request_context,
+            auth,
+            cart_id,
         )
         .await
         .map(|collection| collection.map(map_payment_collection))
@@ -350,7 +354,8 @@ fn checkout_runtime(
         runtime_ctx.db_clone(),
         event_bus,
     )
-    .with_host_cart_storefront_port(&runtime_ctx);
+    .with_host_cart_storefront_port(&runtime_ctx)
+    .with_host_payment_ports(&runtime_ctx);
     Ok(
         match runtime_ctx.shared_get::<rustok_product::ProductCatalogReadRuntime>() {
             Some(product) => runtime.with_product_catalog_read_runtime(product),

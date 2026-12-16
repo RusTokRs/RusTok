@@ -162,6 +162,7 @@ fn map_legacy_runtime_error(
 pub async fn read_storefront_payment_collection(
     runtime: &StorefrontCheckoutRuntime,
     tenant: &rustok_api::TenantContext,
+    request_context: &rustok_api::RequestContext,
     auth: rustok_api::OptionalAuthContext,
     cart_id: uuid::Uuid,
 ) -> Result<Option<rustok_payment::dto::PaymentCollectionResponse>, StorefrontCheckoutRuntimeError>
@@ -170,11 +171,11 @@ pub async fn read_storefront_payment_collection(
         tenant.id,
         auth.0.is_some(),
         cart_id,
-        None,
+        Some(request_context),
         "read_storefront_payment_collection",
     );
 
-    legacy::read_storefront_payment_collection(runtime, tenant, auth, cart_id)
+    legacy::read_storefront_payment_collection(runtime, tenant, request_context, auth, cart_id)
         .await
         .map_err(|error| {
             map_legacy_runtime_error(error_context, PAYMENT_COLLECTION_READ_POLICY, error)

@@ -7,6 +7,9 @@
 ## Responsibilities
 
 - Own payment collection and payment-attempt storage.
+- Provide cart collection read and create-or-reuse ports selected by the host for REST,
+  GraphQL and the native storefront. Commerce admits the Cart first, and native collection
+  operations do not fall back to local Payment storage when a provider is absent.
 - Own refund record storage and basic refund lifecycle for the default manual flow.
 - Own tenant-scoped provider-operation journals; operation reads and lifecycle mutations require the canonical tenant identity, and collection/refund ownership is enforced before journaling.
 - Prepare a stable payment boundary for checkout orchestration.
