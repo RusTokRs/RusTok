@@ -163,7 +163,7 @@ fn ensure_storefront_cart_access(
 
 pub(super) async fn storefront_cart_native(
     selected_cart_id: Option<String>,
-    locale: Option<String>,
+    _locale: Option<String>,
 ) -> Result<StorefrontCartData, ServerFnError> {
     let scope = super::buyer_native::buyer_scope("read_cart").await?;
     let Some((normalized_cart_id, cart_id)) = parse_cart_id(selected_cart_id).map_err(|error| {
@@ -175,7 +175,6 @@ pub(super) async fn storefront_cart_native(
         )
     })?
     else {
-        let _ = locale;
         return Ok(StorefrontCartData {
             selected_cart_id: None,
             cart: None,
@@ -208,7 +207,14 @@ pub(super) async fn storefront_cart_native(
         ));
     }
 
-    let _ = locale;
+    let cart = rustok_commerce::storefront_cart_runtime::enrich_native_cart_shipping(
+        &scope.host,
+        super::buyer_native::port_context(&scope, "read-shipping-options"),
+        cart,
+        &scope.tenant.default_locale,
+    )
+    .await
+    .map_err(super::buyer_native::port_error)?;
     Ok(StorefrontCartData {
         selected_cart_id: Some(normalized_cart_id),
         cart: Some(map_native_cart(cart)),

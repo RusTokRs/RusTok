@@ -25,6 +25,8 @@ const routing = read(
 const mapping = read(
   "crates/modules/rustok-cart/storefront/src/transport/native_server_mapping.rs",
 );
+const commerceWorkflow = read("crates/modules/rustok-commerce/src/storefront_cart_runtime.rs");
+const commerceShipping = read("crates/modules/rustok-commerce/src/storefront_shipping.rs");
 const evidence = JSON.parse(
   read(
     "crates/modules/rustok-cart/contracts/evidence/storefront-native-error-safety-source.json",
@@ -105,6 +107,33 @@ require(safe, "in_process_cart_storefront_port(", "guarded owner provider");
 require(safe, ".update_line_item_quantity(", "shared cross-owner workflow");
 require(safe, "CartStorefrontRemoveLineItemRequest", "fenced remove");
 require(safe, "CartPricingContextGuard::capture_removal(&cart,", "original observed basis");
+const nativeRead =
+  safe.split("async fn storefront_cart_native(")[1]?.split("async fn storefront_cart_decrement_line_item(")[0] ?? "";
+require(nativeRead, "enrich_native_cart_shipping(", "native read composes delivery groups");
+const admitted = nativeRead.indexOf("cart.customer_id != scope.customer_id");
+const enrich = nativeRead.indexOf("enrich_native_cart_shipping(");
+if (!(admitted >= 0 && admitted < enrich && enrich < nativeRead.indexOf("map_native_cart("))) {
+  failures.push("native Cart access must be verified before delivery options and DTO mapping");
+}
+require(buyer, ".add_line_item_with_shipping_response(", "native addition returns delivery options");
+const nativeAdd =
+  commerceWorkflow.split("async fn add_line_item_with_shipping_response(")[1]
+    ?.split("async fn prepare_add_line_item(")[0] ?? "";
+const shippingRead = nativeAdd.indexOf("read_native_cart_shipping_options(");
+const physicalWrite = nativeAdd.indexOf("let updated = self.commit_add_line_item(");
+if (!(shippingRead >= 0 && shippingRead < physicalWrite)) {
+  failures.push("native add must ask for shipping options before writing a physical cart line");
+}
+const selectedShipping =
+  commerceShipping.split("async fn read_native_cart_shipping_options(")[1]
+    ?.split("async fn enrich_cart_delivery_groups_typed(")[0] ?? "";
+for (const marker of ["shared_get::<Arc<dyn StoredChannelAdmissionPort>>()", "resolve_cart_channel_with_port(",
+  "CommerceShippingOptionReadRuntime", "context.channel = channel.clone()", ".list_shipping_option_projections("]) {
+  require(selectedShipping, marker, "host-selected Cart shipping observation");
+}
+for (const marker of ["FulfillmentService::new(", "in_process_shipping_option_read_port("]) {
+  forbid(selectedShipping, marker, "no implicit native Fulfillment fallback");
+}
 require(mapping, "pub(super) fn map_native_cart", "cart projection preserved");
 require(mapping, "StorefrontCartShippingOption", "shipping DTO preserved");
 forbid(

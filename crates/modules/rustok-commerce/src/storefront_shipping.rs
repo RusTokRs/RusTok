@@ -9,9 +9,12 @@ use crate::{
         CartResponse, CartShippingOptionSummary, CartShippingSelectionInput, ShippingOptionResponse,
     },
 };
-use rustok_api::{PortContext, PortError};
+use rustok_api::{HostRuntimeContext, PortContext, PortError};
+use rustok_channel_ports::StoredChannelAdmissionPort;
+use std::sync::Arc;
 use rustok_fulfillment::{
-    FulfillmentError, FulfillmentResult, FulfillmentService, ReadShippingOptionProjectionRequest,
+    FulfillmentError, FulfillmentResult, FulfillmentService, ListShippingOptionProjectionsRequest,
+    ReadShippingOptionProjectionRequest,
     ShippingOptionReadPort,
 };
 
@@ -318,6 +321,43 @@ pub fn enrich_cart_delivery_groups_from_options(
     };
 
     cart
+}
+
+/// Observe response options from the host-selected ports, never from the page's Channel.
+pub(crate) async fn read_native_cart_shipping_options(
+    host: &HostRuntimeContext,
+    mut context: PortContext,
+    cart: &CartResponse,
+    tenant_default_locale: &str,
+) -> Result<(Option<String>, Vec<ShippingOptionResponse>), PortError> {
+    let owner = host.shared_get::<Arc<dyn StoredChannelAdmissionPort>>();
+    let channel = crate::storefront_channel::resolve_cart_channel_with_port(
+        owner.as_deref(),
+        &context,
+        cart,
+    )
+    .await?;
+    let shipping = host
+        .shared_get::<crate::graphql_runtime::CommerceShippingOptionReadRuntime>()
+        .ok_or_else(|| {
+            PortError::unavailable(
+                "commerce.storefront_shipping_unavailable",
+                "Cart shipping details are temporarily unavailable",
+            )
+        })?;
+    let requested_locale = context.locale.clone();
+    context.channel = channel.clone();
+    let options = shipping
+        .shipping_option_read_port()
+        .list_shipping_option_projections(
+            context,
+            ListShippingOptionProjectionsRequest {
+                requested_locale: Some(requested_locale),
+                tenant_default_locale: Some(tenant_default_locale.to_owned()),
+            },
+        )
+        .await?;
+    Ok((channel, options))
 }
 
 pub async fn enrich_cart_delivery_groups_typed(

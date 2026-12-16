@@ -705,6 +705,7 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         .publish_product(tenant_id, actor, product.id)
         .await
         .unwrap();
+    let product_id = product.id;
     let variant_id = product.variants[0].id;
     set_stock_location_channel_visibility(&db, tenant_id, &["saved-cart"]).await;
 
@@ -773,8 +774,67 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
             }),
             rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
         );
+    let host = rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(
+        rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+    );
+    let native_failing_host = host
+        .clone()
+        .with_shared_value(unavailable.shipping_option_read_runtime.clone());
+    let native_host = host.with_shared_value(
+        crate::graphql_runtime::CommerceShippingOptionReadRuntime::in_process(db.clone()),
+    );
+    let native_context = || {
+        rustok_api::PortContext::new(
+            tenant_id.to_string(),
+            rustok_api::PortActor::service("cart-storefront-test"),
+            "en",
+            "native-shipping-fixture",
+        )
+        .with_channel("current-page")
+        .with_deadline(std::time::Duration::from_secs(2))
+        .with_idempotency_key("native-shipping-fixture")
+    };
+    let event_bus = unavailable.event_bus();
+    let product = unavailable.product_catalog_read_runtime();
+    let native_workflow = crate::storefront_cart_runtime::StorefrontCartRuntime::new(
+        product.read_port(),
+        rustok_pricing::in_process_pricing_read_port(db.clone(), event_bus.clone(), product),
+        rustok_cart::in_process_cart_storefront_port(db.clone()),
+        rustok_inventory::in_process_inventory_reservation_port(db.clone(), event_bus),
+    );
+    let native_command = crate::storefront_cart_runtime::StorefrontCartAddCommand {
+        cart_id: cart.id,
+        variant_id,
+        expected_product_id: Some(product_id),
+        quantity: 1,
+        expected_context: None,
+        expected_locale: None,
+        metadata: json!({}),
+    };
+    let failure = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        native_workflow.add_line_item_with_shipping_response(
+            &native_failing_host,
+            native_context(),
+            None,
+            "en",
+            native_command.clone(),
+        ),
+    )
+    .await
+    .expect_err("selected Fulfillment failure must precede the native write");
+    assert_eq!(failure.code, "test.options_unavailable");
+    assert!(
+        CartService::new(db.clone())
+            .get_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .line_items
+            .is_empty()
+    );
+
     let failing_app = commerce_transport_router_with_context(unavailable, tenant, None, Some(page))
-        .with_guest_cart_token(token.expect("guest cart capability"));
+        .with_guest_cart_token(token.clone().expect("guest cart capability"));
     let line_mutation = |method: &str, line: Option<Uuid>, quantity: i32| {
         let mut uri = format!("/store/carts/{}/line-items", cart.id);
         let body = if let Some(id) = line {
@@ -824,6 +884,19 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         assert_eq!(quotes[0]["id"], json!(options[0].id));
     };
     assert_saved_option(&added);
+
+    let owner_projection = cart_owner.get_cart(tenant_id, cart.id).await.unwrap();
+    let native = crate::storefront_cart_runtime::enrich_native_cart_shipping(
+        &native_host,
+        native_context(),
+        owner_projection,
+        "en",
+    )
+    .await
+    .unwrap();
+    let quotes = &native.delivery_groups[0].available_shipping_options;
+    assert_eq!(quotes.len(), 1);
+    assert_eq!(quotes[0].id, options[0].id);
 
     let failure = failing_app
         .clone()
@@ -917,13 +990,21 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         "no Cart write after a failed option read"
     );
 
-    let response = app
-        .clone()
-        .oneshot(line_mutation("POST", None, 1))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let saved_cart = cart_owner.get_cart(tenant_id, cart.id).await.unwrap();
+    let saved_cart = rustok_cart::with_guest_cart_request_scope(
+        token,
+        native_workflow.add_line_item_with_shipping_response(
+            &native_host,
+            native_context(),
+            None,
+            "en",
+            native_command,
+        ),
+    )
+    .await
+    .unwrap();
+    let quotes = &saved_cart.delivery_groups[0].available_shipping_options;
+    assert_eq!(quotes.len(), 1);
+    assert_eq!(quotes[0].id, options[0].id);
     let second = saved_cart
         .line_items
         .iter()
@@ -968,6 +1049,17 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     let failure: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(failure["code"], "commerce_store_shipping_channel_denied");
     assert_eq!(read_cart().await.unwrap().status(), StatusCode::FORBIDDEN);
+    let owner_projection = cart_owner.get_cart(tenant_id, cart.id).await.unwrap();
+    let failure = crate::storefront_cart_runtime::enrich_native_cart_shipping(
+        &native_failing_host,
+        native_context(),
+        owner_projection,
+        "en",
+    )
+    .await
+    .expect_err("closed saved channel is rejected before the shipping option read");
+    assert_eq!(failure.kind, rustok_api::PortErrorKind::Forbidden);
+
     // Removing the last physical item still works while shipping is unavailable.
     let response = failing_app
         .oneshot(line_mutation("DELETE", Some(line_id), 0))
@@ -977,4 +1069,13 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let empty: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(empty["delivery_groups"], json!([]));
+    let empty = crate::storefront_cart_runtime::enrich_native_cart_shipping(
+        &rustok_api::HostRuntimeContext::new(db.clone()),
+        native_context(),
+        cart_owner.get_cart(tenant_id, cart.id).await.unwrap(),
+        "en",
+    )
+    .await
+    .unwrap();
+    assert!(empty.delivery_groups.is_empty());
 }

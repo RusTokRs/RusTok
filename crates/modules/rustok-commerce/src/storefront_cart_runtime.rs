@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use rustok_api::{PortContext, PortError};
+use rustok_api::{HostRuntimeContext, PortContext, PortError};
 use rustok_cart::{
     AddCartLineItemInput, CartLineFulfillmentRequirement, CartPricingContextGuard, CartResponse,
     CartStorefrontAddLineItemRequest, CartStorefrontLineItemPricingRequest, CartStorefrontPort,
@@ -21,7 +21,30 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::storefront_checkout_pricing::{cart_line_pricing_snapshot, cart_quote_matches};
-use crate::storefront_shipping::effective_shipping_profile_slug;
+use crate::storefront_shipping::{
+    effective_shipping_profile_slug, enrich_cart_delivery_groups_from_options,
+    read_native_cart_shipping_options,
+};
+
+/// Populate delivery groups on an already authorized native Cart owner projection.
+pub async fn enrich_native_cart_shipping(
+    host: &HostRuntimeContext,
+    context: PortContext,
+    cart: CartResponse,
+    tenant_default_locale: &str,
+) -> Result<CartResponse, PortError> {
+    if cart.delivery_groups.is_empty() {
+        return Ok(cart);
+    }
+    let (channel, options) =
+        read_native_cart_shipping_options(host, context, &cart, tenant_default_locale).await?;
+    Ok(enrich_cart_delivery_groups_from_options(
+        cart,
+        options,
+        channel.as_deref(),
+    ))
+}
+
 
 #[derive(Clone, Debug)]
 pub struct StorefrontCartAddCommand {
@@ -73,6 +96,38 @@ impl StorefrontCartRuntime {
             .prepare_add_line_item(context.clone(), customer_id, fallback_locale, command)
             .await?;
         self.commit_add_line_item(context, request).await
+    }
+
+    /// Prepare the native add response before adopting the guarded Cart write.
+    pub async fn add_line_item_with_shipping_response(
+        &self,
+        host: &HostRuntimeContext,
+        context: PortContext,
+        customer_id: Option<Uuid>,
+        tenant_default_locale: &str,
+        command: StorefrontCartAddCommand,
+    ) -> Result<CartResponse, PortError> {
+        let (cart, request) = self
+            .prepare_add_line_item(context.clone(), customer_id, tenant_default_locale, command)
+            .await?;
+        if cart.delivery_groups.is_empty()
+            && request.input.fulfillment_requirement != CartLineFulfillmentRequirement::Physical
+        {
+            return self.commit_add_line_item(context, request).await;
+        }
+        let mut read_context = context.clone();
+        if let Some(locale) = cart.locale_code.as_ref() {
+            read_context.locale.clone_from(locale);
+        }
+        let (channel, options) =
+            read_native_cart_shipping_options(host, read_context, &cart, tenant_default_locale)
+                .await?;
+        let updated = self.commit_add_line_item(context, request).await?;
+        Ok(enrich_cart_delivery_groups_from_options(
+            updated,
+            options,
+            channel.as_deref(),
+        ))
     }
 
     /// Prepare the guarded command without writing Cart so mounted adapters can collect

@@ -10,7 +10,7 @@ Leptos storefront UI package for the `rustok-cart` module.
 ## Responsibilities
 
 - Exposes the module-owned storefront cart route used by `apps/storefront`.
-- Shows cart read-side state, line items, and delivery-group snapshots from the cart boundary.
+- Shows cart read-side state, line items, and delivery-group snapshots from the Cart boundary. For native reads and additions, Commerce supplies shipping options through the host-selected Channel and Fulfillment ports; digital-only carts do not need those shipping reads.
 - Shows typed adjustment totals, language-neutral source identity, adjustment `scope`, and sanitized
   metadata from the cart boundary instead of collapsing everything into summary-only counters.
 - Supports safe cart-owned line-item decrement and remove actions without taking over checkout orchestration,

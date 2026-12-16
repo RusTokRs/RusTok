@@ -251,7 +251,8 @@ async fn storefront_cart_add_variant_native(
             quantity: Some(expected.quantity),
         };
         let cart = runtime
-            .add_line_item(
+            .add_line_item_with_shipping_response(
+                &scope.host,
                 port_context(&scope, "add"),
                 scope.customer_id,
                 scope.tenant.default_locale.as_str(),

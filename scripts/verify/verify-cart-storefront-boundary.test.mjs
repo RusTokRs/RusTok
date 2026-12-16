@@ -71,6 +71,8 @@ pub fn CartCheckoutHandoffCard() {}
   writeFixtureFile(root, "crates/modules/rustok-cart/contracts/evidence/storefront-native-error-safety-source.json", readFileSync(path.join(repoRoot, "crates/modules/rustok-cart/contracts/evidence/storefront-native-error-safety-source.json"), "utf8"));
   writeFixtureFile(root, "crates/modules/rustok-cart/contracts/evidence/storefront-graphql-error-safety-source.json", readFileSync(path.join(repoRoot, "crates/modules/rustok-cart/contracts/evidence/storefront-graphql-error-safety-source.json"), "utf8"));
   writeFixtureFile(root, "crates/modules/rustok-cart/contracts/evidence/storefront-graphql-error-safety-source-review.json", readFileSync(path.join(repoRoot, "crates/modules/rustok-cart/contracts/evidence/storefront-graphql-error-safety-source-review.json"), "utf8"));
+  const commerceShipping = "crates/modules/rustok-commerce/src/storefront_shipping.rs";
+  writeFixtureFile(root, commerceShipping, readFileSync(path.join(repoRoot, commerceShipping), "utf8"));
   for (const file of pricedWritePaths) {
     writeFixtureFile(root, file, readFileSync(path.join(repoRoot, file), "utf8"));
   }
@@ -180,3 +182,15 @@ for (const [label, file, mutate, expected] of [
     });
   });
 }
+
+test("native cart must replace the page channel with the admitted saved channel", () => {
+  withTempFixture({
+    mutation: [
+      "crates/modules/rustok-commerce/src/storefront_shipping.rs",
+      (source) => source.replace("context.channel = channel.clone();", "context.channel = None;"),
+    ],
+  }, (result) => {
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /host-selected Cart shipping observation/);
+  });
+});
