@@ -59,14 +59,15 @@ fn map_tenant_context_error<E: std::fmt::Display>(
 }
 
 #[cfg(feature = "ssr")]
-fn map_region_runtime_error<E: std::fmt::Display>(
+fn map_region_runtime_error(
     tenant: &rustok_api::TenantContext,
     request_context: Option<&rustok_api::RequestContext>,
-    error: E,
+    error: rustok_api::PortError,
 ) -> ServerFnError {
     if let Some(request_context) = request_context {
         tracing::error!(
-            error = %error,
+            owner_error_kind = ?error.kind,
+            retryable = error.retryable,
             owner = REGION_STOREFRONT_NATIVE_OWNER,
             owner_operation = "list_regions",
             tenant_id = %tenant.id,
@@ -79,7 +80,8 @@ fn map_region_runtime_error<E: std::fmt::Display>(
         );
     } else {
         tracing::error!(
-            error = %error,
+            owner_error_kind = ?error.kind,
+            retryable = error.retryable,
             owner = REGION_STOREFRONT_NATIVE_OWNER,
             owner_operation = "list_regions",
             tenant_id = %tenant.id,
@@ -145,8 +147,9 @@ async fn fetch_storefront_regions_server(
     #[cfg(feature = "ssr")]
     {
         use leptos::prelude::expect_context;
-        use rustok_api::HostRuntimeContext;
-        use rustok_region::RegionService;
+        use rustok_api::{HostRuntimeContext, PortActor, PortContext, PortError};
+        use rustok_region::{RegionListRequest, RegionReadPort};
+        use std::sync::Arc;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let request_context = match leptos_axum::extract::<rustok_api::RequestContext>().await {
@@ -172,17 +175,50 @@ async fn fetch_storefront_regions_server(
                 .map(|context| context.locale.as_str()),
             tenant.default_locale.as_str(),
         );
-        let regions = RegionService::new(runtime_ctx.db_clone())
-            .list_regions(
-                tenant.id,
-                Some(requested_locale.as_str()),
-                Some(tenant.default_locale.as_str()),
-            )
-            .await
-            .map_err(|error| map_region_runtime_error(&tenant, request_context.as_ref(), error))?
-            .into_iter()
-            .map(map_region)
-            .collect();
+        let regions = async {
+            let port = runtime_ctx
+                .shared_get::<Arc<dyn RegionReadPort>>()
+                .ok_or_else(|| {
+                    PortError::unavailable(
+                        "region.storefront_provider_missing",
+                        "Storefront Region provider is unavailable",
+                    )
+                })?;
+            let correlation_id = request_context
+                .as_ref()
+                .map(|request| request.correlation_id.clone())
+                .unwrap_or_else(|| format!("native-storefront-regions:{}", tenant.id));
+            let regions = port
+                .list_regions_for_tenant(
+                    PortContext::new(
+                        tenant.id.to_string(),
+                        PortActor::service("region.storefront"),
+                        requested_locale.as_str(),
+                        correlation_id,
+                    )
+                    .with_deadline(std::time::Duration::from_secs(3)),
+                    RegionListRequest {
+                        requested_locale: Some(requested_locale),
+                        tenant_default_locale: Some(tenant.default_locale.clone()),
+                    },
+                )
+                .await?;
+            if regions
+                .iter()
+                .any(|item| item.region.tenant_id != tenant.id || item.region.id.is_nil())
+            {
+                return Err(PortError::invariant_violation(
+                    "region.storefront_invalid_projection",
+                    "Region provider returned an invalid projection",
+                ));
+            }
+            Ok(regions)
+        }
+        .await
+        .map_err(|error| map_region_runtime_error(&tenant, request_context.as_ref(), error))?
+        .into_iter()
+        .map(|projection| map_region(projection.region))
+        .collect();
 
         Ok(resolve_storefront_regions(regions, selected_region_id))
     }

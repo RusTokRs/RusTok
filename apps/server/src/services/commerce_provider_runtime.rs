@@ -442,9 +442,9 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
-    #[cfg(all(feature = "mod-commerce", feature = "mod-region"))]
+    #[cfg(feature = "mod-region")]
     let host = {
-        type Region = Arc<dyn rustok_region::RegionReadPort>;
+        type Region = std::sync::Arc<dyn rustok_region::RegionReadPort>;
         let port = host
             .shared_get::<Region>()
             .or_else(|| server.shared_get::<Region>())
@@ -635,6 +635,38 @@ fn composition_unavailable(
     crate::error::Error::Message(format!(
         "cannot compose {consumer}: required {dependency} was not initialized"
     ))
+}
+
+#[cfg(all(test, feature = "mod-region", not(feature = "mod-commerce")))]
+mod standalone_region_runtime_tests {
+    use std::sync::Arc;
+
+    use super::{ServerRuntimeContext, attach_commerce_provider_registries};
+    use crate::common::settings::RustokSettings;
+    use rustok_api::HostRuntimeContext;
+    use rustok_region::RegionReadPort;
+    use sea_orm::Database;
+
+    #[tokio::test]
+    async fn standalone_region_host_attaches_and_preserves_selected_read_port() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        let first = attach_commerce_provider_registries(HostRuntimeContext::new(db.clone()), &server)
+            .unwrap();
+        let embedded = first.shared_get::<Arc<dyn RegionReadPort>>().unwrap();
+        assert!(Arc::ptr_eq(
+            &embedded,
+            &server.shared_get::<Arc<dyn RegionReadPort>>().unwrap(),
+        ));
+        let selected = rustok_region::in_process_region_read_port(db.clone());
+        let host = HostRuntimeContext::new(db).with_shared_value(selected.clone());
+        let attached = attach_commerce_provider_registries(host, &server).unwrap();
+        assert!(Arc::ptr_eq(
+            &selected,
+            &attached.shared_get::<Arc<dyn RegionReadPort>>().unwrap(),
+        ));
+        assert!(!Arc::ptr_eq(&selected, &embedded));
+    }
 }
 
 #[cfg(all(test, feature = "mod-commerce", feature = "mod-order"))]
