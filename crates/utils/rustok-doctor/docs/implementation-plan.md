@@ -1964,3 +1964,7 @@ verification until actual execution or maintainer-provided results exist.
 - The selected-corpus report now prints the unresolved SQL line numbers so
   the remaining migration blocker can be attributed to its exact call site
   before any semantic or resource-limit change is considered.
+- The first diagnostic CI compile exposed two missed internal re-exports and
+  the existing validation-preview caller of `visit_completed_calls`. Restored
+  that compatibility wrapper and re-exported both visitor variants; SQL alone
+  uses the detailed source-span variant.

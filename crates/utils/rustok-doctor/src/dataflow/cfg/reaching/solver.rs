@@ -358,6 +358,19 @@ fn solver_incomplete_stages<P>(solved: &FileSolutions<'_, '_, P>) -> BTreeSet<&'
 
 /// Project selected call arguments from completed roots only. The rule owns
 /// classification and sink selection; the engine owns identity, transfers,
+/// reachability and property queries. Return stage labels for incomplete coverage.
+pub(crate) fn visit_completed_calls<P: Clone + Ord>(
+    file: &syn::File,
+    classify: impl FnMut(&syn::Expr) -> Classification<P>,
+    mutation_policy: Option<MutationPolicy>,
+    select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
+) -> BTreeSet<&'static str> {
+    visit_completed_calls_with_unresolved(file, classify, mutation_policy, select, visit).0
+}
+
+/// Project selected call arguments from completed roots only. The rule owns
+/// classification and sink selection; the engine owns identity, transfers,
 /// reachability and property queries. Return stage labels and exact source spans
 /// for unresolved local path operands.
 pub(crate) fn visit_completed_calls_with_unresolved<P: Clone + Ord>(

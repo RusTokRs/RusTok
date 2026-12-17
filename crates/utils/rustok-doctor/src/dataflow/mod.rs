@@ -8,7 +8,7 @@ mod positions;
 
 // Internal consumer boundary shared by migration fixtures and gated selection.
 pub(crate) use cfg::reaching::{
-    visit_completed_calls_with_unresolved, visit_guarded_receivers,
+    visit_completed_calls, visit_completed_calls_with_unresolved, visit_guarded_receivers,
     visit_result_lifecycle, visit_ordered_targets, visit_replaced_results,
 };
 #[cfg(test)]
