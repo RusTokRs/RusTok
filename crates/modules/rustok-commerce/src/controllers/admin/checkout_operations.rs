@@ -391,10 +391,7 @@ pub async fn compensate_checkout_operation(
     let service = crate::CheckoutCompensationService::new(
         runtime.db_clone(),
         runtime.event_bus(),
-        rustok_inventory::in_process_inventory_reservation_identity_port(
-            runtime.db_clone(),
-            runtime.event_bus(),
-        ),
+        runtime.checkout_inventory()?.reservation_port(),
         in_process_cart_checkout_port(runtime.db_clone()),
     )
     .with_payment_provider_registry(runtime.payment_provider_registry());
@@ -691,10 +688,7 @@ pub async fn sweep_checkout_compensations(
     let report = crate::CheckoutCompensationSweepService::new(
         runtime.db_clone(),
         runtime.event_bus(),
-        rustok_inventory::in_process_inventory_reservation_identity_port(
-            runtime.db_clone(),
-            runtime.event_bus(),
-        ),
+        runtime.checkout_inventory()?.reservation_port(),
         in_process_cart_checkout_port(runtime.db_clone()),
     )
     .with_payment_provider_registry(runtime.payment_provider_registry())

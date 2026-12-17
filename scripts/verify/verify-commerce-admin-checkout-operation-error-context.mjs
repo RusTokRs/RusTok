@@ -607,9 +607,9 @@ requireText(
 
 requireCount(
   controller,
-  /rustok_inventory::in_process_inventory_reservation_identity_port\(\s*runtime\.db_clone\(\),\s*runtime\.event_bus\(\),?\s*\)/g,
+  /runtime\.checkout_inventory\(\)\?\.reservation_port\(\)/g,
   2,
-  "compensation and sweep use the selected publisher in their Inventory ports",
+  "compensation and sweep use the server-composed Inventory checkout binding",
 );
 
 for (const [value, label] of [

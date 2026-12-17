@@ -2364,7 +2364,7 @@ Requests without a regional selector still work without Region.
 
 Staged and journaled checkout now obtain availability and identity-based
 reservation, adoption, and compensation from one embedded Inventory binding.
-The storefront still uses the embedded provider. A future host selection must
+The storefront uses the server-composed embedded provider. A future independent owner must
 replace the binding as a unit and retain the provider across recovery, rather
 than replacing the availability read alone.
 
@@ -2381,3 +2381,9 @@ compensation, checkout rejects plans that name another or invalid owner.
 Already-saved plans without the field belonged to the only available owner,
 embedded Inventory, and are read without rewriting their hash. Server selection
 of an independent Inventory owner remains disabled.
+
+The mounted checkout and administrative compensation/sweep receive the same
+embedded Inventory binding from server composition. Missing composition
+fails before checkout writes; mounted paths do not build a fallback on demand.
+The binding remains embedded because its durable owner ID must also cover order
+lifecycle and recovery.

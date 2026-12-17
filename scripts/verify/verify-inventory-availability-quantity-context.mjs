@@ -220,7 +220,7 @@ for (const [source, marker, label] of [
   ],
   [
     staged,
-    'rustok_inventory::InventoryCheckoutRuntime::in_process(',
+    'runtime.selected_checkout_inventory()',
     'staged storefront canonical Inventory checkout binding',
   ],
 ]) {

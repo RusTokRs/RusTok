@@ -304,6 +304,10 @@ impl CommerceCheckoutMutation {
                         .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>()
                 }),
         )
+        .with_checkout_inventory(
+            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                .and_then(|inputs| inputs.shared_get::<rustok_inventory::InventoryCheckoutRuntime>()),
+        )
         .with_host_stored_channel_admission(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
                 .map(|inputs| inputs.host()),

@@ -288,6 +288,7 @@ async fn storefront_order_complete_checkout_native(
             .with_product_catalog_read_runtime(product_catalog_read_runtime.clone())
             .with_host_pricing_read_port(&runtime_ctx)
             .with_host_region_read_port(&runtime_ctx)
+            .with_host_checkout_inventory(&runtime_ctx)
             .with_host_stored_channel_admission(Some(&runtime_ctx));
         let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
             .await

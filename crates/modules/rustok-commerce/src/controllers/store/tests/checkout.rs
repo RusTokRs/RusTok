@@ -412,6 +412,10 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
     assert_eq!(options.len(), 1);
     assert_eq!(options[0]["id"], json!(shipping_option.id));
 
+    let mut runtime_without_inventory = test_app_context(db.clone());
+    runtime_without_inventory.checkout_inventory = None;
+    let without_inventory = commerce_transport_router(runtime_without_inventory, tenant.clone())
+        .with_guest_cart_token(token.clone());
     let mut runtime_without_region = test_app_context(db.clone());
     runtime_without_region.region_read_port = None;
     let without_region = commerce_transport_router(runtime_without_region, tenant)
@@ -503,6 +507,13 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
             ))
             .expect("request")
     };
+    let refused = without_inventory.oneshot(complete_request()).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let still_active = rustok_cart::CartService::new(db.clone())
+        .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
+        .await.unwrap();
+    assert_eq!(still_active.status, "active");
+
     let refused = without_region
         .clone()
         .oneshot(complete_request())

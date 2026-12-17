@@ -270,10 +270,9 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         },
         pricing_resolver,
     );
-    let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
-        runtime.db_clone(),
-        event_bus.clone(),
-    );
+    let inventory = runtime.selected_checkout_inventory().ok_or(
+        StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable,
+    )?;
     let reservation_port = inventory.reservation_port();
     let plan_builder = crate::CheckoutPlanBuilder::with_selected_region(
         runtime.db_clone(),
