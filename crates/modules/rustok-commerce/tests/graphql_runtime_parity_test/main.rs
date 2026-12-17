@@ -521,6 +521,11 @@ fn build_schema(
 ) -> CommerceSchema {
     let event_bus = mock_transactional_event_bus();
     let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_pricing::in_process_pricing_read_port(
+            db.clone(),
+            event_bus.clone(),
+            rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone()),
+        ))
         .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
         .with_shared_value(rustok_api::module_policy::SharedModuleEffectivePolicyReader(
             Arc::new(FixtureModulePolicy(db.clone())),

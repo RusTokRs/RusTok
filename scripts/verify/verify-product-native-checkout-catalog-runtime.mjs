@@ -66,7 +66,7 @@ if (!composedBody) {
   failures.push("Commerce staged checkout: composed input function body is missing");
 } else {
   requireText(composedBody, "StorefrontCheckoutPricingResolver::new", "Commerce composed checkout body");
-  requireText(composedBody, "product_catalog_read_runtime.clone()", "Commerce composed checkout body");
+  requireText(composedBody, "runtime.selected_pricing_read_port()", "Commerce composed checkout body");
   requireText(composedBody, "product_catalog_read_runtime.read_port()", "Commerce composed checkout body");
   requireText(composedBody, "CheckoutPlanBuilder::new", "Commerce composed checkout body");
   if (composedBody.includes("CatalogService::new")) {
@@ -89,6 +89,7 @@ if (!compatibilityBody) {
 for (const marker of [
   "shared_get::<ProductCatalogReadRuntime>()",
   "product_catalog_read_runtime,",
+  ".with_host_pricing_read_port(&runtime_ctx)",
   "complete_storefront_checkout_with_product_runtime",
   'dependency = "ProductCatalogReadRuntime"',
 ]) {

@@ -24,6 +24,7 @@ use crate::services::checkout_execution_admission_port;
 pub struct CommerceHttpRuntime {
     db: DatabaseConnection,
     cart_storefront_port: std::sync::Arc<dyn CartStorefrontPort>,
+    pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
     channel_public_module_read_port:
         Option<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>,
     stored_channel_admission:
@@ -141,6 +142,11 @@ impl CommerceHttpRuntime {
 
         Self {
             cart_storefront_port: rustok_cart::in_process_cart_storefront_port(db.clone()),
+            pricing_read_port: Some(rustok_pricing::in_process_pricing_read_port(
+                db.clone(),
+                event_bus.clone(),
+                product_catalog_read_runtime.clone(),
+            )),
             channel_public_module_read_port: Some(
                 rustok_channel::in_process_public_module_read_port(db.clone()),
             ),
@@ -482,6 +488,8 @@ impl CommerceHttpRuntime {
         Ok(Self {
             db: runtime.db_clone(),
             cart_storefront_port,
+            pricing_read_port: runtime
+                .shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>(),
             stored_channel_admission: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>(),
             channel_public_module_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>(),
             event_bus,

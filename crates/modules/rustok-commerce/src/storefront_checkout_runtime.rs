@@ -113,9 +113,20 @@ impl StorefrontCheckoutRuntime {
     }
 
     /// Repricing uses the host selection and never constructs a Pricing adapter here.
-    pub fn with_host_pricing_read_port(mut self, host: &rustok_api::HostRuntimeContext) -> Self {
-        self.pricing_read_port = host.shared_get::<Arc<dyn PricingReadPort>>();
+    pub fn with_host_pricing_read_port(self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.with_pricing_read_port(host.shared_get::<Arc<dyn PricingReadPort>>())
+    }
+
+    pub(crate) fn with_pricing_read_port(
+        mut self,
+        pricing: Option<Arc<dyn PricingReadPort>>,
+    ) -> Self {
+        self.pricing_read_port = pricing;
         self
+    }
+
+    pub(crate) fn selected_pricing_read_port(&self) -> Option<Arc<dyn PricingReadPort>> {
+        self.pricing_read_port.clone()
     }
 
     fn pricing_read_port(&self) -> Result<&dyn PricingReadPort, StorefrontCheckoutRuntimeError> {

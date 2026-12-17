@@ -26,7 +26,7 @@ function fixture(options = {}) {
       ? "struct CommerceHttpRuntime {}"
       : `
         struct CommerceHttpRuntime { product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime }
-        fn from_host() { shared_get::<rustok_product::ProductCatalogReadRuntime>(); "Commerce HTTP routes require ProductCatalogReadRuntime in HostRuntimeContext"; }
+        fn from_host() { runtime.shared_get::<rustok_product::ProductCatalogReadRuntime>().ok_or(CommerceControllerError::MissingHostDependency("ProductCatalogReadRuntime"))?; }
         fn product_catalog_read_runtime(&self) { self.product_catalog_read_runtime.clone(); }
       `,
   );

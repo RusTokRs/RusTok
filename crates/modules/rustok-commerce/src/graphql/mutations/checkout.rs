@@ -290,6 +290,12 @@ impl CommerceCheckoutMutation {
                 event_bus.clone(),
             ),
         )
+        .with_pricing_read_port(
+            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                .and_then(|inputs| {
+                    inputs.host().shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>()
+                }),
+        )
         .with_host_stored_channel_admission(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
                 .map(|inputs| inputs.host()),

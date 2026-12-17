@@ -2321,4 +2321,10 @@ Native payment creation and delivery context changes use the host-selected
 uses a registered provider when available, or composes the built-in Pricing
 owner with the selected Product catalog port. Repricing does not fall back to a
 local Pricing or Product adapter. Standalone payment collection reads do not
-require repricing; staged checkout and REST/GraphQL remain unchanged.
+require repricing.
+
+Staged checkout through REST, GraphQL and native Order also receives the
+host-selected Pricing read port. Missing Pricing fails at the first new SKU
+quote, not at request admission. Authorized completed replay and recovery with
+a stored Cart lock do not request new quotes. Cart admission, pricing proof
+validation and the atomic write remain with the same Cart owner.

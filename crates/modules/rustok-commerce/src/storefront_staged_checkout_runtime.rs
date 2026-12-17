@@ -140,8 +140,9 @@ pub async fn complete_storefront_checkout_with_product_runtime(
 
 /// Resolver-scoped compatibility wrapper.
 ///
-/// Mounted callers capture the full host-selected Product runtime in StorefrontCheckoutRuntime.
-/// Directly embedded callers explicitly construct its in-process baseline.
+/// Callers supply Product and Pricing through StorefrontCheckoutRuntime. An embedded host
+/// may explicitly compose local owner adapters. A missing Pricing port blocks fresh quotes,
+/// not replay of a completed checkout.
 pub async fn complete_storefront_checkout_input(
     runtime: &StorefrontCheckoutRuntime,
     payment_provider_registry: PaymentProviderRegistry,
@@ -255,9 +256,7 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
 
     let event_bus = runtime.event_bus();
     let pricing_resolver = Arc::new(crate::StorefrontCheckoutPricingResolver::new(
-        runtime.db_clone(),
-        event_bus.clone(),
-        product_catalog_read_runtime.clone(),
+        runtime.selected_pricing_read_port(),
         cart_port_context.clone(),
     ));
     let cart_binding = admitted.bind_atomic_checkout(

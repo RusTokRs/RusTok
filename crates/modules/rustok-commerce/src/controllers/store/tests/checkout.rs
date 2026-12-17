@@ -608,7 +608,7 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         .expect("published product must include variant");
     let app = commerce_transport_router(test_app_context(db.clone()), tenant.clone());
     let authed_app =
-        commerce_transport_router_with_auth(test_app_context(db.clone()), tenant, Some(auth));
+        commerce_transport_router_with_auth(test_app_context(db.clone()), tenant.clone(), Some(auth));
 
     let create_cart_response = app
         .clone()
@@ -631,6 +631,10 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         .await
         .expect("create cart request should succeed");
     assert_eq!(create_cart_response.status(), StatusCode::CREATED);
+    let token = create_cart_response.headers()[rustok_cart::GUEST_CART_TOKEN_HEADER]
+        .to_str()
+        .expect("guest token must be ASCII")
+        .to_owned();
     let create_cart_body = to_bytes(create_cart_response.into_body(), usize::MAX)
         .await
         .expect("create cart body should read");
@@ -736,6 +740,25 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
             ))
             .expect("request")
     };
+    let mut runtime_without_pricing = test_app_context(db.clone());
+    runtime_without_pricing.pricing_read_port = None;
+    let without_pricing = commerce_transport_router(runtime_without_pricing, tenant)
+        .with_guest_cart_token(token);
+    let cart_key = Uuid::parse_str(cart_id).expect("valid cart UUID");
+    let carts = rustok_cart::CartService::new(db.clone());
+    let before = carts.get_cart(tenant_id, cart_key).await.expect("read cart");
+    let refused = without_pricing
+        .clone()
+        .oneshot(complete_checkout_request())
+        .await
+        .expect("missing Pricing should give an HTTP response");
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let after = carts.get_cart(tenant_id, cart_key).await.expect("read cart");
+    assert_eq!(
+        serde_json::to_value(before).unwrap(),
+        serde_json::to_value(after).unwrap(),
+    );
+
     let complete_checkout_response = app
         .clone()
         .oneshot(complete_checkout_request())
@@ -760,7 +783,7 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
     assert!(completed["fulfillment"].is_null());
     assert_eq!(completed["context"]["locale"], json!("de"));
 
-    let replay = app
+    let replay = without_pricing
         .clone()
         .oneshot(complete_checkout_request())
         .await
@@ -773,8 +796,8 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         serde_json::from_slice(&replay_body).expect("guest checkout replay should be JSON");
     assert_eq!(replayed["order"]["id"], completed["order"]["id"]);
 
-    app.clear_guest_cart_token();
-    let replay_without_access = app
+    without_pricing.clear_guest_cart_token();
+    let replay_without_access = without_pricing
         .oneshot(complete_checkout_request())
         .await
         .expect("guest checkout replay without capability should respond");
