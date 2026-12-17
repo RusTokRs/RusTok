@@ -5,6 +5,9 @@ use rustok_fulfillment::dto::FulfillmentResponse;
 use rustok_inventory::return_restock::{ReturnRestockLine, restock_returned_items};
 use sea_orm::{ActiveModelTrait, IntoActiveModel, sea_query::Expr};
 
+#[path = "shipment_stock_provenance/postgres_overlap.rs"]
+mod postgres_overlap;
+
 #[path = "shipment_stock_provenance/stock_events.rs"]
 mod stock_events;
 

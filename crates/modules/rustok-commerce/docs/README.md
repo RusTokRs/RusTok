@@ -217,8 +217,17 @@ promotion. The same handoff records the targeted replay/provider/outcome/budget 
 defensive canonical request-scope checks. The scoped `order_inventory_reservation_test`
 target passed all 41 tests on SQLite, including both directions of the
 shipment-restoration/return-restock overlap and same-identity replay without a
-second stock event. PostgreSQL locking and an external Inventory provider were
-not exercised.
+second stock event. The opt-in PostgreSQL 17.12 test exercises the embedded
+Inventory transaction in both lock orders and verifies that the losing operation
+adds no stock, receipt, or event. It observes lock waits with `pg_blocking_pids`;
+no external Inventory provider is enabled or verified.
+
+With `RUSTOK_COMMERCE_TEST_POSTGRES_URL` pointing to a disposable UTF-8 PostgreSQL
+database, run:
+
+```sh
+cargo test --locked -p rustok-commerce --test order_inventory_reservation_test postgres_shipment_restoration -- --ignored
+```
 
 ## Native physical stock outbox
 
