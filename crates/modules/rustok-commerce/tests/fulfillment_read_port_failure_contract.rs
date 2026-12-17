@@ -638,6 +638,159 @@ fn native_checkout_test_pricing(
     )
 }
 
+struct NativeRegionProbe {
+    projection: Option<rustok_region::RegionReadProjection>,
+    calls: Mutex<Vec<(String, rustok_region::RegionReadSelector)>>,
+}
+
+#[async_trait]
+impl rustok_region::RegionReadPort for NativeRegionProbe {
+    async fn read_region(
+        &self,
+        context: PortContext,
+        request: rustok_region::RegionReadRequest,
+    ) -> Result<Option<rustok_region::RegionReadProjection>, PortError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((context.tenant_id, request.selector));
+        self.projection.clone().map(Some).ok_or_else(|| {
+            PortError::unavailable("test.region_unavailable", OWNER_SENTINEL)
+        })
+    }
+
+    async fn list_regions_for_tenant(
+        &self,
+        _: PortContext,
+        _: rustok_region::RegionListRequest,
+    ) -> Result<Vec<rustok_region::RegionReadProjection>, PortError> {
+        panic!("delivery country must use the country projection, not a region list");
+    }
+}
+
+#[tokio::test]
+async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
+    use rustok_api::OptionalAuthContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        StorefrontCheckoutRuntime, StorefrontShippingSelectionCommand,
+        select_storefront_shipping_option,
+    };
+    use rustok_region::{RegionReadPort, RegionReadProjection, RegionReadSelector};
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let tenant = tenant_context(tenant_id);
+    let request = request_context(tenant_id);
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let region = rustok_region::RegionService::new(db.clone())
+        .create_region(
+            tenant_id,
+            rustok_region::CreateRegionInput {
+                translations: vec![rustok_region::RegionTranslationInput {
+                    locale: "en".into(),
+                    name: "Germany".into(),
+                }],
+                currency_code: "EUR".into(),
+                tax_provider_id: None,
+                tax_rate: Decimal::ZERO,
+                tax_included: false,
+                country_tax_policies: None,
+                countries: vec!["DE".into()],
+                metadata: json!({}),
+            },
+        )
+        .await
+        .expect("the local owner offers the region, so fallback would be observable");
+    let base = || {
+        HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+            .with_shared_value(native_checkout_test_pricing(&db))
+    };
+    let events = mock_transactional_event_bus();
+    let run = |host: HostRuntimeContext, country: Option<&str>| {
+        let runtime = StorefrontCheckoutRuntime::new(db.clone(), events.clone())
+            .with_host_cart_storefront_port(&host)
+            .with_host_pricing_read_port(&host);
+        let token = token.clone();
+        let tenant = &tenant;
+        let request = &request;
+        let cart_id = cart.id;
+        let delivery_country = country.map(str::to_owned);
+        async move {
+            rustok_cart::with_guest_cart_request_scope(
+                token,
+                select_storefront_shipping_option(
+                    &runtime,
+                    &host,
+                    tenant,
+                    Some(request),
+                    OptionalAuthContext(None),
+                    StorefrontShippingSelectionCommand {
+                        cart_id,
+                        delivery_country,
+                        shipping_selections: vec![],
+                    },
+                ),
+            )
+            .await
+        }
+    };
+    let carts = rustok_cart::CartService::new(db.clone());
+    let before = serde_json::to_value(carts.get_cart(tenant_id, cart.id).await.unwrap()).unwrap();
+    assert!(
+        run(base(), Some(" de ")).await.is_err(),
+        "missing Region must not fall back",
+    );
+    let mut foreign = region.clone();
+    foreign.tenant_id = Uuid::new_v4();
+    for projection in [None, Some(RegionReadProjection { region: foreign })] {
+        let probe = Arc::new(NativeRegionProbe {
+            projection,
+            calls: Mutex::new(Vec::new()),
+        });
+        let error = run(
+            base().with_shared_value::<Arc<dyn RegionReadPort>>(probe.clone()),
+            Some(" de "),
+        )
+        .await
+        .expect_err("unavailable or foreign Region must not change Cart");
+        assert!(!error.to_string().contains(OWNER_SENTINEL));
+        assert_eq!(
+            *probe.calls.lock().unwrap(),
+            [(tenant_id.to_string(), RegionReadSelector::CountryCode("DE".into()))],
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(carts.get_cart(tenant_id, cart.id).await.unwrap()).unwrap(),
+        before,
+    );
+
+    let region_id = region.id;
+    let selected = Arc::new(NativeRegionProbe {
+        projection: Some(RegionReadProjection { region }),
+        calls: Mutex::new(Vec::new()),
+    });
+    run(
+        base().with_shared_value::<Arc<dyn RegionReadPort>>(selected.clone()),
+        Some(" de "),
+    )
+    .await
+    .expect("valid selected Region can apply the country");
+    assert_eq!(selected.calls.lock().unwrap().len(), 1);
+    let updated = carts.get_cart(tenant_id, cart.id).await.unwrap();
+    assert_eq!(updated.country_code.as_deref(), Some("DE"));
+    assert_eq!(updated.region_id, Some(region_id));
+
+    run(base(), None)
+        .await
+        .expect("a delivery-only update does not need the Region projection");
+    let retained = carts.get_cart(tenant_id, cart.id).await.unwrap();
+    assert_eq!(retained.country_code.as_deref(), Some("DE"));
+    assert_eq!(retained.region_id, Some(region_id));
+}
+
 #[tokio::test]
 async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery() {
     use rustok_api::OptionalAuthContext;
@@ -660,6 +813,7 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
     });
     let host = HostRuntimeContext::new(db.clone())
         .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(probe.clone())
+        .with_shared_value(rustok_region::in_process_region_read_port(db.clone()))
         .with_shared_value(rustok_payment::PaymentCartReadRuntime::in_process(
             db.clone(),
         ))

@@ -168,6 +168,12 @@ impl StoreContextService {
             ));
         }
         if let Some(region) = &region {
+            if region.tenant_id != tenant_id || region.id.is_nil() {
+                return Err(StoreContextError::RegionBoundary {
+                    code: "commerce.region_projection_scope_mismatch".into(),
+                    message: "Region owner returned an invalid tenant or region identity".into(),
+                });
+            }
             if input.region_id.is_some_and(|id| region.id != id) {
                 return Err(StoreContextError::Validation(
                     "Region owner returned another region".into(),

@@ -2328,3 +2328,9 @@ host-selected Pricing read port. Missing Pricing fails at the first new SKU
 quote, not at request admission. Authorized completed replay and recovery with
 a stored Cart lock do not request new quotes. Cart admission, pricing proof
 validation and the atomic write remain with the same Cart owner.
+
+Native delivery-country changes read `region.read_projection` through the
+server-selected `RegionReadPort` after Cart admission. Missing or unavailable
+Region and mismatched tenant projections stop the change before Cart writes.
+Selecting a delivery option without changing country does not require this
+port. Payment preparation and staged checkout Region reads are unchanged.

@@ -578,10 +578,15 @@ pub async fn select_storefront_shipping_option(
                     "Invalid delivery country",
                 ));
             }
-            let storefront = crate::StoreContextService::new(
-                runtime.db_clone(),
-                Arc::new(rustok_region::RegionService::new(runtime.db_clone())),
-            )
+            let region = host
+                .shared_get::<Arc<dyn rustok_region::RegionReadPort>>()
+                .ok_or_else(|| {
+                    port_runtime_error(rustok_api::PortError::unavailable(
+                        "commerce.storefront_region_provider_missing",
+                        "Storefront Region provider is unavailable",
+                    ))
+                })?;
+            let storefront = crate::StoreContextService::new(runtime.db_clone(), region)
             .resolve_context(
                 tenant.id,
                 crate::dto::ResolveStoreContextInput {

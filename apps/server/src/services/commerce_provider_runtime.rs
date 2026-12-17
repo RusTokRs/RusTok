@@ -442,6 +442,17 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
+    #[cfg(all(feature = "mod-commerce", feature = "mod-region"))]
+    let host = {
+        type Region = Arc<dyn rustok_region::RegionReadPort>;
+        let port = host
+            .shared_get::<Region>()
+            .or_else(|| server.shared_get::<Region>())
+            .unwrap_or_else(|| rustok_region::in_process_region_read_port(server.db_clone()));
+        server.shared_insert(port.clone());
+        host.with_shared_value(port)
+    };
+
     #[cfg(all(feature = "mod-commerce", feature = "mod-pricing"))]
     let host = {
         type Pricing = Arc<dyn rustok_pricing::PricingReadPort>;
