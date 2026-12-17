@@ -33,3 +33,10 @@ Leptos storefront UI package for the `rustok-region` module.
 
 - [CRATE_API.md](CRATE_API.md)
 - See [platform docs](../../../../docs/index.md).
+
+To verify the standalone server binding without compiling the server's unit-test
+modules, run:
+
+```sh
+cargo test --locked -p rustok-server --no-default-features --features mod-region --test standalone_region_runtime
+```
