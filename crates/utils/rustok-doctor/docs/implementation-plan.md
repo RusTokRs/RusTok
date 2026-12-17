@@ -1904,3 +1904,24 @@ verification until actual execution or maintainer-provided results exist.
   value proof is inferred. Await fresh CI and corpus output before claiming
   further coverage improvement. D04.2 and D04.3 remain open; no production
   producer switch is approved.
+
+## Query budget accounting — 2026-12-17
+
+- CI run `50038573957`, Doctor job `154254492155`, passed on
+  `a864edd`: library 279, CLI 50, hygiene 108 and logic 30 tests passed
+  (467 total; two ignored). The selected corpus reduced validation
+  incompleteness to one file. Only `migration.rs` remains incomplete for
+  `ordered-targets` and `result-lifecycle`; SQL retains one
+  `completed-call-unresolved-local-path` stage in the same file. The
+  new-hygiene gate was skipped.
+- Both ordered-target and result-lifecycle projections charged 129 units for
+  every CFG node, including nodes on which no rule selector or bounded AST
+  peel was called. Their shared query budget is 500,000; this blanket charge
+  can exhaust on a large migration file before meaningful pair queries.
+- Refined accounting to charge one unit for node traversal and charge the
+  bounded 128-unit allowance only when a selector, pattern walk, or selected
+  call-expression walk actually runs. Compatible-guard callbacks retain a
+  separate bounded allowance. No budget ceiling was raised or analysis path
+  skipped. Added a large-root regression fixture with unselected local
+  declarations. Fresh CI and corpus evidence is required to confirm the
+  migration stages clear; SQL's unresolved local path remains separate.
