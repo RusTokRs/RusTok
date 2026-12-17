@@ -7,7 +7,12 @@
 mod evidence;
 mod solver;
 
-pub(crate) use solver::{visit_completed_calls, visit_completed_calls_with_unresolved, visit_guarded_receivers, visit_result_lifecycle, visit_ordered_targets, visit_replaced_results};
+#[cfg(test)]
+pub(crate) use solver::visit_completed_calls;
+pub(crate) use solver::{
+    visit_completed_calls_with_unresolved, visit_guarded_receivers,
+    visit_result_lifecycle, visit_ordered_targets, visit_replaced_results,
+};
 #[cfg(test)]
 pub(crate) use solver::{visit_unused_derivation, visit_unread_delegation_inputs, visit_matched_value_origins, visit_named_call_origins, visit_selected_field_origins, visit_results_before_success, visit_ordered_mutations, visit_unclassified_retries, visit_success_before_mutations};
 mod transfer;

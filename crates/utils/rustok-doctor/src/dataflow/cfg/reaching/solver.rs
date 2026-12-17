@@ -359,6 +359,7 @@ fn solver_incomplete_stages<P>(solved: &FileSolutions<'_, '_, P>) -> BTreeSet<&'
 /// Project selected call arguments from completed roots only. The rule owns
 /// classification and sink selection; the engine owns identity, transfers,
 /// reachability and property queries. Return stage labels for incomplete coverage.
+#[cfg(test)]
 pub(crate) fn visit_completed_calls<P: Clone + Ord>(
     file: &syn::File,
     classify: impl FnMut(&syn::Expr) -> Classification<P>,

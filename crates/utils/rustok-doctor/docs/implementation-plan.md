@@ -1968,3 +1968,17 @@ verification until actual execution or maintainer-provided results exist.
   the existing validation-preview caller of `visit_completed_calls`. Restored
   that compatibility wrapper and re-exported both visitor variants; SQL alone
   uses the detailed source-span variant.
+
+## Test-only completed-call compatibility — 2026-12-17
+
+- The latest Doctor job on `34621cd` stopped at compile time before tests
+  or corpus comparison: the legacy `visit_completed_calls` wrapper and its
+  re-exports were unused in the production library build. Its only remaining
+  consumer is the `cfg(test)` validation-preview fixture; the production SQL
+  path uses `visit_completed_calls_with_unresolved`.
+- Restricted the compatibility wrapper and both internal re-exports to
+  `cfg(test)`. This preserves the validation fixture while removing an
+  unused production API; SQL selection, unresolved-path reporting, budgets
+  and fail-closed completeness are unchanged.
+- Await the next scoped Doctor CI run before treating the diagnostic corpus
+  output as verified.
