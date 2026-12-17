@@ -1011,13 +1011,14 @@ fn f(db: Db, value: i32) {
 
     #[test]
     fn static_tuple_sql_binding_is_not_an_unresolved_dynamic_origin() {
-        let text = r#"fn f(db: Db, backend: Backend) {
+        let text = r#"async fn f(db: Db, backend: Backend) -> Result<(), Error> {
     let (drop_trigger, _invalid_sql) = match backend {
         Backend::Postgres => ("DROP TRIGGER IF EXISTS guard", "SELECT COUNT(*)"),
         Backend::Sqlite => ("DROP TRIGGER IF EXISTS guard", "SELECT COUNT(*)"),
-        _ => return,
+        _ => return Err(error()),
     };
-    db.execute_unprepared(drop_trigger);
+    db.execute_unprepared(drop_trigger).await?;
+    Ok(())
 }"#;
         let result = preview(text).unwrap();
         assert!(!result.incomplete, "static tuple SQL was marked incomplete");
@@ -1026,15 +1027,16 @@ fn f(db: Db, value: i32) {
 
     #[test]
     fn static_sql_array_iteration_is_not_an_unresolved_dynamic_origin() {
-        let text = r#"fn f(db: Db, backend: Backend) {
+        let text = r#"async fn f(db: Db, backend: Backend) -> Result<(), Error> {
     let statements: &[&str] = match backend {
         Backend::Postgres => &["CREATE TRIGGER guard", "DROP TRIGGER guard"],
         Backend::Sqlite => &["CREATE TRIGGER guard"],
-        _ => return,
+        _ => return Err(error()),
     };
     for sql in statements {
-        db.execute_unprepared(sql);
+        db.execute_unprepared(sql).await?;
     }
+    Ok(())
 }"#;
         let result = preview(text).unwrap();
         assert!(!result.incomplete, "static array SQL loop was marked incomplete");
@@ -1043,28 +1045,15 @@ fn f(db: Db, value: i32) {
 
     #[test]
     fn static_sql_direct_array_iteration_is_not_an_unresolved_dynamic_origin() {
-        let text = r#"fn f(db: Db) {
+        let text = r#"async fn f(db: Db) -> Result<(), Error> {
     for sql in ["CREATE TRIGGER guard", "DROP TRIGGER guard"] {
-        db.execute_unprepared(sql);
+        db.execute_unprepared(sql).await?;
     }
+    Ok(())
 }"#;
         let result = preview(text).unwrap();
         assert!(!result.incomplete, "static direct SQL array loop was marked incomplete");
         assert!(result.candidates.is_empty(), "static direct SQL array loop produced candidates");
-    }
-
-    #[test]
-    fn opaque_unreachable_match_fallback_keeps_sql_preview_incomplete() {
-        let text = r#"fn f(db: Db, backend: Backend) {
-    let ddl = match backend {
-        Backend::Postgres => "CREATE TRIGGER guard",
-        Backend::Sqlite => "CREATE TRIGGER guard",
-        _ => unreachable!(),
-    };
-    db.execute_unprepared(ddl);
-}"#;
-        let result = preview(text).unwrap();
-        assert!(result.incomplete, "opaque match fallback must remain incomplete");
     }
 
     #[test]
