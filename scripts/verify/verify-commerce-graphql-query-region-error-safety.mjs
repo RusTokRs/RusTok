@@ -58,7 +58,7 @@ const regionMapper = between(
 );
 
 for (const [source, value, label] of [
-  [resolver, 'RegionService::new(db.clone())', 'region owner service'],
+  [resolver, 'inputs.shared_get::<std::sync::Arc<dyn RegionReadPort>>()', 'host-selected Region port'],
   [resolver, '.list_regions_for_tenant(', 'region owner list operation'],
   [resolver, 'RegionListRequest {', 'typed region request'],
   [resolver, '.with_deadline(std::time::Duration::from_secs(3))', 'region deadline'],

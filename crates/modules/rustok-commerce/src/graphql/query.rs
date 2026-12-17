@@ -27,9 +27,7 @@ use rustok_pricing::{
     ResolveProductPricesRequest, StorefrontProductPricingListRequest,
     StorefrontProductPricingProjectionRequest, in_process_pricing_read_port,
 };
-use rustok_region::{
-    RegionListRequest, RegionReadPort, RegionService, in_process_region_read_port,
-};
+use rustok_region::{RegionListRequest, RegionReadPort};
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -599,31 +597,52 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "storefront_regions")?;
         let requested_locale =
             resolve_commerce_graphql_locale(ctx, locale.as_deref(), tenant.default_locale.as_str());
-        let regions = RegionService::new(db.clone())
-            .list_regions_for_tenant(
-                rustok_api::PortContext::new(
-                    tenant_id.to_string(),
-                    rustok_api::PortActor::service("commerce.graphql-regions"),
-                    requested_locale.as_str(),
-                    format!("graphql-regions:{tenant_id}"),
+        let regions = async {
+            let port = ctx
+                .data_opt::<GraphqlRuntimeInputs>()
+                .and_then(|inputs| inputs.shared_get::<std::sync::Arc<dyn RegionReadPort>>())
+                .ok_or_else(|| {
+                    rustok_api::PortError::unavailable(
+                        "commerce.storefront_region_provider_missing",
+                        "Storefront Region provider is unavailable",
+                    )
+                })?;
+            let regions = port
+                .list_regions_for_tenant(
+                    rustok_api::PortContext::new(
+                        tenant_id.to_string(),
+                        rustok_api::PortActor::service("commerce.graphql-regions"),
+                        requested_locale.as_str(),
+                        format!("graphql-regions:{tenant_id}"),
+                    )
+                    .with_deadline(std::time::Duration::from_secs(3)),
+                    RegionListRequest {
+                        requested_locale: Some(requested_locale),
+                        tenant_default_locale: Some(tenant.default_locale.clone()),
+                    },
                 )
-                .with_deadline(std::time::Duration::from_secs(3)),
-                RegionListRequest {
-                    requested_locale: Some(requested_locale),
-                    tenant_default_locale: Some(tenant.default_locale.clone()),
-                },
-            )
-            .await
-            .map_err(|error| {
-                // Compatibility format: the source boundary intercepts this exact shape and
-                // forwards the typed owner error to the region boundary message.
-                async_graphql::Error::new(format!("{}: {}", error.code, error.message))
-            })?;
+                .await?;
+            if regions
+                .iter()
+                .any(|item| item.region.tenant_id != tenant_id || item.region.id.is_nil())
+            {
+                return Err(rustok_api::PortError::invariant_violation(
+                    "commerce.storefront_region_invalid_projection",
+                    "Region provider returned an invalid projection",
+                ));
+            }
+            Ok(regions)
+        }
+        .await
+        .map_err(|error| {
+            // Compatibility format: the source boundary intercepts this exact shape and
+            // forwards the typed owner error to the region boundary message.
+            async_graphql::Error::new(format!("{}: {}", error.code, error.message))
+        })?;
 
         Ok(regions
             .into_iter()
@@ -3264,7 +3283,10 @@ async fn resolve_storefront_context(
         locale.as_deref(),
         tenant.default_locale.as_str(),
     ));
-    StoreContextService::new(db.clone(), in_process_region_read_port(db.clone()))
+    let region = ctx
+        .data_opt::<GraphqlRuntimeInputs>()
+        .and_then(|inputs| inputs.shared_get::<std::sync::Arc<dyn RegionReadPort>>());
+    StoreContextService::with_optional_region_read_port(db.clone(), region)
         .resolve_context(
             tenant_id,
             crate::dto::ResolveStoreContextInput {
@@ -3275,7 +3297,28 @@ async fn resolve_storefront_context(
             },
         )
         .await
-        .map_err(|err| async_graphql::Error::new(err.to_string()))
+        .map_err(|error| {
+            use crate::StoreContextError;
+            match error {
+                StoreContextError::RegionBoundary { retryable: true, .. }
+                | StoreContextError::Database(_) => BoundaryError::Public {
+                    message: "Store context is temporarily unavailable",
+                    code: "STORE_CONTEXT_TEMPORARILY_UNAVAILABLE",
+                    retryable: true,
+                },
+                StoreContextError::Validation(_) | StoreContextError::CurrencyRegionMismatch { .. } =>
+                    BoundaryError::Public {
+                        message: "Store context request is invalid",
+                        code: "STORE_CONTEXT_REQUEST_INVALID",
+                        retryable: false,
+                    },
+                _ => BoundaryError::Public {
+                    message: "Store context could not be resolved safely",
+                    code: "STORE_CONTEXT_RESOLUTION_FAILED",
+                    retryable: false,
+                },
+            }
+        })
 }
 
 fn resolve_commerce_graphql_locale(

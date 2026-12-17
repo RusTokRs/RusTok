@@ -442,9 +442,9 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
-    #[cfg(all(feature = "mod-commerce", feature = "mod-region"))]
+    #[cfg(feature = "mod-region")]
     let host = {
-        type Region = Arc<dyn rustok_region::RegionReadPort>;
+        type Region = std::sync::Arc<dyn rustok_region::RegionReadPort>;
         let port = host
             .shared_get::<Region>()
             .or_else(|| server.shared_get::<Region>())

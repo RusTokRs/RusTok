@@ -56,14 +56,14 @@ for (const [value, label] of [
 ]) requireText(source, value, label);
 forbidText(
   source,
-  "request_context.correlation_id",
-  "removed RequestContext correlation field",
+  "RegionService::new(",
+  "local Region fallback",
 );
 
 for (const [value, label] of [
   ['endpoint = "region/storefront-data"', "endpoint"],
   ["expect_context::<HostRuntimeContext>()", "host runtime composition"],
-  ["RegionService::new(runtime_ctx.db_clone())", "Region service composition"],
+  ["shared_get::<Arc<dyn RegionReadPort>>()", "selected Region provider"],
   ["extract::<rustok_api::RequestContext>()", "request context extraction"],
   ["Ok(request_context) => Some(request_context)", "optional context success"],
   ["record_optional_request_context_error(error);", "optional context failure logging"],
@@ -71,9 +71,9 @@ for (const [value, label] of [
   ["resolve_requested_locale(", "locale resolver"],
   ["request_context_locale", "request-context locale fallback"],
   ["tenant_default_locale", "tenant-default locale fallback"],
-  [".list_regions(", "Region owner operation"],
-  ["Some(requested_locale.as_str())", "requested locale input"],
-  ["Some(tenant.default_locale.as_str())", "tenant-default fallback input"],
+  [".list_regions_for_tenant(", "Region owner operation"],
+  ["requested_locale: Some(requested_locale)", "requested locale input"],
+  ["tenant_default_locale: Some(tenant.default_locale.clone())", "tenant-default fallback input"],
   ["resolve_storefront_regions(regions, selected_region_id)", "selected-region resolution"],
   ["country_tax_policies: value", "country tax-policy mapping"],
   ["tax_rate: policy.tax_rate.normalize().to_string()", "country tax-rate mapping"],

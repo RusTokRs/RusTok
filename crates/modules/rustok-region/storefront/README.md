@@ -26,10 +26,17 @@ Leptos storefront UI package for the `rustok-region` module.
 ## Interactions
 
 - Consumed by `apps/storefront` via manifest-driven `build.rs` code generation.
-- Uses `RegionService` directly on the SSR/hydrate path through `HostRuntimeContext` and uses the existing `storefrontRegions` GraphQL contract on the headless/CSR path.
+- The native SSR route uses the host-selected `RegionReadPort`, including when Region runs without Commerce. Missing providers or invalid tenant projections return a bounded error without creating a local provider. The headless/CSR path keeps the existing `storefrontRegions` GraphQL contract.
 - Reads the effective locale from `UiRouteContext.locale`; route/query semantics remain core-owned via `SELECTED_REGION_QUERY_KEY` and `RegionRouteState`, while the Leptos adapter only supplies `UiRouteContext::module_route_base()` for host path wiring.
 
 ## Documentation
 
 - [CRATE_API.md](CRATE_API.md)
 - See [platform docs](../../../../docs/index.md).
+
+To verify the standalone server binding without compiling the server's unit-test
+modules, run:
+
+```sh
+cargo test --locked -p rustok-server --no-default-features --features mod-region --test standalone_region_runtime
+```

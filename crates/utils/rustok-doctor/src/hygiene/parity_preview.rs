@@ -475,6 +475,33 @@ fn malformed_source_retains_legacy_fallback_as_unassessed() {
 }
 
 #[test]
+fn production_duplicate_insert_guard_is_reported_incomplete() {
+    // This production duplicate check uses the Option returned by
+    // HashMap::insert. Keep it outside aggregate parity totals so its
+    // unresolved guarded-sink receiver cannot block unrelated rules, while
+    // asserting that the preview reports the incomplete stage explicitly.
+    let relative_path =
+        Path::new("crates/modules/rustok-navigation/src/translation_target.rs");
+    let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let source = std::fs::read_to_string(workspace_root.join(relative_path))
+        .expect("production incomplete-analysis control must be readable");
+
+    let report = compare(relative_path, &source);
+
+    assert!(report.validation_incomplete, "{report:#?}");
+    assert!(
+        report
+            .validation_incomplete_stages
+            .contains("guarded-sink-receiver-unresolved"),
+        "{report:#?}"
+    );
+    assert!(!report.parse_failed, "{report:#?}");
+    assert!(!report.invalid_comparison, "{report:#?}");
+    assert!(report.shared.is_empty(), "{report:#?}");
+    assert!(report.unassessed_legacy.is_empty(), "{report:#?}");
+}
+
+#[test]
 fn groups_keep_independent_exclusions() {
     let source = r#"fn f(db: Db, value: Option<u8>, input: i32) {
     db.execute_unprepared(&format!("SELECT {}", input));
@@ -501,7 +528,9 @@ fn groups_keep_independent_exclusions() {
 // deltas. Missing or oversized inputs are errors rather than silent skips.
 #[cfg(test)]
 const CORPUS: &[&str] = &[
+    "apps/server/src/services/auth_email_verification.rs",
     "apps/server/src/services/auth_lifecycle.rs",
+    "apps/server/src/services/oauth_token_service.rs",
     "crates/libs/rustok-outbox-storage/src/consumers.rs",
     "crates/libs/rustok-outbox-storage/src/drain.rs",
     "crates/libs/rustok-outbox-storage/src/idempotency.rs",
@@ -509,12 +538,14 @@ const CORPUS: &[&str] = &[
     "crates/libs/rustok-outbox-storage/src/replay_audit.rs",
     "crates/libs/rustok-outbox-storage/src/transactional.rs",
     "crates/modules/rustok-auth/src/validation.rs",
+    "crates/modules/rustok-forum/src/services/widget_contract.rs",
+    "crates/modules/rustok-modules/src/publish_validation.rs",
     "crates/modules/rustok-rbac/src/services/permission_authorizer.rs",
     "crates/modules/rustok-rbac/src/services/permission_policy.rs",
     "crates/modules/rustok-taxonomy/src/category_delete.rs",
     "crates/modules/rustok-taxonomy/src/category_presentation.rs",
-    "crates/modules/rustok-taxonomy/src/owner_category_sync.rs",
     "crates/modules/rustok-taxonomy/src/migrations/m20260812_000008_add_route_key_registry.rs",
+    "crates/modules/rustok-taxonomy/src/owner_category_sync.rs",
     "crates/utils/rustok-doctor/tests/logic.rs",
 ];
 

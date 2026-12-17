@@ -4597,6 +4597,76 @@ async fn storefront_graphql_discovery_queries_follow_live_region_and_shipping_co
         .await
         .expect("cart should be created");
 
+    struct RegionListProbe(rustok_region::dto::RegionResponse);
+
+    #[async_trait::async_trait]
+    impl rustok_region::RegionReadPort for RegionListProbe {
+        async fn read_region(
+            &self,
+            _: rustok_api::PortContext,
+            _: rustok_region::RegionReadRequest,
+        ) -> Result<Option<rustok_region::RegionReadProjection>, rustok_api::PortError> {
+            unreachable!("region discovery only lists")
+        }
+
+        async fn list_regions_for_tenant(
+            &self,
+            _: rustok_api::PortContext,
+            _: rustok_region::RegionListRequest,
+        ) -> Result<Vec<rustok_region::RegionReadProjection>, rustok_api::PortError> {
+            Ok(vec![rustok_region::RegionReadProjection { region: self.0.clone() }])
+        }
+    }
+
+    let mut foreign_region = region.clone();
+    foreign_region.tenant_id = Uuid::new_v4();
+    let foreign = build_schema_with_region(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "de"),
+        None,
+        Some(Arc::new(RegionListProbe(foreign_region))),
+    );
+    let rejected = foreign.execute("{ storefrontRegions { id } }").await;
+    assert_eq!(rejected.errors.len(), 1, "{:?}", rejected.errors);
+    assert_eq!(
+        rejected.errors[0].extensions.as_ref().and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("REGION_OPERATION_FAILED")),
+    );
+
+    let missing = build_schema_with_region(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "de"),
+        None,
+        None,
+    );
+    let unavailable = missing.execute("{ storefrontRegions { id } }").await;
+    assert_eq!(unavailable.errors.len(), 1, "{:?}", unavailable.errors);
+    assert_eq!(
+        unavailable.errors[0].extensions.as_ref().and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("REGION_TEMPORARILY_UNAVAILABLE")),
+    );
+
+    let shipping_for_cart = format!(
+        r#"{{ storefrontShippingOptions(filter: {{ cartId: "{}", currencyCode: "USD" }}) {{ id }} }}"#,
+        cart.id,
+    );
+    let blocked_shipping = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        missing.execute(shipping_for_cart),
+    )
+    .await;
+    assert_eq!(blocked_shipping.errors.len(), 1, "{:?}", blocked_shipping.errors);
+    assert_eq!(
+        blocked_shipping.errors[0].extensions.as_ref().and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("STORE_CONTEXT_TEMPORARILY_UNAVAILABLE")),
+    );
+    let unscoped_shipping = missing.execute(
+        r#"{ storefrontShippingOptions(filter: { currencyCode: "EUR" }) { id } }"#,
+    ).await;
+    assert!(unscoped_shipping.errors.is_empty(), "{:?}", unscoped_shipping.errors);
+
     let schema = build_schema(
         &db,
         tenant_context(tenant_id),
