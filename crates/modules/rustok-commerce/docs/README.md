@@ -214,7 +214,11 @@ The [shipment source handoff](implementation-plan.md#shipment-stock-provenance-s
 records the selected O preparation, F-owned lifecycle/recovery and I-owned native provenance
 contract. This is ordinary Product step-8 development, not an activated audit or a readiness
 promotion. The same handoff records the targeted replay/provider/outcome/budget corrections and
-defensive canonical request-scope checks. Tests and runtime validation remain with the maintainer.
+defensive canonical request-scope checks. The scoped `order_inventory_reservation_test`
+target passed all 41 tests on SQLite, including both directions of the
+shipment-restoration/return-restock overlap and same-identity replay without a
+second stock event. PostgreSQL locking and an external Inventory provider were
+not exercised.
 
 ## Native physical stock outbox
 
