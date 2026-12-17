@@ -668,23 +668,11 @@ impl rustok_region::RegionReadPort for NativeRegionProbe {
     }
 }
 
-#[tokio::test]
-async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
-    use rustok_api::OptionalAuthContext;
-    use rustok_commerce::storefront_checkout_runtime::{
-        StorefrontCheckoutRuntime, StorefrontShippingSelectionCommand,
-        select_storefront_shipping_option,
-    };
-    use rustok_region::{RegionReadPort, RegionReadProjection, RegionReadSelector};
-
-    let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
-    let tenant_id = Uuid::new_v4();
-    seed_tenant(&db, tenant_id).await;
-    let tenant = tenant_context(tenant_id);
-    let request = request_context(tenant_id);
-    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
-    let region = rustok_region::RegionService::new(db.clone())
+async fn seed_native_germany_region(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+) -> rustok_region::dto::RegionResponse {
+    rustok_region::RegionService::new(db.clone())
         .create_region(
             tenant_id,
             rustok_region::CreateRegionInput {
@@ -702,7 +690,26 @@ async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
             },
         )
         .await
-        .expect("the local owner offers the region, so fallback would be observable");
+        .expect("the local owner offers the region, so fallback would be observable")
+}
+
+#[tokio::test]
+async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
+    use rustok_api::OptionalAuthContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        StorefrontCheckoutRuntime, StorefrontShippingSelectionCommand,
+        select_storefront_shipping_option,
+    };
+    use rustok_region::{RegionReadPort, RegionReadProjection, RegionReadSelector};
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let tenant = tenant_context(tenant_id);
+    let request = request_context(tenant_id);
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let region = seed_native_germany_region(&db, tenant_id).await;
     let base = || {
         HostRuntimeContext::new(db.clone())
             .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
@@ -1012,6 +1019,155 @@ impl rustok_payment::PaymentCartReadPort for ForeignPaymentRead {
     ) -> Result<Option<rustok_payment::PaymentCollectionResponse>, PortError> {
         Ok(Some(self.0.clone()))
     }
+}
+
+#[tokio::test]
+async fn native_payment_preparation_requires_selected_region_only_for_fresh_scoped_metadata() {
+    use rustok_api::OptionalAuthContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        StorefrontCheckoutRuntime, StorefrontPaymentCollectionCommand,
+        create_storefront_payment_collection,
+    };
+    use rustok_payment::{
+        CreatePaymentCollectionInput, PaymentCartReadRuntime, PaymentCollectionRuntime,
+        PaymentService,
+    };
+    use rustok_region::{RegionReadPort, RegionReadProjection, RegionReadSelector};
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let tenant = tenant_context(tenant_id);
+    let request = request_context(tenant_id);
+    let region = seed_native_germany_region(&db, tenant_id).await;
+    let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
+    let cart = rustok_cart::CartService::new(db.clone())
+        .create_cart(
+            tenant_id,
+            rustok_cart::CreateCartInput {
+                customer_id: None,
+                email: None,
+                region_id: Some(region.id),
+                country_code: Some("DE".into()),
+                locale_code: None,
+                selected_shipping_option_id: None,
+                currency_code: "EUR".into(),
+                metadata,
+            },
+        )
+        .await
+        .unwrap();
+    let payment = Arc::new(RefusingNativePayment::default());
+    let base = HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+        .with_shared_value(PaymentCartReadRuntime::in_process(db.clone()))
+        .with_shared_value(PaymentCollectionRuntime::new(payment.clone()))
+        .with_shared_value(native_checkout_test_pricing(&db));
+    let run = |host: HostRuntimeContext| {
+        let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus())
+            .with_host_cart_storefront_port(&host)
+            .with_host_payment_ports(&host)
+            .with_host_pricing_read_port(&host)
+            .with_host_region_read_port(&host);
+        let token = token.clone();
+        let tenant = &tenant;
+        let request = &request;
+        let cart_id = cart.id;
+        async move {
+            rustok_cart::with_guest_cart_request_scope(
+                token,
+                create_storefront_payment_collection(
+                    &runtime,
+                    tenant,
+                    request,
+                    OptionalAuthContext(None),
+                    StorefrontPaymentCollectionCommand {
+                        cart_id,
+                        metadata: json!({}),
+                    },
+                ),
+            )
+            .await
+        }
+    };
+    let error = run(base.clone())
+        .await
+        .expect_err("no fallback to the local Region");
+    assert_eq!(
+        error.public_code(),
+        "STOREFRONT_PAYMENT_COLLECTION_CREATE_FAILED"
+    );
+    assert!(payment.0.lock().unwrap().is_empty());
+
+    let mut foreign = region.clone();
+    foreign.tenant_id = Uuid::new_v4();
+    for projection in [None, Some(RegionReadProjection { region: foreign })] {
+        let probe = Arc::new(NativeRegionProbe {
+            projection,
+            calls: Mutex::new(Vec::new()),
+        });
+        let error = run(base
+            .clone()
+            .with_shared_value::<Arc<dyn RegionReadPort>>(probe.clone()))
+        .await
+        .expect_err("an unavailable or foreign Region must not invoke Payment creation");
+        assert!(!error.to_string().contains(OWNER_SENTINEL));
+        assert_eq!(
+            *probe.calls.lock().unwrap(),
+            [(tenant_id.to_string(), RegionReadSelector::Id(region.id))]
+        );
+        assert!(payment.0.lock().unwrap().is_empty());
+    }
+
+    let selected = Arc::new(NativeRegionProbe {
+        projection: Some(RegionReadProjection {
+            region: region.clone(),
+        }),
+        calls: Mutex::new(Vec::new()),
+    });
+    let error = run(base
+        .clone()
+        .with_shared_value::<Arc<dyn RegionReadPort>>(selected.clone()))
+    .await
+    .expect_err("valid Region must reach the selected, refusing Payment provider");
+    assert!(!error.to_string().contains(OWNER_SENTINEL));
+    assert_eq!(
+        *selected.calls.lock().unwrap(),
+        [(tenant_id.to_string(), RegionReadSelector::Id(region.id))]
+    );
+    {
+        let calls = payment.0.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].1.metadata["cart_context"]["region_id"],
+            json!(region.id)
+        );
+        assert_eq!(
+            calls[0].1.metadata["cart_context"]["currency_code"],
+            json!("EUR")
+        );
+    }
+
+    let existing = PaymentService::new(db.clone())
+        .create_collection(
+            tenant_id,
+            CreatePaymentCollectionInput {
+                cart_id: Some(cart.id),
+                order_id: None,
+                customer_id: None,
+                currency_code: "EUR".into(),
+                amount: Decimal::ONE,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let reused = run(base)
+        .await
+        .expect("reuse must not depend on Region availability");
+    assert_eq!(reused.id, existing.id);
+    assert_eq!(payment.0.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

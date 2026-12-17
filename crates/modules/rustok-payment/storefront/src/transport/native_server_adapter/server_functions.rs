@@ -357,7 +357,8 @@ fn checkout_runtime(
     .with_host_cart_storefront_port(&runtime_ctx)
     .with_host_payment_ports(&runtime_ctx)
     .with_host_order_read_port(&runtime_ctx)
-    .with_host_pricing_read_port(&runtime_ctx);
+    .with_host_pricing_read_port(&runtime_ctx)
+    .with_host_region_read_port(&runtime_ctx);
     Ok(runtime)
 }
 

@@ -14,6 +14,7 @@ use rustok_payment::{
     ReusablePaymentCollectionByCartRequest,
 };
 use rustok_pricing::PricingReadPort;
+use rustok_region::RegionReadPort;
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -28,6 +29,7 @@ pub struct StorefrontCheckoutRuntime {
     payment_order_read_port: Option<Arc<dyn PaymentOrderReadPort>>,
     order_read_port: Option<Arc<dyn OrderReadPort>>,
     pricing_read_port: Option<Arc<dyn PricingReadPort>>,
+    region_read_port: Option<Arc<dyn RegionReadPort>>,
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
     stored_channel_admission: Option<Arc<dyn StoredChannelAdmissionPort>>,
     event_bus: TransactionalEventBus,
@@ -57,6 +59,7 @@ impl StorefrontCheckoutRuntime {
             payment_order_read_port: None,
             order_read_port: None,
             pricing_read_port: None,
+            region_read_port: None,
             payment_collection_port: None,
             stored_channel_admission: Some(
                 rustok_channel::in_process_stored_channel_admission_port(db.clone()),
@@ -136,6 +139,12 @@ impl StorefrontCheckoutRuntime {
                 "Storefront Pricing provider is unavailable",
             ))
         })
+    }
+
+    /// Payment metadata uses the selected Region only for a fresh scoped collection.
+    pub fn with_host_region_read_port(mut self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.region_read_port = host.shared_get::<Arc<dyn RegionReadPort>>();
+        self
     }
 
     pub fn with_host_order_read_port(mut self, host: &rustok_api::HostRuntimeContext) -> Self {
@@ -475,9 +484,9 @@ pub async fn create_storefront_payment_collection(
         return Ok(existing);
     }
 
-    let context = crate::StoreContextService::new(
+    let context = crate::StoreContextService::with_optional_region_read_port(
         runtime.db_clone(),
-        std::sync::Arc::new(rustok_region::RegionService::new(runtime.db_clone())),
+        runtime.region_read_port.clone(),
     )
     .resolve_context(
         tenant.id,

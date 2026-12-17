@@ -2333,4 +2333,11 @@ Native delivery-country changes read `region.read_projection` through the
 server-selected `RegionReadPort` after Cart admission. Missing or unavailable
 Region and mismatched tenant projections stop the change before Cart writes.
 Selecting a delivery option without changing country does not require this
-port. Payment preparation and staged checkout Region reads are unchanged.
+port.
+
+Native payment preparation uses the same selected Region owner to resolve
+metadata for a new collection when the saved Cart carries a region or country.
+It preserves Cart repricing and the reusable-collection lookup before metadata
+resolution. An unavailable or mismatched Region prevents the Payment create
+command, while a reusable collection or an unscoped Cart needs no Region.
+Staged checkout Region reads and Cart's transactional tax policy are unchanged.
