@@ -531,6 +531,7 @@ pub(crate) fn visit_guarded_receivers(
             }
         }
         let mut guards = BTreeMap::<BindingId, Vec<_>>::new();
+        let mut unresolved_guards = Vec::new();
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
             if work.charge(1).is_err() {
                 incomplete.insert("guarded-query-budget");
@@ -546,7 +547,7 @@ pub(crate) fn visit_guarded_receivers(
                 Ok(Some((binding, definition, uncertain))) => {
                     guards.entry(binding).or_default().push((NodeId(index), *expression, definition, uncertain, owner));
                 }
-                Ok(None) => { incomplete.insert("guarded-condition-receiver-unresolved"); }
+                Ok(None) => unresolved_guards.push((NodeId(index), owner)),
                 Err(_) => {
                     incomplete.insert("guarded-graph-query-failed");
                     return incomplete;
@@ -567,6 +568,36 @@ pub(crate) fn visit_guarded_receivers(
             let use_node = NodeId(index);
             if !solution.at(use_node).is_some_and(State::is_reachable) { continue; }
             let Some(selected) = sink(expression) else { continue; };
+            // A missing receiver identity can block a candidate pair, not
+            // an isolated predicate. Apply the same structural gate used
+            // for resolved guards before marking coverage incomplete.
+            // Keep all solver/discovery failures and unresolved sinks visible.
+            if !incomplete.contains("guarded-condition-receiver-unresolved") {
+                for &(condition, owner) in &unresolved_guards {
+                    if work.charge(1).is_err() {
+                        incomplete.insert("guarded-query-budget");
+                        return incomplete;
+                    }
+                    match &selected {
+                        GuardSink::Receiver(_) if !is_return => {}
+                        GuardSink::Exit if is_return
+                            && owner.and_then(|(_, direct)| direct)
+                                == Some(std::ptr::from_ref(expression)) => {}
+                        _ => continue,
+                    }
+                    match analysis.graph.dominates(condition, use_node, &mut work) {
+                        Ok(true) => {
+                            incomplete.insert("guarded-condition-receiver-unresolved");
+                            break;
+                        }
+                        Ok(false) => {}
+                        Err(_) => {
+                            incomplete.insert("guarded-graph-query-failed");
+                            return incomplete;
+                        }
+                    }
+                }
+            }
             let receiver_facts = match selected {
                 GuardSink::Receiver(operand) if !is_return => match receiver(operand, &mut work) {
                     Ok(Some(value)) => Some(value),

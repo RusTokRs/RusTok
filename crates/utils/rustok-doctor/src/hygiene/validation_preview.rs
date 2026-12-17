@@ -1857,6 +1857,29 @@ fn f(holder: &Holder) {
 }
 
 #[test]
+fn unresolved_guard_without_a_structurally_eligible_sink_is_not_incomplete() {
+    for text in [
+        "fn f(holder: Holder) { if holder.value.is_some() {} }",
+        "fn f(holder: Holder, value: Option<u8>, flag: bool) { if flag { if holder.value.is_some() {} } value.unwrap(); }",
+        "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_err() {} return Ok(()); }",
+    ] {
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete_stages.contains("guarded-condition-receiver-unresolved"),
+            "{text}: {:?}", result.incomplete_stages);
+        assert!(result.candidates.is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn unresolved_guard_with_direct_return_stays_incomplete() {
+    let text = "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_err() { return Ok(()); } Err(error()) }";
+    let result = preview(text).unwrap();
+    assert!(result.incomplete_stages.contains("guarded-condition-receiver-unresolved"),
+        "{:?}", result.incomplete_stages);
+    assert!(result.candidates.is_empty());
+}
+
+#[test]
 fn branch_alternative_definitions_are_incomplete_not_a_safety_proof() {
     let text = r#"fn f(mut value: Option<u8>, other: Option<u8>, flag: bool) {
     if value.is_some() {

@@ -1856,3 +1856,26 @@ verification until actual execution or maintainer-provided results exist.
   results, malformed source, unsupported format analysis and format budget
   exhaustion. These changes require a fresh scoped test and corpus run; no
   execution result is claimed here. D04.2 and D04.3 remain open.
+
+## Coverage projection relevance — 2026-12-17
+
+- CI run `50018829566`, Doctor job `154186746942` on `1ca415d`,
+  passed the locked package suite (277 library, 50 CLI, 108 hygiene and
+  30 logic tests; 465 total, two ignored) and the separate 15-file corpus
+  observation. The new-hygiene gate was skipped, not verified.
+- All five incomplete validation files reported unresolved condition
+  receivers. The migration additionally reported ordered-target and
+  lifecycle incompleteness; SQL reported unresolved local-path arguments.
+  No solver exhaustion was reported by the two instrumented consumers.
+  All nine rules still lack non-control shared positives.
+- An unresolved guard used to mark the entire file incomplete even when
+  no modeled, structurally eligible sink existed in its execution root.
+  The guarded projection now checks dominance and direct-return ownership
+  before attributing unresolved guard incompleteness. Unresolved receiver
+  sinks, possible pairs, graph errors and solver/discovery failures remain
+  conservative. No field identity, alias or value proof is inferred.
+- New regression cases cover isolated guards, non-dominating guards, a
+  detached return and a direct return with unresolved receiver. The existing
+  unresolved guard/unwrap pair remains incomplete. Fresh CI/corpus evidence
+  is required before reporting a coverage improvement; D04.2 and D04.3
+  remain open. No production switch or budget change is approved.
