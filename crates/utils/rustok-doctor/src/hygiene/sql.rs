@@ -1042,6 +1042,15 @@ fn f(db: Db, value: i32) {
     }
 
     #[test]
+    fn unproven_sql_parameter_remains_incomplete() {
+        let text = r#"fn f(db: Db, postgres_table_lock: &str) {
+    db.execute_unprepared(postgres_table_lock);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(result.incomplete, "unproven SQL parameter must remain incomplete");
+    }
+
+    #[test]
     fn local_assignment_borrow_and_clone_keep_format_origin() {
         let text = r#"fn f(db: Db, value: i32) {
     let mut sql = "SELECT 1";

@@ -1943,3 +1943,11 @@ verification until actual execution or maintainer-provided results exist.
 - The first probe-only CI attempt caught test-harness issues (the preview
   type is intentionally not `Debug`, and the second tuple field is unused);
   assertions now use fixed messages and the unused binding is underscored.
+- The two static-source probes passed on CI. The remaining migration sink is
+  `execute_unprepared(postgres_table_lock)` inside
+  `set_outbox_receipt_and_admission_clock_fence`, where
+  `postgres_table_lock: &str` is a function parameter. Its current callers
+  pass constants or literals, but the preview is intraprocedural and cannot
+  prove that at the callee. Keep this one SQL file incomplete; do not suppress
+  the stage or assume arbitrary `&str` parameters are static. Added a guard
+  test requiring unproven SQL parameters to remain incomplete.
