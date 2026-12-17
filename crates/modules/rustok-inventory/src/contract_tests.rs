@@ -79,7 +79,7 @@ async fn checkout_runtime_keeps_both_owner_admission_boundaries() {
         .availability_port()
         .check_availability(
             context.clone(),
-            crate::InventoryAvailabilityRequest {
+            rustok_inventory_ports::InventoryAvailabilityRequest {
                 variant_id: Uuid::new_v4(),
                 channel_slug: None,
                 requested_quantity: -1,
@@ -92,7 +92,7 @@ async fn checkout_runtime_keeps_both_owner_admission_boundaries() {
         .reservation_port()
         .adopt_inventory_by_identity(
             context,
-            crate::InventoryIdentityReservationAdoptionRequest {
+            rustok_inventory_ports::InventoryIdentityReservationAdoptionRequest {
                 checkout_operation_id: Uuid::new_v4(),
                 cart_id: Uuid::new_v4(),
                 order_id: Uuid::new_v4(),
@@ -106,16 +106,15 @@ async fn checkout_runtime_keeps_both_owner_admission_boundaries() {
 
 #[tokio::test]
 async fn identity_adoption_public_boundary_rejects_bad_admission_before_persistence() {
-    use crate::{
-        InventoryIdentityReservationAdoptionRequest, in_process_inventory_reservation_identity_port,
-    };
+    use crate::in_process_inventory_reservation_identity_port;
+    use rustok_inventory_ports::InventoryIdentityReservationAdoptionRequest;
     use rustok_api::{PortActor, PortContext};
     use std::time::Duration;
     let db = sea_orm::DatabaseConnection::default();
     let events = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
         rustok_outbox_storage::OutboxTransport::new(db.clone()),
     ));
-    let ports: [std::sync::Arc<dyn crate::InventoryReservationIdentityPort>; 4] = [
+    let ports: [std::sync::Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort>; 4] = [
         in_process_inventory_reservation_identity_port(db.clone(), events.clone()),
         crate::ports::in_process_inventory_reservation_identity_port(db.clone(), events.clone()),
         std::sync::Arc::new(crate::PersistentInventoryReservationIdentityPort::new(

@@ -223,7 +223,7 @@ fn channel_visibility_and_availability_response_correlation_refuse_mismatches() 
     assert!(validate_variant_line(cart.tenant_id, &cart.line_items[0], &product, None).is_err());
     validate_variant_line(cart.tenant_id, &cart.line_items[0], &product, Some("web")).unwrap();
     let id = cart.line_items[0].variant_id.unwrap();
-    let mut observation = rustok_inventory::InventoryAvailabilitySnapshot {
+    let mut observation = rustok_inventory_ports::InventoryAvailabilitySnapshot {
         variant_id: id,
         requested_quantity: 5,
         available: true,

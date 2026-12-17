@@ -61,8 +61,7 @@ for (const [value, label] of [
   ['#[path = "ports.rs"]', 'private legacy implementation path'],
   ['mod ports_impl;', 'private legacy implementation module'],
   ['mod reservation_owner_context;', 'private wrapper module'],
-  ['pub mod ports {', 'public compatibility facade'],
-  ['pub use crate::ports_impl::{', 'public owner contract facade'],
+  ['pub mod ports {', 'public runtime facade'],
   ['pub use crate::reservation_owner_context::{', 'public wrapper facade'],
   ['pub use ports::{', 'explicit canonical crate-root exports'],
 ])
@@ -76,13 +75,10 @@ for (const value of [
   forbidText(lib, value, 'public legacy bypass');
 }
 
-const contractExports =
-  lib.match(/pub use crate::ports_impl::\{([^}]+)\}/s)?.[1] ?? '';
-forbidText(
-  contractExports,
-  'PersistentInventoryReservationIdentityPort',
-  'private implementation cannot be re-exported through the owner facade',
-);
+for (const source of [lib, wrapper]) {
+  forbidText(source, 'pub use crate::ports_impl::', 'private implementation must not be exported');
+  forbidText(source, 'pub use rustok_inventory_ports::', 'contract types live in the owner package only');
+}
 
 for (const [value, label] of [
   ['const INVENTORY_OWNER: &str = "rustok_inventory";', 'truthful owner'],

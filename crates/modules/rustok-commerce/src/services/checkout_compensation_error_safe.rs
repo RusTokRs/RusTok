@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rustok_cart::CartCheckoutPort as CanonicalCartCheckoutPort;
 use rustok_core::events::TransactionalEventBus;
-use rustok_inventory::InventoryReservationIdentityPort as CanonicalInventoryReservationIdentityPort;
+use rustok_inventory_ports::InventoryReservationIdentityPort as CanonicalInventoryReservationIdentityPort;
 use rustok_order::{
     CheckoutOrderCompensationPort as CanonicalCheckoutOrderCompensationPort,
     CheckoutOrderIdentityPort,
@@ -25,7 +25,7 @@ use super::{
 mod safe_boundary {
     use rustok_api::{PortActorKind, PortContext, PortError, PortErrorKind};
     use rustok_cart::{CartCheckoutLifecycleRequest, CartCheckoutSnapshotRequest};
-    use rustok_inventory::InventoryIdentityReservationReleaseRequest;
+    use rustok_inventory_ports::InventoryIdentityReservationReleaseRequest;
     use rustok_order::CheckoutOrderCompensationRequest;
     use rustok_payment::CheckoutPaymentCompensationRequest;
     use serde_json::Value;
@@ -600,7 +600,7 @@ mod rustok_inventory_shim {
 
     use super::safe_boundary::{BoundaryFacts, sanitize};
 
-    pub use ::rustok_inventory::{
+    pub use ::rustok_inventory_ports::{
         InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationReleaseSnapshot,
     };
 
@@ -614,7 +614,7 @@ mod rustok_inventory_shim {
     }
 
     struct SanitizingPort {
-        inner: Arc<dyn ::rustok_inventory::InventoryReservationIdentityPort>,
+        inner: Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort>,
     }
 
     #[async_trait]
@@ -634,7 +634,7 @@ mod rustok_inventory_shim {
     }
 
     pub(crate) fn wrap_inventory_reservation_identity_port(
-        inner: Arc<dyn ::rustok_inventory::InventoryReservationIdentityPort>,
+        inner: Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort>,
     ) -> Arc<dyn InventoryReservationIdentityPort> {
         Arc::new(SanitizingPort { inner })
     }

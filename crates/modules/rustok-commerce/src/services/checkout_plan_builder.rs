@@ -11,7 +11,7 @@ use rustok_fulfillment::{
     ReadShippingOptionProjectionRequest, ShippingOptionReadPort,
     in_process_shipping_option_read_port,
 };
-use rustok_inventory::{InventoryAvailabilityRequest, InventoryReservationPort};
+use rustok_inventory_ports::{InventoryAvailabilityRequest, InventoryReservationPort};
 use rustok_product::{
     ProductCatalogReadPort, ProductProjectionRequest, VariantProductProjectionRequest,
 };

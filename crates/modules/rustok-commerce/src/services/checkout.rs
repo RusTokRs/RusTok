@@ -13,7 +13,7 @@ use rustok_cart::{
 };
 use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::error::FulfillmentError;
-use rustok_inventory::{InventoryAvailabilityRequest, InventoryReservationPort};
+use rustok_inventory_ports::{InventoryAvailabilityRequest, InventoryReservationPort};
 use rustok_order::error::OrderError;
 use rustok_payment::PaymentService;
 use rustok_payment::error::PaymentError;

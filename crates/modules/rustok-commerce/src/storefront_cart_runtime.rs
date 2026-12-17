@@ -11,7 +11,7 @@ use rustok_cart::{
     CartStorefrontAddLineItemRequest, CartStorefrontLineItemPricingRequest, CartStorefrontPort,
     CartStorefrontReadRequest,
 };
-use rustok_inventory::{InventoryAvailabilityRequest, InventoryReservationPort};
+use rustok_inventory_ports::{InventoryAvailabilityRequest, InventoryReservationPort};
 use rustok_pricing::{PriceResolutionContext, PricingReadPort, ResolveProductPriceRequest};
 use rustok_product::{
     ProductCatalogReadPort, ProductFulfillmentRequirement,

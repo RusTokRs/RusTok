@@ -13950,6 +13950,7 @@ dependencies = [
  "rustok-events",
  "rustok-fulfillment",
  "rustok-inventory",
+ "rustok-inventory-ports",
  "rustok-marketplace",
  "rustok-marketplace-allocation",
  "rustok-marketplace-balance",
@@ -15228,6 +15229,7 @@ dependencies = [
  "rustok-commerce-foundation",
  "rustok-core",
  "rustok-events",
+ "rustok-inventory-ports",
  "rustok-outbox-storage",
  "rustok-product",
  "rustok-translation-targets",
@@ -15259,6 +15261,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-inventory-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
+ "serde",
+ "serde_json",
  "uuid",
 ]
 

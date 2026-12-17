@@ -1,7 +1,7 @@
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
-use rustok_inventory::{
+use rustok_inventory_ports::{
     InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
     InventoryIdentityReservationAdoptionSnapshot, InventoryReservationIdentityPort,
     MAX_RESERVATION_ADOPTION_ITEMS,
@@ -846,8 +846,8 @@ mod tests {
         async fn reserve_inventory_by_identity(
             &self,
             _context: PortContext,
-            _request: rustok_inventory::InventoryIdentityReservationRequest,
-        ) -> Result<rustok_inventory::InventoryIdentityReservationSnapshot, PortError> {
+            _request: rustok_inventory_ports::InventoryIdentityReservationRequest,
+        ) -> Result<rustok_inventory_ports::InventoryIdentityReservationSnapshot, PortError> {
             Err(PortError::forbidden(
                 "inventory.test_reserve_not_used",
                 "test only exercises adoption",
@@ -856,8 +856,8 @@ mod tests {
         async fn release_inventory_by_identity(
             &self,
             _context: PortContext,
-            _request: rustok_inventory::InventoryIdentityReservationReleaseRequest,
-        ) -> Result<rustok_inventory::InventoryIdentityReservationReleaseSnapshot, PortError>
+            _request: rustok_inventory_ports::InventoryIdentityReservationReleaseRequest,
+        ) -> Result<rustok_inventory_ports::InventoryIdentityReservationReleaseSnapshot, PortError>
         {
             Err(PortError::forbidden(
                 "inventory.test_release_not_used",

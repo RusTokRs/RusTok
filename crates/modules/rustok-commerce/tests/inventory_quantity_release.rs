@@ -2,9 +2,9 @@
 //! The maintainer runs them; this source continuation executes neither tests nor SQL.
 
 use super::*;
-use rustok_inventory::{
+use rustok_inventory::in_process_inventory_reservation_port;
+use rustok_inventory_ports::{
     InventoryReservationReleaseRequest, InventoryReservationRequest,
-    in_process_inventory_reservation_port,
 };
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, Set, Statement};
 

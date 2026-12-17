@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::entities::{inventory_item, inventory_level, reservation_item, stock_location};
-use crate::ports::{
+use rustok_inventory_ports::{
     InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
     InventoryIdentityReservationAdoptionSnapshot, MAX_RESERVATION_ADOPTION_ITEMS,
 };

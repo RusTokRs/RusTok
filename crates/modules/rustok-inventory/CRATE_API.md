@@ -5,7 +5,7 @@
 - `entities`: SeaORM entity models for inventory items, inventory levels, stock locations, and reservations.
 - `migrations`: SeaORM migration definitions for inventory tables.
 - `module`: Core `InventoryModule` definition and platform registration.
-- `ports`: Canonical availability/reservation contracts and admitted wrappers, explicitly re-exported at crate root. Persistence implementation is private (`ports_impl`).
+- [`rustok-inventory-ports`](ports/README.md): Canonical availability and reservation traits, DTOs and adoption bound; no dependency on the Inventory runtime. Embedded factories remain in `rustok-inventory`; persistence stays private.
 - `product_port`: Hexagonal boundary for Product catalog interactions (`InventoryProductPort`, `InventoryProductVariantInfo`, `DatabaseFallbackProductAdapter`), eliminating direct cross-module SQL queries into Product tables.
 - `return_restock`: Return restock logic and idempotency handling.
 - `services`: Domain services for stock adjustments, reservations, and public channel inventory projections.

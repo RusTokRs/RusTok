@@ -24,20 +24,10 @@ pub mod product_inventory_port;
 #[cfg(feature = "server")]
 pub mod product_port;
 
-/// Canonical owner contracts and admitted in-process entry points. The persistent
+/// Admitted in-process entry points. Domain contracts live in `rustok-inventory-ports`. The persistent
 /// implementation stays private; all public paths use the same diagnostic boundary.
 #[cfg(feature = "server")]
 pub mod ports {
-    pub use crate::ports_impl::{
-        InventoryAvailabilityRequest, InventoryAvailabilitySnapshot,
-        InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
-        InventoryIdentityReservationAdoptionSnapshot, InventoryIdentityReservationReleaseRequest,
-        InventoryIdentityReservationReleaseSnapshot, InventoryIdentityReservationRequest,
-        InventoryIdentityReservationSnapshot, InventoryReservationIdentityPort,
-        InventoryReservationPort, InventoryReservationReleaseRequest,
-        InventoryReservationReleaseSnapshot, InventoryReservationRequest,
-        InventoryReservationSnapshot, MAX_RESERVATION_ADOPTION_ITEMS,
-    };
     pub use crate::product_inventory_port::{
         InventoryProductInventoryPortAdapter, in_process_product_inventory_port,
     };
@@ -83,14 +73,8 @@ pub use module::{InventoryModule, InventoryRuntimeSelected};
 #[cfg(feature = "server")]
 pub use ports::{
     DatabaseFallbackProductAdapter, InProcessInventoryReservationPort,
-    InventoryAvailabilityRequest, InventoryAvailabilitySnapshot, InventoryCheckoutRuntime,
-    InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
-    InventoryIdentityReservationAdoptionSnapshot, InventoryIdentityReservationReleaseRequest,
-    InventoryIdentityReservationReleaseSnapshot, InventoryIdentityReservationRequest,
-    InventoryIdentityReservationSnapshot, InventoryProductPort, InventoryProductVariantInfo,
-    InventoryReservationIdentityPort, InventoryReservationPort, InventoryReservationReleaseRequest,
-    InventoryReservationReleaseSnapshot, InventoryReservationRequest, InventoryReservationSnapshot,
-    MAX_RESERVATION_ADOPTION_ITEMS, PersistentInventoryReservationIdentityPort,
+    InventoryCheckoutRuntime, InventoryProductPort, InventoryProductVariantInfo,
+    PersistentInventoryReservationIdentityPort,
     in_process_inventory_reservation_identity_port, in_process_inventory_reservation_port,
 };
 #[cfg(feature = "server")]

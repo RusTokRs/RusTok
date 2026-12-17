@@ -5,7 +5,7 @@
 use super::*;
 use rustok_api::PortActor;
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, InventoryReservationEvent};
-use rustok_inventory::{
+use rustok_inventory_ports::{
     InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRequest,
 };
 use rustok_outbox::entity::{self as outbox, SysEventStatus};

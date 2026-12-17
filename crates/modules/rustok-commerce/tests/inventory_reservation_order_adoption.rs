@@ -2,7 +2,7 @@
 //! These are deliberately not executed by the agent; the maintainer runs this target.
 
 use super::*;
-use rustok_inventory::{
+use rustok_inventory_ports::{
     InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
     InventoryReservationIdentityPort,
 };

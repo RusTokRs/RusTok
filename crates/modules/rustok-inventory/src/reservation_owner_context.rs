@@ -5,11 +5,13 @@ use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::ports::{
-    InventoryIdentityReservationAdoptionRequest, InventoryIdentityReservationAdoptionSnapshot,
-    InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationReleaseSnapshot,
-    InventoryIdentityReservationRequest, InventoryIdentityReservationSnapshot,
-    InventoryReservationIdentityPort, MAX_RESERVATION_ADOPTION_ITEMS,
+use rustok_inventory_ports::{
+    InventoryIdentityReservationAdoptionRequest,
+    InventoryIdentityReservationAdoptionSnapshot,
+    InventoryIdentityReservationReleaseRequest,
+    InventoryIdentityReservationReleaseSnapshot, InventoryIdentityReservationRequest,
+    InventoryIdentityReservationSnapshot, InventoryReservationIdentityPort,
+    MAX_RESERVATION_ADOPTION_ITEMS,
 };
 
 const INVENTORY_OWNER: &str = "rustok_inventory";
