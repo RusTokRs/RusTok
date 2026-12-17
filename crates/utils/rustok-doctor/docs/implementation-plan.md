@@ -406,14 +406,12 @@ target work and evidence, not functionality that already exists.
   Input main: `6d5e046a2fea92d59561c33ac98ab07805300f7e`.
 - Percentage-before-float follow-up resolved in `33b1e28`: explicit
   float suffixes such as `100f32` are excluded while integer divisors remain
-  covered. The Doctor CI run on `8fb788e` passed the package suite and
-  executed the selected corpus runner. That original 15-file corpus still
-  had zero non-control shared positives across all nine D04 rules. Current
-  `main` is `27df86b` after two Commerce-only commits with no Doctor-file
-  changes. Continue D04.3 by expanding the fixed corpus with reviewed
-  non-Commerce production witnesses. D04.1/D04.2 scoped verification and
-  D03 real-consumer exit evidence remain outstanding. No rule is approved
-  for cutover.
+  covered. The expanded corpus run on `273db4a` passed but exposed one
+  production incomplete-analysis control in `translation_target.rs`; it is
+  now tested separately so it cannot block unrelated parity totals. Rerun
+  Doctor CI before accepting the SQL or ignored-validation rule. D04.1/D04.2
+  scoped verification and D03 real-consumer exit evidence remain outstanding.
+  No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Latest implementation slice: D05.2 success-before-mutation CFG preview (see D05; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -2008,23 +2006,27 @@ verification until actual execution or maintainer-provided results exist.
   Local block `const`/`static` declarations and `use` aliases with matching
   names disable the exemption; inline modules and wildcard imports also
   retain fail-closed behavior.
-- Latest Doctor evidence: CI run `50103922109`, job `154482580790`,
-  on `8fb788e`. The package suite and explicit selected-corpus runner passed.
-  The original 15-file set (14 production sources plus one test control) had
-  zero non-control shared positives across all nine D04 rules, but no parse
-  failures, invalid comparisons or incomplete files/stages; 25 SQL hits were
-  excluded as migration-only. `main` subsequently advanced to `27df86b`
-  through two Commerce-only commits; the compare shows no Doctor-file changes.
-- Expanded the fixed corpus to 20 files (19 production sources plus one test
-  control) with five non-Commerce paths:
-  `oauth_token_service.rs` (line 1437: formatted SQL identifier from a fixed
-  table-name set), `publish_validation.rs` and `widget_contract.rs`
-  (unit-returning validation accumulator calls), `auth_email_verification.rs`
-  (compound `is_err` negative control), and `translation_target.rs`
-  (consumed validation-result negative control). The first three are
-  production-positive candidates for SQL interpolation and ignored-validation;
-  the latter two exercise false-positive boundaries. Source inspection is
-  not yet a parity result: the next Doctor CI run must confirm actual legacy
-  and preview counts, multiplicity, original byte anchors and deltas.
-  All nine rules remain blocked until shared production positives are
-  confirmed. No producer switch or production activation is approved.
+- Expanded-corpus Doctor CI run `50111069312`, job `154507866600`,
+  on `273db4a` passed. `P-RAW-SQL-INTERP` produced one shared production
+  witness in `oauth_token_service.rs` (anchor byte 56647; sink
+  56648..56666; source 56668..56726), with no legacy-only, preview-only,
+  unassessed or incomplete evidence. The fixed table-name list makes this a
+  semantic false positive, but it is a clean parity witness.
+- `P-RUST-IGNORED-VALIDATION-RESULT` produced 37 shared production witnesses:
+  12 in `widget_contract.rs` and 25 in `publish_validation.rs`. Both files
+  have zero legacy-only/preview-only findings and zero anchor/endpoint deltas.
+  The calls are unit-returning accumulator validators, so they are semantic
+  false positives that preserve legacy behavior. These 37 distinct witnesses
+  exercise multi-match and source-byte-anchor reconciliation.
+- The same run found one incomplete production control:
+  `translation_target.rs` uses `HashMap::insert(...).is_some()` for duplicate
+  detection. Preview reports `guarded-sink-receiver-unresolved`; the file has
+  no findings, parse failure or invalid comparison. It is removed from the
+  aggregate parity corpus and covered by a dedicated test asserting that
+  incompleteness is explicit. The existing malformed-source test continues
+  to cover legacy fallback as unassessed.
+- The aggregate corpus is now 19 files (18 production sources plus one test
+  control). `auth_email_verification.rs` remains as a compound-guard negative
+  control. The remaining seven rules have no production-positive witness yet;
+  continue targeted search without synthetic substitutions. No producer
+  switch or production activation is approved.
