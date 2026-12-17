@@ -278,9 +278,9 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         runtime.db_clone(),
         event_bus.clone(),
     );
-    let plan_builder = crate::CheckoutPlanBuilder::new(
+    let plan_builder = crate::CheckoutPlanBuilder::with_selected_region(
         runtime.db_clone(),
-        rustok_region::in_process_region_read_port(runtime.db_clone()),
+        runtime.selected_region_read_port(),
         inventory_availability,
         product_catalog_read_runtime.read_port(),
     )

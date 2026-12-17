@@ -277,7 +277,7 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         .variants
         .first()
         .expect("published product must include variant");
-    let app = commerce_transport_router(test_app_context(db), tenant);
+    let app = commerce_transport_router(test_app_context(db.clone()), tenant.clone());
 
     let create_cart_response = app
         .clone()
@@ -300,6 +300,10 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         .await
         .expect("create cart request should succeed");
     assert_eq!(create_cart_response.status(), StatusCode::CREATED);
+    let token = create_cart_response.headers()[rustok_cart::GUEST_CART_TOKEN_HEADER]
+        .to_str()
+        .expect("guest cart token")
+        .to_owned();
     let create_cart_body = to_bytes(create_cart_response.into_body(), usize::MAX)
         .await
         .expect("create cart body should read");
@@ -461,26 +465,43 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         json!("checkout@example.com")
     );
 
+    let complete_request = || {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/store/carts/{cart_id}/complete"))
+            .header("content-type", "application/json")
+            .header("idempotency-key", "store-checkout-flow-complete")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .body(Body::from(
+                json!({
+                    "create_fulfillment": false,
+                    "metadata": { "source": "store-checkout-flow-complete" }
+                })
+                .to_string(),
+            ))
+            .expect("request")
+    };
+    let mut runtime_without_region = test_app_context(db.clone());
+    runtime_without_region.region_read_port = None;
+    let without_region = commerce_transport_router(runtime_without_region, tenant)
+        .with_guest_cart_token(token);
+    let refused = without_region
+        .clone()
+        .oneshot(complete_request())
+        .await
+        .expect("missing Region should give an HTTP response");
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let locked_cart = rustok_cart::CartService::new(db)
+        .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
+        .await
+        .expect("the admitted Cart keeps its atomic checkout lock");
+    assert_eq!(locked_cart.status, "checking_out");
+
     let complete_checkout_response = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/store/carts/{cart_id}/complete"))
-                .header("content-type", "application/json")
-                .header("idempotency-key", "store-checkout-flow-complete")
-                .header("X-Tenant-ID", tenant_id.to_string())
-                .body(Body::from(
-                    json!({
-                        "create_fulfillment": false,
-                        "metadata": { "source": "store-checkout-flow-complete" }
-                    })
-                    .to_string(),
-                ))
-                .expect("request"),
-        )
+        .oneshot(complete_request())
         .await
-        .expect("complete checkout request should succeed");
+        .expect("restoring Region should complete the same checkout");
     let complete_checkout_status = complete_checkout_response.status();
     let complete_checkout_body = to_bytes(complete_checkout_response.into_body(), usize::MAX)
         .await
@@ -529,26 +550,10 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
     assert!(completed["fulfillment"].is_null());
 
     // Verify replay with the same Idempotency-Key returns the existing completed order (Defect 2)
-    let replay_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/store/carts/{cart_id}/complete"))
-                .header("content-type", "application/json")
-                .header("idempotency-key", "store-checkout-flow-complete")
-                .header("X-Tenant-ID", tenant_id.to_string())
-                .body(Body::from(
-                    json!({
-                        "create_fulfillment": false,
-                        "metadata": { "source": "store-checkout-flow-complete" }
-                    })
-                    .to_string(),
-                ))
-                .expect("request"),
-        )
+    let replay_response = without_region
+        .oneshot(complete_request())
         .await
-        .expect("replay request should succeed");
+        .expect("completed checkout replay does not require Region");
     let replay_status = replay_response.status();
     let replay_body = to_bytes(replay_response.into_body(), usize::MAX)
         .await

@@ -2340,4 +2340,8 @@ metadata for a new collection when the saved Cart carries a region or country.
 It preserves Cart repricing and the reusable-collection lookup before metadata
 resolution. An unavailable or mismatched Region prevents the Payment create
 command, while a reusable collection or an unscoped Cart needs no Region.
-Staged checkout Region reads and Cart's transactional tax policy are unchanged.
+Staged checkout (REST, GraphQL, and native Order) also uses the server-selected
+Region port to build a fresh plan when a region or country is supplied. A
+retryable Region failure preserves the Cart lock and lets the same key resume.
+A stored plan or completed replay does not re-read Region. Cart's transactional
+tax-policy read stays within the Cart owner transaction.

@@ -142,9 +142,17 @@ impl StorefrontCheckoutRuntime {
     }
 
     /// Payment metadata uses the selected Region only for a fresh scoped collection.
-    pub fn with_host_region_read_port(mut self, host: &rustok_api::HostRuntimeContext) -> Self {
-        self.region_read_port = host.shared_get::<Arc<dyn RegionReadPort>>();
+    pub fn with_host_region_read_port(self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.with_region_read_port(host.shared_get::<Arc<dyn RegionReadPort>>())
+    }
+
+    pub(crate) fn with_region_read_port(mut self, port: Option<Arc<dyn RegionReadPort>>) -> Self {
+        self.region_read_port = port;
         self
+    }
+
+    pub(crate) fn selected_region_read_port(&self) -> Option<Arc<dyn RegionReadPort>> {
+        self.region_read_port.clone()
     }
 
     pub fn with_host_order_read_port(mut self, host: &rustok_api::HostRuntimeContext) -> Self {

@@ -527,6 +527,7 @@ fn build_schema(
             rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone()),
         ))
         .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+        .with_shared_value(rustok_region::in_process_region_read_port(db.clone()))
         .with_shared_value(rustok_api::module_policy::SharedModuleEffectivePolicyReader(
             Arc::new(FixtureModulePolicy(db.clone())),
         ))

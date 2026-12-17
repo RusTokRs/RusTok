@@ -296,6 +296,14 @@ impl CommerceCheckoutMutation {
                     inputs.host().shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>()
                 }),
         )
+        .with_region_read_port(
+            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                .and_then(|inputs| {
+                    inputs
+                        .host()
+                        .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>()
+                }),
+        )
         .with_host_stored_channel_admission(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
                 .map(|inputs| inputs.host()),

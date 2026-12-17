@@ -36,7 +36,12 @@ pub enum StoreContextError {
     #[error("tenant boundary `{code}` failed: {message}")]
     TenantBoundary { code: String, message: String },
     #[error("region boundary `{code}` failed: {message}")]
-    RegionBoundary { code: String, message: String },
+    RegionBoundary {
+        code: String,
+        message: String,
+        kind: PortErrorKind,
+        retryable: bool,
+    },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
 }
@@ -158,9 +163,11 @@ impl StoreContextService {
         let projection = self
             .region_read_port
             .as_deref()
-            .ok_or_else(|| StoreContextError::RegionBoundary {
-                code: "commerce.storefront_region_provider_missing".into(),
-                message: "Storefront Region provider is unavailable".into(),
+            .ok_or_else(|| {
+                map_region_port_error(PortError::unavailable(
+                    "commerce.storefront_region_provider_missing",
+                    "Storefront Region provider is unavailable",
+                ))
             })?
             .read_region(
                 context,
@@ -184,6 +191,8 @@ impl StoreContextService {
                 return Err(StoreContextError::RegionBoundary {
                     code: "commerce.region_projection_scope_mismatch".into(),
                     message: "Region owner returned an invalid tenant or region identity".into(),
+                    kind: PortErrorKind::InvariantViolation,
+                    retryable: false,
                 });
             }
             if input.region_id.is_some_and(|id| region.id != id) {
@@ -303,6 +312,8 @@ fn map_region_port_error(error: PortError) -> StoreContextError {
     StoreContextError::RegionBoundary {
         code: error.code,
         message: error.message,
+        kind: error.kind,
+        retryable: error.retryable,
     }
 }
 
