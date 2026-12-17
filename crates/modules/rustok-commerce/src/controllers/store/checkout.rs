@@ -229,10 +229,6 @@ pub async fn create_payment_collection(
         cart,
     )
     .await?;
-    let store_context =
-        super::resolve_context_from_cart_for_db(runtime.db(), tenant.id, &request_context, &cart)
-            .await?;
-
     let read_context = storefront_payment_collection_port_context(
         tenant.id,
         cart.id,
@@ -265,6 +261,14 @@ pub async fn create_payment_collection(
     {
         return Ok((StatusCode::OK, Json(existing)));
     }
+
+    let store_context = crate::StoreContextService::with_optional_region_read_port(
+        runtime.db_clone(),
+        runtime.region_read_port.clone(),
+    )
+    .resolve_cart_context(tenant.id, &cart, &request_context.locale)
+    .await
+    .map_err(|error| super::map_storefront_context_error(error, tenant.id))?;
 
     let command_context = storefront_payment_collection_port_context(
         tenant.id,

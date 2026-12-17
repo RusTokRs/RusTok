@@ -2345,3 +2345,9 @@ Region port to build a fresh plan when a region or country is supplied. A
 retryable Region failure preserves the Cart lock and lets the same key resume.
 A stored plan or completed replay does not re-read Region. Cart's transactional
 tax-policy read stays within the Cart owner transaction.
+
+REST and GraphQL payment preparation likewise use the selected Region port
+only for new collection metadata and only when the cart carries a region or
+country. They reuse an existing collection without Region after the existing
+Cart admission and repricing. Region denial never falls back to local storage
+or issues the Payment create command.

@@ -412,26 +412,38 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
     assert_eq!(options.len(), 1);
     assert_eq!(options[0]["id"], json!(shipping_option.id));
 
+    let mut runtime_without_region = test_app_context(db.clone());
+    runtime_without_region.region_read_port = None;
+    let without_region = commerce_transport_router(runtime_without_region, tenant)
+        .with_guest_cart_token(token);
+    let payment_request = || {
+        Request::builder()
+            .method("POST")
+            .uri("/store/payment-collections")
+            .header("content-type", "application/json")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .header("x-medusa-locale", "de")
+            .body(Body::from(
+                json!({
+                    "cart_id": cart_id,
+                    "metadata": { "source": "store-checkout-flow-payment" }
+                })
+                .to_string(),
+            ))
+            .expect("request")
+    };
+    let refused_payment = without_region
+        .clone()
+        .oneshot(payment_request())
+        .await
+        .expect("missing Region should fail before the Payment command");
+    assert_eq!(refused_payment.status(), StatusCode::SERVICE_UNAVAILABLE);
+
     let payment_collection_response = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/store/payment-collections")
-                .header("content-type", "application/json")
-                .header("X-Tenant-ID", tenant_id.to_string())
-                .header("x-medusa-locale", "de")
-                .body(Body::from(
-                    json!({
-                        "cart_id": cart_id,
-                        "metadata": { "source": "store-checkout-flow-payment" }
-                    })
-                    .to_string(),
-                ))
-                .expect("request"),
-        )
+        .oneshot(payment_request())
         .await
-        .expect("create payment collection request should succeed");
+        .expect("selected Region should allow creating the payment collection");
     let payment_collection_status = payment_collection_response.status();
     let payment_collection_body = to_bytes(payment_collection_response.into_body(), usize::MAX)
         .await
@@ -465,6 +477,16 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         json!("checkout@example.com")
     );
 
+    let reused = without_region
+        .clone()
+        .oneshot(payment_request())
+        .await
+        .expect("reusing a collection does not require Region");
+    assert_eq!(reused.status(), StatusCode::OK);
+    let reused: serde_json::Value =
+        serde_json::from_slice(&to_bytes(reused.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(reused["id"], payment_collection["id"]);
+
     let complete_request = || {
         Request::builder()
             .method("POST")
@@ -481,10 +503,6 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
             ))
             .expect("request")
     };
-    let mut runtime_without_region = test_app_context(db.clone());
-    runtime_without_region.region_read_port = None;
-    let without_region = commerce_transport_router(runtime_without_region, tenant)
-        .with_guest_cart_token(token);
     let refused = without_region
         .clone()
         .oneshot(complete_request())

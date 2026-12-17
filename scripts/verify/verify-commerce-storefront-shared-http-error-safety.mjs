@@ -229,7 +229,7 @@ for (const [content, value, label] of [
   [contextOwner, 'Validation(String)', 'context owner validation variant'],
   [contextOwner, 'CurrencyRegionMismatch {', 'context owner currency variant'],
   [contextOwner, 'TenantBoundary { code: String, message: String }', 'context owner tenant variant'],
-  [contextOwner, 'RegionBoundary { code: String, message: String }', 'context owner region variant'],
+  [contextOwner, 'RegionBoundary {\n        code: String,\n        message: String,\n        kind: PortErrorKind,\n        retryable: bool,', 'typed context owner region variant'],
   [contextOwner, 'Database(#[from] sea_orm::DbErr)', 'context owner database variant'],
   [channelOwner, 'pub enum ChannelError {', 'channel owner enum'],
   [channelOwner, 'SlugAlreadyExists(String)', 'channel owner duplicate slug variant'],

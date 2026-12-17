@@ -88,6 +88,27 @@ impl StoreContextService {
         Ok(default_locale)
     }
 
+    pub(crate) async fn resolve_cart_context(
+        &self,
+        tenant_id: Uuid,
+        cart: &crate::dto::CartResponse,
+        request_locale: &str,
+    ) -> StoreContextResult<StoreContextResponse> {
+        self.resolve_context(
+            tenant_id,
+            ResolveStoreContextInput {
+                region_id: cart.region_id,
+                country_code: cart.country_code.clone(),
+                locale: cart
+                    .locale_code
+                    .clone()
+                    .or_else(|| Some(request_locale.to_owned())),
+                currency_code: Some(cart.currency_code.clone()),
+            },
+        )
+        .await
+    }
+
     #[instrument(skip(self, input), fields(tenant_id = %tenant_id))]
     pub async fn resolve_context(
         &self,

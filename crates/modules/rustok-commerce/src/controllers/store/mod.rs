@@ -60,6 +60,12 @@ fn map_storefront_context_error(error: StoreContextError, tenant_id: Uuid) -> Ht
             "Store context could not be resolved safely".to_string(),
             "tenant_boundary",
         ),
+        StoreContextError::RegionBoundary { retryable: true, .. } => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "commerce_store_context_unavailable",
+            "Store context is temporarily unavailable".to_string(),
+            "region_boundary",
+        ),
         StoreContextError::RegionBoundary { .. } => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "commerce_store_context_failed",

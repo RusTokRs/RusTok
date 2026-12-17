@@ -3595,6 +3595,47 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
         request_context(tenant_id, "de"),
         None,
     );
+    let without_region = build_schema_with_region(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "de"),
+        None,
+        None,
+    );
+    let payment = || format!(
+        r#"mutation {{
+            createStorefrontPaymentCollection(tenantId: "{tenant_id}", input: {{ cartId: "{}" }}) {{
+                id status
+            }}
+        }}"#,
+        cart.id,
+    );
+    let denied = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        without_region.execute(payment()),
+    )
+    .await;
+    assert_eq!(denied.errors.len(), 1);
+    assert_eq!(
+        denied.errors[0].extensions.as_ref().and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("store_context_unavailable")),
+    );
+
+    let created = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        schema.execute(payment()),
+    )
+    .await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let created = created.data.into_json().unwrap();
+    let reused = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        without_region.execute(payment()),
+    )
+    .await;
+    assert!(reused.errors.is_empty(), "{:?}", reused.errors);
+    assert_eq!(reused.data.into_json().unwrap(), created);
+
     let response = rustok_cart::with_guest_cart_request_scope(guest_token, async {
         schema
             .execute(Request::new(storefront_checkout_mutation(
