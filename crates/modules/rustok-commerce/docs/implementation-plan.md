@@ -2361,3 +2361,9 @@ REST and GraphQL shipping-option discovery resolve the cart's saved regional
 context or the standalone filter through the host-selected Region port before
 querying Fulfillment. A cart's context takes precedence over filter overrides.
 Requests without a regional selector still work without Region.
+
+Staged and journaled checkout now obtain availability and identity-based
+reservation, adoption, and compensation from one embedded Inventory binding.
+The storefront still uses the embedded provider. A future host selection must
+replace the binding as a unit and retain the provider across recovery, rather
+than replacing the availability read alone.

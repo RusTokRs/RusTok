@@ -270,18 +270,15 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         },
         pricing_resolver,
     );
-    let inventory_availability = rustok_inventory::in_process_inventory_reservation_port(
+    let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
         runtime.db_clone(),
         event_bus.clone(),
     );
-    let reservation_port = rustok_inventory::in_process_inventory_reservation_identity_port(
-        runtime.db_clone(),
-        event_bus.clone(),
-    );
+    let reservation_port = inventory.reservation_port();
     let plan_builder = crate::CheckoutPlanBuilder::with_selected_region(
         runtime.db_clone(),
         runtime.selected_region_read_port(),
-        inventory_availability,
+        inventory.availability_port(),
         product_catalog_read_runtime.read_port(),
     )
     .with_stored_channel_admission(runtime.stored_channel_admission());

@@ -34,7 +34,7 @@ commit together or not at all. No-op retries do not republish. This is not a pub
 
 - Default inventory submodule of the ecommerce family.
 - Owns inventory stock levels, stock locations, and reservation records.
-- Provides `InventoryReservationPort` and `InventoryReservationIdentityPort` for checkout reservation lifecycle.
+- Provides `InventoryCheckoutRuntime::in_process` to bind checkout availability and identity-based reservation, adoption, and release to one Inventory owner. Both ports share the embedded database and event bus.
 - Provides `BootstrapService` for transactional initial stock creation during product/variant creation.
 - Implements `StockLocationTranslationTargetProvider` for localized stock location titles.
 - Leptos admin package in `admin/` (`rustok-inventory-admin`).

@@ -48,7 +48,7 @@ pub mod ports {
         PersistentInventoryReservationIdentityPort, in_process_inventory_reservation_identity_port,
     };
     pub use crate::reservation_port_context::{
-        InProcessInventoryReservationPort, in_process_inventory_reservation_port,
+        InProcessInventoryReservationPort, InventoryCheckoutRuntime, in_process_inventory_reservation_port,
     };
 }
 #[cfg(feature = "server")]
@@ -83,7 +83,7 @@ pub use module::{InventoryModule, InventoryRuntimeSelected};
 #[cfg(feature = "server")]
 pub use ports::{
     DatabaseFallbackProductAdapter, InProcessInventoryReservationPort,
-    InventoryAvailabilityRequest, InventoryAvailabilitySnapshot,
+    InventoryAvailabilityRequest, InventoryAvailabilitySnapshot, InventoryCheckoutRuntime,
     InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
     InventoryIdentityReservationAdoptionSnapshot, InventoryIdentityReservationReleaseRequest,
     InventoryIdentityReservationReleaseSnapshot, InventoryIdentityReservationRequest,

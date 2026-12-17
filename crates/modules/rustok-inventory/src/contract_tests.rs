@@ -51,6 +51,60 @@ fn public_port_paths_use_the_same_admitted_owner_boundaries() {
 }
 
 #[tokio::test]
+async fn checkout_runtime_keeps_both_owner_admission_boundaries() {
+    use rustok_api::{PortActor, PortContext};
+    use std::{sync::Arc, time::Duration};
+    use uuid::Uuid;
+    let db = sea_orm::DatabaseConnection::default();
+    let events = rustok_core::events::TransactionalEventBus::new(Arc::new(
+        rustok_outbox_storage::OutboxTransport::new(db.clone()),
+    ));
+    let runtime = crate::InventoryCheckoutRuntime::in_process(db, events);
+    assert!(Arc::ptr_eq(
+        &runtime.availability_port(),
+        &runtime.clone().availability_port()
+    ));
+    assert!(Arc::ptr_eq(
+        &runtime.reservation_port(),
+        &runtime.clone().reservation_port()
+    ));
+    let context = PortContext::new(
+        Uuid::new_v4().to_string(),
+        PortActor::system(),
+        "en",
+        "checkout",
+    )
+    .with_deadline(Duration::from_secs(1));
+    let read = runtime
+        .availability_port()
+        .check_availability(
+            context.clone(),
+            crate::InventoryAvailabilityRequest {
+                variant_id: Uuid::new_v4(),
+                channel_slug: None,
+                requested_quantity: -1,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(read.code, "inventory.requested_quantity_negative");
+    let write = runtime
+        .reservation_port()
+        .adopt_inventory_by_identity(
+            context,
+            crate::InventoryIdentityReservationAdoptionRequest {
+                checkout_operation_id: Uuid::new_v4(),
+                cart_id: Uuid::new_v4(),
+                order_id: Uuid::new_v4(),
+                items: vec![],
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(write.code, "port.idempotency_key_required");
+}
+
+#[tokio::test]
 async fn identity_adoption_public_boundary_rejects_bad_admission_before_persistence() {
     use crate::{
         InventoryIdentityReservationAdoptionRequest, in_process_inventory_reservation_identity_port,
