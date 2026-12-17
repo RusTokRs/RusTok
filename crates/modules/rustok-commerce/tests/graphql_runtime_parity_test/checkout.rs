@@ -4648,6 +4648,25 @@ async fn storefront_graphql_discovery_queries_follow_live_region_and_shipping_co
         Some(&async_graphql::Value::from("REGION_TEMPORARILY_UNAVAILABLE")),
     );
 
+    let shipping_for_cart = format!(
+        r#"{{ storefrontShippingOptions(filter: {{ cartId: "{}", currencyCode: "USD" }}) {{ id }} }}"#,
+        cart.id,
+    );
+    let blocked_shipping = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        missing.execute(shipping_for_cart),
+    )
+    .await;
+    assert_eq!(blocked_shipping.errors.len(), 1, "{:?}", blocked_shipping.errors);
+    assert_eq!(
+        blocked_shipping.errors[0].extensions.as_ref().and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("STORE_CONTEXT_TEMPORARILY_UNAVAILABLE")),
+    );
+    let unscoped_shipping = missing.execute(
+        r#"{ storefrontShippingOptions(filter: { currencyCode: "EUR" }) { id } }"#,
+    ).await;
+    assert!(unscoped_shipping.errors.is_empty(), "{:?}", unscoped_shipping.errors);
+
     let schema = build_schema(
         &db,
         tenant_context(tenant_id),

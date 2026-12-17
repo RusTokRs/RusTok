@@ -55,8 +55,8 @@ const channelMapper = between(
 );
 const contextHandler = between(
   controller,
-  'pub(crate) async fn resolve_context_for_db(',
-  'pub(crate) async fn resolve_context_from_cart_for_db(',
+  'async fn resolve_context_with_region(',
+  'pub(crate) async fn current_customer_id_for_db(',
   'storefront context handler',
 );
 const customerHandler = between(
@@ -162,15 +162,9 @@ for (const value of [
 ]) forbidText(channelMapper, value, 'raw storefront channel diagnostic');
 
 for (const [value, label] of [
-  // The store context owner is now composed from per-owner read ports instead of
-  // being handed a raw `DatabaseConnection`.
-  ['StoreContextService::with_ports(', 'context service construction'],
-  ['rustok_region::in_process_region_read_port(db.clone())', 'region owner read port construction'],
-  ['ResolveStoreContextInput {', 'typed context input'],
-  ['region_id,', 'context region input'],
-  ['country_code,', 'context country input'],
-  ['locale: locale.or_else(|| Some(request_context.locale.clone()))', 'context locale fallback'],
-  ['currency_code,', 'context currency input'],
+  ['StoreContextService::with_optional_region_read_port(db.clone(), region)', 'explicit selected Region binding'],
+  ['input: ResolveStoreContextInput', 'typed context input'],
+  ['input.locale = Some(request_context.locale.clone())', 'context locale fallback'],
   ['map_storefront_context_error(error, tenant_id)', 'typed context mapper use'],
 ]) {
   requireText(contextHandler, value, label);
@@ -261,7 +255,7 @@ for (const [content, value, label] of [
 }
 
 for (const [value, expected, label] of [
-  ['map_storefront_context_error(', 3, 'context mapper definition and use'],
+  ['map_storefront_context_error(', 2, 'context mapper definition and use'],
   ['map_storefront_customer_port_error(', 2, 'customer mapper definition and use'],
   ['map_storefront_channel_error(', 2, 'channel mapper definition and use'],
 ]) {
@@ -279,7 +273,7 @@ for (const [value, label] of [
 
 for (const [value, label] of [
   ['pub fn axum_router()', 'storefront router'],
-  ['pub(crate) async fn resolve_context_from_cart_for_db(', 'cart context wrapper'],
+  ['async fn resolve_context_with_region(', 'storefront context wrapper'],
 
   ['pub(crate) fn storefront_customer_port_context(', 'customer port context helper'],
   ['pub(crate) fn storefront_cart_port_context(', 'cart port context helper'],

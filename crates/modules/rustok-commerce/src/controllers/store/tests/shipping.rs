@@ -461,7 +461,46 @@ async fn store_shipping_options_transport_uses_cart_context_currency_over_query_
         )
         .await
         .expect("USD shipping option should be created");
+    let region = RegionService::new(db.clone())
+        .create_region(
+            tenant_id,
+            CreateRegionInput {
+                translations: vec![RegionTranslationInput {
+                    locale: "en".into(),
+                    name: "Europe".into(),
+                }],
+                currency_code: "EUR".into(),
+                tax_provider_id: None,
+                tax_rate: Decimal::ZERO,
+                tax_included: false,
+                country_tax_policies: None,
+                countries: vec!["DE".into()],
+                metadata: json!({}),
+            },
+        )
+        .await.unwrap();
+    let mut runtime = test_app_context(db.clone());
+    runtime.region_read_port = None;
+    let missing = commerce_transport_router(runtime, tenant.clone());
     let app = commerce_transport_router(test_app_context(db), tenant);
+    let list = |filter: String| {
+        Request::builder()
+            .uri(format!("/store/shipping-options?{filter}"))
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .body(Body::empty())
+            .unwrap()
+    };
+    let regional_filter = format!("region_id={}", region.id);
+    let refused = missing.clone().oneshot(list(regional_filter.clone())).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let unscoped = missing.oneshot(list("currency_code=EUR".into())).await.unwrap();
+    assert_eq!(unscoped.status(), StatusCode::OK);
+    let regional = app.clone().oneshot(list(regional_filter)).await.unwrap();
+    assert_eq!(regional.status(), StatusCode::OK);
+    let regional: serde_json::Value =
+        serde_json::from_slice(&to_bytes(regional.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(regional.as_array().unwrap().len(), 1);
+    assert_eq!(regional[0]["id"], json!(eur_option.id));
 
     let create_cart_response = app
         .clone()

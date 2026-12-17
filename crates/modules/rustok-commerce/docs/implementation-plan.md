@@ -2356,3 +2356,8 @@ REST and GraphQL cart creation and context updates now use the selected Region
 read port. An explicit region or country requires the port before Cart writes;
 a cart with explicit currency and no regional selector still needs no Region.
 The Cart owner continues to resolve tax policy inside its write transaction.
+
+REST and GraphQL shipping-option discovery resolve the cart's saved regional
+context or the standalone filter through the host-selected Region port before
+querying Fulfillment. A cart's context takes precedence over filter overrides.
+Requests without a regional selector still work without Region.

@@ -27,9 +27,7 @@ use rustok_pricing::{
     ResolveProductPricesRequest, StorefrontProductPricingListRequest,
     StorefrontProductPricingProjectionRequest, in_process_pricing_read_port,
 };
-use rustok_region::{
-    RegionListRequest, RegionReadPort, in_process_region_read_port,
-};
+use rustok_region::{RegionListRequest, RegionReadPort};
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -3285,7 +3283,10 @@ async fn resolve_storefront_context(
         locale.as_deref(),
         tenant.default_locale.as_str(),
     ));
-    StoreContextService::new(db.clone(), in_process_region_read_port(db.clone()))
+    let region = ctx
+        .data_opt::<GraphqlRuntimeInputs>()
+        .and_then(|inputs| inputs.shared_get::<std::sync::Arc<dyn RegionReadPort>>());
+    StoreContextService::with_optional_region_read_port(db.clone(), region)
         .resolve_context(
             tenant_id,
             crate::dto::ResolveStoreContextInput {
@@ -3296,7 +3297,28 @@ async fn resolve_storefront_context(
             },
         )
         .await
-        .map_err(|err| async_graphql::Error::new(err.to_string()))
+        .map_err(|error| {
+            use crate::StoreContextError;
+            match error {
+                StoreContextError::RegionBoundary { retryable: true, .. }
+                | StoreContextError::Database(_) => BoundaryError::Public {
+                    message: "Store context is temporarily unavailable",
+                    code: "STORE_CONTEXT_TEMPORARILY_UNAVAILABLE",
+                    retryable: true,
+                },
+                StoreContextError::Validation(_) | StoreContextError::CurrencyRegionMismatch { .. } =>
+                    BoundaryError::Public {
+                        message: "Store context request is invalid",
+                        code: "STORE_CONTEXT_REQUEST_INVALID",
+                        retryable: false,
+                    },
+                _ => BoundaryError::Public {
+                    message: "Store context could not be resolved safely",
+                    code: "STORE_CONTEXT_RESOLUTION_FAILED",
+                    retryable: false,
+                },
+            }
+        })
 }
 
 fn resolve_commerce_graphql_locale(

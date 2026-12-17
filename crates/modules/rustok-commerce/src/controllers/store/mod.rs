@@ -217,36 +217,6 @@ pub fn axum_router() -> axum::Router<super::CommerceHttpRuntime> {
         .route("/customers/me", axum::routing::get(orders::get_me))
 }
 
-pub(crate) async fn resolve_context_for_db(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    request_context: &RequestContext,
-    region_id: Option<Uuid>,
-    country_code: Option<String>,
-    locale: Option<String>,
-    currency_code: Option<String>,
-) -> HttpResult<StoreContextResponse> {
-    let (tenant_read_port, tenant_locale_policy_port) =
-        rustok_tenant::in_process_tenant_storefront_ports(db.clone());
-    let service = StoreContextService::with_ports(
-        tenant_read_port,
-        tenant_locale_policy_port,
-        rustok_region::in_process_region_read_port(db.clone()),
-    );
-    service
-        .resolve_context(
-            tenant_id,
-            ResolveStoreContextInput {
-                region_id,
-                country_code,
-                locale: locale.or_else(|| Some(request_context.locale.clone())),
-                currency_code,
-            },
-        )
-        .await
-        .map_err(|error| map_storefront_context_error(error, tenant_id))
-}
-
 async fn resolve_context_with_region(
     db: &DatabaseConnection,
     region: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
@@ -261,24 +231,6 @@ async fn resolve_context_with_region(
         .resolve_context(tenant_id, input)
         .await
         .map_err(|error| map_storefront_context_error(error, tenant_id))
-}
-
-pub(crate) async fn resolve_context_from_cart_for_db(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    request_context: &RequestContext,
-    cart: &CartResponse,
-) -> HttpResult<StoreContextResponse> {
-    resolve_context_for_db(
-        db,
-        tenant_id,
-        request_context,
-        cart.region_id,
-        cart.country_code.clone(),
-        cart.locale_code.clone(),
-        Some(cart.currency_code.clone()),
-    )
-    .await
 }
 
 pub(crate) async fn current_customer_id_for_db(

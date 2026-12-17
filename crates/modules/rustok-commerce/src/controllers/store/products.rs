@@ -687,11 +687,17 @@ pub async fn list_shipping_options(
                         )
                     })?;
             (
-                super::resolve_context_from_cart_for_db(
+                super::resolve_context_with_region(
                     runtime.db(),
+                    runtime.region_read_port.clone(),
                     tenant.id,
                     &request_context,
-                    &cart,
+                    crate::dto::ResolveStoreContextInput {
+                        region_id: cart.region_id,
+                        country_code: cart.country_code.clone(),
+                        locale: cart.locale_code.clone(),
+                        currency_code: Some(cart.currency_code.clone()),
+                    },
                 )
                 .await?,
                 saved_channel,
@@ -699,14 +705,17 @@ pub async fn list_shipping_options(
             )
         } else {
             (
-                super::resolve_context_for_db(
+                super::resolve_context_with_region(
                     runtime.db(),
+                    runtime.region_read_port.clone(),
                     tenant.id,
                     &request_context,
-                    query.region_id,
-                    query.country_code.clone(),
-                    query.locale.clone(),
-                    query.currency_code.clone(),
+                    crate::dto::ResolveStoreContextInput {
+                        region_id: query.region_id,
+                        country_code: query.country_code,
+                        locale: query.locale,
+                        currency_code: query.currency_code,
+                    },
                 )
                 .await?,
                 public_channel_slug_from_request(&request_context),
