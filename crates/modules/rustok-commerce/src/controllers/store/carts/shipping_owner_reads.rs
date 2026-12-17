@@ -380,6 +380,7 @@ pub(super) async fn apply_cart_context_patch(
     storefront_port: &dyn CartStorefrontPort,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
     stored_channel_admission: Option<&dyn StoredChannelAdmissionPort>,
+    region: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     auth: Option<&AuthContext>,
@@ -389,14 +390,17 @@ pub(super) async fn apply_cart_context_patch(
 ) -> HttpResult<StoreCartResponse> {
     let requested = super::super::requested_cart_context(cart, request_context, patch);
 
-    let context = super::super::resolve_context_for_db(
+    let context = super::super::resolve_context_with_region(
         db,
+        region,
         tenant_id,
         request_context,
-        requested.region_id,
-        requested.country_code.clone(),
-        requested.locale,
-        Some(cart.currency_code.clone()),
+        crate::dto::ResolveStoreContextInput {
+            region_id: requested.region_id,
+            country_code: requested.country_code.clone(),
+            locale: requested.locale,
+            currency_code: Some(cart.currency_code.clone()),
+        },
     )
     .await?;
 

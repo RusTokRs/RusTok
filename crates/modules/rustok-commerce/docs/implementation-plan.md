@@ -2351,3 +2351,8 @@ only for new collection metadata and only when the cart carries a region or
 country. They reuse an existing collection without Region after the existing
 Cart admission and repricing. Region denial never falls back to local storage
 or issues the Payment create command.
+
+REST and GraphQL cart creation and context updates now use the selected Region
+read port. An explicit region or country requires the port before Cart writes;
+a cart with explicit currency and no regional selector still needs no Region.
+The Cart owner continues to resolve tax policy inside its write transaction.

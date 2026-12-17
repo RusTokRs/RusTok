@@ -34,9 +34,10 @@ impl CommerceCartMutation {
         let customer_id =
             resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
-        let context = StoreContextService::new(
+        let context = StoreContextService::with_optional_region_read_port(
             db.clone(),
-            std::sync::Arc::new(rustok_region::RegionService::new(db.clone())),
+            ctx.data_opt::<GraphqlRuntimeInputs>()
+                .and_then(|inputs| inputs.shared_get::<Arc<dyn rustok_region::RegionReadPort>>()),
         )
         .resolve_context(
             tenant_id,
@@ -250,9 +251,10 @@ impl CommerceCartMutation {
             async_graphql::MaybeUndefined::Undefined => None,
         };
 
-        let context = StoreContextService::new(
+        let context = StoreContextService::with_optional_region_read_port(
             db.clone(),
-            std::sync::Arc::new(rustok_region::RegionService::new(db.clone())),
+            ctx.data_opt::<GraphqlRuntimeInputs>()
+                .and_then(|inputs| inputs.shared_get::<Arc<dyn rustok_region::RegionReadPort>>()),
         )
         .resolve_context(
             tenant_id,

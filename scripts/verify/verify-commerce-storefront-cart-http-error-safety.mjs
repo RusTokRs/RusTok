@@ -171,7 +171,7 @@ for (const [value, label] of [
     '"Currency code is required unless it can be resolved from region or country"',
     "static currency message",
   ],
-  ["super::resolve_context_for_db(", "store context resolution"],
+  ["super::resolve_context_with_region(", "store context resolution"],
   ["currency_code", "resolved currency preference"],
   ["CartStorefrontCreateRequest {", "typed create request"],
   ["customer_id,", "customer identity propagation"],

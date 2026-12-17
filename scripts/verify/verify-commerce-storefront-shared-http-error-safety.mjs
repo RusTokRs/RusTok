@@ -261,7 +261,7 @@ for (const [content, value, label] of [
 }
 
 for (const [value, expected, label] of [
-  ['map_storefront_context_error(', 2, 'context mapper definition and use'],
+  ['map_storefront_context_error(', 3, 'context mapper definition and use'],
   ['map_storefront_customer_port_error(', 2, 'customer mapper definition and use'],
   ['map_storefront_channel_error(', 2, 'channel mapper definition and use'],
 ]) {

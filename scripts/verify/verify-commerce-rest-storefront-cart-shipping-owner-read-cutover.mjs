@@ -99,7 +99,7 @@ for (const [value, label] of [
     "currency compatibility validation",
   ],
   ["super::super::requested_cart_context(", "existing requested cart context"],
-  ["super::super::resolve_context_for_db(", "StoreContext resolution order"],
+  ["super::super::resolve_context_with_region(", "StoreContext resolution order"],
   [".update_storefront_context(", "Cart owner context update"],
   [
     "crate::prepare_storefront_cart_context(",

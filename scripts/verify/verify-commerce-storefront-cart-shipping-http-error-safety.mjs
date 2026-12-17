@@ -352,7 +352,7 @@ for (const [value, label] of [
     "super::super::requested_cart_context(cart, request_context, patch)",
     "requested context",
   ],
-  ["super::super::resolve_context_for_db(", "store context resolution"],
+  ["super::super::resolve_context_with_region(", "store context resolution"],
   ["validate_selected_shipping_option(", "selection validation call"],
   [
     "selected_shipping_option_id: requested.selected_shipping_option_id,",

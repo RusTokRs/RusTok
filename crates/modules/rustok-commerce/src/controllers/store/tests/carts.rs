@@ -249,7 +249,7 @@ async fn store_cart_transport_uses_tristate_update_semantics_end_to_end() {
 }
 
 #[tokio::test]
-async fn store_cart_transport_rejects_currency_mismatch_for_region() {
+async fn store_cart_transport_uses_selected_region_and_rejects_currency_mismatch() {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
     let tenant_id = Uuid::new_v4();
@@ -282,7 +282,68 @@ async fn store_cart_transport_rejects_currency_mismatch_for_region() {
         )
         .await
         .expect("region should be created");
-    let app = commerce_transport_router(test_app_context(db.clone()), tenant);
+    let app = commerce_transport_router(test_app_context(db.clone()), tenant.clone());
+    let mut runtime = test_app_context(db.clone());
+    runtime.region_read_port = None;
+    let without_region = commerce_transport_router(runtime, tenant);
+    let create = |payload: serde_json::Value| {
+        Request::builder()
+            .method("POST")
+            .uri("/store/carts")
+            .header("content-type", "application/json")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .body(Body::from(payload.to_string()))
+            .expect("request")
+    };
+    let refused = without_region
+        .clone()
+        .oneshot(create(
+            json!({ "region_id": region.id, "currency_code": "EUR" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let cart = without_region
+        .clone()
+        .oneshot(create(json!({ "currency_code": "EUR" })))
+        .await
+        .unwrap();
+    assert_eq!(cart.status(), StatusCode::CREATED);
+    let token = cart.headers()[rustok_cart::GUEST_CART_TOKEN_HEADER]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let payload: serde_json::Value =
+        serde_json::from_slice(&to_bytes(cart.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let cart_id = payload["cart"]["id"].as_str().unwrap();
+    let patch = || {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/store/carts/{cart_id}"))
+            .header("content-type", "application/json")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .body(Body::from(
+                json!({ "region_id": region.id, "country_code": "DE" }).to_string(),
+            ))
+            .unwrap()
+    };
+    let refused = without_region.oneshot(patch()).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        rustok_cart::CartService::new(db.clone())
+            .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
+            .await
+            .unwrap()
+            .region_id,
+        None,
+    );
+    let updated = app
+        .clone()
+        .with_guest_cart_token(token)
+        .oneshot(patch())
+        .await
+        .unwrap();
+    assert_eq!(updated.status(), StatusCode::OK);
 
     let create_response = app
         .clone()

@@ -247,6 +247,22 @@ pub(crate) async fn resolve_context_for_db(
         .map_err(|error| map_storefront_context_error(error, tenant_id))
 }
 
+async fn resolve_context_with_region(
+    db: &DatabaseConnection,
+    region: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
+    tenant_id: Uuid,
+    request_context: &RequestContext,
+    mut input: ResolveStoreContextInput,
+) -> HttpResult<StoreContextResponse> {
+    if input.locale.is_none() {
+        input.locale = Some(request_context.locale.clone());
+    }
+    StoreContextService::with_optional_region_read_port(db.clone(), region)
+        .resolve_context(tenant_id, input)
+        .await
+        .map_err(|error| map_storefront_context_error(error, tenant_id))
+}
+
 pub(crate) async fn resolve_context_from_cart_for_db(
     db: &DatabaseConnection,
     tenant_id: Uuid,
