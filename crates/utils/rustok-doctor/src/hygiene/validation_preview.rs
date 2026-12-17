@@ -1878,11 +1878,15 @@ fn unresolved_guard_without_a_structurally_eligible_sink_is_not_incomplete() {
 #[test]
 fn large_roots_charge_order_and_lifecycle_queries_for_selected_work() {
     let mut source = String::from("fn f() {\n");
-    for index in 0..2_200 {
-        source.push_str(&format!("let value_{index} = {index};\n"));
+    for _ in 0..4_000 {
+        source.push_str("1;\n");
     }
     source.push_str("}\n");
     let result = preview(&source).unwrap();
+    assert!(
+        !result.incomplete_stages.contains("root-solver-retained-limit"),
+        "{:?}", result.incomplete_stages,
+    );
     assert!(
         !result.incomplete_stages.contains("ordered-targets"),
         "{:?}", result.incomplete_stages,

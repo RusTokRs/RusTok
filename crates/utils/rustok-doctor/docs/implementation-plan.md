@@ -1922,6 +1922,8 @@ verification until actual execution or maintainer-provided results exist.
   bounded 128-unit allowance only when a selector, pattern walk, or selected
   call-expression walk actually runs. Compatible-guard callbacks retain a
   separate bounded allowance. No budget ceiling was raised or analysis path
-  skipped. Added a large-root regression fixture with unselected local
-  declarations. Fresh CI and corpus evidence is required to confirm the
-  migration stages clear; SQL's unresolved local path remains separate.
+  skipped. The first regression fixture used too many local declarations and
+  hit the separate retained-fact cap; it has been replaced with discarded
+  literal statements to isolate query accounting without retained facts.
+  Fresh CI and corpus evidence is required to confirm the migration stages
+  clear; SQL's unresolved local path remains separate.
