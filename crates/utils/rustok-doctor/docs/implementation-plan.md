@@ -404,14 +404,16 @@ target work and evidence, not functionality that already exists.
   IDs, titles, severity and lexical interpolation in a regression fixture.
   No rule activation or detector removal. Fixture authored, unrun.
   Input main: `6d5e046a2fea92d59561c33ac98ab07805300f7e`.
-- Immediate follow-up: fix the percentage-before-float rule so an
-  explicitly floating divisor such as `100f32` is not treated as an integer
-  divisor; retain coverage for integer divisors. Re-run
-  `cargo test --locked -p rustok-doctor`. Once clean, continue D04.3 —
-  execute scoped checks and the selected corpus runner, review per-rule
-  parity deltas, and record acceptance decisions. D04.1/D04.2 scoped
-  verification, D03 real-consumer exit evidence and actual corpus results
-  remain outstanding. No rule is approved for cutover.
+- Percentage-before-float follow-up resolved in `33b1e28`: explicit
+  float suffixes such as `100f32` are excluded while integer divisors remain
+  covered. The Doctor CI run on `8fb788e` passed the package suite and
+  executed the selected corpus runner. That original 15-file corpus still
+  had zero non-control shared positives across all nine D04 rules. Current
+  `main` is `27df86b` after two Commerce-only commits with no Doctor-file
+  changes. Continue D04.3 by expanding the fixed corpus with reviewed
+  non-Commerce production witnesses. D04.1/D04.2 scoped verification and
+  D03 real-consumer exit evidence remain outstanding. No rule is approved
+  for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Latest implementation slice: D05.2 success-before-mutation CFG preview (see D05; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -2006,6 +2008,23 @@ verification until actual execution or maintainer-provided results exist.
   Local block `const`/`static` declarations and `use` aliases with matching
   names disable the exemption; inline modules and wildcard imports also
   retain fail-closed behavior.
-- Await fresh CI and corpus evidence. SQL and all eight validation rules remain
-  blocked by the absence of non-control shared positives; no producer switch
-  or production activation is approved.
+- Latest Doctor evidence: CI run `50103922109`, job `154482580790`,
+  on `8fb788e`. The package suite and explicit selected-corpus runner passed.
+  The original 15-file set (14 production sources plus one test control) had
+  zero non-control shared positives across all nine D04 rules, but no parse
+  failures, invalid comparisons or incomplete files/stages; 25 SQL hits were
+  excluded as migration-only. `main` subsequently advanced to `27df86b`
+  through two Commerce-only commits; the compare shows no Doctor-file changes.
+- Expanded the fixed corpus to 20 files (19 production sources plus one test
+  control) with five non-Commerce paths:
+  `oauth_token_service.rs` (line 1437: formatted SQL identifier from a fixed
+  table-name set), `publish_validation.rs` and `widget_contract.rs`
+  (unit-returning validation accumulator calls), `auth_email_verification.rs`
+  (compound `is_err` negative control), and `translation_target.rs`
+  (consumed validation-result negative control). The first three are
+  production-positive candidates for SQL interpolation and ignored-validation;
+  the latter two exercise false-positive boundaries. Source inspection is
+  not yet a parity result: the next Doctor CI run must confirm actual legacy
+  and preview counts, multiplicity, original byte anchors and deltas.
+  All nine rules remain blocked until shared production positives are
+  confirmed. No producer switch or production activation is approved.

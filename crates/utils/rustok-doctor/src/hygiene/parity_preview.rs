@@ -501,7 +501,9 @@ fn groups_keep_independent_exclusions() {
 // deltas. Missing or oversized inputs are errors rather than silent skips.
 #[cfg(test)]
 const CORPUS: &[&str] = &[
+    "apps/server/src/services/auth_email_verification.rs",
     "apps/server/src/services/auth_lifecycle.rs",
+    "apps/server/src/services/oauth_token_service.rs",
     "crates/libs/rustok-outbox-storage/src/consumers.rs",
     "crates/libs/rustok-outbox-storage/src/drain.rs",
     "crates/libs/rustok-outbox-storage/src/idempotency.rs",
@@ -509,12 +511,15 @@ const CORPUS: &[&str] = &[
     "crates/libs/rustok-outbox-storage/src/replay_audit.rs",
     "crates/libs/rustok-outbox-storage/src/transactional.rs",
     "crates/modules/rustok-auth/src/validation.rs",
+    "crates/modules/rustok-forum/src/services/widget_contract.rs",
+    "crates/modules/rustok-modules/src/publish_validation.rs",
+    "crates/modules/rustok-navigation/src/translation_target.rs",
     "crates/modules/rustok-rbac/src/services/permission_authorizer.rs",
     "crates/modules/rustok-rbac/src/services/permission_policy.rs",
     "crates/modules/rustok-taxonomy/src/category_delete.rs",
     "crates/modules/rustok-taxonomy/src/category_presentation.rs",
-    "crates/modules/rustok-taxonomy/src/owner_category_sync.rs",
     "crates/modules/rustok-taxonomy/src/migrations/m20260812_000008_add_route_key_registry.rs",
+    "crates/modules/rustok-taxonomy/src/owner_category_sync.rs",
     "crates/utils/rustok-doctor/tests/logic.rs",
 ];
 
