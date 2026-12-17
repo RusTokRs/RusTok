@@ -128,6 +128,13 @@
 - Price List lifecycle/rule metadata and prices share one Pricing transaction/snapshot:
   repeatable-read/read-only on PostgreSQL/MySQL, a read transaction on SQLite. A single
   captured UTC time uses `starts_at <= time < ends_at` for list eligibility.
+- Embedded named catalog ranking can reuse the Pricing resolver inside the
+  host's read-only PostgreSQL snapshot. The host admits the named Channel and
+  any selected list for the audience; Pricing verifies tenant-owned SKU
+  references, the channel context, the active list window and the read deadline.
+  An explicit Region must belong to the tenant and match the currency. Pricing
+  reads the Region owner's currency in that same transaction; the winning row
+  can be region-specific or have no Region under normal quote precedence.
 - Priority: explicit selected-list override; otherwise matching base row with an eligible
   list rule, otherwise matching base row. Row specificity is channel, region, higher
   minimum quantity, lower maximum quantity. An authored minimum-one tier still outranks

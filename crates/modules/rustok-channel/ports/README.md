@@ -38,6 +38,18 @@ channel or explicit denial returns false. A nil ID is a validation error.
 An active channel without an explicit binding allows the module. Calls
 require a service actor, the public module-read claim and a bounded deadline.
 
+With `embedded-read`, `ChannelPublicModuleTransactionReadPort` uses the
+same tenant, claim, deadline, selectors and denial rules on a caller-owned
+PostgreSQL transaction. Use an exact ID/slug pair from the resolved request
+and repeatable-read isolation to correlate the decision with other owner
+facts. The port does not open or finish a transaction. It only checks the
+Channel binding; it cannot enable a module disabled by tenant policy, or
+prove that a particular Product is published for that channel.
+
+The revision-aware Channel maintenance method resolves by ID, checks the
+live owner or retained deletion at the requested revision floor, and
+distinguishes authoritative withdrawal from missing or behind evidence.
+
 `ChannelActiveIdentityReadPort` checks one exact Channel UUID against the
 tenant in a trusted service context. Inactive, missing and foreign IDs return
 the same negative result. The check uses the dedicated

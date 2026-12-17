@@ -165,16 +165,36 @@ mod variant_axis_selection_tests {
         assert!(ProductVariantAxisSelection::try_from(vec![
             pair(1, 2); MAX_ATTRIBUTE_FILTER_ENTRIES + 1
         ]).is_err());
-        let axes = (1..=crate::MAX_ATTRIBUTE_FILTERS as u128 + 1)
-            .map(|attribute| pair(attribute, 100)).collect();
+        let axes: Vec<_> = (1..=crate::MAX_ATTRIBUTE_FILTERS as u128 + 1)
+            .map(|attribute| pair(attribute, 100))
+            .collect();
         assert!(ProductVariantAxisSelection::try_from(axes).is_err());
-        let options = (1..=MAX_STOREFRONT_FACET_VALUES as u128 + 1)
-            .map(|option| pair(1, option)).collect();
+        let options: Vec<_> = (1..=MAX_STOREFRONT_FACET_VALUES as u128 + 1)
+            .map(|option| pair(1, option))
+            .collect();
         assert!(ProductVariantAxisSelection::try_from(options).is_err());
         let value = format!("{}:{}", Uuid::from_u128(1), Uuid::from_u128(2));
         assert!(ProductVariantAxisSelection::from_url_values(
             std::iter::repeat_n(value.as_str(), MAX_ATTRIBUTE_FILTER_ENTRIES + 1)
         ).is_err());
+    }
+
+    #[test]
+    fn full_axis_and_option_budget_round_trips_without_losing_choices() {
+        let pairs: Vec<_> = (0..crate::MAX_ATTRIBUTE_FILTERS)
+            .flat_map(|axis| {
+                (1..=MAX_STOREFRONT_FACET_VALUES).map(move |option| {
+                    pair((axis + 1) as u128, (axis * MAX_STOREFRONT_FACET_VALUES + option) as u128)
+                })
+            })
+            .collect();
+        let selection = ProductVariantAxisSelection::try_from(pairs).unwrap();
+        let values = selection.url_values();
+        assert_eq!(values.len(), MAX_ATTRIBUTE_FILTER_ENTRIES);
+        assert_eq!(
+            ProductVariantAxisSelection::from_url_values(values.iter().map(String::as_str)).unwrap(),
+            selection,
+        );
     }
 
     #[test]

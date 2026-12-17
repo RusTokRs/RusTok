@@ -12,12 +12,16 @@ use async_trait::async_trait;
 use chrono::SecondsFormat;
 use rust_decimal::Decimal;
 use sea_orm::{
-    DatabaseConnection, DatabaseTransaction, DbBackend, FromQueryResult, Statement,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, FromQueryResult, Statement,
     TransactionTrait, Value as DbValue,
 };
 use serde_json::{json, Value as JsonValue};
 use uuid::Uuid;
 
+use rustok_api::PortContext;
+use rustok_channel_ports::{
+    ChannelPublicModuleSelector, ChannelPublicModuleTransactionReadPort, ReadChannelPublicModule,
+};
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 use rustok_search_ports::embedded::{
     SearchConsistencyKey, SearchConsistencyReadPort, SearchProjectionDocument,
@@ -183,6 +187,7 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
                     tenant_id,
                     candidate.document_id,
                     &candidate.locale,
+                    None,
                     facts,
                 )?);
             }
@@ -257,7 +262,7 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
 
             if let Some(facts) = facts {
                 documents.push(build_search_projection_document(
-                    tenant_id, entity_id, &locale, facts,
+                    tenant_id, entity_id, &locale, None, facts,
                 )?);
             }
         }
@@ -343,12 +348,242 @@ async fn ensure_locale_document_bound(
     Ok(())
 }
 
+/// A Channel-owner decision tied to the exact transaction and named scope.
+/// The caller must use a repeatable-read snapshot; the proof cannot be reused
+/// with a different transaction, tenant, Channel, slug or locale.
+pub struct ProductChannelSearchAdmission<'tx> {
+    transaction: &'tx DatabaseTransaction,
+    tenant_id: Uuid,
+    channel_id: Uuid,
+    channel_slug: String,
+    locale: String,
+}
+
+/// A named-channel Product copy, not admitted to the ordinary Search corpus.
+/// The stable identity includes tenant, Product, Channel UUID, and exact locale.
+/// Slug is evidence about the current Channel, not a second identity.
+#[derive(Clone, Debug)]
+pub struct ProductChannelSearchCopy {
+    channel_id: Uuid,
+    channel_slug: String,
+    document: SearchProjectionDocument,
+}
+
+impl ProductChannelSearchCopy {
+    pub fn channel_id(&self) -> Uuid {
+        self.channel_id
+    }
+
+    pub fn channel_slug(&self) -> &str {
+        &self.channel_slug
+    }
+
+    pub fn document(&self) -> &SearchProjectionDocument {
+        &self.document
+    }
+
+    pub fn into_document(self) -> SearchProjectionDocument {
+        self.document
+    }
+}
+
+#[derive(FromQueryResult)]
+struct NamedSearchProductId {
+    id: Uuid,
+}
+
+impl CatalogService {
+    /// Enumerate candidates for a full owner snapshot at one exact locale.
+    /// Channel and Product visibility are applied before each candidate becomes
+    /// a document; this page itself is not a publication or audience grant.
+    pub async fn page_named_search_candidates_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        locale: &str,
+        after: Option<Uuid>,
+    ) -> Result<Vec<Uuid>> {
+        if transaction.get_database_backend() != DbBackend::Postgres
+            || tenant_id.is_nil()
+            || after.is_some_and(|id| id.is_nil())
+            || rustok_api::normalize_locale_tag(locale).as_deref() != Some(locale)
+        {
+            return Err(Error::Validation("Invalid named Product Search cursor scope".into()));
+        }
+        let mut values = vec![
+            tenant_id.into(),
+            locale.to_owned().into(),
+            (PRODUCT_SEARCH_PROJECTION_PAGE_SIZE as i64).into(),
+        ];
+        let seek = if let Some(after) = after {
+            values.push(after.into());
+            " AND p.id > $4"
+        } else {
+            ""
+        };
+        NamedSearchProductId::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT p.id FROM products p
+                 WHERE p.tenant_id = $1 AND p.status = 'active' AND p.published_at IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM product_translations t
+                     WHERE t.tenant_id = p.tenant_id AND t.product_id = p.id AND t.locale = $2)
+                   {seek}
+                 ORDER BY p.id LIMIT $3"
+            ),
+            values,
+        ))
+        .all(transaction)
+        .await
+        .map(|rows| rows.into_iter().map(|row| row.id).collect())
+        .map_err(Error::Database)
+    }
+
+    /// Build one internal named-channel Search copy using the provided
+    /// repeatable-read PostgreSQL snapshot. The host must have already admitted
+    /// the request's tenant policy, channel, locale and Product audience. The
+    /// Channel owner checks the live binding for the exact trusted ID and slug;
+    /// Product then independently checks publication, visibility and translation.
+    /// A denied or absent copy is `None`, never an unscoped fallback.
+    pub async fn project_channel_search_copy_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        channel_owner: &dyn ChannelPublicModuleTransactionReadPort,
+        context: PortContext,
+        product_id: Uuid,
+        channel_id: Uuid,
+    ) -> Result<Option<ProductChannelSearchCopy>> {
+        if product_id.is_nil() {
+            return Err(invalid_named_copy_scope());
+        }
+        let Some(admission) = Self::admit_channel_search_in(
+            transaction,
+            channel_owner,
+            context,
+            channel_id,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        self.project_admitted_channel_search_copy(&admission, product_id).await
+    }
+
+    /// Check the exact named Channel once for this owner witness batch.
+    /// This does not prove Product visibility or publication.
+    pub async fn admit_channel_search_in<'tx>(
+        transaction: &'tx DatabaseTransaction,
+        channel_owner: &dyn ChannelPublicModuleTransactionReadPort,
+        context: PortContext,
+        channel_id: Uuid,
+    ) -> Result<Option<ProductChannelSearchAdmission<'tx>>> {
+        let tenant_id = Uuid::parse_str(&context.tenant_id).map_err(|_| invalid_named_copy_scope())?;
+        let locale = context.locale.clone();
+        let channel_slug = context.channel.clone().ok_or_else(invalid_named_copy_scope)?;
+        let canonical_slug = crate::index_channel_visibility::canonical_channel_slug(&channel_slug)
+            .map_err(|_| invalid_named_copy_scope())?;
+        if tenant_id.is_nil()
+            || channel_id.is_nil()
+            || locale.len() > rustok_api::locale::MAX_LOCALE_TAG_LEN
+            || rustok_api::normalize_locale_tag(&locale).as_deref() != Some(locale.as_str())
+            || canonical_slug != channel_slug
+            || transaction.get_database_backend() != DbBackend::Postgres
+        {
+            return Err(invalid_named_copy_scope());
+        }
+        if !channel_owner
+            .is_public_module_available_in(
+                transaction,
+                context,
+                ReadChannelPublicModule {
+                    channel: ChannelPublicModuleSelector::IdAndSlug {
+                        id: channel_id,
+                        slug: channel_slug.clone(),
+                    },
+                    module_slug: COMMERCE_SEARCH_SOURCE_MODULE.to_owned(),
+                },
+            )
+            .await
+            .map_err(|error| {
+                Error::External(format!("Product Search Channel admission failed: {}", error.code))
+            })?
+        {
+            return Ok(None);
+        }
+        Ok(Some(ProductChannelSearchAdmission {
+            transaction, tenant_id, channel_id, channel_slug, locale,
+        }))
+    }
+
+    /// Reuse a Channel decision inside its transaction. Product, exact locale,
+    /// price and stock facts are still read live for every requested Product.
+    pub async fn project_admitted_channel_search_copy(
+        &self,
+        admission: &ProductChannelSearchAdmission<'_>,
+        product_id: Uuid,
+    ) -> Result<Option<ProductChannelSearchCopy>> {
+        Ok(self.project_admitted_channel_search_copies(admission, &[product_id])
+            .await?.remove(&product_id))
+    }
+
+    /// Bulk counterpart used by ranked Search. Missing Products remain
+    /// absent; any inconsistent or unavailable owner fact fails the batch.
+    pub async fn project_admitted_channel_search_copies(
+        &self,
+        admission: &ProductChannelSearchAdmission<'_>,
+        product_ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, ProductChannelSearchCopy>> {
+        let entries = self.project_search_document_facts_batch_in(
+            admission.transaction,
+            admission.tenant_id,
+            product_ids,
+            &admission.locale,
+            rustok_api::PLATFORM_FALLBACK_LOCALE,
+            Some(&admission.channel_slug),
+        ).await.map_err(|error| {
+            Error::External(format!("Product owner Search projection failed: {error}"))
+        })?;
+        entries.into_iter().map(|(product_id, facts)| {
+            let document = build_search_projection_document(
+                admission.tenant_id,
+                product_id,
+                &admission.locale,
+                Some((admission.channel_id, &admission.channel_slug)),
+                facts,
+            )?;
+            Ok((product_id, ProductChannelSearchCopy {
+                channel_id: admission.channel_id,
+                channel_slug: admission.channel_slug.clone(),
+                document,
+            }))
+        }).collect()
+    }
+}
+
+fn invalid_named_copy_scope() -> Error {
+    Error::Validation("Invalid Product Search copy scope".into())
+}
+
 fn build_search_projection_document(
     tenant_id: Uuid,
     product_id: Uuid,
     locale: &str,
+    channel: Option<(Uuid, &str)>,
     facts: ProductSearchDocumentFacts,
 ) -> Result<SearchProjectionDocument> {
+    if facts.axes.tenant_id != tenant_id
+        || facts.axes.product_id != product_id
+        || facts.axes.locale != locale
+        || facts.axes.channel_slug.as_deref() != channel.map(|(_, slug)| slug)
+    {
+        return Err(Error::External("Product Search facts do not match the document scope".into()));
+    }
+    // Named copies are not published by the neutral Search driver. Their keys
+    // must stay distinct even if the channel's slug is renamed.
+    let document_key = match channel {
+        None => format!("commerce:product:{product_id}:{locale}"),
+        Some((id, _)) => rustok_search_ports::product_channel_document_key(tenant_id, product_id, id, locale),
+    };
     let attribute_values = build_attribute_values(&facts)?;
     let in_stock = facts.variant_commerce.iter().any(|variant| variant.has_channel_stock);
     let available_to_order = facts.variant_commerce.iter().any(|variant| variant.available_to_order);
@@ -426,14 +661,14 @@ fn build_search_projection_document(
     });
 
     Ok(SearchProjectionDocument {
-        document_key: format!("commerce:product:{product_id}:{locale}"),
+        document_key,
         tenant_id,
         document_id: product_id,
         source_module: COMMERCE_SEARCH_SOURCE_MODULE.to_string(),
         entity_type: "product".to_string(),
         locale: locale.to_string(),
         status: "active".to_string(),
-        is_public: true,
+        is_public: channel.is_none(),
         title: facts.title,
         subtitle: facts.vendor,
         slug: None,
@@ -691,8 +926,27 @@ mod tests {
                 available_to_order: true,
             }],
         };
+        let mut named_facts = facts.clone();
+        named_facts.axes.channel_slug = Some("web".into());
+        assert!(build_search_projection_document(
+            tenant_id, product_id, "en-US", None, named_facts.clone(),
+        ).is_err());
+        let channel_id = Uuid::from_u128(7);
+        let named = build_search_projection_document(
+            tenant_id, product_id, "en-US", Some((channel_id, "web")), named_facts.clone(),
+        ).unwrap();
+        named_facts.axes.channel_slug = Some("store".into());
+        assert!(build_search_projection_document(
+            tenant_id, product_id, "en-US", Some((channel_id, "web")), named_facts.clone(),
+        ).is_err());
+        let after_rename = build_search_projection_document(
+            tenant_id, product_id, "en-US", Some((channel_id, "store")), named_facts,
+        ).unwrap();
+        assert_eq!(named.document_key, after_rename.document_key);
+        assert!(!named.is_public);
         let document =
-            build_search_projection_document(tenant_id, product_id, "en-US", facts).unwrap();
+            build_search_projection_document(tenant_id, product_id, "en-US", None, facts).unwrap();
+        assert_ne!(document.document_key, named.document_key);
         let expected_term = product_attribute_text_term(attribute_id, "Cotton").unwrap();
         assert_eq!(document.source_module, "commerce");
         assert_eq!(document.document_key, format!("commerce:product:{product_id}:en-US"));

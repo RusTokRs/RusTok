@@ -1145,7 +1145,7 @@ pub(super) async fn channel_bind_module_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let binding = service
@@ -1291,7 +1291,7 @@ pub(super) async fn channel_delete_module_binding_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let binding_uuid = parse_uuid(&binding_id, "binding_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;

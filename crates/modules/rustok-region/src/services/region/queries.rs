@@ -1,5 +1,7 @@
 use crate::entities;
-use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -11,6 +13,25 @@ use super::RegionService;
 use super::repository::{load_region, load_regions_with_translations, load_tax_policy};
 
 impl RegionService {
+    /// Read only the tenant-owned region currency in the caller's snapshot.
+    /// A missing ID and a foreign-tenant ID are indistinguishable.
+    pub async fn read_currency_in_tx(
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+        region_id: Uuid,
+    ) -> Result<Option<String>, DbErr> {
+        if tenant_id.is_nil() || region_id.is_nil() {
+            return Ok(None);
+        }
+        entities::region::Entity::find_by_id(region_id)
+            .filter(entities::region::Column::TenantId.eq(tenant_id))
+            .select_only()
+            .column(entities::region::Column::CurrencyCode)
+            .into_tuple::<String>()
+            .one(tx)
+            .await
+    }
+
     /// Read Region's tax configuration within the caller's local write transaction.
     ///
     /// The caller supplies the tenant and channel from the admitted cart. A

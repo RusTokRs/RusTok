@@ -34,6 +34,7 @@
 ## Minimum Contract Set
 - `RegionReadPort`: Decoupled read port for resolving regions, tax rates, and country associations.
 - `RegionService`: Create, update, fetch, list, and resolve-by-country operations on regional aggregates.
+- `RegionService::read_currency_in_tx(&DatabaseTransaction, tenant_id, region_id) -> Result<Option<String>, DbErr>` reads only the currency for an exact tenant-owned Region in a caller's snapshot (used by embedded Pricing). Missing and foreign IDs return `None`; storage failures propagate.
 - `RegionService::read_tax_policy_in_tx(&DatabaseTransaction, tenant_id, region_id, channel_id) -> Result<Option<RegionTaxPolicy>, DbErr>` returns the tenant-scoped base rate, country rules, baseline provider, and selected channel provider from one database statement. Missing and foreign regions return `None`. Storage failures propagate to the native transaction caller.
 - `RegionTranslationService`: Regional translation snapshot and exact locale applying.
 

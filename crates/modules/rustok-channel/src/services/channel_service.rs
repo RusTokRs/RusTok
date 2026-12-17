@@ -57,7 +57,8 @@ use crate::translation_journal::{self, NameKind};
 mod public_module;
 pub(crate) mod stored_admission;
 pub use public_module::{
-    in_process_public_module_read_port, in_process_storefront_module_admission_port,
+    in_process_public_module_read_port, in_process_public_module_transaction_read_port,
+    in_process_storefront_module_admission_port,
 };
 
 /// Column widths the channel schema enforces.
@@ -1233,9 +1234,13 @@ impl ChannelService {
             return Err(ChannelError::NotFound(channel_id));
         }
         let module_slug = normalize_module_slug(module_slug)?;
-        self.read_module_availability(channel::Entity::find_by_id(channel_id), &module_slug)
-            .await?
-            .ok_or(ChannelError::NotFound(channel_id))
+        Self::read_module_availability(
+            &self.db,
+            channel::Entity::find_by_id(channel_id),
+            &module_slug,
+        )
+        .await?
+        .ok_or(ChannelError::NotFound(channel_id))
     }
 
     /// Verifies a set of channel slugs belongs to the selected tenant inside the
@@ -1296,7 +1301,7 @@ impl ChannelService {
         let module_slug = normalize_module_slug(module_slug)?;
         let query = channel::Entity::find_by_id(channel_id)
             .filter(channel::Column::TenantId.eq(tenant_id));
-        self.read_module_availability(query, &module_slug)
+        Self::read_module_availability(&self.db, query, &module_slug)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))
     }
@@ -1304,7 +1309,7 @@ impl ChannelService {
     /// Read the active flag and explicit binding in one SQL observation.
     /// The caller supplies an already scoped channel selector.
     async fn read_module_availability(
-        &self,
+        connection: &impl ConnectionTrait,
         query: sea_orm::Select<channel::Entity>,
         module_slug: &str,
     ) -> ChannelResult<Option<bool>> {
@@ -1324,7 +1329,7 @@ impl ChannelService {
                 "module_enabled",
             )
             .into_tuple::<(bool, bool)>()
-            .one(&self.db)
+            .one(connection)
             .await?;
         Ok(state.map(|(active, enabled)| active && enabled))
     }
@@ -1605,6 +1610,40 @@ impl ChannelService {
         }
     }
 
+    /// Commerce admission is an input to the channel-scoped Product index.
+    /// Use the existing Channel revision and sealed refresh in the binding transaction.
+    async fn publish_commerce_binding_refresh(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        channel_id: Uuid,
+    ) -> ChannelResult<()> {
+        if self.index_events.is_none() {
+            return Ok(());
+        }
+        if txn.get_database_backend() != DbBackend::Postgres {
+            return Err(
+                DbErr::Custom("SalesChannel Index publication requires PostgreSQL".into()).into(),
+            );
+        }
+
+        // The parent is already locked. Touch only the revision column so the
+        // owner trigger advances it without changing the route or its identity generation.
+        let changed = txn
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE channels SET index_revision = index_revision
+                 WHERE tenant_id = $1 AND id = $2",
+                [tenant_id.into(), channel_id.into()],
+            ))
+            .await?;
+        if changed.rows_affected() != 1 {
+            return Err(ChannelError::NotFound(channel_id));
+        }
+        self.publish_index_refresh(txn, tenant_id, channel_id, false)
+            .await
+    }
+
     pub async fn bind_module(
         &self,
         channel_id: Uuid,
@@ -1633,7 +1672,7 @@ impl ChannelService {
         // read-back runs in the same transaction, so a concurrent unbind cannot
         // delete the row between the upsert and the read and turn a successful
         // bind into a spurious storage error.
-        let (txn, _) = self.begin_channel_child_write(channel_id).await?;
+        let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
         // Decide replay under the same parent fence as every binding mutation.
         // Even a redundant UPSERT fires the durable invalidation triggers.
         let selection = channel_module_binding::Entity::find()
@@ -1654,6 +1693,9 @@ impl ChannelService {
                 )),
             )?;
         }
+        // An absent local binding and an enabled one both defer to the tenant.
+        let commerce_admission_changed = module_slug == "commerce"
+            && existing.as_ref().is_none_or(|row| row.is_enabled) != input.is_enabled;
         if let Some(existing) = existing
             && existing.is_enabled == input.is_enabled
             && settings
@@ -1699,6 +1741,10 @@ impl ChannelService {
             .one(&txn)
             .await?
             .ok_or(ChannelError::Database(DbErr::RecordNotInserted))?;
+        if commerce_admission_changed {
+            self.publish_commerce_binding_refresh(&txn, tenant_id, channel_id)
+                .await?;
+        }
         txn.commit().await?;
 
         Ok(to_channel_module_binding_response(model))
@@ -1725,7 +1771,7 @@ impl ChannelService {
         if binding_id.is_nil() {
             return Err(ChannelError::NotFound(binding_id));
         }
-        let (txn, _) = self.begin_channel_child_write(channel_id).await?;
+        let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
         let query = channel_module_binding::Entity::find_by_id(binding_id)
             .filter(channel_module_binding::Column::ChannelId.eq(channel_id));
         let binding = Self::lock_channel_child_selection(&txn, query)
@@ -1738,6 +1784,7 @@ impl ChannelService {
                 settings: binding.settings.clone(),
             })))?;
         }
+        let commerce_admission_changed = binding.module_slug == "commerce" && !binding.is_enabled;
         let response = to_channel_module_binding_response(binding);
         let deleted = channel_module_binding::Entity::delete_many()
             .filter(channel_module_binding::Column::Id.eq(binding_id))
@@ -1746,6 +1793,10 @@ impl ChannelService {
             .await?;
         if deleted.rows_affected == 0 {
             return Err(ChannelError::NotFound(binding_id));
+        }
+        if commerce_admission_changed {
+            self.publish_commerce_binding_refresh(&txn, tenant_id, channel_id)
+                .await?;
         }
         txn.commit().await?;
         Ok(response)

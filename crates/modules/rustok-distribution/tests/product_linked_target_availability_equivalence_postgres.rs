@@ -233,40 +233,8 @@ async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
     use rustok_distribution::product_index::attribute_terms::variant_axis_scope;
     use rustok_product_ports::{ProductVariantAxisSelection, VariantAxisValueInput};
 
-    seed_m8_variant_and_translation(&database.writer).await?;
-    let [color, axis, red, blue, green, red_value, blue_value] =
-        [601, 602, 603, 604, 605, 606, 607].map(Uuid::from_u128);
-    database.writer.execute_unprepared(&format!(
-        r#"
-        BEGIN;
-        INSERT INTO product_attributes (id, tenant_id, code, value_type, scope, is_filterable)
-            VALUES ('{color}', '{TENANT_ID}', 'color', 'select', 'both', TRUE);
-        INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code) VALUES
-            ('{red}', '{TENANT_ID}', '{color}', 'red'),
-            ('{blue}', '{TENANT_ID}', '{color}', 'blue'),
-            ('{green}', '{TENANT_ID}', '{color}', 'green');
-        INSERT INTO product_variant_axes (id, tenant_id, product_id, attribute_id, position)
-            VALUES ('{axis}', '{TENANT_ID}', '{PRODUCT_A_ID}', '{color}', 1);
-        INSERT INTO product_variant_axis_values (id, tenant_id, axis_id, option_id, position) VALUES
-            ('{}', '{TENANT_ID}', '{axis}', '{red}', 0),
-            ('{}', '{TENANT_ID}', '{axis}', '{blue}', 1),
-            ('{}', '{TENANT_ID}', '{axis}', '{green}', 2);
-        INSERT INTO product_variant_attribute_values (id, tenant_id, variant_id, attribute_id) VALUES
-            ('{red_value}', '{TENANT_ID}', '{VARIANT_A_ID}', '{color}'),
-            ('{blue_value}', '{TENANT_ID}', '{EXTRA_VARIANT_ID}', '{color}');
-        INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id) VALUES
-            ('{TENANT_ID}', '{red_value}', '{red}'),
-            ('{TENANT_ID}', '{blue_value}', '{blue}');
-        COMMIT;
-        "#, Uuid::from_u128(608), Uuid::from_u128(609), Uuid::from_u128(610)
-    )).await?;
-    let [category, category_mode, color_binding, size_binding] =
-        [611, 612, 613, 614].map(Uuid::from_u128);
-    let [size, small, large] = [501, 503, 504].map(Uuid::from_u128);
-    // Use the real Taxonomy owner and Product's current effective form. Raw
-    // axis terms alone are not sufficient evidence of query admission.
-    seed_axis_query_category(database, category, category_mode, color_binding,
-        size_binding, color, size).await?;
+    let [color, size, red, blue, green, small, large, color_binding, _] =
+        seed_sparse_axis_fixture(database).await?;
 
     let runtime = build_runtime(database).await?;
     run_scheduler_until_idle(&runtime.scheduler, 40).await?;
@@ -366,14 +334,13 @@ async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
     let current = load_axis_variant_delivery(&runtime, EXTRA_VARIANT_ID).await?;
     let current_revision = current.mutation().source_version();
     assert!(current_revision > old_revision);
-    for selection in [blue_large.clone(), blue_small.clone()] {
+    // Linked admission requires the full current Variant set. A matching,
+    // unchanged Red SKU cannot make an incomplete Product result exact.
+    for selection in [blue_large.clone(), blue_small.clone(), red_small.clone()] {
         assert_ids_ordered(execute_axis_query_in_snapshot(
             &port, catalog.clone(), base_product_query()?, selection, None,
         ).await?, &[], 0);
     }
-    assert_ids_ordered(execute_axis_query_in_snapshot(
-        &port, catalog.clone(), base_product_query()?, red_small.clone(), None,
-    ).await?, &[PRODUCT_A_ID], 1);
 
     assert_eq!(
         runtime.mutations.apply(runtime.schemas.registry(), &current).await?,
@@ -393,6 +360,9 @@ async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
     ).await?, &[], 0);
     assert_ids_ordered(execute_axis_query_in_snapshot(
         &port, catalog.clone(), base_product_query()?, blue_small.clone(), None,
+    ).await?, &[PRODUCT_A_ID], 1);
+    assert_ids_ordered(execute_axis_query_in_snapshot(
+        &port, catalog.clone(), base_product_query()?, red_small, None,
     ).await?, &[PRODUCT_A_ID], 1);
     let small_only = ProductVariantAxisSelection::try_from(vec![pair(size, small)])?;
     // Both SKUs now match Small; root count and identity must still be one.
@@ -441,6 +411,2357 @@ async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
     Ok(())
 }
 
+async fn seed_sparse_axis_fixture(database: &TestDatabase) -> TestResult<[Uuid; 9]> {
+    seed_m8_variant_and_translation(&database.writer).await?;
+    let [color, axis, red, blue, green, red_value, blue_value] =
+        [601, 602, 603, 604, 605, 606, 607].map(Uuid::from_u128);
+    database.writer.execute_unprepared(&format!(
+        r#"
+        BEGIN;
+        INSERT INTO product_attributes (id, tenant_id, code, value_type, scope, is_filterable)
+            VALUES ('{color}', '{TENANT_ID}', 'color', 'select', 'both', TRUE);
+        INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code) VALUES
+            ('{red}', '{TENANT_ID}', '{color}', 'red'),
+            ('{blue}', '{TENANT_ID}', '{color}', 'blue'),
+            ('{green}', '{TENANT_ID}', '{color}', 'green');
+        INSERT INTO product_variant_axes (id, tenant_id, product_id, attribute_id, position)
+            VALUES ('{axis}', '{TENANT_ID}', '{PRODUCT_A_ID}', '{color}', 1);
+        INSERT INTO product_variant_axis_values (id, tenant_id, axis_id, option_id, position) VALUES
+            ('{}', '{TENANT_ID}', '{axis}', '{red}', 0),
+            ('{}', '{TENANT_ID}', '{axis}', '{blue}', 1),
+            ('{}', '{TENANT_ID}', '{axis}', '{green}', 2);
+        INSERT INTO product_variant_attribute_values (id, tenant_id, variant_id, attribute_id) VALUES
+            ('{red_value}', '{TENANT_ID}', '{VARIANT_A_ID}', '{color}'),
+            ('{blue_value}', '{TENANT_ID}', '{EXTRA_VARIANT_ID}', '{color}');
+        INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id) VALUES
+            ('{TENANT_ID}', '{red_value}', '{red}'),
+            ('{TENANT_ID}', '{blue_value}', '{blue}');
+        COMMIT;
+        "#, Uuid::from_u128(608), Uuid::from_u128(609), Uuid::from_u128(610)
+    )).await?;
+    let [category, category_mode, color_binding, size_binding] =
+        [611, 612, 613, 614].map(Uuid::from_u128);
+    let [size, small, large] = [501, 503, 504].map(Uuid::from_u128);
+    // Use the real Taxonomy owner and Product's current effective form. Raw
+    // axis terms alone are not sufficient evidence of query admission.
+    seed_axis_query_category(
+        database,
+        category,
+        category_mode,
+        color_binding,
+        size_binding,
+        color,
+        size,
+    )
+    .await?;
+    Ok([
+        color,
+        size,
+        red,
+        blue,
+        green,
+        small,
+        large,
+        color_binding,
+        category,
+    ])
+}
+
+#[cfg(all(
+    feature = "mod-pricing",
+    feature = "mod-inventory",
+    feature = "mod-region"
+))]
+#[tokio::test]
+#[ignore = "requires an isolated RUSTOK_INDEX_TEST_DATABASE_URL PostgreSQL database"]
+async fn product_search_rebuild_and_events_use_real_catalog_facts() -> TestResult<()> {
+    let database = TestDatabase::setup()
+        .await?
+        .ok_or("explicit test database required")?;
+    let outcome = run_product_search_catalog_evidence(&database, false).await;
+    let cleanup = database.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+#[cfg(all(
+    feature = "mod-pricing",
+    feature = "mod-inventory",
+    feature = "mod-region"
+))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "local load probe; requires an isolated RUSTOK_INDEX_TEST_DATABASE_URL"]
+async fn named_product_search_local_load() -> TestResult<()> {
+    let database = TestDatabase::setup()
+        .await?
+        .ok_or("explicit test database required")?;
+    let outcome = run_product_search_catalog_evidence(&database, true).await;
+    let cleanup = database.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+#[cfg(all(
+    feature = "mod-pricing",
+    feature = "mod-inventory",
+    feature = "mod-region"
+))]
+async fn run_product_search_catalog_evidence(
+    database: &TestDatabase,
+    load_probe: bool,
+) -> TestResult<()> {
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use rustok_channel_ports::{
+        CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector, ReadChannelPublicModule,
+    };
+    use rustok_core::{
+        ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleRuntimeExtensions,
+        RusToKModule,
+    };
+    use rustok_events::{DomainEvent, EventEnvelope};
+    use rustok_product::{InitialPrice, ProductCatalogReadRuntime, ProductModule};
+    use rustok_search::{
+        PgSearchEngine, SearchAttributeFilter, SearchAudienceDocumentScope, SearchEngine,
+        SearchModule, SearchNativeProjectionScopes, SearchQuery, SearchRankingProfile,
+    };
+    use sea_orm::{AccessMode, IsolationLevel, TransactionTrait};
+    use serde_json::Value;
+    use std::{collections::BTreeMap, sync::Arc};
+
+    let [color, size, red, blue, green, small, large, _, category] =
+        seed_sparse_axis_fixture(database).await?;
+    let weight = Uuid::from_u128(701);
+    let root_color = Uuid::from_u128(705);
+    database.writer.execute_unprepared(&format!(r#"
+        UPDATE products SET status = 'active', published_at = now(), metadata = '{{}}'::jsonb
+        WHERE tenant_id = '{TENANT_ID}';
+        -- Product A alone crosses the owner source's 16-copy page size.
+        INSERT INTO product_translations (id, product_id, tenant_id, locale, title, handle)
+        SELECT gen_random_uuid(), '{PRODUCT_A_ID}', '{TENANT_ID}', locale,
+               'Localized Product A', CONCAT('product-a-', locale)
+        FROM unnest(ARRAY['ar','cs','da','de','el','es','fi','fr','he','hi','ja','ko','nl','pl','pt']) locale;
+        INSERT INTO product_attributes
+            (id, tenant_id, code, value_type, scope, is_filterable, is_sortable)
+        VALUES ('{weight}', '{TENANT_ID}', 'weight', 'integer', 'product', TRUE, TRUE);
+        INSERT INTO category_attributes (id, tenant_id, category_id, attribute_id)
+        VALUES ('00000000-0000-0000-0000-000000000702', '{TENANT_ID}', '{category}', '{weight}');
+        INSERT INTO product_attribute_values (id, tenant_id, product_id, attribute_id, value_integer)
+        VALUES ('00000000-0000-0000-0000-000000000703', '{TENANT_ID}', '{PRODUCT_A_ID}', '{weight}', 10),
+               ('00000000-0000-0000-0000-000000000704', '{TENANT_ID}', '{PRODUCT_B_ID}', '{weight}', 2);
+        INSERT INTO product_attribute_values (id, tenant_id, product_id, attribute_id)
+        VALUES ('{root_color}', '{TENANT_ID}', '{PRODUCT_A_ID}', '{color}');
+        INSERT INTO product_attribute_value_options (tenant_id, value_id, option_id)
+        VALUES ('{TENANT_ID}', '{root_color}', '{green}');
+    "#)).await?;
+
+    // Search uses pg_trgm from the disposable database, not from the tenant fixture schema.
+    database
+        .control
+        .execute_unprepared("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
+        .await?;
+    database
+        .migration
+        .execute_unprepared(&format!(
+            r#"SET search_path TO "{}", public"#,
+            database.schema_name
+        ))
+        .await?;
+    let manager = SchemaManager::new(&database.migration);
+    for migration in rustok_region::migrations::migrations()
+        .into_iter()
+        .chain(rustok_pricing::migrations::migrations())
+        // This catalog-only profile needs the real stock tables and their
+        // tenant invariants, not Order-dependent checkout triggers.
+        .chain(
+            rustok_inventory::migrations::migrations()
+                .into_iter()
+                .take_while(|step| {
+                    step.name() != "m20260713_000019_reserve_checkout_order_inventory"
+                }),
+        )
+        .chain(rustok_outbox::OutboxModule.migrations())
+        .chain(SearchModule.migrations())
+    {
+        migration
+            .up(&manager)
+            .await
+            .map_err(|error| std::io::Error::other(format!("{}: {error}", migration.name())))?;
+    }
+    database
+        .query
+        .execute_unprepared(&format!(
+            r#"SET search_path TO "{}", public"#,
+            database.schema_name
+        ))
+        .await?;
+
+    let retired = database
+        .query
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT to_regclass('index_product_categories') IS NULL
+            AND to_regclass('index_product_attribute_values') IS NULL AS absent",
+        ))
+        .await?
+        .ok_or("missing schema proof")?;
+    assert!(retired.try_get::<bool>("", "absent")?);
+
+    let events = rustok_core::events::TransactionalEventBus::new(Arc::new(
+        rustok_outbox::OutboxTransport::new(database.work.clone()),
+    ));
+    let pricing =
+        rustok_pricing::in_process_product_pricing_port(database.work.clone(), events.clone());
+    let inventory =
+        rustok_inventory::in_process_product_inventory_port(database.work.clone(), events.clone());
+    let taxonomy = rustok_distribution::in_process_product_taxonomy_port(database.work.clone());
+    let txn = database.writer.begin().await?;
+    pricing
+        .create_initial_prices_in_tx(
+            &txn,
+            TENANT_ID,
+            Uuid::from_u128(710),
+            vec![
+                InitialPrice {
+                    variant_id: VARIANT_A_ID,
+                    channel_id: None,
+                    channel_slug: None,
+                    currency_code: "USD".into(),
+                    amount: rust_decimal::Decimal::from(25),
+                    compare_at_amount: None,
+                },
+                InitialPrice {
+                    variant_id: VARIANT_A_ID,
+                    channel_id: Some(CHANNEL_A_ID),
+                    channel_slug: Some("alpha".into()),
+                    currency_code: "USD".into(),
+                    amount: rust_decimal::Decimal::from(19),
+                    compare_at_amount: None,
+                },
+            ],
+        )
+        .await?;
+    txn.commit().await?;
+    let [location, item, level] = [711, 712, 713].map(Uuid::from_u128);
+    database
+        .writer
+        .execute_unprepared(&format!(
+            r#"
+        INSERT INTO stock_locations (id, tenant_id)
+        VALUES ('{location}', '{TENANT_ID}');
+        INSERT INTO inventory_items (id, variant_id)
+        VALUES ('{item}', '{VARIANT_A_ID}');
+        INSERT INTO inventory_levels (id, inventory_item_id, location_id, stocked_quantity)
+        VALUES ('{level}', '{item}', '{location}', 5);
+    "#
+        ))
+        .await?;
+    let mut extensions = ModuleRuntimeExtensions::default();
+    ProductModule.register_runtime_extensions(&mut extensions)?;
+    extensions.insert(SearchNativeProjectionScopes {
+        content: false,
+        product: true,
+    });
+    extensions.insert(ProductCatalogReadRuntime::in_process_with_collaborators(
+        database.work.clone(),
+        events,
+        Some(pricing.clone()),
+        Some(inventory.clone()),
+        Some(taxonomy),
+    ));
+    let mut listeners = ModuleEventListenerRegistry::new();
+    SearchModule.register_event_listeners(
+        &mut listeners,
+        &ModuleEventListenerContext {
+            db: database.work.clone(),
+            extensions: &extensions,
+        },
+    );
+    let handler = listeners
+        .into_handlers()
+        .into_iter()
+        .next()
+        .ok_or("Search listener missing")?;
+    let envelope = |event| EventEnvelope::new(TENANT_ID, None, event);
+    let rebuild = envelope(DomainEvent::ReindexRequested {
+        target_type: "source:commerce".into(),
+        target_id: None,
+    });
+    assert!(handler.handles(&rebuild.event));
+    handler.handle(&rebuild).await?;
+
+    let engine = PgSearchEngine::new(database.query.clone());
+    let query = SearchQuery {
+        tenant_id: Some(TENANT_ID),
+        locale: Some("en".into()),
+        channel_id: None,
+        original_query: "Product".into(),
+        query: "Product".into(),
+        ranking_profile: SearchRankingProfile::Catalog,
+        preset_key: None,
+        limit: 1,
+        offset: 0,
+        published_only: true,
+        entity_types: vec!["product".into()],
+        source_modules: vec!["commerce".into()],
+        statuses: Vec::new(),
+        category_ids: Vec::new(),
+        tag: None,
+        attribute_filters: Vec::new(),
+        sort_attribute_code: Some("weight".into()),
+        sort_desc: false,
+    };
+    let first = engine.search(query.clone()).await?;
+    assert_eq!(first.total, 2);
+    assert_eq!(first.items[0].id, PRODUCT_B_ID);
+    let second = engine
+        .search(SearchQuery {
+            offset: 1,
+            ..query.clone()
+        })
+        .await?;
+    assert_eq!(second.total, 2);
+    assert_eq!(second.items[0].id, PRODUCT_A_ID);
+    let scoped = SearchQuery {
+        category_ids: vec![category],
+        attribute_filters: vec![SearchAttributeFilter {
+            attribute_code: "weight".into(),
+            values: Vec::new(),
+            min: Some("9".into()),
+            max: Some("12".into()),
+        }],
+        ..query.clone()
+    };
+    let selected = engine.search(scoped.clone()).await?;
+    assert_eq!(selected.total, 1);
+    assert_eq!(selected.items[0].id, PRODUCT_A_ID);
+    let payload = &selected.items[0].payload;
+    assert_eq!(payload["price_min"], "25");
+    assert_eq!(payload["in_stock"], true);
+    let commerce = payload["variant_commerce"]
+        .as_array()
+        .ok_or("missing SKU commerce facts")?;
+    let in_stock = commerce
+        .iter()
+        .filter(|facts| facts["has_channel_stock"] == true)
+        .map(|facts| facts["variant_id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(in_stock, [VARIANT_A_ID.to_string()]);
+    let values = payload["attribute_values"]
+        .as_array()
+        .ok_or("missing Product values")?;
+    let option_key =
+        |attribute, option| rustok_product::product_attribute_option_term(attribute, option);
+    let red_key = option_key(color, red)?;
+    let blue_key = option_key(color, blue)?;
+    let green_key = option_key(color, green)?;
+    let small_key = option_key(size, small)?;
+    let large_key = option_key(size, large)?;
+    let terms = |values: &[Value], variant: Uuid| {
+        let variant = variant.to_string();
+        values
+            .iter()
+            .filter(|value| value["variant_id"].as_str() == Some(variant.as_str()))
+            .filter_map(|value| value["value_key"].as_str().map(str::to_owned))
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(
+        terms(values, VARIANT_A_ID),
+        BTreeSet::from([red_key.clone(), small_key.clone()])
+    );
+    assert_eq!(
+        terms(values, EXTRA_VARIANT_ID),
+        BTreeSet::from([blue_key.clone(), large_key.clone()])
+    );
+    assert!(values.iter().any(|value| value["variant_id"].is_null()
+        && value["value_key"].as_str() == Some(green_key.as_str())));
+    let color_facet = selected
+        .facets
+        .iter()
+        .find(|facet| facet.name == "attr:color")
+        .ok_or("missing Product-level color facet")?;
+    assert_eq!(color_facet.buckets.len(), 1);
+    assert_eq!(color_facet.buckets[0].value, green_key);
+    assert!(
+        !selected
+            .facets
+            .iter()
+            .any(|facet| facet.name == "attr:size")
+    );
+    let root_filter = |attribute_code: &str, key: String| SearchAttributeFilter {
+        attribute_code: attribute_code.into(),
+        values: vec![key],
+        min: None,
+        max: None,
+    };
+    // The unscoped filter is for Product fields, not for variant axes. A
+    // separate variant contract must correlate both axes to one SKU.
+    let root_color_query = SearchQuery {
+        attribute_filters: vec![root_filter("color", green_key)],
+        ..query.clone()
+    };
+    assert_eq!(engine.search(root_color_query.clone()).await?.total, 1);
+    let impossible_unscoped = SearchQuery {
+        attribute_filters: vec![
+            root_filter("color", red_key),
+            root_filter("size", large_key),
+        ],
+        ..query.clone()
+    };
+    assert_eq!(engine.search(impossible_unscoped).await?.total, 0);
+    assert!(selected.facets.iter().any(|facet| {
+        facet.name == "attr:weight"
+            && facet
+                .buckets
+                .iter()
+                .any(|bucket| bucket.label.as_deref() == Some("10") && bucket.count == 1)
+    }));
+
+    let admitted = SearchAudienceDocumentScope::new(
+        vec!["commerce".into()],
+        vec![
+            ("commerce".into(), PRODUCT_A_ID),
+            ("commerce".into(), PRODUCT_B_ID),
+        ],
+    )?;
+    let denied = SearchAudienceDocumentScope::new(vec!["commerce".into()], Vec::new())?;
+    let axis_catalog = Arc::new(
+        rustok_product::CatalogService::new(
+            database.query.clone(),
+            rustok_core::events::TransactionalEventBus::read_only(),
+        )
+        .with_pricing_port(pricing.clone())
+        .with_inventory_port(inventory)
+        .with_taxonomy_port(rustok_distribution::in_process_product_taxonomy_port(
+            database.query.clone(),
+        )),
+    );
+    let red_small = [(color, red), (size, small)];
+    let blue_large = [(color, blue), (size, large)];
+    let blue_small = [(color, blue), (size, small)];
+    for (pairs, expected) in [
+        (&[(color, red), (size, large)][..], 0),
+        (&red_small[..], 1),
+        (&blue_large[..], 1),
+        (&[(color, green)][..], 0),
+        (&[(color, red), (color, blue), (color, red)][..], 1),
+    ] {
+        let result =
+            search_catalog_axes(&engine, &axis_catalog, scoped.clone(), &admitted, pairs).await?;
+        assert_eq!(result.total, expected, "axis pairs {pairs:?}");
+        assert_eq!(result.items.len() as u64, expected);
+        if expected == 1 {
+            assert_eq!(result.items[0].id, PRODUCT_A_ID);
+            assert_eq!(result.facets, selected.facets);
+        }
+    }
+    let paged = search_catalog_axes(
+        &engine,
+        &axis_catalog,
+        SearchQuery {
+            offset: 1,
+            ..query.clone()
+        },
+        &admitted,
+        &[(color, red), (color, blue)],
+    )
+    .await?;
+    assert_eq!(paged.total, 1);
+    assert!(paged.items.is_empty());
+    let typo = search_catalog_axes(
+        &engine,
+        &axis_catalog,
+        SearchQuery {
+            query: "Prodduct".into(),
+            original_query: "Prodduct".into(),
+            ..query.clone()
+        },
+        &admitted,
+        &red_small,
+    )
+    .await?;
+    assert_eq!(typo.total, 1);
+    assert_eq!(typo.items[0].id, PRODUCT_A_ID);
+    assert_eq!(
+        search_catalog_axes(&engine, &axis_catalog, query.clone(), &denied, &red_small)
+            .await?
+            .total,
+        0
+    );
+    assert!(
+        search_catalog_axes(
+            &engine,
+            &axis_catalog,
+            query.clone(),
+            &SearchAudienceDocumentScope::default(),
+            &red_small
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        search_catalog_axes(
+            &engine,
+            &axis_catalog,
+            SearchQuery {
+                channel_id: Some(CHANNEL_A_ID),
+                ..query.clone()
+            },
+            &admitted,
+            &red_small
+        )
+        .await
+        .is_err()
+    );
+
+    let empty = search_catalog_axes(&engine, &axis_catalog, query.clone(), &admitted, &[]).await?;
+    assert_eq!(empty.total, 2);
+    let unknown = search_catalog_axes(
+        &engine,
+        &axis_catalog,
+        query.clone(),
+        &admitted,
+        &[(color, Uuid::from_u128(9999))],
+    )
+    .await
+    .expect_err("an unknown option is an invalid selection, not an empty page");
+    assert!(matches!(
+        unknown.downcast_ref::<rustok_core::Error>(),
+        Some(rustok_core::Error::Validation(_)),
+    ));
+
+    let red_facets = search_catalog_axis_facets(
+        &engine,
+        &axis_catalog,
+        root_color_query.clone(),
+        &admitted,
+        &[(color, red)],
+        &[size, color],
+    )
+    .await?;
+    assert_eq!(red_facets.total, 1); // Product root Green is independent of Variant Red.
+    assert_eq!(
+        axis_buckets(&red_facets, color),
+        BTreeSet::from([(red, 1), (blue, 1)])
+    );
+    assert_eq!(
+        axis_buckets(&red_facets, size),
+        BTreeSet::from([(small, 1)])
+    );
+    assert!(
+        red_facets
+            .facets
+            .iter()
+            .any(|group| group.name == "attr:color")
+    );
+
+    // Each impossible branch becomes useful by removing only that axis.
+    // Facets still work when the fully filtered page has no products.
+    let impossible = search_catalog_axis_facets(
+        &engine,
+        &axis_catalog,
+        scoped.clone(),
+        &admitted,
+        &[(color, red), (size, large)],
+        &[color, size],
+    )
+    .await?;
+    assert_eq!(impossible.total, 0);
+    assert!(impossible.items.is_empty());
+    assert_eq!(
+        axis_buckets(&impossible, color),
+        BTreeSet::from([(blue, 1)])
+    );
+    assert_eq!(
+        axis_buckets(&impossible, size),
+        BTreeSet::from([(small, 1)])
+    );
+
+    let denied_facets = search_catalog_axis_facets(
+        &engine,
+        &axis_catalog,
+        scoped.clone(),
+        &denied,
+        &[],
+        &[color, size],
+    )
+    .await?;
+    assert!(axis_buckets(&denied_facets, color).is_empty());
+    assert!(axis_buckets(&denied_facets, size).is_empty());
+    let no_root_match = search_catalog_axis_facets(
+        &engine,
+        &axis_catalog,
+        SearchQuery {
+            attribute_filters: vec![root_filter("color", option_key(color, red)?)],
+            ..query.clone()
+        },
+        &admitted,
+        &[],
+        &[color, size],
+    )
+    .await?;
+    assert_eq!(no_root_match.total, 0);
+    assert!(axis_buckets(&no_root_match, color).is_empty());
+    assert!(axis_buckets(&no_root_match, size).is_empty());
+
+    let invalid_axis = search_catalog_axis_facets(
+        &engine,
+        &axis_catalog,
+        scoped.clone(),
+        &admitted,
+        &[],
+        &[Uuid::from_u128(9999)],
+    )
+    .await
+    .expect_err("an unknown facet axis is not an empty group");
+    assert!(matches!(
+        invalid_axis.downcast_ref::<rustok_core::Error>(),
+        Some(rustok_core::Error::Validation(_))
+    ));
+
+    // Revoke the effective category flag without telling Search. The indexed
+    // tuple still exists but current owner admission must withdraw it.
+    let color_binding = Uuid::from_u128(613);
+    for (visibility, expected) in [(r#"{"is_filterable":false}"#, 0), ("{}", 1)] {
+        database.writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE category_attributes SET visibility_overrides = $3::jsonb WHERE tenant_id = $1 AND id = $2",
+            [TENANT_ID.into(), color_binding.into(), visibility.into()],
+        )).await?;
+        assert_eq!(
+            search_catalog_axes(&engine, &axis_catalog, query.clone(), &admitted, &red_small)
+                .await?
+                .total,
+            expected
+        );
+        let facets = search_catalog_axis_facets(
+            &engine,
+            &axis_catalog,
+            query.clone(),
+            &admitted,
+            &[],
+            &[color, size],
+        )
+        .await?;
+        assert_eq!(axis_buckets(&facets, color).len() as u64, expected * 2);
+        assert_eq!(axis_buckets(&facets, size).len(), 2);
+    }
+
+    // A grant need not increment SKU revisions. Rebuild while Color is
+    // forbidden, then restore the policy without notifying Search. The live
+    // Red assignment exists again but the old snapshot lacks its pair.
+    for (visibility, rebuild_now) in [(r#"{"is_filterable":false}"#, true), ("{}", false)] {
+        database.writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE category_attributes SET visibility_overrides = $3::jsonb WHERE tenant_id = $1 AND id = $2",
+            [TENANT_ID.into(), color_binding.into(), visibility.into()],
+        )).await?;
+        if rebuild_now {
+            handler.handle(&rebuild).await?;
+        }
+    }
+    let missing_pair =
+        search_catalog_axes(&engine, &axis_catalog, query.clone(), &admitted, &red_small)
+            .await
+            .expect_err("restored schema permission needs current projected assignments");
+    assert!(
+        matches!(missing_pair.downcast_ref::<rustok_core::Error>(), Some(rustok_core::Error::External(message))
+        if message.contains("SKU projection is stale or incomplete"))
+    );
+    handler.handle(&rebuild).await?;
+    assert_eq!(
+        search_catalog_axes(&engine, &axis_catalog, query.clone(), &admitted, &red_small)
+            .await?
+            .total,
+        1
+    );
+
+    let old_variant_notice = envelope(DomainEvent::VariantUpdated {
+        variant_id: EXTRA_VARIANT_ID,
+        product_id: PRODUCT_A_ID,
+    });
+    reassign_fixture_axis_option(&database.writer, Uuid::from_u128(508), large, small).await?;
+    // The old indexed tuple must not answer while a current SKU revision
+    // is missing. This is a retryable failure, not an empty exact result.
+    let stale = search_catalog_axis_facets(
+        &engine,
+        &axis_catalog,
+        scoped.clone(),
+        &admitted,
+        &blue_large,
+        &[size],
+    )
+    .await
+    .expect_err("stale SKU coverage must not produce counts or facets");
+    assert!(
+        matches!(stale.downcast_ref::<rustok_core::Error>(), Some(rustok_core::Error::External(message))
+        if message.contains("SKU projection is stale or incomplete"))
+    );
+    let new_variant_notice = envelope(old_variant_notice.event.clone());
+    for message in [
+        &new_variant_notice,
+        &old_variant_notice,
+        &old_variant_notice,
+    ] {
+        assert!(handler.handles(&message.event));
+        handler.handle(message).await?;
+    }
+    assert_eq!(
+        search_catalog_axes(
+            &engine,
+            &axis_catalog,
+            query.clone(),
+            &admitted,
+            &blue_large
+        )
+        .await?
+        .total,
+        0
+    );
+    assert_eq!(
+        search_catalog_axes(
+            &engine,
+            &axis_catalog,
+            query.clone(),
+            &admitted,
+            &blue_small
+        )
+        .await?
+        .total,
+        1
+    );
+    let repeated_size = search_catalog_axis_facets(
+        &engine,
+        &axis_catalog,
+        SearchQuery {
+            offset: 1,
+            ..scoped.clone()
+        },
+        &admitted,
+        &[],
+        &[size],
+    )
+    .await?;
+    assert!(repeated_size.items.is_empty());
+    assert_eq!(
+        axis_buckets(&repeated_size, size),
+        BTreeSet::from([(small, 1)])
+    );
+
+    let updated = engine.search(scoped.clone()).await?;
+    let updated_values = updated.items[0].payload["attribute_values"]
+        .as_array()
+        .ok_or("missing updated values")?;
+    assert_eq!(
+        terms(updated_values, EXTRA_VARIANT_ID),
+        BTreeSet::from([blue_key, small_key])
+    );
+    handler.handle(&rebuild).await?;
+    assert_eq!(
+        engine.search(scoped.clone()).await?.items[0].payload,
+        updated.items[0].payload
+    );
+
+    database
+        .writer
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE products SET published_at = NULL WHERE tenant_id = $1 AND id = $2",
+            [TENANT_ID.into(), PRODUCT_A_ID.into()],
+        ))
+        .await?;
+    let withdrawal = envelope(DomainEvent::ProductDeleted {
+        product_id: PRODUCT_A_ID,
+    });
+    handler.handle(&withdrawal).await?;
+    assert_eq!(engine.search(scoped.clone()).await?.total, 0);
+    assert_eq!(
+        search_catalog_axes(
+            &engine,
+            &axis_catalog,
+            query.clone(),
+            &admitted,
+            &blue_small
+        )
+        .await?
+        .total,
+        0
+    );
+    database
+        .writer
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE products SET published_at = now() WHERE tenant_id = $1 AND id = $2",
+            [TENANT_ID.into(), PRODUCT_A_ID.into()],
+        ))
+        .await?;
+    handler.handle(&withdrawal).await?;
+    assert_eq!(engine.search(scoped).await?.total, 1);
+    let channel_scope = rustok_search_ports::embedded::ProductAxisReadScope {
+        tenant_id: TENANT_ID,
+        locale: "en".into(),
+        products: vec![PRODUCT_A_ID],
+    };
+    database.writer.execute_unprepared(&format!(r#"
+        UPDATE products SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["alpha","beta"]}}}}'::jsonb
+            WHERE tenant_id = '{TENANT_ID}' AND id = '{PRODUCT_A_ID}';
+        UPDATE stock_locations SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'::jsonb
+            WHERE tenant_id = '{TENANT_ID}' AND id = '{location}';
+    "#)).await?;
+    // The old neutral projection still exists, but the owner's current
+    // allowlist takes effect before ranking, totals, and facet self-exclusion.
+    let withheld = search_catalog_axis_facets(
+        &engine,
+        &axis_catalog,
+        query.clone(),
+        &admitted,
+        &blue_small,
+        &[size],
+    )
+    .await?;
+    assert_eq!(withheld.total, 0);
+    assert!(axis_buckets(&withheld, size).is_empty());
+    let old_projection_exists = engine.search(query.clone()).await?.total;
+    assert_eq!(old_projection_exists, 2);
+
+    let channel_owner = rustok_channel::ChannelService::new(database.writer.clone());
+    let module_read = rustok_channel::in_process_public_module_transaction_read_port();
+    let context = |tenant: Uuid| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("search"),
+            "en",
+            "axis-evidence",
+        )
+        .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+        .with_deadline(std::time::Duration::from_secs(2))
+    };
+    let module = |id: Uuid, slug: &str| ReadChannelPublicModule {
+        channel: ChannelPublicModuleSelector::IdAndSlug {
+            id,
+            slug: slug.into(),
+        },
+        module_slug: "commerce".into(),
+    };
+    let reindex = |id, channel: &str, locale: &str| {
+        let mut scoped = context(TENANT_ID).with_channel(channel);
+        scoped.locale = locale.into();
+        rustok_distribution::product_search::reindex_named_product_search_batch(
+            &database.work,
+            axis_catalog.clone(),
+            module_read.clone(),
+            scoped,
+            id,
+            &[PRODUCT_A_ID],
+        )
+    };
+    let stored = |channel_id: Uuid, locale: &str| {
+        database.query.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT document, channel_slug FROM search_product_channel_documents
+             WHERE tenant_id = $1 AND channel_id = $2 AND locale = $3 AND product_id = $4",
+            [TENANT_ID.into(), sea_orm::Value::from(channel_id), locale.to_owned().into(), PRODUCT_A_ID.into()],
+        ))
+    };
+    for (id, channel, locale) in [
+        (CHANNEL_A_ID, "alpha", "en"),
+        (CHANNEL_A_ID, "alpha", "fr"),
+        (CHANNEL_B_ID, "beta", "en"),
+        (CHANNEL_B_ID, "beta", "fr"),
+    ] {
+        assert_eq!(reindex(id, channel, locale).await?.present, 1);
+        let row = stored(id, locale).await?.ok_or("named copy was not persisted")?;
+        assert_eq!(row.try_get::<String>("", "channel_slug")?, channel);
+        let doc: Value = row.try_get("", "document")?;
+        assert_eq!(doc["locale"], locale);
+        assert_eq!(doc["is_public"], false);
+        assert_eq!(doc["payload"]["in_stock"], channel == "alpha");
+    }
+    assert_eq!(reindex(CHANNEL_B_ID, "beta", "ja-JP").await?.absent, 1);
+    assert!(stored(CHANNEL_B_ID, "ja-JP").await?.is_none());
+    assert_eq!(reindex(CHANNEL_B_ID, "beta", "en").await?.present, 1);
+
+    use rustok_search::product_channel_projection::{
+        ProductChannelProjectionScope, reindex_product_channel_batch,
+    };
+    let scope = ProductChannelProjectionScope {
+        tenant_id: TENANT_ID,
+        channel_id: CHANNEL_B_ID,
+        channel_slug: "beta".into(),
+        locale: "en".into(),
+    };
+    let fault = reindex_product_channel_batch(
+        &database.work,
+        &scope,
+        &[PRODUCT_A_ID, PRODUCT_B_ID],
+        |_, product_id| Box::pin(async move {
+            if product_id == PRODUCT_A_ID {
+                Ok(None)
+            } else {
+                Err(rustok_core::Error::External("fixture owner unavailable".into()))
+            }
+        }),
+    )
+    .await;
+    assert!(matches!(fault, Err(rustok_core::Error::External(_))));
+    assert!(stored(CHANNEL_B_ID, "en").await?.is_some());
+
+    // An obsolete request slug must not erase a valid copy for the UUID.
+    assert_eq!(reindex(CHANNEL_B_ID, "old-beta", "en").await?.absent, 1);
+    assert!(stored(CHANNEL_B_ID, "en").await?.is_some());
+
+    // Force the concurrent remover to hold the same scope fence. A contender
+    // that took its snapshot while blocked cannot restore the winning deletion.
+    let winner = database.writer.begin().await?;
+    let winner_pid = winner.query_one_raw(Statement::from_string(
+        DbBackend::Postgres, "SELECT pg_backend_pid() AS pid",
+    )).await?.ok_or("missing fixture backend PID")?.try_get::<i32>("", "pid")?;
+    for sql in [
+        "UPDATE search_product_channel_scopes SET generation = generation + 1
+         WHERE tenant_id = $1 AND channel_id = $2 AND locale = 'en'",
+        "DELETE FROM search_product_channel_documents
+         WHERE tenant_id = $1 AND channel_id = $2 AND locale = 'en' AND product_id = $3",
+    ] {
+        let mut values = vec![TENANT_ID.into(), CHANNEL_B_ID.into()];
+        if sql.starts_with("DELETE") {
+            values.push(PRODUCT_A_ID.into());
+        }
+        winner.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres, sql, values)).await?;
+    }
+    let contender_db = database.work.clone();
+    let contender_scope = scope.clone();
+    let contender = tokio::spawn(async move {
+        reindex_product_channel_batch(&contender_db, &contender_scope, &[PRODUCT_A_ID], |_, _| {
+            Box::pin(async { panic!("a stale contender must fail before reading the owner") })
+        }).await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let row = database.control.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                   WHERE datname = current_database() AND pid <> $1 AND $1 = ANY(pg_blocking_pids(pid))) AS waiting",
+                [winner_pid.into()],
+            )).await?.ok_or("missing fixture wait state")?;
+            if row.try_get::<bool>("", "waiting")? {
+                return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }).await??;
+    winner.commit().await?;
+    use rustok_core::resilience::retry::PostgresTransactionConflict;
+    let conflict = contender.await?.expect_err("concurrent refresh requires a fresh snapshot");
+    assert!(matches!(conflict, rustok_core::Error::Database(error)
+        if PostgresTransactionConflict::classify(DbBackend::Postgres, &error)
+            == Some(PostgresTransactionConflict::Serialization)));
+    assert!(stored(CHANNEL_B_ID, "en").await?.is_none());
+    assert_eq!(reindex(CHANNEL_B_ID, "beta", "en").await?.present, 1);
+
+    let owner_snapshot = database
+        .query
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    // Pin the Product snapshot before changing Channel on a different connection.
+    assert_eq!(
+        axis_catalog
+            .read_search_axis_witnesses_in(&owner_snapshot, &channel_scope, Some("alpha"))
+            .await?
+            .len(),
+        1
+    );
+    channel_owner
+        .bind_module(
+            CHANNEL_A_ID,
+            rustok_channel::BindChannelModuleInput {
+                module_slug: "commerce".into(),
+                is_enabled: false,
+                settings: None,
+            },
+        )
+        .await?;
+    let mut named_keys = BTreeSet::new();
+    for (id, channel, expected_stock, expected_price, locale) in [
+        (CHANNEL_A_ID, "alpha", true, "19", "en"),
+        (CHANNEL_A_ID, "alpha", true, "19", "fr"),
+        (CHANNEL_B_ID, "beta", false, "25", "en"),
+        (CHANNEL_B_ID, "beta", false, "25", "fr"),
+    ] {
+        let mut request = context(TENANT_ID).with_channel(channel);
+        request.locale = locale.into();
+        let copy = axis_catalog
+            .project_channel_search_copy_in(&owner_snapshot, &*module_read, request, PRODUCT_A_ID, id)
+            .await?
+            .ok_or("named-channel Product copy should be eligible")?;
+        assert_eq!((copy.channel_id(), copy.channel_slug()), (id, channel));
+        let document = copy.document();
+        assert!(named_keys.insert(document.document_key.clone()));
+        assert_eq!(document.document_key,
+            format!("commerce:product-channel:{TENANT_ID}:{PRODUCT_A_ID}:{id}:{locale}"));
+        assert_eq!(document.locale, locale);
+        assert!(!document.is_public);
+        if locale == "fr" {
+            assert_eq!(document.title, "Localized Product A");
+        }
+        let sku = document.payload["variant_commerce"].as_array().unwrap().iter()
+            .find(|sku| sku["variant_id"] == serde_json::json!(VARIANT_A_ID))
+            .ok_or("missing SKU in channel-specific document")?;
+        assert_eq!(sku["has_channel_stock"], expected_stock);
+        let amount: rust_decimal::Decimal =
+            serde_json::from_value(sku["channel_base_prices"][0]["amount"].clone())?;
+        assert_eq!(amount.normalize().to_string(), expected_price);
+    }
+    let mut absent_locale = context(TENANT_ID).with_channel("beta");
+    absent_locale.locale = "ja-JP".into(); // Only "ja" exists; no translated copy may be fabricated.
+    assert!(axis_catalog
+        .project_channel_search_copy_in(
+            &owner_snapshot, &*module_read, absent_locale, PRODUCT_A_ID, CHANNEL_B_ID,
+        )
+        .await?
+        .is_none());
+    owner_snapshot.rollback().await?;
+
+    let latest_snapshot = database
+        .query
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    assert!(
+        module_read
+            .is_public_module_available_in(
+                &latest_snapshot,
+                context(TENANT_ID),
+                module(CHANNEL_B_ID, "beta")
+            )
+            .await?
+    );
+    for (tenant, id, slug) in [
+        (TENANT_ID, CHANNEL_A_ID, "alpha"), // Explicit module withdrawal.
+        (TENANT_ID, CHANNEL_B_ID, "alpha"), // Foreign slug for this ID.
+        (Uuid::new_v4(), CHANNEL_B_ID, "beta"), // Foreign tenant.
+    ] {
+        assert!(
+            axis_catalog
+                .project_channel_search_copy_in(
+                    &latest_snapshot,
+                    &*module_read,
+                    context(tenant).with_channel(slug),
+                    PRODUCT_A_ID,
+                    id,
+                )
+                .await?
+                .is_none()
+        );
+    }
+    let mut ungranted = context(TENANT_ID);
+    ungranted.claims.clear();
+    assert_eq!(
+        module_read
+            .is_public_module_available_in(
+                &latest_snapshot,
+                ungranted,
+                module(CHANNEL_B_ID, "beta")
+            )
+            .await
+            .expect_err("Channel accepts only the granted service")
+            .kind,
+        PortErrorKind::Forbidden,
+    );
+    let mut unbounded = context(TENANT_ID);
+    unbounded.deadline_ms = None;
+    assert_eq!(
+        module_read
+            .is_public_module_available_in(
+                &latest_snapshot,
+                unbounded,
+                module(CHANNEL_B_ID, "beta")
+            )
+            .await
+            .expect_err("Channel requires a bounded deadline")
+            .kind,
+        PortErrorKind::Timeout,
+    );
+    latest_snapshot.rollback().await?;
+    for _ in 0..2 {
+        assert_eq!(reindex(CHANNEL_A_ID, "alpha", "en").await?.absent, 1);
+        assert!(stored(CHANNEL_A_ID, "en").await?.is_none());
+    }
+    assert!(stored(CHANNEL_A_ID, "fr").await?.is_some());
+    assert!(stored(CHANNEL_B_ID, "en").await?.is_some());
+    channel_owner
+        .set_channel_active(TENANT_ID, CHANNEL_B_ID, false)
+        .await?;
+    let latest_snapshot = database
+        .query
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    assert!(
+        !module_read
+            .is_public_module_available_in(
+                &latest_snapshot,
+                context(TENANT_ID),
+                module(CHANNEL_B_ID, "beta")
+            )
+            .await?
+    );
+    latest_snapshot.rollback().await?;
+    channel_owner.set_channel_active(TENANT_ID, CHANNEL_B_ID, true).await?;
+
+    database.writer.execute_unprepared(&format!(r#"
+        UPDATE products SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'::jsonb
+            WHERE tenant_id = '{TENANT_ID}' AND id = '{PRODUCT_A_ID}';
+    "#)).await?;
+    let owner_snapshot = database.query.begin().await?;
+    assert!(
+        axis_catalog
+            .read_search_axis_witnesses_in(&owner_snapshot, &channel_scope, Some("alpha"))
+            .await?
+            .contains_key(&PRODUCT_A_ID)
+    );
+    assert!(
+        axis_catalog
+            .read_search_axis_witnesses_in(&owner_snapshot, &channel_scope, Some("beta"))
+            .await?
+            .is_empty()
+    );
+    assert!(axis_catalog
+        .project_channel_search_copy_in(
+            &owner_snapshot, &*module_read, context(TENANT_ID).with_channel("beta"), PRODUCT_A_ID,
+            CHANNEL_B_ID,
+        )
+        .await?
+        .is_none()); // Channel is active; Product's own allowlist still denies this document.
+    owner_snapshot.rollback().await?;
+    assert_eq!(reindex(CHANNEL_B_ID, "beta", "en").await?.absent, 1);
+    assert!(stored(CHANNEL_B_ID, "en").await?.is_none());
+    assert!(stored(CHANNEL_B_ID, "fr").await?.is_some());
+    database
+        .writer
+        .execute_unprepared(&format!(
+            r#"
+        UPDATE products SET metadata = '{{}}'::jsonb
+            WHERE tenant_id = '{TENANT_ID}' AND id = '{PRODUCT_A_ID}';
+        UPDATE stock_locations SET metadata = '{{}}'::jsonb
+            WHERE tenant_id = '{TENANT_ID}' AND id = '{location}';
+    "#
+        ))
+        .await?;
+    database
+        .writer
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM search_documents WHERE tenant_id = $1 AND document_key = $2",
+            [
+                TENANT_ID.into(),
+                format!("commerce:product:{PRODUCT_B_ID}:en").into(),
+            ],
+        ))
+        .await?;
+    assert!(matches!(
+        search_catalog_axes(&engine, &axis_catalog, query.clone(), &admitted, &[]).await
+            .expect_err("a visible candidate with missing projection must not become a false exact count")
+            .downcast_ref::<rustok_core::Error>(),
+        Some(rustok_core::Error::External(message)) if message.contains("SKU projection is stale or incomplete")
+    ));
+    handler.handle(&rebuild).await?;
+    assert_eq!(
+        search_catalog_axes(
+            &engine,
+            &axis_catalog,
+            query.clone(),
+            &admitted,
+            &blue_small
+        )
+        .await?
+        .total,
+        1
+    );
+    let coverage =
+        rustok_search::SearchDiagnosticsService::snapshot(&database.query, TENANT_ID, &extensions)
+            .await?;
+    assert_eq!(
+        (
+            coverage.product_documents,
+            coverage.missing_documents,
+            coverage.orphaned_documents
+        ),
+        (18, 0, 0)
+    );
+    let named_rows = database.query.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT count(*) AS copies FROM search_documents
+         WHERE tenant_id = $1 AND document_key LIKE 'commerce:product-channel:%'",
+        [TENANT_ID.into()],
+    )).await?.ok_or("missing Search count")?;
+    assert_eq!(named_rows.try_get::<i64>("", "copies")?, 0);
+    assert!(stored(CHANNEL_A_ID, "fr").await?.is_some());
+    assert!(stored(CHANNEL_B_ID, "fr").await?.is_some());
+
+    // Add enough Beta-only Products to cross the 16-ID owner page boundary.
+    let late = Uuid::from_u128(0x816);
+    let late_axis = Uuid::from_u128(820);
+    let late_value = Uuid::from_u128(821);
+    database.writer.execute_unprepared(&format!(r#"
+        WITH extras AS (
+            INSERT INTO products (id, tenant_id, status, published_at, metadata)
+            SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid,
+                   '{TENANT_ID}', 'active', now(),
+                   '{{"channel_visibility":{{"allowed_channel_slugs":["beta"]}}}}'::jsonb
+            FROM generate_series(800, 816) n
+            RETURNING id, tenant_id
+        )
+        INSERT INTO product_translations (id, tenant_id, product_id, locale, title, handle)
+        SELECT gen_random_uuid(), tenant_id, id, 'en',
+               CASE WHEN id = '{late}' THEN 'Page boundary product specialneedle'
+                    ELSE 'Page boundary product' END, id::text
+        FROM extras;
+        INSERT INTO product_variants (id, product_id, tenant_id, sku)
+        SELECT gen_random_uuid(), id, tenant_id, id::text FROM products
+        WHERE tenant_id = '{TENANT_ID}'
+          AND id BETWEEN '00000000-0000-0000-0000-000000000800'
+                     AND '00000000-0000-0000-0000-000000000816';
+        BEGIN;
+        UPDATE products SET primary_category_id = '{category}' WHERE id = '{late}';
+        INSERT INTO product_variant_axes (id, tenant_id, product_id, attribute_id, position)
+            VALUES ('{late_axis}', '{TENANT_ID}', '{late}', '{color}', 0);
+        INSERT INTO product_variant_axis_values (id, tenant_id, axis_id, option_id, position)
+            VALUES (gen_random_uuid(), '{TENANT_ID}', '{late_axis}', '{red}', 0);
+        INSERT INTO product_variant_attribute_values (id, tenant_id, variant_id, attribute_id)
+            SELECT '{late_value}', '{TENANT_ID}', id, '{color}'
+            FROM product_variants WHERE product_id = '{late}';
+        INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id)
+            VALUES ('{TENANT_ID}', '{late_value}', '{red}');
+        COMMIT;
+    "#)).await?;
+    let rebuild_named = |slug: &str, locale: &str| {
+        let mut request = context(TENANT_ID).with_channel(slug);
+        request.locale = locale.into();
+        rustok_distribution::product_search::rebuild_named_product_search_scope(
+            &database.work, axis_catalog.clone(), module_read.clone(), request, CHANNEL_B_ID,
+        )
+    };
+    let beta_en_count = || async {
+        let row = database.query.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT count(*) AS copies FROM search_product_channel_documents
+             WHERE tenant_id = $1 AND channel_id = $2 AND locale = 'en'",
+            [TENANT_ID.into(), CHANNEL_B_ID.into()],
+        )).await?.ok_or("missing Beta document count")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(row.try_get::<i64>("", "copies")?)
+    };
+    assert_eq!(rebuild_named("beta", "en").await?.present, 19);
+    assert_eq!(beta_en_count().await?, 19);
+    let complete_with = |terms: &str, offset, limit, commerce| search_named_product_catalog(
+        &engine, axis_catalog.clone(), module_read.clone(),
+        context(TENANT_ID).with_channel("beta").with_deadline(std::time::Duration::from_secs(10)),
+        CHANNEL_B_ID,
+        NamedProductSearchInput {
+            query: SearchQuery {
+                channel_id: Some(CHANNEL_B_ID), query: terms.into(), original_query: terms.into(),
+                offset, limit, sort_attribute_code: None, ..query.clone()
+            },
+            candidates: NamedProductSearchCandidates::CompleteScope,
+            axis_pairs: vec![],
+            facet_axes: vec![color],
+        },
+        commerce,
+    );
+    let complete = |terms: &str, offset, limit| {
+        complete_with(terms, offset, limit, NamedProductCommerceFilter::default())
+    };
+    let unique = complete("specialneedle", 0, 1).await?;
+    assert_eq!(unique.total, 1);
+    assert_eq!(unique.items[0].id, late);
+    assert_eq!(axis_buckets(&unique, color), BTreeSet::from([(red, 1)]));
+    let page = complete("boundary", 0, 50).await?;
+    assert_eq!((page.total, page.items.len()), (17, 17));
+    assert_eq!(axis_buckets(&page, color), BTreeSet::from([(red, 1)]));
+    for (offset, index) in [(0, 0), (1, 1), (16, 16)] {
+        let partial = complete("boundary", offset, 1).await?;
+        assert_eq!(partial.total, 17);
+        assert_eq!(partial.items[0].id, page.items[index].id);
+        assert_eq!(axis_buckets(&partial, color), axis_buckets(&page, color));
+    }
+    assert!(complete("boundary", 17, 1).await?.items.is_empty());
+
+    // A late missing copy must fail closed, even when other rows look current.
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "DELETE FROM search_product_channel_documents
+         WHERE tenant_id = $1 AND channel_id = $2 AND locale = 'en' AND product_id = $3",
+        [TENANT_ID.into(), CHANNEL_B_ID.into(), late.into()],
+    )).await?;
+    assert!(matches!(complete("specialneedle", 0, 1).await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+    assert_eq!(rustok_distribution::product_search::reindex_named_product_search_batch(
+        &database.work, axis_catalog.clone(), module_read.clone(),
+        context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID, &[late],
+    ).await?.present, 1);
+
+    // Put the only matching SKU and its Price in the second Product admission
+    // batch. Fillers also participate in the global count for a broader query.
+    let filler_count = if load_probe { 493 } else { 96 };
+    let filler_start = if load_probe { 1600 } else { 600 };
+    let filler_end = filler_start + filler_count - 1;
+    database.writer.execute_unprepared(&format!(r#"
+        WITH filler AS (
+            INSERT INTO products (id, tenant_id, status, published_at)
+            SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid,
+                   '{TENANT_ID}', 'active', now() FROM generate_series({filler_start}, {filler_end}) n
+            RETURNING id, tenant_id
+        ), translations AS (
+            INSERT INTO product_translations (id, product_id, tenant_id, locale, title, handle)
+            SELECT gen_random_uuid(), id, tenant_id, 'en', 'Page boundary bulk product', id::text
+            FROM filler
+        )
+        INSERT INTO product_variants (id, product_id, tenant_id, sku)
+        SELECT gen_random_uuid(), id, tenant_id, id::text FROM filler;
+        INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+        SELECT gen_random_uuid(), id, 'USD', 300, 3 FROM product_variants
+        WHERE tenant_id = '{TENANT_ID}' AND product_id = '{late}';
+    "#)).await?;
+    let [alpha_stock, beta_stock, late_item] = std::array::from_fn(|_| Uuid::new_v4());
+    if !load_probe {
+        database.writer.execute_unprepared(&format!(r#"
+            INSERT INTO stock_locations (id, tenant_id, metadata) VALUES
+                ('{alpha_stock}', '{TENANT_ID}', '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'::jsonb),
+                ('{beta_stock}', '{TENANT_ID}', '{{"channel_visibility":{{"allowed_channel_slugs":["beta"]}}}}'::jsonb);
+            INSERT INTO inventory_items (id, variant_id)
+            SELECT '{late_item}', id FROM product_variants
+            WHERE tenant_id = '{TENANT_ID}' AND product_id = '{late}';
+            INSERT INTO inventory_levels (id, inventory_item_id, location_id, stocked_quantity) VALUES
+                (gen_random_uuid(), '{late_item}', '{alpha_stock}', 9),
+                (gen_random_uuid(), '{late_item}', '{beta_stock}', 2);
+        "#)).await?;
+    }
+    assert_eq!(rebuild_named("beta", "en").await?.present, 19 + filler_count);
+    if load_probe {
+        let mut scoped_query = query.clone();
+        scoped_query.channel_id = Some(CHANNEL_B_ID);
+        scoped_query.query = "boundary".into();
+        scoped_query.original_query = scoped_query.query.clone();
+        scoped_query.limit = 10;
+        scoped_query.sort_attribute_code = None;
+        return measure_named_search_load(
+            database, axis_catalog.clone(), module_read.clone(),
+            context(TENANT_ID).with_channel("beta").with_deadline(std::time::Duration::from_secs(15)),
+            scoped_query, color, red,
+        ).await;
+    }
+    let global = complete("boundary", 100, 10).await?;
+    assert_eq!((global.total, global.items.len()), (113, 10));
+    assert_eq!(axis_buckets(&global, color), BTreeSet::from([(red, 1)]));
+    let affordable = |in_stock_only| complete_with("boundary", 0, 1, NamedProductCommerceFilter {
+        in_stock_only,
+        price: Some(NamedProductPriceFilter::Effective {
+            region_id: None,
+            price_list_id: None,
+            quantity: 1,
+            bounds: NamedProductPriceBounds {
+                currency_code: "USD".into(), minimum_minor: Some(300), maximum_minor: Some(300),
+            },
+        }),
+    });
+    let available = affordable(true).await?;
+    assert_eq!((available.total, available.items[0].id), (1, late));
+    assert_eq!(axis_buckets(&available, color), BTreeSet::from([(red, 1)]));
+    // Withdrawing just Beta's location must not borrow Alpha stock, even
+    // though both locations point to the same SKU in the second Search batch.
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE inventory_levels SET stocked_quantity = 0 WHERE location_id = $1",
+        [beta_stock.into()],
+    )).await?;
+    assert!(matches!(affordable(true).await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+    assert_eq!(rustok_distribution::product_search::reindex_named_product_search_batch(
+        &database.work, axis_catalog.clone(), module_read.clone(),
+        context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID, &[late],
+    ).await?.present, 1);
+    assert_eq!(affordable(true).await?.total, 0);
+    assert_eq!(affordable(false).await?.total, 1);
+    let late_sku = database.writer.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM product_variants WHERE tenant_id = $1 AND product_id = $2",
+        [TENANT_ID.into(), late.into()],
+    )).await?.ok_or("missing late SKU")?.try_get::<Uuid>("", "id")?;
+    let txn = database.writer.begin().await?;
+    assert!(matches!(
+        pricing.load_storefront_base_prices_batch_in_tx(
+            &txn, TENANT_ID,
+            &std::collections::HashMap::from([(VARIANT_A_ID, PRODUCT_A_ID), (late_sku, PRODUCT_A_ID)]),
+            Some("beta"),
+        ).await,
+        Err(rustok_product::CommerceError::Conflict(_))
+    ));
+    txn.rollback().await?;
+
+    let base_exact = |currency: &str, minor| complete_with("boundary", 0, 1, NamedProductCommerceFilter {
+        in_stock_only: false,
+        price: Some(NamedProductPriceFilter::Base(NamedProductPriceBounds {
+            currency_code: currency.into(), minimum_minor: Some(minor), maximum_minor: Some(minor),
+        })),
+    });
+    assert_eq!(base_exact("USD", 300).await?.total, 1);
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, channel_id, channel_slug)
+         VALUES (gen_random_uuid(), $1, 'USD', 400, 4, $2, 'beta'),
+                (gen_random_uuid(), $1, 'EUR', 500, 5, NULL, NULL)",
+        [late_sku.into(), CHANNEL_B_ID.into()],
+    )).await?;
+    assert!(matches!(base_exact("USD", 400).await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+    assert_eq!(rustok_distribution::product_search::reindex_named_product_search_batch(
+        &database.work, axis_catalog.clone(), module_read.clone(),
+        context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID, &[late],
+    ).await?.present, 1);
+    assert_eq!(base_exact("USD", 300).await?.total, 0);
+    for (currency, amount) in [("USD", 400), ("EUR", 500)] {
+        let result = base_exact(currency, amount).await?;
+        assert_eq!((result.total, result.items[0].id), (1, late));
+    }
+
+    // The explicit category on a different Product must not leak across the
+    // batch. Do not change its primary category or its axis schema.
+    let member = Uuid::from_u128(0x600);
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO product_categories (tenant_id, product_id, category_id, assignment_kind)
+         VALUES ($1, $2, $3, 'navigation')",
+        [TENANT_ID.into(), member.into(), category.into()],
+    )).await?;
+    assert!(matches!(complete("boundary", 0, 1).await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+    assert_eq!(rustok_distribution::product_search::reindex_named_product_search_batch(
+        &database.work, axis_catalog.clone(), module_read.clone(),
+        context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID, &[member],
+    ).await?.present, 1);
+    let category_search = || search_named_product_catalog(
+        &engine, axis_catalog.clone(), module_read.clone(),
+        context(TENANT_ID).with_channel("beta").with_deadline(std::time::Duration::from_secs(10)),
+        CHANNEL_B_ID,
+        NamedProductSearchInput {
+            query: SearchQuery {
+                category_ids: vec![category], channel_id: Some(CHANNEL_B_ID),
+                query: "boundary".into(), original_query: "boundary".into(),
+                limit: 10, sort_attribute_code: None, ..query.clone()
+            },
+            candidates: NamedProductSearchCandidates::CompleteScope,
+            axis_pairs: vec![],
+            facet_axes: vec![color],
+        },
+        NamedProductCommerceFilter::default(),
+    );
+    let category_matches = category_search().await?;
+    assert_eq!(category_matches.total, 2);
+    assert_eq!(category_matches.items.iter().map(|hit| hit.id).collect::<BTreeSet<_>>(),
+        BTreeSet::from([late, member]));
+    // Same definition, different owner value IDs. The late Product's form
+    // admits the field through its primary category; the other is uncategorized
+    // for form resolution even though it has a navigation assignment.
+    let [finish, member_finish, late_finish] = std::array::from_fn(|_| Uuid::new_v4());
+    database.writer.execute_unprepared(&format!(r#"
+        INSERT INTO product_attributes (id, tenant_id, code, value_type, scope, is_localized, is_filterable)
+        VALUES ('{finish}', '{TENANT_ID}', 'finish', 'text', 'product', TRUE, TRUE);
+        INSERT INTO category_attributes (id, tenant_id, category_id, attribute_id)
+        VALUES (gen_random_uuid(), '{TENANT_ID}', '{category}', '{finish}');
+        INSERT INTO product_attribute_translations (id, attribute_id, locale, label, facet_label)
+        VALUES (gen_random_uuid(), '{finish}', 'en', 'Finish', 'Surface finish');
+        INSERT INTO product_attribute_values (id, tenant_id, product_id, attribute_id)
+        VALUES ('{member_finish}', '{TENANT_ID}', '{member}', '{finish}'),
+               ('{late_finish}', '{TENANT_ID}', '{late}', '{finish}');
+        INSERT INTO product_attribute_value_translations (id, value_id, locale, value_text)
+        VALUES (gen_random_uuid(), '{member_finish}', 'en', 'Matte'),
+               (gen_random_uuid(), '{member_finish}', 'fr', 'Mat'),
+               (gen_random_uuid(), '{late_finish}', 'en', 'Gloss');
+    "#)).await?;
+    assert!(matches!(category_search().await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+    let refresh_finish = |ids: &[Uuid]| {
+        let catalog = axis_catalog.clone();
+        let channel = module_read.clone();
+        let ids = ids.to_vec();
+        let database = &database.work;
+        let request = context(TENANT_ID).with_channel("beta");
+        async move {
+            rustok_distribution::product_search::reindex_named_product_search_batch(
+                database, catalog, channel, request, CHANNEL_B_ID, &ids,
+            ).await
+        }
+    };
+    let read_finishes = || async {
+        let result = category_search().await?;
+        assert_eq!(result.total, 2);
+        let mut finishes = BTreeMap::new();
+        for hit in result.items {
+            let attributes = hit.payload["attribute_values"].as_array().ok_or("missing Search attribute terms")?;
+            let term = attributes.iter()
+                .find(|term| term["attribute_code"] == "finish")
+                .ok_or("missing localized Surface finish")?;
+            assert_eq!(term["attribute_label"], "Surface finish");
+            assert!(term["variant_id"].is_null());
+            finishes.insert(hit.id, term["value_label"].as_str().ok_or("missing finish label")?.to_owned());
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(finishes)
+    };
+    assert_eq!(refresh_finish(&[member, late]).await?.present, 2);
+    assert_eq!(read_finishes().await?, BTreeMap::from([(member, "Matte".to_owned()), (late, "Gloss".to_owned())]));
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE product_attribute_value_translations SET value_text = 'Satin'
+         WHERE value_id = $1 AND locale = 'en'",
+        [member_finish.into()],
+    )).await?;
+    assert!(matches!(category_search().await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+    assert_eq!(refresh_finish(&[member]).await?.present, 1);
+    assert_eq!(read_finishes().await?, BTreeMap::from([(member, "Satin".to_owned()), (late, "Gloss".to_owned())]));
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE product_translations SET title = 'New second batch title' WHERE product_id = $1 AND locale = 'en'",
+        [late.into()],
+    )).await?;
+    assert!(matches!(complete("boundary", 0, 1).await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+    database.writer.execute_unprepared(&format!(r#"
+        DELETE FROM products WHERE tenant_id = '{TENANT_ID}'
+          AND id BETWEEN '00000000-0000-0000-0000-000000000600'
+                     AND '00000000-0000-0000-0000-000000000695';
+    "#)).await?;
+    assert_eq!(rebuild_named("beta", "en").await?.present, 19);
+
+    // The 512-candidate budget is a refusal, not a truncated exact result.
+    database.writer.execute_unprepared(&format!(r#"
+        WITH overflow AS (
+            INSERT INTO products (id, tenant_id, status, published_at)
+            SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid,
+                   '{TENANT_ID}', 'active', now() FROM generate_series(900, 1393) n
+            RETURNING id, tenant_id
+        )
+        INSERT INTO product_translations (id, product_id, tenant_id, locale, title, handle)
+        SELECT gen_random_uuid(), id, tenant_id, 'en', 'Overflow fixture', id::text FROM overflow;
+    "#)).await?;
+    assert!(matches!(complete("specialneedle", 0, 1).await,
+        Err(rustok_core::Error::External(message)) if message.contains("complete scope exceeds the read budget")));
+    database.writer.execute_unprepared(&format!(r#"
+        DELETE FROM products WHERE tenant_id = '{TENANT_ID}'
+          AND id BETWEEN '00000000-0000-0000-0000-000000000900'
+                     AND '00000000-0000-0000-0000-000000001393';
+    "#)).await?;
+    let failed_rebuild = rustok_search::product_channel_projection::rebuild_product_channel_scope(
+        &database.work,
+        &scope,
+        |_, after| Box::pin(async move {
+            if after.is_none() {
+                Ok((888..904).map(Uuid::from_u128).collect())
+            } else {
+                Err(rustok_core::Error::External("fixture second owner page unavailable".into()))
+            }
+        }),
+        |_, _| Box::pin(async { Ok(None) }),
+    )
+    .await;
+    assert!(matches!(failed_rebuild, Err(rustok_core::Error::External(_))));
+    assert_eq!(beta_en_count().await?, 19); // Nothing disappeared after the failed second page.
+    assert!(rebuild_named("old-beta", "en").await.is_err());
+    assert_eq!(beta_en_count().await?, 19);
+    assert_eq!(rebuild_named("beta", "fr").await?.present, 1);
+    let beta_ranked = |minimum_minor| search_named_product_catalog(
+        &engine, axis_catalog.clone(), module_read.clone(), context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID,
+        NamedProductSearchInput {
+            query: SearchQuery {
+                channel_id: Some(CHANNEL_B_ID), sort_attribute_code: None, ..query.clone()
+            },
+            candidates: NamedProductSearchCandidates::Cohort(vec![PRODUCT_A_ID]), axis_pairs: vec![(color, red)], facet_axes: vec![],
+        },
+        NamedProductCommerceFilter {
+            in_stock_only: false,
+            price: Some(NamedProductPriceFilter::Base(NamedProductPriceBounds {
+                currency_code: "USD".into(), minimum_minor: Some(minimum_minor), maximum_minor: Some(2500),
+            })),
+        },
+    );
+    // Beta uses USD 25 fallback versus Alpha's channel-specific USD 19.
+    assert_eq!(beta_ranked(2500).await?.total, 1);
+    database.writer.execute_unprepared(
+        "DELETE FROM product_translations WHERE product_id = '00000000-0000-0000-0000-000000000816'",
+    ).await?;
+    assert_eq!(rebuild_named("beta", "en").await?.present, 18);
+    assert_eq!(beta_en_count().await?, 18);
+
+    extensions.insert(rustok_distribution::product_search::named_product_search_event_listener(
+        database.work.clone(), axis_catalog.clone(), module_read.clone(),
+    ));
+    let mut listeners = ModuleEventListenerRegistry::new();
+    SearchModule.register_event_listeners(&mut listeners, &ModuleEventListenerContext {
+        db: database.work.clone(), extensions: &extensions,
+    });
+    let named = listeners.into_handlers().into_iter()
+        .find(|listener| listener.name() == "search_named_product_projection")
+        .ok_or("selected named Search event listener missing")?;
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE product_translations SET title = 'Refreshed named Product'
+         WHERE tenant_id = $1 AND product_id = $2 AND locale = 'en'",
+        [TENANT_ID.into(), PRODUCT_A_ID.into()],
+    )).await?;
+    let change = envelope(DomainEvent::ProductUpdated { product_id: PRODUCT_A_ID });
+    let delayed_deletion = envelope(DomainEvent::ProductDeleted { product_id: PRODUCT_A_ID });
+    assert!(named.handles(&change.event));
+    named.handle(&change).await?;
+    named.handle(&delayed_deletion).await?;
+    let beta_en: Value = stored(CHANNEL_B_ID, "en").await?
+        .ok_or("late deletion removed a current Product")?.try_get("", "document")?;
+    let beta_fr: Value = stored(CHANNEL_B_ID, "fr").await?
+        .ok_or("localized copy disappeared")?.try_get("", "document")?;
+    assert_eq!(beta_en["title"], "Refreshed named Product");
+    assert_eq!(beta_fr["title"], "Localized Product A");
+    assert_eq!(beta_en_count().await?, 18);
+
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE products SET published_at = NULL WHERE tenant_id = $1 AND id = $2",
+        [TENANT_ID.into(), PRODUCT_A_ID.into()],
+    )).await?;
+    named.handle(&delayed_deletion).await?;
+    named.handle(&change).await?;
+    assert!(stored(CHANNEL_B_ID, "en").await?.is_none());
+    assert!(stored(CHANNEL_B_ID, "fr").await?.is_none());
+    assert!(stored(CHANNEL_A_ID, "fr").await?.is_some()); // Not enrolled.
+    assert_eq!(beta_en_count().await?, 17);
+
+    use rustok_core::events::{AcknowledgedModuleDelivery, EventBus, EventDispatcher, EventTransport};
+    use rustok_events::{ContractEventEnvelope, SalesChannelIndexRefreshEvent};
+    let bus = EventBus::new();
+    let mut dispatcher = EventDispatcher::new(bus.clone());
+    dispatcher.register_boxed(named.clone());
+    let _dispatcher = dispatcher.start_with_contract_delivery()?;
+    let target = Arc::new(AcknowledgedModuleDelivery::new(bus)?);
+    let relay = rustok_outbox::OutboxRelay::new(database.source.clone(), target.clone());
+    let owner = rustok_channel::ChannelService::new(database.writer.clone()).with_index_events(
+        rustok_core::events::TransactionalEventBus::new(Arc::new(
+            rustok_outbox::OutboxTransport::new(database.work.clone()),
+        )),
+    );
+    let refresh = |source_version| ContractEventEnvelope::new(
+        TENANT_ID, None, SalesChannelIndexRefreshEvent {
+            channel_id: CHANNEL_B_ID, source_version,
+        },
+    );
+    assert!(target.publish_contract(refresh(i64::MAX as u64)?).await.is_err());
+    assert_eq!(beta_en_count().await?, 17);
+
+    use rustok_channel::{BindChannelModuleInput, BindingExpectation};
+    let binding = |slug: &str, is_enabled: bool, settings| BindChannelModuleInput {
+        module_slug: slug.into(),
+        is_enabled,
+        settings,
+    };
+    let revision = || async {
+        let row = database.query.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT index_revision FROM channels WHERE tenant_id = $1 AND id = $2",
+            [TENANT_ID.into(), CHANNEL_B_ID.into()],
+        )).await?.ok_or("missing Beta revision")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(row.try_get::<i64>("", "index_revision")?)
+    };
+    let refreshes = || async {
+        let row = database.query.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT count(*) AS total, count(dispatched_at) AS delivered FROM sys_events
+             WHERE tenant_id = $1 AND event_type = $2",
+            [TENANT_ID.into(), rustok_events::SALES_CHANNEL_INDEX_REFRESH_EVENT_TYPE.into()],
+        )).await?.ok_or("missing SalesChannel outbox count")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((
+            row.try_get::<i64>("", "total")?,
+            row.try_get::<i64>("", "delivered")?,
+        ))
+    };
+    let start_revision = revision().await?;
+    let explicitly_enabled = owner.bind_module(
+        CHANNEL_B_ID, binding("commerce", true, None),
+    ).await?;
+    owner.bind_module(
+        CHANNEL_B_ID, binding("commerce", true, Some(serde_json::json!({"display": "test"}))),
+    ).await?;
+    owner.remove_module_binding(CHANNEL_B_ID, explicitly_enabled.id).await?;
+    let unrelated = owner.bind_module(CHANNEL_B_ID, binding("blog", false, None)).await?;
+    owner.remove_module_binding(CHANNEL_B_ID, unrelated.id).await?;
+    assert_eq!(revision().await?, start_revision);
+    assert_eq!(refreshes().await?, (0, 0));
+
+    let unavailable_writer = rustok_channel::ChannelService::new(database.writer.clone())
+        .with_index_events(rustok_core::events::TransactionalEventBus::read_only());
+    assert!(unavailable_writer.bind_module(
+        CHANNEL_B_ID, binding("commerce", false, None),
+    ).await.is_err());
+    assert_eq!(revision().await?, start_revision);
+    assert_eq!(refreshes().await?, (0, 0));
+    assert_eq!(beta_en_count().await?, 17);
+
+    // A checked create proves the failed publisher rolled the binding back too.
+    let denied = owner.bind_module_checked(
+        CHANNEL_B_ID, binding(" Commerce ", false, None), Some(BindingExpectation::Missing),
+    ).await?;
+    assert_eq!(revision().await?, start_revision + 1);
+    // An exactly replayed write or stale expectation emits no further refresh.
+    assert_eq!(owner.bind_module(
+        CHANNEL_B_ID, binding("commerce", false, None),
+    ).await?, denied);
+    assert!(owner.bind_module_checked(
+        CHANNEL_B_ID, binding("commerce", true, None), Some(BindingExpectation::Missing),
+    ).await.is_err());
+    assert_eq!(revision().await?, start_revision + 1);
+    assert_eq!(refreshes().await?, (1, 0));
+    assert!(relay.process_pending_once(Some(100)).await? > 0);
+    assert_eq!(refreshes().await?, (1, 1));
+    assert_eq!(beta_en_count().await?, 0);
+    target.publish_contract(refresh(u64::try_from(start_revision)?)?).await?;
+    assert_eq!(beta_en_count().await?, 0);
+    assert!(stored(CHANNEL_A_ID, "fr").await?.is_some());
+
+    assert!(unavailable_writer.remove_module_binding(CHANNEL_B_ID, denied.id).await.is_err());
+    assert_eq!(revision().await?, start_revision + 1);
+    assert_eq!(refreshes().await?, (1, 1));
+    assert_eq!(beta_en_count().await?, 0);
+
+    drop(relay);
+    owner.remove_module_binding(CHANNEL_B_ID, denied.id).await?;
+    assert_eq!(revision().await?, start_revision + 2);
+    let relay = rustok_outbox::OutboxRelay::new(database.source.clone(), target.clone());
+    assert_eq!(refreshes().await?, (2, 1));
+    assert!(relay.process_pending_once(Some(100)).await? > 0);
+    assert_eq!(refreshes().await?, (2, 2));
+    assert_eq!(beta_en_count().await?, 17);
+    target.publish_contract(refresh(u64::try_from(start_revision + 1)?)?).await?;
+    assert_eq!(beta_en_count().await?, 17);
+
+    owner.set_channel_active(TENANT_ID, CHANNEL_B_ID, false).await?;
+    assert!(relay.process_pending_once(Some(100)).await? > 0);
+    assert_eq!(beta_en_count().await?, 0);
+    target.publish_contract(refresh(1)?).await?;
+    assert_eq!(beta_en_count().await?, 0);
+    assert!(stored(CHANNEL_A_ID, "fr").await?.is_some());
+
+    drop(relay);
+    owner.set_channel_active(TENANT_ID, CHANNEL_B_ID, true).await?;
+    let relay = rustok_outbox::OutboxRelay::new(database.source.clone(), target.clone());
+    assert!(relay.process_pending_once(Some(100)).await? > 0);
+    assert_eq!(beta_en_count().await?, 17);
+
+    // Public Channel commands keep slugs immutable. Model an operator repair
+    // of the stored route and deliver its authoritative Channel revision.
+    let repair = database.writer.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE channels SET slug = 'beta-corrected' WHERE tenant_id = $1 AND id = $2
+         RETURNING index_revision",
+        [TENANT_ID.into(), CHANNEL_B_ID.into()],
+    )).await?.ok_or("missing corrected Channel")?;
+    let repaired_version = u64::try_from(repair.try_get::<i64>("", "index_revision")?)?;
+    target.publish_contract(refresh(repaired_version)?).await?;
+    // Existing Product allowlists are not rewritten to the new slug.
+    assert_eq!(beta_en_count().await?, 1);
+    let corrected = database.query.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT channel_slug FROM search_product_channel_documents
+         WHERE tenant_id = $1 AND channel_id = $2 AND locale = 'en' AND product_id = $3",
+        [TENANT_ID.into(), CHANNEL_B_ID.into(), PRODUCT_B_ID.into()],
+    )).await?.ok_or("missing rebuilt copy after slug repair")?;
+    assert_eq!(corrected.try_get::<String>("", "channel_slug")?, "beta-corrected");
+
+    owner.delete_channel(TENANT_ID, CHANNEL_B_ID).await?;
+    assert!(relay.process_pending_once(Some(100)).await? > 0);
+    target.publish_contract(refresh(repaired_version)?).await?;
+    assert_eq!(beta_en_count().await?, 0);
+    assert!(stored(CHANNEL_A_ID, "fr").await?.is_some());
+
+    // Alpha had only a bounded copy, not an enrollment. Pin a first rebuild
+    // after observing a live Product, then commit its withdrawal. A delivery
+    // racing that snapshot must wait for enrollment, not acknowledge an empty fanout.
+    channel_owner.bind_module(CHANNEL_A_ID, binding("commerce", true, None)).await?;
+    let set_published = |published| database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE products SET published_at = CASE WHEN $3 THEN now() ELSE NULL END
+         WHERE tenant_id = $1 AND id = $2",
+        [TENANT_ID.into(), PRODUCT_A_ID.into(), published],
+    ));
+    set_published(true.into()).await?;
+    let alpha = rustok_search::product_channel_projection::ProductChannelProjectionScope {
+        tenant_id: TENANT_ID,
+        channel_id: CHANNEL_A_ID,
+        channel_slug: "alpha".into(),
+        locale: "fr".into(),
+    };
+    let (snapshot_tx, snapshot_rx) = tokio::sync::oneshot::channel();
+    let (commit_tx, commit_rx) = tokio::sync::oneshot::channel();
+    let rebuild_db = scoped_connection(
+        &database.database_url, &database.schema_name, "product_enrollment_rebuild",
+    ).await?;
+    let catalog = axis_catalog.clone();
+    let channel = module_read.clone();
+    let mut request = context(TENANT_ID).with_channel("alpha");
+    request.locale = "fr".into();
+    let rebuilding = tokio::spawn(async move {
+        let mut pause = Some((snapshot_tx, commit_rx));
+        rustok_search::product_channel_projection::rebuild_product_channel_scope(
+            &rebuild_db,
+            &alpha,
+            |_, _| Box::pin(async { Ok(vec![PRODUCT_A_ID]) }),
+            move |tx, product_id| {
+                let (catalog, channel, request, pause) = (
+                    catalog.clone(), channel.clone(), request.clone(),
+                    pause.take().expect("fixture projects one Product"),
+                );
+                Box::pin(async move {
+                    let document = catalog.project_channel_search_copy_in(
+                        tx, &*channel, request, product_id, CHANNEL_A_ID,
+                    ).await?.ok_or_else(|| rustok_core::Error::Internal(
+                        "rebuild snapshot must still see the published Product".into(),
+                    ))?;
+                    let pid = tx.query_one_raw(Statement::from_string(
+                        DbBackend::Postgres, "SELECT pg_backend_pid() AS pid",
+                    )).await.map_err(rustok_core::Error::Database)?
+                        .expect("PostgreSQL returns its PID")
+                        .try_get::<i32>("", "pid").map_err(rustok_core::Error::Database)?;
+                    pause.0.send(pid).expect("fixture watches the active rebuild");
+                    pause.1.await.map_err(|_| rustok_core::Error::Internal(
+                        "fixture did not release the rebuild".into(),
+                    ))?;
+                    Ok(Some(document.into_document()))
+                })
+            },
+        ).await
+    });
+    let rebuild_pid = tokio::time::timeout(std::time::Duration::from_secs(10), snapshot_rx).await??;
+    set_published(false.into()).await?;
+    let delivering = tokio::spawn(async move { named.handle(&delayed_deletion).await });
+    wait_for_product_search_blocker(&database.control, rebuild_pid).await
+        .map_err(|error| std::io::Error::other(format!("delivery did not wait for enrollment: {error}")))?;
+    commit_tx.send(()).map_err(|_| "fixture rebuild ended before release")?;
+    assert_eq!(rebuilding.await??.present, 1);
+    delivering.await??;
+    assert!(stored(CHANNEL_A_ID, "fr").await?.is_none());
+
+    // In the opposite order a rebuild with an older PostgreSQL snapshot must
+    // fail before owner reads, not publish a new scope from stale facts.
+    let event_fence = database.writer.begin().await?;
+    let event_pid = event_fence.query_one_raw(Statement::from_string(
+        DbBackend::Postgres, "SELECT pg_backend_pid() AS pid",
+    )).await?.ok_or("missing event fixture backend")?.try_get::<i32>("", "pid")?;
+    event_fence.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE search_product_enrollment_fences SET generation = generation + 1
+         WHERE tenant_id = $1",
+        [TENANT_ID.into()],
+    )).await?;
+    let contender_db = database.work.clone();
+    let contender = tokio::spawn(async move {
+        let contender_scope = rustok_search::product_channel_projection::ProductChannelProjectionScope {
+            tenant_id: TENANT_ID,
+            channel_id: CHANNEL_A_ID,
+            channel_slug: "alpha".into(),
+            locale: "en".into(),
+        };
+        rustok_search::product_channel_projection::rebuild_product_channel_scope(
+            &contender_db, &contender_scope,
+            |_, _| Box::pin(async { panic!("stale enrollment must not read the owner") }),
+            |_, _| Box::pin(async { panic!("stale enrollment must not project a Product") }),
+        ).await
+    });
+    wait_for_product_search_blocker(&database.control, event_pid).await
+        .map_err(|error| std::io::Error::other(format!("rebuild did not wait for delivery: {error}")))?;
+    event_fence.commit().await?;
+    let error = contender.await?.expect_err("stale enrollment needs a fresh snapshot");
+    assert!(matches!(error, rustok_core::Error::Database(error)
+        if PostgresTransactionConflict::classify(DbBackend::Postgres, &error)
+            == Some(PostgresTransactionConflict::Serialization)));
+    let mut request = context(TENANT_ID).with_channel("alpha");
+    request.locale = "en".into();
+    rustok_distribution::product_search::rebuild_named_product_search_scope(
+        &database.work, axis_catalog.clone(), module_read.clone(), request, CHANNEL_A_ID,
+    ).await?;
+    assert!(stored(CHANNEL_A_ID, "en").await?.is_none());
+
+    // Put the cheaper price on the SKU that has no stock. Channel alpha has
+    // stock only for the red SKU, and its channel base price is USD 19.
+    use rustok_distribution::product_search::{
+        NamedProductCommerceFilter, NamedProductPriceBounds, NamedProductPriceFilter, search_named_product_catalog,
+    };
+    use rustok_search::pg_engine::{NamedProductSearchCandidates, NamedProductSearchInput};
+    set_published(true.into()).await?;
+    let price_tx = database.writer.begin().await?;
+    pricing.create_initial_prices_in_tx(
+        &price_tx, TENANT_ID, Uuid::from_u128(710),
+        vec![InitialPrice {
+            variant_id: EXTRA_VARIANT_ID,
+            channel_id: None,
+            channel_slug: None,
+            currency_code: "USD".into(),
+            amount: rust_decimal::Decimal::from(10),
+            compare_at_amount: None,
+        }],
+    ).await?;
+    price_tx.commit().await?;
+    let alpha = context(TENANT_ID).with_channel("alpha");
+    rustok_distribution::product_search::rebuild_named_product_search_scope(
+        &database.work, axis_catalog.clone(), module_read.clone(), alpha.clone(), CHANNEL_A_ID,
+    ).await?;
+    let ranked = |pairs: Vec<(Uuid, Uuid)>, max, in_stock_only, offset, currency: &str| {
+        search_named_product_catalog(
+            &engine, axis_catalog.clone(), module_read.clone(), alpha.clone(), CHANNEL_A_ID,
+            NamedProductSearchInput {
+                query: SearchQuery {
+                    channel_id: Some(CHANNEL_A_ID), offset, sort_attribute_code: None, ..query.clone()
+                },
+                candidates: NamedProductSearchCandidates::Cohort(vec![PRODUCT_A_ID]),
+                axis_pairs: pairs,
+                facet_axes: vec![color],
+            },
+            NamedProductCommerceFilter {
+                in_stock_only,
+                price: Some(NamedProductPriceFilter::Base(NamedProductPriceBounds {
+                    currency_code: currency.into(), minimum_minor: None, maximum_minor: Some(max),
+                })),
+            },
+        )
+    };
+    let red_only = ranked(vec![(color, red)], 1900, true, 0, "USD").await?;
+    assert_eq!((red_only.total, red_only.items.len()), (1, 1));
+    assert_eq!(red_only.items[0].id, PRODUCT_A_ID);
+    assert_eq!(axis_buckets(&red_only, color), BTreeSet::from([(red, 1)]));
+    assert_eq!(ranked(vec![(color, blue)], 1000, false, 0, "USD").await?.total, 1);
+    assert_eq!(ranked(vec![(color, blue)], 1900, true, 0, "USD").await?.total, 0);
+    assert_eq!(ranked(vec![], 1000, true, 0, "USD").await?.total, 0);
+    assert_eq!(ranked(vec![], 1900, false, 0, "USD").await?.total, 1); // Two eligible SKUs, one Product.
+    assert_eq!(ranked(vec![], 1900, true, 0, "EUR").await?.total, 0);
+    let next_page = ranked(vec![(color, red)], 1900, true, 1, "USD").await?;
+    assert_eq!((next_page.total, next_page.items.len()), (1, 0));
+    assert_eq!(axis_buckets(&next_page, color), axis_buckets(&red_only, color));
+
+    // An authorized promotion changes quote eligibility immediately, without
+    // rewriting or storing its contextual prices in the named Search copy.
+    use rustok_pricing::{CreatePriceListOwnerInput, PriceListOwnerService,
+        PriceListOwnerTranslationInput, PriceResolutionContext, PricingService};
+    use rust_decimal::Decimal;
+    let pricing_owner = PricingService::new(
+        database.writer.clone(),
+        rustok_core::events::TransactionalEventBus::new(Arc::new(
+            rustok_outbox::OutboxTransport::new(database.work.clone()),
+        )),
+    );
+    let sale = PriceListOwnerService::new(database.writer.clone()).create_price_list(
+        TENANT_ID,
+        CreatePriceListOwnerInput {
+            translations: vec![PriceListOwnerTranslationInput {
+                locale: "en".into(), name: "Named Search sale".into(), description: None,
+            }],
+            list_type: "sale".into(), status: "active".into(),
+            channel_id: Some(CHANNEL_A_ID), channel_slug: Some("alpha".into()),
+            starts_at: None, ends_at: None,
+        },
+    ).await?;
+    let actor = Uuid::from_u128(710);
+    pricing_owner.set_price_list_percentage_rule(
+        TENANT_ID, actor, sale.id, Some(Decimal::from(50)),
+    ).await?;
+    let contextual = |region_id, currency: &str, list_id, quantity, min, max, in_stock_only, pairs, offset| {
+        search_named_product_catalog(
+            &engine, axis_catalog.clone(), module_read.clone(), alpha.clone(), CHANNEL_A_ID,
+            NamedProductSearchInput {
+                query: SearchQuery {
+                    channel_id: Some(CHANNEL_A_ID), offset, sort_attribute_code: None, ..query.clone()
+                },
+                candidates: NamedProductSearchCandidates::Cohort(vec![PRODUCT_A_ID]),
+                axis_pairs: pairs,
+                facet_axes: vec![color],
+            },
+            NamedProductCommerceFilter {
+                in_stock_only,
+                price: Some(NamedProductPriceFilter::Effective {
+                    region_id, price_list_id: list_id, quantity,
+                    bounds: NamedProductPriceBounds {
+                        currency_code: currency.into(), minimum_minor: Some(min), maximum_minor: Some(max),
+                    },
+                }),
+            },
+        )
+    };
+    let quoted = |list_id, quantity, min, max, in_stock_only, pairs, offset| {
+        contextual(None, "USD", list_id, quantity, min, max, in_stock_only, pairs, offset)
+    };
+    let discounted = quoted(Some(sale.id), 1, 950, 950, true, vec![(color, red)], 0).await?;
+    assert_eq!((discounted.total, discounted.items.len()), (1, 1));
+    assert_eq!(quoted(None, 1, 950, 950, true, vec![(color, red)], 0).await?.total, 0);
+    assert_eq!(quoted(Some(sale.id), 1, 500, 500, false, vec![(color, blue)], 0).await?.total, 1);
+    assert_eq!(quoted(Some(sale.id), 1, 500, 500, true, vec![], 0).await?.total, 0);
+    let discounted_page = quoted(Some(sale.id), 1, 950, 950, true, vec![(color, red)], 1).await?;
+    assert_eq!((discounted_page.total, discounted_page.items.len()), (1, 0));
+    assert_eq!(axis_buckets(&discounted_page, color), BTreeSet::from([(red, 1)]));
+
+    pricing_owner.set_price_list_tier_with_channel(
+        TENANT_ID, actor, VARIANT_A_ID, sale.id, "USD", Decimal::from(7), None,
+        Some(CHANNEL_A_ID), Some("alpha".into()), Some(3), None,
+    ).await?;
+    assert_eq!(quoted(Some(sale.id), 2, 700, 700, true, vec![], 0).await?.total, 0);
+    assert_eq!(quoted(Some(sale.id), 3, 700, 700, true, vec![], 0).await?.total, 1);
+
+    // A Pricing update committed during a held read changes only new snapshots.
+    let quote_tx = database.query.begin_with_config(
+        Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly),
+    ).await?;
+    let quote_context = PriceResolutionContext {
+        currency_code: "USD".into(), region_id: None, price_list_id: Some(sale.id),
+        channel_id: Some(CHANNEL_A_ID), channel_slug: Some("alpha".into()), quantity: Some(1),
+    };
+    let held_quote = || PricingService::resolve_admitted_catalog_prices_in(
+        &quote_tx, &alpha, vec![VARIANT_A_ID], quote_context.clone(),
+    );
+    let mut no_deadline = alpha.clone();
+    no_deadline.deadline_ms = None;
+    assert_eq!(PricingService::resolve_admitted_catalog_prices_in(
+        &quote_tx, &no_deadline, vec![VARIANT_A_ID], quote_context.clone(),
+    ).await.expect_err("embedded pricing still requires a deadline").code, "port.deadline_required");
+    let wrong_channel = alpha.clone().with_channel("beta");
+    assert_eq!(PricingService::resolve_admitted_catalog_prices_in(
+        &quote_tx, &wrong_channel, vec![VARIANT_A_ID], quote_context.clone(),
+    ).await.expect_err("quote cannot borrow a different Channel scope").code, "pricing.catalog_quote_scope_invalid");
+    let first = held_quote().await?;
+    pricing_owner.set_price_list_percentage_rule(
+        TENANT_ID, actor, sale.id, Some(Decimal::from(30)),
+    ).await?;
+    let still_held = held_quote().await?;
+    assert_eq!(first, still_held);
+    assert_eq!(still_held[&VARIANT_A_ID].as_ref().unwrap().amount, Decimal::new(950, 2));
+    quote_tx.rollback().await?;
+    assert_eq!(quoted(Some(sale.id), 1, 950, 950, true, vec![], 0).await?.total, 0);
+    assert_eq!(quoted(Some(sale.id), 1, 1330, 1330, true, vec![], 0).await?.total, 1);
+
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres, "UPDATE price_lists SET ends_at = now() - interval '1 minute' WHERE id = $1",
+        [sale.id.into()],
+    )).await?;
+    assert!(matches!(quoted(Some(sale.id), 1, 0, 1900, true, vec![], 0).await,
+        Err(rustok_core::Error::External(message)) if message.contains("Named Product Pricing quote failed")));
+
+    // The accepted quote context and the source row's scope are distinct.
+    // Seed contextual rows not authored by the current admin price commands.
+    use rustok_region::{CreateRegionInput, RegionService, RegionTranslationInput, UpdateRegionInput};
+    let foreign_tenant = Uuid::from_u128(723);
+    let price_id = Uuid::from_u128(724);
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres, "INSERT INTO tenants (id) VALUES ($1)", [foreign_tenant.into()],
+    )).await?;
+    let region_owner = RegionService::new(database.writer.clone());
+    let create_region = |tenant_id, country: &str| {
+        region_owner.create_region(tenant_id, CreateRegionInput {
+            translations: vec![RegionTranslationInput { locale: "en".into(), name: country.into() }],
+            currency_code: "USD".into(),
+            tax_provider_id: None,
+            tax_rate: Decimal::ZERO,
+            tax_included: false,
+            country_tax_policies: None,
+            countries: vec![country.into()],
+            metadata: serde_json::json!({}),
+        })
+    };
+    let region = create_region(TENANT_ID, "US").await?.id;
+    let other_region = create_region(TENANT_ID, "CA").await?.id;
+    let foreign_region = create_region(foreign_tenant, "US").await?.id;
+    database.writer.execute_unprepared(&format!(r#"
+        INSERT INTO prices (id, variant_id, currency_code, region_id,
+                            channel_id, channel_slug, amount, amount_decimal) VALUES
+            ('{price_id}', '{VARIANT_A_ID}', 'USD', '{region}', '{CHANNEL_A_ID}', 'alpha', 1400, 14),
+            (gen_random_uuid(), '{VARIANT_A_ID}', 'USD', '{other_region}', '{CHANNEL_A_ID}', 'alpha', 300, 3),
+            (gen_random_uuid(), '{EXTRA_VARIANT_ID}', 'USD', '{region}', '{CHANNEL_A_ID}', 'alpha', 600, 6);
+    "#)).await?;
+    let regional = |min, max, in_stock_only, pairs, offset| {
+        contextual(Some(region), "USD", None, 1, min, max, in_stock_only, pairs, offset)
+    };
+    let regional_red = regional(1400, 1400, true, vec![(color, red)], 0).await?;
+    assert_eq!((regional_red.total, regional_red.items[0].id), (1, PRODUCT_A_ID));
+    assert_eq!(regional(1400, 1400, true, vec![(color, blue)], 0).await?.total, 0);
+    assert_eq!(regional(600, 600, false, vec![(color, blue)], 0).await?.total, 1);
+    assert_eq!(regional(600, 600, true, vec![], 0).await?.total, 0);
+    assert_eq!(regional(300, 300, true, vec![], 0).await?.total, 0);
+    assert_eq!(regional(1900, 1900, true, vec![], 0).await?.total, 0);
+    let regional_page = regional(1400, 1400, true, vec![(color, red)], 1).await?;
+    assert_eq!((regional_page.total, regional_page.items.len()), (1, 0));
+    assert_eq!(axis_buckets(&regional_page, color), BTreeSet::from([(red, 1)]));
+
+    use rustok_pricing::{PricingReadPort, ResolveProductPricesRequest};
+    let ordinary = PricingService::new_with_product_catalog_read_runtime(
+        database.work.clone(),
+        rustok_core::events::TransactionalEventBus::new(Arc::new(
+            rustok_outbox::OutboxTransport::new(database.work.clone()),
+        )),
+        extensions.get::<ProductCatalogReadRuntime>()
+            .ok_or("fixture Product runtime missing")?.clone(),
+    );
+    let regional_context = PriceResolutionContext {
+        region_id: Some(region), price_list_id: None, ..quote_context.clone()
+    };
+    let ordinary_quote = |id| ordinary.resolve_product_prices(
+        alpha.clone(),
+        ResolveProductPricesRequest {
+            product_id: Some(PRODUCT_A_ID),
+            variant_ids: vec![VARIANT_A_ID],
+            pricing: PriceResolutionContext { region_id: Some(id), ..regional_context.clone() },
+        },
+    );
+    // Hold a separate pool so Search can acquire its own PostgreSQL connection.
+    let snapshot = database.source.begin_with_config(
+        Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly),
+    ).await?;
+    let read_held_region = || PricingService::resolve_admitted_catalog_prices_in(
+        &snapshot, &alpha, vec![VARIANT_A_ID], regional_context.clone(),
+    );
+    let before = ordinary_quote(region).await?;
+    assert_eq!(before.context.region_id, Some(region));
+    assert_eq!(before.items[0].price.as_ref().unwrap().region_id, Some(region));
+    let held = read_held_region().await?;
+    assert_eq!(held[&VARIANT_A_ID], before.items[0].price);
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres, "DELETE FROM prices WHERE id = $1", [price_id.into()],
+    )).await?;
+    let fallback = ordinary_quote(region).await?;
+    assert_eq!(fallback.context.region_id, Some(region));
+    let price = fallback.items[0].price.as_ref().unwrap();
+    assert_eq!((price.region_id, price.amount), (None, Decimal::from(19)));
+    assert_eq!(regional(1400, 1400, true, vec![], 0).await?.total, 0);
+    assert_eq!(regional(1900, 1900, true, vec![(color, red)], 0).await?.total, 1);
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres, "DELETE FROM prices WHERE region_id = $1", [region.into()],
+    )).await?;
+    region_owner.update_region(TENANT_ID, region, UpdateRegionInput {
+        currency_code: Some("EUR".into()), ..Default::default()
+    }).await?;
+    assert_eq!(read_held_region().await?, held);
+    snapshot.rollback().await?;
+    for (id, expected) in [
+        (region, "pricing.region_currency_mismatch"),
+        (foreign_region, "pricing.region_invalid"),
+        (Uuid::from_u128(725), "pricing.region_invalid"),
+    ] {
+        assert!(matches!(
+            contextual(Some(id), "USD", None, 1, 0, 1900, true, vec![], 0).await,
+            Err(rustok_core::Error::External(message)) if message.ends_with(expected)
+        ));
+        assert_eq!(ordinary_quote(id).await.expect_err("invalid quote region").code, expected);
+    }
+
+    // Inventory may change without a Product/SKU revision. Refuse exact
+    // results while the stored document still claims the old channel stock.
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres, "UPDATE inventory_levels SET stocked_quantity = 0 WHERE id = $1",
+        [level.into()],
+    )).await?;
+    assert!(matches!(ranked(vec![], 1900, true, 0, "USD").await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+    assert_eq!(reindex(CHANNEL_A_ID, "alpha", "en").await?.present, 1);
+    assert_eq!(ranked(vec![], 1900, true, 0, "USD").await?.total, 0);
+    channel_owner.bind_module(CHANNEL_A_ID, binding("commerce", false, None)).await?;
+    assert!(stored(CHANNEL_A_ID, "en").await?.is_some());
+    assert!(matches!(ranked(vec![], 1900, false, 0, "USD").await,
+        Err(rustok_core::Error::Validation(message)) if message.contains("channel is not admitted")));
+    Ok(())
+}
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-inventory", feature = "mod-region"))]
+fn axis_buckets(result: &rustok_search::SearchResult, attribute: Uuid) -> BTreeSet<(Uuid, u64)> {
+    result.facets.iter()
+        .find(|group| group.name == format!("axis:{attribute}"))
+        .into_iter()
+        .flat_map(|group| &group.buckets)
+        .map(|bucket| (Uuid::parse_str(&bucket.value).unwrap(), bucket.count))
+        .collect()
+}
+
+#[cfg(all(
+    feature = "mod-pricing",
+    feature = "mod-inventory",
+    feature = "mod-region"
+))]
+async fn measure_named_search_load(
+    database: &TestDatabase,
+    catalog: std::sync::Arc<rustok_product::CatalogService>,
+    channel: std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleTransactionReadPort>,
+    context: rustok_api::PortContext,
+    query: rustok_search::SearchQuery,
+    color: Uuid,
+    red: Uuid,
+) -> TestResult<()> {
+    use rustok_api::{PortContext, PortError};
+    use rustok_channel_ports::{ChannelPublicModuleTransactionReadPort, ReadChannelPublicModule};
+    use rustok_distribution::product_search::{NamedProductCommerceFilter, search_named_product_catalog};
+    use rustok_search::{PgSearchEngine, pg_engine::{NamedProductSearchCandidates, NamedProductSearchInput}};
+    use std::{sync::{Arc, atomic::{AtomicUsize, Ordering}}, time::Instant};
+
+    struct CountChannel {
+        owner: Arc<dyn ChannelPublicModuleTransactionReadPort>,
+        reads: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl ChannelPublicModuleTransactionReadPort for CountChannel {
+        async fn is_public_module_available_in(
+            &self,
+            tx: &sea_orm::DatabaseTransaction,
+            context: PortContext,
+            request: ReadChannelPublicModule,
+        ) -> Result<bool, PortError> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            self.owner.is_public_module_available_in(tx, context, request).await
+        }
+    }
+
+    let mut engines = Vec::new();
+    for slot in 0..4 {
+        let db = scoped_connection(
+            &database.database_url, &database.schema_name, &format!("named_search_load_{slot}"),
+        ).await?;
+        db.execute_unprepared(&format!(r#"SET search_path TO "{}", public"#, database.schema_name)).await?;
+        engines.push(Arc::new(PgSearchEngine::new(db)));
+    }
+    let run = |engine: Arc<PgSearchEngine>| {
+        let (catalog, channel, context, query) = (catalog.clone(), channel.clone(), context.clone(), query.clone());
+        async move {
+            let counted = Arc::new(CountChannel { owner: channel, reads: AtomicUsize::new(0) });
+            let start = Instant::now();
+            let result = search_named_product_catalog(
+                &engine, catalog, counted.clone(), context, CHANNEL_B_ID,
+                NamedProductSearchInput {
+                    query, candidates: NamedProductSearchCandidates::CompleteScope,
+                    axis_pairs: vec![], facet_axes: vec![color],
+                },
+                NamedProductCommerceFilter::default(),
+            ).await?;
+            let elapsed = start.elapsed().as_millis();
+            assert_eq!((result.total, result.items.len()), (510, 10));
+            assert_eq!(axis_buckets(&result, color), BTreeSet::from([(red, 1)]));
+            let channel_reads = counted.reads.load(Ordering::Relaxed);
+            // One live check before enumeration and one for each owner batch
+            // of up to 100 Products. Never one additional check per Product.
+            assert_eq!(channel_reads, 7);
+            Ok::<_, Box<dyn Error + Send + Sync>>((elapsed, channel_reads))
+        }
+    };
+    for engine in &engines {
+        run(engine.clone()).await?;
+    }
+    for concurrency in [1, 4] {
+        let mut samples = Vec::new();
+        for _ in 0..3 {
+            let mut batch = tokio::task::JoinSet::new();
+            for engine in engines.iter().take(concurrency) {
+                batch.spawn(run(engine.clone()));
+            }
+            while let Some(sample) = batch.join_next().await {
+                samples.push(sample??);
+            }
+        }
+        samples.sort_unstable();
+        let (min, median, max) = (samples[0].0, samples[samples.len() / 2].0, samples[samples.len() - 1].0);
+        let max_channel_reads = samples.iter().map(|sample| sample.1).max().ok_or("no load samples")?;
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("named search: 512 products, concurrency={concurrency}, samples={}, latency_ms(min/median/max)={min}/{median}/{max}, max_channel_reads={max_channel_reads}", samples.len());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(
+    feature = "mod-pricing",
+    feature = "mod-inventory",
+    feature = "mod-region"
+))]
+async fn wait_for_product_search_blocker(
+    db: &DatabaseConnection,
+    blocker_pid: i32,
+) -> TestResult<()> {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let row = db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                   WHERE datname = current_database() AND pid <> $1
+                     AND $1 = ANY(pg_blocking_pids(pid))) AS waiting",
+                [blocker_pid.into()],
+            )).await?.ok_or("missing enrollment wait state")?;
+            if row.try_get::<bool>("", "waiting")? {
+                return Ok::<_, Box<dyn Error + Send + Sync>>(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }).await?
+}
+
+#[cfg(all(
+    feature = "mod-pricing",
+    feature = "mod-inventory",
+    feature = "mod-region"
+))]
+async fn search_catalog_axes(
+    engine: &rustok_search::PgSearchEngine,
+    catalog: &std::sync::Arc<rustok_product::CatalogService>,
+    query: rustok_search::SearchQuery,
+    audience: &rustok_search::SearchAudienceDocumentScope,
+    pairs: &[(Uuid, Uuid)],
+) -> TestResult<rustok_search::SearchResult> {
+    search_catalog_axis_facets(engine, catalog, query, audience, pairs, &[]).await
+}
+
+#[cfg(all(
+    feature = "mod-pricing",
+    feature = "mod-inventory",
+    feature = "mod-region"
+))]
+async fn search_catalog_axis_facets(
+    engine: &rustok_search::PgSearchEngine,
+    catalog: &std::sync::Arc<rustok_product::CatalogService>,
+    query: rustok_search::SearchQuery,
+    audience: &rustok_search::SearchAudienceDocumentScope,
+    pairs: &[(Uuid, Uuid)],
+    facets: &[Uuid],
+) -> TestResult<rustok_search::SearchResult> {
+    use rustok_product_ports::{ProductVariantAxisSelection, VariantAxisValueInput};
+    let selection = ProductVariantAxisSelection::try_from(
+        pairs
+            .iter()
+            .map(|&(attribute_id, option_id)| VariantAxisValueInput {
+                attribute_id,
+                option_id,
+            })
+            .collect::<Vec<_>>(),
+    )?;
+    let catalog = catalog.clone();
+    let requested = facets.to_vec();
+    Ok(engine
+        .search_admitted_product_axes(query, audience, pairs, facets, move |tx, scope| {
+            Box::pin(async move {
+                catalog
+                    .resolve_search_axis_admission_in(tx, scope, &selection, &requested)
+                    .await
+                    .map_err(|error| match error {
+                        rustok_product::CommerceError::Core(error) => error,
+                        rustok_product::CommerceError::Validation(message) => {
+                            rustok_core::Error::Validation(message)
+                        }
+                        other => rustok_core::Error::External(other.to_string()),
+                    })
+            })
+        })
+        .await?)
+}
+
 async fn load_axis_variant_delivery(
     runtime: &Runtime,
     variant_id: Uuid,
@@ -460,12 +2781,23 @@ async fn reassign_fixture_axis_option(
     previous: Uuid,
     next: Uuid,
 ) -> TestResult<()> {
-    let changed = writer.execute_raw(Statement::from_sql_and_values(
+    use sea_orm::TransactionTrait;
+
+    // Replace the selected option atomically. The database's select
+    // cardinality guard deliberately refuses adding a second option.
+    let txn = writer.begin().await?;
+    let removed = txn.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "UPDATE product_variant_attribute_value_options SET option_id = $4 WHERE tenant_id = $1 AND value_id = $2 AND option_id = $3",
-        [TENANT_ID.into(), value_id.into(), previous.into(), next.into()],
+        "DELETE FROM product_variant_attribute_value_options WHERE tenant_id = $1 AND value_id = $2 AND option_id = $3",
+        [TENANT_ID.into(), value_id.into(), previous.into()],
     )).await?;
-    assert_eq!(changed.rows_affected(), 1);
+    assert_eq!(removed.rows_affected(), 1);
+    txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id) VALUES ($1, $2, $3)",
+        [TENANT_ID.into(), value_id.into(), next.into()],
+    )).await?;
+    txn.commit().await?;
     Ok(())
 }
 
@@ -3409,6 +5741,7 @@ fn assert_ids_unordered(page: IndexQueryPage, expected: &[Uuid], exact_count: u6
     assert_eq!(page.exact_count, Some(exact_count));
 }
 
+#[track_caller]
 fn assert_ids_ordered(page: IndexQueryPage, expected: &[Uuid], exact_count: u64) {
     let actual = page
         .items

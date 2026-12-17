@@ -29,7 +29,7 @@ server = [
     "dep:percent-encoding",
     "dep:regex",
     "dep:rust_decimal",
-    "dep:rustok-channel-ports",
+    "rustok-channel-ports/embedded-read",
     "dep:rustok-events",
     "dep:rustok-media-ports",
     "dep:rustok-search-ports",

@@ -184,6 +184,75 @@ storage source; toggling the separate Commerce module cannot mutate Product
 documents. The identity/pagination and source replacement fixtures passed on
 isolated PostgreSQL 18.7. No database was rebuilt outside the fixture.
 
+Product-level boundary follow-up (2026-12-16): the current ranked
+`attributeFilters` contract, automatic attribute facets and sorting admit
+only owner Product values, not the Variant axis terms stored beside them.
+This prevents matching independent SKU axes as if they belonged to the
+Product. Channel overrides apply within the same Product-level scope.
+The SQL portion of the UI guard now requires owner document facts and
+rejects both retired table dependencies; frontend parity remains separate.
+
+Embedded PostgreSQL evidence (2026-12-16): the Distribution test
+`product_search_rebuild_and_events_use_real_catalog_facts` passed using real
+Product, Taxonomy, Pricing, Inventory and the registered Search listener.
+It covers a multi-page 18-copy tenant rebuild, category filtering, numeric
+attribute ranges and ordering, pagination and Product facets without retired
+tables, plus Variant notifications delivered twice/out of order, withdrawal
+and republication. This is a fixture with direct listener delivery, not
+mounted transport, real relay or deployed-tenant evidence.
+
+Embedded same-SKU checkpoint (2026-12-16): the PostgreSQL ranked query
+has a separate pre-admitted neutral Product axis filter. The Product
+dictionary and effective primary category are admitted in the ranked
+repeatable-read snapshot; a single localized Variant tuple supplies all
+selected axes. Choices are OR within one axis and AND across axes. The
+predicate applies to full-text and typo fallback before results, count,
+pagination and existing Product facets. Noncanonical locale and channel-specific
+requests are refused; scoped variant facets, live tuple freshness, SKU price
+and stock predicates, and all public adapters remain open.
+
+Embedded ranked axis facets (2026-12-16): an explicitly requested
+`axis:<attribute-uuid>` facet evaluates its candidate option on the same
+SKU as all retained axis selections. Product resolves the active option
+dictionary and effective category scope in the ranked read snapshot.
+The facet keeps root Product, audience, locale and text predicates and
+counts distinct Product IDs before paging. An impossible full selection
+can still expose exact-text alternatives for one axis. An embedded
+request may ask for at most eight groups; each returns up to twenty
+nonzero buckets, ordered by count then option UUID. Dictionary admission
+refuses an over-budget scope instead of truncating it. No public adapter
+or channel-specific selection is enabled.
+
+Embedded axis freshness checkpoint (2026-12-16): the ranked operation
+requires a bounded, host-authorized Product cohort. In its read snapshot the
+Product owner checks current publication, exact locale and visibility,
+returns the complete SKU revision set, and proves assignments for the
+currently allowed requested axes. Search rejects missing/duplicate/stale
+documents rather than reporting a partial exact total. A visibility
+withdrawal is authoritative absence and cannot contribute even to a
+self-excluded facet. The neutral route is still embedded only; named-channel
+Product facts, including Inventory and Pricing, do not authorize serving
+through that neutral projection. Broader candidate coverage and deployed
+relay/rebuild evidence, current Channel audience and transport wiring remain
+open.
+
+The embedded Channel public module reader can check the request's exact
+tenant/ID/slug, active state and live binding inside a caller-owned PostgreSQL
+snapshot. This is a prerequisite for composing named-channel ranked reads,
+not a change to how Search ranks or stores documents. Product can prepare
+an internal copy keyed by tenant, Product, Channel UUID and exact locale
+with the channel-selected commerce facts. These non-public copies are not
+returned by the neutral driver, and the ordinary writer refuses them.
+Do not substitute a Channel identity-only read, a persisted allowlist,
+or neutral Inventory and Pricing facts for named-channel evidence.
+Search now has private PostgreSQL storage and a bounded cohort replacement
+for those copies. The dedicated scope write fence serializes same-scope
+replacements; it is not a coverage signal. No neutral rows are imported
+and no ordinary query reads the named tables. An authorized full channel/locale rebuild now replaces its snapshot and
+enrolls the scope for a selected embedded event listener. Subject-local
+root events reread the owners. This does not certify durable replay,
+first-enrollment catch-up, broader owner invalidation, or ranked counts.
+
 - [ ] Complete related-owner invalidation for Taxonomy category moves,
       activation/deletion and Product membership changes. Product now reads
       direct plus active ancestor category IDs. CatalogCategory lifecycle events
@@ -211,11 +280,11 @@ isolated PostgreSQL 18.7. No database was rebuilt outside the fixture.
       results, numeric ranges, ties, exact totals, mixed-source hits, hidden
       documents and pagination in one Search snapshot. Preserve the separate
       Product catalog facets operation and Forum category semantics.
-- [ ] Update the [UI guard](../../../../scripts/verify/verify-search-ui-boundary.mjs)
+- [x] Update the SQL portion of the [UI guard](../../../../scripts/verify/verify-search-ui-boundary.mjs)
       and its [negative fixtures](../../../../scripts/verify/verify-search-ui-boundary.test.mjs)
-      with the SQL change. Replace required historical table names with a check
-      that rejects their use. Verify native and GraphQL requests, Leptos and
-      Next storefronts and admin previews against the same data.
+      to reject references to either retired table and require owner facts.
+- [ ] Verify native and GraphQL requests, Leptos and Next storefronts and
+      admin previews against the same data.
 - [ ] Exercise a clean installation and a rebuilt installation with missing,
       stale and revoked inputs. Withdraw affected results and rebuild on
       coverage failure. Remove `query_time_index_sql_reads` from the
@@ -997,3 +1066,45 @@ Runtime, build, gatekeeper, and automated tests remain maintainer-owned and unru
 [API](../CRATE_API.md#inventory-reservation-refetch-2026-11-01-source-only) and
 [source packet](../../rustok-inventory/contracts/evidence/reservation-events-source.json).
 Product step 8 is still incomplete; no runtime readiness status is promoted.
+
+### Named Product channel lifecycle
+
+The opt-in embedded listener reconciles enrolled locales from the Channel
+owner on a sealed SalesChannel refresh. Revision proof, scope replacement and
+withdrawal share the Product refresh fence; an old event cannot reinstate a
+deleted or inactive Channel. Shop discovery does not read these copies.
+
+The private named query supports a host-admitted cohort of up to 16 Products
+or a host-authorized complete Channel/locale scope. The latter walks the
+Product owner's pages in one PostgreSQL snapshot and refuses more than 512
+candidates or 4,096 admitted SKUs rather than returning partial counts. It
+verifies the current localized owner documents against the enrolled copies in
+batches of up to 100 Products, then reads the ranked page, totals and facets
+across the admitted union once. Contextual quotes are batched separately
+under the same transaction timestamp and remain subject to owner limits. For
+ranked reads, Product reuses a Channel owner's decision within the batch's
+transaction and exact tenant/Channel/locale instead of issuing another
+availability read for every Product. Product still verifies each copy
+against current publication, exact translation, price and stock facts. Product
+loads published roots, exact translations, axis definitions and SKU tuples
+in bounded groups, keeping the per-Product axis/SKU limits and comparing the
+same full assembled documents. The Inventory owner reads up to 256 admitted
+SKUs per call and Product assigns each signed quantity only to that SKU.
+Missing evidence remains missing; unexpected SKU identities fail the request.
+Pricing selects scoped or neutral base rows in batches of up to 256 exact
+SKU/parent pairs. Product groups direct category reads without sharing category
+limits between Products and reuses a Taxonomy hierarchy only for the same set
+of category IDs in that transaction. Root attribute facts are fetched in bounded
+Product groups; localized values stay keyed to owner value IDs, and the
+canonical effective form is resolved separately for each categorized Product.
+Pricing, Inventory and Taxonomy still read
+within the same snapshot.
+Commerce eligibility is passed as Product-to-SKU IDs from a live owner read, so
+axes cannot be satisfied by a different SKU. The internal query explicitly
+selects catalog base prices or a live contextual Pricing quote (quantity,
+an optional authorized price list and a host-admitted Region), and uses
+proven positive stock if requested. Pricing verifies Region and currency
+in the ranked transaction and applies its ordinary regional/global price
+precedence.
+It stores no contextual prices, neither changes neutral ranking nor exposes
+a route, and does not return a checkout quote.

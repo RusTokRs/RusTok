@@ -50,8 +50,8 @@ checks and freshness policy still apply.
 The embedded PostgreSQL provider is the current Search profile. The isolated
 whole-module service is a [proposed target](./implementation-plan.md#deployment-and-connector-boundary).
 The [catalog migration](./implementation-plan.md#catalog-search-without-retired-index-tables)
-tracks remaining SQL against retired projections. Selected product searches
-can fail on a fresh PostgreSQL schema until that dependency is removed.
+tracks verification and deployment of the owner-document query path. Product
+category and attribute queries no longer depend on the retired Index projections.
 
 ## Projection correctness
 
@@ -84,13 +84,38 @@ can fail on a fresh PostgreSQL schema until that dependency is removed.
   events to the PostgreSQL-only projector.
 - Embedded owners registered through `SearchProjectionSourceFactory` can opt in to `index.reindex_requested` with the target `source:<module-slug>`. An entity request replaces all its locale documents in the tenant/source scope. A source request rebuilds that scope. Embedded PostgreSQL reads use the locked transaction for the same scope as index replacement. Storefront visibility still follows the host's declared Search audience.
 - Sources whose availability can change by tenant or channel need host admission backed by the corresponding live policy. A delayed projection event cannot grant storefront visibility.
-- Text queries with no matching product documents compute facets from Search storage.
-  A product hit can trigger the retired attribute join even with no attribute filter.
-- `search_documents.document_key` is the primary key; content/product materialization uses `ON CONFLICT (document_key) DO UPDATE`, so a repeated upsert updates the existing row rather than creating a duplicate.
-- Category filters still reference `index_product_categories`. Attribute filters,
-  facets and sorting reference `index_product_attribute_values`. Generic Index
-  migrations create neither table.
-- GraphQL search input supports optional `channelId`, `categoryIds`, `attributeFilters`, `sortAttributeCode` and `sortDesc`. If `channelId` is not set, the PostgreSQL engine reads only global rows (`channel_id IS NULL`); if set, it reads only rows for that channel without a fallback chain.
+- Category membership, Product attribute filters, automatic facets and sorting
+  read the owner-produced JSON in `search_documents.facets`. Missing owner
+  values do not qualify for those predicates. The database does not require the
+  retired Index category or attribute tables.
+- The existing `attributeFilters` and `sortAttributeCode` contract is Product-level.
+  SKU axis terms stay correlated with their Variant in the projection, but
+  do not contribute to these filters, facets or sorting. Ranked same-SKU
+  selection uses a separate embedded PostgreSQL entry point. It accepts
+  bounded attribute/option UUID pairs for an admitted neutral public Product
+  corpus, and calls Product dictionary/category admission in the same read
+  snapshot as results, count and existing Product facets. The same Variant
+  must satisfy every selected axis. This is not enabled in serving transports
+  and does not evaluate SKU-price/stock predicates. Explicitly requested axis
+  facets use `axis:<attribute-uuid>` groups and option UUID buckets. A group
+  omits only its own axis selections, keeps every Product-level predicate and
+  counts each matching Product once before pagination. Product admits current
+  category rules and live option IDs in the same read transaction. Axis facets
+  do not replace the separate Product-level `attr:<code>` groups.
+  Before executing the ranked query, Product supplies current publication and
+  neutral visibility for the bounded host-authorized cohort. For every eligible
+  Product, Search compares the exact-locale document, complete SKU revision set
+  and currently eligible requested axis assignments. Missing or stale copies
+  fail the request; live visibility withdrawals are excluded before ranking
+  and both types of facets. This does not certify coverage beyond the provided
+  IDs or allow channel-specific facts to serve through the neutral query.
+- GraphQL exposes `channelId`, `categoryIds`, `attributeFilters`,
+  `sortAttributeCode` and `sortDesc`. Without a channel, eligible global Product
+  values are used. A channel-specific Product value shadows the global
+  value for the same attribute. An attribute channel does not replace
+  storefront audience authorization.
+- `search_documents.document_key` is the primary key. Product replaces the
+  selected owner scope atomically through the Search projection driver.
 - Leptos admin/storefront DTO support the same catalog filters/sort fields: admin native `#[server]` is the monolith/hydrate selected path, GraphQL remains the headless/CSR selected path. Localized facet labels come from the projection for the effective locale set by the host, without package-local query/header/cookie fallback.
 - Leptos and Next admin/storefront surfaces show catalog filter/sort controls over the same contract. The Leptos storefront stores selection state in the URL via typed `snake_case` query keys (`channel_id`, `category_ids`, `attribute_code`, `attribute_values`, `sort_attribute_code`, `sort_desc`), while Next packages receive locale only from host/runtime props.
 - Search UI surfaces support picker-ready host metadata: the host can pass category/attribute option lists, and Leptos/Next packages show datalist hints without a direct import from `rustok-product`. The real source of these options must remain product-owned public/admin transport.

@@ -119,17 +119,21 @@ pub struct SearchFacetBucket {
 `;
 }
 
-function pgEngine({ omitProjectionSql = false } = {}) {
+function pgEngine({ omitProjectionSql = false, retiredProjectionTable = null } = {}) {
   return `
 fn query() {
-  let _ = "index_product_categories";
-  ${omitProjectionSql ? "" : 'let _ = "index_product_attribute_values";'}
+  let _ = "ranked.facets -> 'category_ids'";
+  ${omitProjectionSql ? "" : `let _ = "ranked.facets -> 'attribute_values'";`}
+  ${retiredProjectionTable ? `let _ = "${retiredProjectionTable}";` : ""}
+  let _ = "jsonb_array_elements";
   let _ = channel_scope_clause;
-  let _ = "iav.channel_id IS NULL";
-  let _ = "iav.is_filterable = TRUE";
-  let _ = "iav.is_detached = FALSE";
-  let _ = "('attr:' || iav.attribute_code)";
+  let _ = "iav.value ->> 'variant_id' IS NULL";
+  let _ = "attribute_value.value ->> 'variant_id' IS NULL";
+  let _ = "attribute_value.value -> 'is_filterable'";
+  let _ = "attribute_value.value -> 'is_detached'";
+  let _ = "facet_bucket_key";
   let _ = "facet_label";
+  let _ = "COUNT(DISTINCT ranked.id)";
   let _ = "value_number";
   let _ = normalized_sort_attribute_code;
 }
@@ -647,6 +651,19 @@ test("search UI boundary verifier rejects missing projection SQL markers", () =>
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+for (const retiredProjectionTable of ["index_product_categories", "index_product_attribute_values"]) {
+  test(`search UI boundary verifier rejects retired ${retiredProjectionTable}`, () => {
+    const root = withFixture({ retiredProjectionTable });
+    try {
+      const result = runVerifier(root);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, new RegExp(`must not use retired ${retiredProjectionTable}`));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test("search UI boundary verifier rejects missing product Leptos metadata helper", () => {
   const root = withFixture({ omitProductLeptosMetadata: true });

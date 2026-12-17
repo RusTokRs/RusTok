@@ -12,6 +12,16 @@ use uuid::Uuid;
 pub const MAX_SEARCH_PROJECTION_PAGE_SIZE: usize = 100;
 pub const MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY: usize = 32;
 
+/// Stable internal key for a validated non-neutral Product projection scope.
+pub fn product_channel_document_key(
+    tenant_id: Uuid,
+    product_id: Uuid,
+    channel_id: Uuid,
+    locale: &str,
+) -> String {
+    format!("commerce:product-channel:{tenant_id}:{product_id}:{channel_id}:{locale}")
+}
+
 /// One document admitted by its source owner for Search-owned persistence.
 ///
 /// Source modules own discovery and visibility. Search owns storage, indexing,

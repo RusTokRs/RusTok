@@ -3,6 +3,15 @@ use crate::ProductFulfillmentRequirement;
 use rustok_api::{PortContext, PortError, PortErrorKind};
 use rustok_core::{error::Error as CoreError, field_schema::CustomFieldsSchema};
 use sea_orm::{DbBackend, FromQueryResult};
+use std::collections::BTreeMap;
+
+struct SearchDocumentRelatedFacts {
+    root_attributes: Vec<crate::ProductSearchRootAttributeFacts>,
+    direct_category_ids: Vec<Uuid>,
+    category_ids: Vec<Uuid>,
+    prices: Vec<CatalogBasePriceSnapshot>,
+    quantities: HashMap<Uuid, i32>,
+}
 
 struct ProductProjectionRead<'a> {
     locale: &'a str,
@@ -348,6 +357,7 @@ pub async fn load_variant_axis_values<C: ConnectionTrait>(
 
 #[derive(FromQueryResult)]
 struct SearchAxisDefinitionRow {
+    product_id: Uuid,
     attribute_id: Uuid,
     definition_present: bool,
     is_filterable: bool,
@@ -355,6 +365,7 @@ struct SearchAxisDefinitionRow {
 
 #[derive(FromQueryResult)]
 struct SearchAxisVariantRow {
+    product_id: Uuid,
     id: Uuid,
     index_revision: i64,
     inventory_policy: String,
@@ -374,90 +385,296 @@ impl super::CatalogService {
         fallback_locale: &str,
         public_channel_slug: Option<&str>,
     ) -> CommerceResult<Option<crate::ProductSearchDocumentFacts>> {
-        use crate::index_channel_visibility::{
-            ProductChannelVisibility, canonical_channel_slug, decode_product_visibility,
-        };
-        use crate::search_consistency::{
-            load_search_category_ids_in, load_search_direct_category_ids,
-        };
+        Ok(self
+            .project_search_document_facts_batch_in(
+                txn,
+                tenant_id,
+                &[product_id],
+                locale,
+                fallback_locale,
+                public_channel_slug,
+            )
+            .await?
+            .remove(&product_id))
+    }
 
-        if tenant_id.is_nil() || product_id.is_nil() {
-            return Err(CommerceError::Validation("Invalid Search Product identity".into()));
+    /// Bounded bulk read of the same exact-locale Product facts. This is not
+    /// a serving grant and does not substitute a stored Search document for live facts.
+    pub(crate) async fn project_search_document_facts_batch_in(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        product_ids: &[Uuid],
+        locale: &str,
+        fallback_locale: &str,
+        public_channel_slug: Option<&str>,
+    ) -> CommerceResult<BTreeMap<Uuid, crate::ProductSearchDocumentFacts>> {
+        use crate::index_channel_visibility::canonical_channel_slug;
+        use crate::search_consistency::{
+            load_search_category_ids_in, load_search_direct_category_ids_batch,
+        };
+        use rustok_search_ports::embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS;
+
+        if tenant_id.is_nil()
+            || product_ids.len() > MAX_PRODUCT_AXIS_READ_PRODUCTS
+            || product_ids.iter().any(Uuid::is_nil)
+            || product_ids.iter().copied().collect::<HashSet<_>>().len() != product_ids.len()
+        {
+            return Err(CommerceError::Validation(
+                "Invalid Search Product identity scope".into(),
+            ));
         }
         if txn.get_database_backend() != DbBackend::Postgres {
-            return Err(CoreError::External("Search document facts require PostgreSQL".into()).into());
+            return Err(
+                CoreError::External("Search document facts require PostgreSQL".into()).into(),
+            );
         }
         let locale = rustok_api::normalize_locale_tag(locale)
             .ok_or_else(|| CommerceError::Validation("Invalid Search document locale".into()))?;
         let fallback_locale = rustok_api::normalize_locale_tag(fallback_locale)
             .ok_or_else(|| CommerceError::Validation("Invalid Search fallback locale".into()))?;
-        let channel = public_channel_slug.map(canonical_channel_slug).transpose()
+        let channel = public_channel_slug
+            .map(canonical_channel_slug)
+            .transpose()
             .map_err(|_| CommerceError::Validation("Invalid Search public channel".into()))?;
-        let product = entities::product::Entity::find()
+        if product_ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut products = entities::product::Entity::find()
             .filter(entities::product::Column::TenantId.eq(tenant_id))
-            .filter(entities::product::Column::Id.eq(product_id))
+            .filter(entities::product::Column::Id.is_in(product_ids.iter().copied()))
             .filter(entities::product::Column::Status.eq(entities::product::ProductStatus::Active))
             .filter(entities::product::Column::PublishedAt.is_not_null())
-            .one(txn).await?;
-        let Some(product) = product.filter(|product| {
+            .order_by_asc(entities::product::Column::Id)
+            .all(txn)
+            .await?;
+        products.retain(|product| {
             is_metadata_visible_for_public_channel(&product.metadata, channel.as_deref())
-        }) else {
-            return Ok(None);
-        };
-        let Some(translation) = entities::product_translation::Entity::find()
+        });
+        if products.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut translations = HashMap::new();
+        for translation in entities::product_translation::Entity::find()
             .filter(entities::product_translation::Column::TenantId.eq(tenant_id))
-            .filter(entities::product_translation::Column::ProductId.eq(product_id))
+            .filter(
+                entities::product_translation::Column::ProductId
+                    .is_in(products.iter().map(|p| p.id)),
+            )
             .filter(entities::product_translation::Column::Locale.eq(locale.as_str()))
-            .one(txn).await? else {
-                return Ok(None);
-            };
-        let allowed_channel_slugs = match decode_product_visibility(&product.metadata)
-            .map_err(|_| CoreError::Internal("Invalid Search Product visibility".into()))? {
-            ProductChannelVisibility::Unrestricted => Vec::new(),
-            ProductChannelVisibility::Restricted(slugs) => slugs,
-        };
-        let published_at = product.published_at.as_ref()
-            .ok_or_else(|| CoreError::Internal("Search Product has no publication timestamp".into()))?
-            .with_timezone(&Utc);
-        let axes = self.project_search_variant_axes_for_product_in(
-            txn, &product, &locale, &fallback_locale, channel.as_deref(),
-        ).await?;
-        let direct_category_ids = load_search_direct_category_ids(txn, tenant_id, product_id).await?;
-        let needs_taxonomy = product.primary_category_id.is_some() || !direct_category_ids.is_empty();
-        if self.category_parents_port.is_some() || (needs_taxonomy && self.taxonomy_port.is_none()) {
+            .all(txn)
+            .await?
+        {
+            if translations
+                .insert(translation.product_id, translation)
+                .is_some()
+            {
+                return Err(
+                    CoreError::Internal("Duplicate exact Search translation".into()).into(),
+                );
+            }
+        }
+        products.retain(|product| translations.contains_key(&product.id));
+        let mut axes = self
+            .project_search_variant_axes_for_products_in(
+                txn,
+                tenant_id,
+                &products,
+                &locale,
+                &fallback_locale,
+                channel.as_deref(),
+            )
+            .await?;
+        let variant_ids: Vec<_> = axes
+            .values()
+            .flat_map(|product| product.variants.iter().map(|variant| variant.variant_id))
+            .collect();
+        let mut quantities = self
+            .load_search_inventory_batch_in(txn, tenant_id, channel.as_deref(), &variant_ids)
+            .await?;
+        let mut prices = self
+            .load_search_base_prices_batch_in(txn, tenant_id, channel.as_deref(), &axes)
+            .await?;
+        let product_ids: Vec<_> = products.iter().map(|product| product.id).collect();
+        let mut direct_categories =
+            load_search_direct_category_ids_batch(txn, tenant_id, &product_ids).await?;
+        let mut category_paths = HashMap::<Vec<Uuid>, Vec<Uuid>>::new();
+        let taxonomy = self.taxonomy();
+        if !products.is_empty()
+            && (self.category_parents_port.is_some()
+                || (self.taxonomy_port.is_none()
+                    && products.iter().any(|product| product.primary_category_id.is_some()
+                        || direct_categories.contains_key(&product.id))))
+        {
             return Err(CoreError::External(
                 "Search category hierarchy and root attributes require transaction-bound Taxonomy".into(),
             ).into());
         }
-        let taxonomy = self.taxonomy();
-        let category_ids = load_search_category_ids_in(
-            txn,
-            taxonomy.as_ref(),
-            tenant_id,
-            &direct_category_ids,
+        let attribute_scope: Vec<_> = products.iter()
+            .map(|product| (product.id, product.primary_category_id.is_some()))
+            .collect();
+        let mut root_attributes = super::storefront_attributes::load_search_root_attributes_batch_in(
+            txn, taxonomy.as_ref(), tenant_id, &attribute_scope, &locale, &fallback_locale,
         )
         .await?;
-        let root_attributes = super::storefront_attributes::load_search_root_attributes_in(
-            txn, taxonomy.as_ref(), tenant_id, product_id, product.primary_category_id.is_some(),
-            &locale, &fallback_locale,
-        ).await?;
-        let variant_ids = axes.variants.iter().map(|variant| variant.variant_id).collect::<Vec<_>>();
-        let pricing = self.pricing_port.as_ref()
-            .ok_or_else(|| CoreError::External("Search base Pricing provider is unavailable".into()))?;
-        let inventory = self.inventory_port.as_ref()
-            .ok_or_else(|| CoreError::External("Search channel Inventory provider is unavailable".into()))?;
-        let prices = pricing.load_storefront_variant_base_prices_in_tx(
-            txn, tenant_id, product_id, &variant_ids, channel.as_deref(),
-        ).await?;
-        let quantities = inventory.load_available_inventory_by_variant_for_public_channel(
-            txn.into(), tenant_id, channel.as_deref(), &variant_ids,
-        ).await?;
-        let variant_commerce = assemble_search_variant_commerce(&axes.variants, prices, quantities)?;
-        Ok(Some(crate::ProductSearchDocumentFacts {
+        let mut output = BTreeMap::new();
+        for product in products {
+            let id = product.id;
+            let translation = translations
+                .remove(&id)
+                .ok_or_else(|| CoreError::Internal("Missing admitted Search translation".into()))?;
+            let axis = axes
+                .remove(&id)
+                .ok_or_else(|| CoreError::Internal("Missing admitted Search SKU facts".into()))?;
+            // Take only this Product's SKU quantities; omitted rows remain
+            // absent, not zero or stock evidence borrowed from another SKU.
+            let product_quantities = axis
+                .variants
+                .iter()
+                .filter_map(|variant| {
+                    quantities
+                        .remove(&variant.variant_id)
+                        .map(|qty| (variant.variant_id, qty))
+                })
+                .collect();
+            let direct_category_ids = direct_categories.remove(&id).unwrap_or_default();
+            // Only reuse a hierarchy proved for this exact set in this snapshot.
+            let category_ids = match category_paths.entry(direct_category_ids.clone()) {
+                std::collections::hash_map::Entry::Occupied(proof) => proof.get().clone(),
+                std::collections::hash_map::Entry::Vacant(proof) => {
+                    let resolved = load_search_category_ids_in(
+                        txn, taxonomy.as_ref(), tenant_id, &direct_category_ids,
+                    )
+                    .await?;
+                    proof.insert(resolved).clone()
+                }
+            };
+            let facts = Self::assemble_search_document_facts(
+                product,
+                translation,
+                axis,
+                SearchDocumentRelatedFacts {
+                    root_attributes: root_attributes.remove(&id).unwrap_or_default(),
+                    direct_category_ids,
+                    category_ids,
+                    prices: prices.remove(&id).unwrap_or_default(),
+                    quantities: product_quantities,
+                },
+            )?;
+            output.insert(id, facts);
+        }
+        if !quantities.is_empty() {
+            return Err(
+                CoreError::Internal("Unassigned Inventory facts in Search batch".into()).into(),
+            );
+        }
+        if !prices.is_empty() || !direct_categories.is_empty() || !root_attributes.is_empty() {
+            return Err(CoreError::Internal("Unassigned related facts in Search batch".into()).into());
+        }
+        Ok(output)
+    }
+
+    async fn load_search_inventory_batch_in(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        channel: Option<&str>,
+        variant_ids: &[Uuid],
+    ) -> CommerceResult<HashMap<Uuid, i32>> {
+        if variant_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        if variant_ids.iter().any(Uuid::is_nil)
+            || variant_ids.iter().copied().collect::<HashSet<_>>().len() != variant_ids.len()
+        {
+            return Err(
+                CoreError::Internal("Invalid Search Inventory batch identity".into()).into(),
+            );
+        }
+        let inventory = self.inventory_port.as_ref().ok_or_else(|| {
+            CoreError::External("Search channel Inventory provider is unavailable".into())
+        })?;
+        let mut quantities = HashMap::new();
+        // Stay within the existing per-read SKU budget even when a Product
+        // witness batch contains multiple large variant sets.
+        for batch in variant_ids.chunks(MAX_STOREFRONT_PRODUCT_VARIANTS as usize) {
+            let rows = inventory
+                .load_available_inventory_by_variant_for_public_channel(
+                    txn.into(),
+                    tenant_id,
+                    channel,
+                    batch,
+                )
+                .await?;
+            validate_inventory_snapshot_scope(batch, &rows)?;
+            quantities.extend(rows);
+        }
+        Ok(quantities)
+    }
+
+    async fn load_search_base_prices_batch_in(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        channel: Option<&str>,
+        axes: &BTreeMap<Uuid, crate::ProductSearchAxisFacts>,
+    ) -> CommerceResult<HashMap<Uuid, Vec<CatalogBasePriceSnapshot>>> {
+        use crate::ports::pricing::MAX_STOREFRONT_BASE_PRICE_SKUS;
+
+        if axes.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let pricing = self.pricing_port.as_ref().ok_or_else(|| {
+            CoreError::External("Search base Pricing provider is unavailable".into())
+        })?;
+        let ids: Vec<_> = axes.iter().flat_map(|(&product_id, facts)| {
+            facts.variants.iter().map(move |variant| (variant.variant_id, product_id))
+        }).collect();
+        let mut products = HashMap::<Uuid, Vec<CatalogBasePriceSnapshot>>::new();
+        for pairs in ids.chunks(MAX_STOREFRONT_BASE_PRICE_SKUS) {
+            let batch = pairs.iter().copied().collect::<HashMap<_, _>>();
+            let rows = pricing.load_storefront_base_prices_batch_in_tx(
+                txn, tenant_id, &batch, channel,
+            ).await?;
+            for row in rows {
+                let product_id = batch.get(&row.variant_id).copied().ok_or_else(|| {
+                    CoreError::Internal("Pricing returned a SKU outside the Search batch".into())
+                })?;
+                products.entry(product_id).or_default().push(row);
+            }
+        }
+        Ok(products)
+    }
+
+    fn assemble_search_document_facts(
+        product: entities::product::Model,
+        translation: entities::product_translation::Model,
+        axes: crate::ProductSearchAxisFacts,
+        related: SearchDocumentRelatedFacts,
+    ) -> CommerceResult<crate::ProductSearchDocumentFacts> {
+        use crate::index_channel_visibility::{
+            ProductChannelVisibility, decode_product_visibility,
+        };
+        let allowed_channel_slugs = match decode_product_visibility(&product.metadata)
+            .map_err(|_| CoreError::Internal("Invalid Search Product visibility".into()))?
+        {
+            ProductChannelVisibility::Unrestricted => Vec::new(),
+            ProductChannelVisibility::Restricted(slugs) => slugs,
+        };
+        let published_at = product
+            .published_at
+            .as_ref()
+            .ok_or_else(|| {
+                CoreError::Internal("Search Product has no publication timestamp".into())
+            })?
+            .with_timezone(&Utc);
+        let variant_commerce =
+            assemble_search_variant_commerce(&axes.variants, related.prices, related.quantities)?;
+        Ok(crate::ProductSearchDocumentFacts {
             axes,
-            direct_category_ids,
-            category_ids,
-            root_attributes,
+            direct_category_ids: related.direct_category_ids,
+            category_ids: related.category_ids,
+            root_attributes: related.root_attributes,
             variant_commerce,
             allowed_channel_slugs,
             title: translation.title,
@@ -469,7 +686,7 @@ impl super::CatalogService {
             published_at,
             created_at: product.created_at.with_timezone(&Utc),
             updated_at: product.updated_at.with_timezone(&Utc),
-        }))
+        })
     }
 
     /// Read bounded Product-owned Search facts in the supplied repeatable-read
@@ -486,7 +703,9 @@ impl super::CatalogService {
         public_channel_slug: Option<&str>,
     ) -> CommerceResult<Option<crate::ProductSearchAxisFacts>> {
         if tenant_id.is_nil() || product_id.is_nil() {
-            return Err(CommerceError::Validation("Invalid Search Product identity".into()));
+            return Err(CommerceError::Validation(
+                "Invalid Search Product identity".into(),
+            ));
         }
         if txn.get_database_backend() != DbBackend::Postgres {
             return Err(CoreError::External("Search axis facts require PostgreSQL".into()).into());
@@ -496,111 +715,209 @@ impl super::CatalogService {
             .filter(entities::product::Column::Id.eq(product_id))
             .filter(entities::product::Column::Status.eq(entities::product::ProductStatus::Active))
             .filter(entities::product::Column::PublishedAt.is_not_null())
-            .one(txn).await?;
+            .one(txn)
+            .await?;
         let Some(product) = product.filter(|product| {
             is_metadata_visible_for_public_channel(&product.metadata, public_channel_slug)
         }) else {
             return Ok(None);
         };
-        self.project_search_variant_axes_for_product_in(
-            txn, &product, locale, fallback_locale, public_channel_slug,
-        ).await.map(Some)
+        Ok(self
+            .project_search_variant_axes_for_products_in(
+                txn,
+                tenant_id,
+                &[product],
+                locale,
+                fallback_locale,
+                public_channel_slug,
+            )
+            .await?
+            .remove(&product_id))
     }
 
-    async fn project_search_variant_axes_for_product_in(
+    async fn project_search_variant_axes_for_products_in(
         &self,
         txn: &sea_orm::DatabaseTransaction,
-        product: &entities::product::Model,
+        tenant_id: Uuid,
+        products: &[entities::product::Model],
         locale: &str,
         fallback_locale: &str,
         public_channel_slug: Option<&str>,
-    ) -> CommerceResult<crate::ProductSearchAxisFacts> {
+    ) -> CommerceResult<BTreeMap<Uuid, crate::ProductSearchAxisFacts>> {
         use crate::search_consistency::{
-            ProductSearchAxisFacts, ProductSearchVariantAxisFacts, filter_complete_search_axis_tuple,
-            validate_search_variant_cardinality,
+            ProductSearchAxisFacts, ProductSearchVariantAxisFacts,
+            filter_complete_search_axis_tuple, validate_search_variant_cardinality,
         };
-        let tenant_id = product.tenant_id;
-        let product_id = product.id;
-        let configured = SearchAxisDefinitionRow::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT axis.attribute_id, (a.id IS NOT NULL) AS definition_present,
-                        COALESCE(a.is_filterable, FALSE) AS is_filterable
-                 FROM product_variant_axes axis
-                 LEFT JOIN product_attributes a ON a.tenant_id = axis.tenant_id
-                    AND a.id = axis.attribute_id AND a.archived_at IS NULL
-                    AND a.value_type = 'select' AND a.scope IN ('variant', 'both')
-                 WHERE axis.tenant_id = $1 AND axis.product_id = $2
-                 ORDER BY axis.attribute_id LIMIT {}",
-                MAX_VARIANT_AXES + 1,
-            ),
-            [tenant_id.into(), product_id.into()],
-        )).all(txn).await?;
-        if configured.len() > MAX_VARIANT_AXES
-            || configured.iter().any(|row| row.attribute_id.is_nil() || !row.definition_present)
-            || configured.windows(2).any(|pair| pair[0].attribute_id >= pair[1].attribute_id)
-        {
-            return Err(CommerceError::Validation("Invalid Search axis configuration".into()));
+        if products.is_empty() {
+            return Ok(BTreeMap::new());
         }
+        let ids = serde_json::json!(
+            products
+                .iter()
+                .map(|product| product.id)
+                .collect::<Vec<_>>()
+        );
+        // Per-Product LIMIT + 1 applies before grouping, never a global truncation.
+        let definitions =
+            SearchAxisDefinitionRow::find_by_statement(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                format!(
+                    "SELECT p.id::uuid AS product_id, facts.*
+                 FROM jsonb_array_elements_text($2::jsonb) AS p(id)
+                 CROSS JOIN LATERAL (
+                     SELECT axis.attribute_id, (a.id IS NOT NULL) AS definition_present,
+                            COALESCE(a.is_filterable, FALSE) AS is_filterable
+                     FROM product_variant_axes axis
+                     LEFT JOIN product_attributes a ON a.tenant_id = axis.tenant_id
+                        AND a.id = axis.attribute_id AND a.archived_at IS NULL
+                        AND a.value_type = 'select' AND a.scope IN ('variant', 'both')
+                     WHERE axis.tenant_id = $1 AND axis.product_id = p.id::uuid
+                     ORDER BY axis.attribute_id LIMIT {}
+                 ) facts ORDER BY product_id, facts.attribute_id",
+                    MAX_VARIANT_AXES + 1,
+                ),
+                [tenant_id.into(), ids.clone().into()],
+            ))
+            .all(txn)
+            .await?;
         let variant_limit = MAX_STOREFRONT_PRODUCT_VARIANTS as usize;
-        let variants = SearchAxisVariantRow::find_by_statement(Statement::from_sql_and_values(
+        let skus = SearchAxisVariantRow::find_by_statement(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
-                "SELECT id, index_revision, inventory_policy FROM product_variants
-                 WHERE tenant_id = $1 AND product_id = $2 ORDER BY id LIMIT {}",
+                "SELECT p.id::uuid AS product_id, facts.*
+                 FROM jsonb_array_elements_text($2::jsonb) AS p(id)
+                 CROSS JOIN LATERAL (
+                     SELECT id, index_revision, inventory_policy FROM product_variants
+                     WHERE tenant_id = $1 AND product_id = p.id::uuid ORDER BY id LIMIT {}
+                 ) facts ORDER BY product_id, facts.id",
                 variant_limit + 1,
             ),
-            [tenant_id.into(), product_id.into()],
-        )).all(txn).await?;
-        if variants.len() > variant_limit {
-            return Err(CommerceError::Validation("Search SKU projection exceeds its read bound".into()));
+            [tenant_id.into(), ids.into()],
+        ))
+        .all(txn)
+        .await?;
+        let mut definitions_by_product = HashMap::<Uuid, Vec<_>>::new();
+        for row in definitions {
+            definitions_by_product
+                .entry(row.product_id)
+                .or_default()
+                .push(row);
         }
-        validate_search_variant_cardinality(configured.len(), variants.len())?;
-        let configured_ids = configured.iter().map(|row| row.attribute_id).collect::<Vec<_>>();
-        let mut filterable = HashSet::new();
-        if let Some(category_id) = product.primary_category_id.filter(|_| !configured.is_empty()) {
-            let admission = self.load_catalog_axis_admission_in(
-                txn, tenant_id, &rustok_product_ports::ProductVariantAxisSelection::default(),
-            ).await?;
-            for row in &configured {
-                if row.is_filterable && admission.allows_attribute(category_id, row.attribute_id) {
-                    filterable.insert(row.attribute_id);
+        let mut skus_by_product = HashMap::<Uuid, Vec<_>>::new();
+        let mut variant_ids = Vec::new();
+        for row in skus {
+            variant_ids.push(row.id);
+            let group = skus_by_product.entry(row.product_id).or_default();
+            if group.len() >= variant_limit {
+                return Err(CommerceError::Validation(
+                    "Search SKU projection exceeds its read bound".into(),
+                ));
+            }
+            group.push(row);
+        }
+        let mut values = HashMap::new();
+        for batch in variant_ids.chunks(variant_limit) {
+            values.extend(
+                load_variant_axis_values(txn, tenant_id, batch, locale, fallback_locale, true)
+                    .await?,
+            );
+        }
+        let policy = if products.iter().any(|product| {
+            product.primary_category_id.is_some()
+                && definitions_by_product.contains_key(&product.id)
+        }) {
+            Some(
+                self.load_catalog_axis_admission_in(
+                    txn,
+                    tenant_id,
+                    &rustok_product_ports::ProductVariantAxisSelection::default(),
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let mut result = BTreeMap::new();
+        for product in products {
+            let configured = definitions_by_product
+                .remove(&product.id)
+                .unwrap_or_default();
+            if configured.len() > MAX_VARIANT_AXES
+                || configured
+                    .iter()
+                    .any(|row| row.attribute_id.is_nil() || !row.definition_present)
+                || configured
+                    .windows(2)
+                    .any(|pair| pair[0].attribute_id >= pair[1].attribute_id)
+            {
+                return Err(CommerceError::Validation(
+                    "Invalid Search axis configuration".into(),
+                ));
+            }
+            let variants = skus_by_product.remove(&product.id).unwrap_or_default();
+            validate_search_variant_cardinality(configured.len(), variants.len())?;
+            let configured_ids = configured
+                .iter()
+                .map(|row| row.attribute_id)
+                .collect::<Vec<_>>();
+            let filterable: HashSet<_> = configured
+                .iter()
+                .filter(|row| {
+                    row.is_filterable
+                        && product
+                            .primary_category_id
+                            .zip(policy.as_ref())
+                            .is_some_and(|(category, policy)| {
+                                policy.allows_attribute(category, row.attribute_id)
+                            })
+                })
+                .map(|row| row.attribute_id)
+                .collect();
+            let mut projected = Vec::with_capacity(variants.len());
+            let mut seen = HashSet::with_capacity(variants.len());
+            for variant in variants {
+                let source_version = u64::try_from(variant.index_revision)
+                    .ok()
+                    .filter(|revision| *revision > 0)
+                    .ok_or_else(|| {
+                        CoreError::Internal("Invalid Search SKU source revision".into())
+                    })?;
+                if variant.id.is_nil() {
+                    return Err(CoreError::Internal("Invalid Search SKU identity".into()).into());
                 }
+                let axis_values = filter_complete_search_axis_tuple(
+                    &configured_ids,
+                    values.remove(&variant.id).unwrap_or_default(),
+                    &filterable,
+                    &mut seen,
+                )?;
+                projected.push(ProductSearchVariantAxisFacts {
+                    variant_id: variant.id,
+                    source_version,
+                    axis_values,
+                    allows_backorder: super::helpers::inventory_policy_allows_backorder(
+                        &variant.inventory_policy,
+                    ),
+                });
             }
+            result.insert(
+                product.id,
+                ProductSearchAxisFacts {
+                    tenant_id,
+                    product_id: product.id,
+                    primary_category_id: product.primary_category_id,
+                    locale: locale.to_owned(),
+                    channel_slug: public_channel_slug.map(str::to_owned),
+                    variants: projected,
+                },
+            );
         }
-        let variant_ids = variants.iter().map(|row| row.id).collect::<Vec<_>>();
-        let mut values = load_variant_axis_values(
-            txn, tenant_id, &variant_ids, locale, fallback_locale, true,
-        ).await?;
-        let mut projected = Vec::with_capacity(variants.len());
-        let mut seen = HashSet::with_capacity(variants.len());
-        for variant in variants {
-            let source_version = u64::try_from(variant.index_revision).ok()
-                .filter(|revision| *revision > 0)
-                .ok_or_else(|| CoreError::Internal("Invalid Search SKU source revision".into()))?;
-            if variant.id.is_nil() {
-                return Err(CoreError::Internal("Invalid Search SKU identity".into()).into());
-            }
-            let axis_values = filter_complete_search_axis_tuple(
-                &configured_ids, values.remove(&variant.id).unwrap_or_default(), &filterable,
-                &mut seen,
-            )?;
-            projected.push(ProductSearchVariantAxisFacts {
-                variant_id: variant.id,
-                source_version,
-                axis_values,
-                allows_backorder: super::helpers::inventory_policy_allows_backorder(&variant.inventory_policy),
-            });
+        if !values.is_empty() || !definitions_by_product.is_empty() || !skus_by_product.is_empty() {
+            return Err(
+                CoreError::Internal("Foreign owner facts in Search SKU projection".into()).into(),
+            );
         }
-        if !values.is_empty() {
-            return Err(CoreError::Internal("Foreign SKU assignments in Search projection".into()).into());
-        }
-        Ok(ProductSearchAxisFacts {
-            tenant_id, product_id, primary_category_id: product.primary_category_id,
-            locale: locale.to_owned(),
-            channel_slug: public_channel_slug.map(str::to_owned),
-            variants: projected,
-        })
+        Ok(result)
     }
 }
 

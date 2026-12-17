@@ -96,6 +96,12 @@ impl RusToKModule for SearchModule {
             .with_native_scopes(&ctx.db, native_scopes)
             .with_additional_projection_sources(&ctx.db, additional_sources),
         );
+        if let Some(listener) = ctx
+            .extensions
+            .get::<crate::product_channel_projection::NamedProductSearchEventListener>()
+        {
+            registry.register_boxed(listener.0.clone());
+        }
     }
 
     async fn health(&self) -> HealthStatus {

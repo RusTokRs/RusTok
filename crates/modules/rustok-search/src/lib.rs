@@ -25,6 +25,7 @@ pub mod pg_engine;
 pub mod ports;
 pub mod presets;
 mod product_channel_reconciliation;
+pub mod product_channel_projection;
 mod projection_driver;
 pub mod projection_source;
 pub mod projector;

@@ -49,6 +49,9 @@
     [ports](ports/README.md).
   - `ChannelIndexIdentityTransactionReadPort` uses the same query with the
     embedded resolver's existing PostgreSQL transaction.
+  - `ChannelPublicModuleTransactionReadPort` checks active state and the current
+    public binding with the same policy as the single read, in a caller-owned
+    PostgreSQL snapshot. It does not replace tenant or Product admission.
   - `ChannelStorefrontModuleAdmissionPort` intersects an effective tenant module
     list with live Channel bindings in one snapshot. Both storefront transports
     consume the provider selected by the host; no provider falls back to an
@@ -122,6 +125,12 @@ are unexecuted and mounted/provider/runtime evidence remains open.
 - Publication state: `is_active` is the only stored fact. `ChannelStatus`, the API `status` field and the index projection are derived from it, so no writer can store a status that contradicts it.
 
 ### Events / Outbox Side Effects
+
+- With the host-selected SalesChannel writer, an effective local Commerce
+  binding change advances the Channel index revision and publishes the sealed
+  refresh in the same transaction as the binding. A missing binding behaves like
+  an enabled binding; settings-only edits and other modules do not publish this
+  refresh. A publication failure rolls back the binding and its revision.
 - Mutating resolution rules or channel targets increments resolution invalidation generations, invalidating cached channel resolution decisions.
 
 ### Errors / Failure Codes

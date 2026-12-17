@@ -1,5 +1,10 @@
 use sea_orm::{Condition, ConnectionTrait, DbBackend, FromQueryResult, Statement, sea_query::Expr};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use rustok_search_ports::embedded::{
+    MAX_PRODUCT_AXIS_FACETS, MAX_PRODUCT_AXIS_FACET_OPTIONS, MAX_PRODUCT_AXIS_READ_PRODUCTS,
+    MAX_PRODUCT_AXIS_READ_VARIANTS, ProductAxisFacetAdmission, ProductAxisReadAdmission,
+    ProductAxisReadScope, ProductAxisWitness,
+};
 use uuid::Uuid;
 
 use crate::error::{CommerceError, CommerceResult};
@@ -116,6 +121,9 @@ pub(super) async fn load_catalog_attribute_filter_conditions(
     Ok(conditions)
 }
 
+const CATALOG_AXIS_ATTRIBUTE_SQL: &str = "a.archived_at IS NULL AND a.is_filterable = TRUE
+    AND a.value_type = 'select' AND a.scope IN ('variant', 'both')";
+
 /// Resolve the entire axis selection against the canonical tenant dictionary.
 /// Structural validation already happened in the published selection type; neither
 /// an unknown option nor an option of another attribute is a legitimate zero match.
@@ -144,9 +152,8 @@ pub(super) async fn admit_catalog_axis_selection(
              FROM product_attributes a
              JOIN product_attribute_options o
                ON o.tenant_id = a.tenant_id AND o.attribute_id = a.id
-             WHERE a.tenant_id = {tenant} AND a.archived_at IS NULL
-               AND a.is_filterable = TRUE AND a.value_type = 'select'
-               AND a.scope IN ('variant', 'both') AND o.archived_at IS NULL
+             WHERE a.tenant_id = {tenant} AND {CATALOG_AXIS_ATTRIBUTE_SQL}
+               AND o.archived_at IS NULL
                AND ({pairs}) LIMIT {limit}",
             tenant = sql_placeholder(backend, 1),
             pairs = predicates.join(" OR "),
@@ -187,6 +194,219 @@ impl super::CatalogService {
         let admission = self.load_catalog_axis_admission_in(db, tenant_id, selection).await?;
         let attributes = selection.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
         Ok(Some(admission.categories_for_attributes(&attributes)))
+    }
+
+    /// Admit requested ranked facets from the current dictionary and effective
+    /// category forms. The result is scoped to the caller's read snapshot.
+    pub async fn resolve_search_axis_admission_in(
+        &self,
+        db: &sea_orm::DatabaseTransaction,
+        scope: &ProductAxisReadScope,
+        selection: &rustok_product_ports::ProductVariantAxisSelection,
+        facet_axes: &[Uuid],
+    ) -> CommerceResult<ProductAxisReadAdmission> {
+        self.resolve_scoped_search_axis_admission_in(db, scope, selection, facet_axes, None).await
+    }
+
+    /// Named scope counterpart for an embedded caller that has already admitted Channel.
+    pub async fn resolve_scoped_search_axis_admission_in(
+        &self,
+        db: &sea_orm::DatabaseTransaction,
+        scope: &ProductAxisReadScope,
+        selection: &rustok_product_ports::ProductVariantAxisSelection,
+        facet_axes: &[Uuid],
+        channel: Option<&str>,
+    ) -> CommerceResult<ProductAxisReadAdmission> {
+        let tenant_id = scope.tenant_id;
+        if tenant_id.is_nil()
+            || facet_axes.len() > MAX_PRODUCT_AXIS_FACETS
+            || facet_axes.iter().any(Uuid::is_nil)
+        {
+            return Err(CommerceError::Validation(
+                "Invalid ranked Product axis facets".into(),
+            ));
+        }
+        let mut products = self.read_search_axis_witnesses_in(db, scope, channel).await?;
+        if facet_axes.is_empty() && selection.is_empty() {
+            return Ok(ProductAxisReadAdmission {
+                products,
+                ..Default::default()
+            });
+        }
+
+        let requested: BTreeSet<_> = facet_axes.iter().copied().collect();
+        let policies = self
+            .load_catalog_axis_admission_in(db, tenant_id, selection)
+            .await?;
+        let mut options = if requested.is_empty() {
+            BTreeMap::new()
+        } else {
+            load_search_axis_facet_options(db, tenant_id, &requested).await?
+        };
+        let relevant_axes: BTreeSet<_> = requested
+            .iter()
+            .copied()
+            .chain(selection.pairs().iter().map(|pair| pair.attribute_id))
+            .collect();
+        for witness in products.values_mut() {
+            if let Some(category) = witness.category_id {
+                witness.eligible_axes = relevant_axes
+                    .iter()
+                    .copied()
+                    .filter(|axis| policies.allows_attribute(category, *axis))
+                    .collect();
+            }
+        }
+        load_search_axis_assignments(db, tenant_id, &mut products, &relevant_axes).await?;
+        let selected: Vec<_> = selection
+            .pairs()
+            .iter()
+            .map(|pair| pair.attribute_id)
+            .collect();
+        let mut result = ProductAxisReadAdmission {
+            products,
+            categories: if selected.is_empty() {
+                Vec::new()
+            } else {
+                policies.categories_for_attributes(&selected)
+            },
+            facets: BTreeMap::new(),
+        };
+        for attribute in requested {
+            // Removing the bucket's choices does not remove the requirement
+            // that this category allows the bucket axis itself.
+            let required: Vec<_> = selected
+                .iter()
+                .copied()
+                .filter(|id| *id != attribute)
+                .chain([attribute])
+                .collect();
+            result.facets.insert(
+                attribute,
+                ProductAxisFacetAdmission {
+                    categories: policies.categories_for_attributes(&required),
+                    options: options.remove(&attribute).ok_or_else(|| {
+                        CommerceError::Validation(
+                            "ranked facet contains an unavailable Product axis".into(),
+                        )
+                    })?,
+                },
+            );
+        }
+        Ok(result)
+    }
+
+    /// Check current Product eligibility and complete variant revisions for a
+    /// bounded caller-authorized cohort. A named channel must have been admitted
+    /// by the composing Channel owner; this checks Product's live allowlist only.
+    pub async fn read_search_axis_witnesses_in(
+        &self,
+        db: &sea_orm::DatabaseTransaction,
+        scope: &ProductAxisReadScope,
+        channel: Option<&str>,
+    ) -> CommerceResult<BTreeMap<Uuid, ProductAxisWitness>> {
+        if scope.tenant_id.is_nil()
+            || scope.products.len() > MAX_PRODUCT_AXIS_READ_PRODUCTS
+            || scope.products.iter().any(Uuid::is_nil)
+            || rustok_api::normalize_locale_tag(&scope.locale).as_deref()
+                != Some(scope.locale.as_str())
+            || db.get_database_backend() != DbBackend::Postgres
+        {
+            return Err(CommerceError::Validation(
+                "Invalid Product axis witness scope".into(),
+            ));
+        }
+        let channel = channel
+            .map(crate::index_channel_visibility::canonical_channel_slug)
+            .transpose()
+            .map_err(|_| {
+                CommerceError::Validation("Invalid Product axis witness channel".into())
+            })?;
+        if scope.products.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let product_ids = serde_json::json!(scope.products);
+        let visible = SearchAxisRootWitness::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT p.id, p.primary_category_id, p.metadata, p.published_at, p.updated_at
+             FROM products p JOIN product_translations t
+               ON t.tenant_id = p.tenant_id AND t.product_id = p.id AND t.locale = $2
+             WHERE p.tenant_id = $1 AND p.status = 'active' AND p.published_at IS NOT NULL
+               AND p.id IN (SELECT value::uuid FROM jsonb_array_elements_text($3::jsonb))",
+            [
+                scope.tenant_id.into(),
+                scope.locale.clone().into(),
+                product_ids.into(),
+            ],
+        ))
+        .all(db)
+        .await?;
+        let mut witnesses: BTreeMap<_, _> = visible
+            .into_iter()
+            .filter(|row| {
+                super::helpers::is_metadata_visible_for_public_channel(
+                    &row.metadata,
+                    channel.as_deref(),
+                )
+            })
+            .map(|row| {
+                (
+                    row.id,
+                    ProductAxisWitness {
+                        category_id: row.primary_category_id,
+                        published_at: row.published_at,
+                        updated_at: row.updated_at,
+                        variants: BTreeMap::new(),
+                        eligible_axes: Vec::new(),
+                        assignments: BTreeMap::new(),
+                    },
+                )
+            })
+            .collect();
+        if witnesses.is_empty() {
+            return Ok(witnesses);
+        }
+        let ids: Vec<_> = witnesses.keys().copied().collect();
+        let skus = SearchAxisSkuWitness::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT p.id AS product_id, v.id AS variant_id, v.index_revision
+                 FROM products p
+                 CROSS JOIN LATERAL (
+                     SELECT id, index_revision FROM product_variants
+                     WHERE tenant_id = $1 AND product_id = p.id
+                     ORDER BY id LIMIT {}
+                 ) v
+                 WHERE p.tenant_id = $1
+                   AND p.id IN (SELECT value::uuid FROM jsonb_array_elements_text($2::jsonb))",
+                MAX_PRODUCT_AXIS_READ_VARIANTS + 1,
+            ),
+            [scope.tenant_id.into(), serde_json::json!(ids).into()],
+        ))
+        .all(db)
+        .await?;
+        for sku in skus {
+            let witness = witnesses
+                .get_mut(&sku.product_id)
+                .ok_or_else(unsupported_sku_witness)?;
+            let version = u64::try_from(sku.index_revision)
+                .ok()
+                .filter(|version| *version > 0)
+                .ok_or_else(unsupported_sku_witness)?;
+            if sku.variant_id.is_nil()
+                || witness.variants.len() >= MAX_PRODUCT_AXIS_READ_VARIANTS
+                || witness.variants.insert(sku.variant_id, version).is_some()
+            {
+                return Err(unsupported_sku_witness());
+            }
+        }
+        if witnesses
+            .values()
+            .any(|witness| witness.variants.is_empty())
+        {
+            return Err(unsupported_sku_witness());
+        }
+        Ok(witnesses)
     }
 
     pub(super) async fn load_catalog_axis_admission_in(
@@ -237,6 +457,143 @@ pub(super) fn catalog_axis_category_condition(categories: Vec<Uuid>) -> Conditio
 struct CatalogAxisDictionaryPair {
     attribute_id: Uuid,
     option_id: Uuid,
+}
+
+#[derive(FromQueryResult)]
+struct SearchAxisRootWitness {
+    id: Uuid,
+    primary_category_id: Option<Uuid>,
+    metadata: serde_json::Value,
+    published_at: chrono::DateTime<chrono::Utc>,
+    updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(FromQueryResult)]
+struct SearchAxisSkuWitness {
+    product_id: Uuid,
+    variant_id: Uuid,
+    index_revision: i64,
+}
+
+fn unsupported_sku_witness() -> CommerceError {
+    rustok_core::Error::External("Product could not supply a complete bounded SKU witness".into())
+        .into()
+}
+
+#[derive(FromQueryResult)]
+struct SearchAxisAssignmentWitness {
+    product_id: Uuid,
+    variant_id: Uuid,
+    attribute_id: Uuid,
+    option_id: Uuid,
+}
+
+async fn load_search_axis_assignments(
+    db: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    products: &mut BTreeMap<Uuid, ProductAxisWitness>,
+    axes: &BTreeSet<Uuid>,
+) -> CommerceResult<()> {
+    const MAX_ASSIGNMENTS: usize = 32_768;
+    let eligible_products: Vec<_> = products
+        .iter()
+        .filter(|(_, witness)| !witness.eligible_axes.is_empty())
+        .map(|(&id, _)| id)
+        .collect();
+    if eligible_products.is_empty() || axes.is_empty() {
+        return Ok(());
+    }
+    let rows = SearchAxisAssignmentWitness::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        format!(
+            "SELECT pv.product_id, pvav.variant_id, pvav.attribute_id, pvao.option_id
+             {assignments}
+             WHERE pvav.tenant_id = $1
+               AND pv.product_id IN (SELECT value::uuid FROM jsonb_array_elements_text($2::jsonb))
+               AND pvav.attribute_id IN (SELECT value::uuid FROM jsonb_array_elements_text($3::jsonb))
+             LIMIT {limit}",
+            assignments = crate::index_projection::PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM,
+            limit = MAX_ASSIGNMENTS + 1,
+        ),
+        [tenant_id.into(), serde_json::json!(eligible_products).into(), serde_json::json!(axes).into()],
+    )).all(db).await?;
+    if rows.len() > MAX_ASSIGNMENTS {
+        return Err(unsupported_sku_witness());
+    }
+    for row in rows {
+        let witness = products
+            .get_mut(&row.product_id)
+            .ok_or_else(unsupported_sku_witness)?;
+        if witness
+            .eligible_axes
+            .binary_search(&row.attribute_id)
+            .is_err()
+        {
+            continue;
+        }
+        if !witness.variants.contains_key(&row.variant_id)
+            || row.option_id.is_nil()
+            || witness
+                .assignments
+                .entry(row.variant_id)
+                .or_default()
+                .insert(row.attribute_id, row.option_id)
+                .is_some()
+        {
+            return Err(unsupported_sku_witness());
+        }
+    }
+    Ok(())
+}
+
+#[derive(FromQueryResult)]
+struct CatalogAxisFacetOption {
+    attribute_id: Uuid,
+    option_id: Option<Uuid>,
+}
+
+async fn load_search_axis_facet_options(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    attributes: &BTreeSet<Uuid>,
+) -> CommerceResult<BTreeMap<Uuid, Vec<Uuid>>> {
+    let backend = db.get_database_backend();
+    let params = (2..=attributes.len() + 1)
+        .map(|index| sql_placeholder(backend, index))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let rows = CatalogAxisFacetOption::find_by_statement(Statement::from_sql_and_values(
+        backend,
+        format!(
+            "SELECT a.id AS attribute_id, o.id AS option_id
+             FROM product_attributes a
+             LEFT JOIN product_attribute_options o ON o.tenant_id = a.tenant_id
+               AND o.attribute_id = a.id AND o.archived_at IS NULL
+             WHERE a.tenant_id = {tenant} AND {CATALOG_AXIS_ATTRIBUTE_SQL}
+               AND a.id IN ({params}) ORDER BY a.id, o.id LIMIT {limit}",
+            tenant = sql_placeholder(backend, 1),
+            limit = MAX_PRODUCT_AXIS_FACET_OPTIONS + attributes.len() + 1,
+        ),
+        std::iter::once(tenant_id)
+            .chain(attributes.iter().copied())
+            .map(sea_orm::Value::from)
+            .collect::<Vec<_>>(),
+    ))
+    .all(db)
+    .await?;
+    if rows.iter().filter(|row| row.option_id.is_some()).count() > MAX_PRODUCT_AXIS_FACET_OPTIONS {
+        return Err(CommerceError::Validation(
+            "Ranked Product facet dictionary exceeds its read budget".into(),
+        ));
+    }
+    let mut options = BTreeMap::<Uuid, Vec<Uuid>>::new();
+    for row in rows {
+        let values = options.entry(row.attribute_id).or_default();
+        if let Some(option) = row.option_id {
+            values.push(option);
+        }
+    }
+    Ok(options)
 }
 
 /// The assignment-only part of one Variant existential predicate. Every selected

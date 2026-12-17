@@ -1,0 +1,355 @@
+//! Internal named Product ranking. Never used by ordinary Search serving.
+use super::*;
+use crate::{
+    SearchProjectionDocument,
+    product_channel_projection::{
+        MAX_PRODUCT_CHANNEL_REFRESH_BATCH, ProductChannelPageFuture, ProductChannelProjectionScope,
+        read_managed_slug, validate_scope,
+    },
+};
+use uuid::Uuid;
+
+/// Independent caps for the entire internal request, not pagination cutoffs.
+/// The individual owner and quote reads retain their smaller limits.
+pub const MAX_NAMED_PRODUCT_SEARCH_CANDIDATES: usize = 512;
+pub const MAX_NAMED_PRODUCT_SEARCH_VARIANTS: usize = 4096;
+
+pub struct NamedProductSearchInput {
+    pub query: SearchQuery,
+    pub candidates: NamedProductSearchCandidates,
+    pub axis_pairs: Vec<(Uuid, Uuid)>,
+    pub facet_axes: Vec<Uuid>,
+}
+
+pub enum NamedProductSearchCandidates {
+    /// Exact only for these host-admitted IDs; never a catalog total.
+    Cohort(Vec<Uuid>),
+    /// Requires the host to authorize this entire Channel/locale scope.
+    CompleteScope,
+}
+
+pub struct NamedProductSearchAdmission {
+    pub axes: ProductAxisReadAdmission,
+    /// Exact current documents from the owners in this read snapshot. The
+    /// index must agree, including prices and stock independent of Product revisions.
+    pub documents: BTreeMap<Uuid, SearchProjectionDocument>,
+    /// None means no SKU commerce filter. Some (including empty) is an
+    /// exhaustive predicate result for the admitted Products.
+    pub eligible_skus: Option<BTreeMap<Uuid, BTreeSet<Uuid>>>,
+}
+
+impl PgSearchEngine {
+    pub async fn search_admitted_named_products<F, P>(
+        &self,
+        scope: &ProductChannelProjectionScope,
+        mut input: NamedProductSearchInput,
+        mut page: P,
+        mut admit: F,
+    ) -> Result<SearchResult>
+    where
+        P: for<'tx> FnMut(&'tx DatabaseTransaction, Option<Uuid>) -> ProductChannelPageFuture<'tx>,
+        F: for<'tx> FnMut(
+            &'tx DatabaseTransaction,
+            &'tx ProductAxisReadScope,
+        ) -> Pin<
+            Box<dyn Future<Output = Result<NamedProductSearchAdmission>> + Send + 'tx>,
+        >,
+    {
+        validate_scope(&self.db, scope)?;
+        let mut axes = ProductAxisFilter::new(&input.axis_pairs)?;
+        if input.query.tenant_id != Some(scope.tenant_id)
+            || input.query.locale.as_deref() != Some(scope.locale.as_str())
+            || input.query.channel_id != Some(scope.channel_id)
+            || !input.query.published_only
+            || input.query.query.trim().is_empty()
+            || input.facet_axes.len() > MAX_PRODUCT_AXIS_FACETS
+            || input.facet_axes.iter().any(Uuid::is_nil)
+        {
+            return Err(Error::Validation(
+                "Invalid named Product ranked query".into(),
+            ));
+        }
+        if let NamedProductSearchCandidates::Cohort(products) = &mut input.candidates {
+            if products.len() > MAX_PRODUCT_CHANNEL_REFRESH_BATCH
+                || products.iter().any(Uuid::is_nil)
+            {
+                return Err(Error::Validation("Invalid named Product cohort".into()));
+            }
+            products.sort_unstable();
+            if products.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(Error::Validation("Repeated named Product identity".into()));
+            }
+        }
+        let started_at = std::time::Instant::now();
+        let tx = self
+            .db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await
+            .map_err(Error::Database)?;
+        let products = match input.candidates {
+            NamedProductSearchCandidates::Cohort(products) => products,
+            NamedProductSearchCandidates::CompleteScope => {
+                complete_owner_candidates(&tx, &mut page).await?
+            }
+        };
+        let mut read_scope = ProductAxisReadScope {
+            tenant_id: scope.tenant_id,
+            locale: scope.locale.clone(),
+            products: Vec::new(),
+        };
+        let mut all_axes: Option<ProductAxisReadAdmission> = None;
+        let mut all_skus = None;
+        let mut variants = 0;
+        // An empty corpus still checks Channel, enrollment, dictionary and quote scope.
+        let batches = products
+            .chunks(MAX_PRODUCT_AXIS_READ_PRODUCTS)
+            .chain(products.is_empty().then_some(products.as_slice()));
+        for batch in batches {
+            read_scope.products.clear();
+            read_scope.products.extend_from_slice(batch);
+            let NamedProductSearchAdmission {
+                axes: batch_axes,
+                documents,
+                eligible_skus,
+            } = admit(&tx, &read_scope).await?;
+            validate_batch(batch, &batch_axes, &documents, eligible_skus.as_ref())?;
+            if all_axes.is_none()
+                && read_managed_slug(&tx, scope).await?.as_deref()
+                    != Some(scope.channel_slug.as_str())
+            {
+                return Err(stale_named_products());
+            }
+            variants += batch_axes
+                .products
+                .values()
+                .map(|entry| entry.variants.len())
+                .sum::<usize>();
+            if variants > MAX_NAMED_PRODUCT_SEARCH_VARIANTS {
+                return Err(Error::External(
+                    "Named Product Search exceeds the SKU read budget".into(),
+                ));
+            }
+            ensure_current(&tx, scope, &documents).await?;
+            // Keep only eligibility and policy for ranking, not a second full document corpus.
+            if let Some(current) = &mut all_axes {
+                merge_admission(current, batch_axes, &mut all_skus, eligible_skus)?;
+            } else {
+                all_axes = Some(batch_axes);
+                all_skus = eligible_skus;
+            }
+        }
+        let admission = all_axes.ok_or_else(invalid_batch)?;
+        let ids: Vec<_> = admission.products.keys().copied().collect();
+        let mut named = serde_json::json!({
+            "channel_id": scope.channel_id,
+            "slug": scope.channel_slug,
+            "products": ids,
+        });
+        if let Some(skus) = all_skus {
+            named["skus"] =
+                serde_json::to_value(skus).map_err(|err| Error::Internal(err.to_string()))?;
+        }
+        axes.set_admission(input.facet_axes.into_iter().collect(), admission)?;
+        // Admission checked live publication; the private copies must not use
+        // the neutral table's is_public flag as their authority.
+        input.query.published_only = false;
+        let request = RankedSearchRequest {
+            tenant_id: scope.tenant_id,
+            locale: &scope.locale,
+            trimmed_query: input.query.query.trim(),
+            query: &input.query,
+            storefront_channel: None,
+            audience_scope: None,
+            product_axes: Some(&axes),
+            named: Some(&named),
+            offset: i64::try_from(input.query.offset).map_err(|_| {
+                Error::Validation("Search offset exceeds the supported range".into())
+            })?,
+            limit: input.query.limit.clamp(1, 50) as i64,
+        };
+        let mut result = run_fts_search(&tx, &request).await?;
+        if result.total == 0
+            && !result
+                .facets
+                .iter()
+                .any(|group| group.name.starts_with("axis:"))
+            && should_run_typo_fallback(request.trimmed_query)
+        {
+            result = run_typo_tolerant_search(&tx, &request).await?;
+        }
+        tx.commit().await.map_err(Error::Database)?;
+        result.took_ms = started_at.elapsed().as_millis() as u64;
+        Ok(result)
+    }
+}
+
+type SkuEligibility = BTreeMap<Uuid, BTreeSet<Uuid>>;
+
+fn invalid_batch() -> Error {
+    Error::Internal("Invalid named Product ranked admission".into())
+}
+
+fn validate_batch(
+    batch: &[Uuid],
+    axes: &ProductAxisReadAdmission,
+    documents: &BTreeMap<Uuid, SearchProjectionDocument>,
+    eligible: Option<&SkuEligibility>,
+) -> Result<()> {
+    if !axes.products.keys().eq(documents.keys())
+        || documents.keys().any(|id| batch.binary_search(id).is_err())
+        || eligible.is_some_and(|eligible| {
+            !eligible.keys().eq(axes.products.keys())
+                || eligible.iter().any(|(id, skus)| {
+                    !skus
+                        .iter()
+                        .all(|sku| axes.products[id].variants.contains_key(sku))
+                })
+        })
+    {
+        return Err(invalid_batch());
+    }
+    Ok(())
+}
+
+fn merge_admission(
+    current: &mut ProductAxisReadAdmission,
+    mut batch: ProductAxisReadAdmission,
+    all_skus: &mut Option<SkuEligibility>,
+    batch_skus: Option<SkuEligibility>,
+) -> Result<()> {
+    // Category and option policy applies to the request, not the page. Each
+    // owner read must prove the same policy in the shared snapshot.
+    if current.categories != batch.categories
+        || !current
+            .facets
+            .iter()
+            .map(|(id, facts)| (id, &facts.categories, &facts.options))
+            .eq(batch
+                .facets
+                .iter()
+                .map(|(id, facts)| (id, &facts.categories, &facts.options)))
+    {
+        return Err(invalid_batch());
+    }
+    current.products.append(&mut batch.products);
+    match (all_skus, batch_skus) {
+        (Some(all), Some(mut page)) => all.append(&mut page),
+        (None, None) => {}
+        _ => return Err(invalid_batch()),
+    }
+    Ok(())
+}
+
+/// Enumerate from Product, not the Search copies, so missing copies cannot
+/// silently shrink the corpus. Ranking still runs once over the union.
+async fn complete_owner_candidates<P>(tx: &DatabaseTransaction, page: &mut P) -> Result<Vec<Uuid>>
+where
+    P: for<'tx> FnMut(&'tx DatabaseTransaction, Option<Uuid>) -> ProductChannelPageFuture<'tx>,
+{
+    let mut products = Vec::new();
+    loop {
+        let after = products.last().copied();
+        let ids = page(tx, after).await?;
+        if ids.is_empty() {
+            return Ok(products);
+        }
+        if ids.len() > MAX_PRODUCT_CHANNEL_REFRESH_BATCH
+            || ids.iter().any(Uuid::is_nil)
+            || ids.windows(2).any(|pair| pair[0] >= pair[1])
+            || after.is_some_and(|cursor| cursor >= ids[0])
+        {
+            return Err(Error::External(
+                "Named Product Search owner page did not advance".into(),
+            ));
+        }
+        if products.len() + ids.len() > MAX_NAMED_PRODUCT_SEARCH_CANDIDATES {
+            return Err(Error::External(
+                "Named Product Search complete scope exceeds the read budget".into(),
+            ));
+        }
+        products.extend(ids);
+    }
+}
+
+fn stale_named_products() -> Error {
+    Error::External("Named Product Search projection needs a current rebuild or refresh".into())
+}
+
+async fn ensure_current(
+    tx: &DatabaseTransaction,
+    scope: &ProductChannelProjectionScope,
+    docs: &BTreeMap<Uuid, SearchProjectionDocument>,
+) -> Result<()> {
+    let ids: Vec<_> = docs.keys().copied().collect();
+    let rows = tx
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT product_id, document FROM search_product_channel_documents
+         WHERE tenant_id = $1 AND channel_id = $2 AND locale = $3 AND channel_slug = $4
+           AND product_id IN (SELECT value::uuid FROM jsonb_array_elements_text($5::jsonb))",
+            [
+                scope.tenant_id.into(),
+                scope.channel_id.into(),
+                scope.locale.clone().into(),
+                scope.channel_slug.clone().into(),
+                serde_json::json!(ids).into(),
+            ],
+        ))
+        .await
+        .map_err(Error::Database)?;
+    if rows.len() != docs.len() {
+        return Err(stale_named_products());
+    }
+    for row in rows {
+        let id: Uuid = row.try_get("", "product_id").map_err(Error::Database)?;
+        let current = docs.get(&id).ok_or_else(stale_named_products)?;
+        let indexed: serde_json::Value = row.try_get("", "document").map_err(Error::Database)?;
+        if current.is_public
+            || current.document_id != id
+            || current.tenant_id != scope.tenant_id
+            || current.locale != scope.locale
+            || current.document_key
+                != rustok_search_ports::product_channel_document_key(
+                    scope.tenant_id,
+                    id,
+                    scope.channel_id,
+                    &scope.locale,
+                )
+            || indexed
+                != serde_json::to_value(current).map_err(|err| Error::Internal(err.to_string()))?
+        {
+            return Err(stale_named_products());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn with_named_source(ranked: &str) -> String {
+    // The existing text and paging engine consumes the same row shape. Only
+    // this bounded private source builds its vector at read time.
+    const SOURCE: &str = r#"WITH scoped_documents AS (
+        SELECT copy.tenant_id, copy.product_id AS document_id, copy.locale, facts.*,
+            setweight(to_tsvector('simple', COALESCE(facts.title, '')), 'A') ||
+            setweight(to_tsvector('simple', COALESCE(facts.subtitle, '')), 'B') ||
+            setweight(to_tsvector('simple', COALESCE(facts.keywords_text, '')), 'B') ||
+            setweight(to_tsvector('simple', COALESCE(facts.body, '')), 'C') AS search_vector
+        FROM search_product_channel_documents copy
+        CROSS JOIN LATERAL jsonb_to_record(copy.document) AS facts(
+            document_key text, entity_type text, source_module text, status text,
+            title text, subtitle text, slug text, handle text, body text, keywords_text text,
+            is_public boolean, payload jsonb, facets jsonb, published_at timestamptz, updated_at timestamptz
+        )
+        WHERE copy.tenant_id = $1 AND copy.locale = $2
+          AND copy.channel_id = ($4::jsonb ->> 'channel_id')::uuid
+          AND copy.channel_slug = $4::jsonb ->> 'slug'
+          AND copy.product_id IN (
+              SELECT value::uuid FROM jsonb_array_elements_text($4::jsonb -> 'products')
+          )
+    ),"#;
+    ranked
+        .replace("search_documents", "scoped_documents")
+        .replacen("WITH", SOURCE, 1)
+}

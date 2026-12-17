@@ -404,6 +404,23 @@ impl crate::PricingService {
     }
 }
 
+pub(crate) fn validate_quote_region_currency(
+    region_currency: Option<&str>,
+    quote_currency: &str,
+) -> Result<(), PortError> {
+    match region_currency {
+        None => Err(PortError::validation(
+            "pricing.region_invalid",
+            "requested region is not available",
+        )),
+        Some(currency) if currency != quote_currency => Err(PortError::validation(
+            "pricing.region_currency_mismatch",
+            "quote currency must match the requested region currency",
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
 pub(crate) async fn resolve_product_prices_in_context(
     service: &crate::PricingService,
     context: &PortContext,
@@ -466,19 +483,13 @@ pub(crate) async fn resolve_product_prices_in_context(
                     "pricing.region_invalid",
                     "requested region is not available",
                 )
-            })?
-            .ok_or_else(|| {
-                PortError::validation(
-                    "pricing.region_invalid",
-                    "requested region is not available",
-                )
             })?;
-        if projection.region.currency_code != pricing.currency_code {
-            return Err(PortError::validation(
-                "pricing.region_currency_mismatch",
-                "quote currency must match the requested region currency",
-            ));
-        }
+        validate_quote_region_currency(
+            projection
+                .as_ref()
+                .map(|value| value.region.currency_code.as_str()),
+            &pricing.currency_code,
+        )?;
     }
     let batch = service
         .resolve_price_snapshot(tenant_id, request.variant_ids.clone(), pricing)

@@ -15,7 +15,8 @@ use rustok_commerce_foundation::CommerceError as PricingError;
 use rustok_product::CommerceError as ProductError;
 use rustok_product::StorefrontProductListPrice;
 use rustok_product::ports::pricing::{
-    CatalogBasePriceSnapshot, InitialPrice, PricingConnection, ProductPricingPort,
+    CatalogBasePriceSnapshot, InitialPrice, MAX_STOREFRONT_BASE_PRICE_SKUS, PricingConnection,
+    ProductPricingPort,
 };
 use sea_orm::{ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect};
 use std::collections::{HashMap, HashSet};
@@ -480,22 +481,41 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
         variant_ids: &[Uuid],
         public_channel_slug: Option<&str>,
     ) -> Result<Vec<CatalogBasePriceSnapshot>, ProductError> {
+        let requested: HashMap<_, _> = variant_ids.iter().map(|&sku| (sku, product_id)).collect();
+        if product_id.is_nil() || requested.len() != variant_ids.len() {
+            return Err(ProductError::Validation("Invalid storefront SKU base price scope".into()));
+        }
+        self.load_storefront_base_prices_batch_in_tx(txn, tenant_id, &requested, public_channel_slug)
+            .await
+    }
+
+    async fn load_storefront_base_prices_batch_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        variant_to_product: &HashMap<Uuid, Uuid>,
+        public_channel_slug: Option<&str>,
+    ) -> Result<Vec<CatalogBasePriceSnapshot>, ProductError> {
         use rustok_product::services::catalog_references::find_variant_references_in_conn;
 
-        let requested: HashSet<_> = variant_ids.iter().copied().collect();
-        if tenant_id.is_nil() || product_id.is_nil() || requested.contains(&Uuid::nil())
-            || requested.len() != variant_ids.len()
-            || requested.len() > rustok_product::dto::MAX_PRODUCT_VARIANTS as usize
+        if tenant_id.is_nil()
+            || variant_to_product.len() > MAX_STOREFRONT_BASE_PRICE_SKUS
+            || variant_to_product.iter().any(|(sku, product)| sku.is_nil() || product.is_nil())
         {
             return Err(ProductError::Validation("Invalid storefront SKU base price scope".into()));
         }
-        if requested.is_empty() {
+        if variant_to_product.is_empty() {
             return Ok(Vec::new());
         }
-        let references = find_variant_references_in_conn(txn, tenant_id, variant_ids).await?;
-        let observed: HashSet<_> = references.iter().map(|sku| sku.variant_id).collect();
-        if observed != requested || references.len() != requested.len()
-            || references.iter().any(|sku| sku.product_id != product_id || sku.tenant_id != tenant_id)
+        let variant_ids: Vec<_> = variant_to_product.keys().copied().collect();
+        let references = find_variant_references_in_conn(txn, tenant_id, &variant_ids).await?;
+        let mut observed = HashSet::new();
+        if references.len() != variant_ids.len()
+            || references.iter().any(|sku| {
+                sku.tenant_id != tenant_id
+                    || variant_to_product.get(&sku.variant_id) != Some(&sku.product_id)
+                    || !observed.insert(sku.variant_id)
+            })
         {
             return Err(ProductError::Conflict("Storefront SKU Pricing ownership could not be verified".into()));
         }
@@ -524,6 +544,15 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
             .all(txn).await?;
         if prices.len() > row_limit {
             return Err(ProductError::Conflict("Storefront SKU Pricing exceeds its read bound".into()));
+        }
+        // A large SKU must not borrow unused capacity from another SKU in the batch.
+        let mut counts = HashMap::<Uuid, usize>::new();
+        for row in &prices {
+            let count = counts.entry(row.variant_id).or_default();
+            *count += 1;
+            if *count > rustok_product::dto::MAX_VARIANT_PRICE_ROWS {
+                return Err(ProductError::Conflict("Storefront SKU Pricing exceeds its read bound".into()));
+            }
         }
         select_storefront_variant_base_price_rows(
             &prices, channel.as_ref().map(|channel| (channel.id, channel.slug.as_str())),

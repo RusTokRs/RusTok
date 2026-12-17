@@ -492,11 +492,21 @@ selects existing variants. Reuse these entry points and the common attribute
 dictionary. Preserve variant UUIDs, existing receipts and saved values. Do not
 reintroduce a separate ProductOption dictionary or generate every combination.
 
-Steps 1–4 cover feature delivery. Steps 5–7 require a decision based on actual
-catalog needs. Document the outcome of each decision here. Before changing an
+Steps 1–3 cover the current feature delivery. Step 4 (Flutter) is deferred and
+is not a completion gate for this refactor. Steps 5–7 require a decision based
+on actual catalog needs. Document the outcome of each decision here. Before changing an
 accepted rule, update the owning contract and ADR under AGENTS.md §11. Implement
 and verify the agreed design, or record why the existing behavior should remain.
 An unresolved decision leaves its step open.
+
+Delivery status (2026-12-16): **0 of 3 in-scope delivery steps fully accepted**.
+Step 1 is in progress: the owner and embedded neutral Search match real SKUs and
+compute scoped facets; the ranked path is not public. Remaining on step 1:
+named-channel documents and coverage, same-SKU price/stock qualification,
+deployed replay evidence, and mounted transport/UI parity. Steps 2–3 still
+need end-to-end feature acceptance. Flutter (step 4) is out of scope; steps
+5–7 are decisions, not commitments to build new features. Existing dictionary,
+editor and buyer code is reused.
 
 ### 1. Match filters and facets on one variant
 
@@ -567,7 +577,11 @@ Red/M and Blue/L. Its axes also permit Green, but no variant uses it.
       Red/M and Blue/M must report the collision without losing either variant,
       its prices, inventory links or images.
 
-### 4. Bring mobile selection to parity
+### 4. Bring mobile selection to parity (deferred)
+
+Deferred by the maintainer on 2026-12-16. No Flutter changes or mobile parity
+checks are required to complete the current Product/axis work. Keep the item
+for a separate mobile initiative if it resumes.
 
 - [ ] Extend the [Flutter catalog](../../../../rustok_mobile/packages/rustok_catalog_mobile/README.md)
       repository, host GraphQL selection and detail screen beyond the current list
@@ -609,8 +623,8 @@ Run focused tests through the affected owner and consumer entry points. For Prod
 Rust changes start with `cargo check -p rustok-product` and
 `cargo test -p rustok-product --lib`, then exercise changed packages individually.
 Use PostgreSQL for storage, concurrency and replay cases. Share expected examples
-between Next and Leptos and verify mounted behavior for UI changes. Run Flutter
-tests in the affected package and host for step 4. Record unexecuted checks explicitly.
+between Next and Leptos and verify mounted behavior for UI changes. If the deferred mobile step resumes,
+run Flutter tests in the affected package and host. Record unexecuted checks explicitly.
 Source guards alone cannot close a behavior or deployment requirement.
 
 ## Earlier implementation and verification
@@ -2504,3 +2518,480 @@ toggle addresses the `commerce` storage source but the Commerce module toggle
 does not. The existing whole-tree Search UI source guard still flags frontend
 markers outside this checkpoint. No mounted application or live relay/restart
 test was run; tenant-wide deployment and query cutover remain open.
+
+The current ranked Search attribute contract now excludes Variant axis terms
+from Product-level filters, automatic facets and sorting. Projected axis terms
+retain Variant UUID and remain available for the separately scoped same-SKU
+query contract. The Search SQL guard rejects both retired Index tables.
+
+On base `c4b17dbb4d`, the Distribution PostgreSQL 18.7 fixture exercised the
+registered Product source with native Taxonomy, Pricing and Inventory. An
+18-copy bounded rebuild (including more than one page for one Product) matched
+the incremental refresh after reassigning an existing SKU. Repeated and
+out-of-order notifications did not restore its old tuple; withdrawal removed
+the document and delayed deletion after republication refetched it. Category
+filtering, numeric range/sort, pagination and Product-level facets passed on
+a schema without either retired Index table. The fixture uses direct listener
+delivery and seeded catalog data, not production rows, a mounted host, a real
+relay/restart or a deploy/backfill. A separate ranked same-SKU contract
+and per-channel coverage remain open.
+
+The existing Index same-Variant fixture separately verifies that a stale
+linked SKU blocks even a matching current sibling from certifying a complete
+result until replay restores full coverage. Local checks on this base:
+340 Product and 112 Search unit tests, three opt-in PostgreSQL crate tests,
+both Distribution PostgreSQL scenarios, and 17 Search boundary verifier tests.
+The whole-repository UI source guard still reports pre-existing frontend
+markers. No mounted UI or production database was exercised.
+
+### Ranked Search same-SKU predicate
+
+The internal PostgreSQL Search path now combines root attributes with a
+separate Variant selection: OR within an axis, AND across axes on one
+actual SKU. Product resolves the current dictionary and the eligible
+primary categories in the same read snapshot used by Search. The neutral
+corpus and admitted Product IDs are explicit; the query does not take
+authority from projected labels. This does not activate any GraphQL,
+native, REST or browser route. Axis facets (including self-exclusion),
+per-channel admission, qualifying SKU price/stock and live-tuple freshness
+remain outstanding integration gates.
+
+Local PostgreSQL 18.7 evidence: Red/Small matched; Red/Large and an
+unassigned Green did not. Red-or-Blue counted one Product before
+pagination, including duplicate choices. The test also covers same-code
+root color, typo fallback, denial and unsupported channel selection,
+an unknown option, effective category withdrawal without reindex,
+and duplicate/late Variant delivery. Passed 453 crate unit tests and
+five separately run PostgreSQL tests. No public API or UI implementation
+was enabled or verified in this checkpoint.
+
+### Ranked Search axis facets
+
+The embedded Search result computes each requested SKU facet separately from
+Product fields, including when no fully filtered result matches. It drops
+only that axis's choices and counts one Product for a bucket when an eligible
+SKU supplies the bucket option and every retained axis. Product validates
+current dictionary options and category rules in the ranked read snapshot;
+the projection remains the source of the actual SKU tuples. Public
+transports, channel-specific admission, tuple freshness on deployed tenants,
+and SKU price and stock qualification remain open.
+
+Verified locally on PostgreSQL 18.7: impossible Red/Large returns no
+hits but independently offers Blue for Color and Small for Size. The
+ordinary Product-color filter remains in force. Repeated SKU sizes
+count the Product once even on an empty page, forbidden audience scopes
+contribute nothing, and live category revocation removes only the
+forbidden facet without a reindex. Passed 454 Product/Search unit tests,
+five separately run PostgreSQL tests, and 17 Search UI boundary fixtures.
+No production database or mounted UI was used.
+
+### Ranked Search: current Product and SKU evidence
+
+Before ranking a bounded authorized neutral cohort, compare each eligible
+Product's exact-locale document, category and publication timestamps,
+complete SKU membership/revisions, and actual assignments for the currently
+eligible requested axes to the owner snapshot. Treat revoked visibility as
+absence before counting and stale/missing evidence as an error, not zero
+matches. This includes a category policy grant that does not increment SKU
+revisions. Named-channel Product reads still require a host-admitted
+channel; their stock and base-price facts are not ranked Search filters.
+No public endpoints or deployed-tenant coverage are certified by this step.
+
+Isolated PostgreSQL 18.7 evidence: a replaced SKU is rejected before
+its refresh and usable after replay; a missing visible Product document
+fails the request instead of lowering the count. Regranting an axis without
+an SKU revision bump also requires the missing projected pair to be rebuilt.
+A Product restricted to named channels is withdrawn from neutral Search
+before any event. Real Product/Inventory owner reads return positive stock
+on alpha and none on beta for the same SKU, and a later Product-level beta
+withdrawal makes its beta witness absent. Ranked named-channel queries
+remain unsupported; the test does not stand in for Channel audience
+authorization, mounted transport parity or deployed inventory replay.
+
+This pass ran 454 Product/Search unit tests, five PostgreSQL tests
+(including the embedded Search and linked Index scenarios), and 17 Search
+UI boundary fixtures. No mounted UI or production database was exercised.
+
+### Ranked Search: Channel admission in the same snapshot
+
+Channel now exposes an embedded public module read on a caller-owned PostgreSQL
+transaction. It uses the existing owner rule: exact request ID/slug in the
+tenant, an active Channel, and no explicit module denial. The caller still
+supplies trusted request selectors, the effective tenant module policy, and a
+bounded service context. A matching index identity or the Product allowlist
+alone is not public admission.
+
+The Distribution fixture pins a Product snapshot before a separate connection
+withdraws Commerce on alpha. Channel and SKU stock observations in the pinned
+snapshot remain consistent; a new snapshot sees the denial. Separate cases
+cover an inactive Channel, mismatched ID/slug, foreign tenant, missing service
+claim and no deadline. This does not add channel-scoped ranked documents,
+enable a named-channel Search request, or change any public transport. Next:
+prove channel/locale document identity, coverage and withdrawal, then qualify
+stock and selected prices on the same SKU before counting or paging.
+
+Local verification: 101 Channel unit tests, both focused Distribution tests on
+isolated PostgreSQL 18.7, and 17 Search UI boundary verifier fixtures passed.
+The fixture is embedded; no production data or mounted clients were used.
+
+### Ranked Search: exact named-channel and locale copies
+
+An embedded owner operation now builds one internal Search copy from the
+admitted tenant, Product, active Channel UUID and exact canonical locale.
+It checks the live Channel binding using the Product read snapshot and does
+not substitute a different Channel or a fallback translation. The key
+contains the tenant, Product, Channel UUID and locale; a Channel rename does
+not change identity. Root content and per-SKU axis, Inventory and base Pricing
+facts come from the existing Product-owned projection, with the named Channel
+passed to the commerce owners. Provider failure is an error, not an absent copy.
+
+These copies are deliberately non-public and are not returned by the registered
+neutral rebuild or refresh source. The ordinary Search writer refuses them.
+Bounded named-channel persistence, completeness across pages, invalidation and
+revocation in storage, effective price/stock predicates, and public transport
+parity still require separate evidence before activation.
+
+Local PostgreSQL 18.7 evidence: alpha and beta each produced distinct English and
+French copies of the same Product. The same SKU had stock and a USD 19 channel
+base price on alpha, but no stock and the USD 25 neutral base-price fallback on
+beta. An absent exact translation, withdrawn Channel binding, foreign tenant,
+mismatched selectors and withdrawn Product visibility produced no named copy.
+Neutral rebuild retained 18 expected documents and wrote no named ones. Passed
+454 Product/Search unit tests, five PostgreSQL tests and 17 Search UI guard
+fixtures. No mounted UI, persisted named corpus or production rows were tested.
+
+### Ranked Search: embedded named cohort storage
+
+The selected embedded Product and Channel providers can reindex an explicit
+cohort of up to 16 unique Product IDs in one tenant, Channel UUID and language.
+Search stores the copies in its own PostgreSQL-only tables, separate from
+ordinary documents. No data migration infers channel coverage from the neutral
+corpus. The host is still responsible for admitting the cohort, tenant policy,
+exact Channel and locale; no remote-provider, event or public route is selected.
+
+One repeatable-read transaction covers owner reads and the whole replacement.
+The scope fence outlives the last copy: a concurrent stale writer must fail
+serialization before loading the owner and retry from a new snapshot. A
+definitive absence removes only the requested Product/Channel/locale/slug
+copy. A stale slug cannot remove a copy written after a Channel rename, and a
+dependency failure preserves the entire prior batch. The fence generation is
+not a coverage watermark and must not be used to authorize serving.
+
+This is bounded reindex and cleanup, not an automatic channel-wide rebuild or
+absence certificate for Products not in the cohort. Durable event fanout,
+enumerating a complete named corpus, reconciling old slugs, stock and effective
+price qualification, and public delivery remain open.
+
+Local PostgreSQL 18.7 evidence: four alpha/beta English/French copies persisted
+independently. Replays did not duplicate copies; channel and Product withdrawals
+removed only the reindexed copy. An obsolete slug preserved the copy written
+with the current slug. An owner failure rolled back an earlier deletion in
+the same batch. A contender waiting on the scope fence failed with PostgreSQL
+serialization before reading the Product owner; a fresh retry succeeded.
+A neutral rebuild left named storage intact and did not import its copies.
+Passed 454 Product/Search unit tests, five PostgreSQL tests, 17 Search boundary
+fixtures and the Search writer and multilingual source verifiers.
+
+### Ranked Search: full named scope rebuild and event refresh
+
+The embedded Distribution composition can atomically replace one authorized
+tenant/Channel UUID/locale. Product enumerates active, published exact-locale
+candidates by UUID in pages of 16. Channel admission is required before a
+scope can be cleared, including an empty scope, and every projected copy
+still uses live owner policy. A bad page or provider error rolls back the
+replacement and enrollment. A successful rebuild enrolls this exact scope
+for events; old bounded batches do not implicitly enroll it.
+
+Search registers the optional listener only when the host explicitly supplies
+the embedded Distribution binding. It pages through enrolled scopes and
+refreshes from current owners on Product and Variant lifecycle events and
+root price/inventory notifications. It does not trust old event payloads even
+for deletion. Failure leaves the delivery unsuccessful for retry. Copies
+remain private, and no existing serving route or default deployment changes.
+
+First-enrollment catch-up under concurrent writes, durable relay/restart
+evidence, tenant locale/channel and schema-wide invalidation, equivalence
+for every sealed commerce contract and effective same-SKU price/stock
+ranking remain open. A completed rebuild certifies its snapshot, not
+current public authorization or continuous whole-corpus coverage.
+
+Local PostgreSQL 18.7 evidence: a Beta/English rebuild persisted 19 Products
+across two owner pages; a second-page failure kept all 19, and successful
+rebuild removed a deleted exact translation. A wrongly scoped rebuild did
+not replace the corpus. The selected Search listener refreshed enrolled
+English/French copies and replayed update/deletion in both orders without
+restoring a withdrawn Product. Unenrolled channel copies were untouched.
+This was direct local listener delivery, not evidence from a production
+relay or a mounted storefront.
+
+### Ranked Search: Channel owner lifecycle deliveries
+
+The opt-in Search listener consumes sealed SalesChannel refresh notifications.
+For each previously enrolled exact locale of that tenant and Channel UUID,
+it rechecks the live Channel or retained deletion at or above the committed
+revision under the Search scope fence. A behind or absent owner observation
+is retryable, never a reason to clear valid copies. An inactive, disallowed,
+or deleted Channel with revision evidence clears the scope. Enrollment is
+kept so later activation rebuilds it. On a current admitted route the same
+snapshot rebuilds the scope and replaces old-slug copies. Product event
+refresh rereads the enrolled slug while holding the same fence.
+
+The slug remains immutable in public Channel commands. A stored-route repair
+does not rewrite Product allowlists or Pricing and Inventory settings. This
+handles the existing sealed Channel notification. The projection is still
+private and opt-in. First enrollment catch-up,
+schema/locale-wide invalidation and public ranked coverage remain separate.
+
+Local PostgreSQL 18.7 evidence: real Channel commands wrote lifecycle events
+to Outbox; acknowledged delivery cleared and rebuilt the private Beta corpus
+through a recreated relay. An event above the committed revision was refused
+without changing any copies. A stored-route correction rebuilt the eligible
+copy under the current slug without changing Product allowlists. Deletion
+cleared the scope, and late events did not restore it or affect Alpha.
+
+### Ranked Search: Commerce binding admission
+
+With the selected durable Channel writer, a change to the local Commerce allow/deny
+policy advances the Channel revision and writes the existing sealed refresh in
+the same transaction. An omitted binding and an enabled binding both defer to
+the tenant; settings-only edits, repeated writes, and other module bindings do
+not publish a refresh. The REST and native admin mutation adapters both use the
+host-selected writer. A publish error rolls back the binding and revision.
+
+The private listener rereads the committed policy and clears or rebuilds the
+enrolled locale scopes for just that Channel. It does not infer eligibility from
+event contents. Locale and schema-wide invalidation and public ranked delivery remain open.
+
+Local PostgreSQL 18.7 evidence: disabling Commerce removed Beta's documents
+without touching Alpha; removing the disabled binding rebuilt Beta after
+recreating the relay. Replay reread current policy in both directions. Exact
+replays, stale expectations, settings-only edits, an explicit enabled binding,
+and unrelated bindings emitted no new refresh. Forced publisher failure
+rolled back the disable and removal. The ordinary SalesChannel Index also
+accepted the new revisions without deleting the Channel.
+
+### Ranked Search: the first enrolled snapshot
+
+For supported committed Product and Channel events, the Search-owned tenant
+fence orders the fanout scan against an explicit full rebuild's PostgreSQL
+snapshot. If the rebuild is first, the event waits for enrollment, then
+refreshes that scope from current owners. If the event write wins after the
+rebuild acquired an older snapshot, the rebuild fails serialization before
+owner reads and must retry. A later fresh rebuild already includes the owner
+change, even if the event fanout previously saw no enrolled scope.
+
+The event releases the tenant fence before per-scope writes. Bounded batches
+still do not enroll anything. This is a guarantee for available subscribed
+deliveries, not a repair for missing notifications or a public freshness
+certificate. No history is backfilled; schema-wide invalidation and public
+ranking still require their own contracts.
+
+Local PostgreSQL 18.7 evidence used separate connections and observed the actual
+blocking backend in both orders. A Product withdrawal committed while its first
+French copy was being rebuilt; delivery waited, then removed the stale copy.
+When the event fence won instead, the older rebuild failed with SQLSTATE 40001
+before projecting any Product, and a fresh authorized retry succeeded.
+
+### Ranked Search: an exact, bounded named cohort
+
+The embedded Distribution query requires an enrolled channel UUID/slug and
+exact locale, host-admitted Product IDs (at most 16), and live Channel,
+Product, Pricing and Inventory reads in the ranked PostgreSQL snapshot.
+Search compares each still-eligible owner's complete named document with
+its private indexed copy. Missing or stale owner facts fail the query
+instead of undercounting, including a stock change with no Product revision.
+
+The price filter is inclusive in one explicit currency's minor units and
+uses channel-selected catalog base prices. Only one actual SKU can meet
+all requested axes, the price interval and positive channel inventory.
+Backorder is not in-stock. Axis facets remove only their own choices and
+keep the other axes and SKU commerce filters. Counts precede pagination.
+Ordinary Search, serving routes and clients remain unchanged.
+
+There is no whole-channel serving certificate here. The next checkpoint
+describes the separate contextual price mode; the base mode is unchanged.
+
+Local PostgreSQL 18.7: Alpha's USD 19 red SKU qualified with stock; its USD
+10 blue SKU did not borrow that stock. Beta used its own USD 25 fallback.
+Two eligible SKUs still counted as one Product; pagination preserved totals
+and facet buckets. An Inventory-only change refused stale ranked results
+until refresh, and live Channel denial refused an otherwise present copy.
+The pre-existing neutral same-SKU PostgreSQL scenario passed separately.
+
+### Ranked Search: live contextual prices
+
+The private named query can explicitly select effective prices instead of
+base prices. Distribution requests one bounded, deadline-limited Pricing
+owner batch in the same read-only PostgreSQL snapshot. It uses the same
+quantity-tier, selected-list override and percentage-rule resolver as
+ordinary quotes. The host must authorize any selected price list for the
+audience; Pricing also checks the tenant, channel and active window.
+Absent prices remain absent and invalid quotes fail; no implicit base-mode
+fallback is allowed on error. The contextual amounts are not stored in
+Search or returned as checkout quotes. Search only receives the SKU IDs
+eligible by price and stock, then intersects those with the axes before
+counts, facets and paging.
+
+The embedded contract supports explicit currency, trusted Channel scope,
+quantity, an optional authorized price list and an optional host-admitted
+Region. Region ownership and currency are checked in the same snapshot;
+Pricing may select a valid price row without Region scope. General promotion
+stacking and public routes are not enabled here.
+
+Local PostgreSQL 18.7 evidence: USD 19 became USD 9.50 under a 50% list;
+the explicit quantity-three USD 7 override won without stacking. The
+cheaper unstocked SKU did not borrow stock. A rule change was visible in
+new ranked reads without reindexing and left a held snapshot unchanged.
+The deadline, channel mismatch and expired-list refusals passed. The
+neutral same-SKU PostgreSQL scenario and all 10 Pricing read-port tests
+also passed.
+
+Regional PostgreSQL evidence: named Search and the ordinary Pricing read
+port both selected the USD 14 row for the requested Region instead of the
+USD 19 channel price or the USD 3 row for another Region. Removing the
+regional row immediately allowed the USD 19 unscoped row without dropping
+the Region from the quote context or reindexing. The same-SKU stock and
+axis checks and the pre-pagination facet count still held. A Region
+currency change affected new reads but not a held repeatable-read snapshot;
+missing, foreign-tenant and wrong-currency Regions were refused.
+
+### Ranked Search: bounded complete-scope reads
+
+The private complete-scope mode takes no Product IDs from the caller. It
+walks Product's exact-locale candidate pages in the same repeatable-read
+transaction as Channel admission, Search freshness checks and ranking.
+It checks up to 100 Product witnesses at a time, verifies and releases
+that batch's Search document bodies, then ranks once across the admitted
+union. Counts, facets and paging are global, not merged from ranked pages.
+Pricing quotes bounded SKU batches at the same transaction timestamp.
+The 16-ID cohort mode is unchanged and only counts its own admitted IDs.
+
+The whole request refuses scopes over 512 candidates (before visibility
+filtering) or 4,096 admitted SKUs. Existing per-owner and quote limits and
+the request deadline still apply. Missing or stale copies fail the whole
+query, even after earlier batches were verified.
+
+PostgreSQL 18.7 verified 115 admitted Products: 113 text matches across
+the union, and a unique USD 3 SKU with a Red facet in the second witness
+batch. A subsequent stale copy in that batch refused the entire query;
+a 513-candidate scope likewise returned an error rather than a partial page.
+
+Public serving and mounted storefront verification are still pending.
+Owner validation still scales with the visible corpus, so this bounded
+path is not the production latency proof for larger scopes.
+
+#### Local load probe (2026-12-17)
+
+The ignored Distribution test `named_product_search_local_load` uses the
+actual named ranked path in an isolated PostgreSQL 18.7 database. It
+enrolls 512 Products (one SKU for each load-filler Product), warms four
+separate query connections, and checks 510 matches and the exact Red
+facet on every measured request. It uses the local Cargo test profile,
+text ranking and an axis facet, without an effective-price filter.
+
+- One concurrent request, 3 samples: 2,430 / 2,443 / 2,512 ms
+  (minimum / median / maximum; median is the upper middle sample).
+- Four concurrent requests, 12 samples: 3,459 / 3,623 / 3,814 ms.
+- Exactly 7 calls to the Channel public-module transaction port per
+  request: one before enumeration and one for each of six Product
+  batches. Product reuses the Channel decision only in the same
+  snapshot and still verifies each Search copy against live owner facts.
+
+Run only against a disposable database with
+`RUSTOK_INDEX_TEST_DATABASE_URL` set:
+`cargo test --locked -p rustok-distribution --features mod-product,mod-pricing,mod-inventory,mod-region --test product_linked_target_availability_equivalence_postgres named_product_search_local_load -- --ignored --nocapture`
+
+#### Product freshness batching
+
+The same Product projector now loads tenant-scoped published roots, exact
+translations, configured axes, SKU rows and localized option assignments in
+bounded batches. Per-Product axis and SKU limits still apply. Keep live
+pricing, stock, category and document freshness checks in the same
+repeatable-read transaction; the ranking path still rejects a stale
+document rather than silently undercounting it.
+
+Re-running the same local PostgreSQL probe on 512 Products gave
+1,727 / 1,770 / 2,041 ms at concurrency 1 and
+2,384 / 2,565 / 2,663 ms at concurrency 4 (minimum / median / maximum).
+The query still returned 510 matches, the same exact facet and seven
+Channel checks. The named lifecycle/staleness and neutral same-SKU
+PostgreSQL regressions also passed. These are local test profile results
+without an effective-price filter, not a production latency target.
+Public routing stays disabled.
+
+#### Channel inventory batching
+
+Product reads the admitted SKU set through the existing Inventory owner
+port in groups of up to 256, within the shared PostgreSQL snapshot. It
+rejects foreign SKU responses and assigns each returned quantity only to
+its SKU. Absent evidence stays absent, and stock cannot be borrowed from
+another channel or SKU. The ranked path still checks the complete stored
+document for freshness before counting or paging.
+
+The PostgreSQL catalog scenario verified the only affordable in-stock
+SKU in the second Product batch. When Beta stock went to zero while the
+same SKU still had Alpha stock, Search refused the stale copy. After
+refresh, the in-stock filter returned no matches; price-only still
+returned one. The neutral axis regression also passed.
+
+The same 512-Product local probe measured 1,111 / 1,156 / 1,219 ms for
+one concurrent request and 1,447 / 1,635 / 1,754 ms for four concurrent
+requests (minimum / median / maximum). It retained the same hit count,
+facet and seven Channel reads. This is the test profile without an
+effective-price filter; no production or mounted storefront guarantee.
+
+#### Channel base prices and direct category batching
+
+The Product projector now reads channel base prices through Pricing in groups
+of up to 256 SKU/parent pairs. Pricing rechecks each pair in the same tenant
+and transaction, resolves the channel once per group, and enforces its read
+limits without letting one SKU borrow another's budget. Exact-channel rows
+still shadow a neutral row only for the same SKU and currency. An unrelated
+SKU, ambiguous selected price or failed owner read is not treated as absence.
+Existing in-process providers can use the bounded single-Product fallback.
+Effective price quotes remain a separate operation.
+
+Product now loads direct categories for the entire admitted batch with the
+existing per-Product limit + 1, then reuses the Taxonomy ancestor proof only
+for identical direct category sets inside that same snapshot. Primary mirror,
+virtual, hidden and foreign categories do not create direct membership.
+Category overflow still refuses the batch. Neither public routing nor storefront
+behavior is changed.
+
+PostgreSQL evidence: a changed second-batch SKU price made the old copy
+unusable. After refresh, Beta USD 4 replaced neutral USD 3, while neutral EUR 5
+still matched. Pricing rejected a SKU paired with the wrong Product. Adding
+one navigation assignment made only the intended Product join the category
+results after refresh; the exact count was two. The neutral per-SKU axis
+regression and all 17 Search UI boundary checks passed.
+
+The same 512-Product local load probe retained 510 hits, the exact Red facet
+and seven Channel checks. It measured 1,053 / 1,100 / 1,150 ms at concurrency 1
+and 1,179 / 1,482 / 1,556 ms at concurrency 4 (minimum / median / maximum).
+These are local test profile timings, not a production target and not a probe
+with effective-price filtering.
+
+
+#### Localized Product attribute batching
+
+Search now reads live Product attribute rows in groups of up to 16 Products.
+It loads facet labels, localized text and option labels by admitted identities
+in bounded queries over the same snapshot. The existing limits (1,000 root
+rows and 10,000 option rows) still apply independently to each Product; an
+overflow refuses the read instead of returning a partial document. The
+canonical effective-form resolver still runs for each categorized Product
+with values; it is not shared between Products. Storefront display and
+variant axes keep their separate contracts.
+
+PostgreSQL evidence: two Products used one localized definition but retained
+their own text and the shared facet label. Updating just one English
+translation caused Search to refuse its stale copy until refreshed; the other
+Product retained its value. The neutral same-SKU scenario, two boundary
+verifiers and all 17 Search UI boundary checks also passed.
+
+The same 512-Product, attribute-light local probe retained 510 hits, the Red
+facet and seven Channel checks. It measured 1,019 / 1,118 / 1,169 ms at
+concurrency 1 and 1,164 / 1,417 / 1,527 ms at concurrency 4 (minimum / median /
+maximum). These timings are broadly comparable to the previous baseline and
+do not characterize an attribute-heavy catalog, effective-price filtering or
+production traffic. Public routing remains disabled.

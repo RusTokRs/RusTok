@@ -108,6 +108,7 @@ pub enum ProductSearchAttributeValue {
 
 #[derive(FromQueryResult)]
 struct SearchDirectCategoryRow {
+    product_id: Uuid,
     id: Uuid,
 }
 
@@ -122,40 +123,69 @@ struct SearchCategoryAncestorRow {
 /// Product owns the primary category and explicit additional navigation/collection
 /// assignments. The primary mirror and virtual materializations are not independent
 /// membership authorities. This operation deliberately does not infer ancestors.
-pub(crate) async fn load_search_direct_category_ids<C: ConnectionTrait>(
+pub(crate) async fn load_search_direct_category_ids_batch<C: ConnectionTrait>(
     connection: &C,
     tenant_id: Uuid,
-    product_id: Uuid,
-) -> CommerceResult<Vec<Uuid>> {
-    let limit = rustok_taxonomy_ports::MAX_PRODUCT_CATEGORY_PARENT_IDS;
+    product_ids: &[Uuid],
+) -> CommerceResult<HashMap<Uuid, Vec<Uuid>>> {
+    use rustok_search_ports::embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS;
+
+    if product_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    if tenant_id.is_nil()
+        || product_ids.len() > MAX_PRODUCT_AXIS_READ_PRODUCTS
+        || product_ids.iter().any(Uuid::is_nil)
+        || product_ids.iter().collect::<HashSet<_>>().len() != product_ids.len()
+    {
+        return Err(CommerceError::Validation("Invalid Search category membership scope".into()));
+    }
+    let placeholders = (2..=product_ids.len() + 1)
+        .map(|index| format!("${index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let values = std::iter::once(tenant_id.into())
+        .chain(product_ids.iter().copied().map(Into::into));
+    let limit = MAX_PRODUCT_CATEGORY_PARENT_IDS;
     let rows = SearchDirectCategoryRow::find_by_statement(Statement::from_sql_and_values(
         connection.get_database_backend(),
         format!(
-            "SELECT c.id
-             FROM (
-                 SELECT p.primary_category_id AS category_id
-                 FROM products p WHERE p.tenant_id = $1 AND p.id = $2
+            "WITH scoped AS (
+                 SELECT id, tenant_id, primary_category_id FROM products
+                 WHERE tenant_id = $1 AND id IN ({placeholders})
+             ), membership AS (
+                 SELECT p.id AS product_id, p.primary_category_id AS category_id FROM scoped p
                  UNION
-                 SELECT pc.category_id FROM product_categories pc
-                 WHERE pc.tenant_id = $1 AND pc.product_id = $2
-                   AND pc.assignment_kind IN ('navigation', 'collection')
-             ) membership
-             JOIN catalog_categories c ON c.id = membership.category_id AND c.tenant_id = $1
-             WHERE c.deleted_at IS NULL AND c.is_active = TRUE
-               AND c.kind IN ('structural', 'collection')
-             ORDER BY c.id LIMIT {}",
+                 SELECT p.id, pc.category_id FROM scoped p
+                 JOIN product_categories pc ON pc.tenant_id = p.tenant_id AND pc.product_id = p.id
+                 WHERE pc.assignment_kind IN ('navigation', 'collection')
+             ), ranked AS (
+                 SELECT m.product_id, c.id,
+                        ROW_NUMBER() OVER (PARTITION BY m.product_id ORDER BY c.id) AS row_num
+                 FROM membership m
+                 JOIN catalog_categories c ON c.id = m.category_id AND c.tenant_id = $1
+                 WHERE c.deleted_at IS NULL AND c.is_active = TRUE
+                   AND c.kind IN ('structural', 'collection')
+             )
+             SELECT product_id, id FROM ranked WHERE row_num <= {}
+             ORDER BY product_id, id",
             limit + 1,
         ),
-        [tenant_id.into(), product_id.into()],
+        values,
     ))
     .all(connection)
     .await?;
-    if rows.len() > limit || rows.iter().any(|row| row.id.is_nil()) {
-        return Err(CommerceError::Validation(
-            "Search direct category membership exceeds its bound or contains an invalid identity".into(),
-        ));
+    let mut output = HashMap::<Uuid, Vec<Uuid>>::new();
+    for row in rows {
+        let categories = output.entry(row.product_id).or_default();
+        if row.id.is_nil() || categories.len() == limit {
+            return Err(CommerceError::Validation(
+                "Search direct category membership exceeds its bound or contains an invalid identity".into(),
+            ));
+        }
+        categories.push(row.id);
     }
-    Ok(rows.into_iter().map(|row| row.id).collect())
+    Ok(output)
 }
 
 /// Resolve direct Product memberships and all public structural/collection ancestors
@@ -558,6 +588,11 @@ mod document_facts_tests {
             "INSERT INTO products VALUES ($1, $2, $3)",
             vec![product.into(), tenant.into(), id(11).into()],
         )).await.unwrap();
+        let other = id(99);
+        db.execute_raw(statement(
+            "INSERT INTO products VALUES ($1, $2, $3)",
+            vec![other.into(), tenant.into(), Option::<Uuid>::None.into()],
+        )).await.unwrap();
         for (category, owner, kind, active, deleted) in [
             (11, tenant, "structural", true, None),
             (12, tenant, "collection", true, None),
@@ -590,11 +625,16 @@ mod document_facts_tests {
                 vec![owner.into(), target.into(), id(category).into(), kind.into()],
             )).await.unwrap();
         }
-        assert_eq!(
-            load_search_direct_category_ids(&db, tenant, product).await.unwrap(),
-            vec![id(11), id(12)],
-        );
-        assert!(load_search_direct_category_ids(&db, foreign, product).await.unwrap().is_empty());
+        let requested = [product, other, id(101)];
+        let actual = load_search_direct_category_ids_batch(&db, tenant, &requested).await.unwrap();
+        assert_eq!(actual, HashMap::from([
+            (product, vec![id(11), id(12)]),
+            (other, vec![id(18)]),
+        ]));
+        assert!(load_search_direct_category_ids_batch(&db, foreign, &requested)
+            .await.unwrap().is_empty());
+        assert!(load_search_direct_category_ids_batch(&db, tenant, &[product, product])
+            .await.is_err());
     }
 }
 

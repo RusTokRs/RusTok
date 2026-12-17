@@ -1,3 +1,9 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::Future,
+    pin::Pin,
+};
+
 use async_trait::async_trait;
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
@@ -6,6 +12,11 @@ use sea_orm::{
 
 use rustok_api::search_publication::SearchPublicationCopy;
 use rustok_core::{Error, Result, table_search::postgres_web_query};
+use rustok_search_ports::embedded::{
+    MAX_PRODUCT_AXIS_FACET_BUCKETS, MAX_PRODUCT_AXIS_FACET_OPTIONS, MAX_PRODUCT_AXIS_FACETS,
+    MAX_PRODUCT_AXIS_READ_PRODUCTS, MAX_PRODUCT_AXIS_READ_VARIANTS,
+    ProductAxisReadAdmission, ProductAxisReadScope, ProductAxisWitness,
+};
 
 use crate::TrustedStorefrontChannel;
 use crate::engine::{
@@ -139,7 +150,7 @@ impl PgSearchEngine {
         query: SearchQuery,
         channel: &TrustedStorefrontChannel,
     ) -> Result<SearchResult> {
-        self.search_scoped(query, Some(channel), None).await
+        self.search_scoped(query, Some(channel), None, None).await
     }
 
     /// Storefront Search restricted to an authorized document scope.
@@ -149,7 +160,59 @@ impl PgSearchEngine {
         channel: &TrustedStorefrontChannel,
         audience_scope: &SearchAudienceDocumentScope,
     ) -> Result<SearchResult> {
-        self.search_scoped(query, Some(channel), Some(audience_scope))
+        self.search_scoped(query, Some(channel), Some(audience_scope), None)
+            .await
+    }
+
+    /// Run the embedded same-SKU filter over the neutral Product corpus.
+    ///
+    /// The composing host must authorize the Product IDs for the same tenant,
+    /// locale and neutral corpus. The callback admits the selected dictionary
+    /// pairs and supplies live publication and SKU revision witnesses for that
+    /// cohort in the ranked read snapshot. This is not a public transport or
+    /// a proof of completeness outside the host's authorized cohort.
+    pub async fn search_admitted_product_axes<F>(
+        &self,
+        query: SearchQuery,
+        audience_scope: &SearchAudienceDocumentScope,
+        pairs: &[(uuid::Uuid, uuid::Uuid)],
+        facet_axes: &[uuid::Uuid],
+        admit: F,
+    ) -> Result<SearchResult>
+    where
+        F: for<'tx> FnOnce(&'tx DatabaseTransaction, &'tx ProductAxisReadScope) -> AxisAdmissionFuture<'tx> + Send,
+    {
+        if query.query.trim().is_empty() {
+            return Err(Error::Validation("Product axis search requires search text".into()));
+        }
+        if !query.published_only
+            || query.channel_id.is_some()
+            || !query.locale.as_deref().is_some_and(|locale| {
+                rustok_api::normalize_locale_tag(locale).as_deref() == Some(locale)
+            })
+            || !audience_scope.gated_source_modules().iter().any(|source| source == "commerce")
+            || audience_scope.exact_copies.iter().any(|(source, _, _)| source == "commerce")
+        {
+            return Err(Error::Validation(
+                "Product axis search requires admitted neutral public Product scope and an exact locale".into(),
+            ));
+        }
+        if audience_scope.authorized_documents().iter().filter(|(source, _)| source == "commerce").count()
+            > MAX_PRODUCT_AXIS_READ_PRODUCTS
+        {
+            return Err(Error::Validation("Product axis audience exceeds its read budget".into()));
+        }
+        let selection = ProductAxisFilter::new(pairs)?;
+        if facet_axes.len() > MAX_PRODUCT_AXIS_FACETS || facet_axes.iter().any(uuid::Uuid::is_nil) {
+            return Err(Error::Validation("Invalid Product axis facet request".into()));
+        }
+        let neutral = TrustedStorefrontChannel::default();
+        let axes = ProductAxisRequest {
+            selection,
+            facets: facet_axes.iter().copied().collect(),
+            admit: Box::new(admit),
+        };
+        self.search_scoped(query, Some(&neutral), Some(audience_scope), Some(axes))
             .await
     }
 
@@ -158,6 +221,7 @@ impl PgSearchEngine {
         query: SearchQuery,
         storefront_channel: Option<&TrustedStorefrontChannel>,
         audience_scope: Option<&SearchAudienceDocumentScope>,
+        product_axes: Option<ProductAxisRequest<'_>>,
     ) -> Result<SearchResult> {
         if self.db.get_database_backend() != DbBackend::Postgres {
             return Err(Error::External(
@@ -190,18 +254,8 @@ impl PgSearchEngine {
         let offset = i64::try_from(query.offset)
             .map_err(|_| Error::Validation("search offset exceeds the supported range".into()))?;
         let started_at = std::time::Instant::now();
-        let request = RankedSearchRequest {
-            tenant_id,
-            locale: &locale,
-            trimmed_query: &trimmed_query,
-            query: &query,
-            storefront_channel,
-            audience_scope,
-            offset,
-            limit,
-        };
-        // Count, page membership, facets and the FTS-to-typo decision must
-        // observe the same version of the projection.
+        // A Product request admits current dictionary/category policy in
+        // the same read snapshot used for count, page, facets and typo fallback.
         let tx = self
             .db
             .begin_with_config(
@@ -210,9 +264,49 @@ impl PgSearchEngine {
             )
             .await
             .map_err(Error::Database)?;
+        let product_axes = match product_axes {
+            Some(ProductAxisRequest { mut selection, facets, admit }) => {
+                let audience = audience_scope.ok_or_else(|| Error::Internal(
+                    "Product axis search lost its authorized audience".into(),
+                ))?;
+                let scope = ProductAxisReadScope {
+                    tenant_id,
+                    locale: locale.clone(),
+                    products: audience.authorized_documents().iter()
+                        .filter(|(source, _)| source == "commerce")
+                        .map(|(_, id)| *id).collect(),
+                };
+                let admission = admit(&tx, &scope).await?;
+                if admission.products.keys().any(|id| scope.products.binary_search(id).is_err()) {
+                    return Err(Error::Internal("Product axis admission returned a foreign Product".into()));
+                }
+                ensure_product_axis_documents_current(&tx, &scope, &admission.products).await?;
+                selection.set_admission(facets, admission)?;
+                Some(selection)
+            }
+            None => None,
+        };
+        let request = RankedSearchRequest {
+            tenant_id,
+            locale: &locale,
+            trimmed_query: &trimmed_query,
+            query: &query,
+            storefront_channel,
+            audience_scope,
+            product_axes: product_axes.as_ref(),
+            named: None,
+            offset,
+            limit,
+        };
         let mut result = run_fts_search(&tx, &request).await?;
 
-        if result.total == 0 && should_run_typo_fallback(&trimmed_query) {
+        // A zero-hit exact query can still have useful self-excluded choices.
+        // Keep hits and facets in one ranked corpus rather than replacing
+        // those exact-text choices with typo candidates.
+        if result.total == 0
+            && !result.facets.iter().any(|group| group.name.starts_with("axis:"))
+            && should_run_typo_fallback(&trimmed_query)
+        {
             result = run_typo_tolerant_search(&tx, &request).await?;
         }
 
@@ -221,6 +315,13 @@ impl PgSearchEngine {
         Ok(result)
     }
 }
+
+#[path = "pg_named_product_search.rs"]
+mod named_product;
+pub use named_product::{
+    MAX_NAMED_PRODUCT_SEARCH_CANDIDATES, MAX_NAMED_PRODUCT_SEARCH_VARIANTS,
+    NamedProductSearchAdmission, NamedProductSearchCandidates, NamedProductSearchInput,
+};
 
 #[async_trait]
 impl SearchEngine for PgSearchEngine {
@@ -233,10 +334,11 @@ impl SearchEngine for PgSearchEngine {
     }
 
     async fn search(&self, query: SearchQuery) -> Result<SearchResult> {
-        self.search_scoped(query, None, None).await
+        self.search_scoped(query, None, None, None).await
     }
 }
 
+#[derive(Clone)]
 struct FilterClause {
     clause: String,
     values: Vec<Value>,
@@ -379,7 +481,11 @@ fn build_filter_clause(
         values.push(filter.attribute_code.clone().into());
         next_param += 1;
 
+        // The existing attribute filter is a Product-level predicate. An axis
+        // value must not satisfy it (and independent predicates cannot match
+        // different SKUs as if they were one variant).
         let mut attribute_clauses = vec![
+            "iav.value ->> 'variant_id' IS NULL".to_string(),
             format!("iav.value ->> 'attribute_code' = ${attribute_param}"),
             "COALESCE(iav.value -> 'is_filterable', 'false'::jsonb) = 'true'::jsonb".to_string(),
             "COALESCE(iav.value -> 'is_detached', 'false'::jsonb) = 'false'::jsonb".to_string(),
@@ -444,6 +550,353 @@ fn build_filter_clause(
     FilterClause { clause, values }
 }
 
+type AxisAdmissionFuture<'tx> =
+    Pin<Box<dyn Future<Output = Result<ProductAxisReadAdmission>> + Send + 'tx>>;
+
+struct ProductAxisRequest<'a> {
+    selection: ProductAxisFilter,
+    facets: BTreeSet<uuid::Uuid>,
+    admit: Box<
+        dyn for<'tx> FnOnce(
+                &'tx DatabaseTransaction,
+                &'tx ProductAxisReadScope,
+            ) -> AxisAdmissionFuture<'tx>
+            + Send
+            + 'a,
+    >,
+}
+
+#[derive(serde::Deserialize)]
+struct IndexedAxisSku {
+    variant_id: uuid::Uuid,
+    source_version: u64,
+    axis_values: Vec<IndexedAxisPair>,
+}
+
+#[derive(serde::Deserialize)]
+struct IndexedAxisPair {
+    attribute_id: uuid::Uuid,
+    option_id: uuid::Uuid,
+}
+
+fn stale_product_axis_projection() -> Error {
+    Error::External(
+        "Product SKU projection is stale or incomplete; refresh it before ranked axis search"
+            .into(),
+    )
+}
+
+async fn ensure_product_axis_documents_current(
+    db: &DatabaseTransaction,
+    scope: &ProductAxisReadScope,
+    expected: &BTreeMap<uuid::Uuid, ProductAxisWitness>,
+) -> Result<()> {
+    if expected.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<_> = expected.keys().copied().collect();
+    let axes: BTreeSet<_> = expected
+        .values()
+        .flat_map(|witness| witness.eligible_axes.iter().copied())
+        .collect();
+    // Transfer only revision and relevant option identities, not labels or
+    // commerce data. A duplicate canonical/legacy copy is also stale.
+    let rows = db.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        format!(
+            "SELECT document_id, document_key, published_at, updated_at, is_public, status,
+                    facets ->> 'category_id' AS category_id,
+                    CASE WHEN jsonb_typeof(payload -> 'variant_axes') = 'array' THEN
+                        CASE WHEN jsonb_array_length(payload -> 'variant_axes') <= {MAX_PRODUCT_AXIS_READ_VARIANTS}
+                        THEN (SELECT jsonb_agg(jsonb_build_object('variant_id', sku -> 'variant_id',
+                                   'source_version', sku -> 'source_version',
+                                   'axis_values', CASE WHEN jsonb_typeof(sku -> 'axis_values') = 'array'
+                                     THEN (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                                               'attribute_id', axis -> 'attribute_id',
+                                               'option_id', axis -> 'option_id')), '[]'::jsonb)
+                                           FROM jsonb_array_elements(sku -> 'axis_values') AS axis
+                                           WHERE $5::jsonb ? (axis ->> 'attribute_id'))
+                                   END))
+                              FROM jsonb_array_elements(payload -> 'variant_axes') AS sku)
+                        END END AS versions
+             FROM search_documents
+             WHERE tenant_id = $1 AND locale = $2 AND source_module = 'commerce'
+               AND entity_type = 'product'
+               AND document_id IN (SELECT value::uuid FROM jsonb_array_elements_text($3::jsonb))
+             LIMIT $4",
+        ),
+        [scope.tenant_id.into(), scope.locale.clone().into(), serde_json::json!(ids).into(),
+         ((expected.len() + 1) as i64).into(), serde_json::json!(axes).into()],
+    )).await.map_err(Error::Database)?;
+    if rows.len() != expected.len() {
+        return Err(stale_product_axis_projection());
+    }
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        let id: uuid::Uuid = row.try_get("", "document_id").map_err(Error::Database)?;
+        let witness = expected
+            .get(&id)
+            .ok_or_else(stale_product_axis_projection)?;
+        let key: String = row.try_get("", "document_key").map_err(Error::Database)?;
+        let category: Option<String> = row.try_get("", "category_id").map_err(Error::Database)?;
+        let published_at: Option<chrono::DateTime<chrono::Utc>> =
+            row.try_get("", "published_at").map_err(Error::Database)?;
+        let updated_at: chrono::DateTime<chrono::Utc> =
+            row.try_get("", "updated_at").map_err(Error::Database)?;
+        let status: String = row.try_get("", "status").map_err(Error::Database)?;
+        let public: bool = row.try_get("", "is_public").map_err(Error::Database)?;
+        let versions: Option<serde_json::Value> =
+            row.try_get("", "versions").map_err(Error::Database)?;
+        let versions: Vec<IndexedAxisSku> =
+            serde_json::from_value(versions.ok_or_else(stale_product_axis_projection)?)
+                .map_err(|_| stale_product_axis_projection())?;
+        if !seen.insert(id)
+            || key != format!("commerce:product:{id}:{}", scope.locale)
+            || category != witness.category_id.map(|id| id.to_string())
+            || published_at != Some(witness.published_at)
+            || updated_at != witness.updated_at
+            || status != "active"
+            || !public
+            || versions.len() != witness.variants.len()
+            || versions
+                .iter()
+                .map(|sku| (sku.variant_id, sku.source_version))
+                .collect::<BTreeMap<_, _>>()
+                != witness.variants
+        {
+            return Err(stale_product_axis_projection());
+        }
+        for sku in versions {
+            let mut assigned = BTreeMap::new();
+            for axis in sku.axis_values {
+                if witness
+                    .eligible_axes
+                    .binary_search(&axis.attribute_id)
+                    .is_ok()
+                    && assigned.insert(axis.attribute_id, axis.option_id).is_some()
+                {
+                    return Err(stale_product_axis_projection());
+                }
+            }
+            if witness
+                .assignments
+                .get(&sku.variant_id)
+                .cloned()
+                .unwrap_or_default()
+                != assigned
+            {
+                return Err(stale_product_axis_projection());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bounded SQL representation of already owner-admitted pairs. No dictionary
+/// code, label, Product field, or combination identity enters this predicate.
+struct ProductAxisFilter {
+    axes: BTreeMap<uuid::Uuid, BTreeSet<uuid::Uuid>>,
+    admission: ProductAxisReadAdmission,
+}
+
+impl ProductAxisFilter {
+    fn new(pairs: &[(uuid::Uuid, uuid::Uuid)]) -> Result<Self> {
+        // Same read budget as the owner contract, enforced here before JSON
+        // serialization/SQL binding even though this is an embedded boundary.
+        const MAX_AXES: usize = 8;
+        const MAX_OPTIONS: usize = 20;
+        let invalid = || Error::Validation("Invalid Product axis search selection".into());
+        if pairs.len() > MAX_AXES * MAX_OPTIONS {
+            return Err(invalid());
+        }
+        let mut axes = BTreeMap::<uuid::Uuid, BTreeSet<uuid::Uuid>>::new();
+        for &(attribute, option) in pairs {
+            if attribute.is_nil() || option.is_nil() {
+                return Err(invalid());
+            }
+            let options = axes.entry(attribute).or_default();
+            options.insert(option);
+            if options.len() > MAX_OPTIONS {
+                return Err(invalid());
+            }
+        }
+        if axes.len() > MAX_AXES {
+            return Err(invalid());
+        }
+        Ok(Self {
+            axes,
+            admission: ProductAxisReadAdmission::default(),
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.axes.is_empty()
+    }
+
+    fn set_admission(
+        &mut self,
+        requested: BTreeSet<uuid::Uuid>,
+        admission: ProductAxisReadAdmission,
+    ) -> Result<()> {
+        if !admission.facets.keys().copied().eq(requested)
+            || admission.categories.iter().any(uuid::Uuid::is_nil)
+            || admission.facets.values().any(|facet| {
+                facet
+                    .categories
+                    .iter()
+                    .chain(&facet.options)
+                    .any(uuid::Uuid::is_nil)
+            })
+            || admission
+                .facets
+                .values()
+                .map(|facet| facet.options.len())
+                .fold(0usize, usize::saturating_add)
+                > MAX_PRODUCT_AXIS_FACET_OPTIONS
+        {
+            return Err(Error::Internal(
+                "Invalid Product ranked axis admission".into(),
+            ));
+        }
+        self.admission = admission;
+        Ok(())
+    }
+
+    fn apply(&self, filters: &mut FilterClause, named: bool) {
+        filters.clause.push_str(" AND ");
+        filters.clause.push_str(PRODUCT_AXIS_ROOT);
+        let sku_gate = if named { NAMED_SKU_SQL } else { "TRUE" };
+        if self.is_empty() {
+            if named {
+                filters.clause.push_str(&format!(
+                    " AND (NOT ($4::jsonb ? 'skus') OR EXISTS (
+                        SELECT 1 FROM {SKU_ARRAY_SQL} AS sku(value)
+                        WHERE {SKU_IDENTITY_SQL} AND {sku_gate}
+                    ))"
+                ));
+            }
+            return;
+        }
+        let param = 4 + filters.values.len();
+        filters.values.push(
+            serde_json::json!({
+                "axes": self.axes,
+                "categories": self.admission.categories,
+            })
+            .into(),
+        );
+        let matches = sku_matches_axes_sql(&format!("${param}::jsonb -> 'axes'"));
+        filters.clause.push_str(&format!(
+            " AND (${param}::jsonb -> 'categories') ? (ranked.facets ->> 'category_id')
+            AND EXISTS (
+                SELECT 1 FROM {SKU_ARRAY_SQL} AS sku(value)
+                WHERE {SKU_IDENTITY_SQL} AND {matches} AND {sku_gate}
+            )",
+        ));
+    }
+}
+
+const PRODUCT_AXIS_ROOT: &str = "ranked.source_module = 'commerce' AND ranked.entity_type = 'product' AND ranked.status = 'active'";
+// The host supplies only currently eligible SKU IDs, grouped by Product.
+const NAMED_SKU_SQL: &str = "(NOT ($4::jsonb ? 'skus') OR
+    ($4::jsonb -> 'skus' -> ranked.id::text) ? (sku.value ->> 'variant_id'))";
+const SKU_ARRAY_SQL: &str = "jsonb_array_elements(
+    CASE WHEN jsonb_typeof(ranked.payload -> 'variant_axes') = 'array'
+         THEN ranked.payload -> 'variant_axes' ELSE '[]'::jsonb END
+)";
+const SKU_IDENTITY_SQL: &str =
+    "sku.value ->> 'variant_id' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+    AND sku.value ->> 'variant_id' <> '00000000-0000-0000-0000-000000000000'
+    AND jsonb_typeof(sku.value -> 'source_version') = 'number'
+    AND sku.value ->> 'source_version' ~ '^[1-9][0-9]*$'";
+const SKU_AXIS_ARRAY_SQL: &str = "jsonb_array_elements(
+    CASE WHEN jsonb_typeof(sku.value -> 'axis_values') = 'array'
+         THEN sku.value -> 'axis_values' ELSE '[]'::jsonb END
+)";
+
+fn sku_matches_axes_sql(selection: &str) -> String {
+    format!(
+        "NOT EXISTS (
+            SELECT 1 FROM jsonb_each({selection}) AS selected(attribute_id, options)
+            WHERE NOT (
+                SELECT COUNT(*) = 1
+                    AND COALESCE(BOOL_OR(selected.options ? (axis.value ->> 'option_id')), FALSE)
+                FROM {SKU_AXIS_ARRAY_SQL} AS axis(value)
+                WHERE axis.value ->> 'attribute_id' = selected.attribute_id
+            )
+        )",
+    )
+}
+
+async fn query_product_axis_facets(
+    db: &DatabaseTransaction,
+    request: &RankedSearchRequest<'_>,
+    cte: &str,
+    filters: &FilterClause,
+    selection: &ProductAxisFilter,
+) -> Result<Vec<SearchFacetGroup>> {
+    let mut groups = Vec::new();
+    for (&attribute, facet) in &selection.admission.facets {
+        if facet.categories.is_empty() || facet.options.is_empty() {
+            continue;
+        }
+        let remaining = selection
+            .axes
+            .iter()
+            .filter(|(id, _)| **id != attribute)
+            .collect::<BTreeMap<_, _>>();
+        let mut values = build_base_values(
+            request.tenant_id,
+            request.locale,
+            request.trimmed_query,
+            &filters.values,
+        );
+        let param = 4 + filters.values.len();
+        values.push(
+            serde_json::json!({
+                "axis_id": attribute,
+                "axes": remaining,
+                "categories": facet.categories,
+                "options": facet.options,
+            })
+            .into(),
+        );
+        let same_sku = sku_matches_axes_sql(&format!("${param}::jsonb -> 'axes'"));
+        let sku_gate = if request.named.is_some() { NAMED_SKU_SQL } else { "TRUE" };
+        let sql = format!(
+            r#"{cte}
+             SELECT CONCAT('axis:', ${param}::jsonb ->> 'axis_id') AS facet_name,
+                    bucket.value ->> 'option_id' AS facet_value,
+                    MIN(NULLIF(bucket.value ->> 'label', '') COLLATE "C") AS facet_label,
+                    COUNT(DISTINCT ranked.id)::bigint AS facet_count
+             FROM ranked
+             CROSS JOIN LATERAL {SKU_ARRAY_SQL} AS sku(value)
+             CROSS JOIN LATERAL {SKU_AXIS_ARRAY_SQL} AS bucket(value)
+             WHERE {root} AND {PRODUCT_AXIS_ROOT} AND {SKU_IDENTITY_SQL}
+               AND (${param}::jsonb -> 'categories') ? (ranked.facets ->> 'category_id')
+               AND bucket.value ->> 'attribute_id' = ${param}::jsonb ->> 'axis_id'
+               AND (${param}::jsonb -> 'options') ? (bucket.value ->> 'option_id')
+               AND (SELECT COUNT(*) FROM {SKU_AXIS_ARRAY_SQL} AS axis(value)
+                    WHERE axis.value ->> 'attribute_id' = ${param}::jsonb ->> 'axis_id') = 1
+               AND {same_sku} AND {sku_gate}
+             GROUP BY bucket.value ->> 'option_id'
+             ORDER BY facet_count DESC, (bucket.value ->> 'option_id') COLLATE "C" ASC
+             LIMIT {MAX_PRODUCT_AXIS_FACET_BUCKETS}"#,
+            root = filters.clause,
+        );
+        let rows = db
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                sql,
+                values,
+            ))
+            .await
+            .map_err(Error::Database)?;
+        groups.extend(build_dynamic_facets(rows)?);
+    }
+    Ok(groups)
+}
+
 struct RankedSearchRequest<'a> {
     tenant_id: uuid::Uuid,
     locale: &'a str,
@@ -451,6 +904,8 @@ struct RankedSearchRequest<'a> {
     query: &'a SearchQuery,
     storefront_channel: Option<&'a TrustedStorefrontChannel>,
     audience_scope: Option<&'a SearchAudienceDocumentScope>,
+    product_axes: Option<&'a ProductAxisFilter>,
+    named: Option<&'a serde_json::Value>,
     offset: i64,
     limit: i64,
 }
@@ -459,50 +914,58 @@ async fn run_fts_search(
     db: &DatabaseTransaction,
     request: &RankedSearchRequest<'_>,
 ) -> Result<SearchResult> {
-    let filters = build_filter_clause(
-        request.query,
-        4,
-        request.storefront_channel,
-        request.audience_scope,
-    );
     let cte = build_fts_cte(request.query.ranking_profile);
-
-    finalize_ranked_search(
-        db,
-        RankedSearchPlan {
-            cte: &cte,
-            base_values: build_base_values(
-                request.tenant_id,
-                request.locale,
-                request.trimmed_query,
-                &filters.values,
-            ),
-            filters: &filters,
-            query: request.query,
-            ranking_profile: request.query.ranking_profile,
-            offset: request.offset,
-            limit: request.limit,
-        },
-    )
-    .await
+    execute_ranked_search(db, request, &cte).await
 }
 
 async fn run_typo_tolerant_search(
     db: &DatabaseTransaction,
     request: &RankedSearchRequest<'_>,
 ) -> Result<SearchResult> {
-    let filters = build_filter_clause(
+    execute_ranked_search(db, request, &build_typo_cte(request.query.ranking_profile)).await
+}
+
+async fn execute_ranked_search(
+    db: &DatabaseTransaction,
+    request: &RankedSearchRequest<'_>,
+    cte: &str,
+) -> Result<SearchResult> {
+    let scoped_cte;
+    let cte = if request.named.is_some() {
+        scoped_cte = named_product::with_named_source(cte);
+        &scoped_cte
+    } else {
+        cte
+    };
+    let mut root = build_filter_clause(
         request.query,
-        4,
+        if request.named.is_some() { 5 } else { 4 },
         request.storefront_channel,
         request.audience_scope,
     );
-    let cte = build_typo_cte(request.query.ranking_profile);
-
-    finalize_ranked_search(
+    if let Some(named) = request.named {
+        root.values.insert(0, named.clone().into());
+    }
+    if let Some(axes) = request.product_axes.filter(|_| request.named.is_none()) {
+        // Visibility may be revoked before the index sees the event. Apply
+        // owner eligibility to the common root, including self-excluded facets.
+        if axes.admission.products.is_empty() {
+            root.clause.push_str(" AND FALSE");
+        } else {
+            let mut next = 4 + root.values.len();
+            let ids: Vec<_> = axes.admission.products.keys().copied().collect();
+            let params = bind_uuid_list(&ids, &mut root.values, &mut next);
+            root.clause.push_str(&format!(" AND ranked.id IN ({params})"));
+        }
+    }
+    let mut filters = root.clone();
+    if let Some(axes) = request.product_axes {
+        axes.apply(&mut filters, request.named.is_some());
+    }
+    let mut result = finalize_ranked_search(
         db,
         RankedSearchPlan {
-            cte: &cte,
+            cte,
             base_values: build_base_values(
                 request.tenant_id,
                 request.locale,
@@ -516,7 +979,13 @@ async fn run_typo_tolerant_search(
             limit: request.limit,
         },
     )
-    .await
+    .await?;
+    if let Some(axes) = request.product_axes {
+        result
+            .facets
+            .extend(query_product_axis_facets(db, request, cte, &root, axes).await?);
+    }
+    Ok(result)
 }
 
 struct RankedSearchPlan<'a> {
@@ -702,6 +1171,7 @@ fn build_product_attribute_facets_sql(
            AND ranked.source_module = 'commerce'
            AND ranked.entity_type = 'product'
            AND {attribute_facet_scope}
+           AND attribute_value.value ->> 'variant_id' IS NULL
            AND COALESCE(attribute_value.value -> 'is_filterable', 'false'::jsonb) = 'true'::jsonb
            AND COALESCE(attribute_value.value -> 'is_detached', 'false'::jsonb) = 'false'::jsonb
            AND COALESCE(
@@ -868,6 +1338,7 @@ fn channel_scope_clause(
                             ) AS channel_override(value)
                             WHERE channel_override.value ->> 'attribute_code' =
                                   {alias}.value ->> 'attribute_code'
+                              AND channel_override.value ->> 'variant_id' IS NULL
                               AND channel_override.value ->> 'channel_id' = {placeholder}
                         )
                     )
@@ -913,6 +1384,7 @@ fn build_order_by_clause(
                         FROM jsonb_array_elements({attribute_values}) AS channel_override(value)
                         WHERE channel_override.value ->> 'attribute_code' =
                               attribute_value.value ->> 'attribute_code'
+                          AND channel_override.value ->> 'variant_id' IS NULL
                           AND channel_override.value ->> 'channel_id' = ${sort_channel_param}
                     )
                 )
@@ -928,6 +1400,7 @@ fn build_order_by_clause(
             FROM jsonb_array_elements({attribute_values}) AS attribute_value(value)
             WHERE ranked.source_module = 'commerce'
               AND ranked.entity_type = 'product'
+              AND attribute_value.value ->> 'variant_id' IS NULL
               AND attribute_value.value ->> 'attribute_code' = ${sort_attribute_param}
               AND {channel_scope}
               AND COALESCE(attribute_value.value -> 'is_sortable', 'false'::jsonb) = 'true'::jsonb
@@ -941,6 +1414,7 @@ fn build_order_by_clause(
             FROM jsonb_array_elements({attribute_values}) AS attribute_value(value)
             WHERE ranked.source_module = 'commerce'
               AND ranked.entity_type = 'product'
+              AND attribute_value.value ->> 'variant_id' IS NULL
               AND attribute_value.value ->> 'attribute_code' = ${sort_attribute_param}
               AND {channel_scope}
               AND COALESCE(attribute_value.value -> 'is_sortable', 'false'::jsonb) = 'true'::jsonb
@@ -1148,6 +1622,51 @@ mod tests {
     }
 
     #[test]
+    fn axis_filter_has_one_bounded_parameter_and_normalizes_choices() {
+        let pair = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let axes = super::ProductAxisFilter::new(&[pair, pair]).unwrap();
+        let query = query_with_categories(Vec::new());
+        let mut filters = build_filter_clause(&query, 4, None, None);
+        axes.apply(&mut filters, false);
+        assert_eq!(filters.values.len(), 1);
+        assert!(filters.clause.contains("jsonb_each($4::jsonb -> 'axes')"));
+        assert!(filters.clause.contains("($4::jsonb -> 'categories')"));
+        assert!(filters.clause.contains("sku.value -> 'axis_values'"));
+        assert!(!filters.clause.contains(&pair.1.to_string()));
+        assert_eq!(axes.axes[&pair.0], std::collections::BTreeSet::from([pair.1]));
+        assert!(super::ProductAxisFilter::new(&[(Uuid::nil(), pair.1)]).is_err());
+        assert!(super::ProductAxisFilter::new(&[pair; 161]).is_err());
+        let nine_axes: Vec<_> = (1..=9).map(|id| (Uuid::from_u128(id), pair.1)).collect();
+        assert!(super::ProductAxisFilter::new(&nine_axes).is_err());
+        let too_many_choices: Vec<_> = (2..=22).map(|id| (pair.0, Uuid::from_u128(id))).collect();
+        assert!(super::ProductAxisFilter::new(&too_many_choices).is_err());
+    }
+
+    #[test]
+    fn axis_facet_admission_must_cover_exact_requested_groups() {
+        use rustok_search_ports::embedded::{ProductAxisFacetAdmission, ProductAxisReadAdmission};
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let axis = Uuid::from_u128(1);
+        let wanted = BTreeSet::from([axis]);
+        let mut filter = super::ProductAxisFilter::new(&[]).unwrap();
+        assert!(filter.set_admission(wanted.clone(), ProductAxisReadAdmission::default()).is_err());
+        assert!(filter.set_admission(wanted.clone(), ProductAxisReadAdmission {
+            products: BTreeMap::new(),
+            categories: Vec::new(),
+            facets: BTreeMap::from([(axis, ProductAxisFacetAdmission {
+                categories: Vec::new(),
+                options: vec![Uuid::nil()],
+            })]),
+        }).is_err());
+        assert!(filter.set_admission(wanted, ProductAxisReadAdmission {
+            products: BTreeMap::new(),
+            categories: Vec::new(),
+            facets: BTreeMap::from([(axis, ProductAxisFacetAdmission::default())]),
+        }).is_ok()); // Explicitly admitted with no eligible categories or options.
+    }
+
+    #[test]
     fn filter_clause_uses_bound_parameters() {
         let filters = build_filter_clause(
             &SearchQuery {
@@ -1205,7 +1724,7 @@ mod tests {
         // Product category memberships are projected into the document. Other
         // modules can still match their own document id or neutral category facet.
         for marker in [
-            "OR id IN ($4)",
+            "id IN ($4)",
             "OR ranked.facets ->> 'category_id' IN ($5)",
             "ranked.facets -> 'category_ids'",
             "?| ARRAY[$5]",
@@ -1232,6 +1751,7 @@ mod tests {
         let filters = build_filter_clause(&query, 4, None, None);
         for marker in [
             "jsonb_array_elements",
+            "iav.value ->> 'variant_id' IS NULL",
             "iav.value ->> 'attribute_code' = $4",
             "iav.value ->> 'channel_id' = $5",
             "channel_override.value ->> 'channel_id' = $5",
@@ -1271,6 +1791,7 @@ mod tests {
             "jsonb_array_elements",
             "ranked.facets -> 'attribute_values'",
             "attribute_value.value ->> 'attribute_code'",
+            "attribute_value.value ->> 'variant_id' IS NULL",
             "is_filterable",
             "facet_bucket_key",
             "COUNT(DISTINCT ranked.id)",

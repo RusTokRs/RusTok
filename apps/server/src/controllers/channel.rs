@@ -455,7 +455,7 @@ async fn bind_module(
         ));
     }
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let binding = service
         .bind_module_checked(channel_id, input, request.expected)
         .await
@@ -531,7 +531,7 @@ async fn delete_module_binding_with_expectation(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let binding = service
         .remove_module_binding_checked(channel_id, binding_id, expected)
         .await

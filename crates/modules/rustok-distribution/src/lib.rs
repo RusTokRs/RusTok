@@ -52,6 +52,8 @@ pub mod product_index;
 #[cfg(feature = "mod-product")]
 mod product_scope;
 #[cfg(feature = "mod-product")]
+pub mod product_search;
+#[cfg(feature = "mod-product")]
 mod product_taxonomy_port;
 #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
 mod taxonomy_category_media_retention;

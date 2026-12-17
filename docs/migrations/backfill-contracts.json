@@ -171,6 +171,27 @@
       "reason": "Widen projected locale identities to the platform locale width while retaining existing document keys and locale values"
     },
     {
+      "id": "search-product-channel-shadow-storage",
+      "migration": "m20261216_000015_create_search_product_channel_documents",
+      "mode": "none",
+      "owner": "rustok-search",
+      "reason": "Create empty PostgreSQL-only storage for separately admitted named Product copies; existing neutral Search rows must not be backfilled into channel scopes"
+    },
+    {
+      "id": "search-product-channel-explicit-enrollment",
+      "migration": "m20261216_000016_enroll_search_product_channel_scopes",
+      "mode": "none",
+      "owner": "rustok-search",
+      "reason": "Existing bounded batch scopes remain unenrolled; only a successful authorized full rebuild enrolls a channel/locale for event maintenance"
+    },
+    {
+      "id": "search-product-enrollment-fence",
+      "migration": "m20261216_000017_create_search_product_enrollment_fences",
+      "mode": "none",
+      "owner": "rustok-search",
+      "reason": "Create an empty tenant fence for future named Search rebuilds and event scans; no historic event or coverage is inferred from existing copies"
+    },
+    {
       "id": "flex-schema-copy-provenance",
       "migration": "m20260405_000002_split_flex_schema_localized_fields",
       "mode": "fixture",

@@ -1,14 +1,15 @@
 use rust_decimal::Decimal;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    AccessMode, ColumnTrait, Condition, DatabaseBackend, DatabaseConnection, EntityTrait,
-    ExprTrait, IsolationLevel, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait,
+    ExprTrait, IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::{PortContext, PortError, normalize_locale_tag};
+use rustok_api::{PortCallPolicy, PortContext, PortError, normalize_locale_tag};
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
 use rustok_core::money;
 
@@ -225,11 +226,91 @@ impl PricingService {
                 .into());
             }
         };
-        let resolved_at = chrono::Utc::now();
+        let snapshot = Self::resolve_price_snapshot_in(
+            &txn, tenant_id, variant_ids, context, chrono::Utc::now(),
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(snapshot)
+    }
+
+    /// Quote a bounded cohort already admitted by Product and Channel in this
+    /// caller-owned repeatable-read snapshot. The host must also authorize any
+    /// selected price list for the audience; Pricing checks its tenant, channel
+    /// and active window. No independent snapshot or history-derived price.
+    /// An explicit Region must belong to the tenant and match the quote currency.
+    pub async fn resolve_admitted_catalog_prices_in(
+        txn: &DatabaseTransaction,
+        caller: &PortContext,
+        variant_ids: Vec<Uuid>,
+        context: PriceResolutionContext,
+    ) -> Result<BTreeMap<Uuid, Option<ResolvedPrice>>, PortError> {
+        use crate::ports::diagnostics::{
+            parse_port_tenant_id, pricing_error_to_port_error, read_with_deadline,
+            resolution_error_to_port_error,
+        };
+        const OPERATION: &str = "resolve_admitted_catalog_prices_in";
+        caller.require_policy(PortCallPolicy::read())?;
+        let tenant_id = parse_port_tenant_id(caller, OPERATION)?;
+        let context = context.normalized()
+            .map_err(|err| pricing_error_to_port_error(caller, OPERATION, err))?;
+        if txn.get_database_backend() != DatabaseBackend::Postgres
+            || context.channel_id.is_none()
+            || context.channel_slug.is_none()
+            || context.channel_slug != caller.channel
+            || variant_ids.len() > crate::MAX_PRICE_RESOLUTION_VARIANTS
+            || variant_ids.iter().any(Uuid::is_nil)
+            || variant_ids.iter().copied().collect::<BTreeSet<_>>().len() != variant_ids.len()
+        {
+            return Err(PortError::validation(
+                "pricing.catalog_quote_scope_invalid",
+                "Invalid embedded catalog price quote scope",
+            ));
+        }
+        read_with_deadline(caller, async {
+            if let Some(region_id) = context.region_id {
+                let currency = rustok_region::RegionService::read_currency_in_tx(
+                    txn, tenant_id, region_id,
+                )
+                .await
+                .map_err(|err| {
+                    pricing_error_to_port_error(caller, OPERATION, CommerceError::Database(err))
+                })?;
+                crate::ports::read::validate_quote_region_currency(
+                    currency.as_deref(), &context.currency_code,
+                )?;
+            }
+            let priced = async {
+                let identities = rustok_product::services::catalog_references::find_variant_references_in_conn(
+                    txn, tenant_id, &variant_ids,
+                ).await?;
+                if identities.len() != variant_ids.len() {
+                    return Err(CommerceError::Validation(
+                        "Embedded catalog price quote contains an unavailable SKU".into(),
+                    ).into());
+                }
+                let row = txn.query_one_raw(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    "SELECT transaction_timestamp() AS quote_at",
+                )).await?.ok_or_else(|| resolution::invalid_data("Pricing transaction time is unavailable"))?;
+                let resolved_at = row.try_get("", "quote_at")?;
+                Self::resolve_price_snapshot_in(txn, tenant_id, variant_ids, context, resolved_at).await
+            }.await.map_err(|err| resolution_error_to_port_error(caller, OPERATION, err))?;
+            Ok(priced.prices.into_iter().collect())
+        }).await
+    }
+
+    async fn resolve_price_snapshot_in(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        variant_ids: Vec<Uuid>,
+        context: PriceResolutionContext,
+        resolved_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<PriceResolutionBatch, ResolutionError> {
         let selected_list = if let Some(id) = context.price_list_id {
             let list = price_list::Entity::find_by_id(id)
                 .filter(price_list::Column::TenantId.eq(tenant_id))
-                .one(&txn)
+                .one(txn)
                 .await?
                 .ok_or_else(|| CommerceError::Validation("price_list_id was not found".into()))?;
             super::scope::validate_active_price_list_at(&list, resolved_at)?;
@@ -297,10 +378,11 @@ impl PricingService {
             .add(price::Column::MaxQuantity.lte(0))
             .add(Expr::col(price::Column::MinQuantity).gt(Expr::col(price::Column::MaxQuantity)));
         query = query.filter(Condition::any().add(active_window).add(invalid_window));
-        let rows = query
-            .limit((MAX_PRICE_RESOLUTION_ROWS + 1) as u64)
-            .all(&txn)
-            .await?;
+        let rows = if variant_ids.is_empty() {
+            Vec::new()
+        } else {
+            query.limit((MAX_PRICE_RESOLUTION_ROWS + 1) as u64).all(txn).await?
+        };
         if rows.len() > MAX_PRICE_RESOLUTION_ROWS {
             return Err(ResolutionError::RowBudget);
         }
@@ -322,7 +404,6 @@ impl PricingService {
             .as_ref()
             .and_then(|list| list.ends_at)
             .map(|end| end.with_timezone(&chrono::Utc));
-        txn.commit().await?;
         Ok(PriceResolutionBatch {
             context,
             resolved_at,

@@ -34,6 +34,9 @@ pub struct CatalogBasePriceSnapshot {
     pub compare_at_amount: Option<Decimal>,
 }
 
+/// Maximum number of SKU/parent pairs in one base Pricing lookup.
+pub const MAX_STOREFRONT_BASE_PRICE_SKUS: usize = crate::dto::MAX_PRODUCT_VARIANTS as usize;
+
 /// Either an open transaction or a database connection pool.
 #[derive(Copy, Clone)]
 pub enum PricingConnection<'a> {
@@ -133,6 +136,41 @@ pub trait ProductPricingPort: Send + Sync {
         Err(rustok_core::error::Error::External(
             "Transaction-bound storefront SKU Pricing is unavailable".into(),
         ).into())
+    }
+
+    /// Batched form of the exact SKU base-price read. Every SKU is paired
+    /// with its expected Product; the owner must prove both in this transaction.
+    /// Providers without a native batch can reuse their established single-Product read.
+    async fn load_storefront_base_prices_batch_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        variant_to_product: &HashMap<Uuid, Uuid>,
+        public_channel_slug: Option<&str>,
+    ) -> Result<Vec<CatalogBasePriceSnapshot>, CommerceError> {
+        if tenant_id.is_nil()
+            || variant_to_product.len() > MAX_STOREFRONT_BASE_PRICE_SKUS
+            || variant_to_product.iter().any(|(sku, product)| sku.is_nil() || product.is_nil())
+        {
+            return Err(CommerceError::Validation("Invalid storefront SKU base price scope".into()));
+        }
+        let mut products = std::collections::BTreeMap::<Uuid, Vec<Uuid>>::new();
+        for (&sku, &product) in variant_to_product {
+            products.entry(product).or_default().push(sku);
+        }
+        let mut prices = Vec::new();
+        for (product, skus) in products {
+            let rows = self
+                .load_storefront_variant_base_prices_in_tx(
+                    txn, tenant_id, product, &skus, public_channel_slug,
+                )
+                .await?;
+            if rows.iter().any(|row| variant_to_product.get(&row.variant_id) != Some(&product)) {
+                return Err(CommerceError::Conflict("Storefront Pricing returned an unrelated SKU".into()));
+            }
+            prices.extend(rows);
+        }
+        Ok(prices)
     }
 
     /// Resolves storefront minimum "from" prices for a product listing.

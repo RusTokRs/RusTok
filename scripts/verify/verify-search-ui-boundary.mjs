@@ -214,15 +214,23 @@ function assertSearchCatalogProjectionContract() {
     assertContains(engine, marker, `${enginePath}: catalog projection query/result contract missing ${marker}`);
   }
 
+  for (const retired of ["index_product_categories", "index_product_attribute_values"]) {
+    assertNotContains(pgEngine, retired, `${pgEnginePath}: PostgreSQL search must not use retired ${retired}`);
+  }
+  // Product's projection is the ranked query input. Product-level attributes
+  // must not read unscoped SKU terms from the same document.
   for (const marker of [
-    "index_product_categories",
-    "index_product_attribute_values",
+    "ranked.facets -> 'category_ids'",
+    "ranked.facets -> 'attribute_values'",
+    "jsonb_array_elements",
     "channel_scope_clause",
-    "iav.channel_id IS NULL",
-    "iav.is_filterable = TRUE",
-    "iav.is_detached = FALSE",
-    "('attr:' || iav.attribute_code)",
+    "iav.value ->> 'variant_id' IS NULL",
+    "attribute_value.value ->> 'variant_id' IS NULL",
+    "attribute_value.value -> 'is_filterable'",
+    "attribute_value.value -> 'is_detached'",
+    "facet_bucket_key",
     "facet_label",
+    "COUNT(DISTINCT ranked.id)",
     "value_number",
     "normalized_sort_attribute_code",
   ]) {
