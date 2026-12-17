@@ -134,6 +134,7 @@ struct Report {
     sql_incomplete: bool,
     validation_incomplete: bool,
     sql_incomplete_stages: BTreeSet<&'static str>,
+    sql_incomplete_lines: BTreeSet<usize>,
     validation_incomplete_stages: BTreeSet<&'static str>,
     parse_failed: bool,
     invalid_comparison: bool,
@@ -397,6 +398,8 @@ fn compare_observed(original: &str, observed: &Observed) -> Report {
         Ok(sql) => {
             report.sql_incomplete = sql.incomplete;
             report.sql_incomplete_stages = sql.incomplete_stages;
+            report.sql_incomplete_lines =
+                sql.incomplete_path_lines.into_iter().collect();
             report.shared.extend(sql.shared.into_iter().map(|line| (sql_rule, line)));
             report.record_missing(sql.legacy_only.into_iter().map(|line| (sql_rule, line)), sql.incomplete);
             report.preview_only.extend(sql.preview_only.into_iter().map(|line| (sql_rule, line)));
@@ -535,6 +538,7 @@ struct CorpusRow {
     endpoint_deltas: usize,
     incomplete_files: usize,
     incomplete_stages: BTreeMap<&'static str, usize>,
+    sql_incomplete_lines: BTreeSet<usize>,
 }
 
 #[cfg(test)]
@@ -559,6 +563,10 @@ impl CorpusRow {
         self.uncertain_guards += count(&report.uncertain_guards);
         self.anchor_deltas += report.anchor_deltas.keys().filter(|(id, _)| *id == rule).count();
         self.endpoint_deltas += report.endpoint_deltas.keys().filter(|(id, _)| *id == rule).count();
+        if sql {
+            self.sql_incomplete_lines
+                .extend(report.sql_incomplete_lines.iter().copied());
+        }
         let stages = if sql {
             &report.sql_incomplete_stages
         } else {

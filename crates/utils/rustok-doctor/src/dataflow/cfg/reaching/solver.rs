@@ -2,6 +2,7 @@
 //! The graph and transfers remain root-local; a file shares resource budgets.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use syn::spanned::Spanned;
 
 use super::{
     Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget,
@@ -357,28 +358,52 @@ fn solver_incomplete_stages<P>(solved: &FileSolutions<'_, '_, P>) -> BTreeSet<&'
 
 /// Project selected call arguments from completed roots only. The rule owns
 /// classification and sink selection; the engine owns identity, transfers,
-/// reachability and property queries. Return stage labels for incomplete coverage.
-pub(crate) fn visit_completed_calls<P: Clone + Ord>(
+/// reachability and property queries. Return stage labels and exact source spans
+/// for unresolved local path operands.
+pub(crate) fn visit_completed_calls_with_unresolved<P: Clone + Ord>(
     file: &syn::File,
     mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
     mutation_policy: Option<MutationPolicy>,
     select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
-) -> BTreeSet<&'static str> {
+) -> (BTreeSet<&'static str>, Vec<proc_macro2::Span>) {
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<P>::bounded_classified(
         &flow, Limits::default(), &mut Budget::file(), FILE_RETAINED, &mut classify, mutation_policy,
     );
-    project_completed_calls(&solved, &mut QueryBudget::default(), classify, select, visit)
+    let mut unresolved_paths = Vec::new();
+    let stages = project_completed_calls_with_unresolved(
+        &solved,
+        &mut QueryBudget::default(),
+        classify,
+        select,
+        visit,
+        &mut unresolved_paths,
+    );
+    (stages, unresolved_paths)
 }
 
 // Keep projection separate from solving so a deterministic small query
 // budget can exercise the same path as the default consumer.
+#[cfg(test)]
 fn project_completed_calls<P: Clone + Ord>(
+    solved: &FileSolutions<'_, '_, P>, work: &mut QueryBudget,
+    classify: impl FnMut(&syn::Expr) -> Classification<P>,
+    select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
+) -> BTreeSet<&'static str> {
+    let mut unresolved_paths = Vec::new();
+    project_completed_calls_with_unresolved(
+        solved, work, classify, select, visit, &mut unresolved_paths,
+    )
+}
+
+fn project_completed_calls_with_unresolved<P: Clone + Ord>(
     solved: &FileSolutions<'_, '_, P>, work: &mut QueryBudget,
     mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
     mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     mut visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
+    unresolved_paths: &mut Vec<proc_macro2::Span>,
 ) -> BTreeSet<&'static str> {
     let flow = solved.flow;
     let mut incomplete = solver_incomplete_stages(solved);
@@ -452,6 +477,7 @@ fn project_completed_calls<P: Clone + Ord>(
                     }
                     properties.extend(state.possible_properties(binding).cloned());
                 } else {
+                    unresolved_paths.push(path.span());
                     incomplete.insert("completed-call-unresolved-local-path");
                 }
             }

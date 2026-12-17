@@ -1954,3 +1954,13 @@ verification until actual execution or maintainer-provided results exist.
   mirror that async call shape. A minimal `unreachable!()` match fallback did
   not reproduce the blocker and its probe was removed. The actual unresolved
   path is still unidentified; no suppression or behavior change is justified.
+
+## SQL unresolved-path locations — 2026-12-17
+
+- Added a diagnostic-only source-location channel for unresolved direct SQL
+  path operands. It records verified original line numbers alongside the
+  existing `completed-call-unresolved-local-path` stage; it does not change
+  candidate selection, completeness, budgets, or fail-closed behavior.
+- The selected-corpus report now prints the unresolved SQL line numbers so
+  the remaining migration blocker can be attributed to its exact call site
+  before any semantic or resource-limit change is considered.

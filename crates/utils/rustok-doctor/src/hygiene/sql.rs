@@ -313,6 +313,7 @@ pub(super) mod flow_preview {
         candidates: Vec<Candidate>,
         incomplete: bool,
         incomplete_stages: BTreeSet<&'static str>,
+        incomplete_path_lines: Vec<usize>,
     }
 
     // These are syntactic candidates only: a macro of this name may be
@@ -556,6 +557,7 @@ pub(super) mod flow_preview {
         // Bound classification work across definitions and direct arguments.
         let remaining = Cell::new(format_work);
         let source_span_incomplete = Cell::new(false);
+        let unresolved_path_span_incomplete = Cell::new(false);
         let format_work_incomplete = Cell::new(false);
         let format_analysis_incomplete = Cell::new(false);
         let sink_span_incomplete = Cell::new(false);
@@ -619,24 +621,45 @@ pub(super) mod flow_preview {
             }
         }
         let policy = dataflow::MutationPolicy { select: select_mutation, reset_pattern };
-        let flow_incomplete_stages = dataflow::visit_completed_calls(&file, classify, Some(policy), select, |expr, properties, conditional| {
-            let Expr::MethodCall(call) = expr else { return; };
-            let Some(sink) = map.range(call.method.span()) else {
-                sink_span_incomplete.set(true);
-                return;
-            };
-            let Some(dot) = map.range(call.dot_token.span) else {
-                sink_span_incomplete.set(true);
-                return;
-            };
-            let formats = properties.into_iter().map(|(start, end)| start..end).collect();
-            result.candidates.push(Candidate {
-                rule_id: RAW_SQL_INTERP.id(), sink, call_anchor: dot.start, conditional, formats,
-            });
-        });
+        let (flow_incomplete_stages, unresolved_path_spans) =
+            dataflow::visit_completed_calls_with_unresolved(
+                &file,
+                classify,
+                Some(policy),
+                select,
+                |expr, properties, conditional| {
+                    let Expr::MethodCall(call) = expr else { return; };
+                    let Some(sink) = map.range(call.method.span()) else {
+                        sink_span_incomplete.set(true);
+                        return;
+                    };
+                    let Some(dot) = map.range(call.dot_token.span) else {
+                        sink_span_incomplete.set(true);
+                        return;
+                    };
+                    let formats = properties.into_iter().map(|(start, end)| start..end).collect();
+                    result.candidates.push(Candidate {
+                        rule_id: RAW_SQL_INTERP.id(), sink, call_anchor: dot.start, conditional, formats,
+                    });
+                },
+            );
+        for span in unresolved_path_spans {
+            if let Some(range) = map.range(span) {
+                let line = original[..range.start]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count() + 1;
+                result.incomplete_path_lines.push(line);
+            } else {
+                unresolved_path_span_incomplete.set(true);
+            }
+        }
+        result.incomplete_path_lines.sort_unstable();
+        result.incomplete_path_lines.dedup();
         result.incomplete_stages.extend(flow_incomplete_stages);
         for (incomplete, stage) in [
             (source_span_incomplete.get(), "format-source-span"),
+            (unresolved_path_span_incomplete.get(), "sql-unresolved-path-span"),
             (format_work_incomplete.get(), "format-work-budget"),
             (format_analysis_incomplete.get(), "format-argument-analysis"),
             (sink_span_incomplete.get(), "sql-sink-span"),
@@ -665,6 +688,7 @@ pub(super) mod flow_preview {
         pub(in crate::hygiene) split_call_lines: Vec<(usize, usize)>,
         pub(in crate::hygiene) incomplete: bool,
         pub(in crate::hygiene) incomplete_stages: BTreeSet<&'static str>,
+        pub(in crate::hygiene) incomplete_path_lines: Vec<usize>,
         pub(in crate::hygiene) witnesses: Vec<super::super::parity_preview::Witness>,
     }
 
@@ -688,6 +712,7 @@ pub(super) mod flow_preview {
     fn compare_preview(
         original: &str, observed: &super::super::parity_preview::Observed, preview: Preview,
     ) -> Parity {
+        let incomplete_path_lines = preview.incomplete_path_lines.clone();
         let eligible = &observed.sql;
         let legacy: BTreeSet<_> = observed.legacy.iter()
             .filter(|(rule, _)| *rule == RAW_SQL_INTERP.id())
@@ -741,6 +766,7 @@ pub(super) mod flow_preview {
             split_call_lines: split.into_iter().collect(),
             incomplete: preview.incomplete || observed.parse_failed,
             incomplete_stages,
+            incomplete_path_lines,
             witnesses,
         }
     }
@@ -1054,6 +1080,14 @@ fn f(db: Db, value: i32) {
         let result = preview(text).unwrap();
         assert!(!result.incomplete, "static direct SQL array loop was marked incomplete");
         assert!(result.candidates.is_empty(), "static direct SQL array loop produced candidates");
+    }
+
+    #[test]
+    fn unresolved_sql_path_reports_its_original_line() {
+        let text = "fn f(db: Db) {\n    db.execute_unprepared(missing);\n}";
+        let result = preview(text).unwrap();
+        assert!(result.incomplete, "unresolved SQL path must remain incomplete");
+        assert_eq!(result.incomplete_path_lines.as_slice(), &[2]);
     }
 
     #[test]
