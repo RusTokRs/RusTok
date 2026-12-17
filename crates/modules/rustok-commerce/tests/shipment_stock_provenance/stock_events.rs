@@ -8,7 +8,7 @@ use rustok_inventory::shipment_stock::{
 };
 use rustok_outbox::entity::{self as outbox, SysEventStatus};
 
-async fn stock_events(f: &Fixture) -> Vec<EventEnvelope> {
+pub(super) async fn stock_events(f: &Fixture) -> Vec<EventEnvelope> {
     outbox::Entity::find()
         .filter(outbox::Column::EventType.eq("inventory.updated"))
         .all(&f.db)
@@ -56,7 +56,7 @@ fn assert_stock_event(
     }
 }
 
-fn assert_owner_code(error: rustok_fulfillment::FulfillmentError, expected: &str) {
+pub(super) fn assert_owner_code(error: rustok_fulfillment::FulfillmentError, expected: &str) {
     match error {
         rustok_fulfillment::FulfillmentError::OwnerPort(cause) => assert_eq!(cause.code, expected),
         other => panic!("expected typed owner refusal, got {other:?}"),

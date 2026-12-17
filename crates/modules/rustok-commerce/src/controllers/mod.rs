@@ -26,6 +26,7 @@ pub struct CommerceHttpRuntime {
     cart_storefront_port: std::sync::Arc<dyn CartStorefrontPort>,
     pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
     region_read_port: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
+    checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
     channel_public_module_read_port:
         Option<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>,
     stored_channel_admission:
@@ -144,6 +145,10 @@ impl CommerceHttpRuntime {
         Self {
             cart_storefront_port: rustok_cart::in_process_cart_storefront_port(db.clone()),
             region_read_port: Some(rustok_region::in_process_region_read_port(db.clone())),
+            checkout_inventory: Some(rustok_inventory::InventoryCheckoutRuntime::in_process(
+                db.clone(),
+                event_bus.clone(),
+            )),
             pricing_read_port: Some(rustok_pricing::in_process_pricing_read_port(
                 db.clone(),
                 event_bus.clone(),
@@ -199,6 +204,15 @@ impl CommerceHttpRuntime {
                 crate::OrderShipmentProjector::new(self.db.clone(), self.event_bus.clone()),
             );
         self
+    }
+
+    fn checkout_inventory(&self) -> rustok_web::HttpResult<&rustok_inventory::InventoryCheckoutRuntime> {
+        self.checkout_inventory.as_ref().ok_or_else(|| {
+            rustok_web::HttpError::service_unavailable(
+                "commerce_inventory_unavailable",
+                "Checkout Inventory is temporarily unavailable",
+            )
+        })
     }
 
     fn db_clone(&self) -> DatabaseConnection {
@@ -490,6 +504,7 @@ impl CommerceHttpRuntime {
         Ok(Self {
             db: runtime.db_clone(),
             cart_storefront_port,
+            checkout_inventory: runtime.shared_get::<rustok_inventory::InventoryCheckoutRuntime>(),
             region_read_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>(),
             pricing_read_port: runtime

@@ -228,17 +228,21 @@ impl StagedCheckoutService {
         }
 
         let initial_plan = if claimed.stage == CheckoutOperationStage::CartLocked.as_str() {
-            match self
-                .plan_builder
-                .build(tenant_id, actor_id, claimed.id, &input, &prepared)
-                .await
-            {
-                Ok(plan) => Some(plan),
-                Err(checkout) => {
-                    return Err(self
+            match self.pipeline.has_bound_order_plan(tenant_id, claimed.id, &prepared.snapshot_hash).await {
+                Ok(true) => None, // A prior attempt already committed the plan before reserving.
+                Ok(false) => match self
+                    .plan_builder
+                    .build(tenant_id, actor_id, claimed.id, &input, &prepared)
+                    .await
+                {
+                    Ok(plan) => Some(plan),
+                    Err(checkout) => return Err(self
                         .persist_checkout_failure(tenant_id, claimed.id, lease_owner, checkout)
-                        .await);
-                }
+                        .await),
+                },
+                Err(pipeline) => return Err(self
+                    .persist_pipeline_failure(tenant_id, claimed.id, lease_owner, pipeline)
+                    .await),
             }
         } else {
             None
@@ -453,6 +457,16 @@ fn pipeline_failure_disposition(error: &CheckoutStagePipelineError) -> FailureDi
             };
         }
     }
+    if let CheckoutStagePipelineError::OrderStage(stage) = error
+        && let super::CheckoutOrderStageError::Plan(plan) = stage.as_ref()
+    {
+        // A stored plan may already have authorized reservations. A read
+        // failure or conflicting snapshot is not proof that none exist.
+        return match plan {
+            super::CheckoutOrderPlanError::Database(_) => FailureDisposition::Retryable,
+            _ => FailureDisposition::ReconciliationRequired,
+        };
+    }
     match error {
         CheckoutStagePipelineError::FulfillmentStage(CheckoutFulfillmentStageError::Boundary {
             retryable: true,
@@ -644,6 +658,62 @@ fn checkout_port_error(stage: &'static str, error: PortError) -> CheckoutError {
         message: error.message,
         retryable: error.retryable,
     }
+}
+
+/// An admitted Cart may read its completed checkout without an Inventory binding.
+pub(crate) async fn read_completed_checkout(
+    db: sea_orm::DatabaseConnection,
+    events: TransactionalEventBus,
+    atomic_cart: AtomicCartCheckoutHandle,
+    cart_port: Arc<dyn rustok_cart::CartCheckoutPort>,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    idempotency_key: &str,
+    input: &CompleteCheckoutInput,
+) -> StagedCheckoutResult<Option<CompleteCheckoutResponse>> {
+    let journal = CheckoutOperationJournal::new(db.clone(), events.clone());
+    let Some(operation) = journal.find_by_key(tenant_id, input.cart_id, idempotency_key).await?
+    else {
+        return Ok(None);
+    };
+    if operation.status != CheckoutOperationStatus::Completed.as_str() {
+        return Ok(None);
+    }
+    if operation.stage != CheckoutOperationStage::Completed.as_str()
+        || operation.request_hash != checkout_request_hash(tenant_id, input)?
+    {
+        return Err(CheckoutOperationError::Conflict(
+            "completed checkout does not match the checkout request".into(),
+        ).into());
+    }
+    let snapshot = atomic_cart.read_snapshot(tenant_id).await
+        .map_err(|error| checkout_port_error("read_completed_cart_checkout", error))?;
+    if operation.snapshot_hash.as_deref() != Some(snapshot.snapshot_hash.as_str()) {
+        return Err(CheckoutOperationError::Conflict(
+            "completed checkout no longer matches the Cart snapshot".into(),
+        ).into());
+    }
+
+    let plans = super::CheckoutOrderPlanJournal::new(db.clone());
+    let order = rustok_order::CheckoutOrderRecoveryAdapter::new(db.clone(), events.clone());
+    let ready = super::checkout_order_stages::read_checkout_payment_ready_state(
+        &journal, &plans, &order, tenant_id, operation.id,
+    ).await.map_err(CheckoutStagePipelineError::from)?;
+    if ready.plan.snapshot_hash != snapshot.snapshot_hash {
+        return Err(CheckoutOperationError::Conflict(
+            "completed checkout plan does not match the Cart snapshot".into(),
+        ).into());
+    }
+    let captured = super::CheckoutPaymentStageExecutor::new(db.clone(), events.clone())
+        .load_payment_captured_state(tenant_id, operation.id, ready.order, ready.plan)
+        .await.map_err(CheckoutStagePipelineError::from)?;
+    let fulfilled = super::CheckoutFulfillmentStageExecutor::new(db.clone(), events.clone())
+        .read_completed_fulfillment_state(tenant_id, captured)
+        .await.map_err(CheckoutStagePipelineError::from)?;
+    let completed = super::CheckoutFinalizationExecutor::new(db, events, cart_port)
+        .read_completed(tenant_id, actor_id, fulfilled)
+        .await.map_err(CheckoutStagePipelineError::from)?;
+    Ok(Some(completed_response(completed)))
 }
 
 fn completed_response(completed: CheckoutCompletedState) -> CompleteCheckoutResponse {

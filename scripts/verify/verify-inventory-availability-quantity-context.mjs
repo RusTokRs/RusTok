@@ -82,7 +82,7 @@ const doc = read(paths.doc);
 for (const marker of [
   'mod reservation_port_context;',
   'pub use crate::reservation_port_context::{',
-  'InProcessInventoryReservationPort, in_process_inventory_reservation_port,',
+  'InventoryCheckoutRuntime,',
   'PersistentInventoryReservationIdentityPort,',
   'in_process_inventory_reservation_identity_port,',
 ]) requireText(lib, marker, `${paths.lib}: canonical exports`);
@@ -215,21 +215,22 @@ for (const forbidden of [
 for (const [source, marker, label] of [
   [
     journaled,
-    'rustok_inventory::in_process_inventory_reservation_port(',
-    'journaled checkout canonical inventory factory',
+    'rustok_inventory::InventoryCheckoutRuntime::in_process(',
+    'journaled checkout canonical Inventory checkout binding',
   ],
   [
     staged,
-    'rustok_inventory::in_process_inventory_reservation_port(',
-    'staged storefront canonical inventory factory',
-  ],
-  [
-    legacyStorefront,
-    'rustok_inventory::in_process_inventory_reservation_port(',
-    'legacy storefront canonical inventory factory',
+    'runtime.selected_checkout_inventory()',
+    'staged storefront canonical Inventory checkout binding',
   ],
 ]) {
   requireText(source, marker, label);
+}
+for (const source of [journaled, staged]) {
+  requireText(source, 'inventory.availability_port()', 'bound availability port');
+  requireText(source, 'inventory.reservation_port()', 'bound reservation port');
+  forbidText(source, 'in_process_inventory_reservation_port(', 'no separately composed availability');
+  forbidText(source, 'in_process_inventory_reservation_identity_port(', 'no separately composed reservation');
 }
 for (const [source, label] of [
   [journaled, 'journaled direct inventory composition'],

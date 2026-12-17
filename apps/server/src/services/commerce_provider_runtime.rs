@@ -442,6 +442,20 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
+    #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
+    let host = {
+        // The durable owner ID still denotes the embedded Inventory. Resolve a
+        // server singleton, not a per-request override or a second authority.
+        let events = host
+            .shared_get::<rustok_core::events::TransactionalEventBus>()
+            .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())
+            .ok_or_else(|| composition_unavailable("TransactionalEventBus", "InventoryCheckoutRuntime"))?;
+        let inventory = server.shared_get_or_insert_with(|| {
+            rustok_inventory::InventoryCheckoutRuntime::in_process(server.db_clone(), events)
+        });
+        host.with_shared_value(inventory)
+    };
+
     #[cfg(feature = "mod-region")]
     let host = {
         type Region = std::sync::Arc<dyn rustok_region::RegionReadPort>;

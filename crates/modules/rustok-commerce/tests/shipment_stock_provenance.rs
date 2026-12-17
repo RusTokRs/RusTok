@@ -383,10 +383,10 @@ async fn shipment_restoration_overflow_keeps_stock_proof_and_fulfillment_unchang
     assert_eq!(f.current().await.status, "shipped");
 }
 
-#[tokio::test]
-async fn shipment_return_restock_fact_blocks_cancellation_without_double_credit() {
-    let f = Fixture::new().await;
-    f.ship(3).await.expect("ship");
+const STOCK_OVERLAP: &str = "inventory.shipment_stock_return_overlap_unverified";
+
+async fn ship_three_and_deliver_one(f: &Fixture) {
+    f.ship(3).await.expect("ship three");
     f.service
         .deliver_fulfillment(
             f.tenant,
@@ -402,8 +402,16 @@ async fn shipment_return_restock_fact_blocks_cancellation_without_double_credit(
         )
         .await
         .expect("deliver one");
+}
+
+#[tokio::test]
+async fn shipment_return_restock_fact_blocks_cancellation_without_double_credit() {
+    use rustok_inventory::return_restock::ledger;
+
+    let f = Fixture::new().await;
+    ship_three_and_deliver_one(&f).await;
     let line = f.returned_line();
-    restock_returned_items(
+    let accepted = restock_returned_items(
         &f.db,
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant, line.return_id),
@@ -411,96 +419,122 @@ async fn shipment_return_restock_fact_blocks_cancellation_without_double_credit(
     )
     .await
     .expect("return delivered unit");
+    assert_eq!(accepted.restocked, vec![(line.return_item_id, 1)]);
     assert_eq!(f.stock().await, (3, 0));
     let proof = f.proof().await;
-    assert!(
-        f.cancel().await.is_err(),
-        "conservative line-wide overlap refusal"
+    let event_count = stock_events::stock_events(&f).await.len();
+    let receipt = ledger::Entity::find_by_id(line.return_item_id)
+        .one(&f.db)
+        .await
+        .expect("receipt query")
+        .expect("successful return receipt");
+
+    stock_events::assert_owner_code(
+        f.cancel().await.expect_err("overlap requires reconciliation"),
+        STOCK_OVERLAP,
     );
     assert_eq!(f.stock().await, (3, 0));
     assert_eq!(f.proof().await, proof);
     assert_eq!(f.current().await.status, "shipped");
+    assert_eq!(stock_events::stock_events(&f).await.len(), event_count);
+    assert_eq!(
+        ledger::Entity::find_by_id(line.return_item_id)
+            .one(&f.db)
+            .await
+            .expect("receipt query"),
+        Some(receipt)
+    );
 }
 
 #[tokio::test]
 async fn shipment_outstanding_restoration_blocks_fresh_return_restock_without_a_new_receipt() {
+    use rustok_inventory::return_restock::ledger;
+
     let f = Fixture::new().await;
-    f.ship(3).await.expect("ship");
-    f.cancel().await.expect("cancel");
+    ship_three_and_deliver_one(&f).await;
+    f.cancel().await.expect("restore the two undelivered units");
+    assert_eq!(f.stock().await, (4, 0));
+    let proof = f.proof().await.expect("proof");
+    assert_eq!(proof.restored, 2);
+    let event_count = stock_events::stock_events(&f).await.len();
     let line = f.returned_line();
+    let events = support::outbox_event_bus(&f.db);
+    let context = return_restock_context(f.tenant, line.return_id);
+    let refusal = restock_returned_items(&f.db, &events, context.clone(), &[line])
+        .await
+        .expect_err("outstanding restoration requires reconciliation");
+    assert_eq!(refusal.code, STOCK_OVERLAP);
+    assert!(!refusal.retryable);
+    assert_eq!(f.stock().await, (4, 0));
+    assert_eq!(f.proof().await, Some(proof));
+    assert_eq!(stock_events::stock_events(&f).await.len(), event_count);
     assert!(
-        restock_returned_items(
-            &f.db,
-            &support::outbox_event_bus(&f.db),
-            return_restock_context(f.tenant, line.return_id),
-            &[line]
-        )
-        .await
-        .is_err()
+        ledger::Entity::find_by_id(line.return_item_id)
+            .one(&f.db)
+            .await
+            .expect("receipt query")
+            .is_none()
     );
-    assert_eq!(f.stock().await, (5, 0));
-    assert_eq!(f.proof().await.expect("proof").restored, 3);
-    let row =
-        f.db.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "SELECT 1 FROM inventory_return_restocks WHERE return_item_id = ?",
-            vec![line.return_item_id.into()],
-        ))
+
+    f.reopen().await.expect("reconsume the two restored units");
+    assert_eq!(f.stock().await, (2, 0));
+    assert_eq!(f.proof().await.expect("proof").restored, 0);
+    let events_after_reopen = stock_events::stock_events(&f).await.len();
+    let accepted = restock_returned_items(&f.db, &events, context.clone(), &[line])
         .await
-        .expect("receipt query");
-    assert!(row.is_none());
+        .expect("the same return identity can now restock the delivered unit");
+    assert_eq!(accepted.restocked, vec![(line.return_item_id, 1)]);
+    let replay = restock_returned_items(&f.db, &events, context, &[line])
+        .await
+        .expect("replay retains the committed receipt");
+    assert_eq!(replay.already_restocked, vec![line.return_item_id]);
+    assert_eq!(f.stock().await, (3, 0));
+    assert_eq!(
+        stock_events::stock_events(&f).await.len(),
+        events_after_reopen + 1
+    );
 }
 
 #[tokio::test]
 async fn shipment_preparation_probes_global_proof_collisions_without_changing_foreign_history() {
     let f = Fixture::new().await;
-    f.ship(1).await.expect("seed a valid physical proof");
     let foreign_tenant = Uuid::new_v4();
-    // Corrupt/foreign historical identity is a refusal fixture, never an adoption/backfill path.
+    let timestamp = (chrono::Utc::now() - chrono::Duration::days(1)).fixed_offset();
+    // Seed only the foreign proof. The local item legitimately has zero progress, so
+    // preparation must probe the global key without rewinding Fulfillment's counters.
     f.db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
-        "UPDATE inventory_shipment_stock_proofs SET tenant_id = ? WHERE fulfillment_item_id = ?",
-        vec![foreign_tenant.into(), f.fulfillment.items[0].id.into()],
+        "INSERT INTO inventory_shipment_stock_proofs
+         (fulfillment_item_id, tenant_id, order_id, fulfillment_id, order_line_item_id,
+          fulfillment_quantity, shipped_quantity, restored_quantity, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 1, 1, 0, ?, ?)",
+        vec![
+            f.fulfillment.items[0].id.into(),
+            foreign_tenant.into(),
+            Uuid::new_v4().into(),
+            Uuid::new_v4().into(),
+            Uuid::new_v4().into(),
+            timestamp.into(),
+            timestamp.into(),
+        ],
     ))
     .await
     .expect("foreign proof fixture");
-    let row_before =
-        f.db.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "SELECT updated_at FROM inventory_shipment_stock_proofs WHERE fulfillment_item_id = ?",
-            vec![f.fulfillment.items[0].id.into()],
-        ))
-        .await
-        .expect("foreign timestamp")
-        .expect("retained row");
-    let timestamp: chrono::DateTime<chrono::FixedOffset> =
-        row_before.try_get("", "updated_at").expect("timestamp");
-    // A new pending item reuses the global proof key but has zero native F progress; a
-    // scoped SELECT alone sees no proof. Preparation must exercise the global key fence.
-    rustok_fulfillment::entities::fulfillment_item::Entity::update_many()
-        .col_expr(
-            rustok_fulfillment::entities::fulfillment_item::Column::ShippedQuantity,
-            Expr::value(0),
-        )
-        .filter(
-            rustok_fulfillment::entities::fulfillment_item::Column::Id
-                .eq(f.fulfillment.items[0].id),
-        )
-        .exec(&f.db)
-        .await
-        .expect("zero progress fixture");
+
     let before = f.stock().await;
-    assert!(
-        f.service
-            .prepare_shipment_stock(
-                support::shipment_context(f.tenant),
-                f.fulfillment.id,
-                rustok_fulfillment::ShipmentStockAction::Ship,
-                f.ship_input(1).items.as_deref()
-            )
-            .await
-            .is_err()
-    );
+    let refusal = f
+        .service
+        .prepare_shipment_stock(
+            support::shipment_context(f.tenant),
+            f.fulfillment.id,
+            rustok_fulfillment::ShipmentStockAction::Ship,
+            f.ship_input(1).items.as_deref(),
+        )
+        .await
+        .err()
+        .expect("global proof collision refuses preparation");
+    stock_events::assert_owner_code(refusal, "inventory.shipment_stock_history_unverified");
+    assert_eq!(f.current().await.items[0].shipped_quantity, 0);
     assert_eq!(f.stock().await, before);
     let row = f.db.query_one_raw(Statement::from_sql_and_values(DbBackend::Sqlite, "SELECT tenant_id, updated_at FROM inventory_shipment_stock_proofs WHERE fulfillment_item_id = ?", vec![f.fulfillment.items[0].id.into()])).await.expect("retained proof query").expect("foreign row preserved");
     assert_eq!(

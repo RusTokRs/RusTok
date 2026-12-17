@@ -92,19 +92,16 @@ impl JournaledCheckoutService {
         }
 
         let event_bus = self.events.clone();
-        let inventory_availability = rustok_inventory::in_process_inventory_reservation_port(
+        let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
             self.db.clone(),
             event_bus.clone(),
         );
-        let reservation_port = rustok_inventory::in_process_inventory_reservation_identity_port(
-            self.db.clone(),
-            event_bus.clone(),
-        );
+        let reservation_port = inventory.reservation_port();
         let cart_port = in_process_cart_checkout_port(self.db.clone());
         let plan_builder = CheckoutPlanBuilder::new(
             self.db.clone(),
             Arc::new(rustok_region::RegionService::new(self.db.clone())),
-            inventory_availability,
+            inventory.availability_port(),
             Arc::new(rustok_product::CatalogService::new(
                 self.db.clone(),
                 event_bus.clone(),

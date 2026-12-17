@@ -38,6 +38,31 @@ pub fn in_process_inventory_reservation_port(
     Arc::new(InProcessInventoryReservationPort::new(db, event_bus))
 }
 
+/// The two Inventory capabilities used by one checkout must refer to the same
+/// stock authority. The embedded owner composes both over one storage and event bus.
+#[derive(Clone)]
+pub struct InventoryCheckoutRuntime {
+    availability: Arc<dyn InventoryReservationPort>,
+    reservations: Arc<dyn crate::InventoryReservationIdentityPort>,
+}
+
+impl InventoryCheckoutRuntime {
+    pub fn in_process(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
+        Self {
+            availability: in_process_inventory_reservation_port(db.clone(), events.clone()),
+            reservations: crate::in_process_inventory_reservation_identity_port(db, events),
+        }
+    }
+
+    pub fn availability_port(&self) -> Arc<dyn InventoryReservationPort> {
+        self.availability.clone()
+    }
+
+    pub fn reservation_port(&self) -> Arc<dyn crate::InventoryReservationIdentityPort> {
+        self.reservations.clone()
+    }
+}
+
 #[async_trait]
 impl InventoryReservationPort for InProcessInventoryReservationPort {
     async fn check_availability(

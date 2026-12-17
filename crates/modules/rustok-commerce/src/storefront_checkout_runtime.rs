@@ -30,6 +30,7 @@ pub struct StorefrontCheckoutRuntime {
     order_read_port: Option<Arc<dyn OrderReadPort>>,
     pricing_read_port: Option<Arc<dyn PricingReadPort>>,
     region_read_port: Option<Arc<dyn RegionReadPort>>,
+    checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
     stored_channel_admission: Option<Arc<dyn StoredChannelAdmissionPort>>,
     event_bus: TransactionalEventBus,
@@ -60,6 +61,7 @@ impl StorefrontCheckoutRuntime {
             order_read_port: None,
             pricing_read_port: None,
             region_read_port: None,
+            checkout_inventory: None,
             payment_collection_port: None,
             stored_channel_admission: Some(
                 rustok_channel::in_process_stored_channel_admission_port(db.clone()),
@@ -149,6 +151,22 @@ impl StorefrontCheckoutRuntime {
     pub(crate) fn with_region_read_port(mut self, port: Option<Arc<dyn RegionReadPort>>) -> Self {
         self.region_read_port = port;
         self
+    }
+
+    pub fn with_host_checkout_inventory(self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.with_checkout_inventory(host.shared_get::<rustok_inventory::InventoryCheckoutRuntime>())
+    }
+
+    pub(crate) fn with_checkout_inventory(
+        mut self,
+        inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
+    ) -> Self {
+        self.checkout_inventory = inventory;
+        self
+    }
+
+    pub(crate) fn selected_checkout_inventory(&self) -> Option<&rustok_inventory::InventoryCheckoutRuntime> {
+        self.checkout_inventory.as_ref()
     }
 
     pub(crate) fn selected_region_read_port(&self) -> Option<Arc<dyn RegionReadPort>> {

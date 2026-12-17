@@ -249,6 +249,24 @@ impl CheckoutCompensationService {
             )));
         }
 
+        // Refuse a foreign or corrupted binding before any Payment, Order, or
+        // Inventory mutation. Order compensation can also release adopted stock.
+        use super::super::checkout_order_plan::{CheckoutOrderPlanError, CheckoutOrderPlanJournal};
+        CheckoutOrderPlanJournal::new(self.owner_db.clone())
+            .find_bound(tenant_id, operation.id, operation.snapshot_hash.as_deref())
+            .await
+            .map_err(|error| match error {
+                CheckoutOrderPlanError::Database(_) => CheckoutCompensationError::Boundary {
+                    stage: "read_inventory_owner_binding",
+                    code: "checkout.inventory_owner_binding_unavailable".into(),
+                    message: "Checkout plan storage is temporarily unavailable".into(),
+                    retryable: true,
+                },
+                _ => CheckoutCompensationError::ManualReconciliation(
+                    "checkout Inventory owner binding could not be verified".into(),
+                ),
+            })?;
+
         self.compensate_payment(tenant_id, actor_id, operation)
             .await?;
         self.compensate_order(tenant_id, actor_id, operation)

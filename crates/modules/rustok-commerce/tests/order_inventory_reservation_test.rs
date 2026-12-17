@@ -78,12 +78,15 @@ async fn setup() -> (
     let event_bus = mock_transactional_event_bus();
     (
         db.clone(),
-        CatalogService::new(db.clone(), event_bus.clone()).with_inventory_port(
-            rustok_inventory::in_process_product_inventory_port(
+        CatalogService::new(db.clone(), event_bus.clone())
+            .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
                 db.clone(),
                 support::outbox_event_bus(&db),
-            ),
-        ),
+            ))
+            .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
+                db.clone(),
+                support::outbox_event_bus(&db),
+            )),
         InventoryService::new(db.clone(), support::outbox_event_bus(&db)),
         OrderService::new(db, event_bus),
     )

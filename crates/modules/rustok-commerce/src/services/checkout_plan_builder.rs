@@ -256,6 +256,7 @@ impl CheckoutPlanBuilder {
         };
 
         Ok(CheckoutOrderPlanPayload {
+            inventory_owner: super::checkout_order_plan::EMBEDDED_CHECKOUT_INVENTORY_OWNER.into(),
             order_input: CreateOrderInput {
                 customer_id: cart.customer_id,
                 currency_code: cart.currency_code.clone(),

@@ -162,6 +162,15 @@ impl CheckoutOrderStageExecutor {
         self
     }
 
+    pub(crate) async fn has_bound_plan(
+        &self,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+        snapshot_hash: &str,
+    ) -> CheckoutOrderStageResult<bool> {
+        Ok(self.plan_journal.find_bound(tenant_id, operation_id, Some(snapshot_hash)).await?.is_some())
+    }
+
     /// Advances an already claimed and cart-locked checkout operation through
     /// inventory reservation, order creation & inventory adoption, and order
     /// confirmation to `payment_ready`.
@@ -192,20 +201,18 @@ impl CheckoutOrderStageExecutor {
                             operation.id
                         )));
                     }
-                    let payload = supplied_plan.take().ok_or_else(|| {
-                        CheckoutOrderStageError::Conflict(format!(
-                            "checkout operation {} requires an immutable order plan before inventory reservation",
-                            operation.id
-                        ))
-                    })?;
-                    self.plan_journal
-                        .persist(
-                            tenant_id,
-                            operation_id,
-                            snapshot.snapshot_hash.clone(),
-                            payload,
-                        )
-                        .await?;
+                    if let Some(payload) = supplied_plan.take() {
+                        self.plan_journal
+                            .persist(tenant_id, operation_id, snapshot.snapshot_hash.clone(), payload)
+                            .await?;
+                    } else if !self
+                        .has_bound_plan(tenant_id, operation_id, &snapshot.snapshot_hash)
+                        .await?
+                    {
+                        return Err(CheckoutOrderStageError::Plan(
+                            CheckoutOrderPlanError::NotFound(operation.id),
+                        ));
+                    }
                     self.inventory_executor
                         .reserve_and_checkpoint(
                             tenant_id,
@@ -217,7 +224,11 @@ impl CheckoutOrderStageExecutor {
                         .await?;
                 }
                 stage if stage == CheckoutOperationStage::InventoryReserved.as_str() => {
-                    let plan = self.plan_journal.get(tenant_id, operation_id).await?;
+                    let plan = self
+                        .plan_journal
+                        .find_bound(tenant_id, operation_id, operation.snapshot_hash.as_deref())
+                        .await?
+                        .ok_or(CheckoutOrderPlanError::NotFound(operation_id))?;
                     self.order_creation
                         .create_pending_and_adopt(
                             tenant_id,
@@ -267,54 +278,66 @@ impl CheckoutOrderStageExecutor {
         tenant_id: Uuid,
         operation_id: Uuid,
     ) -> CheckoutOrderStageResult<CheckoutPaymentReadyState> {
-        let operation = self.operation_journal.get(tenant_id, operation_id).await?;
-        let plan = self.plan_journal.get(tenant_id, operation_id).await?;
-        let order_id = operation.order_id.ok_or_else(|| {
-            CheckoutOrderStageError::Conflict(format!(
-                "checkout operation {} has no persisted order id",
-                operation.id
-            ))
-        })?;
-        let context = order_read_context(
-            tenant_id,
-            operation_id,
-            plan.payload.context.locale.as_str(),
-        );
-        let order = self
-            .order_recovery
-            .read_checkout_order(
-                context.clone(),
-                ReadCheckoutOrderProjectionRequest {
-                    checkout_operation_id: operation_id,
-                    locale: Some(plan.payload.context.locale.clone()),
-                    fallback_locale: Some(plan.payload.context.default_locale.clone()),
-                },
-            )
-            .await
-            .map_err(|error| {
-                CheckoutOrderStageError::owner_read_failure(
-                    CHECKOUT_ORDER_READ_STAGE,
-                    CHECKOUT_ORDER_READ_OPERATION,
-                    &context,
-                    error,
-                )
-            })?;
-        if order.id != order_id {
-            return Err(CheckoutOrderStageError::Conflict(format!(
-                "checkout operation {operation_id} resolved order {} but the operation journal records {order_id}",
-                order.id
-            )));
-        }
-        Ok(CheckoutPaymentReadyState {
-            operation_id,
-            order,
-            plan,
-        })
+        read_checkout_payment_ready_state(
+            &self.operation_journal, &self.plan_journal, &self.order_recovery, tenant_id, operation_id,
+        ).await
     }
 
     pub fn plan_journal(&self) -> &CheckoutOrderPlanJournal {
         &self.plan_journal
     }
+}
+
+/// Reads the order projection without constructing a reservation executor.
+pub(crate) async fn read_checkout_payment_ready_state(
+    journal: &CheckoutOperationJournal,
+    plans: &CheckoutOrderPlanJournal,
+    order_recovery: &CheckoutOrderRecoveryAdapter,
+    tenant_id: Uuid,
+    operation_id: Uuid,
+) -> CheckoutOrderStageResult<CheckoutPaymentReadyState> {
+    let operation = journal.get(tenant_id, operation_id).await?;
+    let plan = plans.get(tenant_id, operation_id).await?;
+    let order_id = operation.order_id.ok_or_else(|| {
+        CheckoutOrderStageError::Conflict(format!(
+            "checkout operation {} has no persisted order id",
+            operation.id
+        ))
+    })?;
+    let context = order_read_context(
+        tenant_id,
+        operation_id,
+        plan.payload.context.locale.as_str(),
+    );
+    let order = order_recovery
+        .read_checkout_order(
+            context.clone(),
+            ReadCheckoutOrderProjectionRequest {
+                checkout_operation_id: operation_id,
+                locale: Some(plan.payload.context.locale.clone()),
+                fallback_locale: Some(plan.payload.context.default_locale.clone()),
+            },
+        )
+        .await
+        .map_err(|error| {
+            CheckoutOrderStageError::owner_read_failure(
+                CHECKOUT_ORDER_READ_STAGE,
+                CHECKOUT_ORDER_READ_OPERATION,
+                &context,
+                error,
+            )
+        })?;
+    if order.id != order_id {
+        return Err(CheckoutOrderStageError::Conflict(format!(
+            "checkout operation {operation_id} resolved order {} but the operation journal records {order_id}",
+            order.id
+        )));
+    }
+    Ok(CheckoutPaymentReadyState {
+        operation_id,
+        order,
+        plan,
+    })
 }
 
 /// Builds the bounded port context for the order projection read.

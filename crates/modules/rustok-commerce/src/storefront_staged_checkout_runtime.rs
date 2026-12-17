@@ -270,18 +270,26 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         },
         pricing_resolver,
     );
-    let inventory_availability = rustok_inventory::in_process_inventory_reservation_port(
-        runtime.db_clone(),
-        event_bus.clone(),
-    );
-    let reservation_port = rustok_inventory::in_process_inventory_reservation_identity_port(
-        runtime.db_clone(),
-        event_bus.clone(),
-    );
+    let Some(inventory) = runtime.selected_checkout_inventory() else {
+        return super::staged_checkout::read_completed_checkout(
+            runtime.db_clone(),
+            event_bus,
+            cart_binding.atomic.handle,
+            cart_binding.atomic.port,
+            tenant_id,
+            actor_id,
+            &idempotency_key,
+            &checkout_input,
+        )
+        .await
+        .map_err(|error| map_checkout_error(&cart_port_context, cart_id, actor_id, error.into()))?
+        .ok_or(StorefrontStagedCheckoutRuntimeError::TemporarilyUnavailable);
+    };
+    let reservation_port = inventory.reservation_port();
     let plan_builder = crate::CheckoutPlanBuilder::with_selected_region(
         runtime.db_clone(),
         runtime.selected_region_read_port(),
-        inventory_availability,
+        inventory.availability_port(),
         product_catalog_read_runtime.read_port(),
     )
     .with_stored_channel_admission(runtime.stored_channel_admission());
