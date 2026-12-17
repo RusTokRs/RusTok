@@ -1,6 +1,119 @@
 use super::*;
 
 #[tokio::test]
+async fn storefront_graphql_cart_context_uses_selected_region_port() {
+    let (db, _, carts, _, _) = setup_checkout().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant_context(&db, tenant_id).await;
+    let region = RegionService::new(db.clone())
+        .create_region(
+            tenant_id,
+            CreateRegionInput {
+                translations: vec![RegionTranslationInput {
+                    locale: "en".into(),
+                    name: "Europe".into(),
+                }],
+                currency_code: "EUR".into(),
+                tax_provider_id: None,
+                tax_rate: Decimal::ZERO,
+                tax_included: false,
+                country_tax_policies: None,
+                countries: vec!["DE".into()],
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let missing = build_schema_with_region(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "en"),
+        None,
+        None,
+    );
+    let selected = build_schema(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "en"),
+        None,
+    );
+    let create = |input: &str| {
+        format!("mutation {{ createStorefrontCart(input: {{ {input} }}) {{ cart {{ id }} }} }}")
+    };
+    let expect_unavailable = |response: async_graphql::Response| {
+        assert_eq!(response.errors.len(), 1, "{:?}", response.errors);
+        let extensions = response.errors[0].extensions.as_ref().unwrap();
+        assert_eq!(
+            extensions.get("code"),
+            Some(&async_graphql::Value::from(
+                "STORE_CONTEXT_TEMPORARILY_UNAVAILABLE"
+            ))
+        );
+        assert_eq!(
+            extensions.get("retryable"),
+            Some(&async_graphql::Value::Boolean(true))
+        );
+    };
+    expect_unavailable(
+        missing
+            .execute(create(&format!("regionId: \"{}\"", region.id)))
+            .await,
+    );
+    let unscoped = missing.execute(create(r#"currencyCode: "EUR""#)).await;
+    assert!(unscoped.errors.is_empty(), "{:?}", unscoped.errors);
+    let create_with_region = selected
+        .execute(create(&format!("regionId: \"{}\"", region.id)))
+        .await;
+    assert!(
+        create_with_region.errors.is_empty(),
+        "{:?}",
+        create_with_region.errors
+    );
+
+    let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, serde_json::json!({}));
+    let cart = carts
+        .create_cart(
+            tenant_id,
+            CreateCartInput {
+                customer_id: None,
+                email: None,
+                region_id: None,
+                country_code: None,
+                locale_code: None,
+                selected_shipping_option_id: None,
+                currency_code: "EUR".into(),
+                metadata,
+            },
+        )
+        .await
+        .unwrap();
+    let patch = || {
+        format!(
+            r#"mutation {{
+            updateStorefrontCartContext(cartId: "{}", input: {{ regionId: "{}", countryCode: "DE" }}) {{
+                cart {{ id regionId }}
+            }}
+        }}"#,
+            cart.id, region.id,
+        )
+    };
+    expect_unavailable(
+        rustok_cart::with_guest_cart_request_scope(token.clone(), missing.execute(patch())).await,
+    );
+    assert_eq!(
+        carts.get_cart(tenant_id, cart.id).await.unwrap().region_id,
+        None
+    );
+    let updated =
+        rustok_cart::with_guest_cart_request_scope(token, selected.execute(patch())).await;
+    assert!(updated.errors.is_empty(), "{:?}", updated.errors);
+    assert_eq!(
+        carts.get_cart(tenant_id, cart.id).await.unwrap().region_id,
+        Some(region.id)
+    );
+}
+
+#[tokio::test]
 async fn storefront_graphql_read_path_is_stable_after_complete_checkout() {
     let (db, catalog, cart_service, checkout, fulfillment) = setup_checkout().await;
     let tenant_id = Uuid::new_v4();
@@ -3595,6 +3708,47 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
         request_context(tenant_id, "de"),
         None,
     );
+    let without_region = build_schema_with_region(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "de"),
+        None,
+        None,
+    );
+    let payment = || format!(
+        r#"mutation {{
+            createStorefrontPaymentCollection(tenantId: "{tenant_id}", input: {{ cartId: "{}" }}) {{
+                id status
+            }}
+        }}"#,
+        cart.id,
+    );
+    let denied = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        without_region.execute(payment()),
+    )
+    .await;
+    assert_eq!(denied.errors.len(), 1);
+    assert_eq!(
+        denied.errors[0].extensions.as_ref().and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("store_context_unavailable")),
+    );
+
+    let created = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        schema.execute(payment()),
+    )
+    .await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let created = created.data.into_json().unwrap();
+    let reused = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        without_region.execute(payment()),
+    )
+    .await;
+    assert!(reused.errors.is_empty(), "{:?}", reused.errors);
+    assert_eq!(reused.data.into_json().unwrap(), created);
+
     let response = rustok_cart::with_guest_cart_request_scope(guest_token, async {
         schema
             .execute(Request::new(storefront_checkout_mutation(
@@ -4005,13 +4159,11 @@ async fn storefront_graphql_checkout_preserves_typed_adjustments_and_net_payment
 
 #[tokio::test]
 async fn storefront_graphql_checkout_preserves_shipping_total_and_shipping_promotion_amount() {
-    let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    let (db, catalog, cart_service, _, fulfillment) = setup_checkout().await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    let catalog = CatalogService::new(db.clone(), mock_transactional_event_bus());
-    let fulfillment = FulfillmentService::new(db.clone()).with_shipment_stock_port(
+    let fulfillment = fulfillment.with_shipment_stock_port(
         std::sync::Arc::new(rustok_fulfillment::NoopShipmentStockPort),
     );
     let created = catalog
@@ -4044,7 +4196,6 @@ async fn storefront_graphql_checkout_preserves_shipping_total_and_shipping_promo
         )
         .await
         .unwrap();
-    let cart_service = CartService::new(db.clone());
     let (metadata, guest_token) = rustok_cart::prepare_guest_cart_metadata(
         None,
         serde_json::json!({ "source": "storefront-graphql-shipping-promotion" }),

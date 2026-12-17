@@ -613,13 +613,11 @@ async fn admin_graphql_rejects_unknown_shipping_profile_references() {
     );
 }
 
-#[tokio::test]
-async fn storefront_graphql_shipping_options_filter_incompatible_shipping_profiles() {
-    let (db, catalog, cart_service) = setup().await;
-    let tenant_id = Uuid::new_v4();
-    let actor_id = Uuid::new_v4();
-    seed_tenant_context(&db, tenant_id).await;
-
+async fn catalog_with_bulky_shipping_profile(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    catalog: CatalogService,
+) -> CatalogService {
     let profiles = Arc::new(ShippingProfileService::new(db.clone()));
     profiles
         .create_shipping_profile(
@@ -636,7 +634,17 @@ async fn storefront_graphql_shipping_options_filter_incompatible_shipping_profil
         )
         .await
         .expect("bulky profile should be registered");
-    let catalog = catalog.with_shipping_profile_port(profiles);
+    catalog.with_shipping_profile_port(profiles)
+}
+
+#[tokio::test]
+async fn storefront_graphql_shipping_options_filter_incompatible_shipping_profiles() {
+    let (db, catalog, cart_service) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    seed_tenant_context(&db, tenant_id).await;
+
+    let catalog = catalog_with_bulky_shipping_profile(&db, tenant_id, catalog).await;
     let mut product_input = create_product_input();
     product_input.shipping_profile_slug = Some("bulky".into());
     let created = catalog
@@ -787,6 +795,7 @@ async fn storefront_graphql_update_cart_context_rejects_incompatible_shipping_pr
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
 
+    let catalog = catalog_with_bulky_shipping_profile(&db, tenant_id, catalog).await;
     let mut product_input = create_product_input();
     product_input.metadata = serde_json::json!({
         "shipping_profile": {

@@ -114,12 +114,11 @@ impl MentionEmailDelivery {
         };
         let key = format!("forum-mention-email:{notification_id}");
         let existing = self.attempt(tenant_id, &key).await?;
-        if let Some(attempt) = existing.as_ref() {
-            if !retryable_attempt(attempt)
-                || attempt.next_attempt_at.is_none_or(|at| at > Utc::now().fixed_offset())
-            {
-                return self.existing_outcome(attempt.clone()).await;
-            }
+        if let Some(attempt) = existing.as_ref()
+            && (!retryable_attempt(attempt)
+                || attempt.next_attempt_at.is_none_or(|at| at > Utc::now().fixed_offset()))
+        {
+            return self.existing_outcome(attempt.clone()).await;
         }
         let Some(consent) = enrollment::Entity::find_by_id((tenant_id, item.recipient_id))
             .one(&self.db)

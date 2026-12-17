@@ -13,6 +13,8 @@ const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8')
 const facade = read('crates/modules/rustok-commerce/src/graphql/mutations/safe_cart.rs');
 const source = read('crates/modules/rustok-commerce/src/graphql/mutations/cart.rs');
 const helperFacade = read('crates/modules/rustok-commerce/src/graphql/mutations/safe_helpers.rs');
+const runtime = read('crates/modules/rustok-commerce/src/graphql_runtime.rs');
+const checkout = read('crates/modules/rustok-commerce/src/graphql/mutations/checkout.rs');
 const failures = [];
 
 const requireText = (content, value, label) => {
@@ -44,11 +46,11 @@ for (const [value, label] of [
   ['struct ContextualCartStorefrontPort {', 'contextual cart adapter'],
   ['impl CartStorefrontPort for ContextualCartStorefrontPort', 'cart adapter implementation'],
   ['inner: Arc<dyn CartStorefrontPort>', 'owner port delegation'],
-  ['inner: ::rustok_cart::in_process_cart_storefront_port(db)', 'canonical cart owner constructor'],
+  ['Arc::new(ContextualCartStorefrontPort { inner })', 'wrapper retains the selected owner port'],
   ['mod rustok_cart_shim {', 'cart import shim'],
   ['use self::rustok_cart_shim as rustok_cart;', 'resolver cart shim alias'],
   [
-    'pub(crate) use super::cart_storefront_owner_boundary::in_process_cart_storefront_port;',
+    'pub(crate) use super::cart_storefront_owner_boundary::contextual_cart_storefront_port;',
     'contextual constructor export',
   ],
   ['include!("cart.rs");', 'unchanged resolver inclusion'],
@@ -178,7 +180,7 @@ for (const [pattern, expected, label] of [
   [/let error_context = context\.clone\(\);/g, 7, 'owner context clone count'],
   [/retain_cart_owner_context\(/g, 7, 'context retention call count'],
   [/owner = "rustok_cart"/g, 1, 'cart owner event count'],
-  [/::rustok_cart::in_process_cart_storefront_port\(db\)/g, 1, 'canonical constructor count'],
+  [/in_process_cart_storefront_port\(/g, 0, 'no implicit local Cart factory'],
 ]) {
   const count = cartBoundary.match(pattern)?.length ?? 0;
   if (count !== expected) failures.push(`${label}: expected ${expected}, found ${count}`);
@@ -195,7 +197,7 @@ for (const value of [
 }
 
 for (const [value, label] of [
-  ['in_process_cart_storefront_port,', 'resolver owner constructor import'],
+  ['contextual_cart_storefront_port,', 'resolver diagnostic owner wrapper import'],
   ['.map_err(cart_port_error)?', 'existing cart public mapper callsites'],
   ['async fn create_storefront_cart(', 'create cart mutation'],
   ['async fn add_storefront_cart_line_item(', 'add line item mutation'],
@@ -205,6 +207,23 @@ for (const [value, label] of [
 ]) {
   requireText(source, value, label);
 }
+
+for (const name of ["create_storefront_cart", "add_storefront_cart_line_item",
+  "update_storefront_cart_context", "update_storefront_cart_line_item", "remove_storefront_cart_line_item"]) {
+  const start = source.indexOf(`async fn ${name}(`);
+  const end = source.indexOf("\n    async fn ", start + 1);
+  const body = source.slice(start, end < 0 ? undefined : end);
+  requireText(body, "selected_cart_storefront_port(", `${name} uses the host Cart provider`);
+  forbidText(body, "in_process_cart_storefront_port(", `${name} has no local fallback`);
+}
+requireText(checkout, "selected_cart_storefront_port(ctx)?", "payment collection preparation uses the host Cart");
+forbidText(checkout, "in_process_cart_storefront_port(", "no local Cart fallback for payment collection");
+const selection = between(runtime, "fn selected_cart_storefront_port(", "fn payment_provider_registry_from_context(", "GraphQL Cart selection");
+for (const marker of ["data_opt::<CommerceGraphqlRuntimeData>()", "data_opt::<GraphqlRuntimeInputs>()",
+  "shared_get::<Arc<dyn CartStorefrontPort>>()", '"CART_TEMPORARILY_UNAVAILABLE"']) {
+  requireText(selection, marker, "host Cart selection or bounded failure");
+}
+forbidText(selection, "in_process_cart_storefront_port(", "no missing-provider database fallback");
 
 for (const [value, label] of [
   ['pub(crate) fn cart_port_error(error: PortError)', 'stable public cart mapper signature'],

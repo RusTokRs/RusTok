@@ -5,12 +5,10 @@ use rustok_cart::{
     AtomicCartCheckoutPricingResolver, CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan,
     CartPricingAdjustmentUpdate, CartResponse, PrepareCartCheckoutSnapshotRequest,
 };
-use rustok_core::events::TransactionalEventBus;
 use rustok_pricing::{
     PricingReadPort, ResolveProductPriceRequest, ResolvedProductPriceSnapshot,
-    in_process_pricing_read_port,
 };
-use sea_orm::DatabaseConnection;
+use std::sync::Arc;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -18,23 +16,17 @@ use uuid::Uuid;
 /// binding after the checkout operation lease has been acquired.
 #[derive(Clone)]
 pub(crate) struct StorefrontCheckoutPricingResolver {
-    db: DatabaseConnection,
-    event_bus: TransactionalEventBus,
-    product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
+    pricing: Option<Arc<dyn PricingReadPort>>,
     context: PortContext,
 }
 
 impl StorefrontCheckoutPricingResolver {
     pub(crate) fn new(
-        db: DatabaseConnection,
-        event_bus: TransactionalEventBus,
-        product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
+        pricing: Option<Arc<dyn PricingReadPort>>,
         context: PortContext,
     ) -> Self {
         Self {
-            db,
-            event_bus,
-            product_catalog_read_runtime,
+            pricing,
             context,
         }
     }
@@ -64,11 +56,6 @@ impl AtomicCartCheckoutPricingResolver for StorefrontCheckoutPricingResolver {
                 "Cart lines or combined SKU quantities are invalid or exceed checkout bounds; inspect the cart before retrying",
             )
         })?;
-        let pricing_read_port = in_process_pricing_read_port(
-            self.db.clone(),
-            self.event_bus.clone(),
-            self.product_catalog_read_runtime.clone(),
-        );
         let effective_region_id = cart.region_id.or(request.input.region_id);
         let cart_channel_slug = normalize_channel_slug(cart.channel_slug.as_deref());
         let currency_code = cart.currency_code.trim().to_ascii_uppercase();
@@ -86,8 +73,14 @@ impl AtomicCartCheckoutPricingResolver for StorefrontCheckoutPricingResolver {
             let Some(variant_id) = line_item.variant_id else {
                 continue;
             };
+            let pricing = self.pricing.as_deref().ok_or_else(|| {
+                PortError::unavailable(
+                    "commerce.storefront_pricing_provider_missing",
+                    "Storefront Pricing provider is unavailable",
+                )
+            })?;
             let resolved_price = read_storefront_cart_line_quote(
-                pricing_read_port.as_ref(),
+                pricing,
                 self.context.clone(),
                 &pricing_cart,
                 line_item.id,

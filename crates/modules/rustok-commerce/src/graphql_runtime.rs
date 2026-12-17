@@ -3,8 +3,9 @@ use std::sync::Arc;
 use async_graphql::extensions::{
     Extension, ExtensionContext, ExtensionFactory, NextResolve, ResolveInfo,
 };
-use async_graphql::{Context, ServerResult, Value};
-use rustok_api::{AuthContext, PortActor, RequestContext};
+use async_graphql::{Context, ErrorExtensions, ServerResult, Value};
+use rustok_api::{AuthContext, PortActor, RequestContext, graphql::GraphqlRuntimeInputs};
+use rustok_cart::CartStorefrontPort;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{
     FulfillmentReadPort, ShippingOptionAdminCommandRuntime, ShippingOptionAdminReadPort,
@@ -369,6 +370,7 @@ pub(crate) fn product_catalog_command_runtime_for_current_graphql_scope(
 /// explicit owner-owned in-process adapter when that capability is not composed.
 #[derive(Clone)]
 pub struct CommerceGraphqlRuntimeData {
+    cart_storefront_port: Arc<dyn CartStorefrontPort>,
     payment_provider_registry: PaymentProviderRegistry,
     fulfillment_provider_registry: FulfillmentProviderRegistry,
     #[cfg(feature = "marketplace-financial")]
@@ -480,6 +482,11 @@ pub fn attach_schema_data(
     let payment_command_runtime = inputs.shared_get::<CommercePaymentCommandRuntime>().ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CommercePaymentCommandRuntime"),
     )?;
+    let cart_storefront_port = inputs
+        .shared_get::<Arc<dyn CartStorefrontPort>>()
+        .ok_or(CommerceGraphqlRuntimeError::MissingHostDependency(
+            "CartStorefrontPort",
+        ))?;
     let order_read_runtime = inputs.shared_get::<CommerceOrderReadRuntime>().ok_or(
         CommerceGraphqlRuntimeError::MissingHostDependency("CommerceOrderReadRuntime"),
     )?;
@@ -496,6 +503,7 @@ pub fn attach_schema_data(
         .unwrap_or_else(|| CommerceFulfillmentLifecycleReadRuntime::in_process(inputs.db_clone()));
 
     Ok(CommerceGraphqlRuntimeData {
+        cart_storefront_port,
         payment_provider_registry,
         fulfillment_provider_registry,
         #[cfg(feature = "marketplace-financial")]
@@ -538,6 +546,28 @@ pub fn attach_schema_data(
                 "ProductCatalogCommandRuntime",
             ))?,
     })
+}
+
+/// Mounted and embedded schemas must provide the Cart owner via host composition.
+/// An embedded schema may supply the explicit runtime inputs instead of mounting
+/// all Commerce capabilities; neither path constructs a local Cart adapter here.
+pub(crate) fn selected_cart_storefront_port(
+    ctx: &Context<'_>,
+) -> async_graphql::Result<Arc<dyn CartStorefrontPort>> {
+    ctx.data_opt::<CommerceGraphqlRuntimeData>()
+        .map(|runtime| runtime.cart_storefront_port.clone())
+        .or_else(|| {
+            ctx.data_opt::<GraphqlRuntimeInputs>()
+                .and_then(|inputs| inputs.shared_get::<Arc<dyn CartStorefrontPort>>())
+        })
+        .ok_or_else(|| {
+            async_graphql::Error::new("Cart is temporarily unavailable").extend_with(
+                |_, extensions| {
+                    extensions.set("code", "CART_TEMPORARILY_UNAVAILABLE");
+                    extensions.set("retryable", true);
+                },
+            )
+        })
 }
 
 pub(crate) fn payment_provider_registry_from_context(ctx: &Context<'_>) -> PaymentProviderRegistry {

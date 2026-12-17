@@ -297,7 +297,7 @@ pub(super) mod flow_preview {
         Some(findings.into_values().collect())
     }
     use std::{cell::Cell, collections::{BTreeMap, BTreeSet}, ops::Range};
-    use syn::{Expr, parse::Parser, punctuated::Punctuated, spanned::Spanned};
+    use syn::{Expr, parse::Parser, punctuated::Punctuated, spanned::Spanned, visit::Visit};
 
     #[derive(Debug, PartialEq, Eq)]
     struct Candidate {
@@ -312,6 +312,8 @@ pub(super) mod flow_preview {
     struct Preview {
         candidates: Vec<Candidate>,
         incomplete: bool,
+        incomplete_stages: BTreeSet<&'static str>,
+        incomplete_path_lines: Vec<usize>,
     }
 
     // These are syntactic candidates only: a macro of this name may be
@@ -538,6 +540,99 @@ pub(super) mod flow_preview {
         typed.attrs.is_empty() && ty.qself.is_none() && absolute_string(&ty.path, None)
     }
 
+    // Local item declarations and imports can shadow module constants without
+    // appearing as ordinary local bindings. Exclude those names before granting
+    // any external-path exemption.
+    fn static_string_constant_names(file: &syn::File) -> BTreeSet<String> {
+        #[derive(Default)]
+        struct NestedNames {
+            names: BTreeSet<String>,
+            ambiguous_scope: bool,
+        }
+
+        impl NestedNames {
+            fn collect_use_tree(&mut self, tree: &syn::UseTree) {
+                match tree {
+                    syn::UseTree::Path(path) => self.collect_use_tree(&path.tree),
+                    syn::UseTree::Name(name) => {
+                        self.names.insert(name.ident.to_string());
+                    }
+                    syn::UseTree::Rename(rename) => {
+                        self.names.insert(rename.rename.to_string());
+                    }
+                    syn::UseTree::Group(group) => {
+                        for item in &group.items {
+                            self.collect_use_tree(item);
+                        }
+                    }
+                    syn::UseTree::Glob(_) => self.ambiguous_scope = true,
+                }
+            }
+        }
+
+        impl<'ast> Visit<'ast> for NestedNames {
+            fn visit_stmt(&mut self, statement: &'ast syn::Stmt) {
+                if let syn::Stmt::Item(item) = statement {
+                    match item {
+                        syn::Item::Const(item) => {
+                            self.names.insert(item.ident.to_string());
+                        }
+                        syn::Item::Static(item) => {
+                            self.names.insert(item.ident.to_string());
+                        }
+                        syn::Item::Use(item) => self.collect_use_tree(&item.tree),
+                        syn::Item::Mod(_) => self.ambiguous_scope = true,
+                        _ => {}
+                    }
+                }
+                syn::visit::visit_stmt(self, statement);
+            }
+        }
+
+        let mut nested = NestedNames::default();
+        for item in &file.items {
+            if matches!(item, syn::Item::Mod(module) if module.content.is_some()) {
+                nested.ambiguous_scope = true;
+            }
+            nested.visit_item(item);
+        }
+        if nested.ambiguous_scope {
+            return BTreeSet::new();
+        }
+
+        file.items.iter().filter_map(|item| {
+            let syn::Item::Const(item) = item else { return None; };
+            let name = item.ident.to_string();
+            let string_reference = matches!(
+                item.ty.as_ref(),
+                syn::Type::Reference(reference)
+                    if reference.mutability.is_none()
+                        && matches!(reference.elem.as_ref(), syn::Type::Path(path)
+                            if path.qself.is_none() && path.path.is_ident("str"))
+            );
+            let string_literal = matches!(
+                item.expr.as_ref(),
+                Expr::Lit(literal)
+                    if literal.attrs.is_empty() && matches!(&literal.lit, syn::Lit::Str(_))
+            );
+            (item.attrs.is_empty() && string_reference && string_literal
+                && !nested.names.contains(&name))
+                .then_some(name)
+        }).collect()
+    }
+
+    fn is_static_string_constant_path(expr: &Expr, names: &BTreeSet<String>) -> bool {
+        let Expr::Path(path) = expr else { return false; };
+        path.attrs.is_empty()
+            && path.qself.is_none()
+            && path.path.leading_colon.is_none()
+            && path.path.segments.len() == 1
+            && path.path.segments.first().is_some_and(|segment| {
+                matches!(&segment.arguments, syn::PathArguments::None)
+                    && names.contains(&segment.ident.to_string())
+            })
+    }
+
     fn preview(original: &str) -> Result<Preview, syn::Error> {
         preview_bounded(original, 500_000)
     }
@@ -545,22 +640,31 @@ pub(super) mod flow_preview {
     fn preview_bounded(original: &str, format_work: usize) -> Result<Preview, syn::Error> {
         let file = syn::parse_file(original)?;
         let Some(map) = dataflow::SourceMap::new(original, &file) else {
-            return Ok(Preview { incomplete: true, ..Preview::default() });
+            return Ok(Preview {
+                incomplete: true,
+                incomplete_stages: BTreeSet::from(["source-map"]),
+                ..Preview::default()
+            });
         };
         let mut result = Preview::default();
+        let static_string_constants = static_string_constant_names(&file);
         // Bound classification work across definitions and direct arguments.
         let remaining = Cell::new(format_work);
-        let incomplete = Cell::new(false);
+        let source_span_incomplete = Cell::new(false);
+        let unresolved_path_span_incomplete = Cell::new(false);
+        let format_work_incomplete = Cell::new(false);
+        let format_analysis_incomplete = Cell::new(false);
+        let sink_span_incomplete = Cell::new(false);
         let classify = |expr: &Expr| -> dataflow::Classification<(usize, usize)> {
             use dataflow::Classification::{Candidate, Independent, Unknown};
             let Some(value) = format_argument(expr) else { return Unknown; };
             let Some(format) = map.range(value.mac.span()) else {
-                incomplete.set(true);
+                source_span_incomplete.set(true);
                 return Unknown;
             };
             let Some(left) = remaining.get().checked_sub(format.len()) else {
                 remaining.set(0);
-                incomplete.set(true);
+                format_work_incomplete.set(true);
                 return Unknown;
             };
             remaining.set(left);
@@ -576,7 +680,7 @@ pub(super) mod flow_preview {
                 Some(analysis) if analysis.dynamic => Candidate((format.start, format.end)),
                 Some(analysis) if independent && analysis.plain => Independent(None),
                 Some(_) => Unknown,
-                None => { incomplete.set(true); Unknown }
+                None => { format_analysis_incomplete.set(true); Unknown }
             }
         };
         fn select(expr: &Expr) -> Option<&Expr> {
@@ -611,22 +715,55 @@ pub(super) mod flow_preview {
             }
         }
         let policy = dataflow::MutationPolicy { select: select_mutation, reset_pattern };
-        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(policy), select, |expr, properties, conditional| {
-            let Expr::MethodCall(call) = expr else { return; };
-            let Some(sink) = map.range(call.method.span()) else {
-                incomplete.set(true);
-                return;
-            };
-            let Some(dot) = map.range(call.dot_token.span) else {
-                incomplete.set(true);
-                return;
-            };
-            let formats = properties.into_iter().map(|(start, end)| start..end).collect();
-            result.candidates.push(Candidate {
-                rule_id: RAW_SQL_INTERP.id(), sink, call_anchor: dot.start, conditional, formats,
-            });
-        });
-        result.incomplete |= flow_incomplete || incomplete.get();
+        let (flow_incomplete_stages, unresolved_path_spans) =
+            dataflow::visit_completed_calls_with_unresolved(
+                &file,
+                classify,
+                Some(policy),
+                select,
+                |expr| is_static_string_constant_path(expr, &static_string_constants),
+                |expr, properties, conditional| {
+                    let Expr::MethodCall(call) = expr else { return; };
+                    let Some(sink) = map.range(call.method.span()) else {
+                        sink_span_incomplete.set(true);
+                        return;
+                    };
+                    let Some(dot) = map.range(call.dot_token.span) else {
+                        sink_span_incomplete.set(true);
+                        return;
+                    };
+                    let formats = properties.into_iter().map(|(start, end)| start..end).collect();
+                    result.candidates.push(Candidate {
+                        rule_id: RAW_SQL_INTERP.id(), sink, call_anchor: dot.start, conditional, formats,
+                    });
+                },
+            );
+        for span in unresolved_path_spans {
+            if let Some(range) = map.range(span) {
+                let line = original[..range.start]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count() + 1;
+                result.incomplete_path_lines.push(line);
+            } else {
+                unresolved_path_span_incomplete.set(true);
+            }
+        }
+        result.incomplete_path_lines.sort_unstable();
+        result.incomplete_path_lines.dedup();
+        result.incomplete_stages.extend(flow_incomplete_stages);
+        for (incomplete, stage) in [
+            (source_span_incomplete.get(), "format-source-span"),
+            (unresolved_path_span_incomplete.get(), "sql-unresolved-path-span"),
+            (format_work_incomplete.get(), "format-work-budget"),
+            (format_analysis_incomplete.get(), "format-argument-analysis"),
+            (sink_span_incomplete.get(), "sql-sink-span"),
+        ] {
+            if incomplete {
+                result.incomplete_stages.insert(stage);
+            }
+        }
+        result.incomplete = !result.incomplete_stages.is_empty();
         result.candidates.sort_by_key(|candidate| candidate.sink.start);
         result.candidates.dedup_by_key(|candidate| candidate.sink.start);
         Ok(result)
@@ -645,6 +782,8 @@ pub(super) mod flow_preview {
         pub(in crate::hygiene) conditional_lines: Vec<usize>,
         pub(in crate::hygiene) split_call_lines: Vec<(usize, usize)>,
         pub(in crate::hygiene) incomplete: bool,
+        pub(in crate::hygiene) incomplete_stages: BTreeSet<&'static str>,
+        pub(in crate::hygiene) incomplete_path_lines: Vec<usize>,
         pub(in crate::hygiene) witnesses: Vec<super::super::parity_preview::Witness>,
     }
 
@@ -668,6 +807,7 @@ pub(super) mod flow_preview {
     fn compare_preview(
         original: &str, observed: &super::super::parity_preview::Observed, preview: Preview,
     ) -> Parity {
+        let incomplete_path_lines = preview.incomplete_path_lines.clone();
         let eligible = &observed.sql;
         let legacy: BTreeSet<_> = observed.legacy.iter()
             .filter(|(rule, _)| *rule == RAW_SQL_INTERP.id())
@@ -707,6 +847,10 @@ pub(super) mod flow_preview {
             *counts.entry(line).or_insert(0usize) += 1;
         }
         let preview_lines: BTreeSet<_> = counts.keys().copied().collect();
+        let mut incomplete_stages = preview.incomplete_stages;
+        if observed.parse_failed {
+            incomplete_stages.insert("legacy-scan-parse");
+        }
         Parity {
             legacy_only: legacy.difference(&preview_lines).copied().collect(),
             preview_only: preview_lines.difference(&legacy).copied().collect(),
@@ -716,6 +860,8 @@ pub(super) mod flow_preview {
             conditional_lines: optional.into_iter().collect(),
             split_call_lines: split.into_iter().collect(),
             incomplete: preview.incomplete || observed.parse_failed,
+            incomplete_stages,
+            incomplete_path_lines,
             witnesses,
         }
     }
@@ -982,6 +1128,125 @@ fn f(db: Db, value: i32) {
         assert_ne!(result.candidates[0].sink, result.candidates[1].sink);
         let findings = crate::scan_source(std::path::Path::new("src/service.rs"), text);
         assert_eq!(findings.iter().filter(|finding| finding.pattern_id == RAW_SQL_INTERP.id()).count(), 1);
+    }
+
+    #[test]
+    fn static_tuple_sql_binding_is_not_an_unresolved_dynamic_origin() {
+        let text = r#"async fn f(db: Db, backend: Backend) -> Result<(), Error> {
+    let (drop_trigger, _invalid_sql) = match backend {
+        Backend::Postgres => ("DROP TRIGGER IF EXISTS guard", "SELECT COUNT(*)"),
+        Backend::Sqlite => ("DROP TRIGGER IF EXISTS guard", "SELECT COUNT(*)"),
+        _ => return Err(error()),
+    };
+    db.execute_unprepared(drop_trigger).await?;
+    Ok(())
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete, "static tuple SQL was marked incomplete");
+        assert!(result.candidates.is_empty(), "static tuple SQL produced candidates");
+    }
+
+    #[test]
+    fn static_sql_array_iteration_is_not_an_unresolved_dynamic_origin() {
+        let text = r#"async fn f(db: Db, backend: Backend) -> Result<(), Error> {
+    let statements: &[&str] = match backend {
+        Backend::Postgres => &["CREATE TRIGGER guard", "DROP TRIGGER guard"],
+        Backend::Sqlite => &["CREATE TRIGGER guard"],
+        _ => return Err(error()),
+    };
+    for sql in statements {
+        db.execute_unprepared(sql).await?;
+    }
+    Ok(())
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete, "static array SQL loop was marked incomplete");
+        assert!(result.candidates.is_empty(), "static array SQL loop produced candidates");
+    }
+
+    #[test]
+    fn static_sql_direct_array_iteration_is_not_an_unresolved_dynamic_origin() {
+        let text = r#"async fn f(db: Db) -> Result<(), Error> {
+    for sql in ["CREATE TRIGGER guard", "DROP TRIGGER guard"] {
+        db.execute_unprepared(sql).await?;
+    }
+    Ok(())
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete, "static direct SQL array loop was marked incomplete");
+        assert!(result.candidates.is_empty(), "static direct SQL array loop produced candidates");
+    }
+
+    #[test]
+    fn module_string_constants_are_known_static_sql_inputs() {
+        let text = r#"
+const STATIC_SQL: &str = "SELECT 1";
+async fn f(db: Db) -> Result<(), Error> {
+    db.execute_unprepared(STATIC_SQL).await?;
+    Ok(())
+}
+"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete, "file-local string constant was marked incomplete");
+        assert!(result.candidates.is_empty(), "static SQL constant produced a dynamic candidate");
+    }
+
+    #[test]
+    fn local_shadow_of_module_string_constant_keeps_dynamic_origin() {
+        let text = r#"
+const STATIC_SQL: &str = "SELECT 1";
+async fn f(db: Db, value: i32) -> Result<(), Error> {
+    let STATIC_SQL = format!("SELECT {}", value);
+    db.execute_unprepared(STATIC_SQL).await?;
+    Ok(())
+}
+"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete, "local shadow was treated as an external constant");
+        assert_eq!(result.candidates.len(), 1, "local dynamic SQL origin was lost");
+    }
+
+    #[test]
+    fn local_item_shadow_of_module_string_constant_remains_incomplete() {
+        let text = r#"
+const STATIC_SQL: &str = "SELECT 1";
+fn f(db: Db) {
+    const STATIC_SQL: &str = "SELECT 2";
+    db.execute_unprepared(STATIC_SQL);
+}
+"#;
+        let result = preview(text).unwrap();
+        assert!(
+            result.incomplete,
+            "local const item shadow must not use the module constant proof",
+        );
+        assert!(
+            result.incomplete_stages.contains("completed-call-unresolved-local-path"),
+        );
+    }
+
+    #[test]
+    fn captured_shadow_of_module_string_constant_remains_incomplete() {
+        let text = r#"
+const STATIC_SQL: &str = "SELECT 1";
+fn f(db: Db, value: i32) {
+    let STATIC_SQL = format!("SELECT {}", value);
+    let run = || db.execute_unprepared(STATIC_SQL);
+}
+"#;
+        let result = preview(text).unwrap();
+        assert!(result.incomplete, "captured local path must remain unresolved");
+        assert!(
+            result.incomplete_stages.contains("completed-call-unresolved-local-path"),
+        );
+    }
+
+    #[test]
+    fn unresolved_sql_path_reports_its_original_line() {
+        let text = "fn f(db: Db) {\n    db.execute_unprepared(missing);\n}";
+        let result = preview(text).unwrap();
+        assert!(result.incomplete, "unresolved SQL path must remain incomplete");
+        assert_eq!(result.incomplete_path_lines.as_slice(), &[2]);
     }
 
     #[test]
@@ -1277,6 +1542,7 @@ fn f(db: Db, value: i32) {
     fn unsupported_format_template_marks_preview_incomplete() {
         let result = preview("fn f(db: Db) { db.execute_unprepared(&format!(concat!(\"SELECT \", \"1\"))); }").unwrap();
         assert!(result.incomplete);
+        assert!(result.incomplete_stages.contains("format-argument-analysis"));
     }
 
     #[test]
@@ -1290,6 +1556,7 @@ fn f(db: Db, value: i32) {
             std::path::Path::new("src/service.rs"), text);
         let result = compare_preview(text, &observed, preview_bounded(text, budget).unwrap());
         assert!(result.incomplete, "{result:?}");
+        assert!(result.incomplete_stages.contains("format-work-budget"), "{result:?}");
         assert_eq!(result.shared, [2]);
         assert_eq!(result.legacy_only, [3]);
         assert_eq!(result.witnesses.len(), 1);

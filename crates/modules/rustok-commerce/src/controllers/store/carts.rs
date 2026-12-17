@@ -14,7 +14,6 @@ use super::{
 use crate::dto::CartResponse;
 use rustok_cart::{
     CartStorefrontCreateRequest, CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,
-    in_process_cart_storefront_port,
 };
 use rustok_pricing::in_process_pricing_read_port;
 
@@ -122,14 +121,17 @@ pub async fn create_cart(
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
-    let context = super::resolve_context_for_db(
+    let context = super::resolve_context_with_region(
         runtime.db(),
+        runtime.region_read_port.clone(),
         tenant.id,
         &request_context,
-        input.region_id,
-        input.country_code.clone(),
-        input.locale.clone(),
-        input.currency_code.clone(),
+        crate::dto::ResolveStoreContextInput {
+            region_id: input.region_id,
+            country_code: input.country_code.clone(),
+            locale: input.locale.clone(),
+            currency_code: input.currency_code.clone(),
+        },
     )
     .await?;
     let currency_code = context
@@ -143,7 +145,7 @@ pub async fn create_cart(
             )
         })?;
 
-    let cart = in_process_cart_storefront_port(runtime.db_clone())
+    let cart = runtime.cart_storefront_port()
         .create_storefront_cart(
             super::storefront_cart_port_context(
                 tenant.id,
@@ -215,7 +217,8 @@ pub async fn get_cart(
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
-    let cart = in_process_cart_storefront_port(runtime.db_clone())
+    let storefront_port = runtime.cart_storefront_port();
+    let cart = storefront_port
         .read_storefront_cart(
             super::storefront_cart_port_context(
                 tenant.id,
@@ -285,7 +288,8 @@ pub async fn update_cart_context(
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
-    let cart = in_process_cart_storefront_port(runtime.db_clone())
+    let storefront_port = runtime.cart_storefront_port();
+    let cart = storefront_port
         .read_storefront_cart(
             super::storefront_cart_port_context(
                 tenant.id,
@@ -308,8 +312,10 @@ pub async fn update_cart_context(
         runtime.db(),
         runtime.event_bus(),
         runtime.product_catalog_read_runtime(),
+        storefront_port.as_ref(),
         shipping_option_read_port.as_ref(),
         runtime.stored_channel_admission.as_deref(),
+        runtime.region_read_port.clone(),
         tenant.id,
         &request_context,
         auth.0.as_ref(),
@@ -381,7 +387,7 @@ pub async fn add_cart_line_item(
             runtime.event_bus(),
             runtime.product_catalog_read_runtime(),
         ),
-        in_process_cart_storefront_port(runtime.db_clone()),
+        runtime.cart_storefront_port(),
         rustok_inventory::in_process_inventory_reservation_port(
             runtime.db_clone(),
             runtime.event_bus(),
@@ -488,7 +494,7 @@ pub async fn update_cart_line_item(
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
-    let storefront_port = in_process_cart_storefront_port(runtime.db_clone());
+    let storefront_port = runtime.cart_storefront_port();
     let existing = storefront_port
         .read_storefront_cart(
             super::storefront_cart_port_context(
@@ -610,7 +616,7 @@ pub async fn remove_cart_line_item(
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
-    let storefront_port = in_process_cart_storefront_port(runtime.db_clone());
+    let storefront_port = runtime.cart_storefront_port();
     let existing = storefront_port
         .read_storefront_cart(
             super::storefront_cart_port_context(

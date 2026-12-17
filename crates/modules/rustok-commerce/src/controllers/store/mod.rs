@@ -60,6 +60,12 @@ fn map_storefront_context_error(error: StoreContextError, tenant_id: Uuid) -> Ht
             "Store context could not be resolved safely".to_string(),
             "tenant_boundary",
         ),
+        StoreContextError::RegionBoundary { retryable: true, .. } => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "commerce_store_context_unavailable",
+            "Store context is temporarily unavailable".to_string(),
+            "region_boundary",
+        ),
         StoreContextError::RegionBoundary { .. } => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "commerce_store_context_failed",
@@ -237,6 +243,22 @@ pub(crate) async fn resolve_context_for_db(
                 currency_code,
             },
         )
+        .await
+        .map_err(|error| map_storefront_context_error(error, tenant_id))
+}
+
+async fn resolve_context_with_region(
+    db: &DatabaseConnection,
+    region: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
+    tenant_id: Uuid,
+    request_context: &RequestContext,
+    mut input: ResolveStoreContextInput,
+) -> HttpResult<StoreContextResponse> {
+    if input.locale.is_none() {
+        input.locale = Some(request_context.locale.clone());
+    }
+    StoreContextService::with_optional_region_read_port(db.clone(), region)
+        .resolve_context(tenant_id, input)
         .await
         .map_err(|error| map_storefront_context_error(error, tenant_id))
 }

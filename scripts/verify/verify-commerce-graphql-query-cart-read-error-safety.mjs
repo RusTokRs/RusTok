@@ -39,7 +39,7 @@ const forbidText = (source, value, label) => {
 const countText = (source, value) => source.split(value).length - 1;
 
 for (const marker of [
-  'use rustok_cart::{CartStorefrontReadRequest, in_process_cart_storefront_port};',
+  'use rustok_cart::{CartStorefrontReadRequest, contextual_cart_storefront_port};',
   'graphql_cart_port_context(tenant_id, cart_id)',
   'graphql_cart_port_context(tenant_id, id)',
   'graphql_cart_port_context(tenant.id, cart_id)',
@@ -54,6 +54,12 @@ const ownerCallCount = countText(query, '.read_storefront_cart(');
 if (ownerCallCount !== 3) {
   failures.push(`${paths.query}: expected three cart storefront owner reads, found ${ownerCallCount}`);
 }
+const providerCount = countText(query, "selected_cart_storefront_port(ctx)?");
+if (providerCount !== 3) {
+  failures.push(`${paths.query}: expected one selected Cart provider per owner read, found ${providerCount}`);
+}
+forbidText(query, "in_process_cart_storefront_port(", "no implicit query adapter");
+forbidText(cartShim, "in_process_cart_storefront_port(", "no implicit query wrapper fallback");
 const notFoundBranchCount = countText(
   query,
   'Err(error) if error.code == "cart.cart_not_found" => return Ok(None)',
@@ -80,7 +86,8 @@ for (const marker of [
   'use ::rustok_cart::CartStorefrontPort as OwnerCartStorefrontPort;',
   'pub(crate) use ::rustok_cart::CartStorefrontReadRequest;',
   'inner: Arc<dyn OwnerCartStorefrontPort>',
-  'inner: ::rustok_cart::in_process_cart_storefront_port(db)',
+  'pub(crate) fn contextual_cart_storefront_port(',
+  'CartStorefrontQueryPort { inner }',
   'pub(crate) async fn read_storefront_cart(',
   '.read_storefront_cart(context, request)',
   'CartQueryPortError::new(error, diagnostic_context)',

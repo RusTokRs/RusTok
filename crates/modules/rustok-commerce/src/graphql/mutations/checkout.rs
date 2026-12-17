@@ -4,7 +4,7 @@ use rustok_api::{
     AuthContext, PortActor, PortContext, RequestContext,
     PortError, PortErrorKind, graphql::require_module_enabled,
 };
-use rustok_cart::{CartStorefrontReadRequest, in_process_cart_storefront_port};
+use rustok_cart::CartStorefrontReadRequest;
 use rustok_fulfillment::{
     CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
     ReactivateAdminShippingOptionRequest, UpdateAdminShippingOptionRequest,
@@ -121,7 +121,7 @@ impl CommerceCheckoutMutation {
         let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let tenant_id =
             current_tenant_scope(ctx, tenant_id, "Storefront payment collection creation")?;
-        let cart_storefront_port = in_process_cart_storefront_port(db.clone());
+        let cart_storefront_port = crate::graphql_runtime::selected_cart_storefront_port(ctx)?;
         let cart = cart_storefront_port
             .read_storefront_cart(
                 storefront_cart_port_context(
@@ -151,39 +151,6 @@ impl CommerceCheckoutMutation {
             cart,
         )
         .await?;
-        let store_context = crate::StoreContextService::new(
-            db.clone(),
-            std::sync::Arc::new(rustok_region::RegionService::new(db.clone())),
-        )
-        .resolve_context(
-            tenant_id,
-            crate::dto::ResolveStoreContextInput {
-                region_id: cart.region_id,
-                country_code: cart.country_code.clone(),
-                locale: cart
-                    .locale_code
-                    .clone()
-                    .or_else(|| Some(request_context.locale.clone())),
-                currency_code: Some(cart.currency_code.clone()),
-            },
-        )
-        .await
-        .map_err(|error| {
-            tracing::error!(
-                error = ?error,
-                tenant_id = %tenant_id,
-                cart_id = %cart.id,
-                operation = "resolve_store_context",
-                "storefront payment collection context resolution failed"
-            );
-            async_graphql::Error::new("Store context is temporarily unavailable").extend_with(
-                |_, extensions| {
-                    extensions.set("code", "store_context_unavailable");
-                    extensions.set("retryable", true);
-                },
-            )
-        })?;
-
         let read_context = storefront_payment_collection_read_context(
             tenant_id,
             cart.id,
@@ -209,6 +176,39 @@ impl CommerceCheckoutMutation {
         {
             return Ok(existing.into());
         }
+
+        let region_read_port = ctx
+            .data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+            .and_then(|inputs| {
+                inputs
+                    .host()
+                    .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>()
+            });
+        let store_context = crate::StoreContextService::with_optional_region_read_port(
+            db.clone(),
+            region_read_port,
+        )
+        .resolve_cart_context(tenant_id, &cart, &request_context.locale)
+        .await
+        .map_err(|error| {
+            let retryable = match error {
+                crate::StoreContextError::RegionBoundary { retryable, .. } => retryable,
+                _ => true,
+            };
+            tracing::error!(
+                tenant_non_nil = !tenant_id.is_nil(),
+                cart_non_nil = !cart.id.is_nil(),
+                retryable,
+                operation = "resolve_store_context",
+                "storefront payment collection context resolution failed"
+            );
+            async_graphql::Error::new("Store context is temporarily unavailable").extend_with(
+                |_, extensions| {
+                    extensions.set("code", "store_context_unavailable");
+                    extensions.set("retryable", retryable);
+                },
+            )
+        })?;
 
         let command_context = storefront_payment_collection_command_context(
             tenant_id,
@@ -289,6 +289,20 @@ impl CommerceCheckoutMutation {
                 db.clone(),
                 event_bus.clone(),
             ),
+        )
+        .with_pricing_read_port(
+            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                .and_then(|inputs| {
+                    inputs.host().shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>()
+                }),
+        )
+        .with_region_read_port(
+            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                .and_then(|inputs| {
+                    inputs
+                        .host()
+                        .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>()
+                }),
         )
         .with_host_stored_channel_admission(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()

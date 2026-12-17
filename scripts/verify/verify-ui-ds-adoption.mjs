@@ -7,7 +7,7 @@
 // would notice. A "you must not use raw controls" gate cannot be introduced in one
 // step (the backlog is measured in thousands of lines), so the rule is a ratchet:
 //
-//   * `raw` may only go down — a crate that grows its raw controls fails;
+//   * `raw` may only go down — a crate that grows its visible raw controls fails; hidden form metadata is excluded;
 //   * `svg` may only go down — the design system owns the icon set (`Icon`), so a new hand-drawn
 //     glyph in a host or a module (either `<svg>` in a Leptos view or `svg { … }` in RSX) is the
 //     same duplication as a new hand-rolled `<button>`;
@@ -37,10 +37,23 @@ const updateBaseline = process.argv.includes("--update-baseline");
 const baselinePath = path.join(repoRoot, "scripts/verify/ui-ds-adoption-baseline.json");
 const failures = [];
 
-// Raw interactive controls. `DataGrid` itself is allowed to keep its native
-// `<button>` (it *is* the table primitive), which is why only module admin crates
-// and the host are measured.
-const RAW_CONTROL = /<(button|input|select|textarea)\b/g;
+// Raw visible interactive controls. Hidden form inputs carry request state, not UI,
+// so type=hidden and the HTML hidden attribute are deliberately excluded.
+function countRawControls(source) {
+  let total = 0;
+  for (const [tag, element] of source.matchAll(/<(button|input|select|textarea)\b[^>]*>/g)) {
+    if (element === "input") {
+      const attributes = new Map();
+      const attributePattern = /(?:^|\s)([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s/>]+)))?/g;
+      for (const match of tag.slice("<input".length, -1).matchAll(attributePattern)) {
+        attributes.set(match[1].toLowerCase(), match[2] ?? match[3] ?? match[4] ?? null);
+      }
+      if (attributes.get("type")?.toLowerCase() === "hidden" || attributes.has("hidden")) continue;
+    }
+    total += 1;
+  }
+  return total;
+}
 // Any use of the design-system Leptos adapter, by import.
 const DS_IMPORT = /rustok_ui_leptos::/g;
 // Hand-drawn glyphs, which `rustok_ui_leptos::Icon` replaces. Both markup forms count: Leptos
@@ -71,11 +84,11 @@ function collectRustFiles(relativeRoot) {
   return files.sort();
 }
 
-function countIn(relativeRoot, pattern) {
+function countIn(relativeRoot, counter) {
   let total = 0;
   for (const file of collectRustFiles(relativeRoot)) {
     const source = fs.readFileSync(path.join(repoRoot, file), "utf8");
-    total += (source.match(pattern) ?? []).length;
+    total += typeof counter === "function" ? counter(source) : (source.match(counter) ?? []).length;
   }
   return total;
 }
@@ -94,13 +107,13 @@ function moduleCrates() {
 const measured = new Map();
 for (const crate of moduleCrates()) {
   measured.set(crate, {
-    raw: countIn(`${crate}/src`, RAW_CONTROL),
+    raw: countIn(`${crate}/src`, countRawControls),
     svg: countIn(`${crate}/src`, RAW_SVG),
     ds: countIn(`${crate}/src`, DS_IMPORT),
   });
 }
 measured.set("apps/admin", {
-  raw: countIn("apps/admin/src", RAW_CONTROL),
+  raw: countIn("apps/admin/src", countRawControls),
   svg: countIn("apps/admin/src", RAW_SVG),
   ds: countIn("apps/admin/src", DS_IMPORT),
 });
@@ -164,7 +177,9 @@ for (const [crate, entry] of Object.entries(census)) {
         "use rustok_ui_leptos::Icon instead of new geometry",
     );
   }
-  if (entry.ds < base.ds) {
+  // A read-only surface with no raw controls or hand-drawn SVG has no remaining
+  // primitive to migrate; removing its now-unused design-system import is safe.
+  if (entry.ds < base.ds && (entry.raw > 0 || entry.svg > 0)) {
     failures.push(
       `${crate}: design-system imports ${base.ds} → ${entry.ds} (${entry.ds - base.ds}); ` +
         "adoption may only grow",

@@ -956,6 +956,15 @@ mod tests {
     }
 
     #[test]
+    fn expression_macro_preserves_existing_local_resolution() {
+        let root = resolve(r#"fn run(value: Option<u8>) {
+    let _ = opaque!();
+    observe(value);
+}"#);
+        assert_eq!(declaration_lines(&root, 3), [None, Some(1)]);
+    }
+
+    #[test]
     fn receiver_and_qualified_paths_are_distinguished() {
         let item: syn::ImplItemFn = syn::parse_str("fn run(&self, value: u8) {\n observe(self);\n observe(value);\n observe(crate::value);\n}").unwrap();
         let root = Root::function(&item.sig, &item.block, Limits::default()).unwrap_or_else(|limit| panic!("{limit:?}"));

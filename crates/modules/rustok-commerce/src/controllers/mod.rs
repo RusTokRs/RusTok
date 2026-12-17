@@ -12,6 +12,7 @@ pub(crate) mod return_completion_operations;
 pub mod store;
 
 use rustok_api::HostRuntimeContext;
+use rustok_cart::CartStorefrontPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_payment::providers::PaymentProviderRegistry;
@@ -22,6 +23,9 @@ use crate::services::checkout_execution_admission_port;
 #[derive(Clone)]
 pub struct CommerceHttpRuntime {
     db: DatabaseConnection,
+    cart_storefront_port: std::sync::Arc<dyn CartStorefrontPort>,
+    pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
+    region_read_port: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
     channel_public_module_read_port:
         Option<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>,
     stored_channel_admission:
@@ -138,6 +142,13 @@ impl CommerceHttpRuntime {
             crate::MarketplaceFinancialRuntime::in_process(db.clone());
 
         Self {
+            cart_storefront_port: rustok_cart::in_process_cart_storefront_port(db.clone()),
+            region_read_port: Some(rustok_region::in_process_region_read_port(db.clone())),
+            pricing_read_port: Some(rustok_pricing::in_process_pricing_read_port(
+                db.clone(),
+                event_bus.clone(),
+                product_catalog_read_runtime.clone(),
+            )),
             channel_public_module_read_port: Some(
                 rustok_channel::in_process_public_module_read_port(db.clone()),
             ),
@@ -208,6 +219,10 @@ impl CommerceHttpRuntime {
 
     fn fulfillment_provider_registry(&self) -> FulfillmentProviderRegistry {
         self.fulfillment_provider_registry.clone()
+    }
+
+    fn cart_storefront_port(&self) -> std::sync::Arc<dyn CartStorefrontPort> {
+        self.cart_storefront_port.clone()
     }
 
     fn shipping_option_read_port(
@@ -350,6 +365,11 @@ impl CommerceHttpRuntime {
         let payment_provider_registry = runtime.shared_get::<PaymentProviderRegistry>().ok_or(
             CommerceControllerError::MissingHostDependency("PaymentProviderRegistry"),
         )?;
+        let cart_storefront_port = runtime
+            .shared_get::<std::sync::Arc<dyn CartStorefrontPort>>()
+            .ok_or(CommerceControllerError::MissingHostDependency(
+                "CartStorefrontPort",
+            ))?;
         let fulfillment_provider_registry = runtime
             .shared_get::<FulfillmentProviderRegistry>()
             .unwrap_or_else(FulfillmentProviderRegistry::with_manual_provider);
@@ -469,6 +489,11 @@ impl CommerceHttpRuntime {
             ))?;
         Ok(Self {
             db: runtime.db_clone(),
+            cart_storefront_port,
+            region_read_port: runtime
+                .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>(),
+            pricing_read_port: runtime
+                .shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>(),
             stored_channel_admission: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>(),
             channel_public_module_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>(),
             event_bus,

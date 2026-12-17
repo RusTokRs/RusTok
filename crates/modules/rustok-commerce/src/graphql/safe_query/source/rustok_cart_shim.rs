@@ -3,7 +3,6 @@ use std::sync::Arc;
 use ::rustok_api::{PortActorKind, PortContext, PortError, PortErrorKind};
 use ::rustok_cart::CartStorefrontPort as OwnerCartStorefrontPort;
 pub(crate) use ::rustok_cart::CartStorefrontReadRequest;
-use ::sea_orm::DatabaseConnection;
 use ::uuid::Uuid;
 
 use super::super::query_error_boundary::{BoundaryError, QueryGraphqlMessage};
@@ -238,10 +237,10 @@ pub(crate) struct CartStorefrontQueryPort {
     inner: Arc<dyn OwnerCartStorefrontPort>,
 }
 
-pub(crate) fn in_process_cart_storefront_port(db: DatabaseConnection) -> CartStorefrontQueryPort {
-    CartStorefrontQueryPort {
-        inner: ::rustok_cart::in_process_cart_storefront_port(db),
-    }
+pub(crate) fn contextual_cart_storefront_port(
+    inner: Arc<dyn OwnerCartStorefrontPort>,
+) -> CartStorefrontQueryPort {
+    CartStorefrontQueryPort { inner }
 }
 
 impl CartStorefrontQueryPort {

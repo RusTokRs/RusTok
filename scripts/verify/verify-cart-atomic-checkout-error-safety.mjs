@@ -35,7 +35,8 @@ for (const value of [
   'AtomicCartCheckoutBinding',
   'AtomicCartCheckoutHandle',
   'bind_in_process_atomic_cart_checkout',
-  'bind_in_process_atomic_cart_checkout_with_pricing',
+  'admit_in_process_storefront_checkout_cart',
+  'StorefrontCheckoutCartBinding',
   'in_process_atomic_cart_checkout_port',
 ]) {
   requireText(lib, value, 'guarded atomic checkout export');

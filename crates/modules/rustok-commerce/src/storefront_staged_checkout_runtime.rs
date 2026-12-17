@@ -2,11 +2,7 @@ use rustok_api::{
     AuthContext, OptionalAuthContext, PortActor, PortContext, PortError, PortErrorKind,
     RequestContext, TenantContext,
 };
-use rustok_cart::{
-    CartStorefrontReadRequest, PrepareCartCheckoutSnapshotRequest,
-    bind_in_process_atomic_cart_checkout_with_pricing, in_process_cart_checkout_port,
-    in_process_cart_storefront_port,
-};
+use rustok_cart::{UpdateCartContextInput, admit_in_process_storefront_checkout_cart};
 use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 use rustok_payment::providers::PaymentProviderRegistry;
 use std::{sync::Arc, time::Duration};
@@ -144,8 +140,9 @@ pub async fn complete_storefront_checkout_with_product_runtime(
 
 /// Resolver-scoped compatibility wrapper.
 ///
-/// Mounted callers capture the full host-selected Product runtime in StorefrontCheckoutRuntime.
-/// Directly embedded callers explicitly construct its in-process baseline.
+/// Callers supply Product and Pricing through StorefrontCheckoutRuntime. An embedded host
+/// may explicitly compose local owner adapters. A missing Pricing port blocks fresh quotes,
+/// not replay of a completed checkout.
 pub async fn complete_storefront_checkout_input(
     runtime: &StorefrontCheckoutRuntime,
     payment_provider_registry: PaymentProviderRegistry,
@@ -204,7 +201,6 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         return Err(StorefrontStagedCheckoutRuntimeError::CartAccess);
     }
     let cart_id = checkout_input.cart_id;
-    let cart_storefront_port = in_process_cart_storefront_port(runtime.db_clone());
     let cart_port_context = cart_context(
         tenant_id,
         cart_id,
@@ -212,21 +208,22 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         auth.as_ref(),
         &idempotency_key,
     );
-    let cart = cart_storefront_port
-        .read_storefront_cart(
-            cart_port_context.clone(),
-            CartStorefrontReadRequest { cart_id },
+    let admitted = admit_in_process_storefront_checkout_cart(
+        runtime.db_clone(),
+        cart_port_context.clone(),
+        cart_id,
+    )
+    .await
+    .map_err(|error| {
+        map_owner_port_error(
+            &cart_port_context,
+            STOREFRONT_STAGED_CHECKOUT_CART_OWNER,
+            "read_storefront_cart",
+            error,
+            StorefrontStagedCheckoutRuntimeError::CartAccess,
         )
-        .await
-        .map_err(|error| {
-            map_owner_port_error(
-                &cart_port_context,
-                STOREFRONT_STAGED_CHECKOUT_CART_OWNER,
-                "read_storefront_cart",
-                error,
-                StorefrontStagedCheckoutRuntimeError::CartAccess,
-            )
-        })?;
+    })?;
+    let cart = admitted.cart();
 
     if checkout_input
         .locale
@@ -259,23 +256,17 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
 
     let event_bus = runtime.event_bus();
     let pricing_resolver = Arc::new(crate::StorefrontCheckoutPricingResolver::new(
-        runtime.db_clone(),
-        event_bus.clone(),
-        product_catalog_read_runtime.clone(),
+        runtime.selected_pricing_read_port(),
         cart_port_context.clone(),
     ));
-    let atomic_cart = bind_in_process_atomic_cart_checkout_with_pricing(
-        runtime.db_clone(),
-        PrepareCartCheckoutSnapshotRequest {
-            cart_id,
-            input: rustok_cart::UpdateCartContextInput {
-                email: None,
-                region_id: checkout_input.region_id,
-                country_code: checkout_input.country_code.clone(),
-                locale_code: checkout_input.locale.clone(),
-                selected_shipping_option_id: checkout_input.shipping_option_id,
-                shipping_selections: checkout_input.shipping_selections.clone(),
-            },
+    let cart_binding = admitted.bind_atomic_checkout(
+        UpdateCartContextInput {
+            email: None,
+            region_id: checkout_input.region_id,
+            country_code: checkout_input.country_code.clone(),
+            locale_code: checkout_input.locale.clone(),
+            selected_shipping_option_id: checkout_input.shipping_option_id,
+            shipping_selections: checkout_input.shipping_selections.clone(),
         },
         pricing_resolver,
     );
@@ -287,9 +278,9 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         runtime.db_clone(),
         event_bus.clone(),
     );
-    let plan_builder = crate::CheckoutPlanBuilder::new(
+    let plan_builder = crate::CheckoutPlanBuilder::with_selected_region(
         runtime.db_clone(),
-        rustok_region::in_process_region_read_port(runtime.db_clone()),
+        runtime.selected_region_read_port(),
         inventory_availability,
         product_catalog_read_runtime.read_port(),
     )
@@ -298,7 +289,7 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         runtime.db_clone(),
         event_bus.clone(),
         reservation_port.clone(),
-        atomic_cart.port.clone(),
+        cart_binding.atomic.port,
     )
     .with_stored_channel_admission(runtime.stored_channel_admission());
     #[cfg(feature = "marketplace-financial")]
@@ -326,18 +317,16 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
     let staged = crate::StagedCheckoutService::new(
         plan_builder,
         pipeline,
-        atomic_cart.handle,
+        cart_binding.atomic.handle,
         runtime.db_clone(),
         event_bus.clone(),
     )
-    .with_cart_identity_read_port(rustok_cart::in_process_cart_checkout_identity_read_port(
-        runtime.db_clone(),
-    ));
+    .with_cart_identity_read_port(cart_binding.identity_read_port);
     let compensation = crate::CheckoutCompensationService::new(
         runtime.db_clone(),
         event_bus,
         reservation_port,
-        in_process_cart_checkout_port(runtime.db_clone()),
+        cart_binding.recovery_port,
     )
     .with_payment_provider_registry(payment_provider_registry);
 

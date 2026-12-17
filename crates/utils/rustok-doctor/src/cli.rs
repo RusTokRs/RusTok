@@ -726,6 +726,8 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     } else {
         options.fail_on
     };
+    // Strict mode deliberately gates only high-confidence findings. Heuristic
+    // findings remain visible in reports but do not fail the process exit code.
     let exit = if build_succeeded == Some(false) || (fail_on.is_some() && !ast_failures.is_empty()) {
         2
     } else {

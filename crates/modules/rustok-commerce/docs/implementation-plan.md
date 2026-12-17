@@ -2312,3 +2312,47 @@ The Cart identity continuation passed both focused checkout operation tests. The
 checkout service suite passed 24 of 35 scenarios, with the same 11 failing case names
 as the prior clean baseline. The new admission test covers tenant and capability
 rejection, an unavailable Cart owner and replay from the journal.
+
+
+### Native storefront preparation: selected Pricing read port
+
+Native payment creation and delivery context changes use the host-selected
+`Arc<dyn PricingReadPort>` before sending the guarded Cart update. The server
+uses a registered provider when available, or composes the built-in Pricing
+owner with the selected Product catalog port. Repricing does not fall back to a
+local Pricing or Product adapter. Standalone payment collection reads do not
+require repricing.
+
+Staged checkout through REST, GraphQL and native Order also receives the
+host-selected Pricing read port. Missing Pricing fails at the first new SKU
+quote, not at request admission. Authorized completed replay and recovery with
+a stored Cart lock do not request new quotes. Cart admission, pricing proof
+validation and the atomic write remain with the same Cart owner.
+
+Native delivery-country changes read `region.read_projection` through the
+server-selected `RegionReadPort` after Cart admission. Missing or unavailable
+Region and mismatched tenant projections stop the change before Cart writes.
+Selecting a delivery option without changing country does not require this
+port.
+
+Native payment preparation uses the same selected Region owner to resolve
+metadata for a new collection when the saved Cart carries a region or country.
+It preserves Cart repricing and the reusable-collection lookup before metadata
+resolution. An unavailable or mismatched Region prevents the Payment create
+command, while a reusable collection or an unscoped Cart needs no Region.
+Staged checkout (REST, GraphQL, and native Order) also uses the server-selected
+Region port to build a fresh plan when a region or country is supplied. A
+retryable Region failure preserves the Cart lock and lets the same key resume.
+A stored plan or completed replay does not re-read Region. Cart's transactional
+tax-policy read stays within the Cart owner transaction.
+
+REST and GraphQL payment preparation likewise use the selected Region port
+only for new collection metadata and only when the cart carries a region or
+country. They reuse an existing collection without Region after the existing
+Cart admission and repricing. Region denial never falls back to local storage
+or issues the Payment create command.
+
+REST and GraphQL cart creation and context updates now use the selected Region
+read port. An explicit region or country requires the port before Cart writes;
+a cart with explicit currency and no regional selector still needs no Region.
+The Cart owner continues to resolve tax policy inside its write transaction.

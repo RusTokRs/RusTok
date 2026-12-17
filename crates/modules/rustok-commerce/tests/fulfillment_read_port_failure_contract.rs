@@ -215,6 +215,7 @@ fn host_runtime(
     let host = host.with_shared_value(MarketplaceFinancialRuntime::in_process(db.clone()));
     let payment_provider_registry = PaymentProviderRegistry::with_manual_provider();
     host.with_shared_value(payment_provider_registry.clone())
+        .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
         .with_shared_value(CommercePaymentReadRuntime::in_process(db.clone()))
         .with_shared_value(CommercePaymentCommandRuntime::in_process(
             db.clone(),
@@ -327,6 +328,24 @@ async fn commerce_graphql_requires_host_selected_payment_reads_and_commands() {
 }
 
 #[tokio::test]
+async fn commerce_graphql_requires_host_selected_cart_port() {
+    use rustok_commerce::graphql_runtime::{CommerceGraphqlRuntimeError, attach_schema_data};
+
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let registry = PaymentProviderRegistry::with_manual_provider();
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(registry.clone())
+        .with_shared_value(CommercePaymentReadRuntime::in_process(db.clone()))
+        .with_shared_value(CommercePaymentCommandRuntime::in_process(db, registry));
+    assert!(matches!(
+        attach_schema_data(&GraphqlRuntimeInputs::new(host)),
+        Err(CommerceGraphqlRuntimeError::MissingHostDependency(
+            "CartStorefrontPort"
+        ))
+    ));
+}
+
+#[tokio::test]
 async fn commerce_http_requires_host_selected_payment_registry() {
     use rustok_commerce::controllers::{CommerceControllerError, axum_router};
 
@@ -338,6 +357,1164 @@ async fn commerce_http_requires_host_selected_payment_registry() {
             "PaymentProviderRegistry"
         ))
     ));
+}
+
+#[tokio::test]
+async fn commerce_http_does_not_mount_without_a_selected_cart_storefront_port() {
+    use rustok_commerce::controllers::{CommerceControllerError, axum_router};
+
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let host = HostRuntimeContext::new(db)
+        .with_shared_value(mock_transactional_event_bus())
+        .with_shared_value(PaymentProviderRegistry::with_manual_provider());
+    assert!(matches!(
+        axum_router(&host),
+        Err(CommerceControllerError::MissingHostDependency(
+            "CartStorefrontPort"
+        ))
+    ));
+}
+
+struct RejectCartContextPatch {
+    inner: Arc<dyn rustok_cart::CartStorefrontPort>,
+    calls: Mutex<Vec<(&'static str, Uuid, String)>>,
+}
+
+#[async_trait]
+impl rustok_cart::CartStorefrontPort for RejectCartContextPatch {
+    async fn read_storefront_cart(
+        &self,
+        context: PortContext,
+        request: rustok_cart::CartStorefrontReadRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(("read", request.cart_id, context.tenant_id.clone()));
+        self.inner.read_storefront_cart(context, request).await
+    }
+
+    async fn create_storefront_cart(
+        &self,
+        _: PortContext,
+        _: rustok_cart::CartStorefrontCreateRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        panic!("the context patch must not create a Cart")
+    }
+
+    async fn add_storefront_line_item(
+        &self,
+        _: PortContext,
+        _: rustok_cart::CartStorefrontAddLineItemRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        panic!("the context patch must not add a line")
+    }
+
+    async fn update_storefront_context(
+        &self,
+        context: PortContext,
+        request: rustok_cart::CartContextUpdateRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(("update", request.cart_id, context.tenant_id));
+        Err(PortError::unavailable(
+            "test.cart_write_unavailable",
+            OWNER_SENTINEL,
+        ))
+    }
+
+    async fn update_storefront_line_item_pricing(
+        &self,
+        _: PortContext,
+        _: rustok_cart::CartStorefrontLineItemPricingRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        panic!("the context patch must use the aggregate context write")
+    }
+
+    async fn remove_storefront_line_item(
+        &self,
+        _: PortContext,
+        _: rustok_cart::CartStorefrontRemoveLineItemRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        panic!("the context patch must not remove a line")
+    }
+
+    async fn reprice_storefront_line_items(
+        &self,
+        _: PortContext,
+        _: rustok_cart::CartStorefrontRepriceRequest,
+    ) -> Result<rustok_cart::CartResponse, PortError> {
+        panic!("the context patch must not write repricing separately")
+    }
+}
+
+async fn guest_cart_for_port_test(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+) -> (rustok_cart::CartResponse, Option<String>) {
+    let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
+    let cart = rustok_cart::CartService::new(db.clone())
+        .create_cart(
+            tenant_id,
+            rustok_cart::CreateCartInput {
+                customer_id: None,
+                email: None,
+                region_id: None,
+                country_code: None,
+                locale_code: Some("ru-RU".into()),
+                selected_shipping_option_id: None,
+                currency_code: "EUR".into(),
+                metadata,
+            },
+        )
+        .await
+        .unwrap();
+    (cart, token)
+}
+
+#[tokio::test]
+async fn rest_cart_context_patch_reads_and_writes_through_the_same_host_cart_port() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let cart_owner = rustok_cart::CartService::new(db.clone());
+    let selected = Arc::new(RejectCartContextPatch {
+        inner: rustok_cart::in_process_cart_storefront_port(db.clone()),
+        calls: Mutex::new(Vec::new()),
+    });
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(selected.clone());
+    let app = rustok_commerce::controllers::axum_router(&host)
+        .expect("Commerce HTTP should mount with the selected Cart provider")
+        .layer(Extension(TenantContextExtension(tenant_context(tenant_id))))
+        .layer(Extension(ResolvedRequestLocale {
+            requested_locale: Some("ru-RU".into()),
+            effective_locale: "ru-RU".into(),
+        }));
+    let response = rustok_cart::with_guest_cart_request_scope(
+        token,
+        app.oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/store/carts/{}", cart.id))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"email": "unsaved@example.com"}).to_string(),
+                ))
+                .unwrap(),
+        ),
+    )
+    .await
+    .unwrap();
+    let status = response.status();
+    let response_body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        String::from_utf8_lossy(&response_body),
+    );
+    let error: Value = serde_json::from_slice(&response_body).unwrap();
+    assert_eq!(error["code"], "test.cart_write_unavailable");
+    assert!(!String::from_utf8_lossy(&response_body).contains(OWNER_SENTINEL));
+    assert_eq!(
+        *selected.calls.lock().unwrap(),
+        [
+            ("read", cart.id, tenant_id.to_string()),
+            ("update", cart.id, tenant_id.to_string()),
+        ],
+    );
+    assert!(
+        cart_owner
+            .get_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .email
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    enable_module(&db, tenant_id, "cart").await;
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let probe = Arc::new(RejectCartContextPatch {
+        inner: rustok_cart::in_process_cart_storefront_port(db.clone()),
+        calls: Mutex::new(Vec::new()),
+    });
+    let ordinary = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()));
+    let mounted = ordinary
+        .clone()
+        .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(probe.clone());
+    let runtime_data =
+        rustok_commerce::graphql_runtime::attach_schema_data(&GraphqlRuntimeInputs::new(mounted))
+            .expect("Commerce GraphQL needs the selected Cart port");
+    let schema = || {
+        Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(db.clone())
+        .data(mock_transactional_event_bus())
+        .data(tenant_context(tenant_id))
+        .data(request_context(tenant_id))
+    };
+    let mounted = schema()
+        .data(runtime_data)
+        .data(GraphqlRuntimeInputs::new(ordinary))
+        .finish();
+    let read = format!(r#"{{ storefrontCart(id: "{}") {{id}} }}"#, cart.id);
+    let found =
+        rustok_cart::with_guest_cart_request_scope(token.clone(), mounted.execute(read.clone()))
+            .await;
+    assert!(found.errors.is_empty(), "{:?}", found.errors);
+    assert_eq!(
+        found.data.into_json().unwrap()["storefrontCart"]["id"],
+        json!(cart.id)
+    );
+
+    let patch = format!(
+        r#"mutation {{ updateStorefrontCartContext(cartId: "{}", input: {{email: "unsaved@example.com"}}) {{ cart {{email}} }} }}"#,
+        cart.id,
+    );
+    let refused =
+        rustok_cart::with_guest_cart_request_scope(token.clone(), mounted.execute(patch)).await;
+    assert_eq!(refused.errors.len(), 1, "{:?}", refused.errors);
+    assert!(!refused.errors[0].message.contains(OWNER_SENTINEL));
+    assert_eq!(
+        refused.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("CART_TEMPORARILY_UNAVAILABLE")),
+    );
+    assert_eq!(
+        *probe.calls.lock().unwrap(),
+        [
+            ("read", cart.id, tenant_id.to_string()),
+            ("read", cart.id, tenant_id.to_string()),
+            ("update", cart.id, tenant_id.to_string()),
+        ],
+    );
+    let cart_owner = rustok_cart::CartService::new(db.clone());
+    assert!(
+        cart_owner
+            .get_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .email
+            .is_none()
+    );
+
+    let unbound = schema().finish();
+    let refused = rustok_cart::with_guest_cart_request_scope(token, unbound.execute(read)).await;
+    assert_eq!(refused.errors.len(), 1, "{:?}", refused.errors);
+    assert_eq!(
+        refused.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("CART_TEMPORARILY_UNAVAILABLE")),
+    );
+}
+
+fn native_checkout_test_pricing(
+    db: &sea_orm::DatabaseConnection,
+) -> Arc<dyn rustok_pricing::PricingReadPort> {
+    let events = mock_transactional_event_bus();
+    rustok_pricing::in_process_pricing_read_port(
+        db.clone(),
+        events.clone(),
+        rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events),
+    )
+}
+
+struct NativeRegionProbe {
+    projection: Option<rustok_region::RegionReadProjection>,
+    calls: Mutex<Vec<(String, rustok_region::RegionReadSelector)>>,
+}
+
+#[async_trait]
+impl rustok_region::RegionReadPort for NativeRegionProbe {
+    async fn read_region(
+        &self,
+        context: PortContext,
+        request: rustok_region::RegionReadRequest,
+    ) -> Result<Option<rustok_region::RegionReadProjection>, PortError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((context.tenant_id, request.selector));
+        self.projection.clone().map(Some).ok_or_else(|| {
+            PortError::unavailable("test.region_unavailable", OWNER_SENTINEL)
+        })
+    }
+
+    async fn list_regions_for_tenant(
+        &self,
+        _: PortContext,
+        _: rustok_region::RegionListRequest,
+    ) -> Result<Vec<rustok_region::RegionReadProjection>, PortError> {
+        panic!("delivery country must use the country projection, not a region list");
+    }
+}
+
+async fn seed_native_germany_region(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+) -> rustok_region::dto::RegionResponse {
+    rustok_region::RegionService::new(db.clone())
+        .create_region(
+            tenant_id,
+            rustok_region::CreateRegionInput {
+                translations: vec![rustok_region::RegionTranslationInput {
+                    locale: "en".into(),
+                    name: "Germany".into(),
+                }],
+                currency_code: "EUR".into(),
+                tax_provider_id: None,
+                tax_rate: Decimal::ZERO,
+                tax_included: false,
+                country_tax_policies: None,
+                countries: vec!["DE".into()],
+                metadata: json!({}),
+            },
+        )
+        .await
+        .expect("the local owner offers the region, so fallback would be observable")
+}
+
+#[tokio::test]
+async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
+    use rustok_api::OptionalAuthContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        StorefrontCheckoutRuntime, StorefrontShippingSelectionCommand,
+        select_storefront_shipping_option,
+    };
+    use rustok_region::{RegionReadPort, RegionReadProjection, RegionReadSelector};
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let tenant = tenant_context(tenant_id);
+    let request = request_context(tenant_id);
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let region = seed_native_germany_region(&db, tenant_id).await;
+    let base = || {
+        HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+            .with_shared_value(native_checkout_test_pricing(&db))
+    };
+    let events = mock_transactional_event_bus();
+    let run = |host: HostRuntimeContext, country: Option<&str>| {
+        let runtime = StorefrontCheckoutRuntime::new(db.clone(), events.clone())
+            .with_host_cart_storefront_port(&host)
+            .with_host_pricing_read_port(&host);
+        let token = token.clone();
+        let tenant = &tenant;
+        let request = &request;
+        let cart_id = cart.id;
+        let delivery_country = country.map(str::to_owned);
+        async move {
+            rustok_cart::with_guest_cart_request_scope(
+                token,
+                select_storefront_shipping_option(
+                    &runtime,
+                    &host,
+                    tenant,
+                    Some(request),
+                    OptionalAuthContext(None),
+                    StorefrontShippingSelectionCommand {
+                        cart_id,
+                        delivery_country,
+                        shipping_selections: vec![],
+                    },
+                ),
+            )
+            .await
+        }
+    };
+    let carts = rustok_cart::CartService::new(db.clone());
+    let before = serde_json::to_value(carts.get_cart(tenant_id, cart.id).await.unwrap()).unwrap();
+    assert!(
+        run(base(), Some(" de ")).await.is_err(),
+        "missing Region must not fall back",
+    );
+    let mut foreign = region.clone();
+    foreign.tenant_id = Uuid::new_v4();
+    for projection in [None, Some(RegionReadProjection { region: foreign })] {
+        let probe = Arc::new(NativeRegionProbe {
+            projection,
+            calls: Mutex::new(Vec::new()),
+        });
+        let error = run(
+            base().with_shared_value::<Arc<dyn RegionReadPort>>(probe.clone()),
+            Some(" de "),
+        )
+        .await
+        .expect_err("unavailable or foreign Region must not change Cart");
+        assert!(!error.to_string().contains(OWNER_SENTINEL));
+        assert_eq!(
+            *probe.calls.lock().unwrap(),
+            [(tenant_id.to_string(), RegionReadSelector::CountryCode("DE".into()))],
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(carts.get_cart(tenant_id, cart.id).await.unwrap()).unwrap(),
+        before,
+    );
+
+    let region_id = region.id;
+    let selected = Arc::new(NativeRegionProbe {
+        projection: Some(RegionReadProjection { region }),
+        calls: Mutex::new(Vec::new()),
+    });
+    run(
+        base().with_shared_value::<Arc<dyn RegionReadPort>>(selected.clone()),
+        Some(" de "),
+    )
+    .await
+    .expect("valid selected Region can apply the country");
+    assert_eq!(selected.calls.lock().unwrap().len(), 1);
+    let updated = carts.get_cart(tenant_id, cart.id).await.unwrap();
+    assert_eq!(updated.country_code.as_deref(), Some("DE"));
+    assert_eq!(updated.region_id, Some(region_id));
+
+    run(base(), None)
+        .await
+        .expect("a delivery-only update does not need the Region projection");
+    let retained = carts.get_cart(tenant_id, cart.id).await.unwrap();
+    assert_eq!(retained.country_code.as_deref(), Some("DE"));
+    assert_eq!(retained.region_id, Some(region_id));
+}
+
+#[tokio::test]
+async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery() {
+    use rustok_api::OptionalAuthContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        StorefrontCheckoutRuntime, StorefrontPaymentCollectionCommand,
+        StorefrontShippingSelectionCommand, create_storefront_payment_collection,
+        read_storefront_payment_collection, select_storefront_shipping_option,
+    };
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let tenant = tenant_context(tenant_id);
+    let request = request_context(tenant_id);
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let probe = Arc::new(RejectCartContextPatch {
+        inner: rustok_cart::in_process_cart_storefront_port(db.clone()),
+        calls: Mutex::new(Vec::new()),
+    });
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(probe.clone())
+        .with_shared_value(rustok_region::in_process_region_read_port(db.clone()))
+        .with_shared_value(rustok_payment::PaymentCartReadRuntime::in_process(
+            db.clone(),
+        ))
+        .with_shared_value(rustok_payment::PaymentCollectionRuntime::in_process(
+            db.clone(),
+        ));
+    let unbound = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus());
+    let missing = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        read_storefront_payment_collection(
+            &unbound,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            cart.id,
+        ),
+    )
+    .await
+    .expect_err("a missing host Cart provider must not read the local database");
+    assert_eq!(
+        missing.public_code(),
+        "STOREFRONT_PAYMENT_COLLECTION_UNAVAILABLE"
+    );
+
+    let runtime = unbound
+        .with_host_cart_storefront_port(&host)
+        .with_host_payment_ports(&host);
+    let read = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        read_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            cart.id,
+        ),
+    )
+    .await
+    .expect("the selected provider should authorize the guest Cart");
+    assert!(read.is_none());
+
+    let missing_pricing = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        create_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            StorefrontPaymentCollectionCommand {
+                cart_id: cart.id,
+                metadata: json!({}),
+            },
+        ),
+    )
+    .await
+    .expect_err("missing Pricing must stop checkout preparation before the Cart write");
+    assert!(missing_pricing.retryable());
+    let missing_delivery_pricing = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        select_storefront_shipping_option(
+            &runtime,
+            &host,
+            &tenant,
+            Some(&request),
+            OptionalAuthContext(None),
+            StorefrontShippingSelectionCommand {
+                cart_id: cart.id,
+                delivery_country: Some("DE".into()),
+                shipping_selections: vec![],
+            },
+        ),
+    )
+    .await
+    .expect_err("missing Pricing must stop a delivery context write");
+    assert!(missing_delivery_pricing.retryable());
+    {
+        let mut calls = probe.calls.lock().unwrap();
+        assert_eq!(
+            &calls[1..],
+            &[
+                ("read", cart.id, tenant_id.to_string()),
+                ("read", cart.id, tenant_id.to_string()),
+            ],
+        );
+        calls.truncate(1);
+    }
+
+    let host = host.with_shared_value(native_checkout_test_pricing(&db));
+    let runtime = runtime.with_host_pricing_read_port(&host);
+    let payment = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        create_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            StorefrontPaymentCollectionCommand {
+                cart_id: cart.id,
+                metadata: json!({}),
+            },
+        ),
+    )
+    .await
+    .expect_err("the selected Cart provider refused repricing before payment creation");
+    assert_eq!(
+        payment.public_code(),
+        "STOREFRONT_PAYMENT_COLLECTION_CREATE_FAILED"
+    );
+
+    let shipping = rustok_cart::with_guest_cart_request_scope(
+        token,
+        select_storefront_shipping_option(
+            &runtime,
+            &host,
+            &tenant,
+            Some(&request),
+            OptionalAuthContext(None),
+            StorefrontShippingSelectionCommand {
+                cart_id: cart.id,
+                delivery_country: Some("DE".into()),
+                shipping_selections: vec![],
+            },
+        ),
+    )
+    .await
+    .expect_err("the selected Cart provider refused the delivery write");
+    assert_eq!(
+        shipping.public_code(),
+        "STOREFRONT_SHIPPING_SELECTION_FAILED"
+    );
+    assert_eq!(
+        *probe.calls.lock().unwrap(),
+        [
+            ("read", cart.id, tenant_id.to_string()),
+            ("read", cart.id, tenant_id.to_string()),
+            ("update", cart.id, tenant_id.to_string()),
+            ("read", cart.id, tenant_id.to_string()),
+            ("update", cart.id, tenant_id.to_string()),
+        ],
+    );
+    let persisted = rustok_cart::CartService::new(db.clone())
+        .get_cart(tenant_id, cart.id)
+        .await
+        .unwrap();
+    assert_eq!(persisted.country_code, cart.country_code);
+    assert!(
+        rustok_payment::PaymentService::new(db)
+            .find_reusable_collection_by_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[derive(Default)]
+struct RefusingNativePayment(
+    Mutex<
+        Vec<(
+            PortContext,
+            rustok_payment::PaymentCollectionCreateOrReuseRequest,
+        )>,
+    >,
+);
+
+#[async_trait]
+impl rustok_payment::PaymentCollectionPort for RefusingNativePayment {
+    async fn create_or_reuse_collection(
+        &self,
+        context: PortContext,
+        request: rustok_payment::PaymentCollectionCreateOrReuseRequest,
+    ) -> Result<rustok_payment::PaymentCollectionResponse, PortError> {
+        self.0.lock().unwrap().push((context, request));
+        Err(PortError::unavailable(
+            "payment.test_owner_refused",
+            OWNER_SENTINEL,
+        ))
+    }
+
+    async fn read_collection_status(
+        &self,
+        _: PortContext,
+        _: rustok_payment::PaymentCollectionStatusRequest,
+    ) -> Result<rustok_payment::PaymentCollectionStatusSnapshot, PortError> {
+        panic!("storefront Cart reads must use PaymentCartReadPort")
+    }
+}
+
+struct ForeignPaymentRead(rustok_payment::PaymentCollectionResponse);
+
+#[async_trait]
+impl rustok_payment::PaymentCartReadPort for ForeignPaymentRead {
+    async fn find_reusable_collection_by_cart(
+        &self,
+        _: PortContext,
+        _: rustok_payment::ReusablePaymentCollectionByCartRequest,
+    ) -> Result<Option<rustok_payment::PaymentCollectionResponse>, PortError> {
+        Ok(Some(self.0.clone()))
+    }
+}
+
+#[tokio::test]
+async fn native_payment_preparation_requires_selected_region_only_for_fresh_scoped_metadata() {
+    use rustok_api::OptionalAuthContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        StorefrontCheckoutRuntime, StorefrontPaymentCollectionCommand,
+        create_storefront_payment_collection,
+    };
+    use rustok_payment::{
+        CreatePaymentCollectionInput, PaymentCartReadRuntime, PaymentCollectionRuntime,
+        PaymentService,
+    };
+    use rustok_region::{RegionReadPort, RegionReadProjection, RegionReadSelector};
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let tenant = tenant_context(tenant_id);
+    let request = request_context(tenant_id);
+    let region = seed_native_germany_region(&db, tenant_id).await;
+    let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
+    let cart = rustok_cart::CartService::new(db.clone())
+        .create_cart(
+            tenant_id,
+            rustok_cart::CreateCartInput {
+                customer_id: None,
+                email: None,
+                region_id: Some(region.id),
+                country_code: Some("DE".into()),
+                locale_code: None,
+                selected_shipping_option_id: None,
+                currency_code: "EUR".into(),
+                metadata,
+            },
+        )
+        .await
+        .unwrap();
+    let payment = Arc::new(RefusingNativePayment::default());
+    let base = HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+        .with_shared_value(PaymentCartReadRuntime::in_process(db.clone()))
+        .with_shared_value(PaymentCollectionRuntime::new(payment.clone()))
+        .with_shared_value(native_checkout_test_pricing(&db));
+    let run = |host: HostRuntimeContext| {
+        let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus())
+            .with_host_cart_storefront_port(&host)
+            .with_host_payment_ports(&host)
+            .with_host_pricing_read_port(&host)
+            .with_host_region_read_port(&host);
+        let token = token.clone();
+        let tenant = &tenant;
+        let request = &request;
+        let cart_id = cart.id;
+        async move {
+            rustok_cart::with_guest_cart_request_scope(
+                token,
+                create_storefront_payment_collection(
+                    &runtime,
+                    tenant,
+                    request,
+                    OptionalAuthContext(None),
+                    StorefrontPaymentCollectionCommand {
+                        cart_id,
+                        metadata: json!({}),
+                    },
+                ),
+            )
+            .await
+        }
+    };
+    let error = run(base.clone())
+        .await
+        .expect_err("no fallback to the local Region");
+    assert_eq!(
+        error.public_code(),
+        "STOREFRONT_PAYMENT_COLLECTION_CREATE_FAILED"
+    );
+    assert!(payment.0.lock().unwrap().is_empty());
+
+    let mut foreign = region.clone();
+    foreign.tenant_id = Uuid::new_v4();
+    for projection in [None, Some(RegionReadProjection { region: foreign })] {
+        let probe = Arc::new(NativeRegionProbe {
+            projection,
+            calls: Mutex::new(Vec::new()),
+        });
+        let error = run(base
+            .clone()
+            .with_shared_value::<Arc<dyn RegionReadPort>>(probe.clone()))
+        .await
+        .expect_err("an unavailable or foreign Region must not invoke Payment creation");
+        assert!(!error.to_string().contains(OWNER_SENTINEL));
+        assert_eq!(
+            *probe.calls.lock().unwrap(),
+            [(tenant_id.to_string(), RegionReadSelector::Id(region.id))]
+        );
+        assert!(payment.0.lock().unwrap().is_empty());
+    }
+
+    let selected = Arc::new(NativeRegionProbe {
+        projection: Some(RegionReadProjection {
+            region: region.clone(),
+        }),
+        calls: Mutex::new(Vec::new()),
+    });
+    let error = run(base
+        .clone()
+        .with_shared_value::<Arc<dyn RegionReadPort>>(selected.clone()))
+    .await
+    .expect_err("valid Region must reach the selected, refusing Payment provider");
+    assert!(!error.to_string().contains(OWNER_SENTINEL));
+    assert_eq!(
+        *selected.calls.lock().unwrap(),
+        [(tenant_id.to_string(), RegionReadSelector::Id(region.id))]
+    );
+    {
+        let calls = payment.0.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].1.metadata["cart_context"]["region_id"],
+            json!(region.id)
+        );
+        assert_eq!(
+            calls[0].1.metadata["cart_context"]["currency_code"],
+            json!("EUR")
+        );
+    }
+
+    let existing = PaymentService::new(db.clone())
+        .create_collection(
+            tenant_id,
+            CreatePaymentCollectionInput {
+                cart_id: Some(cart.id),
+                order_id: None,
+                customer_id: None,
+                currency_code: "EUR".into(),
+                amount: Decimal::ONE,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let reused = run(base)
+        .await
+        .expect("reuse must not depend on Region availability");
+    assert_eq!(reused.id, existing.id);
+    assert_eq!(payment.0.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_on_denial() {
+    use rustok_api::OptionalAuthContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        StorefrontCheckoutRuntime, StorefrontPaymentCollectionCommand,
+        create_storefront_payment_collection, read_storefront_payment_collection,
+    };
+    use rustok_payment::{
+        CreatePaymentCollectionInput, PaymentCartReadRuntime, PaymentCollectionRuntime,
+        PaymentService,
+    };
+
+    let db = setup_test_db().await;
+    let payment_db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema(&payment_db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    seed_tenant(&payment_db, tenant_id).await;
+    let tenant = tenant_context(tenant_id);
+    let request = request_context(tenant_id);
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let refusal = Arc::new(RefusingNativePayment::default());
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+        .with_shared_value(PaymentCartReadRuntime::in_process(payment_db.clone()))
+        .with_shared_value(native_checkout_test_pricing(&db));
+    let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus())
+        .with_host_cart_storefront_port(&host)
+        .with_host_payment_ports(&host)
+        .with_host_pricing_read_port(&host);
+    let command = || StorefrontPaymentCollectionCommand {
+        cart_id: cart.id,
+        metadata: json!({}),
+    };
+    let missing = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        create_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            command(),
+        ),
+    )
+    .await
+    .expect_err("missing command provider must fail closed");
+    assert_eq!(
+        missing.public_code(),
+        "STOREFRONT_PAYMENT_COLLECTION_CREATE_FAILED"
+    );
+
+    let host = host.with_shared_value(PaymentCollectionRuntime::new(refusal.clone()));
+    let runtime = runtime.with_host_payment_ports(&host);
+    let denied = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        create_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            command(),
+        ),
+    )
+    .await
+    .expect_err("selected Payment refused the command");
+    assert!(!denied.to_string().contains(OWNER_SENTINEL));
+    {
+        let calls = refusal.0.lock().unwrap();
+        let [(context, request_sent)] = calls.as_slice() else {
+            panic!("expected one Payment command, got {}", calls.len());
+        };
+        assert_eq!(request_sent.cart_id, Some(cart.id));
+        assert_eq!(context.tenant_id, tenant_id.to_string());
+        assert_eq!(context.correlation_id, request.correlation_id);
+        assert_eq!(context.actor.kind, PortActorKind::Service);
+        assert_eq!(
+            context.idempotency_key.as_deref(),
+            Some(format!("storefront-payment-collection:{}", cart.id).as_str())
+        );
+    }
+
+    let expected = PaymentService::new(payment_db)
+        .create_collection(
+            tenant_id,
+            CreatePaymentCollectionInput {
+                cart_id: Some(cart.id),
+                order_id: None,
+                customer_id: None,
+                currency_code: "EUR".into(),
+                amount: Decimal::ONE,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let selected = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        read_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            cart.id,
+        ),
+    )
+    .await
+    .unwrap()
+    .expect("collection exists only in the selected Payment store");
+    assert_eq!(selected.id, expected.id);
+    let no_guest_access = read_storefront_payment_collection(
+        &runtime,
+        &tenant,
+        &request,
+        OptionalAuthContext(None),
+        cart.id,
+    )
+    .await
+    .expect_err("reading from a selected owner still requires guest Cart admission");
+    assert_eq!(
+        no_guest_access.public_code(),
+        "STOREFRONT_PAYMENT_COLLECTION_UNAVAILABLE"
+    );
+
+    let reused = rustok_cart::with_guest_cart_request_scope(
+        token.clone(),
+        create_storefront_payment_collection(
+            &runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            command(),
+        ),
+    )
+    .await
+    .expect("creation reuses the selected owner's existing collection");
+    assert_eq!(reused.id, expected.id);
+    assert_eq!(refusal.0.lock().unwrap().len(), 1);
+    let foreign = rustok_payment::PaymentCollectionResponse {
+        tenant_id: Uuid::new_v4(),
+        ..expected
+    };
+    let foreign_host = host.with_shared_value(PaymentCartReadRuntime::new(Arc::new(
+        ForeignPaymentRead(foreign),
+    )));
+    let foreign_runtime = runtime.with_host_payment_ports(&foreign_host);
+    let wrong_scope = rustok_cart::with_guest_cart_request_scope(
+        token,
+        read_storefront_payment_collection(
+            &foreign_runtime,
+            &tenant,
+            &request,
+            OptionalAuthContext(None),
+            cart.id,
+        ),
+    )
+    .await
+    .expect_err("a collection from another tenant must not be returned");
+    assert!(!wrong_scope.retryable());
+    assert!(
+        PaymentService::new(db)
+            .find_reusable_collection_by_cart(tenant_id, cart.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+struct NativeRefundRead {
+    tenant_id: Uuid,
+    calls: Mutex<Vec<(PortContext, rustok_payment::ListRefundsByOrderRequest)>>,
+}
+
+#[async_trait]
+impl rustok_payment::PaymentOrderReadPort for NativeRefundRead {
+    async fn find_latest_collection_by_order(
+        &self,
+        _: PortContext,
+        _: rustok_payment::LatestPaymentCollectionByOrderRequest,
+    ) -> Result<Option<rustok_payment::PaymentCollectionResponse>, PortError> {
+        panic!("refund summaries must use the order-scoped refund operation")
+    }
+
+    async fn list_refunds_by_order(
+        &self,
+        context: PortContext,
+        request: rustok_payment::ListRefundsByOrderRequest,
+    ) -> Result<rustok_payment::PaymentOrderRefundPage, PortError> {
+        self.calls.lock().unwrap().push((context, request));
+        let now = chrono::Utc::now();
+        Ok(rustok_payment::PaymentOrderRefundPage {
+            items: vec![rustok_payment::RefundResponse {
+                id: Uuid::new_v4(),
+                tenant_id: self.tenant_id,
+                payment_collection_id: Uuid::new_v4(),
+                status: "refunded".into(),
+                currency_code: "EUR".into(),
+                amount: Decimal::ONE,
+                reason: None,
+                metadata: json!({}),
+                created_at: now,
+                updated_at: now,
+                refunded_at: Some(now),
+                cancelled_at: None,
+            }],
+            total: 1,
+        })
+    }
+}
+
+#[tokio::test]
+async fn native_refund_summary_uses_selected_owners_only_after_order_admission() {
+    use rustok_api::OptionalAuthContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        StorefrontCheckoutRuntime, read_storefront_order_refunds,
+    };
+    use rustok_customer::{CustomerService, dto::CreateCustomerInput};
+    use rustok_payment::PaymentOrderReadRuntime;
+
+    let db = setup_test_db().await;
+    let order_db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema(&order_db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    seed_tenant(&order_db, tenant_id).await;
+    let owner = Uuid::new_v4();
+    let stranger = Uuid::new_v4();
+    for user_id in [owner, stranger] {
+        CustomerService::new(db.clone())
+            .create_customer(
+                tenant_id,
+                CreateCustomerInput {
+                    user_id: Some(user_id),
+                    email: format!("{user_id}@example.test"),
+                    first_name: None,
+                    last_name: None,
+                    phone: None,
+                    locale: None,
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let customer = CustomerService::new(db.clone())
+        .get_customer_by_user(tenant_id, owner)
+        .await
+        .unwrap();
+    let event_bus = mock_transactional_event_bus();
+    let order = OrderService::new(order_db.clone(), event_bus.clone())
+        .create_order(
+            tenant_id,
+            owner,
+            CreateOrderInput {
+                customer_id: Some(customer.id),
+                currency_code: "EUR".into(),
+                shipping_total: Decimal::ZERO,
+                line_items: vec![CreateOrderLineItemInput {
+                    product_id: None,
+                    variant_id: None,
+                    fulfillment_requirement: OrderLineFulfillmentRequirement::Physical,
+                    shipping_profile_slug: Some("default".into()),
+                    seller_id: None,
+                    sku: Some("REFUND-SCOPE".into()),
+                    title: "Refund scope".into(),
+                    quantity: 1,
+                    unit_price: Decimal::ONE,
+                    metadata: json!({}),
+                }],
+                adjustments: vec![],
+                tax_lines: vec![],
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+
+    let probe = Arc::new(NativeRefundRead {
+        tenant_id,
+        calls: Mutex::new(vec![]),
+    });
+    let host = HostRuntimeContext::new(db.clone()).with_shared_value(
+        CommerceOrderReadRuntime::in_process(order_db, event_bus.clone()),
+    );
+    let runtime = StorefrontCheckoutRuntime::new(db, event_bus).with_host_order_read_port(&host);
+    let tenant = tenant_context(tenant_id);
+    let request = request_context(tenant_id);
+    let auth = |user_id| OptionalAuthContext(Some(auth_context(tenant_id, user_id)));
+    assert!(
+        read_storefront_order_refunds(&runtime, &tenant, &request, auth(owner), order.id)
+            .await
+            .is_err(),
+        "without Payment the runtime must not read local storage"
+    );
+
+    let host = host.with_shared_value(PaymentOrderReadRuntime::new(probe.clone()));
+    let runtime = runtime.with_host_payment_ports(&host);
+    for caller in [auth(stranger), OptionalAuthContext(None)] {
+        assert!(
+            read_storefront_order_refunds(&runtime, &tenant, &request, caller, order.id)
+                .await
+                .is_err()
+        );
+    }
+    let (missing, count) =
+        read_storefront_order_refunds(&runtime, &tenant, &request, auth(owner), Uuid::new_v4())
+            .await
+            .unwrap();
+    assert!(missing.is_empty());
+    assert_eq!(count, 0);
+    assert!(
+        probe.calls.lock().unwrap().is_empty(),
+        "Payment is not read before Order admission"
+    );
+
+    let (refunds, count) =
+        read_storefront_order_refunds(&runtime, &tenant, &request, auth(owner), order.id)
+            .await
+            .unwrap();
+    assert_eq!(refunds.len(), 1);
+    assert_eq!(count, 1);
+    {
+        let calls = probe.calls.lock().unwrap();
+        let [(context, lookup)] = calls.as_slice() else {
+            panic!("expected one Payment lookup");
+        };
+        assert_eq!(lookup.order_id, order.id);
+        assert_eq!(lookup.page, 1);
+        assert_eq!(lookup.per_page, 50);
+        assert_eq!(context.actor.id, owner.to_string());
+        assert_eq!(context.tenant_id, tenant_id.to_string());
+        assert_eq!(context.correlation_id, request.correlation_id);
+    }
+    let foreign_host =
+        host.with_shared_value(PaymentOrderReadRuntime::new(Arc::new(NativeRefundRead {
+            tenant_id: Uuid::new_v4(),
+            calls: Mutex::new(vec![]),
+        })));
+    let foreign_runtime = runtime.with_host_payment_ports(&foreign_host);
+    let foreign =
+        read_storefront_order_refunds(&foreign_runtime, &tenant, &request, auth(owner), order.id)
+            .await
+            .expect_err("a foreign refund must never reach the storefront");
+    assert!(!foreign.retryable());
 }
 
 #[tokio::test]

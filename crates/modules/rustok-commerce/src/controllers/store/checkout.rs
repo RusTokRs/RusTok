@@ -7,7 +7,7 @@ use rustok_api::{
     AuthContext, OptionalAuthContext, PortActor, PortContext, PortError, PortErrorKind,
     RequestContext, TenantContext,
 };
-use rustok_cart::{CartStorefrontReadRequest, in_process_cart_storefront_port};
+use rustok_cart::CartStorefrontReadRequest;
 use rustok_payment::{
     PaymentCollectionCreateOrReuseRequest, ReusablePaymentCollectionByCartRequest,
 };
@@ -200,7 +200,7 @@ pub async fn create_payment_collection(
     let actor_id = super::checkout_actor_id(auth.0.as_ref());
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
-    let cart_storefront_port = in_process_cart_storefront_port(runtime.db_clone());
+    let cart_storefront_port = runtime.cart_storefront_port();
     let cart = cart_storefront_port
         .read_storefront_cart(
             super::storefront_cart_port_context(
@@ -229,10 +229,6 @@ pub async fn create_payment_collection(
         cart,
     )
     .await?;
-    let store_context =
-        super::resolve_context_from_cart_for_db(runtime.db(), tenant.id, &request_context, &cart)
-            .await?;
-
     let read_context = storefront_payment_collection_port_context(
         tenant.id,
         cart.id,
@@ -265,6 +261,14 @@ pub async fn create_payment_collection(
     {
         return Ok((StatusCode::OK, Json(existing)));
     }
+
+    let store_context = crate::StoreContextService::with_optional_region_read_port(
+        runtime.db_clone(),
+        runtime.region_read_port.clone(),
+    )
+    .resolve_cart_context(tenant.id, &cart, &request_context.locale)
+    .await
+    .map_err(|error| super::map_storefront_context_error(error, tenant.id))?;
 
     let command_context = storefront_payment_collection_port_context(
         tenant.id,
@@ -384,6 +388,8 @@ pub async fn complete_cart_checkout(
         runtime.event_bus(),
     )
     .with_product_catalog_read_runtime(runtime.product_catalog_read_runtime())
+    .with_pricing_read_port(runtime.pricing_read_port.clone())
+    .with_region_read_port(runtime.region_read_port.clone())
     .with_stored_channel_admission(runtime.stored_channel_admission.clone());
     let response = crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input_with_product_runtime(
         &storefront_runtime,

@@ -7,7 +7,12 @@ import 'package:go_router/go_router.dart';
 import 'package:rustok_auth_mobile/rustok_auth_mobile.dart';
 import 'package:rustok_blog_mobile/rustok_blog_mobile.dart';
 import 'package:rustok_catalog_mobile/rustok_catalog_mobile.dart';
+import 'package:rustok_forum_mobile/rustok_forum_mobile.dart';
+import 'package:rustok_notifications_mobile/rustok_notifications_mobile.dart';
 import 'package:rustok_order_mobile/rustok_order_mobile.dart';
+import 'package:rustok_pages_mobile/rustok_pages_mobile.dart';
+import 'package:rustok_pricing_mobile/rustok_pricing_mobile.dart';
+import 'package:rustok_profiles_mobile/rustok_profiles_mobile.dart';
 import 'package:rustok_search_mobile/rustok_search_mobile.dart';
 
 import '../app_shell/storefront_context.dart';
@@ -19,11 +24,20 @@ import '../registry/storefront_surface_registry.dart';
 const homePath = '/';
 const catalogPath = '/catalog';
 const productsPath = '/products';
+const shopPath = '/shop';
 const cartPath = '/cart';
 const profilePath = '/profile';
 const accountPath = '/account';
 const checkoutPath = '/checkout';
 const blogPath = '/blog';
+const notificationsPath = '/notifications';
+const profilesPath = '/profiles';
+const pricingPath = '/pricing';
+const forumPath = '/forum';
+const forumCategoryPath = '$forumPath/c';
+const forumTopicPath = '$forumPath/t';
+const pagesPath = '/pages';
+const brandsPath = '/brands';
 const searchPath = '/search';
 const ordersPath = '/orders';
 const storefrontModulesRootPath = '/modules';
@@ -32,10 +46,17 @@ final storefrontRouterProvider = Provider<GoRouter>((ref) => buildStorefrontRout
 
 GoRouter buildStorefrontRouter({StorefrontCatalogRepository? catalogRepository,
   BlogRepository? blogRepository, SearchRepository? searchRepository,
-  OrderRepository? orderRepository, AuthRepository? authRepository, StorefrontCheckoutRepository? checkoutRepository}) {
+  OrderRepository? orderRepository, AuthRepository? authRepository, StorefrontCheckoutRepository? checkoutRepository,
+  NotificationRepository? notificationRepository, ProfilesRepository? profilesRepository,
+  PricingRepository? pricingRepository, ForumRepository? forumRepository,
+  PagesRepository? pagesRepository}) {
   return GoRouter(initialLocation: homePath, routes: [
     ShellRoute(
-      builder: (context, state, child) => Consumer(builder: (context, ref, _) => ProviderScope(
+      builder: (context, state, child) => Consumer(builder: (context, ref, _) {
+        // Member cards require the storefront session (the forum owner
+        // demands `forum_topics:read`), mirroring Next's `if (!token) return`.
+        final authenticated = ref.watch(storefrontSessionProvider).asData?.value != null;
+        return ProviderScope(
         overrides: [
           storefrontCatalogRepositoryProvider.overrideWithValue(catalogRepository ?? ref.watch(hostStorefrontCatalogRepositoryProvider)),
           blogRepositoryProvider.overrideWithValue(blogRepository ?? ref.watch(storefrontBlogRepositoryProvider)),
@@ -43,16 +64,110 @@ GoRouter buildStorefrontRouter({StorefrontCatalogRepository? catalogRepository,
           orderRepositoryProvider.overrideWithValue(orderRepository ?? ref.watch(storefrontOrderRepositoryProvider)),
           authRepositoryProvider.overrideWithValue(authRepository ?? ref.watch(storefrontAuthRepositoryProvider)),
           storefrontCheckoutRepositoryProvider.overrideWithValue(checkoutRepository ?? ref.watch(hostStorefrontCheckoutRepositoryProvider)),
+          notificationRepositoryProvider.overrideWithValue(notificationRepository ?? ref.watch(storefrontNotificationRepositoryProvider)),
+          profilesRepositoryProvider.overrideWithValue(profilesRepository ?? ref.watch(storefrontProfilesRepositoryProvider)),
+          pricingRepositoryProvider.overrideWithValue(pricingRepository ?? ref.watch(storefrontPricingRepositoryProvider)),
+          forumRepositoryProvider.overrideWithValue(forumRepository ?? ref.watch(storefrontForumRepositoryProvider)),
+          pagesRepositoryProvider.overrideWithValue(pagesRepository ?? ref.watch(storefrontPagesRepositoryProvider)),
+          forumAuthenticatedProvider.overrideWithValue(authenticated),
+          blogAuthenticatedProvider.overrideWithValue(authenticated),
         ], child: StorefrontShellPage(child: child),
-      )),
+      );
+      }),
       routes: [
         GoRoute(path: homePath, builder: (context, state) => const StorefrontHomePage()),
         GoRoute(path: catalogPath, redirect: (_, __) => productsPath),
-        GoRoute(path: productsPath, builder: (context, state) => StorefrontCatalogScreen(onOpenCart: () => context.go(cartPath),
-          onOpenProduct: (product) => context.go(storefrontProductPath(product))),
-          routes: [GoRoute(path: ':slug', builder: _productPage)]),
+        GoRoute(path: productsPath, builder: (context, state) {
+          // Web's `/products` rejects a malformed brand selector with notFound().
+          final rawBrandId = state.uri.queryParameters['brand_id'];
+          final brandId = rawBrandId == null ? null : parseStorefrontBrandId(rawBrandId);
+          final rawCategoryId = state.uri.queryParameters['category_id'];
+          final categoryId = rawCategoryId?.trim();
+          if (rawBrandId != null && brandId == null) {
+            return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('Page not found', style: Theme.of(context).textTheme.headlineSmall),
+              const SizedBox(height: 8),
+              const Padding(padding: EdgeInsets.symmetric(horizontal: 24),
+                child: Text("Sorry, the page you are looking for doesn't exist, was removed, or is temporarily unavailable.",
+                  textAlign: TextAlign.center)),
+              const SizedBox(height: 8),
+              TextButton(onPressed: () => context.go(homePath), child: const Text('Storefront Home')),
+            ]));
+          }
+          return StorefrontCatalogScreen(onOpenCart: () => context.go(cartPath),
+            onOpenProduct: (product) => context.go(storefrontProductPath(product)),
+            initialBrandId: brandId,
+            initialBrandSearch: parseStorefrontBrandSearch(state.uri.queryParameters['brand_search']),
+            initialCategoryId: categoryId == null || categoryId.isEmpty ? null : categoryId,
+            onFilterBrand: (nextBrandId) {
+              final params = Map<String, String>.from(state.uri.queryParameters);
+              params.remove('page');
+              if (nextBrandId == null) {
+                params.remove('brand_id');
+              } else {
+                params['brand_id'] = nextBrandId;
+              }
+              context.go(params.isEmpty ? productsPath : '$productsPath?${Uri(queryParameters: params)}');
+            },
+            onBrandSearch: (search) {
+              final params = Map<String, String>.from(state.uri.queryParameters);
+              params.remove('page');
+              if (search.isEmpty) {
+                params.remove('brand_search');
+              } else {
+                params['brand_search'] = search;
+              }
+              context.go(params.isEmpty ? productsPath : '$productsPath?${Uri(queryParameters: params)}');
+            },
+            onFilterCategory: (nextCategoryId) {
+              final params = Map<String, String>.from(state.uri.queryParameters);
+              params.remove('page');
+              if (nextCategoryId == null) {
+                params.remove('category_id');
+              } else {
+                params['category_id'] = nextCategoryId;
+              }
+              context.go(params.isEmpty ? productsPath : '$productsPath?${Uri(queryParameters: params)}');
+            });
+        }, routes: [GoRoute(path: ':slug', builder: _productPage)]),
         GoRoute(path: '/store/products/:slug', builder: _productPage),
         GoRoute(path: '/:locale/store/products/:slug', builder: _productPage),
+        GoRoute(path: shopPath, builder: (context, state) {
+          final openCategory = (String categoryId) =>
+              context.go('$productsPath?category_id=${Uri.encodeComponent(categoryId)}');
+          final openCatalog = () => context.go(productsPath);
+          final openProduct = (StorefrontProductSummary product) =>
+              context.go(storefrontProductPath(product));
+          return ShopScreen(
+            onSearch: (query) => context.go('$searchPath?q=${Uri.encodeComponent(query)}'),
+            onOpenPath: (path) => _openPagePath(context, path),
+            decoration: SectionHomeDecoration(
+              section: 'SHOP',
+              onOpenPath: (path) => _openPagePath(context, path),
+              fallback: ShopCatalogFallback(
+                categories: ShopCategoriesBlock(onOpenCategory: openCategory),
+                newProducts: ShopNewProductsBlock(
+                  count: 8,
+                  categoryId: null,
+                  onOpenProduct: openProduct,
+                  onViewAll: openCatalog,
+                  onOpenPath: (path) => _openPagePath(context, path),
+                ),
+              ),
+              unavailable: (onRetry) => ShopOverviewUnavailable(onRetry: onRetry),
+              shopCatalog: ShopCatalogBlocks(
+                categories: ShopCategoriesBlock(onOpenCategory: openCategory),
+                newProducts: (arrival) => ShopNewProductsBlock(
+                  count: arrival.count,
+                  categoryId: arrival.categoryId,
+                  onOpenProduct: openProduct,
+                  onViewAll: openCatalog,
+                  onOpenPath: (path) => _openPagePath(context, path),
+                ),
+              ),
+            ),
+          );
+        }),
         GoRoute(path: cartPath, builder: (context, state) => StorefrontCartScreen(
           onContinueShopping: () => context.go(productsPath), onStartCheckout: () async {
           final store = ProviderScope.containerOf(context, listen: false).read(storefrontCartIdStoreProvider);
@@ -86,6 +201,91 @@ GoRouter buildStorefrontRouter({StorefrontCatalogRepository? catalogRepository,
             id: state.pathParameters['id'] ?? '', onBack: () => context.go(ordersPath),
             onSignIn: () => context.go(storefrontAccountSignInPath(orderId: state.pathParameters['id'])))),
         ]),
+        GoRoute(path: notificationsPath, builder: (context, state) => NotificationsScreen(
+          onOpenGroup: (groupKey) => context.go('$notificationsPath/${Uri.encodeComponent(groupKey)}'),
+          onSignIn: () => context.go(storefrontAccountSignInPath())), routes: [
+          GoRoute(path: ':groupKey', builder: (context, state) {
+            final groupKey = state.pathParameters['groupKey'] ?? '';
+            if (groupKey.isEmpty) return const Center(child: Text('Invalid notification group'));
+            return NotificationGroupScreen(groupKey: groupKey,
+              onBack: () => context.go(notificationsPath),
+              onOpenRoute: (route) => _openNotificationRoute(context, route),
+              onSignIn: () => context.go(storefrontAccountSignInPath()));
+          }),
+        ]),
+        GoRoute(path: profilesPath, builder: (context, state) => ProfilesScreen(
+          onOpenProfile: (handle) => context.go(storefrontProfilesDetailPath(handle)),
+          onBack: () => context.go(homePath))),
+        GoRoute(path: '$profilesPath/:handle', builder: (context, state) {
+          final handle = state.pathParameters['handle'] ?? '';
+          if (handle.isEmpty) return const Center(child: Text('Invalid profile handle'));
+          return ProfileScreen(handle: handle, onBack: () => context.go(profilesPath),
+            onSignIn: () => context.go(storefrontAccountSignInPath()));
+        }),
+        GoRoute(path: pricingPath, builder: (context, state) => PricingScreen(
+          onBack: () => context.go(homePath))),
+        GoRoute(path: forumPath, builder: (context, state) => ForumScreen(
+          onBack: () => context.go(homePath),
+          onOpenCategory: (categoryId) => context.go('$forumCategoryPath/$categoryId'))),
+        GoRoute(path: '$forumCategoryPath/:categoryId', builder: (context, state) {
+          final categoryId = state.pathParameters['categoryId'] ?? '';
+          if (categoryId.isEmpty) return const Center(child: Text('Invalid category identifier'));
+          return ForumCategoryScreen(
+            categoryId: categoryId,
+            onBack: () => context.go(forumPath),
+            onOpenTopic: (topicId) => context.go('$forumTopicPath/$topicId'),
+            onCreateTopic: () => context.go('$forumCategoryPath/$categoryId/new'));
+        }),
+        GoRoute(path: '$forumCategoryPath/:categoryId/new', builder: (context, state) {
+          final categoryId = state.pathParameters['categoryId'] ?? '';
+          if (categoryId.isEmpty) return const Center(child: Text('Invalid category identifier'));
+          return ForumNewTopicScreen(
+            categoryId: categoryId,
+            onBack: () => context.go('$forumCategoryPath/$categoryId'),
+            onSignIn: () => context.go(storefrontAccountSignInPath()),
+            onCreated: (topicId) => context.go('$forumTopicPath/$topicId'));
+        }),
+        GoRoute(path: '$forumTopicPath/:topicId', builder: (context, state) {
+          final topicId = state.pathParameters['topicId'] ?? '';
+          if (topicId.isEmpty) return const Center(child: Text('Invalid topic identifier'));
+          return ForumTopicScreen(
+            topicId: topicId,
+            onBack: () => context.go(forumPath),
+            onReply: (title) {
+              final query = Uri(queryParameters: <String, String>{'title': title}).query;
+              context.go('$forumTopicPath/$topicId/reply?$query');
+            });
+        }),
+        GoRoute(path: '$forumTopicPath/:topicId/reply', builder: (context, state) {
+          final topicId = state.pathParameters['topicId'] ?? '';
+          if (topicId.isEmpty) return const Center(child: Text('Invalid topic identifier'));
+          return ForumReplyScreen(
+            topicId: topicId,
+            topicTitle: state.uri.queryParameters['title'],
+            onBack: () => context.go('$forumTopicPath/$topicId'),
+            onSignIn: () => context.go(storefrontAccountSignInPath()),
+            onCreated: (createdId) => context.go('$forumTopicPath/$createdId'));
+        }),
+        GoRoute(path: '$pagesPath/:slug', builder: (context, state) {
+          final slug = state.pathParameters['slug'] ?? '';
+          if (slug.isEmpty) return const Center(child: Text('Invalid page identifier'));
+          return PageScreen(
+            slug: slug,
+            onBack: () => context.go(homePath),
+            onOpenPath: (path) => _openPagePath(context, path));
+        }),
+        GoRoute(path: brandsPath, builder: (context, state) => BrandsScreen(
+          onHome: () => context.go(homePath),
+          onOpenBrand: (slug) => context.go('$brandsPath/$slug'))),
+        GoRoute(path: '$brandsPath/:slug', builder: (context, state) {
+          final slug = state.pathParameters['slug'] ?? '';
+          if (slug.isEmpty) return const Center(child: Text('Invalid brand identifier'));
+          return BrandScreen(
+            slug: slug,
+            onHome: () => context.go(homePath),
+            onOpenDirectory: () => context.go(brandsPath),
+            onOpenProduct: (product) => context.go(storefrontProductPath(product)));
+        }),
         GoRoute(path: '/:locale/modules/blog', builder: (context, state) => _canonicalBlogPage(state.uri) ??
           StorefrontModuleSurfacePage(surface: storefrontSurfaceRegistry.resolve('blog'))),
         GoRoute(path: '$storefrontModulesRootPath/:routeSegment', builder: (context, state) {
@@ -93,6 +293,12 @@ GoRouter buildStorefrontRouter({StorefrontCatalogRepository? catalogRepository,
           if (routeSegment == 'blog') {
             final canonical = _canonicalBlogPage(state.uri);
             if (canonical != null) return canonical;
+          }
+          if (routeSegment == 'forum') {
+            // Owner forum producers carry `?category=…&topic=…&reply=…`;
+            // resolve them onto the mounted forum routes.
+            final canonical = storefrontNotificationRoutePath(state.uri.toString());
+            if (canonical != null) return _ModuleRedirect(path: canonical);
           }
           final match = storefrontSurfaceRegistry.resolve(routeSegment);
           return StorefrontModuleSurfacePage(surface: match);
@@ -110,7 +316,9 @@ Widget _productPage(BuildContext context, GoRouterState state) {
       (pathId != null && selectors.single.toLowerCase() != pathId.toLowerCase()))) {
     return const Center(child: Text('Invalid product identifier'));
   }
-  return StorefrontProductScreen(handle: slug, id: selectors?.single ?? pathId, onBack: () => context.go(productsPath));
+  return StorefrontProductScreen(handle: slug, id: selectors?.single ?? pathId, onBack: () => context.go(productsPath),
+    onOpenBrand: (brandId) => context.go('$productsPath?brand_id=$brandId'),
+    onOpenProduct: (product) => context.go(storefrontProductPath(product)));
 }
 
 Widget? _canonicalBlogPage(Uri uri) {
@@ -130,6 +338,9 @@ String? storefrontCheckoutCartReference(Uri uri) {
 }
 
 String storefrontOrderPath(String id) => '$ordersPath/${Uri.encodeComponent(id.trim())}';
+
+/// Profile detail: the handle is encoded as one path segment.
+String storefrontProfilesDetailPath(String handle) => '$profilesPath/${Uri.encodeComponent(handle.trim())}';
 
 String storefrontAccountSignInPath({String? orderId}) => Uri(path: accountPath, queryParameters: {
   'return_to': orderId == null || orderId.trim().isEmpty ? ordersPath : storefrontOrderPath(orderId),
@@ -166,6 +377,56 @@ String? storefrontBlogPath(String slug) {
   return _safeRouteSegment(value) ? '$blogPath/${Uri.encodeComponent(value)}' : null;
 }
 
+/// Forum producers emit `/modules/forum?category=<uuid>&topic=<uuid>&reply=<uuid>`
+/// (rustok-forum `notification_source`). A topic opens its thread, a category
+/// opens its feed, a bare `/modules/forum` opens the overview; a reply
+/// without its topic has no mobile anchor yet and fails closed. Query
+/// values are untrusted: only canonical UUIDs resolve, and an unknown
+/// selector fails closed instead of guessing.
+String? _forumNotificationPath(Uri uri, List<String> segments) {
+  if (segments.length != 1) return null;
+  String? readUuid(String key) {
+    final values = uri.queryParametersAll[key];
+    if (values == null) return null;
+    if (values.length != 1 || !_isUuid(values.single)) return null;
+    return values.single;
+  }
+
+  final topic = readUuid('topic');
+  if (topic != null) return '$forumTopicPath/$topic';
+  final category = readUuid('category');
+  if (category != null) return '$forumCategoryPath/$category';
+  if (uri.queryParameters.containsKey('reply')) return null;
+  if (uri.queryParameters.isEmpty) return forumPath;
+  return null;
+}
+
+/// Pages producers and in-landing links emit `/pages/<slug>`; exactly one
+/// validated slug segment resolves onto the mounted page route and anything
+/// else fails closed.
+String? _pagesNotificationPath(Uri uri, List<String> segments) {
+  if (segments.length != 2) return null;
+  if (uri.queryParameters.isNotEmpty) return null;
+  final slug = segments[1];
+  if (!_safeRouteSegment(slug)) return null;
+  return '$pagesPath/$slug';
+}
+
+/// Routes landing-link targets: the not-found actions use the storefront
+/// roots, in-landing `/…` links go through the shared untrusted-path
+/// resolver, and anything without a mounted route fails closed with a
+/// snackbar instead of navigating blindly.
+void _openPagePath(BuildContext context, String path) {
+  if (path == '/') { context.go(homePath); return; }
+  if (path == '/search') { context.go(searchPath); return; }
+  if (path == '/products' || path.startsWith('/products?')) { context.go(path); return; }
+  if (path == shopPath || path.startsWith('$shopPath?')) { context.go(path); return; }
+  final target = storefrontNotificationRoutePath(path);
+  if (target != null) { context.go(target); return; }
+  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+    content: Text('This link has no mobile route.')));
+}
+
 void _openBlog(BuildContext context, String slug) {
   final path = storefrontBlogPath(slug);
   if (path != null) { context.go(path); return; }
@@ -176,6 +437,49 @@ void _openSearchResult(BuildContext context, SearchItem item) {
   final target = storefrontSearchResultPath(item);
   if (target != null) { context.go(target); return; }
   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('This result has no mobile route.')));
+}
+
+void _openNotificationRoute(BuildContext context, String route) {
+  final target = storefrontNotificationRoutePath(route);
+  if (target != null) { context.go(target); return; }
+  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+    content: Text('This notification target is not available on mobile.')));
+}
+
+/// Maps an owner-provided notification route onto a mounted mobile route.
+/// The route is untrusted input: only root-relative targets whose module
+/// surface is mounted on mobile resolve; everything else fails closed.
+String? storefrontNotificationRoutePath(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty || !value.startsWith('/') || value.startsWith('//') || value.contains('#')) return null;
+  final uri = Uri.tryParse(value);
+  if (uri == null || uri.hasScheme || uri.hasAuthority || uri.hasFragment) return null;
+  final segments = uri.pathSegments.toList();
+  if (segments.isNotEmpty && segments.last.isEmpty) segments.removeLast();
+  if (segments.isEmpty || segments.any((segment) => segment.isEmpty || segment == '.' || segment == '..')) return null;
+  if (RegExp(r'^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$').hasMatch(segments.first)) segments.removeAt(0);
+  if (segments.isNotEmpty && (segments.first == 'modules' || segments.first == 'store')) segments.removeAt(0);
+  if (segments.isEmpty) return null;
+  if (segments.first == 'pages') return _pagesNotificationPath(uri, segments);
+  if (segments.first == 'forum') return _forumNotificationPath(uri, segments);
+  final entityType = switch (segments.first) {
+    'blog' => 'blog_post',
+    'orders' => 'order',
+    'products' => 'product',
+    _ => null,
+  };
+  if (entityType == null) return null;
+  final mapped = storefrontSearchResultPath(SearchItem(id: '', title: '', entityType: entityType, url: value));
+  if (mapped != null) return mapped;
+  if (segments.length == 1 && uri.queryParameters.isEmpty) {
+    return switch (segments.first) {
+      'blog' => blogPath,
+      'orders' => ordersPath,
+      'products' => productsPath,
+      _ => null,
+    };
+  }
+  return null;
 }
 
 bool _openSearchSuggestion(BuildContext context, SearchSuggestion suggestion) {
@@ -246,18 +550,75 @@ String? storefrontSearchResultPath(SearchItem item) {
   return null;
 }
 
-class StorefrontHomePage extends ConsumerWidget {
+class StorefrontHomePage extends ConsumerStatefulWidget {
   const StorefrontHomePage({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<StorefrontHomePage> createState() => _StorefrontHomePageState();
+}
+
+class _StorefrontHomePageState extends ConsumerState<StorefrontHomePage> {
+  PublishedHomePage? _home;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    // Deferred so a synchronous provider failure never calls setState during
+    // mount; the read itself is optional and never fails the home.
+    Future<void>.microtask(_loadHome);
+  }
+
+  /// Mirrors Next's `loadAssignedHome`: gated on the pages module, and a
+  /// missing or unavailable optional landing preserves the built-in
+  /// storefront home instead of an error state.
+  Future<void> _loadHome() async {
+    final pagesEnabled = storefrontSurfaceRegistry.entries
+        .any((entry) => entry.moduleKey == 'rustok_pages');
+    if (!pagesEnabled) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    try {
+      final home = await ref.read(pagesRepositoryProvider).home();
+      if (!mounted) return;
+      setState(() {
+        _home = home;
+        _loading = false;
+      });
+    } catch (_) {
+      // A missing or unavailable optional landing preserves the built-in storefront home.
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(
+        child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()),
+      );
+    }
+    final home = _home;
+    if (home != null) {
+      // An assigned home renders only the landing, like Next's
+      // `if (assigned) { const { landing } = assigned; ... }`.
+      return ListView(key: const Key('home-landing'), padding: const EdgeInsets.all(16), children: [
+        buildLandingView(
+          parseLandingHtml(home.landing.html),
+          onOpenPath: (path) => _openPagePath(context, path),
+        ),
+      ]);
+    }
     final runtime = ref.watch(storefrontRuntimeContextProvider);
     final config = ref.watch(storefrontGraphQlConfigProvider);
     return ListView(children: [
       const ListTile(title: Text('Mobile storefront host'), subtitle: Text('Customer-facing Flutter shell aligned with the existing storefront contract.')),
       _RuntimeContextCard(runtime: runtime, graphqlEndpoint: config.httpUri),
+      const _SurfaceLinkCard(title: 'Shop', subtitle: 'Explore the published shop landing and its category entrances.', icon: Icons.shop_outlined, path: shopPath),
       const _SurfaceLinkCard(title: 'Catalog', subtitle: 'Browse products through the storefront route contract.', icon: Icons.category_outlined, path: productsPath),
       const _SurfaceLinkCard(title: 'Cart', subtitle: 'Prepare checkout without admin/operator affordances.', icon: Icons.shopping_cart_outlined, path: cartPath),
       const _SurfaceLinkCard(title: 'Checkout', subtitle: 'Continue checkout with your current cart.', icon: Icons.lock_outline, path: checkoutPath),
+      const _SurfaceLinkCard(title: 'Brands', subtitle: 'Browse the official brand directory.', icon: Icons.storefront_outlined, path: brandsPath),
       const _StorefrontModuleLinksCard(registry: storefrontSurfaceRegistry),
     ]);
   }
@@ -302,6 +663,10 @@ class _StorefrontModuleLinkTile extends StatelessWidget {
       StorefrontMountedSurfaceKind.catalog => productsPath,
       StorefrontMountedSurfaceKind.cart => cartPath,
       StorefrontMountedSurfaceKind.blog => blogPath,
+      StorefrontMountedSurfaceKind.notifications => notificationsPath,
+      StorefrontMountedSurfaceKind.profiles => profilesPath,
+      StorefrontMountedSurfaceKind.pricing => pricingPath,
+      StorefrontMountedSurfaceKind.forum => forumPath,
       StorefrontMountedSurfaceKind.search => searchPath,
       StorefrontMountedSurfaceKind.order => ordersPath,
       StorefrontMountedSurfaceKind.generic => '$storefrontModulesRootPath/${entry.routeSegment}',
@@ -315,6 +680,10 @@ IconData _iconFor(StorefrontMountedSurfaceKind kind) => switch (kind) {
   StorefrontMountedSurfaceKind.catalog => Icons.category_outlined,
   StorefrontMountedSurfaceKind.cart => Icons.shopping_cart_outlined,
   StorefrontMountedSurfaceKind.blog => Icons.article_outlined,
+  StorefrontMountedSurfaceKind.notifications => Icons.notifications_outlined,
+  StorefrontMountedSurfaceKind.profiles => Icons.people_outlined,
+  StorefrontMountedSurfaceKind.pricing => Icons.price_change_outlined,
+  StorefrontMountedSurfaceKind.forum => Icons.forum_outlined,
   StorefrontMountedSurfaceKind.search => Icons.search,
   StorefrontMountedSurfaceKind.order => Icons.receipt_long_outlined,
   StorefrontMountedSurfaceKind.generic => Icons.extension_outlined,
@@ -324,6 +693,10 @@ String _labelFor(StorefrontMountedSurfaceKind kind) => switch (kind) {
   StorefrontMountedSurfaceKind.catalog => 'package',
   StorefrontMountedSurfaceKind.cart => 'package',
   StorefrontMountedSurfaceKind.blog => 'package',
+  StorefrontMountedSurfaceKind.notifications => 'package',
+  StorefrontMountedSurfaceKind.profiles => 'package',
+  StorefrontMountedSurfaceKind.pricing => 'package',
+  StorefrontMountedSurfaceKind.forum => 'package',
   StorefrontMountedSurfaceKind.search => 'package',
   StorefrontMountedSurfaceKind.order => 'package',
   StorefrontMountedSurfaceKind.generic => 'manifest',
@@ -354,7 +727,8 @@ class _StorefrontAccountPage extends ConsumerWidget {
         if (email.error is RefreshUnconfirmed) return _recovery(context, email.error as RefreshUnconfirmed);
         if (email.asData != null && email.asData!.value == null) return _signIn(context);
         final account = AccountScreen(email: email.asData?.value ?? 'Signed in',
-          onOrders: () => context.go(ordersPath), onSignOut: () async {
+          onOrders: () => context.go(ordersPath),
+          onNotifications: () => context.go(notificationsPath), onSignOut: () async {
             final container = ProviderScope.containerOf(context, listen: false);
             final result = await container.read(signOutCoordinatorProvider).signOut(
               repository: container.read(authRepositoryProvider), store: container.read(storefrontAuthSessionStoreProvider), session: value);
@@ -460,6 +834,10 @@ class StorefrontModuleSurfacePage extends StatelessWidget {
       StorefrontMountedSurfaceKind.catalog => productsPath,
       StorefrontMountedSurfaceKind.cart => cartPath,
       StorefrontMountedSurfaceKind.blog => blogPath,
+      StorefrontMountedSurfaceKind.notifications => notificationsPath,
+      StorefrontMountedSurfaceKind.profiles => profilesPath,
+      StorefrontMountedSurfaceKind.pricing => pricingPath,
+      StorefrontMountedSurfaceKind.forum => forumPath,
       StorefrontMountedSurfaceKind.search => searchPath,
       StorefrontMountedSurfaceKind.order => ordersPath,
       StorefrontMountedSurfaceKind.generic => null,

@@ -47,8 +47,9 @@ pub mod services;
 
 #[cfg(feature = "server")]
 pub use atomic_checkout_guard::{
-    AtomicCartCheckoutBinding, AtomicCartCheckoutHandle, bind_in_process_atomic_cart_checkout,
-    bind_in_process_atomic_cart_checkout_with_pricing, in_process_atomic_cart_checkout_port,
+    AdmittedStorefrontCheckoutCart, AtomicCartCheckoutBinding, AtomicCartCheckoutHandle,
+    StorefrontCheckoutCartBinding, admit_in_process_storefront_checkout_cart,
+    bind_in_process_atomic_cart_checkout, in_process_atomic_cart_checkout_port,
 };
 #[cfg(feature = "server")]
 pub use atomic_checkout_port::{

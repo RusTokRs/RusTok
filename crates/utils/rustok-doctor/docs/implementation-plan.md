@@ -404,13 +404,14 @@ target work and evidence, not functionality that already exists.
   IDs, titles, severity and lexical interpolation in a regression fixture.
   No rule activation or detector removal. Fixture authored, unrun.
   Input main: `6d5e046a2fea92d59561c33ac98ab07805300f7e`.
-- Next implementation task: D04.3 — execute scoped checks and corpus runner,
-  identify representative verified production positives for missing rules,
-  review remaining diagnostic-anchor and semantic deltas, and record per-rule
-  acceptance decisions. Do not infer approval from a ready-for-review row.
-  D04.1/D04.2 scoped verification, D03 real-consumer exit evidence and
-  actual corpus results remain outstanding. The rehearsal is not a
-  production selector, and no rule is approved for cutover.
+- Immediate follow-up: fix the percentage-before-float rule so an
+  explicitly floating divisor such as `100f32` is not treated as an integer
+  divisor; retain coverage for integer divisors. Re-run
+  `cargo test --locked -p rustok-doctor`. Once clean, continue D04.3 —
+  execute scoped checks and the selected corpus runner, review per-rule
+  parity deltas, and record acceptance decisions. D04.1/D04.2 scoped
+  verification, D03 real-consumer exit evidence and actual corpus results
+  remain outstanding. No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Latest implementation slice: D05.2 success-before-mutation CFG preview (see D05; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -645,10 +646,13 @@ remain negative controls. Positive parity fixtures cover assignment,
 same-scope shadow, direct replacement and named decisions. Fixtures
 authored, unrun. Negative parity assertions cover fresh revalidation,
 self-assignment, named-decision recomputation, unknown effects and detached
-replacement. The automatic Doctor job was blocked before compilation or
-tests because `cargo test --locked -p rustok-doctor` detected a pre-existing
-`Cargo.lock` drift; the same `--locked` blocker was present on the
-pre-change main head. No producer switch. D04.2 remains unchecked.
+replacement. The former `--locked` blocker is resolved on main: the
+`icu_list` entry in `Cargo.lock` now includes its missing `serde`
+dependency (lock update `aaa5bae8`). CI run `49729960695` compiled the
+Doctor crate, passed all 276 unit tests and the CLI suite (50 passed, one
+ignored), and passed the other 108 integration tests. One logic integration
+test still exposes a false positive for a `100f32` percentage divisor.
+No producer switch. D04.2 remains unchecked pending a clean rerun.
 
 #### D05.1 — Authority, identity and guarded query facts (13)
 
@@ -1728,3 +1732,280 @@ No compiled/test/benchmark evidence was obtained while authoring this plan.
 The GitHub connector permits source and diff review but the project toolchain
 and checkout are unavailable in that execution context. Do not close pending
 verification until actual execution or maintainer-provided results exist.
+
+## Latest verification checkpoint — 2026-12-16
+
+- CI run `49729960695` on `2836a2a1` ran
+  `cargo test --locked -p rustok-doctor`. The unit suite passed:
+  **276 passed, 0 failed, 1 ignored**. CLI integration passed
+  **50 passed, 0 failed, 1 ignored**; the other integration target passed
+  **108 tests**. The logic integration target passed 29 tests and exposed
+  one false positive in `numeric_business_rules_preserve_explicit_conversions_and_error_handling`.
+- The false positive is `P-RUST-PERCENT-DIVISION-BEFORE-FLOAT` on
+  `(discount_percent / 100f32) as f64`. The rule currently discards the
+  numeric literal suffix returned by `unsigned_literal`, so a floating
+  divisor is treated like integer `100`. Preserve the suffix and reject
+  `f32`/`f64` divisors; keep integer-suffix divisors eligible.
+- The former Cargo.lock drift is resolved: the `icu_list` lock entry now
+  includes `serde` (commit `aaa5bae8`). The Syn 3 guarded-pattern collector
+  and its regression are included in the passing unit suite; no Syn 3 API
+  compile error surfaced in the Doctor build.
+- The two CLI fixture corrections are now verified: strict mode only fails
+  high-confidence findings, and invalid `--diff` reference coverage runs
+  inside a Git repository.
+- Workspace-wide Formatting failed with **818 distinct paths**, including
+  27 Doctor paths. This is not a scoped formatting result; do not mass-format
+  unrelated workspace code. No scoped Doctor-only formatting result exists.
+- At the last poll, Clippy and both workspace Cargo Check jobs were still
+  running. Cargo Deny failed in the prior run on current RustSec advisories
+  and yanked packages, independently of Cargo.lock resolution.
+- No local `cargo`, `rustc`, or `rustfmt` is installed in this execution
+  environment. The separate selected-corpus run and D03 real-consumer exit
+  evidence remain outstanding.
+- Next: fix the floating-divisor false positive, rerun the Doctor suite, then
+  collect the remaining scoped Clippy/check and corpus evidence.
+
+## Numeric literal follow-up — 2026-12-16
+
+- CI run `49729960695` on `2836a2a` completed the Doctor test binaries
+  with: library **276 passed, 0 failed, 1 ignored**; CLI **50 passed,
+  0 failed, 1 ignored**; hygiene examples **108 passed, 0 failed**; logic
+  **29 passed, 1 failed**.
+- The remaining logic failure is a false positive from
+  `P-RUST-PERCENT-DIVISION-BEFORE-FLOAT` on
+  `discount_percent / 100f32`. The AST literal helper accepted the numeric
+  value while ignoring its `f32` suffix; suffix-only float literals can be
+  represented through the integer-literal node. `unsigned_literal` now
+  rejects float suffixes, preserving integer-only divisor detection. The
+  existing regression test remains unchanged.
+- The earlier CLI integration failures are resolved: strict mode intentionally
+  gates only high-confidence findings, and the invalid-revision fixture now
+  initializes a temporary Git repository before testing `rev-parse`.
+- The selected-corpus runner
+  `compare_selected_repository_corpus` remains unexecuted and is still the
+  next acceptance step after the complete package suite is green.
+- Workspace Formatting continues to report 7,676 rustfmt diff hunks. Stable,
+  Rust 1.100.1 and Clippy jobs from this run were still executing at this
+  checkpoint; no result is claimed.
+
+## Selected corpus CI invocation — 2026-12-16
+
+- The complete package suite is green on `33b1e28`: library **276 passed,
+  0 failed, 1 ignored**; CLI **50 passed, 0 failed, 1 ignored**; hygiene
+  examples **108 passed, 0 failed**; logic **30 passed, 0 failed**.
+- The ignored `compare_selected_repository_corpus` test is now invoked as a
+  separate step in the existing Doctor CI job on pushes to `main` only.
+  Ordinary pull-request CI retains its existing runtime. No new workflow or
+  dependency is introduced.
+- This corpus run is observation-only: inspect per-file findings, blockers,
+  and per-rule parity deltas in its log before accepting D04.3. A successful
+  process exit alone does not complete the stage.
+- Formatting remains blocked by 7,676 repository-wide rustfmt diffs; no
+  mass-formatting was applied. Stable, Rust 1.100.1, and Clippy checks from
+  run `49730510090` were still in progress at this checkpoint.
+
+## Selected corpus results and Syn 3 verification — 2026-12-16
+
+- CI run `49731012495` on `fbd0b6a8` completed the dedicated RusToK Doctor job
+  successfully under Rust `1.100.1` with `RUSTFLAGS=-Dwarnings`.
+  Library tests: **276 passed, 0 failed, 1 ignored**; CLI: **50 passed,
+  0 failed, 1 ignored**; hygiene examples: **108 passed, 0 failed**;
+  logic: **30 passed, 0 failed**.
+- `cargo test --locked -p rustok-doctor` compiles the crate against workspace
+  Syn `3.0.10`. The guarded-pattern collector using `syn::Pat::Guard` and
+  its regression test are included in this passing build. No remaining Syn 3
+  compile incompatibility was observed in the Doctor package.
+- The former lockfile drift is resolved and verified by the same
+  `--locked` build: the `icu_list` entry in `Cargo.lock` includes its
+  `serde` dependency (lock update `aaa5bae8`).
+- The observation-only `compare_selected_repository_corpus` run completed
+  for all 15 selected files. No file had a parse failure or invalid comparison.
+  Across the nine D04 rules (eight validation and one SQL) there were no shared, legacy-only, unassessed, or
+  preview-only keys. The SQL migration file had 25 excluded SQL occurrences.
+- Coverage is not ready for acceptance: validation preview is incomplete in
+  `consumers.rs`, `idempotency.rs`, `migration.rs`,
+  `category_presentation.rs`, and `owner_category_sync.rs`; SQL preview is
+  incomplete in `migration.rs`. Every one of the nine rules remains blocked
+  by the absence of a non-control shared positive. The validation rules also
+  remain blocked by five incomplete files; SQL remains blocked by the one
+  incomplete migration file. This is not evidence of parity or production
+  readiness. No producer switch or production activation is approved.
+- D04.2 remains unchecked: the package tests are green, but a separate
+  `cargo check -p rustok-doctor`, scoped Doctor Clippy, and the repository
+  remediation gate have not been confirmed. Workspace-wide check and Clippy
+  failures are not substitutes: the observed failures include an unused
+  `TransactionTrait` import in `rustok-channel` and a
+  `collapsible_if` lint in `rustok-notifications`, outside this task.
+- Workspace Formatting still reports 818 paths, including 27 Doctor paths;
+  this is not a scoped Doctor formatting result. Do not mass-format the
+  workspace or unrelated modules.
+- Next: expose stage-level reasons for validation/SQL incompleteness in the
+  observation report, then add representative non-control source files with
+  real legacy positives. Review every delta before changing any resource limit,
+  approving a rule, or changing the production producer.
+
+## Incompleteness attribution — 2026-12-16
+
+- The internal comparison report now retains stage labels for each incomplete
+  validation or SQL observation; the selected-corpus report aggregates them by
+  rule. Labels identify the existing failing stage, not a confirmed root cause
+  within the solver. Source-map and span failures remain separately visible.
+- Existing fail-closed group-level completeness, corpus acceptance blockers,
+  resource limits, and production producer selection remain unchanged.
+- Regression assertions cover guarded receivers, result lifecycle, replaced
+  results, malformed source, unsupported format analysis and format budget
+  exhaustion. These changes require a fresh scoped test and corpus run; no
+  execution result is claimed here. D04.2 and D04.3 remain open.
+
+## Coverage projection relevance — 2026-12-17
+
+- CI run `50018829566`, Doctor job `154186746942` on `1ca415d`,
+  passed the locked package suite (277 library, 50 CLI, 108 hygiene and
+  30 logic tests; 465 total, two ignored) and the separate 15-file corpus
+  observation. The new-hygiene gate was skipped, not verified.
+- All five incomplete validation files reported unresolved condition
+  receivers. The migration additionally reported ordered-target and
+  lifecycle incompleteness; SQL reported unresolved local-path arguments.
+  No solver exhaustion was reported by the two instrumented consumers.
+  All nine rules still lack non-control shared positives.
+- An unresolved guard used to mark the entire file incomplete even when
+  no modeled, structurally eligible sink existed in its execution root.
+  The guarded projection now checks dominance and direct-return ownership
+  before attributing unresolved guard incompleteness. Unresolved receiver
+  sinks, possible pairs, graph errors and solver/discovery failures remain
+  conservative. No field identity, alias or value proof is inferred.
+- New regression cases cover isolated guards, non-dominating guards, a
+  detached return and a direct return with unresolved receiver. The existing
+  unresolved guard/unwrap pair remains incomplete. Fresh CI/corpus evidence
+  is required before reporting a coverage improvement; D04.2 and D04.3
+  remain open. No production switch or budget change is approved.
+
+## Guard exit relevance — 2026-12-17
+
+- CI run `50021079935` on `8607ace`, Doctor job `154194694592`, passed
+  the locked package suite: library 279, CLI 50, hygiene 108 and logic 30
+  tests passed (467 total; two ignored). The selected 15-file corpus
+  observation also completed. The new-hygiene gate was skipped.
+- The guarded-validation incomplete-file count fell from five to four after
+  the previous change. Remaining validation stages are all
+  `guarded-condition-receiver-unresolved` in consumers, idempotency,
+  migration and owner-category-sync; SQL still reports one unresolved local
+  path in migration. All nine D04 rules remain blocked by no non-control
+  shared positive.
+- Inspection found that the generic guarded-receiver visitor treated every
+  direct Result-return sink as relevant to every Option/Result predicate,
+  while the consumer emits inverted-result findings only for `is_ok` and
+  `is_err`. The guard contract now carries explicit direct-exit eligibility;
+  `is_some`/`is_none` remain eligible for unwrap/expect receiver pairing,
+  but cannot create irrelevant direct-return incompleteness.
+- Added regression coverage for unresolved field guards followed by direct
+  `Err` returns under `is_some` and `is_none`; the existing direct
+  `is_err`/return pair remains incomplete. No field identity, type, alias or
+  value proof is inferred. Await fresh CI and corpus output before claiming
+  further coverage improvement. D04.2 and D04.3 remain open; no production
+  producer switch is approved.
+
+## Query budget accounting — 2026-12-17
+
+- CI run `50038573957`, Doctor job `154254492155`, passed on
+  `a864edd`: library 279, CLI 50, hygiene 108 and logic 30 tests passed
+  (467 total; two ignored). The selected corpus reduced validation
+  incompleteness to one file. Only `migration.rs` remains incomplete for
+  `ordered-targets` and `result-lifecycle`; SQL retains one
+  `completed-call-unresolved-local-path` stage in the same file. The
+  new-hygiene gate was skipped.
+- Both ordered-target and result-lifecycle projections charged 129 units for
+  every CFG node, including nodes on which no rule selector or bounded AST
+  peel was called. Their shared query budget is 500,000; this blanket charge
+  can exhaust on a large migration file before meaningful pair queries.
+- Refined accounting to charge one unit for node traversal and charge the
+  bounded 128-unit allowance only when a selector, pattern walk, or selected
+  call-expression walk actually runs. Compatible-guard callbacks retain a
+  separate bounded allowance. No budget ceiling was raised or analysis path
+  skipped. The first regression fixture used too many local declarations and
+  hit the separate retained-fact cap; it has been replaced with discarded
+  literal statements to isolate query accounting without retained facts.
+  Fresh CI and corpus evidence is required to confirm the migration stages
+  clear; SQL's unresolved local path remains separate.
+
+## SQL local-origin diagnosis — 2026-12-17
+
+- CI run `50041049120`, Doctor job `154263239994`, passed on
+  `3b487b0`: library 280, CLI 50, hygiene 108 and logic 30 tests passed
+  (468 total; two ignored). The selected corpus now reports zero validation
+  incomplete files. SQL still has one `completed-call-unresolved-local-path`
+  stage in `migration.rs`; the new-hygiene gate was skipped.
+- The remaining SQL blocker has not been attributed to a specific sink yet.
+  Added focused probes for a tuple-destructured static SQL literal and a
+  static string-array loop. These distinguish safe literal origins from
+  genuinely unresolved dynamic SQL before changing the SQL selector or
+  weakening fail-closed behavior.
+- The first probe-only CI attempt caught test-harness issues (the preview
+  type is intentionally not `Debug`, and the second tuple field is unused);
+  assertions now use fixed messages and the unused binding is underscored.
+- The tuple-destructuring and named static-array probes passed on CI. A
+  minimal `&str` function-parameter probe did not reproduce the incomplete
+  stage; the earlier attribution to `postgres_table_lock` was incorrect and
+  is withdrawn. The migration also contains direct literal-array loops, so a
+  focused probe now isolates that shape. Keep the SQL stage fail-closed until
+  the actual source is identified; do not suppress unresolved local paths.
+- The named static-array and direct literal-array probes passed in synchronous
+  snippets, but the migration uses async calls with `.await?`. The probes now
+  mirror that async call shape. A minimal `unreachable!()` match fallback did
+  not reproduce the blocker and its probe was removed. The actual unresolved
+  path is still unidentified; no suppression or behavior change is justified.
+
+## SQL unresolved-path locations — 2026-12-17
+
+- Added a diagnostic-only source-location channel for unresolved direct SQL
+  path operands. It records verified original line numbers alongside the
+  existing `completed-call-unresolved-local-path` stage; it does not change
+  candidate selection, completeness, budgets, or fail-closed behavior.
+- The selected-corpus report now prints the unresolved SQL line numbers so
+  the remaining migration blocker can be attributed to its exact call site
+  before any semantic or resource-limit change is considered.
+- The first diagnostic CI compile exposed two missed internal re-exports and
+  the existing validation-preview caller of `visit_completed_calls`. Restored
+  that compatibility wrapper and re-exported both visitor variants; SQL alone
+  uses the detailed source-span variant.
+
+## Test-only completed-call compatibility — 2026-12-17
+
+- The latest Doctor job on `34621cd` stopped at compile time before tests
+  or corpus comparison: the legacy `visit_completed_calls` wrapper and its
+  re-exports were unused in the production library build. Its only remaining
+  consumer is the `cfg(test)` validation-preview fixture; the production SQL
+  path uses `visit_completed_calls_with_unresolved`.
+- Restricted the compatibility wrapper and both internal re-exports to
+  `cfg(test)`. This preserves the validation fixture while removing an
+  unused production API; SQL selection, unresolved-path reporting, budgets
+  and fail-closed completeness are unchanged.
+- Await the next scoped Doctor CI run before treating the diagnostic corpus
+  output as verified.
+
+## SQL module-constant attribution — 2026-12-17
+
+- CI on `eb98e7f` passed the Doctor package tests (284 library, 50 CLI,
+  108 hygiene and 30 logic tests; 472 passed, two ignored) and completed the
+  selected 15-file corpus observation. Validation has zero incomplete files.
+  SQL remains incomplete only in `migration.rs`, with one
+  `completed-call-unresolved-local-path` stage and 36 reported source lines.
+  The new-hygiene gate was skipped.
+- Inspection of all 36 lines found that every operand is a direct reference
+  to a file-level `const NAME: &str` initialized by a string literal. These
+  are immutable static SQL definitions, not unresolved local variables.
+  The current path diagnostic conflates them with unknown/captured operands.
+- Added a narrow rule-owned unbound-path proof: only an exact single-segment
+  reference to a file-local, attribute-free `const &str` with a direct string
+  literal initializer can be treated as known, and only when the root-local
+  binding resolver reports `Unbound`. Local shadows still use their local
+  data-flow facts; captured or conditional/unknown paths remain incomplete.
+  No aliases, imported constants, type inference or runtime values are
+  inferred. Added regression coverage for static constants, a dynamic local
+  shadow with the same name, a local item shadow, and a captured shadow.
+  Local block `const`/`static` declarations and `use` aliases with matching
+  names disable the exemption; inline modules and wildcard imports also
+  retain fail-closed behavior.
+- Await fresh CI and corpus evidence. SQL and all eight validation rules remain
+  blocked by the absence of non-control shared positives; no producer switch
+  or production activation is approved.

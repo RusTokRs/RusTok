@@ -36,7 +36,12 @@ pub enum StoreContextError {
     #[error("tenant boundary `{code}` failed: {message}")]
     TenantBoundary { code: String, message: String },
     #[error("region boundary `{code}` failed: {message}")]
-    RegionBoundary { code: String, message: String },
+    RegionBoundary {
+        code: String,
+        message: String,
+        kind: PortErrorKind,
+        retryable: bool,
+    },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
 }
@@ -44,18 +49,25 @@ pub enum StoreContextError {
 pub struct StoreContextService {
     tenant_read_port: Arc<dyn TenantReadPort>,
     tenant_locale_policy_port: Arc<dyn TenantLocalePolicyPort>,
-    region_read_port: Arc<dyn RegionReadPort>,
+    region_read_port: Option<Arc<dyn RegionReadPort>>,
 }
 
 impl StoreContextService {
     pub fn new(db: sea_orm::DatabaseConnection, region_read_port: Arc<dyn RegionReadPort>) -> Self {
+        Self::with_optional_region_read_port(db, Some(region_read_port))
+    }
+
+    pub(crate) fn with_optional_region_read_port(
+        db: sea_orm::DatabaseConnection,
+        region_read_port: Option<Arc<dyn RegionReadPort>>,
+    ) -> Self {
         let (tenant_read_port, tenant_locale_policy_port) =
             rustok_tenant::in_process_tenant_storefront_ports(db);
-        Self::with_ports(
+        Self {
             tenant_read_port,
             tenant_locale_policy_port,
             region_read_port,
-        )
+        }
     }
 
     pub fn with_ports(
@@ -66,7 +78,7 @@ impl StoreContextService {
         Self {
             tenant_read_port,
             tenant_locale_policy_port,
-            region_read_port,
+            region_read_port: Some(region_read_port),
         }
     }
 
@@ -74,6 +86,27 @@ impl StoreContextService {
     pub async fn load_tenant_default_locale(&self, tenant_id: Uuid) -> StoreContextResult<String> {
         let (default_locale, _) = self.load_tenant_locale_context(tenant_id).await?;
         Ok(default_locale)
+    }
+
+    pub(crate) async fn resolve_cart_context(
+        &self,
+        tenant_id: Uuid,
+        cart: &crate::dto::CartResponse,
+        request_locale: &str,
+    ) -> StoreContextResult<StoreContextResponse> {
+        self.resolve_context(
+            tenant_id,
+            ResolveStoreContextInput {
+                region_id: cart.region_id,
+                country_code: cart.country_code.clone(),
+                locale: cart
+                    .locale_code
+                    .clone()
+                    .or_else(|| Some(request_locale.to_owned())),
+                currency_code: Some(cart.currency_code.clone()),
+            },
+        )
+        .await
     }
 
     #[instrument(skip(self, input), fields(tenant_id = %tenant_id))]
@@ -150,6 +183,13 @@ impl StoreContextService {
         );
         let projection = self
             .region_read_port
+            .as_deref()
+            .ok_or_else(|| {
+                map_region_port_error(PortError::unavailable(
+                    "commerce.storefront_region_provider_missing",
+                    "Storefront Region provider is unavailable",
+                ))
+            })?
             .read_region(
                 context,
                 RegionReadRequest {
@@ -168,6 +208,14 @@ impl StoreContextService {
             ));
         }
         if let Some(region) = &region {
+            if region.tenant_id != tenant_id || region.id.is_nil() {
+                return Err(StoreContextError::RegionBoundary {
+                    code: "commerce.region_projection_scope_mismatch".into(),
+                    message: "Region owner returned an invalid tenant or region identity".into(),
+                    kind: PortErrorKind::InvariantViolation,
+                    retryable: false,
+                });
+            }
             if input.region_id.is_some_and(|id| region.id != id) {
                 return Err(StoreContextError::Validation(
                     "Region owner returned another region".into(),
@@ -285,6 +333,8 @@ fn map_region_port_error(error: PortError) -> StoreContextError {
     StoreContextError::RegionBoundary {
         code: error.code,
         message: error.message,
+        kind: error.kind,
+        retryable: error.retryable,
     }
 }
 

@@ -42,8 +42,8 @@ const forbidText = (source, value, label) => {
 const countText = (source, value) => source.split(value).length - 1;
 
 for (const marker of [
-  "mod legacy {",
-  'include!("storefront_checkout_runtime.rs");',
+  '#[path = "storefront_checkout_runtime.rs"]',
+  "mod legacy;",
   "pub struct StorefrontCheckoutRuntimeError {",
   "message: &'static str",
   "code: &'static str",
@@ -197,6 +197,53 @@ for (const marker of [
     `${paths.legacy}: unchanged private compatibility source`,
   );
 }
+
+for (const marker of [
+  "shared_get::<Arc<dyn CartStorefrontPort>>()",
+  "runtime.cart_storefront_port()?",
+  ".read_storefront_cart(context, CartStorefrontReadRequest { cart_id })",
+  "cart.id != cart_id || cart.tenant_id != tenant_id",
+  '"commerce.storefront_cart_provider_missing"',
+]) {
+  requireText(legacy, marker, `${paths.legacy}: selected Cart or fail-closed admission`);
+}
+for (const marker of ["in_process_cart_storefront_port(", "in_process_cart_checkout_port("]) {
+  forbidText(legacy, marker, `${paths.legacy}: no native storefront Cart fallback`);
+}
+for (const [source, path] of [[paymentNative, paths.paymentNative], [fulfillmentNative, paths.fulfillmentNative]]) {
+  requireText(source, ".with_host_cart_storefront_port(&runtime_ctx)", `${path}: host Cart selection`);
+}
+
+requireText(
+  paymentNative,
+  ".with_host_payment_ports(&runtime_ctx)",
+  `${paths.paymentNative}: host Payment selection`,
+);
+requireText(
+  paymentNative,
+  ".with_host_order_read_port(&runtime_ctx)",
+  `${paths.paymentNative}: host Order selection for refunds`,
+);
+for (const [operation, end, required] of [
+  ["read_storefront_payment_collection", "read_storefront_order_refunds", "read_reusable_payment_collection("],
+  ["read_storefront_order_refunds", "create_storefront_payment_collection", ".list_refunds_by_order("],
+  ["create_storefront_payment_collection", "select_storefront_shipping_option", ".create_or_reuse_collection("],
+]) {
+  const start = legacy.indexOf(`pub async fn ${operation}(`);
+  const finish = legacy.indexOf(`pub async fn ${end}(`, start);
+  const source = legacy.slice(start, finish);
+  requireText(source, required, `${operation}: Payment owner operation`);
+  forbidText(source, "PaymentService::new(", `${operation}: no embedded Payment fallback`);
+  forbidText(source, "OrderService::new(", `${operation}: no embedded Order fallback`);
+}
+for (const marker of [
+  "shared_get::<PaymentCartReadRuntime>()",
+  "shared_get::<PaymentCollectionRuntime>()",
+  "shared_get::<PaymentOrderReadRuntime>()",
+  "shared_get::<crate::graphql_runtime::CommerceOrderReadRuntime>()",
+  "collection.cart_id != Some(cart.id)",
+  "collection.tenant_id != cart.tenant_id",
+]) requireText(legacy, marker, `${paths.legacy}: selected Payment and scoped response`);
 
 for (const marker of [
   "map_owner_runtime_error(",

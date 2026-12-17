@@ -347,6 +347,11 @@ const generatedMobileManifest = <MobileModuleEntry>[
         navLabel: 'All Pages',
       ),
       MobileChildPage(
+        subpath: 'homepages',
+        title: 'Homepages',
+        navLabel: 'Homepages',
+      ),
+      MobileChildPage(
         subpath: 'new',
         title: 'Add Page',
         navLabel: 'Add Page',

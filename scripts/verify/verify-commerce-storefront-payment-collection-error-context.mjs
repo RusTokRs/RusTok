@@ -41,6 +41,16 @@ const route = between(
   '/// Complete storefront cart checkout',
   'payment collection route',
 );
+const reuseReturn = route.indexOf('return Ok((StatusCode::OK, Json(existing)));');
+const regionResolve = route.indexOf('.resolve_cart_context(');
+const createCommand = route.indexOf('.create_or_reuse_collection(');
+if (!(reuseReturn >= 0 && reuseReturn < regionResolve && regionResolve < createCommand)) {
+  failures.push('payment preparation: reuse must skip Region, and a new collection must resolve Region before creation');
+}
+for (const fallback of ['in_process_region_read_port(', 'RegionService::new(', 'resolve_context_from_cart_for_db(']) {
+  forbidText(route, fallback, 'payment Region local fallback');
+}
+
 const mapper = checkout.slice(checkout.indexOf('fn payment_collection_error_policy('));
 
 for (const [value, label] of [
@@ -64,11 +74,12 @@ for (const [value, label] of [
 for (const [value, label] of [
   ['super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;', 'storefront channel guard'],
   ['super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;', 'customer resolution'],
-  ['in_process_cart_storefront_port(runtime.db_clone())', 'cart storefront port'],
-  ['super::ensure_store_cart_access(&cart, customer_id)?;', 'cart access guard'],
+  ['runtime.cart_storefront_port()', 'cart storefront port'],
+  ['super::ensure_store_cart_access(&cart, customer_id, auth.0.as_ref())?;', 'cart access guard'],
   ['super::ensure_cart_allows_payment_collection(&cart)?;', 'payment collection lifecycle guard'],
   ['super::reprice_storefront_cart_line_items_for_db(', 'cart repricing'],
-  ['super::resolve_context_from_cart_for_db(runtime.db(), tenant.id, &request_context, &cart)', 'store context resolution'],
+  ['runtime.region_read_port.clone()', 'host-selected Region'],
+  ['.resolve_cart_context(tenant.id, &cart, &request_context.locale)', 'store context resolution'],
   ['ReusablePaymentCollectionByCartRequest { cart_id: cart.id }', 'owner reusable request'],
   ['runtime\n        .payment_cart_read_port()', 'host-selected reusable read port'],
   ['.find_reusable_collection_by_cart(', 'owner reusable lookup'],

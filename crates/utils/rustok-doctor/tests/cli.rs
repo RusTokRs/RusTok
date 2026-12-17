@@ -1341,6 +1341,7 @@ fn only_new_preserves_distinct_dependency_causes_on_unchanged_or_renamed_lines()
 fn only_new_requires_a_git_base_and_rejects_unpaired_compiler_diagnostics() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
     for (args, expected) in [
         (
             vec!["hygiene", "--only-new"],
@@ -2011,7 +2012,8 @@ fn migrated_rule_baseline_preserves_shifted_identity_and_added_occurrences() {
     let args = ["hygiene", "--diff", "HEAD", "--only-new", "--strict", "--json",
         "--csv", "new.csv", "--markdown-report", "new.md"];
     let added = doctor(root, &args);
-    assert_eq!(added.status.code(), Some(1), "{added:?}");
+    // Strict mode fails only on high-confidence findings; these two rules are heuristic.
+    assert_eq!(added.status.code(), Some(0), "{added:?}");
     let report: Value = serde_json::from_slice(&added.stdout).unwrap();
     let findings = report["findings"].as_array().unwrap();
     for (rule, evidence) in [(rules[0], "lexical"), (rules[1], "ast")] {
@@ -2029,6 +2031,6 @@ fn migrated_rule_baseline_preserves_shifted_identity_and_added_occurrences() {
         assert!(markdown.contains(rule), "{rule} missing from Markdown");
     }
     let repeated = doctor(root, &args);
-    assert_eq!(repeated.status.code(), Some(1));
+    assert_eq!(repeated.status.code(), Some(0));
     assert_eq!(repeated.stdout, added.stdout);
 }

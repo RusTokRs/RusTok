@@ -68,6 +68,20 @@ impl CheckoutPlanBuilder {
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
     ) -> Self {
+        Self::with_selected_region(
+            db,
+            Some(region_read_port),
+            inventory_availability_port,
+            product_catalog_read_port,
+        )
+    }
+
+    pub(crate) fn with_selected_region(
+        db: DatabaseConnection,
+        region_read_port: Option<Arc<dyn rustok_region::RegionReadPort>>,
+        inventory_availability_port: Arc<dyn InventoryReservationPort>,
+        product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
+    ) -> Self {
         Self {
             db: db.clone(),
             stored_channel_admission: Some(
@@ -79,7 +93,7 @@ impl CheckoutPlanBuilder {
                 db.clone(),
             ),
             shipping_option_read_port: in_process_shipping_option_read_port(db.clone()),
-            context_service: StoreContextService::new(db, region_read_port),
+            context_service: StoreContextService::with_optional_region_read_port(db, region_read_port),
         }
     }
 
@@ -189,7 +203,20 @@ impl CheckoutPlanBuilder {
                 },
             )
             .await
-            .map_err(stage_error("resolve_context"))?;
+            .map_err(|error| match error {
+                super::StoreContextError::RegionBoundary {
+                    kind, retryable, ..
+                } => {
+                    CheckoutError::BoundaryFailure {
+                        stage: "resolve_context",
+                        kind,
+                        code: "commerce.checkout_region_read_failed".into(),
+                        message: "Checkout regional context could not be resolved".into(),
+                        retryable,
+                    }
+                }
+                other => stage_error("resolve_context")(other),
+            })?;
         self.validate_delivery_groups(
             tenant_id,
             actor_id,

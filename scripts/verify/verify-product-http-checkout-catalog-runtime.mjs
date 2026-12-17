@@ -54,11 +54,14 @@ const plan = read(planPath);
 for (const marker of [
   "product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime",
   "shared_get::<rustok_product::ProductCatalogReadRuntime>()",
-  "Commerce HTTP routes require ProductCatalogReadRuntime in HostRuntimeContext",
   "fn product_catalog_read_runtime(&self)",
   "self.product_catalog_read_runtime.clone()",
 ]) {
   requireText(runtime, marker, "Commerce HTTP runtime");
+}
+
+if (!/\.shared_get::<rustok_product::ProductCatalogReadRuntime>\(\)\s*\.ok_or\(\s*CommerceControllerError::MissingHostDependency\(\s*"ProductCatalogReadRuntime"\s*,?\s*\)\s*,?\s*\)\?/.test(runtime)) {
+  failures.push("Commerce HTTP runtime must require the host-selected ProductCatalogReadRuntime");
 }
 
 const handlerBody = findFunctionBody(checkout, "complete_cart_checkout");

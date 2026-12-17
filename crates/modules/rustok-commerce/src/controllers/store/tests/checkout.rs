@@ -277,7 +277,7 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         .variants
         .first()
         .expect("published product must include variant");
-    let app = commerce_transport_router(test_app_context(db), tenant);
+    let app = commerce_transport_router(test_app_context(db.clone()), tenant.clone());
 
     let create_cart_response = app
         .clone()
@@ -300,6 +300,10 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         .await
         .expect("create cart request should succeed");
     assert_eq!(create_cart_response.status(), StatusCode::CREATED);
+    let token = create_cart_response.headers()[rustok_cart::GUEST_CART_TOKEN_HEADER]
+        .to_str()
+        .expect("guest cart token")
+        .to_owned();
     let create_cart_body = to_bytes(create_cart_response.into_body(), usize::MAX)
         .await
         .expect("create cart body should read");
@@ -408,26 +412,38 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
     assert_eq!(options.len(), 1);
     assert_eq!(options[0]["id"], json!(shipping_option.id));
 
+    let mut runtime_without_region = test_app_context(db.clone());
+    runtime_without_region.region_read_port = None;
+    let without_region = commerce_transport_router(runtime_without_region, tenant)
+        .with_guest_cart_token(token);
+    let payment_request = || {
+        Request::builder()
+            .method("POST")
+            .uri("/store/payment-collections")
+            .header("content-type", "application/json")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .header("x-medusa-locale", "de")
+            .body(Body::from(
+                json!({
+                    "cart_id": cart_id,
+                    "metadata": { "source": "store-checkout-flow-payment" }
+                })
+                .to_string(),
+            ))
+            .expect("request")
+    };
+    let refused_payment = without_region
+        .clone()
+        .oneshot(payment_request())
+        .await
+        .expect("missing Region should fail before the Payment command");
+    assert_eq!(refused_payment.status(), StatusCode::SERVICE_UNAVAILABLE);
+
     let payment_collection_response = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/store/payment-collections")
-                .header("content-type", "application/json")
-                .header("X-Tenant-ID", tenant_id.to_string())
-                .header("x-medusa-locale", "de")
-                .body(Body::from(
-                    json!({
-                        "cart_id": cart_id,
-                        "metadata": { "source": "store-checkout-flow-payment" }
-                    })
-                    .to_string(),
-                ))
-                .expect("request"),
-        )
+        .oneshot(payment_request())
         .await
-        .expect("create payment collection request should succeed");
+        .expect("selected Region should allow creating the payment collection");
     let payment_collection_status = payment_collection_response.status();
     let payment_collection_body = to_bytes(payment_collection_response.into_body(), usize::MAX)
         .await
@@ -461,26 +477,49 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         json!("checkout@example.com")
     );
 
+    let reused = without_region
+        .clone()
+        .oneshot(payment_request())
+        .await
+        .expect("reusing a collection does not require Region");
+    assert_eq!(reused.status(), StatusCode::OK);
+    let reused: serde_json::Value =
+        serde_json::from_slice(&to_bytes(reused.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(reused["id"], payment_collection["id"]);
+
+    let complete_request = || {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/store/carts/{cart_id}/complete"))
+            .header("content-type", "application/json")
+            .header("idempotency-key", "store-checkout-flow-complete")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .body(Body::from(
+                json!({
+                    "create_fulfillment": false,
+                    "metadata": { "source": "store-checkout-flow-complete" }
+                })
+                .to_string(),
+            ))
+            .expect("request")
+    };
+    let refused = without_region
+        .clone()
+        .oneshot(complete_request())
+        .await
+        .expect("missing Region should give an HTTP response");
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let locked_cart = rustok_cart::CartService::new(db)
+        .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
+        .await
+        .expect("the admitted Cart keeps its atomic checkout lock");
+    assert_eq!(locked_cart.status, "checking_out");
+
     let complete_checkout_response = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/store/carts/{cart_id}/complete"))
-                .header("content-type", "application/json")
-                .header("idempotency-key", "store-checkout-flow-complete")
-                .header("X-Tenant-ID", tenant_id.to_string())
-                .body(Body::from(
-                    json!({
-                        "create_fulfillment": false,
-                        "metadata": { "source": "store-checkout-flow-complete" }
-                    })
-                    .to_string(),
-                ))
-                .expect("request"),
-        )
+        .oneshot(complete_request())
         .await
-        .expect("complete checkout request should succeed");
+        .expect("restoring Region should complete the same checkout");
     let complete_checkout_status = complete_checkout_response.status();
     let complete_checkout_body = to_bytes(complete_checkout_response.into_body(), usize::MAX)
         .await
@@ -529,26 +568,10 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
     assert!(completed["fulfillment"].is_null());
 
     // Verify replay with the same Idempotency-Key returns the existing completed order (Defect 2)
-    let replay_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/store/carts/{cart_id}/complete"))
-                .header("content-type", "application/json")
-                .header("idempotency-key", "store-checkout-flow-complete")
-                .header("X-Tenant-ID", tenant_id.to_string())
-                .body(Body::from(
-                    json!({
-                        "create_fulfillment": false,
-                        "metadata": { "source": "store-checkout-flow-complete" }
-                    })
-                    .to_string(),
-                ))
-                .expect("request"),
-        )
+    let replay_response = without_region
+        .oneshot(complete_request())
         .await
-        .expect("replay request should succeed");
+        .expect("completed checkout replay does not require Region");
     let replay_status = replay_response.status();
     let replay_body = to_bytes(replay_response.into_body(), usize::MAX)
         .await
@@ -608,7 +631,7 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         .expect("published product must include variant");
     let app = commerce_transport_router(test_app_context(db.clone()), tenant.clone());
     let authed_app =
-        commerce_transport_router_with_auth(test_app_context(db.clone()), tenant, Some(auth));
+        commerce_transport_router_with_auth(test_app_context(db.clone()), tenant.clone(), Some(auth));
 
     let create_cart_response = app
         .clone()
@@ -631,6 +654,10 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         .await
         .expect("create cart request should succeed");
     assert_eq!(create_cart_response.status(), StatusCode::CREATED);
+    let token = create_cart_response.headers()[rustok_cart::GUEST_CART_TOKEN_HEADER]
+        .to_str()
+        .expect("guest token must be ASCII")
+        .to_owned();
     let create_cart_body = to_bytes(create_cart_response.into_body(), usize::MAX)
         .await
         .expect("create cart body should read");
@@ -720,24 +747,44 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         .expect("create payment collection request should succeed");
     assert_eq!(payment_collection_response.status(), StatusCode::CREATED);
 
+    let complete_checkout_request = || {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/store/carts/{cart_id}/complete"))
+            .header("content-type", "application/json")
+            .header("idempotency-key", "transport-checkout-test-complete")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .body(Body::from(
+                json!({
+                    "create_fulfillment": false,
+                    "metadata": { "source": "transport-checkout-test-complete" }
+                })
+                .to_string(),
+            ))
+            .expect("request")
+    };
+    let mut runtime_without_pricing = test_app_context(db.clone());
+    runtime_without_pricing.pricing_read_port = None;
+    let without_pricing = commerce_transport_router(runtime_without_pricing, tenant)
+        .with_guest_cart_token(token);
+    let cart_key = Uuid::parse_str(cart_id).expect("valid cart UUID");
+    let carts = rustok_cart::CartService::new(db.clone());
+    let before = carts.get_cart(tenant_id, cart_key).await.expect("read cart");
+    let refused = without_pricing
+        .clone()
+        .oneshot(complete_checkout_request())
+        .await
+        .expect("missing Pricing should give an HTTP response");
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let after = carts.get_cart(tenant_id, cart_key).await.expect("read cart");
+    assert_eq!(
+        serde_json::to_value(before).unwrap(),
+        serde_json::to_value(after).unwrap(),
+    );
+
     let complete_checkout_response = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/store/carts/{cart_id}/complete"))
-                .header("content-type", "application/json")
-                .header("idempotency-key", "transport-checkout-test-complete")
-                .header("X-Tenant-ID", tenant_id.to_string())
-                .body(Body::from(
-                    json!({
-                        "create_fulfillment": false,
-                        "metadata": { "source": "transport-checkout-test-complete" }
-                    })
-                    .to_string(),
-                ))
-                .expect("request"),
-        )
+        .oneshot(complete_checkout_request())
         .await
         .expect("complete checkout request should succeed");
     let complete_checkout_status = complete_checkout_response.status();
@@ -758,6 +805,26 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
     assert_eq!(completed["payment_collection"]["status"], json!("captured"));
     assert!(completed["fulfillment"].is_null());
     assert_eq!(completed["context"]["locale"], json!("de"));
+
+    let replay = without_pricing
+        .clone()
+        .oneshot(complete_checkout_request())
+        .await
+        .expect("guest checkout replay should complete");
+    assert_eq!(replay.status(), StatusCode::OK);
+    let replay_body = to_bytes(replay.into_body(), usize::MAX)
+        .await
+        .expect("guest checkout replay body should read");
+    let replayed: serde_json::Value =
+        serde_json::from_slice(&replay_body).expect("guest checkout replay should be JSON");
+    assert_eq!(replayed["order"]["id"], completed["order"]["id"]);
+
+    without_pricing.clear_guest_cart_token();
+    let replay_without_access = without_pricing
+        .oneshot(complete_checkout_request())
+        .await
+        .expect("guest checkout replay without capability should respond");
+    assert_eq!(replay_without_access.status(), StatusCode::NOT_FOUND);
 
     let get_order_response = authed_app
         .clone()
