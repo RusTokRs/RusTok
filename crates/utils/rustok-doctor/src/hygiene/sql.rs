@@ -1054,6 +1054,20 @@ fn f(db: Db, value: i32) {
     }
 
     #[test]
+    fn opaque_unreachable_match_fallback_keeps_sql_preview_incomplete() {
+        let text = r#"fn f(db: Db, backend: Backend) {
+    let ddl = match backend {
+        Backend::Postgres => "CREATE TRIGGER guard",
+        Backend::Sqlite => "CREATE TRIGGER guard",
+        _ => unreachable!(),
+    };
+    db.execute_unprepared(ddl);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(result.incomplete, "opaque match fallback must remain incomplete");
+    }
+
+    #[test]
     fn local_assignment_borrow_and_clone_keep_format_origin() {
         let text = r#"fn f(db: Db, value: i32) {
     let mut sql = "SELECT 1";

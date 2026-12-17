@@ -1949,3 +1949,8 @@ verification until actual execution or maintainer-provided results exist.
   is withdrawn. The migration also contains direct literal-array loops, so a
   focused probe now isolates that shape. Keep the SQL stage fail-closed until
   the actual source is identified; do not suppress unresolved local paths.
+- The named static-array and direct literal-array probes also passed. A
+  remaining likely source shape in `migration.rs` is a local SQL string chosen
+  by a `match` whose fallback is `unreachable!()`; added a focused probe for
+  this opaque macro fallback. This is an investigation hypothesis only, not
+  yet an attribution of the corpus's remaining unresolved local path.
