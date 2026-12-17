@@ -1879,3 +1879,28 @@ verification until actual execution or maintainer-provided results exist.
   unresolved guard/unwrap pair remains incomplete. Fresh CI/corpus evidence
   is required before reporting a coverage improvement; D04.2 and D04.3
   remain open. No production switch or budget change is approved.
+
+## Guard exit relevance — 2026-12-17
+
+- CI run `50021079935` on `8607ace`, Doctor job `154194694592`, passed
+  the locked package suite: library 279, CLI 50, hygiene 108 and logic 30
+  tests passed (467 total; two ignored). The selected 15-file corpus
+  observation also completed. The new-hygiene gate was skipped.
+- The guarded-validation incomplete-file count fell from five to four after
+  the previous change. Remaining validation stages are all
+  `guarded-condition-receiver-unresolved` in consumers, idempotency,
+  migration and owner-category-sync; SQL still reports one unresolved local
+  path in migration. All nine D04 rules remain blocked by no non-control
+  shared positive.
+- Inspection found that the generic guarded-receiver visitor treated every
+  direct Result-return sink as relevant to every Option/Result predicate,
+  while the consumer emits inverted-result findings only for `is_ok` and
+  `is_err`. The guard contract now carries explicit direct-exit eligibility;
+  `is_some`/`is_none` remain eligible for unwrap/expect receiver pairing,
+  but cannot create irrelevant direct-return incompleteness.
+- Added regression coverage for unresolved field guards followed by direct
+  `Err` returns under `is_some` and `is_none`; the existing direct
+  `is_err`/return pair remains incomplete. No field identity, type, alias or
+  value proof is inferred. Await fresh CI and corpus output before claiming
+  further coverage improvement. D04.2 and D04.3 remain open; no production
+  producer switch is approved.

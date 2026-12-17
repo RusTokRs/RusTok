@@ -41,6 +41,14 @@ impl<P> Classification<P> {
     }
 }
 
+/// Rule-selected guard receiver. Direct-return pairing is limited to
+/// predicates whose method names denote Result status; Option
+/// presence checks remain eligible for receiver sinks such as unwrap.
+pub(crate) struct GuardCondition<'a> {
+    pub(crate) receiver: &'a syn::Expr,
+    pub(crate) permits_exit: bool,
+}
+
 /// Structural relation of selected condition outcomes to a reachable use.
 /// This does not assert that a predicate is pure or that unwrap is safe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

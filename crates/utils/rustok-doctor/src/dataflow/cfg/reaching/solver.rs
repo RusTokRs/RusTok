@@ -9,7 +9,11 @@ use super::{
 };
 #[cfg(test)]
 use super::{NodeKind, UseLink, evidence::{Evidence, EvidenceError}};
-use crate::dataflow::{Classification, GuardOutcome, GuardSink, MutationPolicy, TargetRelation, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};
+use crate::dataflow::{
+    bindings::{BindingId, Resolution},
+    traversal::{Access, transparent},
+    Classification, GuardCondition, GuardOutcome, GuardSink, MutationPolicy, TargetRelation,
+};
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
 
 const ROOT_VISITS: usize = 65_536;
@@ -465,7 +469,7 @@ fn project_completed_calls<P: Clone + Ord>(
 /// Return stage labels for incomplete coverage or exhausted shared query budget.
 pub(crate) fn visit_guarded_receivers(
     file: &syn::File,
-    mut guard: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut guard: impl for<'a> FnMut(&'a syn::Expr) -> Option<GuardCondition<'a>>,
     mut sink: impl for<'a> FnMut(&'a syn::Expr) -> Option<GuardSink<'a>>,
     mut visit: impl FnMut(&syn::Expr, &syn::Expr, GuardOutcome, bool, bool, Option<proc_macro2::Span>),
 ) -> BTreeSet<&'static str> {
@@ -542,12 +546,17 @@ pub(crate) fn visit_guarded_receivers(
             // Receiver review also includes compound-condition operands.
             // Only a direct if condition has a legacy return-rule anchor.
             let owner = if_anchors.get(&std::ptr::from_ref(*expression)).copied();
-            let Some(operand) = guard(expression) else { continue; };
-            match receiver(operand, &mut work) {
+            let Some(selected_guard) = guard(expression) else { continue; };
+            match receiver(selected_guard.receiver, &mut work) {
                 Ok(Some((binding, definition, uncertain))) => {
-                    guards.entry(binding).or_default().push((NodeId(index), *expression, definition, uncertain, owner));
+                    guards.entry(binding).or_default().push((
+                        NodeId(index), *expression, definition, uncertain, owner,
+                        selected_guard.permits_exit,
+                    ));
                 }
-                Ok(None) => unresolved_guards.push((NodeId(index), owner)),
+                Ok(None) => unresolved_guards.push((
+                    NodeId(index), owner, selected_guard.permits_exit,
+                )),
                 Err(_) => {
                     incomplete.insert("guarded-graph-query-failed");
                     return incomplete;
@@ -573,14 +582,14 @@ pub(crate) fn visit_guarded_receivers(
             // for resolved guards before marking coverage incomplete.
             // Keep all solver/discovery failures and unresolved sinks visible.
             if !incomplete.contains("guarded-condition-receiver-unresolved") {
-                for &(condition, owner) in &unresolved_guards {
+                for &(condition, owner, permits_exit) in &unresolved_guards {
                     if work.charge(1).is_err() {
                         incomplete.insert("guarded-query-budget");
                         return incomplete;
                     }
                     match &selected {
                         GuardSink::Receiver(_) if !is_return => {}
-                        GuardSink::Exit if is_return
+                        GuardSink::Exit if is_return && permits_exit
                             && owner.and_then(|(_, direct)| direct)
                                 == Some(std::ptr::from_ref(expression)) => {}
                         _ => continue,
@@ -619,7 +628,9 @@ pub(crate) fn visit_guarded_receivers(
                 None => Box::new(guards.iter()
                     .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry)))),
             };
-            for (binding, &(condition, checked, checked_definition, checked_uncertain, owner)) in candidates {
+            for (binding, &(
+                condition, checked, checked_definition, checked_uncertain, owner, permits_exit,
+            )) in candidates {
                 if work.charge(1).is_err() {
                     incomplete.insert("guarded-query-budget");
                     return incomplete;
@@ -627,8 +638,9 @@ pub(crate) fn visit_guarded_receivers(
                 // Return polarity is a direct-if review. Never pair a
                 // guard with a different branch, a later return, or an
                 // isolated short-circuit operand.
-                if is_return && owner.and_then(|(_, direct)| direct)
-                    != Some(std::ptr::from_ref(expression)) { continue; }
+                if is_return && (!permits_exit
+                    || owner.and_then(|(_, direct)| direct)
+                        != Some(std::ptr::from_ref(expression))) { continue; }
                 let if_anchor = owner.map(|(anchor, _)| anchor);
                 // Reject unrelated branches before querying return-state
                 // origins. An exited local must not abort other roots.

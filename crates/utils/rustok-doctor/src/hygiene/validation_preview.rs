@@ -8,7 +8,7 @@ use crate::{
         RUST_IGNORED_VALIDATION_RESULT, RUST_VALIDATION_BEFORE_SUCCESS,
         RUST_GUARD_TARGET_MISMATCH, RUST_MUTATION_BEFORE_VALIDATION,
         RUST_VALIDATION_RESULT_REPLACED, RUST_STALE_VALIDATION},
-    dataflow::{self, GuardOutcome, GuardSink, SourceMap, TargetRelation},
+    dataflow::{self, GuardCondition, GuardOutcome, GuardSink, SourceMap, TargetRelation},
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -77,8 +77,11 @@ fn predicate(mut expr: &Expr) -> Option<(&syn::ExprMethodCall, bool)> {
     None
 }
 
-fn guard_receiver(expr: &Expr) -> Option<&Expr> {
-    predicate(expr).map(|(call, _)| call.receiver.as_ref())
+fn guard_receiver(expr: &Expr) -> Option<GuardCondition<'_>> {
+    predicate(expr).map(|(call, _)| GuardCondition {
+        receiver: call.receiver.as_ref(),
+        permits_exit: call.method == "is_ok" || call.method == "is_err",
+    })
 }
 
 fn returned_status(expr: &Expr) -> Option<bool> {
@@ -1862,6 +1865,8 @@ fn unresolved_guard_without_a_structurally_eligible_sink_is_not_incomplete() {
         "fn f(holder: Holder) { if holder.value.is_some() {} }",
         "fn f(holder: Holder, value: Option<u8>, flag: bool) { if flag { if holder.value.is_some() {} } value.unwrap(); }",
         "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_err() {} return Ok(()); }",
+        "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_some() { return Err(error()); } Ok(()) }",
+        "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_none() { return Err(error()); } Ok(()) }",
     ] {
         let result = preview(text).unwrap();
         assert!(!result.incomplete_stages.contains("guarded-condition-receiver-unresolved"),
