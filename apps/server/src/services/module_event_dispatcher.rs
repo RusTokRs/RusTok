@@ -673,9 +673,9 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                     crate::services::field_definition_registry_bootstrap::build_field_def_registry(
                         &event_bus,
                     );
-                let flex_schema = Some(Arc::new(
-                    flex::FlexAttachedFieldReadService::new(db.clone(), field_definitions),
-                ));
+                let flex_schema: Option<Arc<dyn flex::FlexAttachedSchemaReadPort>> = Some(
+                    Arc::new(flex::FlexAttachedFieldReadService::new(db.clone(), field_definitions)),
+                );
 
                 rustok_product::ProductCatalogReadRuntime::in_process_with_flex_schema(
                     db.clone(),
