@@ -1012,7 +1012,7 @@ fn f(db: Db, value: i32) {
     #[test]
     fn static_tuple_sql_binding_is_not_an_unresolved_dynamic_origin() {
         let text = r#"fn f(db: Db, backend: Backend) {
-    let (drop_trigger, invalid_sql) = match backend {
+    let (drop_trigger, _invalid_sql) = match backend {
         Backend::Postgres => ("DROP TRIGGER IF EXISTS guard", "SELECT COUNT(*)"),
         Backend::Sqlite => ("DROP TRIGGER IF EXISTS guard", "SELECT COUNT(*)"),
         _ => return,
@@ -1020,8 +1020,8 @@ fn f(db: Db, value: i32) {
     db.execute_unprepared(drop_trigger);
 }"#;
         let result = preview(text).unwrap();
-        assert!(!result.incomplete, "{result:?}");
-        assert!(result.candidates.is_empty(), "{result:?}");
+        assert!(!result.incomplete, "static tuple SQL was marked incomplete");
+        assert!(result.candidates.is_empty(), "static tuple SQL produced candidates");
     }
 
     #[test]
@@ -1037,8 +1037,8 @@ fn f(db: Db, value: i32) {
     }
 }"#;
         let result = preview(text).unwrap();
-        assert!(!result.incomplete, "{result:?}");
-        assert!(result.candidates.is_empty(), "{result:?}");
+        assert!(!result.incomplete, "static array SQL loop was marked incomplete");
+        assert!(result.candidates.is_empty(), "static array SQL loop produced candidates");
     }
 
     #[test]

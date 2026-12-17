@@ -1940,3 +1940,6 @@ verification until actual execution or maintainer-provided results exist.
   static string-array loop. These distinguish safe literal origins from
   genuinely unresolved dynamic SQL before changing the SQL selector or
   weakening fail-closed behavior.
+- The first probe-only CI attempt caught test-harness issues (the preview
+  type is intentionally not `Debug`, and the second tuple field is unused);
+  assertions now use fixed messages and the unused binding is underscored.
