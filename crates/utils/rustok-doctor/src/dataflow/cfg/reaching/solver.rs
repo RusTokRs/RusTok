@@ -382,7 +382,7 @@ pub(crate) fn visit_completed_calls_with_unresolved<P: Clone + Ord>(
     mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
     mutation_policy: Option<MutationPolicy>,
     select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
-    mut is_known_unbound_path: impl FnMut(&syn::Expr) -> bool,
+    is_known_unbound_path: impl FnMut(&syn::Expr) -> bool,
     visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
 ) -> (BTreeSet<&'static str>, Vec<proc_macro2::Span>) {
     let flow = FileFlow::analyze(file);
