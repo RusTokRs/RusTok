@@ -557,6 +557,31 @@ impl CheckoutFulfillmentStageExecutor {
         })
     }
 
+    pub(crate) async fn read_completed_fulfillment_state(
+        &self,
+        tenant_id: Uuid,
+        state: CheckoutPaymentCapturedState,
+    ) -> CheckoutFulfillmentStageResult<CheckoutFulfillmentCreatedState> {
+        validate_captured_state(tenant_id, &state)?;
+        let operation = self.operation_journal.get(tenant_id, state.operation_id).await?;
+        validate_operation(&operation, &state)?;
+        if operation.status != CheckoutOperationStatus::Completed.as_str()
+            || operation.stage != CheckoutOperationStage::Completed.as_str()
+        {
+            return Err(CheckoutFulfillmentStageError::Conflict(
+                "checkout is not completed".into(),
+            ));
+        }
+        let fulfillments = self.read_fulfillments(tenant_id, &state).await?;
+        Ok(CheckoutFulfillmentCreatedState {
+            operation_id: state.operation_id,
+            order: state.order,
+            plan: state.plan,
+            payment_collection: state.payment_collection,
+            fulfillments,
+        })
+    }
+
     async fn ensure_fulfillments(
         &self,
         tenant_id: Uuid,

@@ -507,12 +507,15 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
             ))
             .expect("request")
     };
-    let refused = without_inventory.oneshot(complete_request()).await.unwrap();
+    let refused = without_inventory.clone().oneshot(complete_request()).await.unwrap();
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
     let still_active = rustok_cart::CartService::new(db.clone())
         .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
         .await.unwrap();
     assert_eq!(still_active.status, "active");
+    use sea_orm::EntityTrait;
+    use crate::entities::checkout_operation;
+    assert!(checkout_operation::Entity::find().one(&db).await.unwrap().is_none());
 
     let refused = without_region
         .clone()
@@ -520,7 +523,7 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         .await
         .expect("missing Region should give an HTTP response");
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let locked_cart = rustok_cart::CartService::new(db)
+    let locked_cart = rustok_cart::CartService::new(db.clone())
         .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
         .await
         .expect("the admitted Cart keeps its atomic checkout lock");
@@ -577,6 +580,27 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         completed["order"]["total_amount"]
     );
     assert!(completed["fulfillment"].is_null());
+
+    let saved_operation = checkout_operation::Entity::find().one(&db).await.unwrap().unwrap();
+    let no_inventory_replay = without_inventory.clone().oneshot(complete_request()).await.unwrap();
+    let replay_status = no_inventory_replay.status();
+    let replay_body = to_bytes(no_inventory_replay.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(replay_status, StatusCode::OK, "{}", String::from_utf8_lossy(&replay_body));
+    let replayed: serde_json::Value = serde_json::from_slice(&replay_body).unwrap();
+    assert_eq!(replayed["order"]["id"], completed["order"]["id"]);
+    assert_eq!(replayed["payment_collection"]["id"], completed["payment_collection"]["id"]);
+
+    let (parts, _) = complete_request().into_parts();
+    let changed = Request::from_parts(
+        parts, Body::from(json!({ "create_fulfillment": true }).to_string()),
+    );
+    let refused = without_inventory.clone().oneshot(changed).await.unwrap();
+    assert!(!refused.status().is_success());
+    without_inventory.clear_guest_cart_token();
+    let no_capability = without_inventory.oneshot(complete_request()).await.unwrap();
+    assert_eq!(no_capability.status(), StatusCode::NOT_FOUND);
+    let operations = checkout_operation::Entity::find().all(&db).await.unwrap();
+    assert_eq!(operations, [saved_operation]);
 
     // Verify replay with the same Idempotency-Key returns the existing completed order (Defect 2)
     let replay_response = without_region

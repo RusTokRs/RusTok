@@ -2387,3 +2387,9 @@ embedded Inventory binding from server composition. Missing composition
 fails before checkout writes; mounted paths do not build a fallback on demand.
 The binding remains embedded because its durable owner ID must also cover order
 lifecycle and recovery.
+
+If the embedded Inventory binding is missing, a storefront retry may still
+read a completed checkout using the same admitted Cart, normalized request
+hash, and idempotency key. It reads the completed projections without invoking
+the write pipeline, settling payment again, or opening a new journal entry.
+New and incomplete operations still require the Inventory binding.

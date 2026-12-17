@@ -73,6 +73,41 @@ impl CheckoutFinalizationExecutor {
         self
     }
 
+    pub(crate) async fn read_completed(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        state: CheckoutFulfillmentCreatedState,
+    ) -> CheckoutFinalizationResult<CheckoutCompletedState> {
+        let cart_id = validate_state(tenant_id, &state)?;
+        let operation = self.operation_journal.get(tenant_id, state.operation_id).await?;
+        if operation.cart_id != cart_id
+            || operation.status != CheckoutOperationStatus::Completed.as_str()
+            || operation.stage != CheckoutOperationStage::Completed.as_str()
+        {
+            return Err(CheckoutFinalizationError::Conflict(
+                "completed checkout does not match the recorded operation".into(),
+            ));
+        }
+        self.read_completed_cart_state(tenant_id, actor_id, cart_id, state).await
+    }
+
+    async fn read_completed_cart_state(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        cart_id: Uuid,
+        state: CheckoutFulfillmentCreatedState,
+    ) -> CheckoutFinalizationResult<CheckoutCompletedState> {
+        let cart = self.read_cart(tenant_id, actor_id, cart_id, &state).await?;
+        ensure_completed_cart(&cart, cart_id, &state)?;
+        Ok(CheckoutCompletedState {
+            operation_id: state.operation_id,
+            cart,
+            checkout: state,
+        })
+    }
+
     pub async fn complete(
         &self,
         tenant_id: Uuid,
@@ -100,13 +135,7 @@ impl CheckoutFinalizationExecutor {
                     operation.id, operation.stage
                 )));
             }
-            let cart = self.read_cart(tenant_id, actor_id, cart_id, &state).await?;
-            ensure_completed_cart(&cart, cart_id, &state)?;
-            return Ok(CheckoutCompletedState {
-                operation_id: operation.id,
-                cart,
-                checkout: state,
-            });
+            return self.read_completed_cart_state(tenant_id, actor_id, cart_id, state).await;
         }
         if operation.status != CheckoutOperationStatus::Executing.as_str() {
             return Err(CheckoutFinalizationError::Conflict(format!(
