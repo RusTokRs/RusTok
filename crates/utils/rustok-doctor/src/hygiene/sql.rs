@@ -1042,12 +1042,15 @@ fn f(db: Db, value: i32) {
     }
 
     #[test]
-    fn unproven_sql_parameter_remains_incomplete() {
-        let text = r#"fn f(db: Db, postgres_table_lock: &str) {
-    db.execute_unprepared(postgres_table_lock);
+    fn static_sql_direct_array_iteration_is_not_an_unresolved_dynamic_origin() {
+        let text = r#"fn f(db: Db) {
+    for sql in ["CREATE TRIGGER guard", "DROP TRIGGER guard"] {
+        db.execute_unprepared(sql);
+    }
 }"#;
         let result = preview(text).unwrap();
-        assert!(result.incomplete, "unproven SQL parameter must remain incomplete");
+        assert!(!result.incomplete, "static direct SQL array loop was marked incomplete");
+        assert!(result.candidates.is_empty(), "static direct SQL array loop produced candidates");
     }
 
     #[test]
