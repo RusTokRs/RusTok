@@ -228,17 +228,21 @@ impl StagedCheckoutService {
         }
 
         let initial_plan = if claimed.stage == CheckoutOperationStage::CartLocked.as_str() {
-            match self
-                .plan_builder
-                .build(tenant_id, actor_id, claimed.id, &input, &prepared)
-                .await
-            {
-                Ok(plan) => Some(plan),
-                Err(checkout) => {
-                    return Err(self
+            match self.pipeline.has_bound_order_plan(tenant_id, claimed.id, &prepared.snapshot_hash).await {
+                Ok(true) => None, // A prior attempt already committed the plan before reserving.
+                Ok(false) => match self
+                    .plan_builder
+                    .build(tenant_id, actor_id, claimed.id, &input, &prepared)
+                    .await
+                {
+                    Ok(plan) => Some(plan),
+                    Err(checkout) => return Err(self
                         .persist_checkout_failure(tenant_id, claimed.id, lease_owner, checkout)
-                        .await);
-                }
+                        .await),
+                },
+                Err(pipeline) => return Err(self
+                    .persist_pipeline_failure(tenant_id, claimed.id, lease_owner, pipeline)
+                    .await),
             }
         } else {
             None
@@ -452,6 +456,16 @@ fn pipeline_failure_disposition(error: &CheckoutStagePipelineError) -> FailureDi
                 FailureDisposition::ReconciliationRequired
             };
         }
+    }
+    if let CheckoutStagePipelineError::OrderStage(stage) = error
+        && let super::CheckoutOrderStageError::Plan(plan) = stage.as_ref()
+    {
+        // A stored plan may already have authorized reservations. A read
+        // failure or conflicting snapshot is not proof that none exist.
+        return match plan {
+            super::CheckoutOrderPlanError::Database(_) => FailureDisposition::Retryable,
+            _ => FailureDisposition::ReconciliationRequired,
+        };
     }
     match error {
         CheckoutStagePipelineError::FulfillmentStage(CheckoutFulfillmentStageError::Boundary {

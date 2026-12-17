@@ -186,6 +186,15 @@ impl CheckoutStagePipeline {
         self
     }
 
+    pub(crate) async fn has_bound_order_plan(
+        &self,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+        snapshot_hash: &str,
+    ) -> CheckoutStagePipelineResult<bool> {
+        Ok(self.order_stage.has_bound_plan(tenant_id, operation_id, snapshot_hash).await?)
+    }
+
     /// Advances an already claimed and cart-locked checkout operation through
     /// all durable stages to `completed` using owner ports for every staged
     /// order, payment, and fulfillment read/write.

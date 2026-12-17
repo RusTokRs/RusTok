@@ -2367,3 +2367,10 @@ reservation, adoption, and compensation from one embedded Inventory binding.
 The storefront still uses the embedded provider. A future host selection must
 replace the binding as a unit and retain the provider across recovery, rather
 than replacing the availability read alone.
+
+A retry at `cart_locked` reuses an already committed order plan before
+attempting reservations again. Commerce verifies the saved Cart snapshot and
+plan payload hashes, without repeating live Product, Inventory, or Region
+preflight. A read outage remains retryable; a conflicting plan needs
+reconciliation, not automatic compensation. This does not yet enable switching
+the Inventory owner across attempts.

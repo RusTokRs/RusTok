@@ -162,6 +162,15 @@ impl CheckoutOrderStageExecutor {
         self
     }
 
+    pub(crate) async fn has_bound_plan(
+        &self,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+        snapshot_hash: &str,
+    ) -> CheckoutOrderStageResult<bool> {
+        Ok(self.plan_journal.find_bound(tenant_id, operation_id, snapshot_hash).await?.is_some())
+    }
+
     /// Advances an already claimed and cart-locked checkout operation through
     /// inventory reservation, order creation & inventory adoption, and order
     /// confirmation to `payment_ready`.
@@ -192,20 +201,18 @@ impl CheckoutOrderStageExecutor {
                             operation.id
                         )));
                     }
-                    let payload = supplied_plan.take().ok_or_else(|| {
-                        CheckoutOrderStageError::Conflict(format!(
-                            "checkout operation {} requires an immutable order plan before inventory reservation",
-                            operation.id
-                        ))
-                    })?;
-                    self.plan_journal
-                        .persist(
-                            tenant_id,
-                            operation_id,
-                            snapshot.snapshot_hash.clone(),
-                            payload,
-                        )
-                        .await?;
+                    if let Some(payload) = supplied_plan.take() {
+                        self.plan_journal
+                            .persist(tenant_id, operation_id, snapshot.snapshot_hash.clone(), payload)
+                            .await?;
+                    } else if !self
+                        .has_bound_plan(tenant_id, operation_id, &snapshot.snapshot_hash)
+                        .await?
+                    {
+                        return Err(CheckoutOrderStageError::Plan(
+                            CheckoutOrderPlanError::NotFound(operation.id),
+                        ));
+                    }
                     self.inventory_executor
                         .reserve_and_checkpoint(
                             tenant_id,

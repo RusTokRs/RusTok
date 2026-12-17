@@ -174,6 +174,18 @@ impl CheckoutOrderPlanJournal {
         model_to_record(model)
     }
 
+    pub(crate) async fn find_bound(
+        &self,
+        tenant_id: Uuid,
+        checkout_operation_id: Uuid,
+        snapshot_hash: &str,
+    ) -> CheckoutOrderPlanResult<Option<CheckoutOrderPlanRecord>> {
+        self.find_model(tenant_id, checkout_operation_id)
+            .await?
+            .map(|model| read_bound_model(model, snapshot_hash))
+            .transpose()
+    }
+
     async fn find_model(
         &self,
         tenant_id: Uuid,
@@ -342,6 +354,18 @@ fn validate_existing(
     model_to_record(model)
 }
 
+fn read_bound_model(
+    model: checkout_order_plan::Model,
+    snapshot_hash: &str,
+) -> CheckoutOrderPlanResult<CheckoutOrderPlanRecord> {
+    if model.snapshot_hash != snapshot_hash || hash_payload(model.payload.clone())? != model.plan_hash {
+        return Err(CheckoutOrderPlanError::Conflict(
+            "stored checkout order plan does not match its snapshot or payload hash".into(),
+        ));
+    }
+    model_to_record(model)
+}
+
 fn model_to_record(
     model: checkout_order_plan::Model,
 ) -> CheckoutOrderPlanResult<CheckoutOrderPlanRecord> {
@@ -409,6 +433,31 @@ mod tests {
         let first = hash_payload(serde_json::json!({"b": 2, "a": {"d": 4, "c": 3}})).unwrap();
         let second = hash_payload(serde_json::json!({"a": {"c": 3, "d": 4}, "b": 2})).unwrap();
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn retry_rejects_a_different_cart_snapshot_or_changed_plan_payload() {
+        let now = Utc::now();
+        let payload = serde_json::json!({"cart_context": "original"});
+        let record = checkout_order_plan::Model {
+            checkout_operation_id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4(),
+            snapshot_hash: "abc".into(),
+            plan_hash: hash_payload(payload.clone()).unwrap(),
+            payload,
+            created_at: now.into(),
+            updated_at: now.into(),
+        };
+        assert!(matches!(
+            read_bound_model(record.clone(), "def"),
+            Err(CheckoutOrderPlanError::Conflict(_)),
+        ));
+        let mut modified = record;
+        modified.payload = serde_json::json!({"cart_context": "modified"});
+        assert!(matches!(
+            read_bound_model(modified, "abc"),
+            Err(CheckoutOrderPlanError::Conflict(_)),
+        ));
     }
 
     #[test]
