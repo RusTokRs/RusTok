@@ -1927,3 +1927,16 @@ verification until actual execution or maintainer-provided results exist.
   literal statements to isolate query accounting without retained facts.
   Fresh CI and corpus evidence is required to confirm the migration stages
   clear; SQL's unresolved local path remains separate.
+
+## SQL local-origin diagnosis — 2026-12-17
+
+- CI run `50041049120`, Doctor job `154263239994`, passed on
+  `3b487b0`: library 280, CLI 50, hygiene 108 and logic 30 tests passed
+  (468 total; two ignored). The selected corpus now reports zero validation
+  incomplete files. SQL still has one `completed-call-unresolved-local-path`
+  stage in `migration.rs`; the new-hygiene gate was skipped.
+- The remaining SQL blocker has not been attributed to a specific sink yet.
+  Added focused probes for a tuple-destructured static SQL literal and a
+  static string-array loop. These distinguish safe literal origins from
+  genuinely unresolved dynamic SQL before changing the SQL selector or
+  weakening fail-closed behavior.

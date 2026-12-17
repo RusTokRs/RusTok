@@ -1010,6 +1010,38 @@ fn f(db: Db, value: i32) {
     }
 
     #[test]
+    fn static_tuple_sql_binding_is_not_an_unresolved_dynamic_origin() {
+        let text = r#"fn f(db: Db, backend: Backend) {
+    let (drop_trigger, invalid_sql) = match backend {
+        Backend::Postgres => ("DROP TRIGGER IF EXISTS guard", "SELECT COUNT(*)"),
+        Backend::Sqlite => ("DROP TRIGGER IF EXISTS guard", "SELECT COUNT(*)"),
+        _ => return,
+    };
+    db.execute_unprepared(drop_trigger);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete, "{result:?}");
+        assert!(result.candidates.is_empty(), "{result:?}");
+    }
+
+    #[test]
+    fn static_sql_array_iteration_is_not_an_unresolved_dynamic_origin() {
+        let text = r#"fn f(db: Db, backend: Backend) {
+    let statements: &[&str] = match backend {
+        Backend::Postgres => &["CREATE TRIGGER guard", "DROP TRIGGER guard"],
+        Backend::Sqlite => &["CREATE TRIGGER guard"],
+        _ => return,
+    };
+    for sql in statements {
+        db.execute_unprepared(sql);
+    }
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete, "{result:?}");
+        assert!(result.candidates.is_empty(), "{result:?}");
+    }
+
+    #[test]
     fn local_assignment_borrow_and_clone_keep_format_origin() {
         let text = r#"fn f(db: Db, value: i32) {
     let mut sql = "SELECT 1";
