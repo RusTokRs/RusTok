@@ -1982,3 +1982,30 @@ verification until actual execution or maintainer-provided results exist.
   and fail-closed completeness are unchanged.
 - Await the next scoped Doctor CI run before treating the diagnostic corpus
   output as verified.
+
+## SQL module-constant attribution — 2026-12-17
+
+- CI on `eb98e7f` passed the Doctor package tests (284 library, 50 CLI,
+  108 hygiene and 30 logic tests; 472 passed, two ignored) and completed the
+  selected 15-file corpus observation. Validation has zero incomplete files.
+  SQL remains incomplete only in `migration.rs`, with one
+  `completed-call-unresolved-local-path` stage and 36 reported source lines.
+  The new-hygiene gate was skipped.
+- Inspection of all 36 lines found that every operand is a direct reference
+  to a file-level `const NAME: &str` initialized by a string literal. These
+  are immutable static SQL definitions, not unresolved local variables.
+  The current path diagnostic conflates them with unknown/captured operands.
+- Added a narrow rule-owned unbound-path proof: only an exact single-segment
+  reference to a file-local, attribute-free `const &str` with a direct string
+  literal initializer can be treated as known, and only when the root-local
+  binding resolver reports `Unbound`. Local shadows still use their local
+  data-flow facts; captured or conditional/unknown paths remain incomplete.
+  No aliases, imported constants, type inference or runtime values are
+  inferred. Added regression coverage for static constants, a dynamic local
+  shadow with the same name, a local item shadow, and a captured shadow.
+  Local block `const`/`static` declarations and `use` aliases with matching
+  names disable the exemption; inline modules and wildcard imports also
+  retain fail-closed behavior.
+- Await fresh CI and corpus evidence. SQL and all eight validation rules remain
+  blocked by the absence of non-control shared positives; no producer switch
+  or production activation is approved.

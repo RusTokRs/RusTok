@@ -367,18 +367,22 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
     select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
 ) -> BTreeSet<&'static str> {
-    visit_completed_calls_with_unresolved(file, classify, mutation_policy, select, visit).0
+    visit_completed_calls_with_unresolved(
+        file, classify, mutation_policy, select, |_| false, visit,
+    ).0
 }
 
 /// Project selected call arguments from completed roots only. The rule owns
 /// classification and sink selection; the engine owns identity, transfers,
 /// reachability and property queries. Return stage labels and exact source spans
-/// for unresolved local path operands.
+/// for unresolved local path operands. The final callback may certify only
+/// exact unbound paths; local and unknown/captured bindings are never exempted.
 pub(crate) fn visit_completed_calls_with_unresolved<P: Clone + Ord>(
     file: &syn::File,
     mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
     mutation_policy: Option<MutationPolicy>,
     select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut is_known_unbound_path: impl FnMut(&syn::Expr) -> bool,
     visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
 ) -> (BTreeSet<&'static str>, Vec<proc_macro2::Span>) {
     let flow = FileFlow::analyze(file);
@@ -391,6 +395,7 @@ pub(crate) fn visit_completed_calls_with_unresolved<P: Clone + Ord>(
         &mut QueryBudget::default(),
         classify,
         select,
+        is_known_unbound_path,
         visit,
         &mut unresolved_paths,
     );
@@ -408,7 +413,7 @@ fn project_completed_calls<P: Clone + Ord>(
 ) -> BTreeSet<&'static str> {
     let mut unresolved_paths = Vec::new();
     project_completed_calls_with_unresolved(
-        solved, work, classify, select, visit, &mut unresolved_paths,
+        solved, work, classify, select, |_| false, visit, &mut unresolved_paths,
     )
 }
 
@@ -416,6 +421,7 @@ fn project_completed_calls_with_unresolved<P: Clone + Ord>(
     solved: &FileSolutions<'_, '_, P>, work: &mut QueryBudget,
     mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
     mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut is_known_unbound_path: impl FnMut(&syn::Expr) -> bool,
     mut visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
     unresolved_paths: &mut Vec<proc_macro2::Span>,
 ) -> BTreeSet<&'static str> {
@@ -475,22 +481,34 @@ fn project_completed_calls_with_unresolved<P: Clone + Ord>(
             if let syn::Expr::Path(path) = place {
                 // Query only the exact modeled operand. On an enabled cfg
                 // edge a resolved local remains usable for May evidence.
-                // An unresolved path (including a conditional shadow or
-                // captured outer name) must not look like a clean scan.
+                // A rule may exempt an exact, proven external constant, but
+                // conditional shadows and captured/unknown names stay opaque.
+                let mut accounted = false;
                 if let Some((usage_index, usage)) = paths.get(&std::ptr::from_ref(path))
                     .map(|&index| (index, &analysis.root.uses[index]))
                     && usage.access == access
-                    && let Resolution::Local(binding) = usage.resolution
-                    && let Some(id) = analysis.use_nodes[usage_index]
-                    && let Some(state) = solution.at(id)
-                    && state.is_reachable()
                 {
-                    if work.charge(state.entries() + 1).is_err() {
-                        incomplete.insert("completed-call-query-budget");
-                        return incomplete;
+                    match usage.resolution {
+                        Resolution::Local(binding) => {
+                            if let Some(id) = analysis.use_nodes[usage_index]
+                                && let Some(state) = solution.at(id)
+                                && state.is_reachable()
+                            {
+                                if work.charge(state.entries() + 1).is_err() {
+                                    incomplete.insert("completed-call-query-budget");
+                                    return incomplete;
+                                }
+                                properties.extend(state.possible_properties(binding).cloned());
+                                accounted = true;
+                            }
+                        }
+                        Resolution::Unbound if is_known_unbound_path(place) => {
+                            accounted = true;
+                        }
+                        Resolution::Unknown | Resolution::Unbound => {}
                     }
-                    properties.extend(state.possible_properties(binding).cloned());
-                } else {
+                }
+                if !accounted {
                     unresolved_paths.push(path.span());
                     incomplete.insert("completed-call-unresolved-local-path");
                 }

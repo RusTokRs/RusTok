@@ -297,7 +297,7 @@ pub(super) mod flow_preview {
         Some(findings.into_values().collect())
     }
     use std::{cell::Cell, collections::{BTreeMap, BTreeSet}, ops::Range};
-    use syn::{Expr, parse::Parser, punctuated::Punctuated, spanned::Spanned};
+    use syn::{Expr, parse::Parser, punctuated::Punctuated, spanned::Spanned, visit::Visit};
 
     #[derive(Debug, PartialEq, Eq)]
     struct Candidate {
@@ -540,6 +540,99 @@ pub(super) mod flow_preview {
         typed.attrs.is_empty() && ty.qself.is_none() && absolute_string(&ty.path, None)
     }
 
+    // Local item declarations and imports can shadow module constants without
+    // appearing as ordinary local bindings. Exclude those names before granting
+    // any external-path exemption.
+    fn static_string_constant_names(file: &syn::File) -> BTreeSet<String> {
+        #[derive(Default)]
+        struct NestedNames {
+            names: BTreeSet<String>,
+            ambiguous_scope: bool,
+        }
+
+        impl NestedNames {
+            fn collect_use_tree(&mut self, tree: &syn::UseTree) {
+                match tree {
+                    syn::UseTree::Path(path) => self.collect_use_tree(&path.tree),
+                    syn::UseTree::Name(name) => {
+                        self.names.insert(name.ident.to_string());
+                    }
+                    syn::UseTree::Rename(rename) => {
+                        self.names.insert(rename.rename.to_string());
+                    }
+                    syn::UseTree::Group(group) => {
+                        for item in &group.items {
+                            self.collect_use_tree(item);
+                        }
+                    }
+                    syn::UseTree::Glob(_) => self.ambiguous_scope = true,
+                }
+            }
+        }
+
+        impl<'ast> Visit<'ast> for NestedNames {
+            fn visit_stmt(&mut self, statement: &'ast syn::Stmt) {
+                if let syn::Stmt::Item(item) = statement {
+                    match item {
+                        syn::Item::Const(item) => {
+                            self.names.insert(item.ident.to_string());
+                        }
+                        syn::Item::Static(item) => {
+                            self.names.insert(item.ident.to_string());
+                        }
+                        syn::Item::Use(item) => self.collect_use_tree(&item.tree),
+                        syn::Item::Mod(_) => self.ambiguous_scope = true,
+                        _ => {}
+                    }
+                }
+                syn::visit::visit_stmt(self, statement);
+            }
+        }
+
+        let mut nested = NestedNames::default();
+        for item in &file.items {
+            if matches!(item, syn::Item::Mod(module) if module.content.is_some()) {
+                nested.ambiguous_scope = true;
+            }
+            nested.visit_item(item);
+        }
+        if nested.ambiguous_scope {
+            return BTreeSet::new();
+        }
+
+        file.items.iter().filter_map(|item| {
+            let syn::Item::Const(item) = item else { return None; };
+            let name = item.ident.to_string();
+            let string_reference = matches!(
+                item.ty.as_ref(),
+                syn::Type::Reference(reference)
+                    if reference.mutability.is_none()
+                        && matches!(reference.elem.as_ref(), syn::Type::Path(path)
+                            if path.qself.is_none() && path.path.is_ident("str"))
+            );
+            let string_literal = matches!(
+                item.expr.as_ref(),
+                Expr::Lit(literal)
+                    if literal.attrs.is_empty() && matches!(&literal.lit, syn::Lit::Str(_))
+            );
+            (item.attrs.is_empty() && string_reference && string_literal
+                && !nested.names.contains(&name))
+                .then_some(name)
+        }).collect()
+    }
+
+    fn is_static_string_constant_path(expr: &Expr, names: &BTreeSet<String>) -> bool {
+        let Expr::Path(path) = expr else { return false; };
+        path.attrs.is_empty()
+            && path.qself.is_none()
+            && path.path.leading_colon.is_none()
+            && path.path.segments.len() == 1
+            && path.path.segments.first().is_some_and(|segment| {
+                matches!(&segment.arguments, syn::PathArguments::None)
+                    && names.contains(&segment.ident.to_string())
+            })
+    }
+
     fn preview(original: &str) -> Result<Preview, syn::Error> {
         preview_bounded(original, 500_000)
     }
@@ -554,6 +647,7 @@ pub(super) mod flow_preview {
             });
         };
         let mut result = Preview::default();
+        let static_string_constants = static_string_constant_names(&file);
         // Bound classification work across definitions and direct arguments.
         let remaining = Cell::new(format_work);
         let source_span_incomplete = Cell::new(false);
@@ -627,6 +721,7 @@ pub(super) mod flow_preview {
                 classify,
                 Some(policy),
                 select,
+                |expr| is_static_string_constant_path(expr, &static_string_constants),
                 |expr, properties, conditional| {
                     let Expr::MethodCall(call) = expr else { return; };
                     let Some(sink) = map.range(call.method.span()) else {
@@ -1080,6 +1175,70 @@ fn f(db: Db, value: i32) {
         let result = preview(text).unwrap();
         assert!(!result.incomplete, "static direct SQL array loop was marked incomplete");
         assert!(result.candidates.is_empty(), "static direct SQL array loop produced candidates");
+    }
+
+    #[test]
+    fn module_string_constants_are_known_static_sql_inputs() {
+        let text = r#"
+const STATIC_SQL: &str = "SELECT 1";
+async fn f(db: Db) -> Result<(), Error> {
+    db.execute_unprepared(STATIC_SQL).await?;
+    Ok(())
+}
+"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete, "file-local string constant was marked incomplete");
+        assert!(result.candidates.is_empty(), "static SQL constant produced a dynamic candidate");
+    }
+
+    #[test]
+    fn local_shadow_of_module_string_constant_keeps_dynamic_origin() {
+        let text = r#"
+const STATIC_SQL: &str = "SELECT 1";
+async fn f(db: Db, value: i32) -> Result<(), Error> {
+    let STATIC_SQL = format!("SELECT {}", value);
+    db.execute_unprepared(STATIC_SQL).await?;
+    Ok(())
+}
+"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete, "local shadow was treated as an external constant");
+        assert_eq!(result.candidates.len(), 1, "local dynamic SQL origin was lost");
+    }
+
+    #[test]
+    fn local_item_shadow_of_module_string_constant_remains_incomplete() {
+        let text = r#"
+const STATIC_SQL: &str = "SELECT 1";
+fn f(db: Db) {
+    const STATIC_SQL: &str = "SELECT 2";
+    db.execute_unprepared(STATIC_SQL);
+}
+"#;
+        let result = preview(text).unwrap();
+        assert!(
+            result.incomplete,
+            "local const item shadow must not use the module constant proof",
+        );
+        assert!(
+            result.incomplete_stages.contains("completed-call-unresolved-local-path"),
+        );
+    }
+
+    #[test]
+    fn captured_shadow_of_module_string_constant_remains_incomplete() {
+        let text = r#"
+const STATIC_SQL: &str = "SELECT 1";
+fn f(db: Db, value: i32) {
+    let STATIC_SQL = format!("SELECT {}", value);
+    let run = || db.execute_unprepared(STATIC_SQL);
+}
+"#;
+        let result = preview(text).unwrap();
+        assert!(result.incomplete, "captured local path must remain unresolved");
+        assert!(
+            result.incomplete_stages.contains("completed-call-unresolved-local-path"),
+        );
     }
 
     #[test]
