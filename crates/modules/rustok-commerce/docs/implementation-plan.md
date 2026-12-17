@@ -2374,3 +2374,10 @@ plan payload hashes, without repeating live Product, Inventory, or Region
 preflight. A read outage remains retryable; a conflicting plan needs
 reconciliation, not automatic compensation. This does not yet enable switching
 the Inventory owner across attempts.
+
+New durable plans record `inventory_owner = "inventory.embedded"` as part of
+the plan hash. Before resuming reservation, adopting stock, or running
+compensation, checkout rejects plans that name another or invalid owner.
+Already-saved plans without the field belonged to the only available owner,
+embedded Inventory, and are read without rewriting their hash. Server selection
+of an independent Inventory owner remains disabled.

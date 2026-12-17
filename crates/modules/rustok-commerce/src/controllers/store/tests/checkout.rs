@@ -1358,6 +1358,7 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
 
     use crate::entities::{checkout_inventory_reservation, checkout_order_plan};
     let plan = checkout_order_plan::Entity::find().one(&db).await.unwrap().unwrap();
+    assert_eq!(plan.payload["inventory_owner"], json!("inventory.embedded"));
     let planned = checkout_inventory_reservation::Entity::find().one(&db).await.unwrap().unwrap();
     assert_eq!(planned.status, "planned");
 

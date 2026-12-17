@@ -16,6 +16,12 @@ use super::{CheckoutOperationStage, CheckoutOperationStatus};
 
 const MAX_HASH_LENGTH: usize = 128;
 
+pub(crate) const EMBEDDED_CHECKOUT_INVENTORY_OWNER: &str = "inventory.embedded";
+
+fn embedded_checkout_inventory_owner() -> String {
+    EMBEDDED_CHECKOUT_INVENTORY_OWNER.into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CheckoutFulfillmentPlanItem {
     pub cart_line_item_id: Uuid,
@@ -40,6 +46,9 @@ pub struct CheckoutMarketplaceLineSnapshot {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CheckoutOrderPlanPayload {
+    // Records written before provider binding could only use the embedded owner.
+    #[serde(default = "embedded_checkout_inventory_owner")]
+    pub inventory_owner: String,
     pub order_input: CreateOrderInput,
     pub channel_id: Option<Uuid>,
     pub channel_slug: Option<String>,
@@ -92,6 +101,7 @@ impl CheckoutOrderPlanJournal {
         snapshot_hash: impl Into<String>,
         payload: CheckoutOrderPlanPayload,
     ) -> CheckoutOrderPlanResult<CheckoutOrderPlanRecord> {
+        require_embedded_inventory_owner(Some(&Value::String(payload.inventory_owner.clone())))?;
         validate_payload(&payload)?;
         let snapshot_hash = normalize_hash(snapshot_hash.into(), "snapshot_hash")?;
         let payload_value = serde_json::to_value(&payload).map_err(|error| {
@@ -178,7 +188,7 @@ impl CheckoutOrderPlanJournal {
         &self,
         tenant_id: Uuid,
         checkout_operation_id: Uuid,
-        snapshot_hash: &str,
+        snapshot_hash: Option<&str>,
     ) -> CheckoutOrderPlanResult<Option<CheckoutOrderPlanRecord>> {
         self.find_model(tenant_id, checkout_operation_id)
             .await?
@@ -354,15 +364,26 @@ fn validate_existing(
     model_to_record(model)
 }
 
+fn require_embedded_inventory_owner(value: Option<&Value>) -> CheckoutOrderPlanResult<()> {
+    match value {
+        None => Ok(()),
+        Some(Value::String(owner)) if owner == EMBEDDED_CHECKOUT_INVENTORY_OWNER => Ok(()),
+        _ => Err(CheckoutOrderPlanError::Conflict(
+            "stored checkout plan belongs to a different or invalid Inventory owner".into(),
+        )),
+    }
+}
+
 fn read_bound_model(
     model: checkout_order_plan::Model,
-    snapshot_hash: &str,
+    snapshot_hash: Option<&str>,
 ) -> CheckoutOrderPlanResult<CheckoutOrderPlanRecord> {
-    if model.snapshot_hash != snapshot_hash || hash_payload(model.payload.clone())? != model.plan_hash {
+    if Some(model.snapshot_hash.as_str()) != snapshot_hash || hash_payload(model.payload.clone())? != model.plan_hash {
         return Err(CheckoutOrderPlanError::Conflict(
             "stored checkout order plan does not match its snapshot or payload hash".into(),
         ));
     }
+    require_embedded_inventory_owner(model.payload.get("inventory_owner"))?;
     model_to_record(model)
 }
 
@@ -449,15 +470,38 @@ mod tests {
             updated_at: now.into(),
         };
         assert!(matches!(
-            read_bound_model(record.clone(), "def"),
+            read_bound_model(record.clone(), Some("def")),
             Err(CheckoutOrderPlanError::Conflict(_)),
         ));
         let mut modified = record;
         modified.payload = serde_json::json!({"cart_context": "modified"});
         assert!(matches!(
-            read_bound_model(modified, "abc"),
+            read_bound_model(modified, Some("abc")),
             Err(CheckoutOrderPlanError::Conflict(_)),
         ));
+    }
+
+    #[test]
+    fn valid_plan_hash_does_not_authorize_another_inventory_owner() {
+        let now = Utc::now();
+        for owner in [serde_json::json!("inventory.other"), Value::Null] {
+            let payload = serde_json::json!({ "inventory_owner": owner });
+            let model = checkout_order_plan::Model {
+                checkout_operation_id: Uuid::new_v4(),
+                tenant_id: Uuid::new_v4(),
+                snapshot_hash: "abc".into(),
+                plan_hash: hash_payload(payload.clone()).unwrap(),
+                payload,
+                created_at: now.into(),
+                updated_at: now.into(),
+            };
+            let error = read_bound_model(model, Some("abc")).unwrap_err();
+            assert!(matches!(
+                error,
+                CheckoutOrderPlanError::Conflict(message)
+                    if message.contains("different or invalid Inventory owner"),
+            ));
+        }
     }
 
     #[test]

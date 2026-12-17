@@ -168,7 +168,7 @@ impl CheckoutOrderStageExecutor {
         operation_id: Uuid,
         snapshot_hash: &str,
     ) -> CheckoutOrderStageResult<bool> {
-        Ok(self.plan_journal.find_bound(tenant_id, operation_id, snapshot_hash).await?.is_some())
+        Ok(self.plan_journal.find_bound(tenant_id, operation_id, Some(snapshot_hash)).await?.is_some())
     }
 
     /// Advances an already claimed and cart-locked checkout operation through
@@ -224,7 +224,11 @@ impl CheckoutOrderStageExecutor {
                         .await?;
                 }
                 stage if stage == CheckoutOperationStage::InventoryReserved.as_str() => {
-                    let plan = self.plan_journal.get(tenant_id, operation_id).await?;
+                    let plan = self
+                        .plan_journal
+                        .find_bound(tenant_id, operation_id, operation.snapshot_hash.as_deref())
+                        .await?
+                        .ok_or(CheckoutOrderPlanError::NotFound(operation_id))?;
                     self.order_creation
                         .create_pending_and_adopt(
                             tenant_id,
