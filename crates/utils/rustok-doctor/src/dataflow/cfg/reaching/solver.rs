@@ -365,21 +365,12 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
     let solved = FileSolutions::<P>::bounded_classified(
         &flow, Limits::default(), &mut Budget::file(), FILE_RETAINED, &mut classify, mutation_policy,
     );
-    project_completed_calls_with_stages(&solved, &mut QueryBudget::default(), classify, select, visit)
+    project_completed_calls(&solved, &mut QueryBudget::default(), classify, select, visit)
 }
 
 // Keep projection separate from solving so a deterministic small query
 // budget can exercise the same path as the default consumer.
 fn project_completed_calls<P: Clone + Ord>(
-    solved: &FileSolutions<'_, '_, P>, work: &mut QueryBudget,
-    mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
-    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
-    mut visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
-) -> bool {
-    !project_completed_calls_with_stages(solved, work, classify, select, visit).is_empty()
-}
-
-fn project_completed_calls_with_stages<P: Clone + Ord>(
     solved: &FileSolutions<'_, '_, P>, work: &mut QueryBudget,
     mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
     mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
@@ -2408,15 +2399,15 @@ mod tests {
         let mut budget = QueryBudget::default();
         let initial = budget.remaining;
         let mut seen = 0;
-        assert!(!project_completed_calls(&first_solved, &mut budget, classify, select,
-            |_, _, _| seen += 1));
+        assert!(project_completed_calls(&first_solved, &mut budget, classify, select,
+            |_, _, _| seen += 1).is_empty());
         assert_eq!(seen, 1);
         let used = initial - budget.remaining;
         let file = syn::parse_file("fn a() { sink(1); } fn b() { sink(2); }").unwrap();
         let flow = FileFlow::analyze(&file);
         let solved = FileSolutions::<&str>::solve(&flow);
         let mut seen = 0;
-        let stages = project_completed_calls_with_stages(
+        let stages = project_completed_calls(
             &solved, &mut QueryBudget { remaining: used }, classify, select,
             |_, _, _| seen += 1,
         );

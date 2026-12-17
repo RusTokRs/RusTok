@@ -196,7 +196,7 @@ fn fail_open_preview(path: &Path, original: &str) -> (Vec<super::parity_preview:
         });
     witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.start));
     witnesses.dedup();
-    (witnesses, flow_incomplete || incomplete.get())
+    (witnesses, !flow_incomplete.is_empty() || incomplete.get())
 }
 
 // D05.1 filtered clone candidate. Keep the same narrow names and method
@@ -1852,8 +1852,8 @@ fn f(holder: &Holder) {
     if holder.value.is_some() { holder.value.unwrap(); }
 }"#;
     let result = preview(text).unwrap();
-    assert!(result.incomplete_stages.contains("guarded-condition-receiver-unresolved"), "{result:?}");
-    assert!(result.incomplete_stages.contains("guarded-sink-receiver-unresolved"), "{result:?}");
+    assert!(result.incomplete_stages.contains("guarded-condition-receiver-unresolved"), "{:?}", result.incomplete_stages);
+    assert!(result.incomplete_stages.contains("guarded-sink-receiver-unresolved"), "{:?}", result.incomplete_stages);
 }
 
 #[test]
