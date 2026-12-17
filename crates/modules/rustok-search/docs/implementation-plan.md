@@ -1095,9 +1095,10 @@ Pricing selects scoped or neutral base rows in batches of up to 256 exact
 SKU/parent pairs. Product groups direct category reads without sharing category
 limits between Products and reuses a Taxonomy hierarchy only for the same set
 of category IDs in that transaction. Root attribute facts are fetched in bounded
-Product groups; localized values stay keyed to owner value IDs, and the
-canonical effective form is resolved separately for each categorized Product.
-Pricing, Inventory and Taxonomy still read
+Product groups; localized values stay keyed to owner value IDs. The canonical
+effective form is resolved once per distinct primary category within a bounded
+Product batch, never reused across snapshots. Each Product retains its own
+value rows. Pricing, Inventory and Taxonomy still read
 within the same snapshot.
 Commerce eligibility is passed as Product-to-SKU IDs from a live owner read, so
 axes cannot be satisfied by a different SKU. The internal query explicitly
@@ -1108,3 +1109,40 @@ in the ranked transaction and applies its ordinary regional/global price
 precedence.
 It stores no contextual prices, neither changes neutral ranking nor exposes
 a route, and does not return a checkout quote.
+
+[The dense catalog probe](../../rustok-product/docs/implementation-plan.md#dense-catalog-and-quantity-aware-price-probe)
+compares base and effective quantity-three filtering with the same exact
+eligible corpus. Local median for the effective filter: 1,903 ms for one
+request or 3,152 ms at four concurrent requests. This is internal evidence;
+nothing in the public routing or storefront admission changed.
+
+The dense and sparse probes also collect numeric DEBUG events from
+`rustok_search::named_product_profile`. The events separate candidate
+enumeration, live owner work, stored-copy verification, and PostgreSQL
+ranking. Owner work is subdivided into current Product document projection
+and the optional effective-price quote. Ranking is subdivided into count
+and page, entity and root-attribute facets, and SKU-axis facets. These are
+nested wall-clock measurements, not additive percentiles or PostgreSQL CPU
+time. The probe attaches its collector to each request future and checks
+the expected event counts even with four concurrent requests. Ordinary
+public Search does not emit these events. No query text, identifiers or
+document/price payloads are included.
+
+Named-copy freshness remains a full equality check of the stored and current
+JSON documents, inside the ranked read transaction and before count/page/facets.
+It moves the already-built owner payload and facet trees into the serialized
+document rather than serializing their nodes a second time. The indexed copy
+still has to match every field; there is no hash, PostgreSQL numeric equality
+substitution, or fallback to neutral Search. The check consumes each live
+document as it verifies it, keeping only the eligibility proof for ranking.
+
+The PostgreSQL regression changes only the stored copy: nested SKU stock,
+a facet, top-level metadata, and the representation of a numeric SKU count
+(`1` to `1.0`). Each case refuses the query even with no text matches;
+a targeted refresh restores the current copy. This preserves the existing
+Rust comparison rather than accepting numerically equal JSONB values.
+
+The private timing event additionally separates copy retrieval
+(`copy_fetch_us`, including PostgreSQL and transfer) from Rust row decoding,
+identity checks, and full comparison (`copy_compare_us`). Both contribute to
+`freshness_us`; none measures database CPU or emits document data.

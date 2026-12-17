@@ -286,11 +286,12 @@ pub(super) async fn load_search_root_attributes_batch_in(
     db: &DatabaseTransaction,
     taxonomy_port: &dyn ProductTaxonomyPort,
     tenant_id: Uuid,
-    products: &[(Uuid, bool)],
+    products: &[(Uuid, Option<Uuid>)],
     locale: &str,
     fallback_locale: &str,
 ) -> CommerceResult<HashMap<Uuid, Vec<ProductSearchRootAttributeFacts>>> {
     let mut output = HashMap::new();
+    let mut category_forms = None;
     let candidates = locale_candidates(locale, fallback_locale);
     for batch in products.chunks(SEARCH_ROOT_PRODUCT_BATCH) {
         let ids = serde_json::json!(batch.iter().map(|(id, _)| *id).collect::<Vec<_>>());
@@ -319,23 +320,36 @@ pub(super) async fn load_search_root_attributes_batch_in(
             }
             product_rows.push(row);
         }
+        let requested_categories: Vec<_> = batch
+            .iter()
+            .filter(|(product_id, _)| grouped.contains_key(product_id))
+            .filter_map(|(_, category_id)| *category_id)
+            .collect();
+        if !requested_categories.is_empty() {
+            if category_forms.is_none() {
+                category_forms = Some(ProductCatalogSchemaService::search_category_forms_in(
+                    db, taxonomy_port, tenant_id,
+                ).await?);
+            }
+            if let Some(forms) = &mut category_forms {
+                forms.prepare(requested_categories).await?;
+            }
+        }
         let mut selected = Vec::new();
-        for &(product_id, has_primary_category) in batch {
+        for &(product_id, primary_category_id) in batch {
             let Some(rows) = grouped.remove(&product_id) else {
                 continue;
             };
-            // Do not share a resolved form among Products: the canonical
-            // resolver still owns binding policy, including existing values.
-            let form = if has_primary_category {
-                Some(ProductCatalogSchemaService::load_effective_form_for_product_in(
-                    db, taxonomy_port, tenant_id, product_id,
-                )
-                .await?
-                .ok_or_else(|| CommerceError::Validation("Search Product effective form is missing".into()))?)
-            } else {
-                None
-            };
-            selected.extend(select_search_root_attributes(rows, form.as_ref())?);
+            // Only schema is shared. Each row and translation still belongs
+            // to this Product; absence from the form never revives a value.
+            let form = primary_category_id
+                .map(|id| {
+                    category_forms.as_ref().ok_or_else(|| {
+                        CommerceError::Validation("Search Product effective form is missing".into())
+                    })?.form(id)
+                })
+                .transpose()?;
+            selected.extend(select_search_root_attributes(rows, form)?);
         }
         if !grouped.is_empty() {
             return Err(CommerceError::Validation("Unexpected Product in Search attribute batch".into()));

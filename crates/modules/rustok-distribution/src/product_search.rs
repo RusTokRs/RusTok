@@ -242,6 +242,8 @@ pub async fn search_named_product_catalog(
             {
                 return Err(Error::External("Named Product Search exceeds the SKU read budget".into()));
             }
+            let profile_enabled = tracing::enabled!(target: "rustok_search::named_product_profile", tracing::Level::DEBUG);
+            let quote_started = profile_enabled.then(std::time::Instant::now);
             // Quote bounded SKU batches, never result pages or separate snapshots.
             let quotes: Option<QuoteAmounts> = match &commerce.price {
                 #[cfg(feature = "mod-pricing")]
@@ -280,12 +282,21 @@ pub async fn search_named_product_catalog(
                 }
                 _ => None,
             };
+            let quote_us = quote_started.map(|started| {
+                if quotes.is_some() { started.elapsed().as_micros() as u64 } else { 0 }
+            });
             let mut documents = BTreeMap::new();
             let mut eligible_skus = (commerce.price.is_some() || commerce.in_stock_only)
                 .then(BTreeMap::new);
             let invalid = || Error::External("Named Product Search owner returned inconsistent facts".into());
             let product_ids: Vec<_> = axes.products.keys().copied().collect();
+            let projection_started = profile_enabled.then(std::time::Instant::now);
             let copies = catalog.project_admitted_channel_search_copies(&admission, &product_ids).await?;
+            if let (Some(quote_us), Some(started)) = (quote_us, projection_started) {
+                tracing::debug!(target: "rustok_search::named_product_profile",
+                    quote_us, projection_us = started.elapsed().as_micros() as u64,
+                    "Named Product Search owner batch");
+            }
             if !copies.keys().eq(axes.products.keys()) {
                 return Err(invalid());
             }

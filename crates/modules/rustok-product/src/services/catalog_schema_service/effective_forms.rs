@@ -104,7 +104,83 @@ where
     Ok(())
 }
 
+/// Search consumes category bindings, not per-Product detached-value reports.
+/// Keep this reader local to one projection batch and its owner snapshot.
+pub(crate) struct SearchCategoryForms<'tx> {
+    txn: &'tx DatabaseTransaction,
+    tenant_id: Uuid,
+    categories: HashMap<Uuid, CatalogCategorySchema>,
+    schemas: HashMap<Uuid, ProductAttributeSchema>,
+    forms: HashMap<Uuid, EffectiveProductForm>,
+}
+
+impl SearchCategoryForms<'_> {
+    pub(crate) async fn prepare(
+        &mut self,
+        category_ids: impl IntoIterator<Item = Uuid>,
+    ) -> CommerceResult<()> {
+        let missing = category_ids
+            .into_iter()
+            .filter(|id| !self.forms.contains_key(id))
+            .collect::<std::collections::BTreeSet<_>>();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let mut forms = missing
+            .into_iter()
+            .map(|id| resolve_checked_category_form(id, &self.categories, &self.schemas, &[]))
+            .collect::<CommerceResult<Vec<_>>>()?;
+        load_effective_attribute_validation_for_forms(self.txn, self.tenant_id, &mut forms)
+            .await?;
+        self.forms
+            .extend(forms.into_iter().map(|form| (form.category_id, form)));
+        Ok(())
+    }
+
+    pub(crate) fn form(&self, category_id: Uuid) -> CommerceResult<&EffectiveProductForm> {
+        self.forms.get(&category_id).ok_or_else(|| {
+            CommerceError::Core(rustok_core::error::Error::Internal(
+                "Missing prepared Search category form".into(),
+            ))
+        })
+    }
+}
+
+fn resolve_checked_category_form(
+    category_id: Uuid,
+    categories: &HashMap<Uuid, CatalogCategorySchema>,
+    schemas: &HashMap<Uuid, ProductAttributeSchema>,
+    existing_value_attribute_ids: &[Uuid],
+) -> CommerceResult<EffectiveProductForm> {
+    let form = resolve_effective_product_form(
+        category_id,
+        categories,
+        schemas,
+        existing_value_attribute_ids,
+    )
+    .map_err(map_schema_resolution_error)?;
+    for binding in &form.attributes {
+        let policy = super::policy::parse_stored_policy(&binding.variant_axis_policy)?;
+        super::policy::validate_policy_hint(policy, binding.default_variant_axis)?;
+    }
+    Ok(form)
+}
+
 impl ProductCatalogSchemaService {
+    pub(crate) async fn search_category_forms_in<'tx>(
+        txn: &'tx DatabaseTransaction,
+        taxonomy_port: &dyn ProductTaxonomyPort,
+        tenant_id: Uuid,
+    ) -> CommerceResult<SearchCategoryForms<'tx>> {
+        Ok(SearchCategoryForms {
+            txn,
+            tenant_id,
+            categories: Self::load_category_schema_map(txn, taxonomy_port, tenant_id).await?,
+            schemas: Self::load_attribute_schema_map(txn, tenant_id).await?,
+            forms: HashMap::new(),
+        })
+    }
+
     pub async fn load_effective_form_for_product(
         &self,
         tenant_id: Uuid,
@@ -196,17 +272,12 @@ impl ProductCatalogSchemaService {
     {
         let categories = Self::load_category_schema_map(db, taxonomy_port, tenant_id).await?;
         let schemas = Self::load_attribute_schema_map(db, tenant_id).await?;
-        let mut form = resolve_effective_product_form(
+        let mut form = resolve_checked_category_form(
             category_id,
             &categories,
             &schemas,
             existing_value_attribute_ids,
-        )
-        .map_err(map_schema_resolution_error)?;
-        for binding in &form.attributes {
-            let policy = super::policy::parse_stored_policy(&binding.variant_axis_policy)?;
-            super::policy::validate_policy_hint(policy, binding.default_variant_axis)?;
-        }
+        )?;
         load_effective_attribute_validation(db, tenant_id, &mut form).await?;
         Ok(form)
     }

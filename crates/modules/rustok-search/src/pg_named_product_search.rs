@@ -81,6 +81,7 @@ impl PgSearchEngine {
             }
         }
         let started_at = std::time::Instant::now();
+        let profile = tracing::enabled!(target: "rustok_search::named_product_profile", tracing::Level::DEBUG);
         let tx = self
             .db
             .begin_with_config(
@@ -95,6 +96,10 @@ impl PgSearchEngine {
                 complete_owner_candidates(&tx, &mut page).await?
             }
         };
+        let enumerate_us = profile.then(|| started_at.elapsed().as_micros() as u64);
+        let mut owner_us = 0;
+        let mut freshness_us = 0;
+        let mut copy_profile = CopyVerificationProfile::default();
         let mut read_scope = ProductAxisReadScope {
             tenant_id: scope.tenant_id,
             locale: scope.locale.clone(),
@@ -110,11 +115,16 @@ impl PgSearchEngine {
         for batch in batches {
             read_scope.products.clear();
             read_scope.products.extend_from_slice(batch);
+            let owner_started = profile.then(std::time::Instant::now);
             let NamedProductSearchAdmission {
                 axes: batch_axes,
                 documents,
                 eligible_skus,
             } = admit(&tx, &read_scope).await?;
+            if let Some(started) = owner_started {
+                owner_us += started.elapsed().as_micros() as u64;
+            }
+            let freshness_started = profile.then(std::time::Instant::now);
             validate_batch(batch, &batch_axes, &documents, eligible_skus.as_ref())?;
             if all_axes.is_none()
                 && read_managed_slug(&tx, scope).await?.as_deref()
@@ -132,7 +142,10 @@ impl PgSearchEngine {
                     "Named Product Search exceeds the SKU read budget".into(),
                 ));
             }
-            ensure_current(&tx, scope, &documents).await?;
+            ensure_current(&tx, scope, documents, profile.then_some(&mut copy_profile)).await?;
+            if let Some(started) = freshness_started {
+                freshness_us += started.elapsed().as_micros() as u64;
+            }
             // Keep only eligibility and policy for ranking, not a second full document corpus.
             if let Some(current) = &mut all_axes {
                 merge_admission(current, batch_axes, &mut all_skus, eligible_skus)?;
@@ -170,6 +183,7 @@ impl PgSearchEngine {
             })?,
             limit: input.query.limit.clamp(1, 50) as i64,
         };
+        let ranked_started = profile.then(std::time::Instant::now);
         let mut result = run_fts_search(&tx, &request).await?;
         if result.total == 0
             && !result
@@ -180,8 +194,18 @@ impl PgSearchEngine {
         {
             result = run_typo_tolerant_search(&tx, &request).await?;
         }
+        let ranked_us = ranked_started.map(|started| started.elapsed().as_micros() as u64);
         tx.commit().await.map_err(Error::Database)?;
-        result.took_ms = started_at.elapsed().as_millis() as u64;
+        let elapsed = started_at.elapsed();
+        result.took_ms = elapsed.as_millis() as u64;
+        if let (Some(enumerate_us), Some(ranked_us)) = (enumerate_us, ranked_us) {
+            tracing::debug!(target: "rustok_search::named_product_profile",
+                enumerate_us, owner_us, freshness_us, ranked_us,
+                copy_fetch_us = copy_profile.fetch_us,
+                copy_compare_us = copy_profile.compare_us,
+                search_total_us = elapsed.as_micros() as u64,
+                "Named Product Search request");
+        }
         Ok(result)
     }
 }
@@ -278,11 +302,19 @@ fn stale_named_products() -> Error {
     Error::External("Named Product Search projection needs a current rebuild or refresh".into())
 }
 
+#[derive(Default)]
+struct CopyVerificationProfile {
+    fetch_us: u64,
+    compare_us: u64,
+}
+
 async fn ensure_current(
     tx: &DatabaseTransaction,
     scope: &ProductChannelProjectionScope,
-    docs: &BTreeMap<Uuid, SearchProjectionDocument>,
+    mut docs: BTreeMap<Uuid, SearchProjectionDocument>,
+    profile: Option<&mut CopyVerificationProfile>,
 ) -> Result<()> {
+    let fetch_started = profile.is_some().then(std::time::Instant::now);
     let ids: Vec<_> = docs.keys().copied().collect();
     let rows = tx
         .query_all_raw(Statement::from_sql_and_values(
@@ -300,13 +332,14 @@ async fn ensure_current(
         ))
         .await
         .map_err(Error::Database)?;
+    let fetch_us = fetch_started.map(|started| started.elapsed().as_micros() as u64);
+    let compare_started = profile.is_some().then(std::time::Instant::now);
     if rows.len() != docs.len() {
         return Err(stale_named_products());
     }
     for row in rows {
         let id: Uuid = row.try_get("", "product_id").map_err(Error::Database)?;
-        let current = docs.get(&id).ok_or_else(stale_named_products)?;
-        let indexed: serde_json::Value = row.try_get("", "document").map_err(Error::Database)?;
+        let current = docs.remove(&id).ok_or_else(stale_named_products)?;
         if current.is_public
             || current.document_id != id
             || current.tenant_id != scope.tenant_id
@@ -318,13 +351,30 @@ async fn ensure_current(
                     scope.channel_id,
                     &scope.locale,
                 )
-            || indexed
-                != serde_json::to_value(current).map_err(|err| Error::Internal(err.to_string()))?
         {
             return Err(stale_named_products());
         }
+        let indexed: serde_json::Value = row.try_get("", "document").map_err(Error::Database)?;
+        if indexed != into_copy_json(current)? {
+            return Err(stale_named_products());
+        }
+    }
+    if let (Some(profile), Some(fetch_us), Some(started)) = (profile, fetch_us, compare_started) {
+        profile.fetch_us += fetch_us;
+        profile.compare_us += started.elapsed().as_micros() as u64;
     }
     Ok(())
+}
+
+fn into_copy_json(mut doc: SearchProjectionDocument) -> Result<serde_json::Value> {
+    // Both trees are already JSON. Move rather than reserialize their nodes;
+    // the canonical serializer still produces every other field of the copy.
+    let payload = doc.payload.take();
+    let facets = doc.facets.take();
+    let mut value = serde_json::to_value(doc).map_err(|err| Error::Internal(err.to_string()))?;
+    value["payload"] = payload;
+    value["facets"] = facets;
+    Ok(value)
 }
 
 pub(super) fn with_named_source(ranked: &str) -> String {
@@ -352,4 +402,37 @@ pub(super) fn with_named_source(ranked: &str) -> String {
     ranked
         .replace("search_documents", "scoped_documents")
         .replacen("WITH", SOURCE, 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn moving_json_trees_preserves_the_full_projection_wire_value() {
+        let template = json!({
+            "document_key": "test", "tenant_id": Uuid::nil(), "document_id": Uuid::nil(),
+            "source_module": "commerce", "entity_type": "product", "locale": "fr",
+            "status": "active", "is_public": false, "title": "Été", "subtitle": null,
+            "slug": "ete", "handle": null, "body": "", "keywords_text": "",
+            "payload": null, "facets": null, "published_at": null,
+            "created_at": "2026-12-16T00:00:00Z", "updated_at": "2026-12-16T01:00:00Z"
+        });
+        let mut doc: SearchProjectionDocument = serde_json::from_value(template).unwrap();
+        for (payload, facets) in [
+            (json!(null), json!({})),
+            (
+                json!({"variants": [{"amount": "3.50", "stock": u64::MAX}], "number": 1.0}),
+                json!({"attribute": [{"count": 1, "label": "Été"}, null]}),
+            ),
+        ] {
+            doc.payload = payload;
+            doc.facets = facets;
+            assert_eq!(
+                into_copy_json(doc.clone()).unwrap(),
+                serde_json::to_value(&doc).unwrap()
+            );
+        }
+    }
 }

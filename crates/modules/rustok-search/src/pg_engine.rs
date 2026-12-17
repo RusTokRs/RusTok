@@ -962,6 +962,8 @@ async fn execute_ranked_search(
     if let Some(axes) = request.product_axes {
         axes.apply(&mut filters, request.named.is_some());
     }
+    let profile_enabled = request.named.is_some()
+        && tracing::enabled!(target: "rustok_search::named_product_profile", tracing::Level::DEBUG);
     let mut result = finalize_ranked_search(
         db,
         RankedSearchPlan {
@@ -977,13 +979,20 @@ async fn execute_ranked_search(
             ranking_profile: request.query.ranking_profile,
             offset: request.offset,
             limit: request.limit,
+            profile_enabled,
         },
     )
     .await?;
     if let Some(axes) = request.product_axes {
+        let facets_started = profile_enabled.then(std::time::Instant::now);
         result
             .facets
             .extend(query_product_axis_facets(db, request, cte, &root, axes).await?);
+        if let Some(started) = facets_started {
+            tracing::debug!(target: "rustok_search::named_product_profile",
+                axis_facets_us = started.elapsed().as_micros() as u64,
+                "Named Product Search SKU axis facets");
+        }
     }
     Ok(result)
 }
@@ -996,6 +1005,7 @@ struct RankedSearchPlan<'a> {
     ranking_profile: SearchRankingProfile,
     offset: i64,
     limit: i64,
+    profile_enabled: bool,
 }
 
 async fn finalize_ranked_search(
@@ -1010,7 +1020,9 @@ async fn finalize_ranked_search(
         ranking_profile,
         offset,
         limit,
+        profile_enabled,
     } = plan;
+    let page_started = profile_enabled.then(std::time::Instant::now);
 
     let total_statement = Statement::from_sql_and_values(
         DbBackend::Postgres,
@@ -1072,6 +1084,8 @@ async fn finalize_ranked_search(
         .map(map_row_to_result_item)
         .collect::<Result<Vec<_>>>()?;
 
+    let count_page_us = page_started.map(|started| started.elapsed().as_micros() as u64);
+    let facets_started = profile_enabled.then(std::time::Instant::now);
     let facets_statement = Statement::from_sql_and_values(
         DbBackend::Postgres,
         format!(
@@ -1109,6 +1123,12 @@ async fn finalize_ranked_search(
     // contribute catalog facets.
     if has_catalog_matches {
         facets.extend(query_product_attribute_facets(db, cte, base_values, filters, query).await?);
+    }
+
+    if let (Some(count_page_us), Some(started)) = (count_page_us, facets_started) {
+        tracing::debug!(target: "rustok_search::named_product_profile",
+            count_page_us, root_facets_us = started.elapsed().as_micros() as u64,
+            "Named Product Search count, page and root facets");
     }
 
     Ok(SearchResult {

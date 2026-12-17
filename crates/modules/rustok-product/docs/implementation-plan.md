@@ -2978,10 +2978,9 @@ Search now reads live Product attribute rows in groups of up to 16 Products.
 It loads facet labels, localized text and option labels by admitted identities
 in bounded queries over the same snapshot. The existing limits (1,000 root
 rows and 10,000 option rows) still apply independently to each Product; an
-overflow refuses the read instead of returning a partial document. The
-canonical effective-form resolver still runs for each categorized Product
-with values; it is not shared between Products. Storefront display and
-variant axes keep their separate contracts.
+overflow refuses the read instead of returning a partial document. Storefront display and
+variant axes keep their separate contracts. See the category form
+optimization below for the current Search read path.
 
 PostgreSQL evidence: two Products used one localized definition but retained
 their own text and the shared facet label. Updating just one English
@@ -2995,3 +2994,135 @@ concurrency 1 and 1,164 / 1,417 / 1,527 ms at concurrency 4 (minimum / median /
 maximum). These timings are broadly comparable to the previous baseline and
 do not characterize an attribute-heavy catalog, effective-price filtering or
 production traffic. Public routing remains disabled.
+
+#### Dense catalog and quantity-aware price probe
+
+`named_product_search_dense_effective_price_load` runs on a disposable
+PostgreSQL database with 512 candidates. It gives 493 Products 24 root
+attributes each (12 translated text and 12 localized selects), including 64
+Products with a primary category and effective form. It exercises the same
+named Search serving code with two filters on the same fixture: base USD
+price up to $25, and effective Beta price exactly $12 at quantity 3. Their
+eligible Product IDs are deliberately identical. An Alpha-only tier at the
+same price must not add Beta hits; quantity 1 must return no hits.
+
+The probe checks 248 exact matches, the same first and last ranked pages,
+a Red SKU facet count of one, and a localized Product facet with 124 and
+123 hits in two buckets. Every measured request checks exact totals and
+facets and makes seven live Channel calls. It warms four separate connections,
+then takes 3 samples at concurrency 1 and 12 at concurrency 4 per filter.
+It runs ANALYZE on the test tables after population and reports projection
+rebuild separately, outside query timing. These are local test-profile
+measurements, not a public service latency objective. No checkout, tax, or
+external promotion stack is included.
+
+With `RUSTOK_INDEX_TEST_DATABASE_URL` pointing to an isolated test database:
+
+```sh
+cargo test --locked -p rustok-distribution \
+  --features mod-product,mod-pricing,mod-inventory,mod-region \
+  --test product_linked_target_availability_equivalence_postgres \
+  named_product_search_dense_effective_price_load -- --ignored --exact --nocapture
+```
+
+Measured after ANALYZE, in milliseconds (minimum / median / maximum):
+
+| Filter | One request at a time | Four concurrent requests |
+| --- | ---: | ---: |
+| Channel base price | 1,851 / 1,872 / 1,982 | 2,860 / 3,535 / 3,849 |
+| Effective Beta price, quantity 3 | 1,710 / 1,903 / 2,258 | 2,813 / 3,152 / 3,564 |
+
+The full rebuild took 5,814 ms. The similar single-request medians do not
+show a clear quote overhead in this sample, and the difference at four
+concurrent requests is not evidence that quotes accelerate Search. The
+next measurement should break out owner verification and PostgreSQL
+ranking/facet work before choosing an optimization or enabling a public
+route. Public serving stays off.
+
+#### Where the dense search spends time
+
+Reused the same fixture with per-request phase profiling. Median wall time
+in milliseconds for the effective Beta filter:
+
+| Phase | One request | Four concurrent requests |
+| --- | ---: | ---: |
+| End to end (within Search) | 2,570 | 4,471 |
+| Live owner work | 1,285 | 2,415 |
+| ↳ Product document projection | 1,205 | 2,256 |
+| ↳ Effective Pricing quote | 31 | 47 |
+| Stored-copy verification | 674 | 1,119 |
+| Ranked SQL and result assembly | 459 | 651 |
+| ↳ Count and result page | 118 | 191 |
+| ↳ Entity/status/module and root attribute facets | 299 | 356 |
+| ↳ SKU-axis facets | 37 | 47 |
+
+The base-price control likewise spent 1,349 / 2,399 ms in Product projection
+and 652 / 1,114 ms in stored-copy verification at concurrency 1 / 4. The
+medians are independent and the nested stages must not be added to their
+parents. The two totals are from this instrumented local run, not a speed
+comparison to the previous uninstrumented sample.
+
+Prioritize current Product document projection, starting with measuring
+or removing repeated effective-form loading. Check the cost of transferring
+and decoding stored copies next. Preserve exact document freshness and
+transaction-bound owner reads; the measurements do not justify weakening
+either invariant. Do not optimize the quote or enable public Search based
+on this probe.
+
+
+#### Reuse category forms within a Product witness batch
+
+Search loads the Product schema and Taxonomy hierarchy inputs lazily, once
+per bounded Product projection batch in the same read-only transaction.
+It uses the canonical resolver and hydrates binding validation for distinct
+primary categories, then reuses only the resolved category form across
+attribute chunks. No form, category maps or decisions survive the caller's
+snapshot. The owner still rejects invalid hierarchy, invalid rules, and
+bindings that reference missing or archived attribute definitions.
+
+The effective form's detached-value report depends on a Product's existing
+values; Search does not read or reuse that report. Instead it applies the
+category's live bindings to each Product's own bounded value rows and
+localized value IDs. Unbound or disabled attributes cannot join the result
+via a neighbor. The admin and storefront detail form still resolve for a
+single Product, including its detached-value report.
+
+
+PostgreSQL verified three separately localized values (Satin, Brushed and
+Gloss) in one category and suppressed the unbound attribute found on only one
+Product. Removing the category's filter permission invalidated the stored
+copies. After refresh, none of those Products exposed the attribute or its
+facet; the category retained its exact three results.
+
+On the same profiled 512-Product fixture with the effective Beta filter,
+the medians were 637 / 1,075 ms for Product projection and 1,511 / 2,373 ms
+for the full request at concurrency 1 / 4. The previous profiled run measured
+1,205 / 2,256 ms and 2,571 / 4,471 ms respectively. Unchanged phases also
+ran faster in this sample, so the difference is not an isolated measure of
+form resolution or a production guarantee. The dense load still returned
+248 exact matches and the same localized and SKU facets. Public serving
+stays disabled; stored-copy verification remains exact.
+
+#### Exact stored-copy comparison without rebuilding JSON trees
+
+Search consumes each owner witness and moves its existing JSON payload and
+facets into the document used for full equality. Missing or mutated copies
+still fail before any page or aggregate is returned; no read predicate,
+persisted format, snapshot, or candidate limit changes.
+
+In consecutive local PostgreSQL 18.7 runs of the 512-Product dense probe
+with the effective price filter, the after/before comparison was:
+
+| Median, ms | 1 request, before → after | 4 concurrent requests, before → after |
+| --- | ---: | ---: |
+| Copy retrieval | 91 → 70 | 187 → 149 |
+| Rust decode, identity and comparison | 388 → 212 | 558 → 363 |
+| Full freshness phase | 491 → 283 | 759 → 493 |
+| Full request | 1,698 → 1,076 | 2,677 → 1,882 |
+
+Both runs preserved the exact 248 eligible results, first and last pages,
+localized root buckets and SKU facet. Unchanged phases also ran faster,
+so the end-to-end difference is not attributed solely to this change and
+does not certify production latency. Before public serving, the rollout
+still needs an explicit policy for catalogs beyond the bounded read budget
+and mounted Next and Leptos evidence.

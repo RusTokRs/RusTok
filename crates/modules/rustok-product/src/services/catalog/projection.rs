@@ -511,7 +511,7 @@ impl super::CatalogService {
             ).into());
         }
         let attribute_scope: Vec<_> = products.iter()
-            .map(|product| (product.id, product.primary_category_id.is_some()))
+            .map(|product| (product.id, product.primary_category_id))
             .collect();
         let mut root_attributes = super::storefront_attributes::load_search_root_attributes_batch_in(
             txn, taxonomy.as_ref(), tenant_id, &attribute_scope, &locale, &fallback_locale,
