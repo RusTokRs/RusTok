@@ -12,7 +12,8 @@ use async_trait::async_trait;
 use chrono::SecondsFormat;
 use rust_decimal::Decimal;
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, FromQueryResult, Statement,
+    sea_query::Expr, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    DbBackend, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Statement,
     TransactionTrait, Value as DbValue,
 };
 use serde_json::{json, Value as JsonValue};
@@ -26,14 +27,14 @@ use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 use rustok_search_ports::embedded::{
     SearchConsistencyKey, SearchConsistencyReadPort, SearchProjectionDocument,
     SearchProjectionPage, SearchProjectionSource, SearchProjectionSourceFactory,
-    MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY,
+    MAX_PRODUCT_AXIS_READ_PRODUCTS, MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY,
 };
 
 use crate::{
     product_attribute_boolean_term, product_attribute_date_term, product_attribute_datetime_term,
     product_attribute_decimal_term, product_attribute_integer_term, product_attribute_option_term,
     product_attribute_text_term, CatalogService, ProductCatalogReadRuntime,
-    ProductSearchAttributeValue, ProductSearchDocumentFacts,
+    ProductSearchAttributeValue, ProductSearchDocumentFacts, ProductSearchVariantCommerceFacts,
 };
 use crate::search_consistency::{
     NEUTRAL_SEARCH_PRODUCT_SQL, SearchConsistencyReader, load_neutral_search_product_locales,
@@ -41,6 +42,27 @@ use crate::search_consistency::{
 
 const COMMERCE_SEARCH_SOURCE_MODULE: &str = "commerce";
 const PRODUCT_SEARCH_PROJECTION_PAGE_SIZE: usize = 16;
+
+pub(crate) const SEARCH_PROJECTION_PROFILE_TARGET: &str = "rustok_product::search_projection_profile";
+
+/// A no-op when DEBUG is filtered out. Laps are sequential wall time, not
+/// PostgreSQL CPU time, and are never attached to the projected document.
+pub(crate) struct SearchProjectionTimer(Option<std::time::Instant>);
+
+impl SearchProjectionTimer {
+    pub(crate) fn new(enabled: bool) -> Self {
+        Self(enabled.then(std::time::Instant::now))
+    }
+
+    pub(crate) fn lap_us(&mut self) -> u64 {
+        let Some(started) = &mut self.0 else { return 0 };
+        let now = std::time::Instant::now();
+        let elapsed = now.duration_since(*started).as_micros() as u64;
+        *started = now;
+        elapsed
+    }
+}
+
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ProductSearchProjectionSourceFactory;
@@ -188,7 +210,7 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
                     candidate.document_id,
                     &candidate.locale,
                     None,
-                    facts,
+                    &facts,
                 )?);
             }
         }
@@ -262,7 +284,7 @@ impl SearchProjectionSource for ProductSearchProjectionSource {
 
             if let Some(facts) = facts {
                 documents.push(build_search_projection_document(
-                    tenant_id, entity_id, &locale, None, facts,
+                    tenant_id, entity_id, &locale, None, &facts,
                 )?);
             }
         }
@@ -367,6 +389,7 @@ pub struct ProductChannelSearchCopy {
     channel_id: Uuid,
     channel_slug: String,
     document: SearchProjectionDocument,
+    variant_commerce: Vec<ProductSearchVariantCommerceFacts>,
 }
 
 impl ProductChannelSearchCopy {
@@ -382,61 +405,73 @@ impl ProductChannelSearchCopy {
         &self.document
     }
 
+    /// The same typed owner facts serialized into this copy. A composing
+    /// filter need not decode the stored wire representation to use them.
+    pub fn variant_commerce(&self) -> &[ProductSearchVariantCommerceFacts] {
+        &self.variant_commerce
+    }
+
     pub fn into_document(self) -> SearchProjectionDocument {
         self.document
     }
 }
 
-#[derive(FromQueryResult)]
-struct NamedSearchProductId {
-    id: Uuid,
-}
-
 impl CatalogService {
-    /// Enumerate candidates for a full owner snapshot at one exact locale.
-    /// Channel and Product visibility are applied before each candidate becomes
-    /// a document; this page itself is not a publication or audience grant.
+    /// Seek published Products in one exact locale. For ranked reads the host
+    /// supplies an already authorized Channel slug; filter by the Product-owned
+    /// visibility condition before paging. Maintenance may pass None to scan all
+    /// candidates, including those not visible on the channel being reconciled.
+    /// Neither mode grants publication or audience access on its own.
     pub async fn page_named_search_candidates_in(
         &self,
         transaction: &DatabaseTransaction,
         tenant_id: Uuid,
         locale: &str,
+        channel_slug: Option<&str>,
         after: Option<Uuid>,
     ) -> Result<Vec<Uuid>> {
+        use crate::entities::product::{Column, Entity, ProductStatus};
+        use crate::index_channel_visibility::canonical_channel_slug;
+        use crate::services::catalog::helpers::product_channel_visibility_condition;
+
         if transaction.get_database_backend() != DbBackend::Postgres
             || tenant_id.is_nil()
             || after.is_some_and(|id| id.is_nil())
             || rustok_api::normalize_locale_tag(locale).as_deref() != Some(locale)
+            || channel_slug.is_some_and(|slug| canonical_channel_slug(slug).as_deref() != Ok(slug))
         {
             return Err(Error::Validation("Invalid named Product Search cursor scope".into()));
         }
-        let mut values = vec![
-            tenant_id.into(),
-            locale.to_owned().into(),
-            (PRODUCT_SEARCH_PROJECTION_PAGE_SIZE as i64).into(),
-        ];
-        let seek = if let Some(after) = after {
-            values.push(after.into());
-            " AND p.id > $4"
+        let mut query = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::Status.eq(ProductStatus::Active))
+            .filter(Column::PublishedAt.is_not_null())
+            .filter(Expr::cust_with_values(
+                "EXISTS (SELECT 1 FROM product_translations t
+                   WHERE t.tenant_id = products.tenant_id AND t.product_id = products.id
+                     AND t.locale = $1)",
+                [locale.to_owned()],
+            ));
+        let page_size = if channel_slug.is_some() {
+            query = query.filter(product_channel_visibility_condition(DbBackend::Postgres, channel_slug));
+            // Only IDs cross this boundary; keep ranked seek pages aligned
+            // with the bounded witness read and leave rebuild pages unchanged.
+            MAX_PRODUCT_AXIS_READ_PRODUCTS
         } else {
-            ""
+            PRODUCT_SEARCH_PROJECTION_PAGE_SIZE
         };
-        NamedSearchProductId::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT p.id FROM products p
-                 WHERE p.tenant_id = $1 AND p.status = 'active' AND p.published_at IS NOT NULL
-                   AND EXISTS (SELECT 1 FROM product_translations t
-                     WHERE t.tenant_id = p.tenant_id AND t.product_id = p.id AND t.locale = $2)
-                   {seek}
-                 ORDER BY p.id LIMIT $3"
-            ),
-            values,
-        ))
-        .all(transaction)
-        .await
-        .map(|rows| rows.into_iter().map(|row| row.id).collect())
-        .map_err(Error::Database)
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        query
+            .order_by_asc(Column::Id)
+            .limit(page_size as u64)
+            .into_tuple::<Uuid>()
+            .all(transaction)
+            .await
+            .map_err(Error::Database)
     }
 
     /// Build one internal named-channel Search copy using the provided
@@ -533,6 +568,8 @@ impl CatalogService {
         admission: &ProductChannelSearchAdmission<'_>,
         product_ids: &[Uuid],
     ) -> Result<BTreeMap<Uuid, ProductChannelSearchCopy>> {
+        let profile = tracing::enabled!(target: SEARCH_PROJECTION_PROFILE_TARGET, tracing::Level::DEBUG);
+        let mut timer = SearchProjectionTimer::new(profile);
         let entries = self.project_search_document_facts_batch_in(
             admission.transaction,
             admission.tenant_id,
@@ -543,20 +580,28 @@ impl CatalogService {
         ).await.map_err(|error| {
             Error::External(format!("Product owner Search projection failed: {error}"))
         })?;
-        entries.into_iter().map(|(product_id, facts)| {
+        let product_facts_us = timer.lap_us();
+        let copies = entries.into_iter().map(|(product_id, facts)| {
             let document = build_search_projection_document(
                 admission.tenant_id,
                 product_id,
                 &admission.locale,
                 Some((admission.channel_id, &admission.channel_slug)),
-                facts,
+                &facts,
             )?;
             Ok((product_id, ProductChannelSearchCopy {
                 channel_id: admission.channel_id,
                 channel_slug: admission.channel_slug.clone(),
                 document,
+                variant_commerce: facts.variant_commerce,
             }))
-        }).collect()
+        }).collect::<Result<_>>()?;
+        if profile {
+            tracing::debug!(target: SEARCH_PROJECTION_PROFILE_TARGET,
+                product_facts_us, product_document_json_us = timer.lap_us(),
+                "Named Product copy construction");
+        }
+        Ok(copies)
     }
 }
 
@@ -569,7 +614,7 @@ fn build_search_projection_document(
     product_id: Uuid,
     locale: &str,
     channel: Option<(Uuid, &str)>,
-    facts: ProductSearchDocumentFacts,
+    facts: &ProductSearchDocumentFacts,
 ) -> Result<SearchProjectionDocument> {
     if facts.axes.tenant_id != tenant_id
         || facts.axes.product_id != product_id
@@ -584,7 +629,7 @@ fn build_search_projection_document(
         None => format!("commerce:product:{product_id}:{locale}"),
         Some((id, _)) => rustok_search_ports::product_channel_document_key(tenant_id, product_id, id, locale),
     };
-    let attribute_values = build_attribute_values(&facts)?;
+    let attribute_values = JsonValue::Array(build_attribute_values(facts)?);
     let in_stock = facts.variant_commerce.iter().any(|variant| variant.has_channel_stock);
     let available_to_order = facts.variant_commerce.iter().any(|variant| variant.available_to_order);
 
@@ -624,41 +669,42 @@ fn build_search_projection_document(
         .map_err(|error| Error::External(error.to_string()))?;
     let variant_commerce = serde_json::to_value(&facts.variant_commerce)
         .map_err(|error| Error::External(error.to_string()))?;
-    let category_ids = facts.category_ids.iter().map(Uuid::to_string).collect::<Vec<_>>();
-    let direct_category_ids = facts.direct_category_ids.iter().map(Uuid::to_string).collect::<Vec<_>>();
-    let keywords_text = build_keywords_text(&facts);
+    let category_ids = json!(&facts.category_ids);
+    let keywords_text = build_keywords_text(facts);
     let body = facts.description.clone().unwrap_or_default();
 
-    let payload = json!({
+    let mut payload = json!({
         "locale": locale,
         "handle": &facts.handle,
         "description": &facts.description,
         "vendor": &facts.vendor,
         "meta_title": &facts.meta_title,
         "meta_description": &facts.meta_description,
-        "category_ids": &category_ids,
-        "direct_category_ids": &direct_category_ids,
-        "root_attributes": &root_attributes,
-        "attribute_values": &attribute_values,
-        "variant_axes": &variant_axes,
-        "variant_commerce": &variant_commerce,
+        "direct_category_ids": &facts.direct_category_ids,
         "channel_visibility": { "allowed_channel_slugs": &facts.allowed_channel_slugs },
         "in_stock": in_stock,
         "available_to_order": available_to_order,
         "has_price": has_price,
         "variant_count": facts.axes.variants.len(),
-        "price_ranges": &price_ranges,
         "price_min": &price_min,
         "price_max": &price_max,
         "published_at": &facts.published_at
     });
-    let facets = json!({
+    let mut facets = json!({
         "in_stock": in_stock,
         "has_price": has_price,
         "category_id": facts.axes.primary_category_id,
-        "category_ids": &category_ids,
-        "attribute_values": &attribute_values,
     });
+    // These subtrees are already JSON. Only the terms and category IDs are
+    // represented twice on the wire; do not reserialize any existing nodes.
+    facets["category_ids"] = category_ids.clone();
+    facets["attribute_values"] = attribute_values.clone();
+    payload["category_ids"] = category_ids;
+    payload["root_attributes"] = root_attributes;
+    payload["attribute_values"] = attribute_values;
+    payload["variant_axes"] = variant_axes;
+    payload["variant_commerce"] = variant_commerce;
+    payload["price_ranges"] = JsonValue::Array(price_ranges);
 
     Ok(SearchProjectionDocument {
         document_key,
@@ -669,10 +715,10 @@ fn build_search_projection_document(
         locale: locale.to_string(),
         status: "active".to_string(),
         is_public: channel.is_none(),
-        title: facts.title,
-        subtitle: facts.vendor,
+        title: facts.title.clone(),
+        subtitle: facts.vendor.clone(),
         slug: None,
-        handle: Some(facts.handle),
+        handle: Some(facts.handle.clone()),
         body,
         keywords_text,
         facets,
@@ -929,23 +975,23 @@ mod tests {
         let mut named_facts = facts.clone();
         named_facts.axes.channel_slug = Some("web".into());
         assert!(build_search_projection_document(
-            tenant_id, product_id, "en-US", None, named_facts.clone(),
+            tenant_id, product_id, "en-US", None, &named_facts,
         ).is_err());
         let channel_id = Uuid::from_u128(7);
         let named = build_search_projection_document(
-            tenant_id, product_id, "en-US", Some((channel_id, "web")), named_facts.clone(),
+            tenant_id, product_id, "en-US", Some((channel_id, "web")), &named_facts,
         ).unwrap();
         named_facts.axes.channel_slug = Some("store".into());
         assert!(build_search_projection_document(
-            tenant_id, product_id, "en-US", Some((channel_id, "web")), named_facts.clone(),
+            tenant_id, product_id, "en-US", Some((channel_id, "web")), &named_facts,
         ).is_err());
         let after_rename = build_search_projection_document(
-            tenant_id, product_id, "en-US", Some((channel_id, "store")), named_facts,
+            tenant_id, product_id, "en-US", Some((channel_id, "store")), &named_facts,
         ).unwrap();
         assert_eq!(named.document_key, after_rename.document_key);
         assert!(!named.is_public);
         let document =
-            build_search_projection_document(tenant_id, product_id, "en-US", None, facts).unwrap();
+            build_search_projection_document(tenant_id, product_id, "en-US", None, &facts).unwrap();
         assert_ne!(document.document_key, named.document_key);
         let expected_term = product_attribute_text_term(attribute_id, "Cotton").unwrap();
         assert_eq!(document.source_module, "commerce");
@@ -965,6 +1011,13 @@ mod tests {
         assert_eq!(document.facets["attribute_values"], document.payload["attribute_values"]);
         assert_eq!(document.payload["price_ranges"][0]["currency_code"], "USD");
         assert_eq!(document.payload["price_ranges"][0]["min_amount"], "19.99");
+        for copy in [&document, &named] {
+            assert_eq!(copy.payload["root_attributes"], json!(&facts.root_attributes));
+            assert_eq!(copy.payload["variant_axes"], json!(&facts.axes.variants));
+            assert_eq!(copy.payload["variant_commerce"], json!(&facts.variant_commerce));
+            assert_eq!(copy.payload["direct_category_ids"], json!([category_id]));
+            assert_eq!(copy.payload["published_at"], json!(facts.published_at));
+        }
         assert!(document.payload.get("sku").is_none());
         assert!(document.payload.get("barcode").is_none());
     }

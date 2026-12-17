@@ -3126,3 +3126,218 @@ so the end-to-end difference is not attributed solely to this change and
 does not certify production latency. Before public serving, the rollout
 still needs an explicit policy for catalogs beyond the bounded read budget
 and mounted Next and Leptos evidence.
+
+#### Budget named Search by the visible Channel/locale scope
+
+Product now applies its canonical Channel visibility predicate to the
+published, exact-locale owner IDs **before** seek paging in a complete named
+Search read. A large tenant catalog can still be searched exactly when its
+selected Channel/locale has at most 512 visible Products. Products restricted
+to other Channels no longer spend that budget. Rebuild and lifecycle maintenance
+keep the unfiltered candidate walk and their existing per-copy checks.
+
+Search requires every enumerated visible ID to have a live witness in the
+same transaction, and still compares each stored copy before ranking. A newly
+granted Product whose copy is absent causes a refresh error. A withdrawn
+Product is excluded immediately, even if a former copy still exists. Cohorts
+retain their separate semantics. A scope with more than 512 **visible**
+Products still refuses the whole query; the 4,096-SKU limit and deadline
+are unchanged. There is no public route or partial-count fallback.
+
+PostgreSQL verified a 513-Product tenant with 494 Alpha-only Products:
+Beta returned its exact match and Red facet. Granting one Product to Beta
+failed until its missing copy was refreshed; the two matches then appeared on
+separate pages with an unchanged global facet. Revocation hid it before
+refresh. Making all 513 Products visible on Beta returned the budget error
+rather than a partial result.
+
+The dense 512-visible-Product probe still returned 248 exact effective-price
+matches, including the first and last pages and both facet types. Local
+medians were 1.57 s (one request) and 2.55 s (four concurrent requests).
+Unchanged phases also took longer than in the preceding run; this was an
+acceptance run for exact coverage, not a controlled latency comparison.
+
+#### Opt-in extended exact scope
+
+The trusted embedded caller can select `ExtendedCompleteScope` for up to
+1,024 visible Products in one Channel/locale. The ordinary bounded mode
+still refuses above 512; this is not a public query option or an automatic
+fallback. The same 4,096-SKU limit, deadline, Channel checks, complete live
+witness coverage, and exact document comparison apply in either mode.
+Above the selected budget, the engine refuses before ranking and returns
+no partial totals or facets.
+
+Ranked owner enumeration now seeks up to 100 IDs per page rather than 16,
+aligned with the existing witness batch. These pages carry only IDs; the
+transaction, ordered seek, same-SKU predicates, single global ranking step,
+and 16-ID maintenance page are unchanged.
+
+The PostgreSQL regression exercised all 1,024 visible candidates:
+1,006 text matches, a distinct first and last page, and an unchanged global
+Red SKU facet. A quantity-three Beta price matched the only SKU in the last
+witness batch; quantity one did not match. Removing that batch's last stored
+copy made the entire query fail before ranking. Candidate 1,025 triggered
+the budget error, including with earlier valid pages. The public serving and
+release-profile load gates remain open.
+
+The 512-Product dense effective-price control still found 248 exact matches.
+Compared with the previous local debug run, median candidate enumeration
+(including transaction start) was 12 / 14 ms instead of 53 / 68 ms, at
+concurrency 1 / 4. Entire requests measured 1.47 / 2.57 s instead of
+1.57 / 2.55 s, so the enumeration gain is not an end-to-end latency claim.
+
+#### Release load evidence for the extended scope
+
+The isolated PostgreSQL 18.7 probe
+`named_product_search_extended_dense_effective_price_load` passed in the
+optimized Cargo release profile on a local Intel Core i7-8750H. The
+1,024-Product scope includes 1,005 fillers with 24 attributes each
+(12 localized in English and French and 12 selects); 128 fillers use the
+primary category form. The control uses base prices; the second query
+uses the effective Beta price for quantity three. Both returned the
+same 504 exact matches and first and last pages, with 252 / 251 in the
+two localized option buckets and 1 in the Red SKU bucket. Quantity one
+did not qualify for the tier. Every measured request validated the
+result and made 12 Channel checks (one preflight plus 11 witness batches).
+
+Local request latency (ms, 20 warmed samples per condition; median uses
+the upper middle, p95 is nearest-rank):
+
+| Price filter | Concurrent requests | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| Base | 1 | 1,905 | 2,045 |
+| Base | 4 | 3,255 | 3,467 |
+| Effective, quantity 3 | 1 | 1,892 | 1,983 |
+| Effective, quantity 3 | 4 | 3,179 | 3,298 |
+
+The separate 512-Product dense control also passed in release, with 248
+exact matches and effective-price medians of 886 ms (one request) and
+1,617 ms (four). Its 3 / 12 samples do not establish a comparable p95.
+On the 1,024-Product effective-price probe, median live owner work was
+801 / 1,567 ms and freshness verification 520 / 888 ms, versus
+553 / 672 ms for ranking and its counts/facets; the Pricing quote itself
+was 19 / 31 ms within owner work. These are independently computed wall
+time medians, not additive percentile components.
+
+Both runs used the internal Distribution entry point, without HTTP,
+browser or public-route traffic. They establish exactness for this local
+fixture, not a production SLO. Before a public pilot, prioritize reducing
+per-query reconstruction and full copy verification without losing current
+owner authority or proving completeness from the index alone.
+
+#### Avoid repeated dictionary reads and JSON conversions
+
+Within a bounded owner projection batch, reuse resolved attribute and option
+labels, including missing labels, across the 16-Product value chunks.
+A fixed locale and fallback locale and the same PostgreSQL read snapshot
+scope that reuse. Definitions or options exceeding the 1,000-ID retention
+budget use the existing bounded reads. Typed values, localized value text,
+effective form bindings, and per-Product option limits remain independent
+of this reuse. Nothing is cached across owner batches or requests.
+
+The canonical document builder moves existing JSON subtrees into the
+document and clones only those required in both payload and facets.
+Internal named ranking now filters on the typed SKU commerce facts used to
+construct that same document instead of decoding the payload back into
+Rust. It still checks exact SKU coverage and verifies the entire stored
+copy against the current owner document before ranking. No wire shape,
+writer ownership, channel check or public route changes.
+
+PostgreSQL verified that relabeling a shared attribute without editing its
+Products invalidates the previous documents; refreshing the three copies
+updates each label without changing membership. The optimized
+1,024-Product load probe still returned the same 504 exact matches, first
+and last pages and both facet types at concurrency one and four.
+
+On the repeated local release effective-price probe (20 samples each),
+Product projection medians were 707 / 1,516 ms, versus the preceding
+743 / 1,462 ms. Full request p50 / p95 was 1,999 / 2,056 ms serial and
+3,464 / 3,596 ms at concurrency four, versus 1,892 / 1,983 ms and
+3,179 / 3,298 ms. Unchanged freshness and ranking phases also took longer.
+This refactor removes redundant work and preserves exactness, but this run
+does not establish an end-to-end latency improvement. The public gate
+remains open; the next performance check should isolate repeated owner
+reads or compare matched runs before increasing scope.
+
+#### Split live reads from document assembly
+
+The opt-in `rustok_product::search_projection_profile` DEBUG target
+breaks down the existing named projection timer without changing the
+snapshot, owner calls or admission. It separates Product fact loading
+from document JSON construction. Fact loading separately measures Product
+roots/translations, SKU axes, live inventory/base-price reads, category
+edges, root attributes and final fact assembly (which includes bounded
+category ancestor lookup). Root attributes break down into value-row
+fetch/decode, effective forms, dictionary, localized text and option
+membership reads, and Rust grouping/selection/assembly.
+
+All fields are numeric elapsed microseconds. Read intervals cover the
+whole client-side operation (query, transfer and decode), not PostgreSQL
+CPU time. Ancestor lookup is nested in final fact assembly, and all root
+attribute phases are nested in the root-attribute total. No product,
+tenant, locale, query or payload data is recorded. The dense load test
+checks event counts and timing containment per request; with DEBUG off,
+the timer does not read the clock.
+
+The split passed on the 1,024-Product local PostgreSQL release fixture with
+504 exact effective-price matches and the existing page/facet assertions.
+Run with the established `named_product_search_extended_dense_effective_price_load`
+Distribution integration test in the `--release` profile against an
+isolated `RUSTOK_INDEX_TEST_DATABASE_URL`. Twenty warmed samples per
+condition gave the following independently computed wall-time medians:
+
+| Effective price, ms | 1 request | 4 concurrent requests |
+| --- | ---: | ---: |
+| Request p50 / p95 | 1,990 / 2,171 | 3,487 / 3,630 |
+| Product projection | 701 | 1,456 |
+| Owner facts | 589 | 1,263 |
+| Root attribute operation | 524 | 1,137 |
+| Selected option associations (inside root attributes) | 305 | 641 |
+| Raw root value rows (inside root attributes) | 118 | 247 |
+| Localized text values (inside root attributes) | 74 | 163 |
+| Root value grouping/assembly (inside root attributes) | 15 | 30 |
+| Document JSON construction | 115 | 216 |
+| Stored-copy freshness | 582 | 1,088 |
+| Ranking, pages and facets | 604 | 771 |
+
+The dominant operation inside Product projection is attribute hydration,
+not serialization; option associations are the largest part of attribute
+hydration in this fixture. The separate exact comparison is also substantial.
+Next, inspect the option membership query plan on the same rows, holding
+its exact owner/attribute joins, ordering and limit-plus-one per Product
+constant. This run does not isolate the server CPU cost of a query, assert
+a speedup, or justify changing freshness, scope limits, or public routing.
+
+#### Bound option memberships without an unnecessary inner order
+
+On an isolated PostgreSQL 18.7 fixture with two tenants, 1,024 Products
+per tenant, 24 values per Product and a matching select option for 12,
+the old membership query did an indexed option-membership read, an indexed
+owner value lookup and separate sorts for its window and final results.
+Replacing an IN list with ANY by itself retained the same shape, and a
+plain join to owner-supplied metadata increased the first sampled plan's
+buffer hits from 903 to 2,315. Neither justified replacing the owner joins.
+
+The bounded PostgreSQL path now binds one UUID array, keeping the statement
+shape stable, and uses a limit-plus-one window partition with no order
+inside the partition. Its rows are only overflow witnesses: any Product
+with more than the limit fails the batch. Successful rows still sort by
+value identity, position, code and option identity. The tenant, attribute
+and active-option joins are unchanged. Storefront detail keeps its
+existing unbounded statement path.
+
+In a local, warmed release comparison (before, after, after, before) on
+fresh 512-Product dense fixtures, all four runs verified 248 exact
+effective-price matches, exact pages and the same facets. In ms, the
+per-run median option-membership stage was 94–111 before and 43–51 after
+for one request; 178–208 before and 95–121 after at concurrency four.
+Whole-request medians were 813–918 vs 805–837 ms and 1,334–1,603 vs
+1,248–1,600 ms respectively. The targeted phase improved consistently;
+end-to-end ranges overlap. This was the embedded path, with only 3 / 12
+samples per run and no claim about p95 or public storefront latency.
+
+The focused PostgreSQL regression covers duplicate requested value IDs,
+stable option ties, explicit owner/attribute and archived-option filtering,
+and an independent per-Product limit across more than one attribute value.
+The full named rebuild and staleness scenario also passed. Next isolate
+the cost of full stored-copy decoding/comparison before proposing a change.

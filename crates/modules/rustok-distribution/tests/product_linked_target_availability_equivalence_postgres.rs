@@ -513,11 +513,39 @@ async fn named_product_search_dense_effective_price_load() -> TestResult<()> {
 }
 
 #[cfg(all(feature = "mod-pricing", feature = "mod-inventory", feature = "mod-region"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "extended dense load probe; requires an isolated RUSTOK_INDEX_TEST_DATABASE_URL"]
+async fn named_product_search_extended_dense_effective_price_load() -> TestResult<()> {
+    let database = TestDatabase::setup().await?.ok_or("explicit test database required")?;
+    let outcome =
+        run_product_search_catalog_evidence(&database, SearchCatalogFixture::ExtendedDenseLoad).await;
+    let cleanup = database.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-inventory", feature = "mod-region"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SearchCatalogFixture {
     Regression,
     SparseLoad,
     DenseLoad,
+    ExtendedDenseLoad,
+}
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-inventory", feature = "mod-region"))]
+impl SearchCatalogFixture {
+    fn is_dense(self) -> bool {
+        matches!(self, Self::DenseLoad | Self::ExtendedDenseLoad)
+    }
+
+    fn filler_count(self) -> u32 {
+        match self {
+            Self::Regression => 96,
+            Self::SparseLoad | Self::DenseLoad => 493,
+            Self::ExtendedDenseLoad => 1005,
+        }
+    }
 }
 
 #[cfg(all(
@@ -1678,7 +1706,7 @@ async fn run_product_search_catalog_evidence(
     };
     assert_eq!(rebuild_named("beta", "en").await?.present, 19);
     assert_eq!(beta_en_count().await?, 19);
-    let complete_with = |terms: &str, offset, limit, commerce| search_named_product_catalog(
+    let complete_budgeted = |terms: &str, offset, limit, commerce, candidates| search_named_product_catalog(
         &engine, axis_catalog.clone(), module_read.clone(),
         context(TENANT_ID).with_channel("beta").with_deadline(std::time::Duration::from_secs(10)),
         CHANNEL_B_ID,
@@ -1687,12 +1715,15 @@ async fn run_product_search_catalog_evidence(
                 channel_id: Some(CHANNEL_B_ID), query: terms.into(), original_query: terms.into(),
                 offset, limit, sort_attribute_code: None, ..query.clone()
             },
-            candidates: NamedProductSearchCandidates::CompleteScope,
+            candidates,
             axis_pairs: vec![],
             facet_axes: vec![color],
         },
         commerce,
     );
+    let complete_with = |terms: &str, offset, limit, commerce| {
+        complete_budgeted(terms, offset, limit, commerce, NamedProductSearchCandidates::CompleteScope)
+    };
     let complete = |terms: &str, offset, limit| {
         complete_with(terms, offset, limit, NamedProductCommerceFilter::default())
     };
@@ -1753,7 +1784,7 @@ async fn run_product_search_catalog_evidence(
 
     // Put the only matching SKU and its Price in the second Product admission
     // batch. Fillers also participate in the global count for a broader query.
-    let filler_count = if load_probe { 493 } else { 96 };
+    let filler_count = fixture.filler_count();
     let filler_start = if load_probe { 1600 } else { 600 };
     let filler_end = filler_start + filler_count - 1;
     database.writer.execute_unprepared(&format!(r#"
@@ -1787,12 +1818,15 @@ async fn run_product_search_catalog_evidence(
                 (gen_random_uuid(), '{late_item}', '{beta_stock}', 2);
         "#)).await?;
     }
-    if fixture == SearchCatalogFixture::DenseLoad {
-        seed_dense_search_load_fields(database, category, late).await?;
+    if fixture.is_dense() {
+        seed_dense_search_load_fields(
+            database, category, late, filler_start..=filler_end,
+            if fixture == SearchCatalogFixture::ExtendedDenseLoad { 128 } else { 64 },
+        ).await?;
     }
     let rebuild_started = std::time::Instant::now();
-    assert_eq!(rebuild_named("beta", "en").await?.present, 19 + filler_count);
-    if fixture == SearchCatalogFixture::DenseLoad {
+    assert_eq!(rebuild_named("beta", "en").await?.present, (19 + filler_count) as usize);
+    if fixture.is_dense() {
         #[allow(clippy::print_stderr)]
         {
             eprintln!("dense named Search rebuild: {} products, elapsed_ms={}", 19 + filler_count,
@@ -1800,7 +1834,7 @@ async fn run_product_search_catalog_evidence(
         }
     }
     if load_probe {
-        if fixture == SearchCatalogFixture::DenseLoad {
+        if fixture.is_dense() {
             database.writer.execute_unprepared("ANALYZE search_product_channel_documents").await?;
         }
         let mut scoped_query = query.clone();
@@ -2005,6 +2039,26 @@ async fn run_product_search_catalog_evidence(
         (member, "Satin".to_owned()), (companion, "Brushed".to_owned()), (late, "Gloss".to_owned()),
     ]));
 
+    // The shared dictionary is snapshot-local. Changing only its locale
+    // label invalidates all copies without editing each Product or its values.
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE product_attribute_translations SET facet_label = 'New finish label'
+         WHERE attribute_id = $1 AND locale = 'en'",
+        [finish.into()],
+    )).await?;
+    assert!(matches!(category_search().await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+    assert_eq!(refresh_finish(&[member, companion, late]).await?.present, 3);
+    let relabeled = category_search().await?;
+    assert_eq!((relabeled.total, relabeled.items.len()), (3, 3));
+    for hit in &relabeled.items {
+        let terms = hit.payload["attribute_values"].as_array().ok_or("missing Search attribute terms")?;
+        let term = terms.iter().find(|term| term["attribute_code"] == "finish")
+            .ok_or("missing finish term after relabel")?;
+        assert_eq!(term["attribute_label"], "New finish label");
+    }
+
     // A new snapshot must see the category binding change for every Product.
     database.writer.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
@@ -2025,7 +2079,7 @@ async fn run_product_search_catalog_evidence(
     }
     database.writer.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "UPDATE product_translations SET title = 'New second batch title' WHERE product_id = $1 AND locale = 'en'",
+        "UPDATE product_translations SET title = 'New second batch title specialneedle' WHERE product_id = $1 AND locale = 'en'",
         [late.into()],
     )).await?;
     assert!(matches!(complete("boundary", 0, 1).await,
@@ -2037,24 +2091,133 @@ async fn run_product_search_catalog_evidence(
     "#)).await?;
     assert_eq!(rebuild_named("beta", "en").await?.present, 19);
 
-    // The 512-candidate budget is a refusal, not a truncated exact result.
+    // The tenant has 513 published, translated candidates, but 494 are
+    // initially Alpha-only. They cannot spend Beta's budget or leak a match.
+    let other_channel_range = format!(
+        "tenant_id = '{TENANT_ID}' AND id BETWEEN \
+         '00000000-0000-0000-0000-000000000900' AND '00000000-0000-0000-0000-000000001393'",
+    );
     database.writer.execute_unprepared(&format!(r#"
         WITH overflow AS (
-            INSERT INTO products (id, tenant_id, status, published_at)
+            INSERT INTO products (id, tenant_id, status, published_at, metadata)
             SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid,
-                   '{TENANT_ID}', 'active', now() FROM generate_series(900, 1393) n
+                   '{TENANT_ID}', 'active', now(),
+                   '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'::jsonb
+            FROM generate_series(900, 1393) n
             RETURNING id, tenant_id
         )
-        INSERT INTO product_translations (id, product_id, tenant_id, locale, title, handle)
-        SELECT gen_random_uuid(), id, tenant_id, 'en', 'Overflow fixture', id::text FROM overflow;
+        INSERT INTO product_translations (id, tenant_id, product_id, locale, title, handle)
+        SELECT gen_random_uuid(), tenant_id, id, 'en', 'specialneedle', id::text FROM overflow;
     "#)).await?;
+    let still_exact = complete("specialneedle", 0, 1).await?;
+    assert_eq!((still_exact.total, still_exact.items[0].id), (1, late));
+    assert_eq!(axis_buckets(&still_exact, color), BTreeSet::from([(red, 1)]));
+
+    // A live grant enters Beta immediately, making its missing copy an error
+    // instead of counting only documents that happened to be indexed.
+    let granted = Uuid::from_u128(0x1393);
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO product_variants (id, tenant_id, product_id, sku)
+         VALUES (gen_random_uuid(), $1, $2, 'named-scope-grant-sku')",
+        [TENANT_ID.into(), granted.into()],
+    )).await?;
+    let set_visibility = |metadata: Value| database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE products SET metadata = $3 WHERE tenant_id = $1 AND id = $2",
+        [TENANT_ID.into(), granted.into(), metadata.into()],
+    ));
+    set_visibility(serde_json::json!({"channel_visibility":{"allowed_channel_slugs":["alpha","beta"]}})).await?;
+    assert!(matches!(complete("specialneedle", 0, 1).await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+    assert_eq!(refresh_finish(&[granted]).await?.present, 1);
+    let first = complete("specialneedle", 0, 1).await?;
+    let second = complete("specialneedle", 1, 1).await?;
+    assert_eq!((first.total, second.total), (2, 2));
+    assert_eq!(BTreeSet::from([first.items[0].id, second.items[0].id]), BTreeSet::from([late, granted]));
+    assert_eq!(axis_buckets(&first, color), BTreeSet::from([(red, 1)]));
+    assert_eq!(axis_buckets(&second, color), axis_buckets(&first, color));
+    set_visibility(serde_json::json!({"channel_visibility":{"allowed_channel_slugs":["alpha"]}})).await?;
+    assert_eq!(complete("specialneedle", 0, 1).await?.total, 1);
+    assert_eq!(refresh_finish(&[granted]).await?.absent, 1);
+
+    // The same 513 candidates now all qualify as visible on Beta. Retain
+    // refusal at the limit rather than truncating to the first 512.
+    database.writer.execute_unprepared(&format!(
+        "UPDATE products SET metadata = '{{}}'::jsonb WHERE {other_channel_range}",
+    )).await?;
     assert!(matches!(complete("specialneedle", 0, 1).await,
         Err(rustok_core::Error::External(message)) if message.contains("complete scope exceeds the read budget")));
+    // Extend the already-visible 513 Products to exactly 1,024. The default
+    // still refuses; the explicit internal budget must verify all 11 batches.
+    let extended_range = other_channel_range.replace("000000001393", "000000001905");
+    let last_extended = Uuid::from_u128(0x1904);
     database.writer.execute_unprepared(&format!(r#"
-        DELETE FROM products WHERE tenant_id = '{TENANT_ID}'
-          AND id BETWEEN '00000000-0000-0000-0000-000000000900'
-                     AND '00000000-0000-0000-0000-000000001393';
+        WITH products_added AS (
+            INSERT INTO products (id, tenant_id, status, published_at)
+            SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid,
+                   '{TENANT_ID}', 'active', now()
+            FROM generate_series(1394, 1904) n
+            RETURNING id, tenant_id
+        )
+        INSERT INTO product_translations (id, tenant_id, product_id, locale, title, handle)
+        SELECT gen_random_uuid(), tenant_id, id, 'en', 'specialneedle', id::text FROM products_added;
+        INSERT INTO product_variants (id, tenant_id, product_id, sku)
+        SELECT gen_random_uuid(), tenant_id, id, id::text FROM products p
+        WHERE {extended_range} AND NOT EXISTS (
+            SELECT 1 FROM product_variants v WHERE v.tenant_id = p.tenant_id AND v.product_id = p.id
+        );
+        INSERT INTO prices (id, variant_id, currency_code, channel_id, channel_slug,
+                            min_quantity, amount, amount_decimal)
+        SELECT gen_random_uuid(), id, 'USD', '{CHANNEL_B_ID}', 'beta', 3, 17000, 170
+        FROM product_variants WHERE tenant_id = '{TENANT_ID}' AND product_id = '{last_extended}';
     "#)).await?;
+    assert_eq!(rebuild_named("beta", "en").await?.present, 1024);
+    let extended = |offset, limit, commerce| complete_budgeted(
+        "specialneedle", offset, limit, commerce, NamedProductSearchCandidates::ExtendedCompleteScope,
+    );
+    let early = extended(0, 1, NamedProductCommerceFilter::default()).await?;
+    let final_page = extended(1005, 1, NamedProductCommerceFilter::default()).await?;
+    assert_eq!((early.total, final_page.total), (1006, 1006));
+    assert_ne!(early.items[0].id, final_page.items[0].id);
+    assert_eq!(axis_buckets(&early, color), BTreeSet::from([(red, 1)]));
+    assert_eq!(axis_buckets(&final_page, color), axis_buckets(&early, color));
+
+    let only_last_at_quantity = |quantity| NamedProductCommerceFilter {
+        in_stock_only: false,
+        price: Some(NamedProductPriceFilter::Effective {
+            quantity, price_list_id: None, region_id: None,
+            bounds: NamedProductPriceBounds {
+                currency_code: "USD".into(), minimum_minor: Some(17000), maximum_minor: Some(17000),
+            },
+        }),
+    };
+    let quoted = extended(0, 1, only_last_at_quantity(3)).await?;
+    assert_eq!((quoted.total, quoted.items[0].id), (1, last_extended));
+    assert_eq!(extended(0, 1, only_last_at_quantity(1)).await?.total, 0);
+
+    // Omission from the last witness batch is an error, not smaller totals.
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "DELETE FROM search_product_channel_documents
+         WHERE tenant_id = $1 AND channel_id = $2 AND locale = 'en' AND product_id = $3",
+        [TENANT_ID.into(), CHANNEL_B_ID.into(), last_extended.into()],
+    )).await?;
+    assert!(matches!(extended(0, 1, NamedProductCommerceFilter::default()).await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+
+    let beyond_extended = Uuid::from_u128(0x1905);
+    database.writer.execute_unprepared(&format!(r#"
+        INSERT INTO products (id, tenant_id, status, published_at)
+        VALUES ('{beyond_extended}', '{TENANT_ID}', 'active', now());
+        INSERT INTO product_translations (id, tenant_id, product_id, locale, title, handle)
+        VALUES (gen_random_uuid(), '{TENANT_ID}', '{beyond_extended}', 'en',
+                'specialneedle', '{beyond_extended}');
+    "#)).await?;
+    assert!(matches!(extended(0, 1, NamedProductCommerceFilter::default()).await,
+        Err(rustok_core::Error::External(message)) if message.contains("complete scope exceeds the read budget")));
+    database.writer.execute_unprepared(&format!("DELETE FROM products WHERE {extended_range}")).await?;
+    assert_eq!(rebuild_named("beta", "en").await?.present, 19);
     let failed_rebuild = rustok_search::product_channel_projection::rebuild_product_channel_scope(
         &database.work,
         &scope,
@@ -2688,9 +2851,14 @@ async fn seed_dense_search_load_fields(
     database: &TestDatabase,
     category: Uuid,
     late: Uuid,
+    fillers: std::ops::RangeInclusive<u32>,
+    categorized_count: u32,
 ) -> TestResult<()> {
-    // Each of the 493 fillers owns 12 localized text and 12 select values.
-    // Include products with and without an effective primary category form.
+    // Each filler owns 12 localized text and 12 select values. Include
+    // Products with and without an effective primary category form.
+    let first = fillers.start();
+    let last = fillers.end();
+    let last_categorized = first + categorized_count - 1;
     database.writer.execute_unprepared(&format!(r#"
         INSERT INTO product_attributes
             (id, tenant_id, code, value_type, scope, is_localized, is_filterable, is_searchable)
@@ -2702,8 +2870,8 @@ async fn seed_dense_search_load_fields(
         SELECT gen_random_uuid(), tenant_id, '{category}', id
         FROM product_attributes WHERE tenant_id = '{TENANT_ID}' AND code LIKE 'load_spec_%';
         UPDATE products SET primary_category_id = '{category}' WHERE tenant_id = '{TENANT_ID}'
-          AND id BETWEEN '00000000-0000-0000-0000-000000001600'
-                     AND '00000000-0000-0000-0000-000000001663';
+          AND id BETWEEN '00000000-0000-0000-0000-{first:012}'
+                     AND '00000000-0000-0000-0000-{last_categorized:012}';
         INSERT INTO product_attribute_translations (id, attribute_id, locale, label, facet_label)
         SELECT gen_random_uuid(), id, 'en', code, 'Load facet ' || code
         FROM product_attributes WHERE tenant_id = '{TENANT_ID}' AND code LIKE 'load_spec_%';
@@ -2719,8 +2887,8 @@ async fn seed_dense_search_load_fields(
         SELECT gen_random_uuid(), p.tenant_id, p.id, a.id FROM products p
         JOIN product_attributes a ON a.tenant_id = p.tenant_id AND a.code LIKE 'load_spec_%'
         WHERE p.tenant_id = '{TENANT_ID}'
-          AND p.id BETWEEN '00000000-0000-0000-0000-000000001600'
-                       AND '00000000-0000-0000-0000-000000002092';
+          AND p.id BETWEEN '00000000-0000-0000-0000-{first:012}'
+                       AND '00000000-0000-0000-0000-{last:012}';
         INSERT INTO product_attribute_value_translations (id, value_id, locale, value_text)
         SELECT gen_random_uuid(), v.id, locale,
                'Series ' || (right(v.product_id::text, 4)::int % 4) || ' ' || locale
@@ -2739,8 +2907,8 @@ async fn seed_dense_search_load_fields(
         WITH filler AS (
             SELECT id, right(product_id::text, 4)::int % 2 = 0 AS eligible
             FROM product_variants WHERE tenant_id = '{TENANT_ID}'
-              AND product_id BETWEEN '00000000-0000-0000-0000-000000001600'
-                                 AND '00000000-0000-0000-0000-000000002092'
+              AND product_id BETWEEN '00000000-0000-0000-0000-{first:012}'
+                                 AND '00000000-0000-0000-0000-{last:012}'
         )
         INSERT INTO prices (id, variant_id, currency_code, min_quantity, channel_id,
                             channel_slug, amount, amount_decimal)
@@ -2790,9 +2958,14 @@ async fn measure_named_search_load(
     use tracing::{Event, Subscriber, field::{Field, Visit}, instrument::WithSubscriber};
     use tracing_subscriber::{Layer, filter::filter_fn, layer::{Context, SubscriberExt}};
 
-    const PROFILE_FIELDS: [&str; 12] = [
+    const PROFILE_FIELDS: [&str; 27] = [
         "search_total_us", "enumerate_us", "owner_us", "quote_us", "projection_us",
         "freshness_us", "copy_fetch_us", "copy_compare_us", "ranked_us", "count_page_us", "root_facets_us", "axis_facets_us",
+        "product_facts_us", "product_document_json_us", "product_rows_us",
+        "product_axes_us", "product_commerce_us", "product_category_edges_us",
+        "product_category_ancestors_us", "product_attributes_us", "product_facts_finish_us",
+        "root_values_us", "root_forms_us", "root_dictionary_us", "root_texts_us",
+        "root_options_us", "root_assembly_us",
     ];
 
     #[derive(Default)]
@@ -2803,12 +2976,17 @@ async fn measure_named_search_load(
             self.0[field].0
         }
 
-        fn verify(&self, result: &rustok_search::SearchResult, has_quote: bool) {
+        fn verify(&self, result: &rustok_search::SearchResult, has_quote: bool, owner_batches: usize) {
             let attempts = self.0.get("count_page_us").map(|(_, count)| *count).unwrap_or(0);
             assert!((1..=if result.total == 0 { 2 } else { 1 }).contains(&attempts));
             for field in PROFILE_FIELDS {
                 let expected = match field {
-                    "quote_us" | "projection_us" => 6,
+                    "quote_us" | "projection_us" | "product_facts_us" | "product_document_json_us"
+                    | "product_rows_us" | "product_axes_us" | "product_commerce_us"
+                    | "product_category_edges_us" | "product_category_ancestors_us"
+                    | "product_attributes_us" | "product_facts_finish_us"
+                    | "root_values_us" | "root_forms_us" | "root_dictionary_us"
+                    | "root_texts_us" | "root_options_us" | "root_assembly_us" => owner_batches,
                     "count_page_us" | "root_facets_us" | "axis_facets_us" => attempts,
                     _ => 1,
                 };
@@ -2817,6 +2995,17 @@ async fn measure_named_search_load(
             assert_eq!(self.time("search_total_us") / 1_000, result.took_ms);
             assert_eq!(self.time("quote_us") > 0, has_quote);
             assert!(self.time("owner_us") >= self.time("quote_us") + self.time("projection_us"));
+            assert!(self.time("projection_us") >= self.time("product_facts_us")
+                + self.time("product_document_json_us"));
+            assert!(self.time("product_facts_us") >= self.time("product_rows_us")
+                + self.time("product_axes_us") + self.time("product_commerce_us")
+                + self.time("product_category_edges_us") + self.time("product_attributes_us")
+                + self.time("product_facts_finish_us"));
+            assert!(self.time("product_facts_finish_us") >= self.time("product_category_ancestors_us"));
+            assert!(self.time("product_attributes_us") >= self.time("root_values_us")
+                + self.time("root_forms_us") + self.time("root_dictionary_us")
+                + self.time("root_texts_us") + self.time("root_options_us")
+                + self.time("root_assembly_us"));
             assert!(self.time("ranked_us") >= self.time("count_page_us")
                 + self.time("root_facets_us") + self.time("axis_facets_us"));
             assert!(self.time("freshness_us") >= self.time("copy_fetch_us") + self.time("copy_compare_us"));
@@ -2869,7 +3058,14 @@ async fn measure_named_search_load(
         db.execute_unprepared(&format!(r#"SET search_path TO "{}", public"#, database.schema_name)).await?;
         engines.push(Arc::new(PgSearchEngine::new(db)));
     }
-    let dense = fixture == SearchCatalogFixture::DenseLoad;
+    let dense = fixture.is_dense();
+    let extended = fixture == SearchCatalogFixture::ExtendedDenseLoad;
+    let fillers = fixture.filler_count();
+    let candidates = 19 + fillers;
+    let owner_batches = (candidates as usize).div_ceil(
+        rustok_search_ports::embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS,
+    );
+    let expected_total = if dense { u64::from(fillers.div_ceil(2) + 1) } else { 510 };
     let bounds = |minimum_minor, maximum_minor| NamedProductPriceBounds {
         currency_code: "USD".into(), minimum_minor, maximum_minor,
     };
@@ -2900,38 +3096,49 @@ async fn measure_named_search_load(
             let profile = Arc::new(Mutex::new(RequestProfile::default()));
             let subscriber = tracing_subscriber::registry().with(
                 CaptureProfile(profile.clone())
-                    .with_filter(filter_fn(|meta| meta.target() == "rustok_search::named_product_profile")),
+                    .with_filter(filter_fn(|meta| matches!(
+                        meta.target(),
+                        "rustok_search::named_product_profile" | "rustok_product::search_projection_profile"
+                    ))),
             );
             let start = Instant::now();
             let result = search_named_product_catalog(
                 &engine, catalog, counted.clone(), context, CHANNEL_B_ID,
                 NamedProductSearchInput {
-                    query, candidates: NamedProductSearchCandidates::CompleteScope,
+                    query,
+                    candidates: if extended {
+                        NamedProductSearchCandidates::ExtendedCompleteScope
+                    } else {
+                        NamedProductSearchCandidates::CompleteScope
+                    },
                     axis_pairs: vec![], facet_axes: vec![color],
                 },
                 commerce,
             ).with_subscriber(subscriber).await?;
             let elapsed = start.elapsed().as_millis();
             let profile = std::mem::take(&mut *profile.lock().unwrap());
-            profile.verify(&result, has_quote);
+            profile.verify(&result, has_quote, owner_batches);
             let channel_reads = counted.reads.load(Ordering::Relaxed);
             // One live check before enumeration and one for each owner batch
             // of up to 100 Products. Never one additional check per Product.
-            assert_eq!(channel_reads, 7);
+            assert_eq!(channel_reads, 1 + owner_batches);
             Ok::<_, Box<dyn Error + Send + Sync>>((result, elapsed, channel_reads, profile))
         }
     };
     let verify = move |result: &rustok_search::SearchResult, expected_page_len| {
-        assert_eq!((result.total, result.items.len()), (if dense { 248 } else { 510 }, expected_page_len));
+        assert_eq!((result.total, result.items.len()), (expected_total, expected_page_len));
         assert_eq!(axis_buckets(result, color), BTreeSet::from([(red, 1)]));
         if dense {
             let finish = result.facets.iter().find(|facet| facet.name == "attr:load_spec_13")
                 .ok_or("missing localized root option facet")?;
             assert_eq!(finish.buckets.iter().map(|b| (b.label.as_deref(), b.count)).collect::<BTreeSet<_>>(),
-                BTreeSet::from([(Some("Finish 0"),124), (Some("Finish 2"),123)]));
+                BTreeSet::from([
+                    (Some("Finish 0"), u64::from(fillers.div_ceil(4))),
+                    (Some("Finish 2"), u64::from((fillers + 1) / 4)),
+                ]));
             for item in &result.items {
                 let suffix = item.id.simple().to_string()[20..].parse::<u32>()?;
-                assert!(suffix == 816 || ((1600..=2092).contains(&suffix) && suffix % 2 == 0));
+                assert!(suffix == 816 || ((1600..1600 + fillers).contains(&suffix) && suffix % 2 == 0));
             }
         }
         Ok::<_, Box<dyn Error + Send + Sync>>(())
@@ -2951,9 +3158,10 @@ async fn measure_named_search_load(
             }
         }
         if dense {
-            let (last_page, ..) = run(engines[0].clone(), commerce.clone(), 240).await?;
-            verify(&last_page, 8)?;
-            let pages = (first_page, last_page.items.iter().map(|item| item.id).collect::<Vec<_>>());
+            let last_offset = (expected_total - 1) / 10 * 10;
+            let (last_page, ..) = run(engines[0].clone(), commerce.clone(), last_offset as usize).await?;
+            verify(&last_page, (expected_total - last_offset) as usize)?;
+            let pages = (first_page.clone(), last_page.items.iter().map(|item| item.id).collect::<Vec<_>>());
             if let Some(baseline) = &baseline_pages {
                 assert_eq!(&pages, baseline, "base control and live quote must rank the same eligible IDs");
             } else {
@@ -2962,13 +3170,18 @@ async fn measure_named_search_load(
         }
         for concurrency in [1, 4] {
             let mut samples = Vec::new();
-            for _ in 0..3 {
+            // Twenty samples per condition in the extended probe. Keep the
+            // small legacy probes short, without interpreting their tails.
+            let rounds = if extended { 20 / concurrency } else { 3 };
+            for _ in 0..rounds {
                 let mut batch = tokio::task::JoinSet::new();
                 for engine in engines.iter().take(concurrency) {
                     let request = run(engine.clone(), commerce.clone(), 0);
+                    let first_page = first_page.clone();
                     batch.spawn(async move {
                         let (result, elapsed, reads, profile) = request.await?;
                         verify(&result, 10)?;
+                        assert!(result.items.iter().map(|item| item.id).eq(first_page));
                         Ok::<_, Box<dyn Error + Send + Sync>>((elapsed, reads, profile))
                     });
                 }
@@ -2986,7 +3199,11 @@ async fn measure_named_search_load(
             }).join(", ");
             #[allow(clippy::print_stderr)]
             {
-                eprintln!("named search {label}: 512 products, concurrency={concurrency}, samples={}, latency_ms(min/median/max)={min}/{median}/{max}, max_channel_reads={max_channel_reads}", samples.len());
+                eprintln!("named search {label}: {candidates} products, concurrency={concurrency}, samples={}, latency_ms(min/median/max)={min}/{median}/{max}, max_channel_reads={max_channel_reads}", samples.len());
+                if extended {
+                    let p95 = samples[(samples.len() * 95).div_ceil(100) - 1].0;
+                    eprintln!("named search {label}: {candidates} products, concurrency={concurrency}, latency_ms(p95)={p95}");
+                }
                 eprintln!("named search {label} phase medians at concurrency={concurrency}: {medians}");
             }
         }

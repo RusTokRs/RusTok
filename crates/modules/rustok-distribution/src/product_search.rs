@@ -96,6 +96,7 @@ pub async fn rebuild_named_product_search_scope(
         channel.clone(),
         context.clone(),
         scope.clone(),
+        CandidateRead::Rebuild,
     );
     rebuild_product_channel_scope(
         db,
@@ -222,7 +223,13 @@ pub async fn search_named_product_catalog(
         .map_err(|err| Error::Validation(err.to_string()))?;
     let facets = input.facet_axes.clone();
     let slug = scope.channel_slug.clone();
-    let page = candidate_pages(catalog.clone(), channel.clone(), context.clone(), scope.clone());
+    let page = candidate_pages(
+        catalog.clone(),
+        channel.clone(),
+        context.clone(),
+        scope.clone(),
+        CandidateRead::Ranked,
+    );
     let deadline = context.deadline_ms.filter(|ms| *ms > 0)
         .ok_or_else(|| Error::Validation("Named Product Search requires a read deadline".into()))?;
     let read = engine.search_admitted_named_products(&scope, input, page, move |tx, read_scope| {
@@ -301,25 +308,22 @@ pub async fn search_named_product_catalog(
                 return Err(invalid());
             }
             for (id, copy) in copies {
-                let doc = copy.into_document();
                 let witness = axes.products.get(&id).ok_or_else(invalid)?;
                 if let Some(eligible) = &mut eligible_skus {
-                    let facts: Vec<ProductSearchVariantCommerceFacts> =
-                        serde_json::from_value(doc.payload["variant_commerce"].clone())
-                            .map_err(|_| invalid())?;
+                    let facts = copy.variant_commerce();
                     let ids: BTreeSet<_> = facts.iter().map(|sku| sku.variant_id).collect();
                     if facts.len() != ids.len() || !ids.iter().eq(witness.variants.keys()) {
                         return Err(invalid());
                     }
                     let mut matching = BTreeSet::new();
-                    for sku in &facts {
+                    for sku in facts {
                         if commerce.matches(sku, quotes.as_ref())? {
                             matching.insert(sku.variant_id);
                         }
                     }
                     eligible.insert(id, matching);
                 }
-                documents.insert(id, doc);
+                documents.insert(id, copy.into_document());
             }
             Ok(NamedProductSearchAdmission { axes, documents, eligible_skus })
         })
@@ -329,11 +333,18 @@ pub async fn search_named_product_catalog(
         .map_err(|_| Error::External("Named Product Search read deadline exceeded".into()))?
 }
 
+#[derive(Clone, Copy)]
+enum CandidateRead {
+    Rebuild,
+    Ranked,
+}
+
 fn candidate_pages(
     catalog: Arc<CatalogService>,
     channel: ChannelPort,
     context: PortContext,
     scope: ProductChannelProjectionScope,
+    read: CandidateRead,
 ) -> impl for<'tx> FnMut(&'tx DatabaseTransaction, Option<Uuid>) -> ProductChannelPageFuture<'tx> {
     move |tx, after| {
         let (catalog, channel, context, scope) = (
@@ -351,7 +362,7 @@ fn candidate_pages(
                         ReadChannelPublicModule {
                             channel: ChannelPublicModuleSelector::IdAndSlug {
                                 id: scope.channel_id,
-                                slug: scope.channel_slug,
+                                slug: scope.channel_slug.clone(),
                             },
                             module_slug: "commerce".into(),
                         },
@@ -368,8 +379,12 @@ fn candidate_pages(
                     "Named Product Search scope is not admitted".into(),
                 ));
             }
+            let channel_slug = match read {
+                CandidateRead::Rebuild => None,
+                CandidateRead::Ranked => Some(scope.channel_slug.as_str()),
+            };
             catalog
-                .page_named_search_candidates_in(tx, scope.tenant_id, &scope.locale, after)
+                .page_named_search_candidates_in(tx, scope.tenant_id, &scope.locale, channel_slug, after)
                 .await
         })
     }
@@ -493,7 +508,7 @@ impl EventHandler for NamedProductSearchListener {
                         let (catalog, locale) = (catalog.clone(), locale.clone());
                         Box::pin(async move {
                             catalog
-                                .page_named_search_candidates_in(tx, tenant_id, &locale, after)
+                                .page_named_search_candidates_in(tx, tenant_id, &locale, None, after)
                                 .await
                         })
                     },

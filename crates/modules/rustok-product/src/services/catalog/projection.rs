@@ -413,6 +413,7 @@ impl super::CatalogService {
         use crate::search_consistency::{
             load_search_category_ids_in, load_search_direct_category_ids_batch,
         };
+        use crate::search_projection::{SEARCH_PROJECTION_PROFILE_TARGET, SearchProjectionTimer};
         use rustok_search_ports::embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS;
 
         if tenant_id.is_nil()
@@ -440,6 +441,9 @@ impl super::CatalogService {
         if product_ids.is_empty() {
             return Ok(BTreeMap::new());
         }
+        let profile = channel.is_some()
+            && tracing::enabled!(target: SEARCH_PROJECTION_PROFILE_TARGET, tracing::Level::DEBUG);
+        let mut timer = SearchProjectionTimer::new(profile);
         let mut products = entities::product::Entity::find()
             .filter(entities::product::Column::TenantId.eq(tenant_id))
             .filter(entities::product::Column::Id.is_in(product_ids.iter().copied()))
@@ -475,6 +479,7 @@ impl super::CatalogService {
             }
         }
         products.retain(|product| translations.contains_key(&product.id));
+        let product_rows_us = timer.lap_us();
         let mut axes = self
             .project_search_variant_axes_for_products_in(
                 txn,
@@ -485,6 +490,7 @@ impl super::CatalogService {
                 channel.as_deref(),
             )
             .await?;
+        let product_axes_us = timer.lap_us();
         let variant_ids: Vec<_> = axes
             .values()
             .flat_map(|product| product.variants.iter().map(|variant| variant.variant_id))
@@ -495,6 +501,7 @@ impl super::CatalogService {
         let mut prices = self
             .load_search_base_prices_batch_in(txn, tenant_id, channel.as_deref(), &axes)
             .await?;
+        let product_commerce_us = timer.lap_us();
         let product_ids: Vec<_> = products.iter().map(|product| product.id).collect();
         let mut direct_categories =
             load_search_direct_category_ids_batch(txn, tenant_id, &product_ids).await?;
@@ -513,10 +520,13 @@ impl super::CatalogService {
         let attribute_scope: Vec<_> = products.iter()
             .map(|product| (product.id, product.primary_category_id))
             .collect();
+        let product_category_edges_us = timer.lap_us();
         let mut root_attributes = super::storefront_attributes::load_search_root_attributes_batch_in(
-            txn, taxonomy.as_ref(), tenant_id, &attribute_scope, &locale, &fallback_locale,
+            txn, taxonomy.as_ref(), tenant_id, &attribute_scope, &locale, &fallback_locale, profile,
         )
         .await?;
+        let product_attributes_us = timer.lap_us();
+        let mut product_category_ancestors_us = 0;
         let mut output = BTreeMap::new();
         for product in products {
             let id = product.id;
@@ -542,10 +552,12 @@ impl super::CatalogService {
             let category_ids = match category_paths.entry(direct_category_ids.clone()) {
                 std::collections::hash_map::Entry::Occupied(proof) => proof.get().clone(),
                 std::collections::hash_map::Entry::Vacant(proof) => {
+                    let mut read_timer = SearchProjectionTimer::new(profile);
                     let resolved = load_search_category_ids_in(
                         txn, taxonomy.as_ref(), tenant_id, &direct_category_ids,
                     )
                     .await?;
+                    product_category_ancestors_us += read_timer.lap_us();
                     proof.insert(resolved).clone()
                 }
             };
@@ -570,6 +582,13 @@ impl super::CatalogService {
         }
         if !prices.is_empty() || !direct_categories.is_empty() || !root_attributes.is_empty() {
             return Err(CoreError::Internal("Unassigned related facts in Search batch".into()).into());
+        }
+        if profile {
+            tracing::debug!(target: SEARCH_PROJECTION_PROFILE_TARGET,
+                product_rows_us, product_axes_us, product_commerce_us, product_category_edges_us,
+                product_attributes_us, product_category_ancestors_us,
+                product_facts_finish_us = timer.lap_us(),
+                "Named Product owner facts");
         }
         Ok(output)
     }

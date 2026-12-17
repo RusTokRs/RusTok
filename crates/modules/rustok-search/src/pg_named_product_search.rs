@@ -12,6 +12,7 @@ use uuid::Uuid;
 /// Independent caps for the entire internal request, not pagination cutoffs.
 /// The individual owner and quote reads retain their smaller limits.
 pub const MAX_NAMED_PRODUCT_SEARCH_CANDIDATES: usize = 512;
+const MAX_EXTENDED_NAMED_PRODUCT_SEARCH_CANDIDATES: usize = 1024;
 pub const MAX_NAMED_PRODUCT_SEARCH_VARIANTS: usize = 4096;
 
 pub struct NamedProductSearchInput {
@@ -24,8 +25,12 @@ pub struct NamedProductSearchInput {
 pub enum NamedProductSearchCandidates {
     /// Exact only for these host-admitted IDs; never a catalog total.
     Cohort(Vec<Uuid>),
-    /// Requires the host to authorize this entire Channel/locale scope.
+    /// Requires the host to authorize this entire Channel/locale scope. Owner
+    /// pages must enumerate only Products currently visible in that scope.
     CompleteScope,
+    /// Larger exact scope selected explicitly by trusted internal composition.
+    /// Keeps the same authorization, freshness, SKU budget and deadline.
+    ExtendedCompleteScope,
 }
 
 pub struct NamedProductSearchAdmission {
@@ -90,10 +95,20 @@ impl PgSearchEngine {
             )
             .await
             .map_err(Error::Database)?;
+        let complete_scope = !matches!(&input.candidates, NamedProductSearchCandidates::Cohort(_));
         let products = match input.candidates {
             NamedProductSearchCandidates::Cohort(products) => products,
             NamedProductSearchCandidates::CompleteScope => {
-                complete_owner_candidates(&tx, &mut page).await?
+                complete_owner_candidates(&tx, &mut page, MAX_NAMED_PRODUCT_SEARCH_CANDIDATES)
+                    .await?
+            }
+            NamedProductSearchCandidates::ExtendedCompleteScope => {
+                complete_owner_candidates(
+                    &tx,
+                    &mut page,
+                    MAX_EXTENDED_NAMED_PRODUCT_SEARCH_CANDIDATES,
+                )
+                .await?
             }
         };
         let enumerate_us = profile.then(|| started_at.elapsed().as_micros() as u64);
@@ -125,7 +140,13 @@ impl PgSearchEngine {
                 owner_us += started.elapsed().as_micros() as u64;
             }
             let freshness_started = profile.then(std::time::Instant::now);
-            validate_batch(batch, &batch_axes, &documents, eligible_skus.as_ref())?;
+            validate_batch(
+                batch,
+                &batch_axes,
+                &documents,
+                eligible_skus.as_ref(),
+                complete_scope,
+            )?;
             if all_axes.is_none()
                 && read_managed_slug(&tx, scope).await?.as_deref()
                     != Some(scope.channel_slug.as_str())
@@ -221,9 +242,18 @@ fn validate_batch(
     axes: &ProductAxisReadAdmission,
     documents: &BTreeMap<Uuid, SearchProjectionDocument>,
     eligible: Option<&SkuEligibility>,
+    complete_scope: bool,
 ) -> Result<()> {
-    if !axes.products.keys().eq(documents.keys())
-        || documents.keys().any(|id| batch.binary_search(id).is_err())
+    // A complete page is already visibility-filtered by Product. Losing an
+    // owner witness here would silently lose counts. Cohorts may still include
+    // requested IDs the owner does not admit.
+    let covers_batch = if complete_scope {
+        documents.keys().eq(batch)
+    } else {
+        documents.keys().all(|id| batch.binary_search(id).is_ok())
+    };
+    if !covers_batch
+        || !axes.products.keys().eq(documents.keys())
         || eligible.is_some_and(|eligible| {
             !eligible.keys().eq(axes.products.keys())
                 || eligible.iter().any(|(id, skus)| {
@@ -267,9 +297,14 @@ fn merge_admission(
     Ok(())
 }
 
-/// Enumerate from Product, not the Search copies, so missing copies cannot
-/// silently shrink the corpus. Ranking still runs once over the union.
-async fn complete_owner_candidates<P>(tx: &DatabaseTransaction, page: &mut P) -> Result<Vec<Uuid>>
+/// Enumerate exact visible candidates from Product, not the Search copies,
+/// so that other channels do not spend this scope's budget and missing
+/// copies cannot shrink the corpus. Ranking still runs once over the union.
+async fn complete_owner_candidates<P>(
+    tx: &DatabaseTransaction,
+    page: &mut P,
+    candidate_limit: usize,
+) -> Result<Vec<Uuid>>
 where
     P: for<'tx> FnMut(&'tx DatabaseTransaction, Option<Uuid>) -> ProductChannelPageFuture<'tx>,
 {
@@ -280,7 +315,7 @@ where
         if ids.is_empty() {
             return Ok(products);
         }
-        if ids.len() > MAX_PRODUCT_CHANNEL_REFRESH_BATCH
+        if ids.len() > MAX_PRODUCT_AXIS_READ_PRODUCTS
             || ids.iter().any(Uuid::is_nil)
             || ids.windows(2).any(|pair| pair[0] >= pair[1])
             || after.is_some_and(|cursor| cursor >= ids[0])
@@ -289,7 +324,7 @@ where
                 "Named Product Search owner page did not advance".into(),
             ));
         }
-        if products.len() + ids.len() > MAX_NAMED_PRODUCT_SEARCH_CANDIDATES {
+        if products.len() + ids.len() > candidate_limit {
             return Err(Error::External(
                 "Named Product Search complete scope exceeds the read budget".into(),
             ));
@@ -408,6 +443,16 @@ pub(super) fn with_named_source(ranked: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn complete_scope_cannot_lose_an_enumerated_owner_witness() {
+        let batch = [Uuid::from_u128(1)];
+        let axes = ProductAxisReadAdmission::default();
+        let documents = BTreeMap::new();
+        assert!(validate_batch(&batch, &axes, &documents, None, true).is_err());
+        assert!(validate_batch(&batch, &axes, &documents, None, false).is_ok());
+        assert!(validate_batch(&[], &axes, &documents, None, true).is_ok());
+    }
 
     #[test]
     fn moving_json_trees_preserves_the_full_projection_wire_value() {

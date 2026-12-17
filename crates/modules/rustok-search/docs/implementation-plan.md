@@ -1146,3 +1146,38 @@ The private timing event additionally separates copy retrieval
 (`copy_fetch_us`, including PostgreSQL and transfer) from Rust row decoding,
 identity checks, and full comparison (`copy_compare_us`). Both contribute to
 `freshness_us`; none measures database CPU or emits document data.
+
+Complete named Search applies its candidate budget to the Product owner's
+visible Channel/locale page, not to all tenant Products. The engine requires
+exact witness coverage for these already-filtered pages; the distinct cohort
+mode may still filter caller IDs through the owner. See the
+[scope contract](../../rustok-product/docs/implementation-plan.md#budget-named-search-by-the-visible-channellocale-scope).
+
+Trusted internal callers may select the 1,024-Product extended complete
+scope explicitly. This shares the standard complete-scope proof and retains
+the 4,096-SKU cap; default requests still cap at 512. Both enumerate only
+IDs in up to 100-item seek pages and rank once after every witness and stored
+copy is verified. No public transport selects the extended scope.
+
+The [1,024-Product release-profile load evidence](../../rustok-product/docs/implementation-plan.md#release-load-evidence-for-the-extended-scope)
+passed with complete counts and facets. Effective-price p50 / p95 was
+1,892 / 1,983 ms serial and 3,179 / 3,298 ms at concurrency four (20
+samples per condition). This is the local embedded path, not mounted
+storefront evidence or a public latency target.
+
+The Product projector no longer decodes its own serialized SKU payload for
+the live commerce predicate. Search still verifies the complete canonical
+copy and global counts in the existing read transaction. The
+[repeat release run](../../rustok-product/docs/implementation-plan.md#avoid-repeated-dictionary-reads-and-json-conversions)
+preserved exactness but did not demonstrate a full-request speedup.
+
+The Product owner's [split read/assembly profile](../../rustok-product/docs/implementation-plan.md#split-live-reads-from-document-assembly)
+isolates root attribute hydration, document JSON construction and the
+existing Search freshness phase. Selected option association reads were the
+largest substep inside owner projection in the 1,024-Product release probe.
+This is diagnostic evidence only; the query and publication contracts did
+not change.
+
+The [option membership query comparison](../../rustok-product/docs/implementation-plan.md#bound-option-memberships-without-an-unnecessary-inner-order)
+reduced the Product owner read phase on paired local release runs without
+altering Search's exact copy equality, global facets or public admission.

@@ -282,6 +282,35 @@ const MAX_SEARCH_ROOT_OPTIONS: usize = 10_000;
 const SEARCH_ROOT_PRODUCT_BATCH: usize = 16;
 const SEARCH_ROOT_LABEL_BATCH: usize = 1_000;
 
+// These labels are shared dictionary entries, not Product value translations.
+// A cache exists only in one owner batch and its fixed locale/snapshot. If a
+// dictionary set exceeds the retention bound it is read normally for that
+// chunk and not carried across chunks beyond the existing per-read bounds.
+#[derive(Default)]
+struct SearchRootLabels {
+    resolved: HashSet<Uuid>,
+    labels: HashMap<Uuid, String>,
+}
+
+impl SearchRootLabels {
+    fn missing(&mut self, ids: &[Uuid]) -> Vec<Uuid> {
+        let missing: Vec<_> = ids.iter().copied().filter(|id| !self.resolved.contains(id)).collect();
+        if self.resolved.len() + missing.len() <= SEARCH_ROOT_LABEL_BATCH
+            || self.resolved.is_empty()
+        {
+            return missing;
+        }
+        self.resolved.clear();
+        self.labels.clear();
+        ids.to_vec()
+    }
+
+    fn record(&mut self, ids: &[Uuid], labels: HashMap<Uuid, String>) {
+        self.resolved.extend(ids);
+        self.labels.extend(labels);
+    }
+}
+
 pub(super) async fn load_search_root_attributes_batch_in(
     db: &DatabaseTransaction,
     taxonomy_port: &dyn ProductTaxonomyPort,
@@ -289,11 +318,23 @@ pub(super) async fn load_search_root_attributes_batch_in(
     products: &[(Uuid, Option<Uuid>)],
     locale: &str,
     fallback_locale: &str,
+    profile: bool,
 ) -> CommerceResult<HashMap<Uuid, Vec<ProductSearchRootAttributeFacts>>> {
+    use crate::search_projection::{SEARCH_PROJECTION_PROFILE_TARGET, SearchProjectionTimer};
+
+    let mut root_values_us = 0;
+    let mut root_forms_us = 0;
+    let mut root_dictionary_us = 0;
+    let mut root_texts_us = 0;
+    let mut root_options_us = 0;
+    let mut root_assembly_us = 0;
     let mut output = HashMap::new();
     let mut category_forms = None;
     let candidates = locale_candidates(locale, fallback_locale);
+    let mut attribute_labels = SearchRootLabels::default();
+    let mut option_labels = SearchRootLabels::default();
     for batch in products.chunks(SEARCH_ROOT_PRODUCT_BATCH) {
+        let mut timer = SearchProjectionTimer::new(profile);
         let ids = serde_json::json!(batch.iter().map(|(id, _)| *id).collect::<Vec<_>>());
         let rows = StorefrontAttributeValueRow::find_by_statement(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -310,6 +351,7 @@ pub(super) async fn load_search_root_attributes_batch_in(
         ))
         .all(db)
         .await?;
+        root_values_us += timer.lap_us();
         let mut grouped = HashMap::<Uuid, Vec<StorefrontAttributeValueRow>>::new();
         for row in rows {
             let product_rows = grouped.entry(row.product_id).or_default();
@@ -325,6 +367,7 @@ pub(super) async fn load_search_root_attributes_batch_in(
             .filter(|(product_id, _)| grouped.contains_key(product_id))
             .filter_map(|(_, category_id)| *category_id)
             .collect();
+        root_assembly_us += timer.lap_us();
         if !requested_categories.is_empty() {
             if category_forms.is_none() {
                 category_forms = Some(ProductCatalogSchemaService::search_category_forms_in(
@@ -335,6 +378,7 @@ pub(super) async fn load_search_root_attributes_batch_in(
                 forms.prepare(requested_categories).await?;
             }
         }
+        root_forms_us += timer.lap_us();
         let mut selected = Vec::new();
         for &(product_id, primary_category_id) in batch {
             let Some(rows) = grouped.remove(&product_id) else {
@@ -354,16 +398,20 @@ pub(super) async fn load_search_root_attributes_batch_in(
         if !grouped.is_empty() {
             return Err(CommerceError::Validation("Unexpected Product in Search attribute batch".into()));
         }
+        root_assembly_us += timer.lap_us();
         if selected.is_empty() {
             continue;
         }
         let mut attribute_ids = selected.iter().map(|entry| entry.0.attribute_id).collect::<Vec<_>>();
         attribute_ids.sort_unstable();
         attribute_ids.dedup();
-        let mut labels = HashMap::new();
-        for ids in attribute_ids.chunks(SEARCH_ROOT_LABEL_BATCH) {
-            labels.extend(super::facets::load_facet_attribute_labels(db, ids, locale, fallback_locale).await?);
+        for ids in attribute_labels.missing(&attribute_ids).chunks(SEARCH_ROOT_LABEL_BATCH) {
+            attribute_labels.record(
+                ids,
+                super::facets::load_facet_attribute_labels(db, ids, locale, fallback_locale).await?,
+            );
         }
+        root_dictionary_us += timer.lap_us();
         let local_value_ids = selected.iter()
             .filter(|(row, kind, ..)| row.is_localized && matches!(
                 kind, AttributeValueType::Text | AttributeValueType::Textarea | AttributeValueType::Richtext
@@ -374,20 +422,29 @@ pub(super) async fn load_search_root_attributes_batch_in(
         for ids in local_value_ids.chunks(SEARCH_ROOT_LABEL_BATCH) {
             localized_texts.extend(load_localized_value_texts(db, ids, &candidates).await?);
         }
+        root_texts_us += timer.lap_us();
         // Include all admitted values in this budget, as the single-Product
         // reader did. One Product cannot use a peer's remaining option budget.
         let value_ids = selected.iter().map(|entry| entry.0.id).collect::<Vec<_>>();
         let option_rows = load_value_options(db, &value_ids, Some(MAX_SEARCH_ROOT_OPTIONS)).await?;
+        root_options_us += timer.lap_us();
         let mut option_ids = option_rows.values().flatten().map(|row| row.option_id).collect::<Vec<_>>();
         option_ids.sort_unstable();
         option_ids.dedup();
-        let mut option_labels = HashMap::new();
-        for ids in option_ids.chunks(SEARCH_ROOT_LABEL_BATCH) {
-            option_labels.extend(load_option_labels(db, ids, &candidates).await?);
+        for ids in option_labels.missing(&option_ids).chunks(SEARCH_ROOT_LABEL_BATCH) {
+            option_labels.record(ids, load_option_labels(db, ids, &candidates).await?);
         }
+        root_dictionary_us += timer.lap_us();
         append_search_root_attributes(
-            &mut output, selected, &labels, &localized_texts, &option_rows, &option_labels,
+            &mut output, selected, &attribute_labels.labels, &localized_texts, &option_rows,
+            &option_labels.labels,
         )?;
+        root_assembly_us += timer.lap_us();
+    }
+    if profile {
+        tracing::debug!(target: SEARCH_PROJECTION_PROFILE_TARGET,
+            root_values_us, root_forms_us, root_dictionary_us, root_texts_us,
+            root_options_us, root_assembly_us, "Named Product root attributes");
     }
     Ok(output)
 }
@@ -702,20 +759,32 @@ async fn load_value_options<C>(
 where
     C: ConnectionTrait,
 {
+    if value_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
     let backend = db.get_database_backend();
-    let mut values = Vec::<sea_orm::Value>::new();
-    let ids = value_ids
-        .iter()
-        .map(|value_id| {
-            values.push((*value_id).into());
-            sql_placeholder(backend, values.len())
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
+    let (predicate, values) = if backend == DbBackend::Postgres && limit.is_some() {
+        // Search's bounded batches vary in size. One UUID-array parameter
+        // keeps the same statement shape and membership semantics.
+        ("pavo.value_id = ANY($1::uuid[])".to_owned(), vec![value_ids.to_vec().into()])
+    } else {
+        let mut values = Vec::<sea_orm::Value>::new();
+        let ids = value_ids
+            .iter()
+            .map(|value_id| {
+                values.push((*value_id).into());
+                sql_placeholder(backend, values.len())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        (format!("pavo.value_id IN ({ids})"), values)
+    };
 
     let rank = if limit.is_some() {
-        ", ROW_NUMBER() OVER (PARTITION BY pav.product_id
-            ORDER BY pavo.value_id, pao.position, pao.code, pao.id) AS row_num"
+        // A partition that reaches limit + 1 is rejected in Rust. It never
+        // publishes a prefix, so only the final, successful rows need the
+        // canonical option sort; the overflow witness needs no total order.
+        ", ROW_NUMBER() OVER (PARTITION BY pav.product_id) AS row_num"
     } else {
         ""
     };
@@ -728,7 +797,7 @@ where
          JOIN product_attribute_options pao
            ON pao.id = pavo.option_id AND pao.tenant_id = pav.tenant_id
           AND pao.attribute_id = pav.attribute_id AND pao.archived_at IS NULL
-         WHERE pavo.value_id IN ({ids})"
+         WHERE {predicate}"
     );
     let select = match limit {
         Some(limit) => format!("SELECT * FROM ({select}) ranked WHERE row_num <= {}", limit + 1),
@@ -924,6 +993,82 @@ fn format_scalar_value(
         AttributeValueType::Select | AttributeValueType::Multiselect | AttributeValueType::Json => {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod search_root_label_tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires an isolated RUSTOK_INDEX_TEST_DATABASE_URL PostgreSQL database"]
+    async fn ranked_option_cap_and_canonical_order_survive_array_binding() {
+        use sea_orm::{Database, TransactionTrait};
+
+        let url = std::env::var("RUSTOK_INDEX_TEST_DATABASE_URL").expect("explicit test database");
+        let db = Database::connect(&url).await.unwrap();
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        let tx = db.begin().await.unwrap();
+        let [tenant, foreign, product_a, product_b, attribute, another_attribute, a, b, c,
+            blue, red, blue_tie, archived, wrong_attribute, wrong_tenant] = std::array::from_fn(|_| Uuid::new_v4());
+        tx.execute_unprepared(&format!(r#"
+            CREATE TEMP TABLE product_attribute_values (
+                id uuid PRIMARY KEY, tenant_id uuid, product_id uuid, attribute_id uuid
+            );
+            CREATE TEMP TABLE product_attribute_options (
+                id uuid PRIMARY KEY, tenant_id uuid, attribute_id uuid, position integer,
+                code text, archived_at timestamptz
+            );
+            CREATE TEMP TABLE product_attribute_value_options (
+                tenant_id uuid, value_id uuid, option_id uuid, PRIMARY KEY (value_id, option_id)
+            );
+            INSERT INTO product_attribute_values VALUES
+              ('{a}', '{tenant}', '{product_a}', '{attribute}'),
+              ('{b}', '{tenant}', '{product_b}', '{attribute}'),
+              ('{c}', '{tenant}', '{product_a}', '{attribute}');
+            INSERT INTO product_attribute_options VALUES
+              ('{red}', '{tenant}', '{attribute}', 1, 'red', NULL),
+              ('{blue}', '{tenant}', '{attribute}', 1, 'blue', NULL),
+              ('{blue_tie}', '{tenant}', '{attribute}', 1, 'blue', NULL),
+              ('{archived}', '{tenant}', '{attribute}', 0, 'archived', now()),
+              ('{wrong_attribute}', '{tenant}', '{another_attribute}', 0, 'wrong-attribute', NULL),
+              ('{wrong_tenant}', '{foreign}', '{attribute}', 0, 'wrong-tenant', NULL);
+            INSERT INTO product_attribute_value_options VALUES
+              ('{tenant}', '{a}', '{red}'), ('{tenant}', '{a}', '{blue}'),
+              ('{tenant}', '{a}', '{blue_tie}'), ('{tenant}', '{a}', '{archived}'),
+              ('{tenant}', '{a}', '{wrong_attribute}'), ('{foreign}', '{a}', '{wrong_tenant}'),
+              ('{tenant}', '{b}', '{wrong_tenant}'),
+              ('{tenant}', '{b}', '{blue}'), ('{tenant}', '{c}', '{red}');
+        "#)).await.unwrap();
+        let options = load_value_options(&tx, &[b, a, a], Some(3)).await.unwrap();
+        let mut blue_ids = [blue, blue_tie];
+        blue_ids.sort_unstable();
+        assert_eq!(options[&a].iter().map(|option| option.option_id).collect::<Vec<_>>(),
+            [blue_ids[0], blue_ids[1], red]);
+        assert_eq!(options[&b][0].option_id, blue);
+        assert!(matches!(
+            load_value_options(&tx, &[a, b, c], Some(3)).await,
+            Err(CommerceError::Validation(message)) if message.contains("exceeds its read bound")
+        ));
+        assert!(load_value_options(&tx, &[], Some(3)).await.unwrap().is_empty());
+        tx.rollback().await.unwrap();
+    }
+
+    #[test]
+    fn dictionary_reuses_known_absence_and_reloads_on_retention_overflow() {
+        let mut dictionary = SearchRootLabels::default();
+        let ids: Vec<_> = (1..=SEARCH_ROOT_LABEL_BATCH).map(|id| Uuid::from_u128(id as u128)).collect();
+        assert_eq!(dictionary.missing(&ids), ids);
+        dictionary.record(&ids, HashMap::from([(ids[0], "Color".into())]));
+        assert!(dictionary.missing(&[ids[0], ids[1]]).is_empty());
+        assert!(!dictionary.labels.contains_key(&ids[1]));
+
+        let next = [ids[0], Uuid::from_u128(SEARCH_ROOT_LABEL_BATCH as u128 + 1)];
+        assert_eq!(dictionary.missing(&next), next);
+        assert!(dictionary.labels.is_empty());
+        dictionary.record(&next, HashMap::from([(next[1], "Size".into())]));
+        assert!(dictionary.missing(&next).is_empty());
+        assert_eq!(dictionary.labels[&next[1]], "Size");
     }
 }
 
