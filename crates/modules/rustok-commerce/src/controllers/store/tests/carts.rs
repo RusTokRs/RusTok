@@ -1,6 +1,67 @@
 use super::*;
 
 #[tokio::test]
+async fn store_regions_uses_selected_port_without_local_fallback() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_store_tenant_context(&db, tenant_id).await;
+    let tenant = TenantContext {
+        id: tenant_id,
+        name: "Store Test Tenant".into(),
+        slug: format!("store-test-{tenant_id}"),
+        domain: None,
+        settings: json!({}),
+        default_locale: "en".into(),
+        is_active: true,
+    };
+    let region = RegionService::new(db.clone())
+        .create_region(
+            tenant_id,
+            CreateRegionInput {
+                translations: vec![RegionTranslationInput {
+                    locale: "en".into(),
+                    name: "Europe".into(),
+                }],
+                currency_code: "EUR".into(),
+                tax_provider_id: None,
+                tax_rate: Decimal::ZERO,
+                tax_included: false,
+                country_tax_policies: None,
+                countries: vec!["DE".into()],
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let request = || {
+        Request::builder()
+            .uri("/store/regions")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .body(Body::empty())
+            .unwrap()
+    };
+    let mut runtime = test_app_context(db.clone());
+    runtime.region_read_port = None;
+    let refused = commerce_transport_router(runtime, tenant.clone())
+        .oneshot(request())
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let selected = commerce_transport_router(test_app_context(db), tenant)
+        .oneshot(request())
+        .await
+        .unwrap();
+    assert_eq!(selected.status(), StatusCode::OK);
+    let rows: Vec<RegionResponse> =
+        serde_json::from_slice(&to_bytes(selected.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(
+        rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![region.id]
+    );
+}
+
+#[tokio::test]
 async fn store_cart_transport_persists_channel_snapshot() {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;

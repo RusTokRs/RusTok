@@ -535,7 +535,13 @@ pub async fn list_regions(
 
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
-    let regions = rustok_region::in_process_region_read_port(runtime.db_clone())
+    let port = runtime.region_read_port.as_deref().ok_or_else(|| {
+        HttpError::service_unavailable(
+            "commerce_store_regions_unavailable",
+            "Region data is temporarily unavailable",
+        )
+    })?;
+    let regions = port
         .list_regions_for_tenant(
             PortContext::new(
                 tenant.id.to_string(),
@@ -552,13 +558,33 @@ pub async fn list_regions(
         .await
         .map_err(|error| {
             map_storefront_auxiliary_port_error(
-                error,
+                PortError::new(
+                    error.kind,
+                    "commerce_store_regions_failed",
+                    "Region list could not be resolved",
+                    error.retryable,
+                ),
                 "rustok_region",
                 "list_regions",
                 tenant.id,
                 None,
             )
         })?;
+    if regions
+        .iter()
+        .any(|item| item.region.tenant_id != tenant.id || item.region.id.is_nil())
+    {
+        return Err(map_storefront_auxiliary_port_error(
+            PortError::invariant_violation(
+                "commerce_store_regions_invalid_projection",
+                "Region provider returned an invalid projection",
+            ),
+            "rustok_region",
+            "list_regions",
+            tenant.id,
+            None,
+        ));
+    }
     Ok(Json(
         regions
             .into_iter()

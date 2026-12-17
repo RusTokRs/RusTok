@@ -10,7 +10,7 @@ The public resolver source in `crates/modules/rustok-commerce/src/graphql/query.
 
 - resolves the current tenant and effective locale;
 - constructs the existing three-second Region read `PortContext`;
-- delegates to `RegionReadPort::list_regions_for_tenant` through `RegionService`;
+- delegates to `RegionReadPort::list_regions_for_tenant` through the host-selected provider;
 - maps owner projections to the existing `GqlRegion` list.
 
 No GraphQL field, argument, DTO, locale fallback, owner call, deadline, tenant selection, module gate, or successful response changes.
@@ -77,3 +77,8 @@ cargo check -p rustok-region --lib
 ```
 
 No tests, Node verifiers, Cargo commands, formatting, mounted GraphQL scenarios, workflows, or CI were executed.
+
+The Commerce REST and GraphQL storefront lists use the Region read port
+selected by the host. Neither route constructs a local provider. A missing
+provider returns an unavailable error; a response containing an item outside
+the admitted tenant or a nil region identity is rejected in full.

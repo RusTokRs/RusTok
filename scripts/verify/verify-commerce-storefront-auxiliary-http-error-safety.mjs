@@ -154,6 +154,8 @@ forbidRawContextLogging(failures, shippingPortMapper, 'storefront shipping port 
 
 for (const [value, label] of [
   ['ensure_storefront_channel_enabled(', 'region channel guard'],
+  ['runtime.region_read_port.as_deref()', 'host-selected Region port'],
+  ['item.region.tenant_id != tenant.id', 'Region tenant scope proof'],
   ['.list_regions_for_tenant(', 'region port operation'],
   ['PortActor::service("commerce.store-regions")', 'region actor'],
   ['with_deadline(std::time::Duration::from_secs(3))', 'region deadline'],
@@ -221,8 +223,8 @@ if (auxiliaryBadRequests.length !== 2) {
 }
 
 const auxiliaryMapperUses = auxiliaryBoundary.match(/map_storefront_auxiliary_port_error\(/g) ?? [];
-if (auxiliaryMapperUses.length !== 2) {
-  failures.push(`expected region and cart auxiliary mapper uses, found ${auxiliaryMapperUses.length}`);
+if (auxiliaryMapperUses.length !== 3) {
+  failures.push(`expected region owner failure, region scope failure, and cart auxiliary mapper uses, found ${auxiliaryMapperUses.length}`);
 }
 const shippingContextUses = auxiliaryBoundary.match(/map_storefront_shipping_context_error\(/g) ?? [];
 if (shippingContextUses.length !== 1) {
