@@ -1,3 +1,7 @@
+#[cfg(feature = "ssr")]
+mod editorial;
+#[cfg(feature = "ssr")]
+pub use editorial::BlogEditorialContent;
 mod draft_preview;
 mod layout_navigation;
 mod published_posts_list;

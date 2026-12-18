@@ -6,6 +6,7 @@
 //! static landing rendering, and integration capability adapters.
 
 pub mod adapters;
+pub mod blog_editorial_slot;
 pub mod browser_host;
 #[cfg(feature = "server")]
 pub mod composition;
@@ -26,7 +27,6 @@ pub mod publish_runtime;
 pub mod publish_sanitization;
 pub mod render;
 pub mod rollout;
-pub mod shop_catalog_slot;
 pub mod runtime_context;
 pub mod runtime_context_compatibility;
 pub mod runtime_context_dependency;
@@ -38,6 +38,7 @@ pub mod runtime_scenario_snapshot;
 pub mod runtime_telemetry;
 #[cfg(feature = "server")]
 pub mod service;
+pub mod shop_catalog_slot;
 pub mod static_landing;
 pub mod static_landing_materialization;
 pub mod static_publish_policy;

@@ -14,6 +14,7 @@ pub fn PublishedLandingBody(
     landing: PublishedLanding,
     #[prop(optional)] class: Option<String>,
     #[prop(optional_no_strip)] shop_catalog: Option<ShopCatalogSources>,
+    #[prop(optional_no_strip)] blog_editorial: Option<AnyView>,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| PUBLISHED_LANDING_CLASS.to_string());
     view! {
@@ -23,6 +24,7 @@ pub fn PublishedLandingBody(
             content_locale=landing.locale
             class=class
             shop_catalog
+            blog_editorial
         />
     }
 }
@@ -46,11 +48,16 @@ pub fn PublishedStorefrontCategoryLayout(locale: String) -> impl IntoView {
 }
 
 #[cfg(feature = "ssr")]
-pub use rustok_page_builder_storefront::{ShopCatalogRequest, ShopCatalogSlot};
+pub use rustok_page_builder_storefront::{BlogEditorialSlot, ShopCatalogRequest, ShopCatalogSlot};
 
 #[cfg(feature = "ssr")]
-pub type ShopCatalogSlotRenderer =
-    std::sync::Arc<dyn Fn(Vec<ShopCatalogRequest>) -> Vec<(ShopCatalogRequest, AnyView)> + Send + Sync>;
+pub type BlogEditorialSlotRenderer =
+    std::sync::Arc<dyn Fn(Vec<BlogEditorialSlot>) -> AnyView + Send + Sync>;
+
+#[cfg(feature = "ssr")]
+pub type ShopCatalogSlotRenderer = std::sync::Arc<
+    dyn Fn(Vec<ShopCatalogRequest>) -> Vec<(ShopCatalogRequest, AnyView)> + Send + Sync,
+>;
 
 /// Render the Pages-owned artifact, leaving the surrounding section owned by
 /// its normal module. This is only a trusted document SSR read.
@@ -61,6 +68,7 @@ pub fn PublishedStorefrontSectionHome(
     section: rustok_pages::StorefrontSection,
     #[prop(optional_no_strip)] fallback: Option<ChildrenFn>,
     #[prop(optional_no_strip)] shop_slot: Option<ShopCatalogSlotRenderer>,
+    #[prop(optional_no_strip)] blog_slot: Option<BlogEditorialSlotRenderer>,
 ) -> impl IntoView {
     let can_mount_shop_catalog = section == rustok_pages::StorefrontSection::Shop
         && use_context::<rustok_ui_core::UiCspNonce>().is_some();
@@ -70,6 +78,7 @@ pub fn PublishedStorefrontSectionHome(
                 let locale = locale.clone();
                 let fallback = fallback.clone();
                 let shop_slot = shop_slot.clone();
+                let blog_slot = blog_slot.clone();
                 Suspend::new(async move {
                     match crate::transport::read_published_storefront_section_home(&locale, section).await {
                         Ok(Some(landing)) => {
@@ -81,19 +90,43 @@ pub fn PublishedStorefrontSectionHome(
                                         sections: render(requests),
                                     })
                                 });
-                            view! { <PublishedLandingBody landing shop_catalog /> }.into_any()
+                            let blog_editorial = blog_slot.as_ref()
+                                .filter(|_| section == rustok_pages::StorefrontSection::Blog)
+                                .and_then(|render| {
+                                    let slots = rustok_page_builder_storefront::discover_blog_editorial_slots(&landing.html);
+                                    (!slots.is_empty()).then(|| render(slots))
+                                });
+                            // Preserve generic Blog decorations followed by the archive;
+                            // an editorial artifact with live slots owns its overview.
+                            let archive = if blog_slot.is_some() && blog_editorial.is_none() {
+                                fallback.as_ref().map(|render| render())
+                            } else {
+                                None
+                            };
+                            view! {
+                                <PublishedLandingBody landing shop_catalog blog_editorial />
+                                {archive}
+                            }.into_any()
                         }
                         Ok(None) => fallback.as_ref().map_or_else(|| ().into_any(), |render| render()),
-                        Err(()) if fallback.is_some() => view! {
-                            <div class="space-y-2">
-                                <p role="alert" class="text-sm text-destructive">
-                                    {crate::i18n::t(Some(&locale), "pages-section-load-error", "The published section could not be loaded.")}
-                                </p>
-                                <a href="" class="text-sm underline">
-                                    {crate::i18n::t(Some(&locale), "pages-section-retry", "Try again")}
-                                </a>
-                            </div>
-                        }.into_any(),
+                        Err(()) if fallback.is_some() => {
+                            let archive = if section == rustok_pages::StorefrontSection::Blog {
+                                fallback.as_ref().map(|render| render())
+                            } else {
+                                None
+                            };
+                            view! {
+                                <div class="space-y-2">
+                                    <p role="alert" class="text-sm text-destructive">
+                                        {crate::i18n::t(Some(&locale), "pages-section-load-error", "The published section could not be loaded.")}
+                                    </p>
+                                    <a href="" class="text-sm underline">
+                                        {crate::i18n::t(Some(&locale), "pages-section-retry", "Try again")}
+                                    </a>
+                                </div>
+                                {archive}
+                            }.into_any()
+                        },
                         Err(()) => ().into_any(),
                     }
                 })

@@ -13,6 +13,8 @@ import { fetchEnabledModules } from "@/shared/api/modules";
 import { getRequestCspNonce } from "@/shared/security/nonce";
 import { fetchPublishedSectionHome, type StorefrontSection } from "../api/pages";
 import { PageBuilderContent } from "./page-builder-content";
+import { readBlogEditorialPlan } from "./blog-editorial-marker-plan";
+import type { BlogEditorialRenderer } from "./blog-editorial-slots";
 import { readShopCatalogPlan } from "./shop-catalog-marker-plan";
 import type { PublishedShopCatalogSlots, ShopCatalogBlocks } from "./shop-catalog-slots";
 
@@ -40,6 +42,7 @@ export async function PublishedSectionHome({
   fallback = null,
   unavailable = null,
   shopCatalog = null,
+  blogEditorial = null,
 }: {
   section: StorefrontSection;
   locale: string;
@@ -48,6 +51,7 @@ export async function PublishedSectionHome({
   unavailable?: ReactNode;
   /** Live Product content, interpreted only by a published SHOP assignment. */
   shopCatalog?: ShopCatalogBlocks | null;
+  blogEditorial?: BlogEditorialRenderer | null;
 }) {
   if (!tenantSlug) return unavailable;
   try {
@@ -57,18 +61,24 @@ export async function PublishedSectionHome({
     const landing = await fetchPublishedSectionHome(section, locale, tenantSlug);
     if (!landing?.html.trim()) return fallback;
     const nonce = await getRequestCspNonce();
-    return (
+    const blogPlan = section === "BLOG" && blogEditorial ? readBlogEditorialPlan(landing.html) : [];
+    const editorial = blogPlan.length > 0 ? blogEditorial?.(blogPlan) ?? null : null;
+    const content = (
       <PageBuilderContent
-        key={section === "SHOP" ? landing.artifactHash : undefined}
+        key={section === "SHOP" || editorial ? landing.artifactHash : undefined}
         html={landing.html}
         css={landing.css}
         contentLocale={landing.locale}
         nonce={nonce}
+        blogEditorial={editorial}
+        className={editorial ? "mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8" : undefined}
         shopCatalog={section === "SHOP" && shopCatalog
           ? catalogSlots(landing.html, locale, shopCatalog)
           : null}
       />
     );
+    if (editorial) return <main>{content}</main>;
+    return blogEditorial ? <>{content}{fallback}</> : content;
   } catch {
     return unavailable;
   }

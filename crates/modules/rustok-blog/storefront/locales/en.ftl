@@ -100,3 +100,7 @@ blog-layout-sidebar = Article with sidebar
 blog-layout-recent = Recent articles
 blog-layout-recentUnavailable = Recent articles are temporarily unavailable.
 blog-layout-back = Back to all articles
+
+blog-editorial-empty = No articles have been published here yet.
+blog-editorial-unavailable = Blog articles are temporarily unavailable.
+blog-editorial-search = Search

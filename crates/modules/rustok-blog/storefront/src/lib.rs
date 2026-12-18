@@ -25,6 +25,8 @@ pub use ui::BlogView;
 
 #[cfg(feature = "ssr")]
 pub use transport::feed::render_rss_feed;
+#[cfg(feature = "ssr")]
+pub use ui::leptos::BlogEditorialContent;
 
 #[cfg(test)]
 mod tests;

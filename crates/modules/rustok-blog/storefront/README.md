@@ -32,6 +32,14 @@ Leptos storefront UI package for the `rustok-blog` module.
 - Native SSR transport receives DB and `TransactionalEventBus` through `HostRuntimeContext`; this package does not depend on host-framework runtime context.
 - The native `blog/storefront-data` endpoint treats the middleware-resolved `TenantContext` as authoritative; only when that context is absent may a tenant fallback be supplied, and that fallback must exactly match the configured host tenant.
 
+## Editorial homepage
+
+The [Editorial Blog starter](../../rustok-pages/README.md#editorial-blog-starter)
+composes the Blog overview from Page Builder sections. This package supplies
+only the published Blog cards and topic links for admitted slots. Page order
+and copy stay on the Pages artifact; search and filters go to the archive.
+Without an assigned editorial layout, the normal Blog list is still available.
+
 ## Entry Points
 
 - `BlogView` — root storefront view rendered from the host storefront slot registry.

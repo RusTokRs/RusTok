@@ -417,3 +417,21 @@ This contract applies to the strict Pages SSR host, not every direct writer or
 Dioxus/Next integration. Custom draft stores must implement atomic operation
 receipt support to enable editing. See the
 [Pages save receipt decision](../../../DECISIONS/2026-11-23-page-document-save-receipts.md).
+
+
+### Editorial Blog starter
+
+Create a page from **Editorial Blog**, edit the headings and reorder its
+featured story, topic directory and recent-articles sections. Publish the page,
+then choose it under **Pages → Homepages → Blog** for the relevant channel and
+Web target. Keep search and filters on the standard Blog archive; the editorial
+sections link there. Installations without Channels use the Blog module’s
+`storefront_home_page_id` setting.
+
+The starter stores no Blog posts. Its versioned structural slots resolve the
+first page of published Blog content at delivery in both web hosts. The first
+post honors Blog’s pinned-first ranking; the categories shown are those of the
+first six visible posts. Sections are independently removable. If the same
+slot occurs more than once, only the first valid empty slot is rendered.
+The existing admin Blog widget preview remains a separate authenticated path;
+the public home does not use it.

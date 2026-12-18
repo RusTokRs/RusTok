@@ -105,3 +105,7 @@ blog-layout-sidebar = Статья с панелью
 blog-layout-recent = Недавние статьи
 blog-layout-recentUnavailable = Недавние статьи временно недоступны.
 blog-layout-back = Ко всем статьям
+
+blog-editorial-empty = Здесь пока нет опубликованных статей.
+blog-editorial-unavailable = Статьи блога временно недоступны.
+blog-editorial-search = Найти

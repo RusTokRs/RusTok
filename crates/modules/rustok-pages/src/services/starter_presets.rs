@@ -36,6 +36,13 @@ fn page_starters() -> Vec<PageStarterDescriptor> {
             template_key: "default".to_string(),
         },
         PageStarterDescriptor {
+            id: "editorial_blog".to_string(),
+            title: "Editorial Blog".to_string(),
+            description: "Blog homepage with movable featured story, categories, and recent articles sections.".to_string(),
+            category: "blog".to_string(),
+            template_key: "default".to_string(),
+        },
+        PageStarterDescriptor {
             id: "lead_capture".to_string(),
             title: "Lead Generation & Webinar".to_string(),
             description: "Focused conversion landing page with value proposition, contact capture form, and social proof.".to_string(),
@@ -107,6 +114,7 @@ fn build_starter_preset(
         "blank" => build_blank_doc(title),
         "saas_landing" => build_saas_landing_doc(title),
         "ecommerce_showcase" => build_ecommerce_showcase_doc(title),
+        "editorial_blog" => build_editorial_blog_doc(title),
         "lead_capture" => build_lead_capture_doc(title),
         "link_in_bio" => build_link_in_bio_doc(title),
         "company_contact" => build_company_contact_doc(title),
@@ -310,6 +318,52 @@ fn build_ecommerce_showcase_doc(title: &str) -> fly::FlyResult<ProjectDocument> 
         Some("eco-live-catalog".to_string()),
     ));
     wrap_page_document(title, vec![hero, catalog, highlights])
+}
+
+fn build_editorial_blog_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
+    use rustok_page_builder::blog_editorial_slot::BlogEditorialSlot;
+
+    let section = |id: &str, label: &str, slot: BlogEditorialSlot| {
+        json!({
+            "id": id,
+            "type": "section",
+            "style": { "padding": "clamp(20px, 4vw, 52px) 0" },
+            "components": [
+                {
+                    "id": format!("{id}-title"), "type": "heading", "tagName": "h2",
+                    "content": label,
+                    "style": { "font-size": "clamp(22px, 4vw, 34px)", "margin": "0 0 16px" }
+                },
+                slot.component(&format!("{id}-data"), label)
+            ]
+        })
+    };
+
+    wrap_page_document(
+        title,
+        vec![
+            json!({
+                "id": "editorial-title", "type": "heading", "tagName": "h1",
+                "content": "Stories",
+                "style": { "font-size": "clamp(34px, 6vw, 64px)", "line-height": "1.1" }
+            }),
+            section(
+                "editorial-featured",
+                "Editor’s pick",
+                BlogEditorialSlot::Featured,
+            ),
+            section(
+                "editorial-categories",
+                "Explore categories",
+                BlogEditorialSlot::Categories,
+            ),
+            section(
+                "editorial-latest",
+                "Latest articles",
+                BlogEditorialSlot::Latest,
+            ),
+        ],
+    )
 }
 
 fn build_lead_capture_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
@@ -717,14 +771,39 @@ mod tests {
     #[test]
     fn starter_catalog_has_all_canonical_presets() {
         let starters = page_starters();
-        assert_eq!(starters.len(), 6);
+        assert_eq!(starters.len(), 7);
         let ids: Vec<&str> = starters.iter().map(|s| s.id.as_str()).collect();
         assert!(ids.contains(&"blank"));
         assert!(ids.contains(&"saas_landing"));
         assert!(ids.contains(&"ecommerce_showcase"));
+        assert!(ids.contains(&"editorial_blog"));
         assert!(ids.contains(&"lead_capture"));
         assert!(ids.contains(&"link_in_bio"));
         assert!(ids.contains(&"company_contact"));
+    }
+
+    #[test]
+    fn editorial_starter_publishes_empty_ordered_blog_slots() {
+        use rustok_page_builder::{
+            blog_editorial_slot::{BLOG_EDITORIAL_ATTRIBUTE, BlogEditorialSlot},
+            sanitize_static_landing_project,
+            static_landing::StaticLandingCompiler,
+        };
+        let project = instantiate_starter_preset("editorial_blog", "Stories").unwrap();
+        let sanitized = sanitize_static_landing_project(&project).unwrap();
+        let artifact = StaticLandingCompiler::default()
+            .compile_publish(sanitized.project_data())
+            .unwrap();
+        let html = &artifact.pages[0].body_html;
+        let mut previous = 0;
+        for slot in BlogEditorialSlot::ALL {
+            let marker = format!(r#"{BLOG_EDITORIAL_ATTRIBUTE}="{}""#, slot.marker());
+            assert_eq!(html.matches(&marker).count(), 1, "{html}");
+            let current = html.find(&marker).unwrap();
+            assert!(current > previous, "{html}");
+            previous = current;
+        }
+        assert!(!html.contains("data-rustok-blog-editorial-source"));
     }
 
     #[test]

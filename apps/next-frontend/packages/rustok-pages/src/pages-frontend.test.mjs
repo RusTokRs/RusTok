@@ -19,6 +19,7 @@ import {
   readStorefrontHomePage,
   readStorefrontPage,
 } from "./api/page-query.ts";
+import { readBlogEditorialPlan } from "./components/blog-editorial-marker-plan.ts";
 import { scopeLandingCss } from "./components/css-scope.ts";
 import { buyerHandoffHref, safeNavigationHref } from "./components/landing-bridge.ts";
 
@@ -534,4 +535,17 @@ test("buyer handoff preserves explicit selectors and never guesses a product SKU
     `/ru/products/cup?variant_id=${sku}&quantity=2147483647`);
   assert.equal(safeNavigationHref("javascript:alert(1)"), null);
   assert.equal(safeNavigationHref("/\\evil.example"), null);
+});
+
+
+test("editorial Blog plans admit only unique empty slots in this landing", () => {
+  assert.deepEqual(readBlogEditorialPlan(`
+    <!-- <div data-rustok-blog-editorial="latest-v1"></div> -->
+    <template><div data-rustok-blog-editorial="latest-v1"></div></template>
+    <section data-fly-page-body><div data-rustok-blog-editorial="latest-v1"></div></section>
+    <div data-rustok-blog-editorial="featured-v1">ordinary text</div>
+    <div data-rustok-blog-editorial="categories-v1"></div>
+    <div data-rustok-blog-editorial="featured-v1"></div>
+    <div data-rustok-blog-editorial="categories-v1"></div>
+  `), ["categories-v1", "featured-v1"]);
 });

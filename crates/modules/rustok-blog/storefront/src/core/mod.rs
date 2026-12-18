@@ -1,5 +1,7 @@
 pub mod comments_pagination;
 pub mod discussion;
+#[cfg(feature = "ssr")]
+pub mod editorial;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 pub mod layout;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]

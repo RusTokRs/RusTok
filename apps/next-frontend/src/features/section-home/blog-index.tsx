@@ -24,6 +24,7 @@ import {
   fetchBlogCategories,
   fetchBlogTags,
   BlogListingView,
+  BlogEditorialSection,
   type BlogPostSummary,
   parseSearchPage,
   parseBlogListingLayout,
@@ -174,19 +175,14 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
     allCategories = Array.from(categoriesMap.entries()).map(([id, name]) => ({ id, name }));
   }
 
-  const isBaseView = !["q", "search", "tag", "category", "after", "page"]
+  const isBaseView = !["q", "search", "tag", "category", "after", "page", "view", "layout"]
     .some((key) => Object.hasOwn(query, key));
 
-  return (
+  const archive = (
     <BlogListingView
       locale={locale}
       indexHref={indexHref}
-      languageLinks={languageLinks}
-      sectionHome={isBaseView ? (
-        <Suspense fallback={null}>
-          <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug} />
-        </Suspense>
-      ) : undefined}
+      languageLinks={isBaseView ? undefined : languageLinks}
       searchQuery={searchQuery}
       selectedCategory={selectedCategory}
       selectedTag={selectedTag}
@@ -202,5 +198,29 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       nextCursor={nextCursor}
       searchPageHref={searchPageHref}
     />
+  );
+  if (!isBaseView) return archive;
+  return (
+    <>
+      {languageLinks && <div className="mx-auto max-w-7xl px-4 pt-4">{languageLinks}</div>}
+      <Suspense fallback={null}>
+        <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
+        fallback={archive} unavailable={archive}
+        blogEditorial={(slots) => {
+          const shared = {
+            locale, indexHref, posts,
+            showFeatured: slots.includes("featured-v1"),
+            showCategories: slots.includes("categories-v1"),
+            showLatest: slots.includes("latest-v1"),
+          };
+          return {
+            ...(shared.showFeatured && { "featured-v1": <BlogEditorialSection {...shared} section="featured" /> }),
+            ...(shared.showCategories && { "categories-v1": <BlogEditorialSection {...shared} section="categories" /> }),
+            ...(shared.showLatest && { "latest-v1": <BlogEditorialSection {...shared} section="latest" /> }),
+          };
+        }}
+        />
+      </Suspense>
+    </>
   );
 }

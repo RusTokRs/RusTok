@@ -8,6 +8,11 @@
 - Provide an Islands Architecture bridge (`FlyActionBridge`) that confines `fly:action` events to their landing, requests Cart controls, and hands purchases to Product for SKU validation, pricing and confirmation.
 - Read a published page together with its published landing in one GraphQL request (`fetchPublishedPage`: id, status, locale, SEO fields and `landing { locale html css artifactHash }`).
 
+Published Blog homepages created from **Editorial Blog** can mount scoped live
+Blog cards into three inert slots. Next.js uses the same authored order as
+Leptos. The Blog host supplies published posts; editor preview data is not used
+on public pages. Archive routes still use the standard Blog view.
+
 ## Architecture & Rendering Model
 
 Published Page Builder landing artifacts in RusToK are pre-compiled and sanitized by the Page Builder compiler into static landing artifacts stored in PostgreSQL (`page_static_landing_artifacts`).

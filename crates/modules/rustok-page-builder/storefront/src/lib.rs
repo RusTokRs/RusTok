@@ -25,7 +25,13 @@ mod contract_tests;
 pub use css_scope::{LANDING_SCOPE_SELECTOR, scope_landing_css};
 pub use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
 #[cfg(feature = "ssr")]
+mod blog_editorial;
+#[cfg(feature = "ssr")]
+mod published_slot;
+#[cfg(feature = "ssr")]
 mod shop_catalog;
+#[cfg(feature = "ssr")]
+pub use blog_editorial::{BlogEditorialSlot, discover_blog_editorial_slots};
 #[cfg(feature = "ssr")]
 pub use shop_catalog::discover_shop_catalog_sources;
 
@@ -153,8 +159,7 @@ pub fn render_storefront_page_with_context(
 // 'none', unlike a style attribute on the wrapper. Authored CSS is scoped separately below.
 const LANDING_CONTAINMENT_CSS: &str = "section[data-rustok-page-builder-storefront],section[data-rustok-page-builder-inline-storefront]{isolation:isolate;contain:style layout}\n";
 
-const LANDING_CAPABILITY_CSS: &str =
-    "[data-fly-page-body] [data-fly-host-product-disabled],[data-fly-page-body] [data-fly-host-cart-disabled]{display:none!important}";
+const LANDING_CAPABILITY_CSS: &str = "[data-fly-page-body] [data-fly-host-product-disabled],[data-fly-page-body] [data-fly-host-cart-disabled]{display:none!important}";
 
 fn storefront_scoped_css(css: &str) -> String {
     format!(
@@ -285,6 +290,7 @@ pub fn StaticLandingStorefront(
     #[prop(optional)] page_id: Option<String>,
     #[prop(optional)] class: Option<String>,
     #[prop(optional_no_strip)] shop_catalog: Option<ShopCatalogSources>,
+    #[prop(optional_no_strip)] blog_editorial: Option<AnyView>,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| "rustok-page-builder-storefront".to_string());
     let page_id = page_id.unwrap_or_default();
@@ -293,8 +299,11 @@ pub fn StaticLandingStorefront(
     let style_nonce = storefront_csp_nonce();
     let runtime_nonce = style_nonce.clone();
     let bridge_nonce = style_nonce.clone();
-    let shop_catalog = shop_catalog.filter(|catalog| bridge_nonce.is_some() && !catalog.sections.is_empty());
+    let shop_catalog =
+        shop_catalog.filter(|catalog| bridge_nonce.is_some() && !catalog.sections.is_empty());
     let published_shop = shop_catalog.is_some().then_some("true");
+    let blog_editorial = blog_editorial.filter(|_| bridge_nonce.is_some());
+    let published_blog = blog_editorial.is_some().then_some("true");
     view! {
         <section
             class=class
@@ -302,6 +311,7 @@ pub fn StaticLandingStorefront(
             data-page-id=page_id
             data-page-builder-body="artifact"
             data-rustok-published-shop=published_shop
+            data-rustok-published-blog=published_blog
         >
             <style data-fly-project-styles="true" nonce=style_nonce>{scoped_css}</style>
             <div data-fly-page-body="true" lang=content_locale inner_html=html></div>
@@ -312,6 +322,9 @@ pub fn StaticLandingStorefront(
                             data-rustok-shop-category=request.category_id lang=catalog.locale.clone()>{body}</div>
                     }).collect_view()}
                 </div>
+            })}
+            {blog_editorial.map(|body| view! {
+                <div data-rustok-blog-editorial-staging="true" hidden>{body}</div>
             })}
             <LandingBridgeFeedback />
             {has_actions.then(|| view! {
