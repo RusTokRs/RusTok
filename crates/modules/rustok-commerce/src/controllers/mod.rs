@@ -80,7 +80,9 @@ impl CommerceHttpRuntime {
                 fulfillment_provider_registry.clone(),
                 order_read_runtime.order_read_port(),
             ),
-            crate::OrderShipmentProjector::new(db.clone(), event_bus.clone()),
+            crate::OrderShipmentProjector::new(
+                db.clone(), event_bus.clone(), fulfillment_lifecycle_read_runtime.fulfillment_read_port(),
+            ),
         );
         let fulfillment_admin_create_command_runtime =
             rustok_fulfillment::FulfillmentAdminCreateCommandRuntime::in_process(
@@ -215,7 +217,9 @@ impl CommerceHttpRuntime {
                     self.fulfillment_provider_registry.clone(),
                     port,
                 ),
-                crate::OrderShipmentProjector::new(self.db.clone(), self.event_bus.clone()),
+                crate::OrderShipmentProjector::new(
+                    self.db.clone(), self.event_bus.clone(), self.fulfillment_read_port(),
+                ),
             );
         self
     }
@@ -444,7 +448,9 @@ impl CommerceHttpRuntime {
         // Order shipment status follows fulfillment truth.
         let fulfillment_admin_command_runtime = crate::projecting_fulfillment_admin_command_runtime(
             fulfillment_admin_command_runtime,
-            crate::OrderShipmentProjector::new(runtime.db_clone(), event_bus.clone()),
+            crate::OrderShipmentProjector::new(
+                runtime.db_clone(), event_bus.clone(), fulfillment_lifecycle_read_runtime.fulfillment_read_port(),
+            ),
         );
         let fulfillment_admin_create_command_runtime = runtime
             .shared_get::<rustok_fulfillment::FulfillmentAdminCreateCommandRuntime>()

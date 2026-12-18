@@ -631,8 +631,14 @@ pub(crate) fn fulfillment_command_runtime_from_context(
     // Order shipment status follows fulfillment truth. Without an event bus in the request scope
     // the projection is skipped and the manual order commands stay the fallback.
     match ctx.data_opt::<rustok_core::events::TransactionalEventBus>() {
-        Some(event_bus) => runtime
-            .with_shipment_projection(crate::OrderShipmentProjector::new(db, event_bus.clone())),
+        Some(event_bus) => {
+            let reads = shipment_projection_fulfillment_read_port(ctx, &db);
+            runtime.with_shipment_projection(crate::OrderShipmentProjector::new(
+                db,
+                event_bus.clone(),
+                reads,
+            ))
+        }
         None => runtime,
     }
 }
@@ -646,19 +652,29 @@ pub(crate) fn shipping_option_admin_command_runtime_from_context(
         .unwrap_or_else(|| ShippingOptionAdminCommandRuntime::in_process(db))
 }
 
+fn shipment_projection_fulfillment_read_port(
+    ctx: &Context<'_>,
+    db: &DatabaseConnection,
+) -> Arc<dyn rustok_fulfillment::FulfillmentReadPort> {
+    ctx.data_opt::<CommerceGraphqlRuntimeData>()
+        .map(|runtime| {
+            runtime
+                .fulfillment_lifecycle_read_runtime()
+                .fulfillment_read_port()
+        })
+        .or_else(|| {
+            ctx.data_opt::<CommerceFulfillmentLifecycleReadRuntime>()
+                .map(|runtime| runtime.fulfillment_read_port())
+        })
+        .unwrap_or_else(|| rustok_fulfillment::in_process_fulfillment_read_port(db.clone()))
+}
+
 pub(crate) fn order_admin_command_runtime_from_context(
     ctx: &Context<'_>,
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> OrderAdminCommandRuntime {
-    let reads = ctx
-        .data_opt::<CommerceGraphqlRuntimeData>()
-        .map(|runtime| runtime.fulfillment_lifecycle_read_runtime().fulfillment_read_port())
-        .or_else(|| {
-            ctx.data_opt::<CommerceFulfillmentLifecycleReadRuntime>()
-                .map(|runtime| runtime.fulfillment_read_port())
-        })
-        .unwrap_or_else(|| rustok_fulfillment::in_process_fulfillment_read_port(db.clone()));
+    let reads = shipment_projection_fulfillment_read_port(ctx, &db);
     let commands =
         fulfillment_command_runtime_from_context(ctx, db.clone()).lifecycle_command_port();
     let payment_reads = ctx.data_opt::<CommerceGraphqlRuntimeData>()

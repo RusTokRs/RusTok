@@ -274,6 +274,14 @@ the Order receipt, even before Payment writes a refund. An in-flight REST
 exchange with an older receipt lacking this binding fails closed on retry;
 reconcile its applied Order and Payment result rather than using a fresh key.
 
+## Order shipment projection
+
+Automatic shipment status updates and the guard on manual Order transitions
+read the same selected Fulfillment owner in REST and GraphQL. A refusal or an
+incomplete, foreign or duplicate projection is not treated as an empty shipment
+history. A projection failure after a successful shipment leaves the Fulfillment
+result committed and does not advance the Order from unverified facts.
+
 ## Fulfillment carrier-label recovery
 
 The REST label retry delegates to the host-selected Fulfillment create command

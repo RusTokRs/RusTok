@@ -50,6 +50,7 @@ const OWNER_SENTINEL: &str = "secret owner connector detail must not escape";
 struct ScriptedFulfillmentReadPort {
     read_error: Option<PortError>,
     list_total: u64,
+    list_items: Vec<FulfillmentResponse>,
     calls: Arc<Mutex<Vec<RecordedCall>>>,
 }
 
@@ -64,6 +65,7 @@ impl ScriptedFulfillmentReadPort {
         Self {
             read_error: Some(error),
             list_total: 0,
+            list_items: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -72,6 +74,7 @@ impl ScriptedFulfillmentReadPort {
         Self {
             read_error: None,
             list_total: 0,
+            list_items: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -114,7 +117,7 @@ impl FulfillmentReadPort for ScriptedFulfillmentReadPort {
         match self.read_error.clone() {
             Some(error) => Err(error),
             None => Ok(FulfillmentProjectionPage {
-                items: Vec::new(),
+                items: self.list_items.clone(),
                 total: self.list_total,
             }),
         }
@@ -2928,6 +2931,137 @@ async fn rest_label_retry_keeps_selected_owner_and_operator_context() {
     assert_eq!(context.actor.id, operator.to_string());
     assert_eq!(context.deadline_ms, Some(30_000));
     assert!(context.idempotency_key.is_none());
+}
+
+#[tokio::test]
+async fn shipment_status_uses_selected_fulfillment_truth_and_refuses_incomplete_history() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let mut auth = auth_context(tenant_id, actor);
+    auth.permissions.push(Permission::ORDERS_UPDATE);
+    let events = mock_transactional_event_bus();
+    let orders = OrderService::new(db.clone(), events.clone());
+    let (order, _) = create_exchange_test_order(&orders, tenant_id, actor).await;
+    let order_id = order.id;
+    orders
+        .confirm_order(tenant_id, actor, order_id)
+        .await
+        .unwrap();
+    orders
+        .mark_paid(
+            tenant_id,
+            actor,
+            order_id,
+            "test-payment".into(),
+            "manual".into(),
+        )
+        .await
+        .unwrap();
+
+    let unavailable = Arc::new(ScriptedFulfillmentReadPort::failing(
+        PortError::unavailable("fulfillment.owner_unavailable", OWNER_SENTINEL),
+    ));
+    let response = rest_router(
+        &db,
+        tenant_context(tenant_id),
+        auth.clone(),
+        unavailable.clone(),
+    )
+    .oneshot(
+        Request::builder()
+            .method("POST")
+            .uri(format!("/admin/orders/{order_id}/ship"))
+            .header("Content-Type", "application/json")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .header("Idempotency-Key", "selected-shipment-truth")
+            .body(Body::from(
+                json!({"tracking_number": "manual-track", "carrier": "manual"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let calls = unavailable.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].context.actor.id, actor.to_string());
+    assert!(calls[0].context.idempotency_key.is_none());
+
+    let partial = Arc::new(ScriptedFulfillmentReadPort {
+        list_total: 1,
+        ..ScriptedFulfillmentReadPort::recording()
+    });
+    let response = graphql_schema(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id),
+        auth,
+        partial.clone(),
+    )
+    .execute(GraphqlRequest::new(format!(
+        r#"mutation {{
+            shipOrder(
+                tenantId: "{tenant_id}", userId: "{actor}", id: "{order_id}",
+                input: {{ trackingNumber: "manual-track", carrier: "manual" }}
+            ) {{ status }}
+        }}"#,
+    )))
+    .await;
+    assert_eq!(response.errors.len(), 1);
+    assert_eq!(partial.calls().len(), 1);
+    assert_eq!(
+        orders.get_order(tenant_id, order_id).await.unwrap().status,
+        "paid"
+    );
+
+    let now = chrono::Utc::now();
+    let fulfillment_id = Uuid::new_v4();
+    let selected = Arc::new(ScriptedFulfillmentReadPort {
+        list_total: 1,
+        list_items: vec![FulfillmentResponse {
+            id: fulfillment_id,
+            tenant_id,
+            order_id,
+            shipping_option_id: None,
+            customer_id: None,
+            status: "shipped".into(),
+            carrier: Some("selected-carrier".into()),
+            tracking_number: Some("selected-track".into()),
+            delivered_note: None,
+            cancellation_reason: None,
+            items: vec![rustok_fulfillment::FulfillmentItemResponse {
+                id: Uuid::new_v4(),
+                fulfillment_id,
+                order_line_item_id: order.line_items[0].id,
+                quantity: 1,
+                shipped_quantity: 1,
+                delivered_quantity: 0,
+                metadata: json!({}),
+                created_at: now,
+                updated_at: now,
+            }],
+            metadata: json!({}),
+            created_at: now,
+            updated_at: now,
+            shipped_at: Some(now),
+            delivered_at: None,
+            cancelled_at: None,
+        }],
+        ..ScriptedFulfillmentReadPort::recording()
+    });
+    let truth = rustok_commerce::OrderShipmentProjector::new(db, events, selected.clone())
+        .project(tenant_id, actor, order_id)
+        .await
+        .unwrap();
+    assert_eq!(truth, rustok_commerce::ShipmentTruth::Shipped);
+    assert_eq!(
+        orders.get_order(tenant_id, order_id).await.unwrap().status,
+        "shipped"
+    );
+    assert_eq!(selected.calls().len(), 1);
 }
 
 #[derive(Default)]

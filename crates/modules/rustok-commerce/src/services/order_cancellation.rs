@@ -626,8 +626,11 @@ impl OrchestratedOrderAdminCommandPort {
         inner: OrderAdminCommandRuntime,
         orchestrator: OrderCancellationOrchestrator,
     ) -> Self {
-        let shipment_projector =
-            OrderShipmentProjector::new(orchestrator.db.clone(), orchestrator.event_bus.clone());
+        let shipment_projector = OrderShipmentProjector::new(
+            orchestrator.db.clone(),
+            orchestrator.event_bus.clone(),
+            orchestrator.fulfillment_reads.clone(),
+        );
         Self {
             inner,
             orchestrator,
