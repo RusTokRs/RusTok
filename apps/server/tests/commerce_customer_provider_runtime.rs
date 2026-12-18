@@ -42,7 +42,7 @@ impl CustomerReadPort for CustomerProvider {
             .as_ref()
             .expect("composition must not call the provider");
         assert_eq!(context.actor.id, request.user_id.to_string());
-        assert_eq!(context.correlation_id, "external-customer-http");
+        assert_eq!(context.correlation_id, EXTERNAL_BUYER_TRACE);
         assert_eq!(context.locale, "en");
         Ok(buyer.clone())
     }
@@ -65,6 +65,7 @@ impl CustomerReadPort for CustomerProvider {
 }
 
 type CustomerBinding = Arc<dyn CustomerReadPort>;
+const EXTERNAL_BUYER_TRACE: &str = "external-customer";
 
 fn host(db: &DatabaseConnection) -> HostRuntimeContext {
     HostRuntimeContext::new(db.clone()).with_shared_value(TransactionalEventBus::new(Arc::new(
@@ -136,12 +137,8 @@ async fn storefront_reads_the_external_buyer_without_the_embedded_customer() {
         body::{Body, to_bytes},
         http::{Request, StatusCode},
     };
-    use rustok_api::{
-        AuthContext, AuthContextExtension, ResolvedRequestLocale, TenantContext,
-        TenantContextExtension,
-    };
-    use rustok_core::ModuleRuntimeExtensions;
-    use serde_json::{Value, json};
+    use rustok_api::{AuthContextExtension, ResolvedRequestLocale, TenantContextExtension};
+    use serde_json::Value;
     use tower::ServiceExt;
     use uuid::Uuid;
 
@@ -150,7 +147,7 @@ async fn storefront_reads_the_external_buyer_without_the_embedded_customer() {
             .oneshot(
                 Request::builder()
                     .uri(path)
-                    .header("X-Correlation-ID", "external-customer-http")
+                    .header("X-Correlation-ID", EXTERNAL_BUYER_TRACE)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -161,66 +158,18 @@ async fn storefront_reads_the_external_buyer_without_the_embedded_customer() {
         (status, serde_json::from_slice(&bytes).unwrap())
     }
 
-    let tenant_id = Uuid::new_v4();
-    let user_id = Uuid::new_v4();
-    let db = Database::connect("sqlite::memory:").await.unwrap();
-    let retailer = TenantContext {
-        id: tenant_id,
-        name: "Test storefront".into(),
-        slug: "test-storefront".into(),
-        domain: None,
-        settings: json!({}),
-        default_locale: "en".into(),
-        is_active: true,
-    };
-    let auth = AuthContext {
-        user_id,
-        session_id: Uuid::new_v4(),
-        tenant_id,
-        permissions: vec![],
-        client_id: None,
-        scopes: vec![],
-        grant_type: "direct".into(),
-    };
-
+    let fixture = ExternalBuyerFixture::new().await;
     let app = |buyer: Option<CustomerResponse>| {
-        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
-        let host =
-            host(&db).with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()));
-        server.shared_insert(host.shared_get::<TransactionalEventBus>().unwrap());
-
-        let mut extensions = ModuleRuntimeExtensions::default();
-        if let Some(buyer) = buyer {
-            let provider: CustomerBinding = Arc::new(CustomerProvider(Some(buyer)));
-            extensions.insert(provider);
-        }
-        let composed =
-            attach_commerce_provider_registries(extensions.apply_to_host_runtime(host), &server)
-                .unwrap();
-        rustok_commerce::controllers::axum_router(&composed)
+        rustok_commerce::controllers::axum_router(&fixture.compose(buyer))
             .unwrap()
-            .layer(Extension(AuthContextExtension(auth.clone())))
-            .layer(Extension(TenantContextExtension(retailer.clone())))
+            .layer(Extension(AuthContextExtension(fixture.auth.clone())))
+            .layer(Extension(TenantContextExtension(fixture.tenant.clone())))
             .layer(Extension(ResolvedRequestLocale {
                 requested_locale: Some("en".into()),
                 effective_locale: "en".into(),
             }))
     };
-
-    let now = chrono::Utc::now();
-    let buyer = CustomerResponse {
-        id: Uuid::new_v4(),
-        tenant_id,
-        user_id: Some(user_id),
-        email: "buyer@external.example".into(),
-        first_name: None,
-        last_name: None,
-        phone: None,
-        locale: None,
-        metadata: json!({}),
-        created_at: now,
-        updated_at: now,
-    };
+    let buyer = fixture.buyer();
     let me = "/store/customers/me";
     let order = format!("/store/orders/{}", Uuid::new_v4());
     let (status, result) = read(app(Some(buyer.clone())), me).await;
@@ -232,10 +181,7 @@ async fn storefront_reads_the_external_buyer_without_the_embedded_customer() {
     for path in [me, order.as_str()] {
         let (status, result) = read(without_provider.clone(), path).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {result}");
-        assert_eq!(
-            result["code"],
-            "commerce_store_customer_unavailable"
-        );
+        assert_eq!(result["code"], "commerce_store_customer_unavailable");
     }
 
     let foreign = app(Some(CustomerResponse {
@@ -251,5 +197,195 @@ async fn storefront_reads_the_external_buyer_without_the_embedded_customer() {
         );
         assert_eq!(result["code"], "commerce_store_customer_failed");
         assert!(!result.to_string().contains("buyer@external.example"));
+    }
+}
+
+#[cfg(not(feature = "mod-customer"))]
+struct ExternalBuyerFixture {
+    db: DatabaseConnection,
+    tenant: rustok_api::TenantContext,
+    auth: rustok_api::AuthContext,
+}
+
+#[cfg(not(feature = "mod-customer"))]
+impl ExternalBuyerFixture {
+    async fn new() -> Self {
+        let tenant_id = uuid::Uuid::new_v4();
+        Self {
+            db: Database::connect("sqlite::memory:").await.unwrap(),
+            tenant: rustok_api::TenantContext {
+                id: tenant_id,
+                name: "Test storefront".into(),
+                slug: "test-storefront".into(),
+                domain: None,
+                settings: serde_json::json!({}),
+                default_locale: "en".into(),
+                is_active: true,
+            },
+            auth: rustok_api::AuthContext {
+                user_id: uuid::Uuid::new_v4(),
+                session_id: uuid::Uuid::new_v4(),
+                tenant_id,
+                permissions: vec![],
+                client_id: None,
+                scopes: vec![],
+                grant_type: "direct".into(),
+            },
+        }
+    }
+
+    fn buyer(&self) -> CustomerResponse {
+        let now = chrono::Utc::now();
+        CustomerResponse {
+            id: uuid::Uuid::new_v4(),
+            tenant_id: self.tenant.id,
+            user_id: Some(self.auth.user_id),
+            email: "buyer@external.example".into(),
+            first_name: None,
+            last_name: None,
+            phone: None,
+            locale: None,
+            metadata: serde_json::json!({}),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn compose(&self, buyer: Option<CustomerResponse>) -> HostRuntimeContext {
+        let server = ServerRuntimeContext::new(self.db.clone(), RustokSettings::default());
+        let initial_host = host(&self.db).with_shared_value(
+            rustok_cart::in_process_cart_storefront_port(self.db.clone()),
+        );
+        server.shared_insert(initial_host.shared_get::<TransactionalEventBus>().unwrap());
+
+        let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
+        if let Some(buyer) = buyer {
+            let provider: CustomerBinding = Arc::new(CustomerProvider(Some(buyer)));
+            extensions.insert(provider);
+        }
+        attach_commerce_provider_registries(extensions.apply_to_host_runtime(initial_host), &server)
+            .unwrap()
+    }
+}
+
+#[cfg(not(feature = "mod-customer"))]
+struct CommercePolicy(uuid::Uuid);
+
+#[cfg(not(feature = "mod-customer"))]
+#[async_trait]
+impl rustok_api::module_policy::ModuleEffectivePolicyReader for CommercePolicy {
+    async fn resolve(
+        &self,
+        tenant_id: uuid::Uuid,
+    ) -> Result<
+        rustok_api::ModuleEffectivePolicyView,
+        rustok_api::module_policy::ModuleEffectivePolicyReaderError,
+    > {
+        use rustok_api::{
+            ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
+            ModuleEffectivePolicyView,
+        };
+        assert_eq!(tenant_id, self.0);
+        let revision = "external-customer-fixture".to_owned();
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: revision.clone(),
+            decisions: vec![ModuleEffectivePolicyDecisionView {
+                module_slug: "commerce".into(),
+                enabled: true,
+                selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                denial_reasons: vec![],
+                policy_revision: revision,
+            }],
+        })
+    }
+}
+
+#[cfg(not(feature = "mod-customer"))]
+#[tokio::test]
+async fn graphql_storefront_reads_external_buyer_and_keeps_private_reads_closed() {
+    use async_graphql::{EmptySubscription, Schema};
+    use rustok_api::{
+        RequestContext, graphql::GraphqlRuntimeInputs,
+        module_policy::SharedModuleEffectivePolicyReader,
+    };
+    use rustok_commerce::{
+        graphql::{CommerceMutation, CommerceQuery},
+        graphql_runtime::attach_schema_data,
+    };
+    use uuid::Uuid;
+
+    // No Customer or Order tables: private reads must refuse an unverified
+    // identity before trying to access Order storage.
+    let fixture = ExternalBuyerFixture::new().await;
+    let schema = |buyer| {
+        let host = fixture
+            .compose(buyer)
+            .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(CommercePolicy(
+                fixture.tenant.id,
+            ))));
+        let events = host.shared_get::<TransactionalEventBus>().unwrap();
+        let inputs = GraphqlRuntimeInputs::new(host);
+        let mounted = attach_schema_data(&inputs).unwrap();
+        Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(inputs)
+        .data(mounted)
+        .data(fixture.db.clone())
+        .data(events)
+        .data(fixture.tenant.clone())
+        .data(fixture.auth.clone())
+        .data(RequestContext {
+            tenant_id: fixture.tenant.id,
+            user_id: Some(fixture.auth.user_id),
+            channel_id: None,
+            channel_slug: None,
+            channel_resolution_source: None,
+            locale: "en".into(),
+            correlation_id: EXTERNAL_BUYER_TRACE.into(),
+        })
+        .finish()
+    };
+    let me = "{ storefrontMe { id email } }";
+    let order = format!(
+        r#"{{ storefrontOrder(id: "{}") {{ id }} }}"#,
+        Uuid::new_v4()
+    );
+    let buyer = fixture.buyer();
+    let response = schema(Some(buyer.clone())).execute(me).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().unwrap();
+    assert_eq!(data["storefrontMe"]["id"], buyer.id.to_string());
+    assert_eq!(data["storefrontMe"]["email"], buyer.email);
+
+    for (selection, code) in [
+        (None, "CUSTOMER_TEMPORARILY_UNAVAILABLE"),
+        (
+            Some(CustomerResponse {
+                tenant_id: Uuid::new_v4(),
+                ..buyer.clone()
+            }),
+            "CUSTOMER_OPERATION_FAILED",
+        ),
+        (
+            Some(CustomerResponse {
+                user_id: Some(Uuid::new_v4()),
+                ..buyer.clone()
+            }),
+            "CUSTOMER_OPERATION_FAILED",
+        ),
+    ] {
+        let mounted = schema(selection);
+        for query in [me, order.as_str()] {
+            let response = serde_json::to_value(mounted.execute(query).await).unwrap();
+            assert_eq!(
+                response["errors"][0]["extensions"]["code"], code,
+                "{response}"
+            );
+            assert!(!response.to_string().contains(&buyer.email));
+            assert!(!response.to_string().contains(&buyer.id.to_string()));
+        }
     }
 }

@@ -9,10 +9,11 @@ that binding instead of the embedded reader. For an API-only build without the b
 Customer runtime, omit `mod-customer` and select a matching deployment manifest.
 The existing checkout migration history is still included.
 
-The server integration test mounts Commerce's REST routes in an API-only
-build and exercises a Buyer reader registered through runtime extensions,
-with no Customer tables in its fixture. It also verifies that private
-requests fail closed when the provider is missing or returns another tenant.
+The server integration tests exercise Commerce's mounted REST routes and
+its GraphQL buyer fields in an API-only build using a reader registered through
+runtime extensions. No Customer table is created in the fixture. Both
+transports refuse private reads when the provider is missing or returns a
+foreign tenant; GraphQL also covers a different buyer user in the same tenant.
 
 ```sh
 cargo test --locked -p rustok-server --no-default-features \
