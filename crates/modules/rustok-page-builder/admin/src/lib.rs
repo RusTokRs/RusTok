@@ -11,7 +11,8 @@
 //! - **Multi-Profile Persistence**: Durable SSR draft sessions supporting file-based, distributed KV, and in-memory stores.
 //! - **Capability-Aware Authoring**: Dynamic palette, asset provider, and consumer property validation.
 
-#![recursion_limit = "256"]
+// The WASM build lays out deeply nested Leptos hydration futures.
+#![recursion_limit = "512"]
 
 #[cfg(test)]
 mod context_contract;

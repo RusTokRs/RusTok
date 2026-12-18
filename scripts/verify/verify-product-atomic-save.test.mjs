@@ -83,9 +83,30 @@ for (const [name, key, before, after, diagnostic] of [
   [
     'document silently submits Variant',
     'routedEditor',
-    'let res = catalog_transport::update_product(',
-    'catalog_transport::update_product_variant(); let res = catalog_transport::update_product(',
+    'let outcome = document_write::send(',
+    'catalog_transport::update_product_variant(); let outcome = document_write::send(',
     /secondary Variant/
+  ],
+  [
+    'journal dispatch sends a second EAV command',
+    'documentTransport',
+    'let result = match scope.product_id.as_ref()',
+    'catalog_transport::save_product_attribute_values(); let result = match scope.product_id.as_ref()',
+    /secondary Variant or EAV/
+  ],
+  [
+    'document replay bypasses the common dispatch',
+    'routedEditor',
+    '                send(pending, true);',
+    '                dispatch(pending, true);',
+    /canonical journal dispatch/
+  ],
+  [
+    'explicit document recovery never reloads the authoritative projection',
+    'routedEditor',
+    '                                set_refresh_nonce.update(|nonce| *nonce = nonce.saturating_add(1));',
+    '                                set_status.set(saved.status.clone());',
+    /only explicit document recovery must refetch/
   ],
   [
     'document acknowledgement clobbers dirty controls',

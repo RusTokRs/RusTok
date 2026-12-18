@@ -1,13 +1,10 @@
 use leptos::prelude::*;
-use std::cell::RefCell;
-use std::rc::Rc;
 use leptos::task::spawn_local;
 use leptos_router::hooks::use_navigate;
 use leptos_ui_routing::mounted_href;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
-use rustok_ui::SelectOption;
 use rustok_ui_core::UiRouteContext;
-use rustok_ui_leptos::{Label, Select};
+use rustok_ui_leptos::{Label, Select, SelectOption};
 
 use super::leptos::{ProductAttributeValuesSection, ProductMediaPanel, ProductVariantsPanel};
 use super::variant_axes::ProductVariantAxesSection;
@@ -152,37 +149,37 @@ pub fn ProductEditorPage(
         })
     });
     let peer_write_conflict = RwSignal::new(false);
-    let peer_write_identity = Rc::new(RefCell::new(None::<(String, String, String)>));
-    let peer_write_channel = Rc::new(RefCell::new(
-        None::<crate::transport::peer_write::ProductPeerWriteChannel>
-    ));
-    let peer_channel_for_effect = Rc::clone(&peer_write_channel);
-    let peer_identity_for_effect = Rc::clone(&peer_write_identity);
+    let peer_write_identity = StoredValue::new(None::<(String, String, String)>);
+    // The owner drops the local browser channel and its listener on unmount.
+    let peer_write_channel = StoredValue::new_local(
+        None::<crate::transport::peer_write::ProductPeerWriteChannel>,
+    );
     Effect::new(move |_| {
-        let Some(scope) = document_scope.get() else { return; };
+        let Some(scope) = document_scope.get() else {
+            peer_write_channel.set_value(None);
+            return;
+        };
         let Some(product_id) = scope.product_id.clone() else {
-            peer_channel_for_effect.borrow_mut().take();
-            if peer_identity_for_effect.borrow_mut().take().is_some() {
+            peer_write_channel.set_value(None);
+            if peer_write_identity.get_value().is_some() {
+                peer_write_identity.set_value(None);
                 peer_write_conflict.set(false);
             }
             return;
         };
         let identity = (scope.tenant_id.clone(), scope.actor_id.clone(), product_id.clone());
-        if peer_identity_for_effect.borrow().as_ref() != Some(&identity) {
-            *peer_identity_for_effect.borrow_mut() = Some(identity);
+        if peer_write_identity.get_value().as_ref() != Some(&identity) {
+            peer_write_identity.set_value(Some(identity));
             peer_write_conflict.set(false);
         }
-        peer_channel_for_effect.borrow_mut().take();
-        let conflict = peer_write_conflict;
-        *peer_channel_for_effect.borrow_mut() = Some(
+        peer_write_channel.set_value(None);
+        peer_write_channel.set_value(Some(
             crate::transport::peer_write::ProductPeerWriteChannel::new(
                 scope.tenant_id, scope.actor_id, product_id,
-                move || conflict.set(true),
+                move || peer_write_conflict.set(true),
             )
-        );
+        ));
     });
-    let peer_channel_for_cleanup = Rc::clone(&peer_write_channel);
-    on_cleanup(move || { peer_channel_for_cleanup.borrow_mut().take(); });
     Effect::new(move |_| {
         let Some(scope) = document_scope.get() else { return; };
         match write_journal::load::<DocumentWritePhase>(&scope) {
@@ -795,9 +792,6 @@ pub fn ProductEditorPage(
         if is_busy.get_untracked() || product_write_blocked() {
             return;
         }
-        if draft.image_id.is_changed() && media_refresh_required.get_untracked() {
-            return;
-        }
         if !inventory_quantity_valid.get_untracked() {
             set_error_msg.set(Some(
                 "Inventory must be a non-negative 32-bit integer".into(),
@@ -935,12 +929,12 @@ pub fn ProductEditorPage(
     };
     let retry_document = {
         let send = send_document.clone();
-        move |_| {
+        Callback::new(move |_: leptos::ev::MouseEvent| {
             if is_busy.get_untracked() || document_storage_error.get_untracked() { return; }
             if let Some(pending) = document_record.get_untracked().filter(|record| record.state.is_pending()) {
                 send(pending, true);
             }
-        }
+        })
     };
     // A confirmed creation must never silently become another create on reload.
     // The administrator may open the confirmed Product or explicitly start another intent.
@@ -1229,6 +1223,9 @@ pub fn ProductEditorPage(
             }.to_string()));
             return;
         };
+        if draft.image_id.is_changed() && media_refresh_required.get_untracked() {
+            return;
+        }
         if !inventory_quantity_valid.get_untracked() {
             set_error_msg.set(Some(
                 "Inventory must be a non-negative 32-bit integer.".to_string(),
@@ -1384,7 +1381,7 @@ pub fn ProductEditorPage(
                     <button type="button" class="rounded border px-3 py-2 text-sm"
                         disabled=move || is_busy.get() || document_storage_error.get()
                             || document_scope.get().is_none_or(|scope| document_record.get().is_none_or(|record| !record.scope.same_identity(&scope)))
-                        on:click=retry_document>
+                        on:click=move |event| retry_document.run(event)>
                         {if is_ru { "Повторить сохранённый запрос товара" } else { "Retry saved Product request" }}
                     </button>
                 </div>
@@ -1518,14 +1515,14 @@ pub fn ProductEditorPage(
             // The stable Media recovery controller is keyed by the route target,
             // never by Product GET or a changing gallery projection.
             {current_edit_id.clone().filter(|_| is_editing).map(|pid| {
-                let refresh_id = pid.clone();
+                let refresh_id = StoredValue::new(pid.clone());
                 view! {
                     <Show when=move || media_refresh_required.get()>
                         <button type="button"
                             disabled=move || is_busy.get() || panel_bootstrap.get().is_none()
                             on:click=move |_| {
                                 if !is_busy.get_untracked() {
-                                    on_media_mutated.run(refresh_id.clone());
+                                    on_media_mutated.run(refresh_id.get_value());
                                 }
                             }
                         >{if is_ru { "Обновить галерею" } else { "Refresh gallery" }}</button>

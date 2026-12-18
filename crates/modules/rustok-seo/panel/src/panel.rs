@@ -41,6 +41,12 @@ impl SeoPanelScope {
         }
     }
 
+    fn snapshot(self) -> Option<ClientAuthScope> {
+        self.auth
+            .try_get_value()
+            .map(|auth| auth.client_scope_untracked())
+    }
+
     fn current(self, expected: ClientAuthScope) -> bool {
         self.mounted.try_get_value().is_some()
             && expected.is_ready()
@@ -342,7 +348,9 @@ pub fn SeoEntityPanel(
             }
         };
 
-        let auth_generation = auth.client_scope_untracked();
+        let Some(auth_generation) = scope.snapshot() else {
+            return;
+        };
         if !scope.current(auth_generation) {
             return;
         }
@@ -398,7 +406,9 @@ pub fn SeoEntityPanel(
             return;
         }
 
-        let auth_generation = auth.client_scope_untracked();
+        let Some(auth_generation) = scope.snapshot() else {
+            return;
+        };
         if !scope.current(auth_generation) {
             return;
         }
@@ -451,7 +461,9 @@ pub fn SeoEntityPanel(
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let ui_locale = locale.get_untracked();
-        let auth_generation = auth.client_scope_untracked();
+        let Some(auth_generation) = scope.snapshot() else {
+            return;
+        };
         if !scope.current(auth_generation) {
             return;
         }

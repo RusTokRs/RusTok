@@ -354,7 +354,7 @@ export type UpdateProductImageInput = {
 };
 
 export const PREVIEW_VARIANT_AXES_QUERY = `
-query ProductAdminPreviewVariantAxes($tenantId: UUID!, $productId: UUID!, $input: SetVariantAxesInput!) {
+query ProductAdminPreviewVariantAxes($tenantId: UUID!, $productId: UUID!, $input: SetVariantAxesInputObject!) {
   previewProductVariantAxes(tenantId: $tenantId, productId: $productId, input: $input) {
     productId productRevision stateToken variantCount canApply hasChanges hasMoreConflicts
     conflicts { kind attributeId optionId variantIds hasMoreVariants }
@@ -389,7 +389,7 @@ export async function previewVariantAxes(
 }
 
 export const SET_VARIANT_AXES_MUTATION = `
-mutation ProductAdminSetVariantAxes($idempotencyKey: String!, $productId: UUID!, $input: SetVariantAxesInput!) {
+mutation ProductAdminSetVariantAxes($idempotencyKey: String!, $productId: UUID!, $input: SetVariantAxesInputObject!) {
   setProductVariantAxes(idempotencyKey: $idempotencyKey, productId: $productId, input: $input) {
     id
     attributeId

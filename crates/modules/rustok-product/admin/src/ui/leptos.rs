@@ -1219,7 +1219,7 @@ fn ProductCatalogReference() -> impl IntoView {
 
                     <Show when=move || selected.get().is_some()>
                         <For
-                            each=move || selected.get().map(|product| product.id).into_iter().collect::<Vec<_>>()
+                            each={move || selected.get().map(|product| product.id).into_iter().collect::<Vec<_>>()}
                             key=|id| id.clone()
                             children={
                                 let locale = ui_locale.clone().or_else(|| Some(rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned()));

@@ -5,17 +5,22 @@ use super::{
 use rustok_api::{Patch, PortActor, PortContext};
 use rustok_core::events::TransactionalEventBus;
 use rustok_migrations::Migrator;
-use rustok_product::{CatalogService, CommerceError};
+use rustok_product::{
+    CatalogService, CommerceError, ProductCatalogSchemaService,
+    services::{BindCategoryAttributeInput, CategoryAttributeBindingKind},
+};
 use rustok_product_ports::{
-    CreateProductInput, CreateVariantInput, ProductAttributeValueBatch, ProductAttributeValuePatch,
-    ProductAttributeValuePatchValue, ProductCatalogCommandPort, ProductResponse, ProductStatus,
-    ProductTranslationInput, SetVariantAxesInput, UpdateProductInput, VariantAxisInput,
-    VariantAxisValueInput,
+    CreateProductInput, CreateVariantInput, PriceInput, ProductAttributeValueBatch,
+    ProductAttributeValuePatch, ProductAttributeValuePatchValue, ProductCatalogCommandPort,
+    ProductResponse, ProductStatus, ProductTranslationInput, SetVariantAxesInput,
+    UpdateProductInput, VariantAxesConflictKind, VariantAxisInput, VariantAxisPolicy,
+    VariantAxisPolicyViolationKind, VariantAxisValueInput,
 };
 use rustok_taxonomy::{SyncModuleCategoryInput, sync_module_category_in_tx};
 use rustok_test_utils::connect_postgres;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::MigratorTrait;
+use serde_json::{Value, json};
 use std::{error::Error, sync::Arc, time::Duration};
 use uuid::Uuid;
 
@@ -73,8 +78,14 @@ async fn verify_create_publication(url: &str) -> TestResult<()> {
             },
         ],
         attribute_values: vec![],
-        prices: vec![],
-        inventory_quantity: 0,
+        prices: vec![PriceInput {
+            currency_code: "USD".into(),
+            channel_id: None,
+            channel_slug: None,
+            amount: 19.into(),
+            compare_at_amount: None,
+        }],
+        inventory_quantity: 5,
         inventory_policy: "deny".into(),
         weight: None,
         weight_unit: None,
@@ -204,7 +215,8 @@ async fn verify_create_publication(url: &str) -> TestResult<()> {
     };
     let created =
         ProductCatalogCommandPort::create_product(&catalog, context(), input.clone()).await?;
-    let replay = ProductCatalogCommandPort::create_product(&catalog, context(), input).await?;
+    let replay =
+        ProductCatalogCommandPort::create_product(&catalog, context(), input.clone()).await?;
     assert_eq!(
         serde_json::to_value(&created)?,
         serde_json::to_value(&replay)?
@@ -227,8 +239,16 @@ async fn verify_create_publication(url: &str) -> TestResult<()> {
         .map(|(after, before)| after - before)
         .collect::<Vec<_>>();
     assert_eq!(added, [1, 1, 0, 2, 2, 4, 1, 1]);
-    verify_category_change(&db, &catalog, tenant, actor, &created).await?;
-    verify_required_axis_removal(&db, &catalog, tenant, actor, &created).await?;
+    let moved = verify_category_change(&db, &catalog, tenant, actor, &created).await?;
+    verify_required_axis_removal(&db, &catalog, tenant, actor, &moved).await?;
+    verify_schema_change(&db, tenant, actor, &moved).await?;
+    verify_optional_axis_removal(&db, &catalog, tenant, actor, &moved).await?;
+    let collision = verify_optional_axis_collision(&catalog, tenant, actor, input).await?;
+    let run_next = std::env::var("RUSTOK_PRODUCT_AXES_NEXT_BROWSER").as_deref() == Ok("1");
+    let run_leptos = std::env::var("RUSTOK_PRODUCT_AXES_LEPTOS_BROWSER").as_deref() == Ok("1");
+    if run_next || run_leptos {
+        super::product_axes_browser::verify(url, &db, tenant, &collision, run_next, run_leptos).await?;
+    }
     db.close().await?;
     Ok(())
 }
@@ -239,7 +259,7 @@ async fn verify_category_change(
     tenant: Uuid,
     actor: Uuid,
     original: &ProductResponse,
-) -> TestResult<()> {
+) -> TestResult<ProductResponse> {
     let target = Uuid::new_v4();
     let material = Uuid::new_v4();
     let txn = db.begin().await?;
@@ -338,7 +358,7 @@ async fn verify_category_change(
         "moving category must not copy SKU Color into Product"
     );
     assert_eq!(roots[0].try_get::<Uuid>("", "attribute_id")?, material);
-    Ok(())
+    Ok(moved)
 }
 
 async fn verify_required_axis_removal(
@@ -413,4 +433,273 @@ async fn verify_required_axis_removal(
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(axes, [COLOR, SIZE]);
     Ok(())
+}
+
+async fn verify_schema_change(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    actor: Uuid,
+    published: &ProductResponse,
+) -> TestResult<()> {
+    let category = published
+        .primary_category_id
+        .ok_or("missing moved category")?;
+    let finish = Uuid::new_v4();
+    let cover_note = Uuid::new_v4();
+    db.execute_unprepared(&format!(
+        r#"
+        INSERT INTO product_attributes (id, tenant_id, code, value_type, scope)
+            VALUES ('{finish}', '{tenant}', 'finish', 'select', 'variant'),
+                   ('{cover_note}', '{tenant}', 'cover-note', 'text', 'product');
+        INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code)
+            VALUES (gen_random_uuid(), '{tenant}', '{finish}', 'matte');
+    "#
+    ))
+    .await?;
+    let events =
+        TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone())));
+    let schema = ProductCatalogSchemaService::new(db.clone(), events).with_taxonomy_port(
+        rustok_distribution::in_process_product_taxonomy_port(db.clone()),
+    );
+    let binding = |attribute_id, is_required, variant_axis_policy, default_variant_axis| {
+        BindCategoryAttributeInput {
+            category_id: category,
+            attribute_id,
+            is_required: Some(is_required),
+            variant_axis_policy: Some(variant_axis_policy),
+            default_variant_axis: Some(default_variant_axis),
+            binding_kind: CategoryAttributeBindingKind::Addition,
+            group_code: None,
+            is_disabled: false,
+            position: None,
+            visibility_overrides: json!({}),
+            validation_overrides: json!({}),
+            metadata: json!({}),
+        }
+    };
+    // A default hint may be added without imposing an axis on existing SKUs.
+    schema
+        .bind_category_attribute(
+            tenant,
+            actor,
+            binding(finish, false, VariantAxisPolicy::Allowed, true),
+        )
+        .await?;
+    let tightened = schema
+        .bind_category_attribute(
+            tenant,
+            actor,
+            binding(finish, false, VariantAxisPolicy::Required, true),
+        )
+        .await;
+    assert!(
+        matches!(&tightened, Err(CommerceError::VariantAxisPolicyConflict(conflict))
+        if !conflict.has_more && conflict.violations.len() == 1
+            && conflict.violations[0].product_id == published.id
+            && conflict.violations[0].category_id == category
+            && conflict.violations[0].attribute_id == finish
+            && conflict.violations[0].kind == VariantAxisPolicyViolationKind::RequiredAxisMissing),
+        "{tightened:?}"
+    );
+    let tightened = schema
+        .bind_category_attribute(
+            tenant,
+            actor,
+            binding(cover_note, true, VariantAxisPolicy::Forbidden, false),
+        )
+        .await;
+    assert!(
+        matches!(&tightened, Err(CommerceError::Validation(message))
+        if message.contains("would invalidate active Products") && message.contains("cover-note")),
+        "{tightened:?}"
+    );
+    let state = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT CAST(variant_axis_policy AS TEXT) AS policy, default_variant_axis,
+             (SELECT COUNT(*) FROM category_attributes WHERE tenant_id = $1 AND category_id = $2
+               AND attribute_id = $4) AS refused_bindings,
+             (SELECT COUNT(*) FROM sys_events WHERE tenant_id = $1
+               AND event_type = 'catalog.category.attributes_changed'
+               AND payload ->> 'actor_id' = $5) AS schema_events
+         FROM category_attributes WHERE tenant_id = $1 AND category_id = $2 AND attribute_id = $3",
+            [
+                tenant.into(),
+                category.into(),
+                finish.into(),
+                cover_note.into(),
+                actor.to_string().into(),
+            ],
+        ))
+        .await?
+        .ok_or("missing allowed Finish policy")?;
+    assert_eq!(state.try_get::<String>("", "policy")?, "allowed");
+    assert!(state.try_get::<bool>("", "default_variant_axis")?);
+    assert_eq!(state.try_get::<i64>("", "refused_bindings")?, 0);
+    assert_eq!(state.try_get::<i64>("", "schema_events")?, 1);
+    // Making Size values mandatory on each SKU does not make Size itself
+    // mandatory in the configuration. Both existing SKUs already have it.
+    schema
+        .bind_category_attribute(
+            tenant,
+            actor,
+            binding(SIZE, true, VariantAxisPolicy::Allowed, false),
+        )
+        .await?;
+    Ok(())
+}
+
+async fn verify_optional_axis_removal(
+    db: &DatabaseConnection,
+    catalog: &CatalogService,
+    tenant: Uuid,
+    actor: Uuid,
+    product: &ProductResponse,
+) -> TestResult<()> {
+    let product_id = product.id;
+    db.execute_unprepared(&format!(
+        r#"
+        WITH images AS (
+            INSERT INTO product_images (id, product_id, media_id, position)
+            SELECT gen_random_uuid(), product_id, gen_random_uuid(), position
+            FROM product_variants WHERE tenant_id = '{tenant}' AND product_id = '{product_id}'
+            RETURNING id, position
+        )
+        UPDATE product_variants AS variant SET image_id = images.id FROM images
+        WHERE variant.tenant_id = '{tenant}' AND variant.product_id = '{product_id}'
+          AND variant.position = images.position;
+    "#
+    ))
+    .await?;
+    let links = || async {
+        let row = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT jsonb_agg(jsonb_build_array(variant.id, variant.sku, price.id, price.amount,
+                     item.id, level.id, level.stocked_quantity, image.id, image.media_id, choice.option_id)
+                     ORDER BY variant.id) AS links
+             FROM product_variants variant
+             JOIN prices price ON price.variant_id = variant.id
+             JOIN inventory_items item ON item.variant_id = variant.id
+             JOIN inventory_levels level ON level.inventory_item_id = item.id
+             JOIN product_images image ON image.id = variant.image_id AND image.product_id = variant.product_id
+             JOIN product_variant_attribute_values size ON size.tenant_id = variant.tenant_id
+                 AND size.variant_id = variant.id AND size.attribute_id = $3
+             JOIN product_variant_attribute_value_options choice ON choice.tenant_id = variant.tenant_id
+                 AND choice.value_id = size.id
+             WHERE variant.tenant_id = $1 AND variant.product_id = $2",
+            [tenant.into(), product_id.into(), SIZE.into()],
+        )).await?.ok_or("missing Product collaborator links")?;
+        Ok::<_, Box<dyn Error + Send + Sync>>(row.try_get::<Value>("", "links")?)
+    };
+    let prior = links().await?;
+    assert_eq!(prior.as_array().ok_or("missing SKU links")?.len(), 2);
+    let mut removal = SetVariantAxesInput {
+        axes: vec![VariantAxisInput {
+            attribute_id: COLOR,
+            position: 0,
+            allowed_option_ids: vec![RED, BLUE],
+        }],
+        expected_state: None,
+        reassignments: vec![],
+    };
+    let preview = catalog
+        .preview_variant_axes(tenant, product_id, removal.clone())
+        .await?;
+    assert!(
+        preview.can_apply && preview.has_changes && preview.conflicts.is_empty(),
+        "{preview:?}"
+    );
+    removal.expected_state = Some(preview.state_token);
+    let remaining = catalog
+        .set_variant_axes(tenant, actor, product_id, removal.clone())
+        .await?;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].attribute_id, COLOR);
+    assert_eq!(
+        links().await?,
+        prior,
+        "axis edit must preserve collaborator links and the ordinary SKU Size value"
+    );
+    let saved = db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT CAST(status AS TEXT) AS status, revision,
+                (SELECT COUNT(*) FROM product_attribute_values WHERE tenant_id = $1 AND product_id = $2
+                  AND attribute_id = $3) AS root_color
+         FROM products WHERE tenant_id = $1 AND id = $2",
+        [tenant.into(), product_id.into(), COLOR.into()],
+    )).await?.ok_or("missing Product after optional axis removal")?;
+    assert_eq!(saved.try_get::<String>("", "status")?, "active");
+    assert_eq!(
+        saved.try_get::<i32>("", "revision")?,
+        preview.product_revision + 1
+    );
+    assert_eq!(saved.try_get::<i64>("", "root_color")?, 0);
+    let stale = catalog
+        .set_variant_axes(tenant, actor, product_id, removal)
+        .await;
+    assert!(
+        matches!(&stale, Err(CommerceError::Validation(message)) if message.contains("stale")),
+        "{stale:?}"
+    );
+    assert_eq!(links().await?, prior);
+    Ok(())
+}
+
+async fn verify_optional_axis_collision(
+    catalog: &CatalogService,
+    tenant: Uuid,
+    actor: Uuid,
+    mut input: CreateProductInput,
+) -> TestResult<ProductResponse> {
+    input.translations[0].title = "Collision fixture lamp".into();
+    input.translations[0].handle = Some("axis-removal-collision".into());
+    input.variants[0].sku = Some("collision-red-small".into());
+    input.variants[1].sku = Some("collision-red-large".into());
+    let color = input.variants[1]
+        .axis_values
+        .iter_mut()
+        .find(|pair| pair.attribute_id == COLOR)
+        .ok_or("fixture color missing")?;
+    color.option_id = RED;
+    let product = catalog.create_product(tenant, actor, input).await?;
+    let mut removal = SetVariantAxesInput {
+        axes: vec![VariantAxisInput {
+            attribute_id: COLOR,
+            position: 0,
+            allowed_option_ids: vec![RED, BLUE],
+        }],
+        expected_state: None,
+        reassignments: vec![],
+    };
+    let preview = catalog
+        .preview_variant_axes(tenant, product.id, removal.clone())
+        .await?;
+    assert!(!preview.can_apply);
+    let collision = preview
+        .conflicts
+        .iter()
+        .find(|conflict| conflict.kind == VariantAxesConflictKind::DuplicateCombination)
+        .ok_or("expected collision when both variants become Red")?;
+    let mut expected: Vec<_> = product.variants.iter().map(|variant| variant.id).collect();
+    expected.sort_unstable();
+    let mut conflicts = collision.variant_ids.clone();
+    conflicts.sort_unstable();
+    assert_eq!(conflicts, expected);
+    removal.expected_state = Some(preview.state_token.clone());
+    let refused = catalog
+        .set_variant_axes(tenant, actor, product.id, removal.clone())
+        .await;
+    assert!(
+        matches!(&refused, Err(CommerceError::Validation(message)) if message.contains("unresolved combinations")),
+        "{refused:?}"
+    );
+    removal.expected_state = None;
+    let after = catalog
+        .preview_variant_axes(tenant, product.id, removal)
+        .await?;
+    assert_eq!(
+        serde_json::to_value(&after)?,
+        serde_json::to_value(&preview)?
+    );
+    Ok(product)
 }

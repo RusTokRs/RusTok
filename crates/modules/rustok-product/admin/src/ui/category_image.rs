@@ -43,16 +43,16 @@ pub(super) fn CategoryImageEditor(
     let t = |key, fallback| crate::i18n::t(locale.as_deref(), key, fallback);
     let heading = t("product-category-image-title", "Category image");
     let close = t("product-category-image-close", "Close");
-    let current = t("product-category-image-current", "Current image");
+    let current = StoredValue::new(t("product-category-image-current", "Current image"));
     let none = t("product-category-image-none", "No image");
-    let selected = t("product-category-image-selected", "Selection to save");
-    let save = t("product-category-image-save", "Save image");
-    let clear = t("product-category-image-clear", "Select no image");
-    let reload = t("product-category-image-reload", "Reload image");
-    let loading = t("product-category-image-loading", "Loading category image…");
+    let selected = StoredValue::new(t("product-category-image-selected", "Selection to save"));
+    let save = StoredValue::new(t("product-category-image-save", "Save image"));
+    let clear = StoredValue::new(t("product-category-image-clear", "Select no image"));
+    let reload = StoredValue::new(t("product-category-image-reload", "Reload image"));
+    let loading = StoredValue::new(t("product-category-image-loading", "Loading category image…"));
     let load_error = StoredValue::new(t("product-category-image-load-error", "Could not load the category image."));
     let save_error = StoredValue::new(t("product-category-image-save-error", "Could not confirm the change. Reload the image before editing again."));
-    let saved_text = t("product-category-image-saved", "Category image saved.");
+    let saved_text = StoredValue::new(t("product-category-image-saved", "Category image saved."));
     let auth = use_auth();
     let access = category_image_access();
     let token = use_token();
@@ -120,7 +120,7 @@ pub(super) fn CategoryImageEditor(
             };
             if !still_current() { return; }
             let result = if let Some(tenant_id) = tenant_id {
-                request(tok, tenant_slug.clone(), tenant_id.clone(), actor.clone(), locale, category.clone(), change)
+                catalog_transport::request_category_image(tok, tenant_slug.clone(), tenant_id.clone(), actor.clone(), locale, category.clone(), change)
                     .await.map(|snapshot| (tenant_id, snapshot))
             } else {
                 Err(())
@@ -160,17 +160,17 @@ pub(super) fn CategoryImageEditor(
                     <Button size=Size::Sm variant=ButtonVariant::Outline on_click=Box::new(move || on_close.run(()))>{close}</Button>
                 </div>
                 <Show when=move || busy.get() && baseline.get().is_none()>
-                    <p role="status" class="text-sm">{loading.clone()}</p>
+                    <p role="status" class="text-sm">{loading.get_value()}</p>
                 </Show>
                 <Show when=move || failed.get().is_some()>
                     <p role="alert" class="text-sm text-destructive">
                         {move || if failed.get() == Some(true) { save_error.get_value() } else { load_error.get_value() }}
                     </p>
-                    <Button size=Size::Sm variant=ButtonVariant::Outline on_click=Box::new(move || run.run(false))>{reload.clone()}</Button>
+                    <Button size=Size::Sm variant=ButtonVariant::Outline on_click=Box::new(move || run.run(false))>{reload.get_value()}</Button>
                 </Show>
                 <Show when=move || baseline.get().is_some()>
                     <div class="space-y-1">
-                        <p class="text-sm font-medium">{current.clone()}</p>
+                        <p class="text-sm font-medium">{current.get_value()}</p>
                         {move || baseline.get().map(|(tenant_id, snapshot)| match snapshot.image_media_id {
                             Some(media_id) => view! {
                                 <CategoryMediaPreview tenant_id media_id allowed=preview_allowed />
@@ -181,10 +181,9 @@ pub(super) fn CategoryImageEditor(
                     {move || baseline.get().and_then(|(tenant_id, snapshot)| draft.get()
                         .filter(|next| *next != snapshot.image_media_id).map(|next| (tenant_id, next)))
                         .map({
-                            let selected = selected.clone();
                             move |(tenant_id, next)| view! {
                                 <div class="space-y-1">
-                                    <p class="text-sm font-medium">{selected.clone()}</p>
+                                    <p class="text-sm font-medium">{selected.get_value()}</p>
                                     {match next {
                                         Some(media_id) => view! {
                                             <CategoryMediaPreview tenant_id media_id allowed=preview_allowed />
@@ -206,13 +205,13 @@ pub(super) fn CategoryImageEditor(
                                 }) />
                         </Show>
                         <Button size=Size::Sm variant=ButtonVariant::Outline disabled=Signal::derive(move || busy.get())
-                            on_click=Box::new(move || { draft.set(Some(None)); saved.set(false); })>{clear.clone()}</Button>
+                            on_click=Box::new(move || { draft.set(Some(None)); saved.set(false); })>{clear.get_value()}</Button>
                         <Button size=Size::Sm disabled=save_disabled loading=Signal::derive(move || busy.get())
-                            on_click=Box::new(move || run.run(true))>{save.clone()}</Button>
+                            on_click=Box::new(move || run.run(true))>{save.get_value()}</Button>
                     </div>
                 </Show>
                 <Show when=move || saved.get()>
-                    <p role="status" class="text-sm">{saved_text.clone()}</p>
+                    <p role="status" class="text-sm">{saved_text.get_value()}</p>
                 </Show>
             </CardContent>
         </Card>

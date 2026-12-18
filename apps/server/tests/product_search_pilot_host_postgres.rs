@@ -1,5 +1,7 @@
 #![cfg(all(feature = "mod-commerce", feature = "embed-storefront"))]
 
+#[path = "support/product_axes_browser.rs"]
+mod product_axes_browser;
 #[path = "support/product_create_publication.rs"]
 mod product_create_publication;
 mod support;

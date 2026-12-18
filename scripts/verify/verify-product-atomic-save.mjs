@@ -12,6 +12,7 @@ export const paths = {
   next: 'apps/next-admin/packages/rustok-product/src/transport/editor-commands.ts',
   leptos: 'crates/modules/rustok-product/admin/src/ui/leptos.rs',
   routedEditor: 'crates/modules/rustok-product/admin/src/ui/product_editor.rs',
+  documentTransport: 'crates/modules/rustok-product/admin/src/transport/document_write.rs',
   variantMutation: 'crates/modules/rustok-product/admin/src/ui/variant_mutation.rs'
 };
 function body(source, marker) {
@@ -131,6 +132,15 @@ export function verifyAtomicSave(source) {
     source.routedEditor.indexOf('let save_product ='),
     source.routedEditor.indexOf('let save_variant =')
   );
+  const retryDocument = body(source.routedEditor, 'let retry_document =');
+  const documentDispatch = body(source.routedEditor, 'let send_document =');
+  const documentTransport = body(source.documentTransport, 'pub(crate) async fn send(');
+  const confirmed = body(documentDispatch, 'Ok(document_write::DocumentWriteOutcome::Confirmed(');
+  const recoveredAck = body(confirmed, 'else if recovered');
+  const recoveryStart = confirmed.indexOf('else if recovered {');
+  const afterRecovery = recoveryStart < 0 ? '' :
+    confirmed.slice(recoveryStart + 'else if recovered {'.length + recoveredAck.length + 1).trimStart();
+  const ordinaryAck = afterRecovery.startsWith('else {') ? body(afterRecovery, 'else {') : '';
   const variantSave = source.routedEditor.slice(
     source.routedEditor.indexOf('let save_variant ='),
     source.routedEditor.indexOf('let page_title =')
@@ -147,17 +157,28 @@ export function verifyAtomicSave(source) {
     source.routedEditor.includes('on_update_saved=on_variant_update_saved') &&
     sendPending.includes('catalog_transport::update_product_variant_with_key('),
   'explicit Variant action must use the canonical command');
-  require(!documentSave.includes(
-    'catalog_transport::update_product_variant'
-  ), 'document Save must not send a secondary Variant command');
+  require(documentSave.includes('Ok(pending) => send_document(pending, false)') &&
+    retryDocument.includes('let send = send_document.clone()') &&
+    retryDocument.includes('send(pending, true)') &&
+    documentDispatch.includes('document_write::send(tok.clone(), ten.clone(), &pending).await') &&
+    documentTransport.includes('product_lifecycle_graphql::update_product(') &&
+    documentTransport.includes('product_lifecycle_graphql::create_product('),
+  'document Save and retry must use the canonical journal dispatch');
+  require([documentSave, documentDispatch, documentTransport].every((block) =>
+    !/::(?:update_product_variant|save_product_attribute_values)\w*\(/.test(block)
+  ), 'document Save must not send a secondary Variant or EAV command');
+  // Only explicit recovery may refetch; ordinary acknowledgements keep other drafts open.
+  const ordinaryDispatch = documentDispatch.replace(recoveredAck, '');
   require(!documentSave.includes('set_refresh_nonce.update(') &&
+    !ordinaryDispatch.includes('set_refresh_nonce.update(') &&
     variantAck.includes('set_loaded_product.update(') &&
-    !variantAck.includes(
-      'set_refresh_nonce.update('
-    ), 'independent acknowledgements must not refetch over dirty fields');
-  require(documentSave.includes(
-    'set_loaded_product.set(Some(saved))'
-  ), 'document acknowledgement must advance only its confirmed snapshot');
+    !variantAck.includes('set_refresh_nonce.update('),
+  'independent acknowledgements must not refetch over dirty fields');
+  require(recoveredAck.includes('set_refresh_nonce.update('),
+    'only explicit document recovery must refetch the authoritative projection');
+  require(ordinaryAck.includes('set_loaded_product.set(Some(saved))') &&
+    ordinaryAck.includes('state.acknowledge()'),
+  'document acknowledgement must advance only its confirmed snapshot');
   const snapshot = variantSave.indexOf('let draft = VariantUpdateDraft::from_editor_state_with_price_clear(');
   const handoff = variantSave.indexOf('variant_update_request.set(Some((target_id, draft)))');
   const io = sendPending.indexOf('spawn_local(async move');

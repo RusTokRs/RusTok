@@ -14,8 +14,8 @@ use rustok_graphql::{
 };
 use serde::{Deserialize, Serialize};
 
-const PREVIEW: &str = "query ProductAdminPreviewVariantAxes($tenantId: UUID!, $productId: UUID!, $input: SetVariantAxesInput!) { previewProductVariantAxes(tenantId: $tenantId, productId: $productId, input: $input) { productId productRevision stateToken variantCount canApply hasChanges hasMoreConflicts conflicts { kind attributeId optionId variantIds hasMoreVariants } variants { variantId sku changes currentValues { attributeId optionId } proposedValues { attributeId optionId } } } }";
-const APPLY: &str = "mutation ProductAdminSetVariantAxes($idempotencyKey: String!, $productId: UUID!, $input: SetVariantAxesInput!) { setProductVariantAxes(idempotencyKey: $idempotencyKey, productId: $productId, input: $input) { id attributeId code name position allowedValues { optionId value position } } }";
+const PREVIEW: &str = "query ProductAdminPreviewVariantAxes($tenantId: UUID!, $productId: UUID!, $input: SetVariantAxesInputObject!) { previewProductVariantAxes(tenantId: $tenantId, productId: $productId, input: $input) { productId productRevision stateToken variantCount canApply hasChanges hasMoreConflicts conflicts { kind attributeId optionId variantIds hasMoreVariants } variants { variantId sku changes currentValues { attributeId optionId } proposedValues { attributeId optionId } } } }";
+const APPLY: &str = "mutation ProductAdminSetVariantAxes($idempotencyKey: String!, $productId: UUID!, $input: SetVariantAxesInputObject!) { setProductVariantAxes(idempotencyKey: $idempotencyKey, productId: $productId, input: $input) { id attributeId code name position allowedValues { optionId value position } } }";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

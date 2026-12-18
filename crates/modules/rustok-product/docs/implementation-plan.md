@@ -584,9 +584,21 @@ Moving an active Product to a stricter category rolls back without the
 new required Product fact; with that fact in the same command, the move
 succeeds without adding Product Color. Removing the required Color axis
 is refused in both preview and application and preserves the original
-SKU identities. Both registered PostgreSQL tests passed. Live tenant
-inventory, schema-change coverage, optional-axis removals and both editor
-workflows are still open.
+SKU identities.
+
+The follow-up on main `2191e7decf` passed both disposable PostgreSQL
+tests. A default axis hint on an allowed Finish binding did not affect
+published Products. Tightening the same binding to a required axis, or
+adding an unmet required Product fact, was refused with no new binding
+or outbox event. Size was then made an ordinary required SKU value while
+remaining an optional axis. Removing it from Red/Small + Blue/Large kept
+both SKU UUIDs, the stored Size values, base prices, inventory items and
+levels, and variant images. The previous preview was refused on a new
+apply. Removing Size from Red/Small + Red/Large reported a duplicate
+combination with both SKU UUIDs; apply refused the plan and left the
+original preview state unchanged. These are owner-command regressions.
+Mounted admin workflows and live-tenant inventory before any scope
+migration remain open; no migration or public pilot rollout was performed.
 
 - [ ] Trace [required values](../src/services/catalog_schema_service/values.rs)
       and [schema changes](../src/services/catalog_schema_service/policy.rs).
@@ -612,6 +624,87 @@ workflows are still open.
       after a lost response and preservation of unsaved input. Removing Color from
       Red/M and Blue/M must report the collision without losing either variant,
       its prices, inventory links or images.
+
+**Keyboard and recovery checkpoint (2026-12-18).** Next and Leptos now include
+the localized axis name in the move/remove button labels, and focus preview
+after removing a draft axis. Chromium exercised the actual Next axes component
+in English and Russian with a test-provided owner preview: exact proposal,
+keyboard focus, both affected SKU IDs and refused apply. This was an isolated
+component check, not a live catalog. Next's recovery fixture now also verifies
+that an open peer conflict blocks replay without discarding the stored request;
+after the conflict clears, replay sends the same input, locale and key.
+
+Product Admin now passes the scoped `cargo check` for both `ssr` and
+`wasm32-unknown-unknown --features hydrate` after fixing build blockers in the
+editor, catalog UI, transport imports and shared SEO panel. This is not
+mounted Leptos evidence. The focused Next axis and save/retry suites passed
+25/25; the full Product suite improved from 222/248 on clean HEAD to
+232/248, with no new failing cases. Next host typechecking still reports
+missing pagination constants in the unchanged Forum package.
+
+The Product atomic-save source guard now follows the mounted Leptos document
+journal dispatch instead of looking for the acknowledgement inside the submit
+closure. All 25 verifier fixtures passed, including dispatch bypass, a second
+write from the journal transport, and an ordinary acknowledgement that would
+refetch over another unsaved draft. Explicit recovery must reload the owner
+projection. These source checks do not replace the browser recovery scenario.
+
+The first full Admin WASM build reached a Page Builder hydration layout depth
+limit that `cargo check` did not exercise. The Page Builder Admin crate now uses
+the same recursion limit as the Admin host and Product Admin. The full
+`hydrate,ui-commerce` debug build succeeded, but its 1,101,053 functions exceed
+the locked wasm-bindgen CLI's 1,000,000-function input limit. No browser test
+started with that artifact. The next run uses an optimized WASM build with
+the same features and Admin route base, then the live Chromium fixture.
+The stylesheet builds and Playwright lists all four locale/host cases;
+neither check is evidence that the Leptos editor works in the browser.
+
+A live collision scenario for both editors and languages is in
+[`variant-axis-collision.spec.ts`](../../../../apps/next-admin/tests/product-admin/variant-axis-collision.spec.ts).
+Run it from `apps/next-admin`:
+
+```sh
+npm run test:e2e:product -- variant-axis-collision
+```
+
+Use a disposable PostgreSQL catalog and an authenticated operator. Seed the
+same Product with optional Size and two saved variants Red/Small and Red/Large,
+with localized labels. Set `RUSTOK_PRODUCT_AXES_COLLISION_SKU_IDS` to their two
+variant UUIDs (comma-separated). Set `RUSTOK_PRODUCT_AXES_{EN,RU}_SIZE_LABEL` to
+the fixture's exact localized Size labels. Supply the Playwright storage state
+path for each host through `RUSTOK_PRODUCT_AXES_{NEXT,LEPTOS}_STORAGE_STATE`.
+For each run set `RUSTOK_PRODUCT_AXES_{NEXT,LEPTOS}_{EN,RU}_EDITOR_URL` to the
+mounted edit URL in that interface language; a host/language without an editor
+URL is skipped. The test does not save: it checks keyboard focus, exact
+conflict identities, disabled Apply and the dirty title before reload, then
+checks the saved title and restored Size axis after reload.
+
+**Mounted Next checkpoint.** Both language runs passed in Chromium against the
+actual Next editor, Axum and a disposable PostgreSQL database. The operator
+signed in through the normal credentials flow. The first live run found that
+both GraphQL clients sent the wrong input type name; preview and apply now use
+the existing schema name `SetVariantAxesInputObject`. The repeated Next
+preview showed both conflicting variant UUIDs, left Apply disabled and kept
+the unsaved title in the open editor. Reload restored the saved title and Size
+axis. The owner readback confirmed unchanged Product revision, SKU identities and axes.
+This run did not submit a valid axis change or test a lost reply in the browser.
+
+To provision the Next fixture automatically, point
+`RUSTOK_MIGRATION_SMOKE_ADMIN_URL` to an isolated PostgreSQL instance and
+`RUSTOK_INSTANCE_ROOT` to an empty absolute directory. With Chromium installed:
+
+```sh
+RUST_MIN_STACK=8388608 RUSTOK_PRODUCT_AXES_NEXT_BROWSER=1 \
+  cargo test --locked -p rustok-server --no-default-features \
+  --features mod-commerce,embed-storefront --test product_search_pilot_host_postgres \
+  -- --ignored --exact product_create_publication::create_and_publish_uses_variant_axis_values_without_root_duplicates
+```
+
+The same fixture selects Leptos with `RUSTOK_PRODUCT_AXES_LEPTOS_BROWSER=1`
+and the additional `embed-admin` feature, using built embedded Admin assets.
+The Leptos host passed the full hydrate-profile type check, but the browser
+run is still pending. Successful apply, stale preview and lost-reply browser
+scenarios remain open on both hosts.
 
 ### 4. Bring mobile selection to parity (deferred)
 

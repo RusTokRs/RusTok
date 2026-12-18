@@ -60,6 +60,7 @@ const payload = () => ({
 function saveHandler(send) {
   const state = { errors: [], pending: null, dirtyCleared: 0, paths: [] };
   const context = {
+    peerWriteConflict: false,
     recoveryReady: true,
     variantRecoveryReady: true,
     variantRecoveryError: null,
@@ -453,6 +454,7 @@ test('portal/child mutation guard observes the current pending attempt, not stal
     stripTypeScriptTypes(editor.slice(start, end)) +
       '\nassertEditorialWriteResolved;',
     {
+      peerWriteConflict: false,
       recoveryReady: true,
       variantRecoveryReady: true,
       variantRecoveryError: null,
@@ -643,6 +645,12 @@ test('axes recovery needs no current Product/form and preserves the frozen reque
     calls.push({ input, key });
     return { status: 'confirmed', value: { id: product, revision: null } };
   };
+  context.peerWriteConflict = true;
+  await run();
+  assert.deepEqual(calls, [], 'do not replay through a conflicting editor');
+  assert.equal(context.writeAttempt.current.pendingOperation, 'axes');
+
+  context.peerWriteConflict = false;
   await run();
   assert.deepEqual(calls, [retained]);
   assert.equal(state.settled.phase, 'settled');

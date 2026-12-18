@@ -74,6 +74,7 @@ export function ProductVariantAxesCard({
 }: ProductVariantAxesCardProps) {
   const t = useTranslations('product');
   const uid = React.useId();
+  const previewButton = React.useRef<HTMLButtonElement>(null);
   const [rows, setRows] = React.useState(() =>
     seedReconfigurationAxes(axes, effectiveForm)
   );
@@ -225,7 +226,7 @@ export function ProductVariantAxesCard({
                     type='button'
                     variant='ghost'
                     size='icon'
-                    aria-label={t('axes.up')}
+                    aria-label={`${t('axes.up')}: ${row.label}`}
                     disabled={index === 0}
                     onClick={() => move(index, -1)}
                   >
@@ -235,7 +236,7 @@ export function ProductVariantAxesCard({
                     type='button'
                     variant='ghost'
                     size='icon'
-                    aria-label={t('axes.down')}
+                    aria-label={`${t('axes.down')}: ${row.label}`}
                     disabled={index === rows.length - 1}
                     onClick={() => move(index, 1)}
                   >
@@ -245,7 +246,7 @@ export function ProductVariantAxesCard({
                     type='button'
                     variant='ghost'
                     size='icon'
-                    aria-label={t('axes.remove')}
+                    aria-label={`${t('axes.remove')}: ${row.label}`}
                     onClick={() => {
                       changed();
                       setRows((rows) =>
@@ -253,6 +254,7 @@ export function ProductVariantAxesCard({
                           (item) => item.attributeId !== row.attributeId
                         )
                       );
+                      previewButton.current?.focus();
                     }}
                   >
                     <Trash2 className='h-4 w-4' />
@@ -366,6 +368,7 @@ export function ProductVariantAxesCard({
           type='button'
           variant='outline'
           disabled={locked || !onPreviewAxes}
+          ref={previewButton}
           onClick={preview}
         >
           {isBusy ? t('axes.previewing') : t('axes.preview')}

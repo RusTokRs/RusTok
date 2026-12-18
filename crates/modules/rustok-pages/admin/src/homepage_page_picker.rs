@@ -113,7 +113,7 @@ pub(crate) fn HomepagePagePicker(
     } else {
         text("pages-homepages-clear-default", "Use built-in layout")
     };
-    let clear_label = clear.clone();
+    let clear = StoredValue::new(clear);
     let loading = text("pages-homepages-loading", "Loading…");
     let can_act = Signal::derive(move || scope_current.get() && can_edit.get() && !disabled.get());
     let search = move || {
@@ -238,7 +238,7 @@ pub(crate) fn HomepagePagePicker(
                 </Suspense>
                 {move || match draft.get() {
                     Draft::Unchanged => None,
-                    Draft::Clear => Some(clear_label.clone()),
+                    Draft::Clear => Some(clear.get_value()),
                     Draft::Page(option) => Some(option_label(&option)),
                 }.map(|label| view! {
                     <p role="status">{format!("{}: {label}", text("pages-homepages-page-selected", "Selected"))}</p>
@@ -250,7 +250,7 @@ pub(crate) fn HomepagePagePicker(
                             || draft.with(|draft| matches!(draft, Draft::Clear)))
                         on_click=Box::new(move || {
                             if can_act.get_untracked() { draft.set(Draft::Clear); }
-                        })>{clear.clone()}</Button>
+                        })>{clear.get_value()}</Button>
                     <Button disabled=Signal::derive(move || !can_act.get()
                         || !draft.with(Draft::mutation_page).is_some_and(|page| page != explicit))
                         on_click=Box::new(move || {

@@ -3,13 +3,25 @@ import { defineConfig, devices } from '@playwright/test';
 /**
  * Product admin evidence suite (audit runbook §19.4 / §19.5).
  *
- * Runs against an already-running development stack — see
- * product-audit-report-2026-11-17.md §19.3 (PostgreSQL + Axum server :5150 +
- * next-admin). There is intentionally no `webServer`: the product pages are
- * React server components whose GraphQL calls happen on the Next.js server,
- * so a backend-less Next instance cannot exercise the catalog chains.
+ * Normal runs use an already-running PostgreSQL + Axum + Next Admin stack.
+ * The server integration fixture can instead start Next Admin on a dedicated
+ * loopback port, pointing its server components at that fixture's real Axum
+ * router. It never runs the catalog against a backend-less Next instance.
  */
+const localNextPort = process.env.RUSTOK_PRODUCT_AXES_LOCAL_NEXT_PORT;
+const chromiumExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
+
 export default defineConfig({
+  webServer:
+    localNextPort && /^\d{1,5}$/u.test(localNextPort)
+      ? {
+          command: `node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port ${localNextPort}`,
+          url: `http://127.0.0.1:${localNextPort}/auth/sign-in`,
+          reuseExistingServer: false,
+          timeout: 120_000,
+          stderr: 'pipe'
+        }
+      : undefined,
   testDir: './tests/product-admin',
   fullyParallel: false,
   forbidOnly: true,
@@ -28,7 +40,12 @@ export default defineConfig({
   projects: [
     {
       name: 'product-admin-chromium',
-      use: { ...devices['Desktop Chrome'] }
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: chromiumExecutable
+          ? { executablePath: chromiumExecutable }
+          : undefined
+      }
     }
   ],
   outputDir: 'test-results-product-admin'

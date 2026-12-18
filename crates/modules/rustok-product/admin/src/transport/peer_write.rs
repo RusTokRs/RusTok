@@ -95,9 +95,8 @@ mod browser {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
-    use wasm_bindgen::closure::Closure;
-    use wasm_bindgen::{JsCast, JsValue};
-    use web_sys::{BroadcastChannel, MessageEvent};
+    use web_sys::wasm_bindgen::{JsCast, JsValue, closure::Closure};
+    use web_sys::{BroadcastChannel, MessageEvent, js_sys};
 
     fn tab_id() -> Option<String> {
         let global = js_sys::global();

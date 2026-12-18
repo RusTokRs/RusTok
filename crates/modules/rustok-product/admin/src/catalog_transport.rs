@@ -457,10 +457,6 @@ pub(crate) async fn delete_product(
         .map_err(|mutation_error| context.map_error(mutation_error))
 }
 
-/// Image writes retain their lifecycle retry identity. Existing Variant mutations use the
-/// immutable per-Product session journal below, not the process-local retry registry.
-pub(crate) use legacy::{add_product_image, delete_product_image};
-
 #[derive(Debug)]
 pub(crate) enum VariantMutationOutcome {
     Updated(ProductVariant),

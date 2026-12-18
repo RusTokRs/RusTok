@@ -61,6 +61,7 @@ pub(super) fn ProductVariantAxesSection(
     let confirmed = RwSignal::new(false);
     let add_selection = RwSignal::new(String::new());
     let page = RwSignal::new(0_usize);
+    let preview_button = NodeRef::<leptos::html::Button>::new();
     let refresh = RwSignal::new(0_u64);
     on_lock_change.run(true);
 
@@ -489,14 +490,25 @@ pub(super) fn ProductVariantAxesSection(
                 <For each=move || rows.get() key=|row| (row.attribute_id.clone(), row.label.clone(), row.code.clone(), row.dictionary_limited,
                     row.options.iter().map(|option| (option.id.clone(), option.label.clone(), option.available)).collect::<Vec<_>>()) children=move |row| {
                     let attribute = StoredValue::new(row.attribute_id.clone());
+                    let up_label = format!("{}: {}", text("product-axes-up"), row.label);
+                    let down_label = format!("{}: {}", text("product-axes-down"), row.label);
+                    let remove_label = format!("{}: {}", text("product-axes-remove"), row.label);
                     view! {
                         <div class="space-y-2 rounded border border-border p-3">
                             <div class="flex items-center justify-between gap-2">
                                 <span class="text-xs font-semibold">{row.label} " " <span class="font-mono text-muted-foreground">{row.code}</span></span>
                                 <div class="flex gap-1">
-                                    <button type="button" class="rounded border px-2" aria-label=text("product-axes-up") on:click=move |_| { changed.run(()); rows.update(|rows| move_axis(rows, &attribute.get_value(), -1)); }>"↑"</button>
-                                    <button type="button" class="rounded border px-2" aria-label=text("product-axes-down") on:click=move |_| { changed.run(()); rows.update(|rows| move_axis(rows, &attribute.get_value(), 1)); }>"↓"</button>
-                                    <button type="button" class="rounded border px-2" aria-label=text("product-axes-remove") on:click=move |_| { changed.run(()); rows.update(|rows| rows.retain(|row| row.attribute_id != attribute.get_value())); }>"×"</button>
+                                    <button type="button" class="rounded border px-2" aria-label=up_label disabled=move || rows.with(|rows| rows.first().is_some_and(|row| row.attribute_id == attribute.get_value())) on:click=move |_| { changed.run(()); rows.update(|rows| move_axis(rows, &attribute.get_value(), -1)); }>"↑"</button>
+                                    <button type="button" class="rounded border px-2" aria-label=down_label disabled=move || rows.with(|rows| rows.last().is_some_and(|row| row.attribute_id == attribute.get_value())) on:click=move |_| { changed.run(()); rows.update(|rows| move_axis(rows, &attribute.get_value(), 1)); }>"↓"</button>
+                                    <button type="button" class="rounded border px-2" aria-label=remove_label on:click=move |_| {
+                                        changed.run(());
+                                        rows.update(|rows| rows.retain(|row| row.attribute_id != attribute.get_value()));
+                                        if let Some(button) = preview_button.get_untracked()
+                                            && let Err(error) = button.focus()
+                                        {
+                                            leptos::logging::warn!("Could not focus axes preview button: {:?}", error);
+                                        }
+                                    }>"×"</button>
                                 </div>
                             </div>
                             {row.dictionary_limited.then(|| view! { <p role="status" class="text-xs text-muted-foreground">{text("product-axes-dictionaryLimit")}</p> })}
@@ -528,7 +540,7 @@ pub(super) fn ProductVariantAxesSection(
                     }>{text("product-axes-add")}</button>
                 </div>
             </fieldset>
-            <button type="button" class="rounded border px-3 py-1 text-xs" disabled=locked on:click=preview>{move || text(if busy.get() { "product-axes-previewing" } else { "product-axes-preview" })}</button>
+            <button type="button" class="rounded border px-3 py-1 text-xs" disabled=locked node_ref=preview_button on:click=preview>{move || text(if busy.get() { "product-axes-previewing" } else { "product-axes-preview" })}</button>
             <Show when=move || review.get().is_some()>
                 <p role="status" class="text-xs">{move || text(if !current() { "product-axes-stale" } else if review.get().is_some_and(|review| !review.preview.can_apply) { "product-axes-conflicts" } else if review.get().is_some_and(|review| review.preview.has_changes) { "product-axes-ready" } else { "product-axes-noChanges" })}</p>
                 <ul class="space-y-2 text-xs" aria-live="polite">{move || review.get().map(|review| review.preview.conflicts.into_iter().map(|conflict| view! {

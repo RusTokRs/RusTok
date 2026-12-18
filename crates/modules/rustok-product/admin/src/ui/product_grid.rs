@@ -1081,7 +1081,7 @@ pub fn ProductGridPage() -> impl IntoView {
                         {if refused.is_empty() { ().into_any() } else {
                             view! { <p class="text-xs text-destructive break-all">{if is_ru { "Товары с окончательным отказом: " } else { "Rejected Products: " }}{refused.join(", ")}</p> }.into_any()
                         }}
-                        <Show when=move || pending > 0>
+                        <Show when={move || pending > 0}>
                             <Button
                                 variant=ButtonVariant::Outline
                                 size=Size::Sm
