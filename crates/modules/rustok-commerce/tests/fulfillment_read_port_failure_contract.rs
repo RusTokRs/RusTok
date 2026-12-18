@@ -3692,4 +3692,186 @@ async fn reconciliation_queue_uses_selected_fulfillment_and_rejects_unscoped_res
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let payload = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     assert!(!String::from_utf8_lossy(&payload).contains(OWNER_SENTINEL));
+    verify_resolution_routing(&db, tenant_id, user_id, local.id, &fulfillment).await;
+}
+
+#[derive(Default)]
+struct RefuseFulfillmentResolution(
+    Mutex<
+        Vec<(
+            PortContext,
+            rustok_fulfillment::ResolveFulfillmentProviderOperationRequest,
+        )>,
+    >,
+);
+
+#[async_trait]
+impl rustok_fulfillment::FulfillmentAdminCommandPort for RefuseFulfillmentResolution {
+    async fn ship_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::ShipAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("confirmation cannot ship")
+    }
+    async fn deliver_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::DeliverAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("confirmation cannot deliver")
+    }
+    async fn reopen_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::ReopenAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("confirmation cannot reopen")
+    }
+    async fn reship_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::ReshipAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("confirmation cannot reship")
+    }
+    async fn cancel_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::CancelAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("confirmation cannot cancel")
+    }
+    async fn resolve_provider_operation(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment::ResolveFulfillmentProviderOperationRequest,
+    ) -> Result<rustok_fulfillment::FulfillmentReconciliationOperation, PortError> {
+        self.0.lock().unwrap().push((context, request));
+        Err(PortError::unavailable(
+            "fulfillment.owner_offline",
+            OWNER_SENTINEL,
+        ))
+    }
+}
+
+async fn verify_resolution_routing(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    operation_id: Uuid,
+    fulfillment: &FulfillmentResponse,
+) {
+    use rustok_fulfillment::{
+        FulfillmentAdminCommandRuntime, FulfillmentProviderOperationJournal,
+        FulfillmentProviderResolution, FulfillmentService,
+    };
+    let permission = Permission::FULFILLMENTS_MANAGE;
+    let denied = auth_context(tenant_id, user_id);
+    let mut allowed = denied.clone();
+    allowed.permissions.push(permission);
+    let refuse = Arc::new(RefuseFulfillmentResolution::default());
+    let host = host_runtime(db, Arc::new(ScriptedFulfillmentReadPort::recording()));
+    let selected = host
+        .clone()
+        .with_shared_value(FulfillmentAdminCommandRuntime::new(refuse.clone()));
+    let failed = json!({ "reason": "operator verified no provider effect" });
+    let succeeded = json!({ "provider_result": {
+        "provider_id": "manual", "external_reference": "provider-receipt",
+        "tracking_number": "test-tracking", "metadata": {},
+    }});
+    let post = |action: &str, body: &Value| {
+        Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/admin/fulfillment-provider-operations/{operation_id}/{action}"
+            ))
+            .header("Content-Type", "application/json")
+            .header("X-Correlation-ID", "operator-request")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let response = rest_router_with_host(&selected, tenant_context(tenant_id), denied)
+        .oneshot(post("resolve-failed", &failed))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let journal = FulfillmentProviderOperationJournal::new(db.clone());
+    let unknown = journal.get(tenant_id, operation_id).await.unwrap();
+
+    for (action, body) in [
+        ("resolve-failed", &failed),
+        ("resolve-succeeded", &succeeded),
+    ] {
+        let response = rest_router_with_host(&selected, tenant_context(tenant_id), allowed.clone())
+            .oneshot(post(action, body))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let payload = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(!String::from_utf8_lossy(&payload).contains(OWNER_SENTINEL));
+        assert_eq!(journal.get(tenant_id, operation_id).await.unwrap(), unknown);
+    }
+    {
+        let calls = refuse.0.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        for (context, request) in calls.iter() {
+            assert_eq!(context.tenant_id, tenant_id.to_string());
+            assert_eq!(context.actor.id, user_id.to_string());
+            assert_eq!(context.correlation_id, "operator-request");
+            assert_eq!(context.claims, vec![permission.to_string()]);
+            assert_eq!(request.operation_id, operation_id);
+        }
+        assert!(
+            matches!(&calls[0].1.resolution, FulfillmentProviderResolution::Failed { reason } if reason == "operator verified no provider effect")
+        );
+        assert!(
+            matches!(&calls[1].1.resolution, FulfillmentProviderResolution::Succeeded { provider_result } if provider_result.external_reference.as_deref() == Some("provider-receipt"))
+        );
+    }
+
+    let native = || rest_router_with_host(&host, tenant_context(tenant_id), allowed.clone());
+    let response = native()
+        .oneshot(post("resolve-failed", &failed))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let requeued = journal.get(tenant_id, operation_id).await.unwrap();
+    assert_eq!(requeued.status, "pending");
+    assert_eq!(requeued.idempotency_key, unknown.idempotency_key);
+    assert_eq!(requeued.request_payload, unknown.request_payload);
+    assert!(
+        journal
+            .claim_execution(tenant_id, operation_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    journal
+        .mark_reconciliation_required(tenant_id, operation_id, "second unknown fixture")
+        .await
+        .unwrap();
+    let response = native()
+        .oneshot(post("resolve-succeeded", &succeeded))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(response["status"], "provider_succeeded");
+    assert_eq!(response["provider_result_present"], true);
+    assert!(response.get("provider_result").is_none());
+    let recorded = journal.get(tenant_id, operation_id).await.unwrap();
+    let response = native().oneshot(post("resolve-failed", &failed)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(journal.get(tenant_id, operation_id).await.unwrap(), recorded);
+    assert!(recorded.committed_at.is_none());
+    assert_eq!(
+        FulfillmentService::new(db.clone())
+            .get_fulfillment(tenant_id, fulfillment.id)
+            .await
+            .unwrap()
+            .status,
+        fulfillment.status
+    );
 }

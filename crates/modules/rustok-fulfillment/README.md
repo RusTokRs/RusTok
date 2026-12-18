@@ -25,6 +25,9 @@
 - Treat `metadata.provider_operation` as a reserved provider commit receipt: provider-backed `ship` / `reship` / `cancel` flows may attach it after journaling, while ordinary `deliver` / `reopen` metadata patches cannot introduce or replace it.
 - `create_label` provider results are owner-persisted atomically: carrier/tracking/label metadata is written to the tenant-scoped Fulfillment row and the provider-operation journal transitions to `committed` in one transaction. A `committed` create-label operation therefore denotes both durable provider-result facts and durable journal completion; recovery reuses that same owner boundary.
 - Provider-backed ship/reship/cancel recovery is replay-safe: when a provider operation is already SUCCEEDED but local journal commit was interrupted after lifecycle persistence, the owner recognizes the same persisted provider-operation receipt and returns the existing fulfillment state instead of applying the lifecycle mutation twice.
+- The selected admin command records an operator's confirmed provider outcome on the
+  tenant-scoped journal. It preserves existing recovery fences and never invokes a carrier
+  or advances the local shipment as part of confirmation.
 - The admin reconciliation read projects the oldest unresolved provider operations for the
   context tenant. The bounded list requires `fulfillments:manage` and omits journal payloads,
   replay keys, and raw errors.

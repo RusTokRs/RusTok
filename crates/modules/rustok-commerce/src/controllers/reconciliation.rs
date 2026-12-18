@@ -7,8 +7,9 @@ use chrono::{Duration, Utc};
 use rustok_api::{AuthContext, Permission, PortContext, RequestContext, TenantContext};
 use rustok_fulfillment::providers::FulfillmentProviderOperationResult;
 use rustok_fulfillment::{
-    FulfillmentError, FulfillmentProviderOperationRecovery, FulfillmentReconciliationOperation,
-    ListFulfillmentReconciliationRequest, ProviderOperationSnapshot, RetryCreateLabelRequest,
+    FulfillmentError, FulfillmentProviderOperationRecovery, FulfillmentProviderResolution,
+    FulfillmentReconciliationOperation, ListFulfillmentReconciliationRequest,
+    ResolveFulfillmentProviderOperationRequest, RetryCreateLabelRequest,
 };
 use rustok_web::{HttpError, HttpResult};
 use serde::{Deserialize, Serialize};
@@ -126,12 +127,6 @@ pub struct AdminReconciliationProviderOperationResponse {
     pub updated_at: String,
     pub provider_completed_at: Option<String>,
     pub committed_at: Option<String>,
-}
-
-impl From<ProviderOperationSnapshot> for AdminReconciliationProviderOperationResponse {
-    fn from(operation: ProviderOperationSnapshot) -> Self {
-        FulfillmentReconciliationOperation::from(operation).into()
-    }
 }
 
 impl From<FulfillmentReconciliationOperation> for AdminReconciliationProviderOperationResponse {
@@ -339,45 +334,22 @@ pub async fn resolve_unknown_as_failed(
     State(runtime): State<CommerceHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
+    request_context: RequestContext,
     Path(operation_id): Path<Uuid>,
     Json(input): Json<ResolveUnknownFailedInput>,
 ) -> HttpResult<Json<AdminReconciliationProviderOperationResponse>> {
-    require_manage_permission(&auth)?;
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "commerce_invalid_tenant",
-            "Tenant ID must not be nil",
-        ));
-    }
-    if operation_id.is_nil() {
-        return Err(HttpError::bad_request(
-            "commerce_invalid_operation_id",
-            "Operation ID must not be nil",
-        ));
-    }
-    tracing::debug!(
-        boundary = ADMIN_RECONCILIATION_BOUNDARY,
-        operation = "resolve_unknown_as_failed",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
-        operation_id = %operation_id,
-        "resolving unknown provider operation as failed"
-    );
-    let operation = FulfillmentProviderOperationRecovery::new(runtime.db_clone())
-        .resolve_unknown_as_failed_snapshot(tenant.id, operation_id, input.reason)
-        .await
-        .map_err(|error| {
-            map_reconciliation_fulfillment_error(
-                AdminReconciliationErrorContext::new(
-                    tenant.id,
-                    auth.user_id,
-                    Some(operation_id),
-                    "resolve_unknown_as_failed",
-                ),
-                error,
-            )
-        })?;
-    Ok(Json(operation.into()))
+    resolve_provider_operation(
+        &runtime,
+        tenant,
+        auth,
+        request_context,
+        operation_id,
+        "resolve_unknown_as_failed",
+        FulfillmentProviderResolution::Failed {
+            reason: input.reason,
+        },
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -399,8 +371,32 @@ pub async fn resolve_unknown_as_succeeded(
     State(runtime): State<CommerceHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
+    request_context: RequestContext,
     Path(operation_id): Path<Uuid>,
     Json(input): Json<ResolveUnknownSucceededInput>,
+) -> HttpResult<Json<AdminReconciliationProviderOperationResponse>> {
+    resolve_provider_operation(
+        &runtime,
+        tenant,
+        auth,
+        request_context,
+        operation_id,
+        "resolve_unknown_as_succeeded",
+        FulfillmentProviderResolution::Succeeded {
+            provider_result: input.provider_result,
+        },
+    )
+    .await
+}
+
+async fn resolve_provider_operation(
+    runtime: &CommerceHttpRuntime,
+    tenant: TenantContext,
+    auth: AuthContext,
+    request: RequestContext,
+    operation_id: Uuid,
+    action: &'static str,
+    resolution: FulfillmentProviderResolution,
 ) -> HttpResult<Json<AdminReconciliationProviderOperationResponse>> {
     require_manage_permission(&auth)?;
     if tenant.id.is_nil() {
@@ -415,32 +411,54 @@ pub async fn resolve_unknown_as_succeeded(
             "Operation ID must not be nil",
         ));
     }
-    tracing::debug!(
-        boundary = ADMIN_RECONCILIATION_BOUNDARY,
-        operation = "resolve_unknown_as_succeeded",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
-        operation_id = %operation_id,
-        "resolving unknown provider operation as succeeded"
-    );
-    let context = AdminReconciliationErrorContext::new(
-        tenant.id,
-        auth.user_id,
-        Some(operation_id),
-        "resolve_unknown_as_succeeded",
-    );
-    let provider_reference = input.provider_result.external_reference.clone();
-    let provider_result = serde_json::to_value(input.provider_result)
-        .map_err(|error| map_provider_result_encoding_error(context, error))?;
-    let operation = FulfillmentProviderOperationRecovery::new(runtime.db_clone())
-        .resolve_unknown_as_succeeded_snapshot(
-            tenant.id,
-            operation_id,
-            provider_reference,
-            provider_result,
+    if tenant.id != auth.tenant_id || tenant.id != request.tenant_id {
+        return Err(HttpError::forbidden(
+            "commerce_permission_denied",
+            "Permission denied",
+        ));
+    }
+    let context =
+        AdminReconciliationErrorContext::new(tenant.id, auth.user_id, Some(operation_id), action);
+    let mut call = PortContext::new(
+        tenant.id.to_string(),
+        auth.port_actor(),
+        request.locale,
+        request.correlation_id,
+    )
+    .with_deadline(std::time::Duration::from_secs(30))
+    .with_claim(Permission::FULFILLMENTS_MANAGE.to_string());
+    if let Some(channel) = request.channel_slug {
+        call = call.with_channel(channel);
+    }
+    let operation = runtime
+        .fulfillment_admin_command_port()
+        .resolve_provider_operation(
+            call,
+            ResolveFulfillmentProviderOperationRequest {
+                operation_id,
+                resolution,
+            },
         )
         .await
-        .map_err(|error| map_reconciliation_fulfillment_error(context, error))?;
+        .map_err(|error| {
+            if error.code == "fulfillment.reconciliation_encoding_failed" {
+                map_provider_result_encoding_error(context)
+            } else {
+                map_reconciliation_port_error(context, error)
+            }
+        })?;
+    if operation.tenant_id != tenant.id
+        || operation.id != operation_id
+        || operation.fulfillment_id.is_nil()
+    {
+        return Err(map_reconciliation_port_error(
+            context,
+            rustok_api::PortError::invariant_violation(
+                "fulfillment.reconciliation_projection_invalid",
+                "Fulfillment returned an unrelated provider operation",
+            ),
+        ));
+    }
     Ok(Json(operation.into()))
 }
 
@@ -761,10 +779,7 @@ fn map_reconciliation_orchestration_error(
     }
 }
 
-fn map_provider_result_encoding_error(
-    context: AdminReconciliationErrorContext,
-    _error: serde_json::Error,
-) -> HttpError {
+fn map_provider_result_encoding_error(context: AdminReconciliationErrorContext) -> HttpError {
     let status = axum::http::StatusCode::INTERNAL_SERVER_ERROR;
     let code = "commerce_admin_fulfillment_reconciliation_encoding_failed";
     let context = AdminReconciliationDiagnosticContext::from(&context);
@@ -803,7 +818,7 @@ mod tests {
 
     #[test]
     fn response_projection_excludes_persistence_payloads() {
-        let operation = ProviderOperationSnapshot {
+        let operation = rustok_fulfillment::ProviderOperationSnapshot {
             id: Uuid::new_v4(),
             tenant_id: Uuid::new_v4(),
             fulfillment_id: Uuid::new_v4(),
@@ -832,7 +847,8 @@ mod tests {
             committed_at: None,
         };
 
-        let response: AdminReconciliationProviderOperationResponse = operation.into();
+        let response: AdminReconciliationProviderOperationResponse =
+            FulfillmentReconciliationOperation::from(operation).into();
         let value = serde_json::to_value(response).expect("response projection must serialize");
 
         for field in [

@@ -525,6 +525,17 @@ impl FulfillmentAdminCommandPort for ProjectingFulfillmentAdminCommandPort {
             .cancel_pending_fulfillment(context, request)
             .await
     }
+    async fn resolve_provider_operation(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment::ResolveFulfillmentProviderOperationRequest,
+    ) -> Result<rustok_fulfillment::FulfillmentReconciliationOperation, PortError> {
+        // Recording a provider outcome does not advance shipment or Order state.
+        self.inner
+            .resolve_provider_operation(context, request)
+            .await
+    }
+
     async fn retry_local_persistence(
         &self,
         context: PortContext,

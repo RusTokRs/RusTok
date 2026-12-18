@@ -161,6 +161,14 @@ const listRoute = between(source, 'pub async fn list_reconciliation_required(', 
 requireText(listRoute, '.list_reconciliation_operations(', 'list uses selected owner read');
 forbidText(listRoute, 'FulfillmentProviderOperationRecovery::new', 'list cannot construct embedded journal recovery');
 
+const resolveRoutes = between(source, 'pub async fn resolve_unknown_as_failed(', 'pub async fn retry_local_persistence(');
+requireText(resolveRoutes, '.resolve_provider_operation(', 'confirmation uses selected owner command');
+forbidText(resolveRoutes, 'FulfillmentProviderOperationRecovery::new', 'confirmation cannot use an embedded fallback');
+const resolutionOwner = read('crates/modules/rustok-fulfillment/src/admin_command.rs');
+requireText(resolutionOwner, '.resolve_unknown_as_succeeded_snapshot(', 'owner checks retained success evidence');
+requireText(resolutionOwner, '.resolve_unknown_as_failed_snapshot(', 'owner checks retry safety');
+requireText(resolutionOwner, '"fulfillment.reconciliation_encoding_failed"', 'typed encoding failure crosses owner port');
+
 const ownerMapper = between(
   source,
   'fn map_reconciliation_fulfillment_error(',
@@ -216,7 +224,7 @@ for (const [value, label] of [
   ['Some(operation_id)', 'truthful provider operation identity'],
   ['map_reconciliation_fulfillment_error(', 'owner mapper handoff'],
   ['map_reconciliation_orchestration_error(', 'orchestration mapper handoff'],
-  ['map_provider_result_encoding_error(context, error)', 'encoding mapper handoff'],
+  ['map_provider_result_encoding_error(context)', 'encoding mapper handoff'],
 ]) requireText(source, value, label);
 
 for (const [value, label] of [
@@ -304,7 +312,6 @@ requireBefore(
 );
 
 for (const [value, label] of [
-  ['_error: serde_json::Error', 'typed encoding error retained'],
   ['axum::http::StatusCode::INTERNAL_SERVER_ERROR', 'fail-closed encoding status'],
   [
     '"commerce_admin_fulfillment_reconciliation_encoding_failed"',
@@ -377,8 +384,8 @@ if (forbiddenResponses.length < 6) {
 }
 
 for (const [value, expected, label] of [
-  ['AdminReconciliationErrorContext::new(', 6, 'six route contexts'],
-  ['map_reconciliation_fulfillment_error(', 5, 'owner mapper definition and four embedded handoffs'],
+  ['AdminReconciliationErrorContext::new(', 5, 'five route contexts, including shared resolution'],
+  ['map_reconciliation_fulfillment_error(', 3, 'owner mapper definition and remaining embedded handoffs'],
   ['map_reconciliation_orchestration_error(', 2, 'orchestration mapper definition and local retry handoff'],
   ['map_provider_result_encoding_error(', 2, 'encoding mapper definition and handoff'],
 ]) {

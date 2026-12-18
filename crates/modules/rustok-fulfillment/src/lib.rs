@@ -50,8 +50,8 @@ mod contract_tests;
 #[cfg(feature = "server")]
 pub use admin_command::{
     CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, FulfillmentAdminCommandPort,
-    FulfillmentAdminCommandRuntime, InProcessFulfillmentAdminCommandPort,
-    ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest,
+    FulfillmentAdminCommandRuntime, FulfillmentProviderResolution, InProcessFulfillmentAdminCommandPort,
+    ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest, ResolveFulfillmentProviderOperationRequest,
     RetryLocalFulfillmentPersistenceRequest, ShipAdminFulfillmentRequest,
     in_process_fulfillment_admin_command_port,
 };
