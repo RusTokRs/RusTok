@@ -759,8 +759,14 @@ proposal and preview token. The owner confirmed exactly one revision and
 one Product update event for each case, unchanged SKU/price/inventory/image
 links and Size selections, and no write of the dirty title.
 
-Mounted creation of sparse combinations and the option-authoring steps above
-still need separate evidence.
+**Mounted sparse creation fixture.** Set `RUSTOK_PRODUCT_AXES_CREATE_BROWSER=1`
+with the same isolated database and selected host flags, without the apply
+or recovery flags. The browser opens a real create screen, picks the Lamps
+category, adds the optional Size axis, and chooses only Red/Small and
+Blue/Large. The PostgreSQL check demands one localized draft and one create
+event per case, the two exact tuples, and no copies of their axis values
+at Product scope. The four mounted results and additional option-authoring
+steps still need separate evidence.
 
 ### 4. Bring mobile selection to parity (deferred)
 

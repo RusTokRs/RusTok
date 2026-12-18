@@ -20,7 +20,10 @@ const locales = {
     retry: 'Retry saved application',
     stale: 'The proposal changed. Preview it again before applying.',
     leptosFresh: 'Open fresh editor (discard unsaved fields)',
-    leptosTitle: 'e.g. Oxford Winter Jacket...'
+    leptosTitle: 'e.g. Oxford Winter Jacket...',
+    addTuple: 'Add this draft tuple',
+    tuples: ['Color: Red · Size: Small', 'Color: Blue · Size: Large'],
+    saveDraft: 'Save document as Draft'
   },
   ru: {
     remove: 'Убрать ось из конфигурации',
@@ -33,10 +36,14 @@ const locales = {
     retry: 'Повторить сохранённую операцию',
     stale: 'Предложение изменено. Повторите предпросмотр перед применением.',
     leptosFresh: 'Открыть свежий редактор (отбросить несохранённые поля)',
-    leptosTitle: 'Например, Зимняя куртка Oxford...'
+    leptosTitle: 'Например, Зимняя куртка Oxford...',
+    addTuple: 'Добавить этот кортеж',
+    tuples: ['Цвет: Красный · Размер: Маленький', 'Цвет: Синий · Размер: Большой'],
+    saveDraft: 'Сохранить документ как черновик'
   }
 } as const;
 
+const createCategory = process.env.RUSTOK_PRODUCT_AXES_CREATE_CATEGORY;
 const lostReplySync = process.env.RUSTOK_PRODUCT_AXES_LOST_REPLY_SYNC;
 const staleSync = process.env.RUSTOK_PRODUCT_AXES_STALE_SYNC;
 const applyChanges = process.env.RUSTOK_PRODUCT_AXES_APPLY_BROWSER === '1';
@@ -55,7 +62,10 @@ for (const host of ['next', 'leptos'] as const) {
   for (const locale of ['en', 'ru'] as const) {
     const caseId = `${host.toUpperCase()}_${locale.toUpperCase()}`;
     const target = `RUSTOK_PRODUCT_AXES_${caseId}`;
-    test(`${host} (${locale}) ${lostReplySync ? 'recovers lost reply for' : staleSync ? 'rejects stale preview for' : applyChanges ? 'applies' : 'previews'} removing Size without merging SKUs`, async ({
+    const operation = createCategory
+      ? 'creates two selected SKU tuples without expanding axes'
+      : `${lostReplySync ? 'recovers lost reply for' : staleSync ? 'rejects stale preview for' : applyChanges ? 'applies' : 'previews'} removing Size without merging SKUs`;
+    test(`${host} (${locale}) ${operation}`, async ({
       browser
     }) => {
       const editor = process.env[`${target}_EDITOR_URL`];
@@ -75,7 +85,7 @@ for (const host of ['next', 'leptos'] as const) {
           ? process.env.RUSTOK_PRODUCT_AXES_LOCAL_LEPTOS_ORIGIN
           : nextPort && `http://127.0.0.1:${nextPort}`;
       const localLogin = !state && !!localOrigin;
-      if (applyChanges) {
+      if (applyChanges || createCategory) {
         expect(localLogin, 'writes are allowed only on a disposable loopback fixture').toBe(true);
       }
       if (localLogin) {
@@ -246,13 +256,80 @@ for (const host of ['next', 'leptos'] as const) {
             timeout: isLeptos ? 30_000 : 90_000
           });
         }
-        const response = await page.goto(url.href);
-        expect(response?.ok()).toBe(true);
+        if (createCategory && host === 'leptos' && localLogin) {
+          // Follow the normal sidebar link in the signed-in app instead of
+          // forcing an unrelated cold cookie refresh before testing creation.
+          const sidebar = page.getByRole('complementary');
+          await sidebar.getByRole('button', {
+            name: /^(Products|Товары|Продукты|Каталог товаров)$/u
+          }).click({ timeout: 12_000 });
+          await sidebar.locator(`a[href="${url.pathname}"]`).click({ timeout: 12_000 });
+          await expect(page).toHaveURL((current) => current.pathname === url.pathname);
+        } else {
+          const response = await page.goto(url.href);
+          expect(response?.ok()).toBe(true);
+        }
 
         const title =
           host === 'next'
             ? page.locator('#product-title')
             : page.getByPlaceholder(copy.leptosTitle, { exact: true });
+        if (createCategory) {
+          const draftTitle = process.env[`${target}_CREATE_TITLE`]!;
+          const sizeId = process.env.RUSTOK_PRODUCT_AXES_CREATE_SIZE!;
+          expect(uuid.test(createCategory) && uuid.test(sizeId)).toBe(true);
+          expect(draftTitle).toBe(`Sparse browser draft ${caseId}`);
+          await title.fill(draftTitle, { timeout: 15_000 });
+          if (host === 'next') {
+            await page.locator('#product-type').click();
+            await page.getByRole('option', { name: 'Variable (Matrix)', exact: true }).click();
+            await page.locator('#category-select').click();
+            await page.getByRole('option', { name: /^Lamps$/iu }).click();
+            await page.getByRole('group', { name: `${size} (allowed)` })
+              .getByRole('checkbox', { name: 'Use as an axis' }).check();
+          } else {
+            await page.getByRole('button', { name: /Variable|Вариативный/u }).click({ timeout: 12_000 });
+            await page.locator('select').filter({
+              has: page.locator(`option[value="${createCategory}"]`)
+            }).selectOption(createCategory, { timeout: 12_000 });
+            await page.locator('label').filter({
+              has: page.getByText('Add an axis', { exact: true })
+            }).locator('select').selectOption(sizeId, { timeout: 12_000 });
+            await page.getByRole('button', { name: 'Add selected axis', exact: true }).click({ timeout: 12_000 });
+          }
+
+          for (const tuple of copy.tuples) {
+            const row = page.getByRole('listitem').filter({ has: page.getByText(tuple, { exact: true }) });
+            const add = row.getByRole('button', { name: new RegExp(`^${copy.addTuple}`, 'u') });
+            await expect(add).toBeEnabled();
+            await add.click();
+            await expect(add).toHaveCount(0);
+          }
+
+          if (host === 'next') {
+            // The editor starts with one blank SKU so a simple Product can be created.
+            // Once two explicit tuples are chosen, discard the untouched starter row.
+            await page.getByRole('group', { name: 'Selected SKU 1', exact: true })
+              .getByRole('button', { name: 'Remove draft SKU', exact: true }).click();
+            await expect(page.getByRole('group', { name: /^Selected SKU [12]$/u })).toHaveCount(2);
+          } else {
+            await expect(page.getByRole('button', { name: 'Remove draft SKU', exact: true })).toHaveCount(2);
+          }
+
+          await expect(title).toHaveValue(draftTitle);
+          await page.getByRole('button', {
+            name: host === 'next' ? 'Create Product' : copy.saveDraft,
+            exact: true
+          }).click();
+          await expect(page).toHaveURL(
+            host === 'next'
+              ? /\/dashboard\/product\/[0-9a-f-]{36}(?:[/?]|$)/u
+              : /\/admin\/modules\/product\/edit\/[0-9a-f-]{36}(?:[/?]|$)/u,
+            { timeout: 35_000 }
+          );
+          return;
+        }
+
         await expect(title).not.toHaveValue('');
         const savedTitle = await title.inputValue();
         await title.fill('Unsaved axis preview title');
