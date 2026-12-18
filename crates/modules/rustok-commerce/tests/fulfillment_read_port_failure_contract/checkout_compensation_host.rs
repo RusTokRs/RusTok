@@ -112,6 +112,10 @@ impl CompensationFixture {
 }
 
 async fn fixture() -> CompensationFixture {
+    build_fixture(false).await
+}
+
+async fn build_fixture(with_customer_cart: bool) -> CompensationFixture {
     let db = setup_test_db().await;
     support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant = Uuid::new_v4();
@@ -120,13 +124,58 @@ async fn fixture() -> CompensationFixture {
     let events = support::outbox_event_bus(&db);
     let order_owner = OrderService::new(db.clone(), events.clone());
     let id = Uuid::new_v4();
-    let cart = Uuid::new_v4();
+    let customer_id = if with_customer_cart {
+        let customer = rustok_customer::CustomerService::new(db.clone())
+            .create_customer(
+                tenant,
+                rustok_customer::dto::CreateCustomerInput {
+                    user_id: Some(actor),
+                    email: format!("{actor}@example.test"),
+                    first_name: None,
+                    last_name: None,
+                    phone: None,
+                    locale: None,
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        Some(customer.id)
+    } else {
+        None
+    };
+    let cart = if customer_id.is_some() {
+        let carts = rustok_cart::services::CartService::new(db.clone());
+        let cart = carts
+            .create_cart(
+                tenant,
+                rustok_cart::dto::CreateCartInput {
+                    customer_id,
+                    email: None,
+                    region_id: None,
+                    country_code: None,
+                    locale_code: None,
+                    selected_shipping_option_id: None,
+                    currency_code: "USD".into(),
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            carts.begin_checkout(tenant, cart.id).await.unwrap().status,
+            "checking_out"
+        );
+        cart.id
+    } else {
+        Uuid::new_v4()
+    };
     let order = order_owner
         .create_order(
             tenant,
             actor,
             CreateOrderInput {
-                customer_id: None,
+                customer_id,
                 currency_code: "USD".into(),
                 shipping_total: Decimal::ZERO,
                 line_items: vec![CreateOrderLineItemInput {
@@ -168,7 +217,7 @@ async fn fixture() -> CompensationFixture {
             CreatePaymentCollectionInput {
                 cart_id: Some(cart),
                 order_id: Some(order.id),
-                customer_id: None,
+                customer_id,
                 currency_code: "USD".into(),
                 amount: Decimal::ONE,
                 metadata: json!({ "checkout": { "operation_id": id, "order_plan_hash": "saved-plan-hash" } }),
@@ -553,16 +602,10 @@ impl PaymentProvider for RecordingCheckoutPaymentProvider {
     }
 }
 
-#[tokio::test]
-async fn payment_checkout_identity_uses_only_committed_provider_target_and_keeps_replay() {
-    use rustok_payment::{
-        InProcessCheckoutPaymentCompensationPort, PaymentProviderOperationJournal,
-        dto::AuthorizePaymentInput, entities::provider_operation,
-    };
+async fn seed_committed_provider_authorization(fixture: &CompensationFixture) {
+    use rustok_payment::{dto::AuthorizePaymentInput, entities::provider_operation};
 
-    let fixture = fixture().await;
     let tenant = fixture.operation.tenant_id;
-    let checkout = fixture.operation.id;
     let collection = fixture.operation.payment_collection_id.unwrap();
     let payments = PaymentService::new(fixture.db.clone());
     payments
@@ -601,7 +644,20 @@ async fn payment_checkout_identity_uses_only_committed_provider_target_and_keeps
     .insert(&fixture.db)
     .await
     .unwrap();
+}
 
+#[tokio::test]
+async fn payment_checkout_identity_uses_only_committed_provider_target_and_keeps_replay() {
+    use rustok_payment::{
+        InProcessCheckoutPaymentCompensationPort, PaymentProviderOperationJournal,
+    };
+
+    let fixture = fixture().await;
+    seed_committed_provider_authorization(&fixture).await;
+    let tenant = fixture.operation.tenant_id;
+    let checkout = fixture.operation.id;
+    let collection = fixture.operation.payment_collection_id.unwrap();
+    let payments = PaymentService::new(fixture.db.clone());
     let provider = Arc::new(RecordingCheckoutPaymentProvider::default());
     let mut registry = PaymentProviderRegistry::new();
     registry.register_builtin(provider.clone());
@@ -664,4 +720,145 @@ async fn payment_checkout_identity_uses_only_committed_provider_target_and_keeps
         calls[0].metadata["provider_payment_id"],
         "fixture-authorized-reference"
     );
+}
+
+#[derive(Default)]
+struct PauseBeforeOrder(tokio::sync::Notify);
+
+#[async_trait]
+impl CheckoutOrderCompensationPort for PauseBeforeOrder {
+    async fn compensate_checkout_order(
+        &self,
+        _: PortContext,
+        _: CheckoutOrderCompensationRequest,
+    ) -> Result<Option<CheckoutOrderCompensationSnapshot>, PortError> {
+        self.0.notify_one();
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn mounted_checkout_compensation_recovers_customer_cart_after_interruption() {
+    use rustok_cart::entities::cart;
+    use rustok_payment::{
+        InProcessCheckoutPaymentCompensationPort, PaymentProviderOperationJournal,
+    };
+
+    let fixture = build_fixture(true).await;
+    seed_committed_provider_authorization(&fixture).await;
+    let tenant = fixture.operation.tenant_id;
+    let collection = fixture.operation.payment_collection_id.unwrap();
+    let order_id = fixture.operation.order_id.unwrap();
+    let cart_id = fixture.operation.cart_id;
+    let provider = Arc::new(RecordingCheckoutPaymentProvider::default());
+    let new_payment = || -> Arc<dyn CheckoutPaymentCompensationPort> {
+        let mut registry = PaymentProviderRegistry::new();
+        registry.register_builtin(provider.clone());
+        Arc::new(
+            InProcessCheckoutPaymentCompensationPort::with_provider_registry(
+                fixture.db.clone(),
+                registry,
+            ),
+        )
+    };
+
+    let pause = Arc::new(PauseBeforeOrder::default());
+    let initial_host = fixture
+        .host
+        .clone()
+        .with_shared_value(new_payment())
+        .with_shared_value::<Arc<dyn CheckoutOrderCompensationPort>>(pause.clone());
+    let app = fixture.router(&initial_host);
+    let path = fixture.single.clone();
+    let request = tokio::spawn(async move { compensate_request(app, &path).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), pause.0.notified())
+        .await
+        .expect("first request must reach Order after Payment");
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+    drop(initial_host);
+
+    let journal = PaymentProviderOperationJournal::new(fixture.db.clone());
+    let operations = journal
+        .list_by_collection(tenant, collection)
+        .await
+        .unwrap();
+    assert_eq!(operations.len(), 2, "authorization and cancellation only");
+    assert!(operations.iter().any(|row| {
+        row.operation == "cancel" && row.status == "committed" && row.committed_at.is_some()
+    }));
+    assert_eq!(provider.0.lock().unwrap().len(), 1);
+    fixture.assert_order_pending().await;
+    let read_cart = || async {
+        cart::Entity::find_by_id(cart_id)
+            .one(&fixture.db)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(read_cart().await.status, "checking_out");
+    let claimed = fixture.operation().await;
+    assert_eq!(claimed.status, "compensating");
+    assert!(claimed.lease_owner.is_some());
+
+    let events = support::outbox_event_bus(&fixture.db);
+    let recovered_host = fixture
+        .host
+        .clone()
+        .with_shared_value(new_payment())
+        .with_shared_value(rustok_order::in_process_checkout_order_compensation_port(
+            fixture.db.clone(),
+            events.clone(),
+        ));
+
+    let (status, body) = compensate_request(fixture.router(&recovered_host), &fixture.single).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "checkout_compensation_conflict");
+    assert_eq!(fixture.operation().await, claimed);
+    fixture.assert_order_pending().await;
+
+    // Advance the persisted lease deadline without making the test sleep.
+    checkout_operation::ActiveModel {
+        id: Set(claimed.id),
+        lease_expires_at: Set(Some(
+            (chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset(),
+        )),
+        ..Default::default()
+    }
+    .update(&fixture.db)
+    .await
+    .unwrap();
+    let (status, body) = compensate_request(fixture.router(&recovered_host), &fixture.single).await;
+    let completed = fixture.operation().await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{body}: {:?}",
+        completed.last_error_message
+    );
+    assert_eq!(body["status"], "compensated");
+    assert_eq!(completed.attempt_count, claimed.attempt_count + 1);
+    assert!(completed.lease_owner.is_none());
+
+    let orders = OrderService::new(fixture.db.clone(), events);
+    let order = orders.get_order(tenant, order_id).await.unwrap();
+    assert_eq!(order.status, "cancelled");
+    let released_cart = read_cart().await;
+    assert_eq!(released_cart.status, "active");
+
+    let (status, body) = compensate_request(fixture.router(&recovered_host), &fixture.single).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "compensated");
+    assert_eq!(fixture.operation().await, completed);
+    assert_eq!(read_cart().await, released_cart);
+    let replayed_order = orders.get_order(tenant, order_id).await.unwrap();
+    assert_eq!(replayed_order.updated_at, order.updated_at);
+    assert_eq!(
+        journal
+            .list_by_collection(tenant, collection)
+            .await
+            .unwrap(),
+        operations,
+    );
+    assert_eq!(provider.0.lock().unwrap().len(), 1);
 }
