@@ -1,7 +1,7 @@
 import { defaultTreeAdapter, html, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import {
-  BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, isBlogEditorialSlot,
-  readBlogLatestLimit, readBlogStoryByline, type BlogEditorialPlan, type BlogEditorialSlot,
+  BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, isBlogEditorialSlot,
+  readBlogLatestLimit, readBlogStoryByline, type BlogEditorialPlan, type BlogEditorialSlot, type BlogStorySlot,
 } from "./blog-editorial-slots.ts";
 
 export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
@@ -17,6 +17,7 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
   let featuredWide = false;
   let featuredSlug: string | null = null;
   const storyBylines: BlogEditorialPlan["storyBylines"] = {};
+  const hiddenExcerpts: BlogStorySlot[] = [];
   const pending: DefaultTreeAdapterTypes.ChildNode[] = [...fragment.childNodes].reverse();
   while (pending.length) {
     const node = pending.pop();
@@ -32,6 +33,7 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
       if (marker === "featured-v1" || marker === "latest-v1") {
         const byline = readBlogStoryByline(attr(BLOG_STORY_BYLINE_ATTRIBUTE));
         if (byline !== "both") storyBylines[marker] = byline;
+        if (attr(BLOG_STORY_EXCERPT_ATTRIBUTE) === "hide") hiddenExcerpts.push(marker);
       }
       if (marker === "featured-v1") {
         featuredPinnedOnly = attr(BLOG_FEATURED_SOURCE_ATTRIBUTE) === "pinned";
@@ -47,5 +49,7 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
     }
     for (let i = node.childNodes.length - 1; i >= 0; i--) pending.push(node.childNodes[i]);
   }
-  return { slots: [...slots], latestLimit, latestList, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines };
+  return { slots: [...slots], latestLimit, latestList, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines,
+    ...(hiddenExcerpts.length ? { hiddenExcerpts } : {}),
+  };
 }

@@ -24,6 +24,8 @@ pub fn BlogEditorialContent(
     featured_wide: bool,
     featured_byline: EditorialByline,
     latest_byline: EditorialByline,
+    #[prop(optional)] featured_hide_excerpt: bool,
+    #[prop(optional)] latest_hide_excerpt: bool,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
@@ -98,7 +100,8 @@ pub fn BlogEditorialContent(
                             message.clone()
                         };
                         let content = page.featured.map(|post| view! {
-                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() byline=featured_byline featured=true wide=featured_wide />
+                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() byline=featured_byline
+                                featured=true wide=featured_wide hide_excerpt=featured_hide_excerpt />
                         }.into_any()).unwrap_or_else(|| view! {
                             <p class="text-sm text-muted-foreground">{featured_empty}</p>
                         }.into_any());
@@ -114,7 +117,7 @@ pub fn BlogEditorialContent(
                     let latest_view = latest.map(|slot| {
                         let empty = page.latest.is_empty();
                         let posts = page.latest.into_iter().map(|post| view! {
-                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() byline=latest_byline list=latest_list />
+                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() byline=latest_byline list=latest_list hide_excerpt=latest_hide_excerpt />
                         }).collect_view();
                         view! {
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
@@ -299,6 +302,7 @@ fn EditorialCard(
     #[prop(optional)] featured: bool,
     #[prop(optional)] wide: bool,
     #[prop(optional)] list: bool,
+    #[prop(optional)] hide_excerpt: bool,
 ) -> impl IntoView {
     let has_thumbnail = post.featured_image_url.is_some();
     let has_cover = featured && has_thumbnail;
@@ -361,7 +365,7 @@ fn EditorialCard(
                         })}
                     </div>
                 })}
-                {post.excerpt.map(|excerpt| view! {
+                {post.excerpt.filter(|_| !hide_excerpt).map(|excerpt| view! {
                     <p class="line-clamp-3 text-sm leading-relaxed text-muted-foreground">{excerpt}</p>
                 })}
             </div>

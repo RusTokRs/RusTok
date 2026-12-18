@@ -597,6 +597,16 @@ test("only the admitted story markers can configure independent card bylines", (
   ).storyBylines, {});
 });
 
+test("only the first live story of each kind can hide its excerpt", () => {
+  const plan = readBlogEditorialPlan(`
+    <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-story-excerpt="hide">static text</div>
+    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-excerpt="hide"></div>
+    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-excerpt="show"></div>
+    <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-story-excerpt="unknown"></div>
+  `);
+  assert.deepEqual(plan.hiddenExcerpts, ["featured-v1"]);
+});
+
 test("the editorial search block is admitted on its own and only once", () => {
   assert.deepEqual(readBlogEditorialPlan(`
     <template><div data-rustok-blog-editorial="search-v1"></div></template>

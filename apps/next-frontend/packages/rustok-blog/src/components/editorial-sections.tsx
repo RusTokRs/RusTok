@@ -20,6 +20,7 @@ interface EditorialProps {
   showEmbeddedSearch: boolean;
   showAuthor?: boolean;
   showPublicationDate?: boolean;
+  showExcerpt?: boolean;
 }
 
 async function BlogEditorialArchiveLink({ locale, href, category }: {
@@ -88,9 +89,9 @@ export async function BlogEditorialRss({ locale }: { locale: string }) {
   );
 }
 
-function EditorialCard({ post, locale, indexHref, featured = false, wide = false, list = false, showAuthor, showPublicationDate }: {
+function EditorialCard({ post, locale, indexHref, featured = false, wide = false, list = false, showAuthor, showPublicationDate, showExcerpt }: {
   post: BlogEditorialPost; locale: string; indexHref: string; featured?: boolean; wide?: boolean; list?: boolean;
-  showAuthor: boolean; showPublicationDate: boolean;
+  showAuthor: boolean; showPublicationDate: boolean; showExcerpt: boolean;
 }) {
   const href = post.slug ? `/${locale}/blog/${encodeURIComponent(post.slug)}` : null;
   const author = showAuthor ? post.authorProfile?.displayName.trim() : null;
@@ -131,7 +132,7 @@ function EditorialCard({ post, locale, indexHref, featured = false, wide = false
             {publishedDate && <time dateTime={publishedDate.dateTime} lang={locale}>{publishedDate.label}</time>}
           </div>
         )}
-        {post.excerpt && <p className="line-clamp-3 text-sm leading-relaxed text-muted-foreground">{post.excerpt}</p>}
+        {showExcerpt && post.excerpt && <p className="line-clamp-3 text-sm leading-relaxed text-muted-foreground">{post.excerpt}</p>}
       </div>
     </article>
   );
@@ -139,7 +140,7 @@ function EditorialCard({ post, locale, indexHref, featured = false, wide = false
 
 export async function BlogEditorialSection({
   locale, indexHref, feed, directory, latestLimit, latestCategoryId, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
-  showAuthor = true, showPublicationDate = true, latestList = false, featuredWide = false,
+  showAuthor = true, showPublicationDate = true, showExcerpt = true, latestList = false, featuredWide = false,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
   const empty = <p className="text-sm text-muted-foreground">{t(feed === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
@@ -156,7 +157,7 @@ export async function BlogEditorialSection({
         ? t("editorial.manualUnavailable") : t("editorial.noPinned")}</p>
       : empty;
     return <>{featured ? <EditorialCard post={featured} locale={locale} indexHref={indexHref} wide={featuredWide}
-      showAuthor={showAuthor} showPublicationDate={showPublicationDate} featured /> : featuredEmpty}{search}</>;
+      showAuthor={showAuthor} showPublicationDate={showPublicationDate} showExcerpt={showExcerpt} featured /> : featuredEmpty}{search}</>;
   }
   if (section === "categories") {
     return <>
@@ -185,7 +186,7 @@ export async function BlogEditorialSection({
     </div>)}
     {recent.length > 0 ? <div className={latestList ? "grid gap-4" : "grid gap-5 sm:grid-cols-2 lg:grid-cols-3"}>
       {recent.map((post) => <EditorialCard key={post.id} post={post} locale={locale} indexHref={indexHref} list={latestList}
-        showAuthor={showAuthor} showPublicationDate={showPublicationDate} />)}
+        showAuthor={showAuthor} showPublicationDate={showPublicationDate} showExcerpt={showExcerpt} />)}
     </div> : empty}
   </>;
 }

@@ -6,7 +6,8 @@ use rustok_page_builder::blog_editorial_slot::{
     BLOG_FEATURED_SLUG_ATTRIBUTE,
     BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE,
     BLOG_LATEST_LIMIT_ATTRIBUTE,
-    BLOG_STORY_BYLINE_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
+    BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
+    BlogStoryExcerpt,
 };
 
 pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogFeaturedLayout, BlogLatestLayout, BlogLatestLimit, BlogStoryByline};
@@ -23,6 +24,8 @@ pub struct BlogEditorialPlan {
     pub featured_layout: BlogFeaturedLayout,
     pub featured_byline: BlogStoryByline,
     pub latest_byline: BlogStoryByline,
+    pub featured_hide_excerpt: bool,
+    pub latest_hide_excerpt: bool,
 }
 
 pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
@@ -72,6 +75,8 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                 plan.slots.push(slot);
                 match slot {
                     BlogEditorialSlot::Latest => {
+                        plan.latest_hide_excerpt =
+                            BlogStoryExcerpt::from_attribute(attr(BLOG_STORY_EXCERPT_ATTRIBUTE)).is_hidden();
                         plan.latest_byline =
                             BlogStoryByline::from_attribute(attr(BLOG_STORY_BYLINE_ATTRIBUTE));
                         plan.latest_limit =
@@ -88,6 +93,8 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                             BlogCategoryDepth::from_attribute(attr(BLOG_CATEGORY_DEPTH_ATTRIBUTE));
                     }
                     BlogEditorialSlot::Featured => {
+                        plan.featured_hide_excerpt =
+                            BlogStoryExcerpt::from_attribute(attr(BLOG_STORY_EXCERPT_ATTRIBUTE)).is_hidden();
                         plan.featured_layout =
                             BlogFeaturedLayout::from_attribute(attr(BLOG_FEATURED_LAYOUT_ATTRIBUTE));
                         plan.featured_byline =
@@ -139,6 +146,8 @@ mod tests {
                 featured_layout: BlogFeaturedLayout::Split,
                 featured_byline: BlogStoryByline::Both,
                 latest_byline: BlogStoryByline::Both,
+                featured_hide_excerpt: false,
+                latest_hide_excerpt: false,
             }
         );
     }
@@ -231,6 +240,18 @@ mod tests {
             r#"<div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-layout="invalid"></div>"#,
         );
         assert_eq!(plan.featured_layout, BlogFeaturedLayout::Split);
+    }
+
+    #[test]
+    fn excerpt_visibility_is_scoped_to_the_first_live_story_of_each_kind() {
+        let plan = discover_blog_editorial_slots(r#"
+            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-story-excerpt="hide">static text</div>
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-excerpt="hide"></div>
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-story-excerpt="show"></div>
+            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-story-excerpt="unknown"></div>
+        "#);
+        assert!(plan.featured_hide_excerpt);
+        assert!(!plan.latest_hide_excerpt);
     }
 
     #[test]

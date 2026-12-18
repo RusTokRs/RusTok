@@ -3,10 +3,10 @@ use crate::i18n::t;
 use leptos::prelude::*;
 use rustok_page_builder::blog_editorial_slot::{
     BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
-    BLOG_FEATURED_SLUG_ATTRIBUTE,
-    BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
-    BLOG_STORY_BYLINE_ATTRIBUTE, BlogCategoryDepth, BlogEditorialSlot, BlogFeaturedSource,
-    BlogFeaturedLayout, BlogLatestLayout, BlogLatestLimit, BlogStoryByline,
+    BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE,
+    BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE,
+    BLOG_STORY_EXCERPT_ATTRIBUTE, BlogCategoryDepth, BlogEditorialSlot, BlogFeaturedLayout,
+    BlogFeaturedSource, BlogLatestLayout, BlogLatestLimit, BlogStoryByline, BlogStoryExcerpt,
 };
 use rustok_page_builder_admin::AdminCanvasController;
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Select, SelectOption, Size};
@@ -83,6 +83,7 @@ struct EditorialSettingsBlock {
     latest_category: Option<String>,
     layout: Option<CardAppearance>,
     byline: Option<BlogStoryByline>,
+    excerpt: Option<BlogStoryExcerpt>,
 }
 
 fn blog_slot_settings(
@@ -164,11 +165,13 @@ fn blog_slot_settings(
                 )),
                 _ => None,
             };
-            let byline = matches!(slot, BlogEditorialSlot::Featured | BlogEditorialSlot::Latest)
-                .then(|| BlogStoryByline::from_attribute(
-                    component.attributes.get(BLOG_STORY_BYLINE_ATTRIBUTE)
-                        .and_then(serde_json::Value::as_str),
-                ));
+            let story_slot = matches!(slot, BlogEditorialSlot::Featured | BlogEditorialSlot::Latest);
+            let byline = story_slot.then(|| {
+                BlogStoryByline::from_attribute(read_attribute(BLOG_STORY_BYLINE_ATTRIBUTE))
+            });
+            let excerpt = story_slot.then(|| {
+                BlogStoryExcerpt::from_attribute(read_attribute(BLOG_STORY_EXCERPT_ATTRIBUTE))
+            });
             Some(EditorialSettingsBlock {
                 id: item.id,
                 selected,
@@ -177,6 +180,7 @@ fn blog_slot_settings(
                 latest_category,
                 layout,
                 byline,
+                excerpt,
             })
         })
         .collect::<Vec<_>>();
@@ -317,7 +321,7 @@ fn blog_slot_settings(
             <p class="text-xs text-muted-foreground">{help}</p>
             {blocks.into_iter().enumerate().map(|(index, block)| {
                 let EditorialSettingsBlock {
-                    id, selected, locked, manual_slug, latest_category, layout, byline,
+                    id, selected, locked, manual_slug, latest_category, layout, byline, excerpt,
                 } = block;
                 let label = format!("{} ({})", label, index + 1);
                 let apply_label = apply.clone();
@@ -336,6 +340,9 @@ fn blog_slot_settings(
                 });
                 let byline_control = byline.map(|selected| {
                     appearance_picker(id.clone(), CardAppearance::Byline(selected), disabled, locale)
+                });
+                let excerpt_control = excerpt.map(|selected| {
+                    appearance_picker(id.clone(), CardAppearance::Excerpt(selected), disabled, locale)
                 });
                 let manual = manual_slug.map(|value| {
                     let slug_label = slug_label.clone();
@@ -376,6 +383,7 @@ fn blog_slot_settings(
                     {category}
                     {layout_control}
                     {byline_control}
+                    {excerpt_control}
                 }
             }).collect_view()}
         </section>
@@ -384,6 +392,7 @@ fn blog_slot_settings(
 
 enum CardAppearance {
     Byline(BlogStoryByline),
+    Excerpt(BlogStoryExcerpt),
     LatestLayout(BlogLatestLayout),
     FeaturedLayout(BlogFeaturedLayout),
 }
@@ -406,6 +415,19 @@ fn appearance_picker(
                     BlogStoryByline::Author => t(locale, "pages-builder-blog-byline-author", "Author only"),
                     BlogStoryByline::Date => t(locale, "pages-builder-blog-byline-date", "Date only"),
                     BlogStoryByline::Hidden => t(locale, "pages-builder-blog-byline-hidden", "Hide both"),
+                };
+                SelectOption::new(mode.marker(), caption)
+            }).collect::<Vec<_>>(),
+        ),
+        CardAppearance::Excerpt(excerpt) => (
+            BLOG_STORY_EXCERPT_ATTRIBUTE,
+            excerpt.marker(),
+            t(locale, "pages-builder-blog-excerpt-label", "Article excerpt"),
+            t(locale, "pages-builder-blog-excerpt-apply", "Apply excerpt setting"),
+            BlogStoryExcerpt::ALL.into_iter().map(|mode| {
+                let caption = match mode {
+                    BlogStoryExcerpt::Show => t(locale, "pages-builder-blog-excerpt-show", "Show when available"),
+                    BlogStoryExcerpt::Hide => t(locale, "pages-builder-blog-excerpt-hide", "Hide"),
                 };
                 SelectOption::new(mode.marker(), caption)
             }).collect::<Vec<_>>(),
@@ -442,7 +464,8 @@ fn appearance_picker(
         <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property"
             data-pages-blog-story-byline={(attribute == BLOG_STORY_BYLINE_ATTRIBUTE).then_some("true")}
             data-pages-blog-latest-layout={(attribute == BLOG_LATEST_LAYOUT_ATTRIBUTE).then_some("true")}
-            data-pages-blog-featured-layout={(attribute == BLOG_FEATURED_LAYOUT_ATTRIBUTE).then_some("true")}>
+            data-pages-blog-featured-layout={(attribute == BLOG_FEATURED_LAYOUT_ATTRIBUTE).then_some("true")}
+            data-pages-blog-story-excerpt={(attribute == BLOG_STORY_EXCERPT_ATTRIBUTE).then_some("true")}>
             <input type="hidden" name="component_id" value=component />
             <input type="hidden" name="kind" value="attribute" />
             <input type="hidden" name="name" value=attribute />
@@ -684,6 +707,18 @@ mod tests {
                 BlogEditorialSlot::Featured,
                 BLOG_FEATURED_LAYOUT_ATTRIBUTE,
                 BlogFeaturedLayout::Wide.marker(),
+            ),
+            (
+                "featured-data",
+                BlogEditorialSlot::Featured,
+                BLOG_STORY_EXCERPT_ATTRIBUTE,
+                BlogStoryExcerpt::Hide.marker(),
+            ),
+            (
+                "recent-data",
+                BlogEditorialSlot::Latest,
+                BLOG_STORY_EXCERPT_ATTRIBUTE,
+                BlogStoryExcerpt::Hide.marker(),
             ),
             (
                 "categories-data",

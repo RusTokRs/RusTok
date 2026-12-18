@@ -2,6 +2,7 @@
 
 pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
 pub const BLOG_STORY_BYLINE_ATTRIBUTE: &str = "data-rustok-blog-story-byline";
+pub const BLOG_STORY_EXCERPT_ATTRIBUTE: &str = "data-rustok-blog-story-excerpt";
 
 pub const BLOG_LATEST_CATEGORY_ATTRIBUTE: &str = "data-rustok-blog-latest-category";
 pub const BLOG_LATEST_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-latest-limit";
@@ -10,6 +11,33 @@ pub const BLOG_LATEST_LAYOUT_ATTRIBUTE: &str = "data-rustok-blog-latest-layout";
 pub const BLOG_FEATURED_LAYOUT_ATTRIBUTE: &str = "data-rustok-blog-featured-layout";
 pub const BLOG_FEATURED_SLUG_ATTRIBUTE: &str = "data-rustok-blog-featured-slug";
 pub const BLOG_FEATURED_SOURCE_ATTRIBUTE: &str = "data-rustok-blog-featured-source";
+
+/// Editorial card visibility; the Blog owner's stored excerpt is unchanged.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlogStoryExcerpt {
+    #[default]
+    Show,
+    Hide,
+}
+
+impl BlogStoryExcerpt {
+    pub const ALL: [Self; 2] = [Self::Show, Self::Hide];
+
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::Show => "show",
+            Self::Hide => "hide",
+        }
+    }
+
+    pub fn from_attribute(value: Option<&str>) -> Self {
+        if value == Some("hide") { Self::Hide } else { Self::Show }
+    }
+
+    pub const fn is_hidden(self) -> bool {
+        matches!(self, Self::Hide)
+    }
+}
 
 /// Presentation of the featured story; the article and its image stay unchanged.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
