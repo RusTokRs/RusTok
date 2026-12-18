@@ -471,3 +471,117 @@ async fn metadata_exact_sqlite_byte_boundary_adopts_and_replays_without_rewritin
         .unwrap();
     assert_eq!(stock.rows().await, adopted);
 }
+
+#[tokio::test]
+async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction() {
+    use rustok_inventory::reservation_cancellation::release_adopted_checkout_in_tx;
+    use rustok_outbox::entity as outbox;
+
+    let stock = adoption_stock(3).await;
+    // One other reserved Cart line shares the level but was not adopted into this Order.
+    let mut batch = stock.request.clone();
+    let other = batch.items.pop().unwrap();
+    let events = support::outbox_event_bus(&stock.db);
+    let count_events = || {
+        outbox::Entity::find()
+            .filter(outbox::Column::TenantId.eq(stock.tenant_id))
+            .filter(outbox::Column::EventType.eq("inventory.reservation.changed"))
+            .all(&stock.db)
+    };
+    let txn = stock.db.begin().await.unwrap();
+    assert!(
+        release_adopted_checkout_in_tx(&txn, &events, &stock.context(), batch.clone())
+            .await
+            .is_err(),
+        "Cart reservations cannot be released by Order cancellation"
+    );
+    txn.rollback().await.unwrap();
+    stock
+        .port
+        .adopt_inventory_by_identity(stock.context(), batch.clone())
+        .await
+        .unwrap();
+    let saved = stock.rows().await;
+    let levels_before = stock.levels().await;
+    let event_count = count_events().await.unwrap().len();
+
+    // A different Order cannot use a genuine allocation even if it knows all Cart identities.
+    let txn = stock.db.begin().await.unwrap();
+    let mut wrong_order = batch.clone();
+    wrong_order.order_id = Uuid::new_v4();
+    assert!(
+        release_adopted_checkout_in_tx(&txn, &events, &stock.context(), wrong_order)
+            .await
+            .is_err()
+    );
+    txn.rollback().await.unwrap();
+
+    let txn = stock.db.begin().await.unwrap();
+    let foreign_context = inventory_port_context(Uuid::new_v4(), "foreign-release", true);
+    assert!(
+        release_adopted_checkout_in_tx(&txn, &events, &foreign_context, batch.clone())
+            .await
+            .is_err()
+    );
+    txn.rollback().await.unwrap();
+
+    let other_before = saved
+        .iter()
+        .find(|row| row.id == other.reservation_id)
+        .unwrap();
+    let released_quantity: i32 = batch.items.iter().map(|binding| binding.quantity).sum();
+    let txn = stock.db.begin().await.unwrap();
+    release_adopted_checkout_in_tx(&txn, &events, &stock.context(), batch.clone())
+        .await
+        .unwrap();
+    txn.rollback().await.unwrap(); // Order status/event failed after Inventory completed.
+    assert_eq!(stock.rows().await, saved);
+    assert_eq!(stock.levels().await, levels_before);
+    assert_eq!(count_events().await.unwrap().len(), event_count);
+
+    let txn = stock.db.begin().await.unwrap();
+    release_adopted_checkout_in_tx(&txn, &events, &stock.context(), batch.clone())
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
+    let after = stock.rows().await;
+    assert_eq!(
+        after
+            .iter()
+            .find(|row| row.id == other.reservation_id)
+            .unwrap(),
+        other_before
+    );
+    for row in after.iter().filter(|row| row.id != other.reservation_id) {
+        assert_eq!(row.quantity, 0);
+        assert!(row.deleted_at.is_some());
+        assert_eq!(
+            row.metadata,
+            saved
+                .iter()
+                .find(|saved| saved.id == row.id)
+                .unwrap()
+                .metadata
+        );
+    }
+    let levels_after = stock.levels().await;
+    assert_eq!(
+        levels_after[0].stocked_quantity,
+        levels_before[0].stocked_quantity
+    );
+    assert_eq!(
+        levels_after[0].reserved_quantity,
+        levels_before[0].reserved_quantity - released_quantity
+    );
+    assert_eq!(count_events().await.unwrap().len(), event_count + 1);
+
+    let txn = stock.db.begin().await.unwrap();
+    assert!(
+        release_adopted_checkout_in_tx(&txn, &events, &stock.context(), batch)
+            .await
+            .is_err()
+    );
+    txn.rollback().await.unwrap();
+    assert_eq!(stock.levels().await, levels_after);
+    assert_eq!(count_events().await.unwrap().len(), event_count + 1);
+}

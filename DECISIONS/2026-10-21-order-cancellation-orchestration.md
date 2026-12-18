@@ -134,3 +134,11 @@ failure must leave all three unchanged; an exact retry must release only the ori
 allocation. Do not add a second stock writer beside the triggers or use a new provider for an
 existing Order. The SQLite regression is a cutover gate, not evidence that the triggers have
 been replaced or that a remote Inventory provider is supported.
+
+Inventory's embedded `release_adopted_checkout_in_tx` is independently callable in a test
+transaction. It accepts only still-active bindings matching the original checkout adoption;
+the caller must provide the complete set from the Commerce journal. It leaves physical on-hand
+quantity unchanged, retains the reservation identities, and writes the existing
+`inventory.reservation.changed` facts with the reserved-quantity changes. It is not connected to
+the Order command and does not replace either the legacy or checkout status trigger. Cutover
+still needs the transaction wiring, correlated journal transition and forward-only trigger removal.

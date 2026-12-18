@@ -7,6 +7,12 @@
 - `module`: Core `InventoryModule` definition and platform registration.
 - [`rustok-inventory-ports`](ports/README.md): Canonical availability, reservation, shipment-preparation and return-restock traits and DTOs; no dependency on the Inventory runtime. Embedded factories remain in `rustok-inventory`; persistence stays private.
 - `product_port`: Hexagonal boundary for Product catalog interactions (`InventoryProductPort`, `InventoryProductVariantInfo`, `DatabaseFallbackProductAdapter`), eliminating direct cross-module SQL queries into Product tables.
+- `reservation_cancellation::release_adopted_checkout_in_tx`: Embedded release of a live, exact
+  checkout adoption batch. It verifies the saved Order and allocation identities, decrements only
+  their original reserved counters, retains the audit rows and publishes one reservation fact per
+  affected Variant in the caller transaction. The caller must prove the full checkout-journal scope,
+  admit replay at the Order transition, and roll back on any error. Not mounted while the Order
+  status triggers still own cancellation; no legacy or remote writer is enabled.
 - `return_restock`: Embedded adapter, stock write and return-item receipt handling. The hosted adapter shares the Inventory ledger used for shipments; the contract does not enable an external stock owner.
 - `services`: Domain services for stock adjustments, reservations, and public channel inventory projections.
 - `shipment_stock`: Embedded preparation adapter and transactional shipment stock movement.
