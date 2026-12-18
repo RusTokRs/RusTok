@@ -40,6 +40,34 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
+        use rustok_payment::{
+            CheckoutPaymentCompensationPort, InProcessCheckoutPaymentCompensationPort,
+            providers::PaymentProviderRegistry,
+        };
+        use std::sync::Arc;
+
+        let port = host
+            .shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>()
+            .or_else(|| server.shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>())
+            .or_else(|| {
+                host.shared_get::<PaymentProviderRegistry>().map(|registry| {
+                    Arc::new(InProcessCheckoutPaymentCompensationPort::with_provider_registry(
+                        server.db_clone(),
+                        registry,
+                    )) as Arc<dyn CheckoutPaymentCompensationPort>
+                })
+            });
+        match port {
+            Some(port) => {
+                server.shared_insert(port.clone());
+                host.with_shared_value(port)
+            }
+            None => host,
+        }
+    };
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+    let host = {
         let runtime = host
             .shared_get::<rustok_payment::PaymentCollectionRuntime>()
             .or_else(|| server.shared_get::<rustok_payment::PaymentCollectionRuntime>())
@@ -322,6 +350,28 @@ pub fn attach_commerce_provider_registries(
             Some(runtime) => {
                 server.shared_insert(runtime.clone());
                 host.with_shared_value(runtime)
+            }
+            None => host,
+        }
+    };
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-order"))]
+    let host = {
+        use rustok_order::CheckoutOrderCompensationPort;
+        use std::sync::Arc;
+
+        let port = host
+            .shared_get::<Arc<dyn CheckoutOrderCompensationPort>>()
+            .or_else(|| server.shared_get::<Arc<dyn CheckoutOrderCompensationPort>>())
+            .or_else(|| {
+                host.shared_get::<rustok_core::events::TransactionalEventBus>()
+                    .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())
+                    .map(|events| rustok_order::in_process_checkout_order_compensation_port(server.db_clone(), events))
+            });
+        match port {
+            Some(port) => {
+                server.shared_insert(port.clone());
+                host.with_shared_value(port)
             }
             None => host,
         }

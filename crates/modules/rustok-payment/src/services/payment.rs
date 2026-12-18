@@ -412,7 +412,7 @@ impl PaymentService {
 
         let mut active: entities::payment_collection::ActiveModel = collection.into();
         let collection_metadata = active.metadata.clone().take().unwrap_or_default();
-        let merged_metadata = merge_metadata(collection_metadata, metadata);
+        let merged_metadata = merge_collection_metadata(collection_metadata, metadata)?;
         validate_payment_metadata(&merged_metadata, "attach order merged metadata")?;
         active.order_id = Set(Some(order_id));
         active.metadata = Set(merged_metadata);
@@ -739,7 +739,7 @@ impl PaymentService {
 
         let mut active: entities::payment_collection::ActiveModel = collection.into();
         let collection_metadata = active.metadata.clone().take().unwrap_or_default();
-        let merged_collection_metadata = merge_metadata(collection_metadata, input.metadata);
+        let merged_collection_metadata = merge_collection_metadata(collection_metadata, input.metadata)?;
         validate_payment_metadata(
             &merged_collection_metadata,
             "capture collection merged metadata",
@@ -823,7 +823,7 @@ impl PaymentService {
 
         let mut active: entities::payment_collection::ActiveModel = collection.into();
         let collection_metadata = active.metadata.clone().take().unwrap_or_default();
-        let merged_collection_metadata = merge_metadata(collection_metadata, input.metadata);
+        let merged_collection_metadata = merge_collection_metadata(collection_metadata, input.metadata)?;
         validate_payment_metadata(
             &merged_collection_metadata,
             "cancel collection merged metadata",
@@ -1195,6 +1195,49 @@ fn payment_metadata_exceeds_depth(value: &serde_json::Value, max_depth: usize) -
         }
     }
     false
+}
+
+/// Once Payment has recorded a checkout operation, ordinary collection metadata writes
+/// cannot erase or rebind it. Collection tenant and cart never change in owner commands.
+pub(crate) fn merge_collection_metadata(
+    current: serde_json::Value,
+    mut patch: serde_json::Value,
+) -> PaymentResult<serde_json::Value> {
+    use serde_json::Value;
+    let Some(current_operation) = checkout_operation_id_from_metadata(&current) else {
+        return Ok(merge_metadata(current, patch));
+    };
+    if patch.is_null() {
+        // Optional input metadata defaults to null. It is not an identity update.
+        return Ok(current);
+    }
+    let conflicting_operation = checkout_operation_id_from_metadata(&patch) != Some(current_operation);
+    if !patch.is_object() {
+        return Err(PaymentError::Validation(
+            "bound checkout payment metadata must remain an object".into(),
+        ));
+    }
+    if let Some(checkout_update) = patch.get_mut("checkout") {
+        let extra = checkout_update.as_object().ok_or_else(|| {
+            PaymentError::Validation("payment checkout identity cannot be removed".into())
+        })?;
+        if extra.contains_key("operation_id") && conflicting_operation {
+            return Err(PaymentError::Validation(
+                "payment checkout identity cannot be rebound".into(),
+            ));
+        }
+        let mut checkout = current
+            .get("checkout")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        checkout.extend(
+            extra.iter().filter(|(key, _)| key.as_str() != "operation_id")
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+        *checkout_update = Value::Object(checkout);
+    }
+    Ok(merge_metadata(current, patch))
 }
 
 fn merge_metadata(current: serde_json::Value, patch: serde_json::Value) -> serde_json::Value {

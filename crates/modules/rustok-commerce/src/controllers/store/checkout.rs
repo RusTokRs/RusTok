@@ -391,6 +391,8 @@ pub async fn complete_cart_checkout(
     .with_pricing_read_port(runtime.pricing_read_port.clone())
     .with_region_read_port(runtime.region_read_port.clone())
     .with_checkout_inventory(runtime.checkout_inventory.clone())
+    .with_order_compensation_port(runtime.selected_order_compensation_port())
+    .with_payment_compensation_port(runtime.selected_payment_compensation_port())
     .with_stored_channel_admission(runtime.stored_channel_admission.clone());
     let response = crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input_with_product_runtime(
         &storefront_runtime,

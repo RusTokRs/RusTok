@@ -127,6 +127,24 @@ This slice does not change:
 - Commerce compensation ordering;
 - Order FFA/FBA status.
 
+## Locked lifecycle admission
+
+The Order compensation port may cancel only a pending or confirmed order. Order checks that
+condition again under its status-transition lock, before changing the status or publishing an
+event. If payment commits while compensation is waiting, the paid order remains unchanged and
+the existing manual-reconciliation error is returned. A concurrent cancellation may still be
+adopted without publishing a second cancellation. The ordinary admin cancellation path keeps
+its own admission and is not narrowed by this checkout rule.
+
+The SQLite lifecycle regression applies the actual Order migration chain for checkout identity,
+including the [UUID normalization](../README.md#sqlite-checkout-identity-upgrade). The PostgreSQL regression holds an uncommitted payment update, confirms that compensation has
+reached the Order row lock, and commits payment before allowing compensation to proceed.
+To run it, set `RUSTOK_ORDER_TEST_POSTGRES_URL` to a disposable PostgreSQL database:
+
+```sh
+cargo test --locked -p rustok-order --test order_lifecycle_serialization_test postgres_checkout_compensation -- --ignored
+```
+
 ## Static evidence
 
 - `crates/modules/rustok-order/contracts/evidence/checkout-compensation-diagnostic-safety-source.json`
@@ -142,10 +160,9 @@ cancellation flow, and source-only validation flags.
 
 ## Source status and remaining gaps
 
-The currently identified checkout order compensation payload-diagnostic sites are
-**source-closed / unvalidated**. Compile, compensation replay, process-exit, restart,
-contention, mounted transport, remote-profile, workflow, CI, and production evidence
-remain unexecuted.
+The original diagnostic review remains **source-closed / unvalidated** for its broader scope. The locked-admission tests above
+cover embedded compensation replay and the payment race, not process exit, restart,
+mounted transport, remote profiles, CI, or production deployment.
 
 The broad ecommerce correlation-safe mapper item remains open for remaining Order
 settlement diagnostics, fulfillment, inventory, customer, tax, promotion, remaining

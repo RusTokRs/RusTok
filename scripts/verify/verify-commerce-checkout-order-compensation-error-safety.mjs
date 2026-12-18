@@ -26,10 +26,8 @@ for (const marker of [
   'use super::rustok_order_shim as rustok_order;',
   'CheckoutOrderCompensationPort as CanonicalCheckoutOrderCompensationPort',
   'BoundaryFacts::order(&request)',
-  'in_process_checkout_order_compensation_port(',
-  'InProcessCheckoutOrderCompensationPort::with_identity_port(',
-  'wrap_checkout_order_compensation_port(',
-  'with_order_compensation_port(',
+  'order_compensation_port: Option<Arc<dyn CanonicalCheckoutOrderCompensationPort>>',
+  'order_compensation_port.map(rustok_order_shim::wrap_checkout_order_compensation_port)',
   '"Checkout order compensation requires manual reconciliation"',
   '"Checkout order compensation request is invalid"',
   '"Checkout order compensation resource was not found"',
@@ -42,6 +40,16 @@ for (const marker of [
   'retryable: error.retryable',
 ]) requireText(facade, marker, 'order adapter');
 
+for (const marker of [
+  'in_process_checkout_order_compensation_port(',
+  'InProcessCheckoutOrderCompensationPort::with_identity_port(',
+]) forbidText(`${facade}
+${retained}`, marker, 'mounted Order must not construct a fallback');
+const missing = retained.indexOf('self.order_compensation_port.as_deref()');
+const claim = retained.indexOf('.claim_compensation(');
+if (missing < 0 || claim <= missing) {
+  failures.push('missing Order admission must precede the claim and any payment effect');
+}
 for (const marker of [
   'error = ?error',
   'internal_message = %error.message',

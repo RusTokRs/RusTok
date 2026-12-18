@@ -43,6 +43,21 @@ forbidText(
   'order state mutation must remain inside the lock transaction',
 );
 
+const cancellation = source.slice(
+  source.indexOf('async fn cancel_order_inner<E>('),
+  source.indexOf('async fn transition_order<F>('),
+);
+const lock = cancellation.indexOf('find_order_for_update_in_tx(&txn, tenant_id, order_id)');
+const admit = cancellation.indexOf('admission.allows(&existing.status)');
+const write = cancellation.indexOf('active.update(&txn)');
+if (lock < 0 || admit <= lock || write <= admit) {
+  failures.push('Order cancellation must check admission after locking and before writing');
+}
+requireText(
+  'Self::CheckoutCompensation => matches!(status, STATUS_PENDING | STATUS_CONFIRMED)',
+  'checkout compensation unpaid-only admission',
+);
+
 if (failures.length) {
   for (const failure of failures) console.error(failure);
   process.exit(1);

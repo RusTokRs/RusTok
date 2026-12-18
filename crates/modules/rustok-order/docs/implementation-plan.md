@@ -262,6 +262,9 @@ digital order creation or historical reads. The canonical matrix is in
 2. **Prove checkout order compensation.** Execute pending/confirmed/cancelled,
    identity mismatch, concurrent cancellation, process-exit, and upgraded legacy
    identity scenarios through the mounted commerce consumer.
+   The embedded owner checks unpaid status under the Order lock. See
+   [locked admission](checkout-compensation-local-context.md#locked-lifecycle-admission)
+   for the payment-race regression; this does not complete mounted or remote evidence.
    **Depends on:** compiled order/commerce crates and retained checkout identity
    migrations.
    **Done when:** replay returns one cancelled owner order, paid/shipped/delivered

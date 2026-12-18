@@ -320,7 +320,7 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
             .with_marketplace_commission_port(commission_port)
             .with_marketplace_ledger_port(ledger_port)
     };
-    let pipeline = pipeline.with_payment_provider_registry(payment_provider_registry.clone());
+    let pipeline = pipeline.with_payment_provider_registry(payment_provider_registry);
 
     let staged = crate::StagedCheckoutService::new(
         plan_builder,
@@ -335,8 +335,9 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         event_bus,
         reservation_port,
         cart_binding.recovery_port,
-    )
-    .with_payment_provider_registry(payment_provider_registry);
+        runtime.selected_order_compensation_port(),
+        runtime.selected_payment_compensation_port(),
+    );
 
     crate::RecoveringStagedCheckoutService::new(staged, compensation)
         .complete_checkout(tenant_id, actor_id, idempotency_key, checkout_input)

@@ -227,6 +227,20 @@ pub struct CreateCheckoutOrderIdentityInput {
     pub request_hash: String,
 }
 
+enum OrderCancellationAdmission {
+    Ordinary,
+    CheckoutCompensation,
+}
+
+impl OrderCancellationAdmission {
+    fn allows(&self, status: &str) -> bool {
+        match self {
+            Self::Ordinary => can_cancel(status),
+            Self::CheckoutCompensation => matches!(status, STATUS_PENDING | STATUS_CONFIRMED),
+        }
+    }
+}
+
 pub struct OrderService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
@@ -963,8 +977,35 @@ impl OrderService {
         order_id: Uuid,
         reason: Option<String>,
     ) -> OrderResult<OrderResponse> {
-        self.cancel_order_inner(tenant_id, actor_id, order_id, reason, None)
-            .await
+        self.cancel_order_inner(
+            tenant_id,
+            actor_id,
+            order_id,
+            reason,
+            OrderCancellationAdmission::Ordinary,
+            None,
+        )
+        .await
+    }
+
+    /// Compensation has no authority to unwind payment or fulfillment. Recheck
+    /// the unpaid lifecycle admission under the same lock that owns cancellation.
+    pub(crate) async fn cancel_order_for_checkout_compensation(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        order_id: Uuid,
+        reason: Option<String>,
+    ) -> OrderResult<OrderResponse> {
+        self.cancel_order_inner(
+            tenant_id,
+            actor_id,
+            order_id,
+            reason,
+            OrderCancellationAdmission::CheckoutCompensation,
+            None,
+        )
+        .await
     }
 
     /// Run the embedded effect after Order accepts the transition and before writing status
@@ -980,8 +1021,15 @@ impl OrderService {
     where
         E: From<OrderError> + Send,
     {
-        self.cancel_order_inner(tenant_id, actor_id, order_id, reason, Some(effect))
-            .await
+        self.cancel_order_inner(
+            tenant_id,
+            actor_id,
+            order_id,
+            reason,
+            OrderCancellationAdmission::Ordinary,
+            Some(effect),
+        )
+        .await
     }
 
     async fn cancel_order_inner<E>(
@@ -990,6 +1038,7 @@ impl OrderService {
         actor_id: Uuid,
         order_id: Uuid,
         reason: Option<String>,
+        admission: OrderCancellationAdmission,
         effect: Option<&dyn LocalOrderCancellationEffect<Error = E>>,
     ) -> Result<OrderResponse, E>
     where
@@ -1025,7 +1074,7 @@ impl OrderService {
                     .await
                     .map_err(OrderError::from)?,
             );
-        if !can_cancel(&existing.status) {
+        if !admission.allows(&existing.status) {
             txn.rollback().await.map_err(OrderError::from)?;
             return Err(OrderError::InvalidTransition {
                 from: existing.status,

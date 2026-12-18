@@ -709,6 +709,7 @@ fn production_propagated_validation_controls_do_not_report_lost_results() {
         assert_eq!(lines.get(index + 1).map(|line| line.trim()), Some("Ok(())"));
         let report = compare(path, &source);
         assert!(!report.parse_failed, "{relative}: {report:#?}");
+        assert!(!report.validation_incomplete, "{relative}: {report:#?}");
         for rule in ["P-RUST-IGNORED-VALIDATION-RESULT", "P-RUST-VALIDATION-BEFORE-SUCCESS"] {
             for line in [index + 1, index + 2] {
                 let key = (rule, line);
@@ -720,8 +721,6 @@ fn production_propagated_validation_controls_do_not_report_lost_results() {
                     "{relative}: propagated result reported as lost: {report:#?}");
             }
         }
-        // The corpus summary, not the local absence assertion, accounts for
-        // group-wide incompleteness elsewhere in these production files.
     }
 }
 
@@ -746,6 +745,21 @@ fn discover_repository_corpus_candidates() {
             "crates/modules/rustok-rbac", "crates/modules/rustok-security",
             "crates/modules/rustok-tenant", "crates/modules/rustok-translation",
             "crates/modules/rustok-workflow",
+            "crates/modules/rustok-ai", "crates/modules/rustok-cache",
+            "crates/modules/rustok-calendar", "crates/modules/rustok-calls",
+            "crates/modules/rustok-channel", "crates/modules/rustok-distribution",
+            "crates/modules/rustok-docs", "crates/modules/rustok-email",
+            "crates/modules/rustok-events-module", "crates/modules/rustok-forms",
+            "crates/modules/rustok-groups", "crates/modules/rustok-iggy",
+            "crates/modules/rustok-iggy-connector", "crates/modules/rustok-index",
+            "crates/modules/rustok-moderation", "crates/modules/rustok-navigation",
+            "crates/modules/rustok-newsletter", "crates/modules/rustok-notifications",
+            "crates/modules/rustok-outbox", "crates/modules/rustok-profiles",
+            "crates/modules/rustok-reactions", "crates/modules/rustok-region",
+            "crates/modules/rustok-search", "crates/modules/rustok-seo",
+            "crates/modules/rustok-social-graph", "crates/modules/rustok-tasks",
+            "crates/modules/rustok-taxonomy", "apps/admin", "apps/storefront",
+            "apps/dioxus-admin",
         ])
         .output()
         .expect("Git checkout required for candidate discovery");

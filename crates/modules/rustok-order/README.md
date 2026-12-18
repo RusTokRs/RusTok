@@ -20,6 +20,21 @@ migrations. The global installer migrator selects only `migrations` and reads
 the same historical schema through `OrderMigrationSource`, without linking
 the Order service or AI connector. This does not admit live Order removal.
 
+## SQLite checkout identity upgrade
+
+Order stores checkout identity UUIDs as the 16-byte values bound by SeaORM. The
+forward migration `m20261218_000122_normalize_sqlite_checkout_identity_uuids` converts
+historical textual checkout operation, cart and result IDs in place, keeping the
+Order/tenant link, hashes and creation time. It requires the parent Order IDs to
+already use the owner storage format. Conflicting or malformed rows abort without
+changing the data or removing existing guards. Writes still enforce the tenant/Order
+link and allow only previously unset facts to be filled.
+
+Quiesce SQLite writers and make a backup before applying it. The SQLite migration
+is forward-only; restore that backup if the upgrade must be reverted. PostgreSQL
+and MySQL do not change. The targeted Order lifecycle suite exercises both the
+predecessor data upgrade and the normal checkout/compensation path.
+
 ## Responsibilities
 
 - Own the order write-side schema, service, and status transitions.

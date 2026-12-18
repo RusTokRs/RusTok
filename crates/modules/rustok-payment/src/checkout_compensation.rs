@@ -21,6 +21,9 @@ use crate::{
     PaymentCollectionResponse, PaymentCollectionStatusKind, PaymentCollectionStatusSnapshot,
 };
 
+use crate::services::checkout_operation_id_from_metadata;
+use crate::services::payment::{merge_collection_metadata, validate_payment_metadata};
+
 const PAYMENT_OWNER: &str = "rustok_payment";
 const COMPENSATE_CHECKOUT_PAYMENT_OPERATION: &str = "compensate_checkout_payment";
 const PAYMENT_COMPENSATION_BOUNDARY: &str = "checkout_payment_compensation_port";
@@ -399,14 +402,14 @@ impl InProcessCheckoutPaymentCompensationPort {
         provider_id: &str,
         metadata: &mut Value,
     ) -> Result<(), PortError> {
-        if provider_id == MANUAL_PAYMENT_PROVIDER_ID
-            || metadata
-                .get("provider_payment_id")
-                .and_then(Value::as_str)
-                .is_some_and(|value| !value.trim().is_empty())
-        {
+        if provider_id == MANUAL_PAYMENT_PROVIDER_ID {
+            if let Some(object) = metadata.as_object_mut() {
+                object.remove("provider_payment_id");
+            }
             return Ok(());
         }
+        // Always resolve the provider target from the exact collection's committed
+        // authorization; request metadata may confirm, but may not select it.
         let authorize_key = format!("payment_collection:{collection_id}:authorize");
         let authorize = self
             .operation_journal
@@ -420,7 +423,10 @@ impl InProcessCheckoutPaymentCompensationPort {
                     "payment provider cancellation has no durable authorize identity",
                 )
             })?;
-        if authorize.status != PROVIDER_OPERATION_COMMITTED {
+        if authorize.payment_collection_id != collection_id
+            || authorize.operation != "authorize"
+            || authorize.status != PROVIDER_OPERATION_COMMITTED
+        {
             return Err(manual_reconciliation(
                 context,
                 owner_operation,
@@ -579,6 +585,20 @@ impl CheckoutPaymentCompensationPort for InProcessCheckoutPaymentCompensationPor
             .get_collection(tenant_id, collection_id)
             .await
             .map_err(|error| payment_error_to_port_error(&context, owner_operation, error))?;
+        // A journaled collection ID is only a pointer. Both the direct and recovered
+        // paths must establish the same ownership before inspecting or changing a
+        // provider operation (including replay of an already-cancelled collection).
+        if collection.tenant_id != tenant_id
+            || collection.cart_id != Some(request.cart_id)
+            || checkout_operation_id_from_metadata(&collection.metadata)
+                != Some(request.checkout_operation_id)
+        {
+            return Err(manual_reconciliation(
+                &context,
+                owner_operation,
+                "payment collection could not be verified for this checkout and cart",
+            ));
+        }
         self.reject_unsafe_provider_operations(&context, owner_operation, tenant_id, collection_id)
             .await?;
         match collection.status_kind() {
@@ -610,6 +630,13 @@ impl CheckoutPaymentCompensationPort for InProcessCheckoutPaymentCompensationPor
                 ));
             }
         }
+
+        // Reject an identity-changing local metadata patch before starting any provider
+        // cancellation that could succeed externally but fail to commit locally.
+        let merged = merge_collection_metadata(collection.metadata.clone(), request.metadata.clone())
+            .map_err(|error| payment_error_to_port_error(&context, owner_operation, error))?;
+        validate_payment_metadata(&merged, "checkout compensation")
+            .map_err(|error| payment_error_to_port_error(&context, owner_operation, error))?;
 
         let reason = request
             .reason
@@ -760,8 +787,8 @@ fn insert_metadata_string(metadata: &mut Value, key: &str, value: String) -> Res
             "payment compensation metadata must be a JSON object",
         )
     })?;
-    if let Some(existing) = object.get(key).and_then(Value::as_str) {
-        if existing != value {
+    if let Some(existing) = object.get(key) {
+        if existing.as_str() != Some(value.as_str()) {
             return Err(PortError::conflict(
                 "payment.checkout_compensation_provider_identity_conflict",
                 "payment provider identity conflicts with the durable authorization",

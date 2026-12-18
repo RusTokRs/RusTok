@@ -609,11 +609,11 @@ pub(crate) fn visit_guarded_receivers(
                 Ok(Some((binding, definition, uncertain))) => {
                     guards.entry(binding).or_default().push((
                         NodeId(index), *expression, definition, uncertain, owner,
-                        selected_guard.permits_exit,
+                        selected_guard.direct_exit_status,
                     ));
                 }
                 Ok(None) => unresolved_guards.push((
-                    NodeId(index), owner, selected_guard.permits_exit,
+                    NodeId(index), owner, selected_guard.direct_exit_status,
                 )),
                 Err(_) => {
                     incomplete.insert("guarded-graph-query-failed");
@@ -640,14 +640,14 @@ pub(crate) fn visit_guarded_receivers(
             // for resolved guards before marking coverage incomplete.
             // Keep all solver/discovery failures and unresolved sinks visible.
             if !incomplete.contains("guarded-condition-receiver-unresolved") {
-                for &(condition, owner, permits_exit) in &unresolved_guards {
+                for &(condition, owner, direct_exit_status) in &unresolved_guards {
                     if work.charge(1).is_err() {
                         incomplete.insert("guarded-query-budget");
                         return incomplete;
                     }
                     match &selected {
                         GuardSink::Receiver(_) if !is_return => {}
-                        GuardSink::Exit if is_return && permits_exit
+                        GuardSink::Exit(status) if is_return && direct_exit_status == Some(*status)
                             && owner.and_then(|(_, direct)| direct)
                                 == Some(std::ptr::from_ref(expression)) => {}
                         _ => continue,
@@ -665,6 +665,10 @@ pub(crate) fn visit_guarded_receivers(
                     }
                 }
             }
+            let exit_status = match &selected {
+                GuardSink::Exit(status) => Some(*status),
+                GuardSink::Receiver(_) => None,
+            };
             let receiver_facts = match selected {
                 GuardSink::Receiver(operand) if !is_return => match receiver(operand, &mut work) {
                     Ok(Some(value)) => Some(value),
@@ -674,7 +678,7 @@ pub(crate) fn visit_guarded_receivers(
                         return incomplete;
                     },
                 },
-                GuardSink::Exit if is_return => None,
+                GuardSink::Exit(_) if is_return => None,
                 _ => { incomplete.insert("guarded-sink-shape-unsupported"); continue; }
             };
             // Receiver sites use the indexed local only. Return sites have
@@ -687,16 +691,16 @@ pub(crate) fn visit_guarded_receivers(
                     .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry)))),
             };
             for (binding, &(
-                condition, checked, checked_definition, checked_uncertain, owner, permits_exit,
+                condition, checked, checked_definition, checked_uncertain, owner, direct_exit_status,
             )) in candidates {
                 if work.charge(1).is_err() {
                     incomplete.insert("guarded-query-budget");
                     return incomplete;
                 }
-                // Return polarity is a direct-if review. Never pair a
-                // guard with a different branch, a later return, or an
-                // isolated short-circuit operand.
-                if is_return && (!permits_exit
+                // Return eligibility is rule-owned and requires the exact
+                // selected exit class. Never pair a guard with a different
+                // branch, a later return, or an isolated short-circuit operand.
+                if is_return && (direct_exit_status != exit_status
                     || owner.and_then(|(_, direct)| direct)
                         != Some(std::ptr::from_ref(expression))) { continue; }
                 let if_anchor = owner.map(|(anchor, _)| anchor);

@@ -2,7 +2,6 @@ use chrono::Utc;
 use rustok_cart::CartCheckoutPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort;
-use rustok_payment::providers::PaymentProviderRegistry;
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
@@ -58,6 +57,8 @@ impl CheckoutCompensationSweepService {
         event_bus: TransactionalEventBus,
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
         cart_port: Arc<dyn CartCheckoutPort>,
+        order_compensation_port: Arc<dyn rustok_order::CheckoutOrderCompensationPort>,
+        payment_compensation_port: Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>,
     ) -> Self {
         Self {
             compensation: CheckoutCompensationService::new(
@@ -65,20 +66,12 @@ impl CheckoutCompensationSweepService {
                 event_bus.clone(),
                 reservation_port,
                 cart_port,
+                Some(order_compensation_port),
+                Some(payment_compensation_port),
             ),
             journal: CheckoutOperationJournal::new(db.clone(), event_bus),
             db,
         }
-    }
-
-    pub fn with_payment_provider_registry(
-        mut self,
-        payment_provider_registry: PaymentProviderRegistry,
-    ) -> Self {
-        self.compensation = self
-            .compensation
-            .with_payment_provider_registry(payment_provider_registry);
-        self
     }
 
     pub async fn run(

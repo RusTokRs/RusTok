@@ -23,13 +23,14 @@ pub enum JournaledCheckoutError {
 
 pub type JournaledCheckoutResult<T> = Result<T, JournaledCheckoutError>;
 
-/// Compatibility adapter retained for GraphQL and external callers that still
-/// construct the historical journal wrapper. Execution is fully delegated to
-/// the same staged checkout and compensation pipeline used by storefront REST.
+/// Explicit embedded composition of the staged checkout and compensation pipeline.
+/// Callers supply their Order and Payment compensation capabilities.
 pub struct JournaledCheckoutService {
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,
     atomic_cart_checkout: Option<AtomicCartCheckoutHandle>,
+    order_compensation_port: Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
+    payment_compensation_port: Option<Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
     payment_provider_registry: PaymentProviderRegistry,
     lease_seconds: i64,
 }
@@ -39,11 +40,15 @@ impl JournaledCheckoutService {
         _legacy_checkout: CheckoutService,
         db: sea_orm::DatabaseConnection,
         events: TransactionalEventBus,
+        order_compensation_port: Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
+        payment_compensation_port: Option<Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
     ) -> Self {
         Self {
             db,
             events,
             atomic_cart_checkout: None,
+            order_compensation_port,
+            payment_compensation_port,
             payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
         }
@@ -127,8 +132,9 @@ impl JournaledCheckoutService {
             event_bus,
             reservation_port,
             cart_port,
+            self.order_compensation_port.clone(),
+            self.payment_compensation_port.clone(),
         )
-        .with_payment_provider_registry(self.payment_provider_registry.clone())
         .with_lease_seconds(self.lease_seconds);
 
         RecoveringStagedCheckoutService::new(staged, compensation)

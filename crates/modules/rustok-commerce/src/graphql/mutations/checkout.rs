@@ -308,6 +308,18 @@ impl CommerceCheckoutMutation {
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
                 .and_then(|inputs| inputs.shared_get::<rustok_inventory::InventoryCheckoutRuntime>()),
         )
+        .with_order_compensation_port(
+            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                .and_then(|inputs| {
+                    inputs.shared_get::<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>()
+                }),
+        )
+        .with_payment_compensation_port(
+            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                .and_then(|inputs| {
+                    inputs.shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>()
+                }),
+        )
         .with_host_stored_channel_admission(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
                 .map(|inputs| inputs.host()),

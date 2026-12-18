@@ -46,12 +46,13 @@ impl<P> Classification<P> {
     }
 }
 
-/// Rule-selected guard receiver. Direct-return pairing is limited to
-/// predicates whose method names denote Result status; Option
-/// presence checks remain eligible for receiver sinks such as unwrap.
+/// Rule-selected guard receiver. Direct-return pairing requires the
+/// rule-selected exit class on the direct true branch. The engine compares
+/// classes without inferring Result types or predicate semantics. Option
+/// presence checks have no exit class but remain eligible for receiver sinks.
 pub(crate) struct GuardCondition<'a> {
     pub(crate) receiver: &'a syn::Expr,
-    pub(crate) permits_exit: bool,
+    pub(crate) direct_exit_status: Option<bool>,
 }
 
 /// Structural relation of selected condition outcomes to a reachable use.
@@ -67,7 +68,7 @@ pub(crate) enum GuardOutcome {
 /// returns from the current execution root.
 pub(crate) enum GuardSink<'a> {
     Receiver(&'a syn::Expr),
-    Exit,
+    Exit(bool),
 }
 
 /// Structural order and local identity of a selected target pair.

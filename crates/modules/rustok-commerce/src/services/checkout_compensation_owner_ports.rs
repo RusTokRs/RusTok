@@ -9,15 +9,11 @@ use rustok_inventory::{
     InventoryIdentityReservationReleaseRequest, InventoryReservationIdentityPort,
 };
 use rustok_order::{
-    CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest, CheckoutOrderIdentityPort,
-    InProcessCheckoutOrderCompensationPort, OrderStatusKind,
-    in_process_checkout_order_compensation_port,
+    CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest, OrderStatusKind,
 };
 use rustok_core::events::TransactionalEventBus;
 use rustok_payment::{
-    CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest,
-    InProcessCheckoutPaymentCompensationPort, PaymentCollectionStatusKind, PaymentProviderRegistry,
-    in_process_checkout_payment_compensation_port,
+    CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest, PaymentCollectionStatusKind,
 };
 use sea_orm::DatabaseConnection;
 use serde_json::json;
@@ -77,13 +73,12 @@ pub type CheckoutCompensationResult<T> = Result<T, CheckoutCompensationError>;
 
 pub struct CheckoutCompensationService {
     owner_db: DatabaseConnection,
-    event_bus: TransactionalEventBus,
     operation_journal: CheckoutOperationJournal,
     reservation_journal: CheckoutInventoryReservationJournal,
     reservation_port: Arc<dyn InventoryReservationIdentityPort>,
     cart_port: Arc<dyn CartCheckoutPort>,
-    order_compensation_port: Arc<dyn CheckoutOrderCompensationPort>,
-    payment_compensation_port: Arc<dyn CheckoutPaymentCompensationPort>,
+    order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
+    payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
     lease_seconds: i64,
     port_deadline: Duration,
 }
@@ -94,64 +89,20 @@ impl CheckoutCompensationService {
         event_bus: TransactionalEventBus,
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
         cart_port: Arc<dyn CartCheckoutPort>,
+        order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
+        payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
     ) -> Self {
         Self {
             owner_db: db.clone(),
-            event_bus: event_bus.clone(),
             operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
             reservation_journal: CheckoutInventoryReservationJournal::new(db.clone()),
             reservation_port,
             cart_port,
-            order_compensation_port: in_process_checkout_order_compensation_port(
-                db.clone(),
-                event_bus,
-            ),
-            payment_compensation_port: in_process_checkout_payment_compensation_port(db),
+            order_compensation_port,
+            payment_compensation_port,
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
             port_deadline: Duration::from_secs(COMPENSATION_PORT_DEADLINE_SECONDS),
         }
-    }
-
-    pub fn with_payment_provider_registry(
-        mut self,
-        payment_provider_registry: PaymentProviderRegistry,
-    ) -> Self {
-        self.payment_compensation_port = Arc::new(
-            InProcessCheckoutPaymentCompensationPort::with_provider_registry(
-                self.owner_db.clone(),
-                payment_provider_registry,
-            ),
-        );
-        self
-    }
-
-    pub fn with_order_identity_port(
-        mut self,
-        order_identity_port: Arc<dyn CheckoutOrderIdentityPort>,
-    ) -> Self {
-        self.order_compensation_port =
-            Arc::new(InProcessCheckoutOrderCompensationPort::with_identity_port(
-                self.owner_db.clone(),
-                self.event_bus.clone(),
-                order_identity_port,
-            ));
-        self
-    }
-
-    pub fn with_order_compensation_port(
-        mut self,
-        order_compensation_port: Arc<dyn CheckoutOrderCompensationPort>,
-    ) -> Self {
-        self.order_compensation_port = order_compensation_port;
-        self
-    }
-
-    pub fn with_payment_compensation_port(
-        mut self,
-        payment_compensation_port: Arc<dyn CheckoutPaymentCompensationPort>,
-    ) -> Self {
-        self.payment_compensation_port = payment_compensation_port;
-        self
     }
 
     pub fn with_lease_seconds(mut self, lease_seconds: i64) -> Self {
@@ -171,6 +122,36 @@ impl CheckoutCompensationService {
                 "tenant_id and operation_id must not be nil UUID".to_string(),
             ));
         }
+        // Both owners may already have durable effects even if Commerce has not saved
+        // their IDs. Resolve both before claiming an attempt or touching any owner.
+        let (Some(order_port), Some(payment_port)) = (
+            self.order_compensation_port.as_deref(),
+            self.payment_compensation_port.as_deref(),
+        ) else {
+            let current = self.operation_journal.get(tenant_id, operation_id).await?;
+            if current.status == CheckoutOperationStatus::Compensated.as_str() {
+                return Ok(current);
+            }
+            let (stage, code, message) = if self.order_compensation_port.is_none() {
+                (
+                    "compensate_order",
+                    "checkout.order_compensation_provider_missing",
+                    "Checkout Order compensation is temporarily unavailable",
+                )
+            } else {
+                (
+                    "compensate_payment",
+                    "checkout.payment_compensation_provider_missing",
+                    "Checkout Payment compensation is temporarily unavailable",
+                )
+            };
+            return Err(CheckoutCompensationError::Boundary {
+                stage,
+                code: code.into(),
+                message: message.into(),
+                retryable: true,
+            });
+        };
         let lease_owner = lease_owner.into();
         tracing::debug!(
             tenant_id = %tenant_id,
@@ -202,7 +183,7 @@ impl CheckoutCompensationService {
         };
 
         let result = self
-            .compensate_claimed(tenant_id, actor_id, &operation)
+            .compensate_claimed(order_port, payment_port, tenant_id, actor_id, &operation)
             .await;
         match result {
             Ok(()) => self
@@ -236,6 +217,8 @@ impl CheckoutCompensationService {
 
     async fn compensate_claimed(
         &self,
+        order_port: &dyn CheckoutOrderCompensationPort,
+        payment_port: &dyn CheckoutPaymentCompensationPort,
         tenant_id: Uuid,
         actor_id: Uuid,
         operation: &checkout_operation::Model,
@@ -267,9 +250,9 @@ impl CheckoutCompensationService {
                 ),
             })?;
 
-        self.compensate_payment(tenant_id, actor_id, operation)
+        self.compensate_payment(payment_port, tenant_id, actor_id, operation)
             .await?;
-        self.compensate_order(tenant_id, actor_id, operation)
+        self.compensate_order(order_port, tenant_id, actor_id, operation)
             .await?;
 
         // Order cancellation releases adopted reservation rows through the
@@ -283,13 +266,13 @@ impl CheckoutCompensationService {
 
     async fn compensate_payment(
         &self,
+        payment_port: &dyn CheckoutPaymentCompensationPort,
         tenant_id: Uuid,
         actor_id: Uuid,
         operation: &checkout_operation::Model,
     ) -> CheckoutCompensationResult<()> {
         let payment_context = payment_context(tenant_id, actor_id, operation, self.port_deadline);
-        let snapshot = self
-            .payment_compensation_port
+        let snapshot = payment_port
             .compensate_checkout_payment(
                 payment_context.clone(),
                 CheckoutPaymentCompensationRequest {
@@ -322,13 +305,18 @@ impl CheckoutCompensationService {
             // collection from its own metadata link, so there is no binding here
             // to compare against. The status check is the same in both cases —
             // the compensation is done only once the collection is cancelled.
-            if operation.payment_collection_id.is_some()
-                && operation.payment_collection_id != Some(snapshot.collection_id)
+            if snapshot.collection_id.is_nil()
+                || operation.payment_collection_id.is_some_and(|id| id != snapshot.collection_id)
             {
                 return Err(CheckoutCompensationError::Conflict(format!(
                     "payment compensation result does not match checkout operation {}",
                     operation.id
                 )));
+            }
+            if !snapshot.captured_amount.is_zero() {
+                return Err(CheckoutCompensationError::ManualReconciliation(
+                    "Payment reported captured funds during checkout compensation".into(),
+                ));
             }
             if snapshot.status_kind() != PaymentCollectionStatusKind::Cancelled {
                 return Err(CheckoutCompensationError::Conflict(format!(
@@ -347,13 +335,13 @@ impl CheckoutCompensationService {
 
     async fn compensate_order(
         &self,
+        order_port: &dyn CheckoutOrderCompensationPort,
         tenant_id: Uuid,
         actor_id: Uuid,
         operation: &checkout_operation::Model,
     ) -> CheckoutCompensationResult<()> {
         let order_context = order_context(tenant_id, actor_id, operation, self.port_deadline);
-        let snapshot = self
-            .order_compensation_port
+        let snapshot = order_port
             .compensate_checkout_order(
                 order_context.clone(),
                 CheckoutOrderCompensationRequest {
@@ -374,7 +362,9 @@ impl CheckoutCompensationService {
                 )
             })?;
         if let Some(snapshot) = snapshot {
-            if operation.order_id.is_some() && operation.order_id != Some(snapshot.order_id) {
+            if snapshot.order_id.is_nil()
+                || operation.order_id.is_some_and(|order_id| order_id != snapshot.order_id)
+            {
                 return Err(CheckoutCompensationError::Conflict(format!(
                     "order compensation result does not match checkout operation {}",
                     operation.id

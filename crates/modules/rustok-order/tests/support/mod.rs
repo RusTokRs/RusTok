@@ -9,7 +9,10 @@ mod order_field_definitions {
 }
 
 pub async fn ensure_order_schema(db: &DatabaseConnection) {
-    if db.get_database_backend() != DbBackend::Sqlite {
+    if !matches!(
+        db.get_database_backend(),
+        DbBackend::Sqlite | DbBackend::Postgres
+    ) {
         return;
     }
 
