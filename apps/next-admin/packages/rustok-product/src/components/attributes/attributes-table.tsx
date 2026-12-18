@@ -15,8 +15,9 @@ import { AttributeOptionsDialog } from './attribute-options-dialog';
 
 interface AttributesTableProps {
   attributes: ProductAttributeSummary[];
+  retryScope: string;
   onCreateOption: (
-    payload: CreateProductAttributeOptionPayload
+    payload: CreateProductAttributeOptionPayload, idempotencyKey: string
   ) => Promise<void>;
 }
 
@@ -31,6 +32,7 @@ function BooleanFlag({ value }: { value: boolean }) {
 
 export function AttributesTable({
   attributes,
+  retryScope,
   onCreateOption
 }: AttributesTableProps) {
   const [search, setSearch] = React.useState('');
@@ -167,6 +169,7 @@ export function AttributesTable({
         attribute={selectedAttribute}
         open={optionDialogOpen}
         onOpenChange={setOptionDialogOpen}
+        retryScope={retryScope}
         onCreateOption={onCreateOption}
       />
     </div>

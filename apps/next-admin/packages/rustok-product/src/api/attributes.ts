@@ -196,14 +196,19 @@ export async function createProductAttribute(
 export async function createProductAttributeOption(
   opts: GqlOpts,
   payload: CreateProductAttributeOptionPayload,
-  locale = 'en'
+  locale = 'en',
+  attemptKey?: string
 ): Promise<boolean> {
   if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to create attribute option.');
   }
 
   const executor = opts.graphql ?? graphqlRequest;
-  const idempotencyKey = crypto.randomUUID();
+  if (attemptKey !== undefined &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(attemptKey)) {
+    throw new Error('Invalid shared option attempt key.');
+  }
+  const idempotencyKey = attemptKey ?? crypto.randomUUID();
 
   const input = {
     attributeId: payload.attributeId,

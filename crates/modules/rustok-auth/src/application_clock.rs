@@ -10,7 +10,14 @@
 //! Bounded observations of the application database clock, separate from the
 //! independent JWT signing authority. A detected discontinuity fences this
 //! process until operator remediation and restart; a slow read is inconclusive.
-use std::{future::Future, sync::OnceLock, time::Duration};
+use std::{
+    future::Future,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
@@ -18,7 +25,7 @@ use sea_orm::{
     TransactionTrait,
 };
 
-use crate::jwt_clock::{ClockGuard, ClockSample};
+use crate::jwt_clock::{ClockFaultLatch, ClockGuard, ClockSample};
 
 // All application DB consumers in one process share the same latch. Production
 // assumes a single trusted primary. Admission evidence is persisted there.
@@ -36,18 +43,133 @@ struct LateClockStore {
 }
 static LATE_CLOCK_STORE: OnceLock<LateClockStore> = OnceLock::new();
 
-/// A cancelled or failed commit may have reached durable storage. Do not let
-/// this process continue credential admission on an uncertain outcome.
-struct ClockCommit<'a> {
-    clock: &'a ClockGuard,
-    confirmed: bool,
+const CLOCK_TIMING_TARGET: &str = "rustok_auth::application_clock_timing";
+static NEXT_CLOCK_OBSERVATION: AtomicU64 = AtomicU64::new(1);
+
+struct ClockPhase {
+    observation_id: u64,
+    phase: &'static str,
+    observation_started: Instant,
+    phase_started: Instant,
+    returned: bool,
 }
-impl Drop for ClockCommit<'_> {
+
+impl Drop for ClockPhase {
     fn drop(&mut self) {
-        if !self.confirmed {
-            self.clock.trip();
+        let now = Instant::now();
+        tracing::debug!(
+            target: CLOCK_TIMING_TARGET,
+            observation_id = self.observation_id,
+            phase = self.phase,
+            elapsed_us = now.duration_since(self.phase_started).as_micros() as u64,
+            total_us = now.duration_since(self.observation_started).as_micros() as u64,
+            returned = self.returned,
+            "Auth clock observation phase"
+        );
+    }
+}
+
+/// Own the fence at the observation boundary so that its deadline can be
+/// distinguished from an observation dropped by its caller.
+struct ClockCommit {
+    fault: ClockFaultLatch,
+    in_flight: AtomicBool,
+    budget: OnceLock<ClockSample>,
+    timing: Option<(u64, Instant)>,
+}
+impl ClockCommit {
+    fn new(clock: &ClockGuard) -> Arc<Self> {
+        Arc::new(Self {
+            fault: clock.fault_latch(),
+            in_flight: AtomicBool::new(false),
+            budget: OnceLock::new(),
+            timing: tracing::enabled!(target: CLOCK_TIMING_TARGET, tracing::Level::DEBUG).then(
+                || {
+                    (
+                        NEXT_CLOCK_OBSERVATION.fetch_add(1, Ordering::Relaxed),
+                        Instant::now(),
+                    )
+                },
+            ),
+        })
+    }
+
+    async fn profile<T>(&self, phase: &'static str, work: impl Future<Output = T>) -> T {
+        let mut measurement = self
+            .timing
+            .map(|(observation_id, observation_started)| ClockPhase {
+                observation_id,
+                phase,
+                observation_started,
+                phase_started: Instant::now(),
+                returned: false,
+            });
+        let result = work.await;
+        if let Some(measurement) = measurement.as_mut() {
+            measurement.returned = true;
+        }
+        result
+    }
+
+    fn begin(&self) {
+        self.in_flight.store(true, Ordering::Relaxed);
+    }
+
+    fn confirmed(&self) {
+        self.in_flight.store(false, Ordering::Relaxed);
+    }
+
+    fn fence(&self, reason: &'static str) {
+        if self.in_flight.swap(false, Ordering::Relaxed) {
+            self.fault.trip();
+            tracing::error!(
+                reason,
+                observation_id = self.timing.map(|(id, _)| id),
+                "Auth clock store commit was not confirmed"
+            );
         }
     }
+}
+/// Only the transaction owner fences on cancellation. Dropping a join
+/// handle (for example when a request ends) does not cancel this owner.
+struct CommitOwner(Arc<ClockCommit>);
+
+impl Drop for CommitOwner {
+    fn drop(&mut self) {
+        self.0.fence("commit_owner_dropped");
+    }
+}
+
+async fn settle_clock_commit(
+    commit: &Arc<ClockCommit>,
+    work: impl Future<Output = Result<(), DbErr>> + Send + 'static,
+) -> Result<(), DbErr> {
+    let budget = *commit.budget.get().ok_or_else(clock_unavailable)?;
+    let owner = CommitOwner(Arc::clone(commit));
+    commit.begin();
+    tokio::spawn(async move {
+        let commit = &owner.0;
+        let result = budget
+            .read_with_deadline(async {
+                match commit.profile("writer_commit", work).await {
+                    Ok(()) => {
+                        commit.confirmed();
+                        Ok(())
+                    }
+                    Err(error) => {
+                        commit.fence("database_commit_error");
+                        Err(error)
+                    }
+                }
+            })
+            .await;
+        if result.is_none() {
+            commit.fence("observation_deadline");
+        }
+        result.ok_or_else(clock_unavailable)?
+    })
+    .await
+    .map_err(|_| clock_unavailable())?
 }
 
 pub(crate) fn application_clock() -> &'static ClockGuard {
@@ -65,11 +187,20 @@ pub(crate) fn clock_unavailable() -> DbErr {
 async fn bounded_observation<T>(
     clock: &ClockGuard,
     operation: impl Future<Output = Result<T, DbErr>>,
+    commit: Option<&ClockCommit>,
 ) -> Result<T, DbErr> {
     let before = clock
         .credential_sample(ClockSample::now)
         .ok_or_else(clock_unavailable)?;
+    if let Some(commit) = commit {
+        commit.budget.set(before).map_err(|_| clock_unavailable())?;
+    }
     let result = before.read_with_deadline(operation).await;
+    if result.is_none() {
+        if let Some(commit) = commit {
+            commit.fence("observation_deadline");
+        }
+    }
     // A slow or failed operation is not evidence that the clock jumped,
     // but must not conceal a local discontinuity or uncertain commit.
     clock
@@ -382,10 +513,15 @@ async fn persist_observation(
     prior: Option<&ClockObservation>,
     source_floor: Option<ClockFloor>,
     expected_binding: Option<&str>,
+    commit: &Arc<ClockCommit>,
 ) -> Result<ClockObservation, DbErr> {
-    let tx = db.begin().await?;
+    let tx = commit.profile("writer_begin", db.begin()).await?;
     if tx.get_database_backend() == DbBackend::Postgres {
-        tx.execute_unprepared("SET LOCAL synchronous_commit = 'on'")
+        commit
+            .profile(
+                "writer_durability_setup",
+                tx.execute_unprepared("SET LOCAL synchronous_commit = 'on'"),
+            )
             .await?;
     } else if source_floor.is_some() {
         if sqlite_binding(&tx).await?.as_deref() != expected_binding || expected_binding.is_none() {
@@ -394,7 +530,9 @@ async fn persist_observation(
         require_sqlite_sidecar_durability(&tx).await?;
     }
     // Acquire the serialization fence before sampling to avoid stale writes.
-    let floor = read_floor(&tx, true).await?;
+    let floor = commit
+        .profile("writer_floor_lock", read_floor(&tx, true))
+        .await?;
     if source_floor.is_some_and(|source| {
         floor.host_ms < source.host_ms || floor.database_ms < source.database_ms
     }) {
@@ -403,7 +541,9 @@ async fn persist_observation(
     let started = clock
         .credential_sample(ClockSample::now)
         .ok_or_else(clock_unavailable)?;
-    let mut sample = observe(&tx, clock).await?;
+    let mut sample = commit
+        .profile("writer_wall_sample", observe(&tx, clock))
+        .await?;
     if let Some(prior) = prior {
         if prior.postgres_identity != sample.postgres_identity {
             clock.trip();
@@ -425,25 +565,23 @@ async fn persist_observation(
         }
         _ => return Err(clock_unavailable()),
     };
-    let changed = tx
-        .execute_raw(Statement::from_sql_and_values(
-            backend,
-            sql,
-            [
-                sample.host_after.timestamp_millis().into(),
-                sample.database_now.timestamp_millis().into(),
-            ],
-        ))
+    let changed = commit
+        .profile(
+            "writer_floor_update",
+            tx.execute_raw(Statement::from_sql_and_values(
+                backend,
+                sql,
+                [
+                    sample.host_after.timestamp_millis().into(),
+                    sample.database_now.timestamp_millis().into(),
+                ],
+            )),
+        )
         .await?;
     if changed.rows_affected() != 1 {
         return Err(clock_unavailable());
     }
-    let mut outcome = ClockCommit {
-        clock,
-        confirmed: false,
-    };
-    tx.commit().await?;
-    outcome.confirmed = true;
+    settle_clock_commit(commit, tx.commit()).await?;
     let after = clock
         .credential_sample(ClockSample::now)
         .ok_or_else(clock_unavailable)?;
@@ -463,13 +601,20 @@ async fn observe_durably(
     store: &LateClockStore,
     clock: &ClockGuard,
 ) -> Result<ClockObservation, DbErr> {
-    bounded_observation(clock, observe_durably_inner(source, store, clock)).await
+    let commit = ClockCommit::new(clock);
+    bounded_observation(
+        clock,
+        observe_durably_inner(source, store, clock, &commit),
+        Some(&commit),
+    )
+    .await
 }
 
 async fn observe_durably_inner(
     source: &impl ConnectionTrait,
     store: &LateClockStore,
     clock: &ClockGuard,
+    commit: &Arc<ClockCommit>,
 ) -> Result<ClockObservation, DbErr> {
     if source.get_database_backend() != store.source_backend {
         return Err(clock_unavailable());
@@ -479,8 +624,12 @@ async fn observe_durably_inner(
     // A floor read before the source sample cannot be newer than that
     // sample merely because a concurrent writer advanced the singleton.
     // Detect an observed rollback even if the writer clock catches up later.
-    let floor_before = read_floor(source, false).await?;
-    let prior = observe(source, clock).await?;
+    let floor_before = commit
+        .profile("source_floor_read", read_floor(source, false))
+        .await?;
+    let prior = commit
+        .profile("source_wall_sample", observe(source, clock))
+        .await?;
     if store
         .postgres_identity
         .as_ref()
@@ -506,6 +655,7 @@ async fn observe_durably_inner(
         Some(&prior),
         source_floor,
         store.sqlite_binding.as_deref(),
+        commit,
     )
     .await
 }
@@ -523,10 +673,15 @@ pub(crate) async fn admit_with_clock(
     let sample = match LATE_CLOCK_STORE.get() {
         Some(store) => observe_durably(db, store, clock).await?,
         None => {
-            bounded_observation(clock, async {
-                ensure_legacy_allowed(db).await?;
-                persist_observation(db, clock, None, None, None).await
-            })
+            let commit = ClockCommit::new(clock);
+            bounded_observation(
+                clock,
+                async {
+                    ensure_legacy_allowed(db).await?;
+                    persist_observation(db, clock, None, None, None, &commit).await
+                },
+                Some(&commit),
+            )
             .await?
         }
     };
@@ -542,13 +697,17 @@ pub(crate) async fn observe_with_floor(
     }
     // Compatibility for unmanaged embedders and SQLite without a sidecar.
     // No independent late-observation guarantee in this mode.
-    bounded_observation(clock, async {
-        ensure_legacy_allowed(db).await?;
-        let floor = read_floor(db, false).await?;
-        let sample = observe(db, clock).await?;
-        check_floor(floor, &sample, clock)?;
-        Ok(sample)
-    })
+    bounded_observation(
+        clock,
+        async {
+            ensure_legacy_allowed(db).await?;
+            let floor = read_floor(db, false).await?;
+            let sample = observe(db, clock).await?;
+            check_floor(floor, &sample, clock)?;
+            Ok(sample)
+        },
+        None,
+    )
     .await
 }
 
@@ -602,32 +761,43 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn observation_timeout_before_commit_does_not_fence_clock() {
         let clock = ClockGuard::new();
-        let result = bounded_observation(&clock, std::future::pending::<Result<(), DbErr>>()).await;
+        let result =
+            bounded_observation(&clock, std::future::pending::<Result<(), DbErr>>(), None).await;
         assert!(result.is_err());
         assert!(!clock.faulted());
-        assert!(bounded_observation(&clock, async { Ok(()) }).await.is_ok());
+        assert!(
+            bounded_observation(&clock, async { Ok(()) }, None)
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test(start_paused = true)]
     async fn observation_timeout_during_uncertain_commit_fences_clock() {
         let clock = ClockGuard::new();
-        let result = bounded_observation(&clock, async {
-            let _outcome = ClockCommit {
-                clock: &clock,
-                confirmed: false,
-            };
-            std::future::pending::<Result<(), DbErr>>().await
-        })
+        let commit = ClockCommit::new(&clock);
+        let result = bounded_observation(
+            &clock,
+            async {
+                commit.begin();
+                std::future::pending::<Result<(), DbErr>>().await
+            },
+            Some(&commit),
+        )
         .await;
         assert!(result.is_err());
         assert!(clock.faulted());
 
         let polled = std::cell::Cell::new(false);
         assert!(
-            bounded_observation(&clock, async {
-                polled.set(true);
-                Ok(())
-            })
+            bounded_observation(
+                &clock,
+                async {
+                    polled.set(true);
+                    Ok(())
+                },
+                None
+            )
             .await
             .is_err()
         );
@@ -798,16 +968,59 @@ mod tests {
     #[test]
     fn uncertain_clock_commit_fences_process() {
         let clock = ClockGuard::new();
-        drop(ClockCommit {
-            clock: &clock,
-            confirmed: true,
-        });
+        let confirmed = ClockCommit::new(&clock);
+        let confirmed_owner = CommitOwner(Arc::clone(&confirmed));
+        confirmed.begin();
+        confirmed.confirmed();
+        drop(confirmed_owner);
         assert!(!clock.faulted());
-        drop(ClockCommit {
-            clock: &clock,
-            confirmed: false,
-        });
+        let pending = ClockCommit::new(&clock);
+        let owner = CommitOwner(Arc::clone(&pending));
+        pending.begin();
+        drop(owner);
         assert!(clock.faulted());
+    }
+
+    #[tokio::test]
+    async fn commit_owner_can_confirm_after_the_waiter_is_dropped() {
+        let clock = ClockGuard::new();
+        let commit = ClockCommit::new(&clock);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (finish_tx, finish_rx) = tokio::sync::oneshot::channel();
+        let mut observation = Box::pin(bounded_observation(
+            &clock,
+            settle_clock_commit(&commit, async move {
+                started_tx.send(()).unwrap();
+                finish_rx.await.unwrap();
+                Ok(())
+            }),
+            Some(&commit),
+        ));
+        tokio::select! {
+            result = &mut observation => panic!("commit finished early: {result:?}"),
+            result = started_rx => result.unwrap(),
+        }
+        drop(observation);
+        assert!(!clock.faulted());
+        finish_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_millis(500), async {
+            while commit.in_flight.load(Ordering::Relaxed) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!clock.faulted());
+    }
+
+    #[test]
+    fn explicit_database_commit_failure_fences_before_drop() {
+        let clock = ClockGuard::new();
+        let commit = ClockCommit::new(&clock);
+        commit.begin();
+        commit.fence("database_commit_error");
+        assert!(clock.faulted());
+        assert!(!commit.in_flight.load(Ordering::Relaxed));
     }
 
     #[tokio::test]

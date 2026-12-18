@@ -23,6 +23,7 @@ const locales = {
     leptosTitle: 'e.g. Oxford Winter Jacket...',
     addTuple: 'Add this draft tuple',
     tuples: ['Color: Red · Size: Small', 'Color: Blue · Size: Large'],
+    extraSize: 'Extra Large',
     saveDraft: 'Save document as Draft'
   },
   ru: {
@@ -39,6 +40,7 @@ const locales = {
     leptosTitle: 'Например, Зимняя куртка Oxford...',
     addTuple: 'Добавить этот кортеж',
     tuples: ['Цвет: Красный · Размер: Маленький', 'Цвет: Синий · Размер: Большой'],
+    extraSize: 'Очень большой',
     saveDraft: 'Сохранить документ как черновик'
   }
 } as const;
@@ -297,6 +299,14 @@ for (const host of ['next', 'leptos'] as const) {
             }).locator('select').selectOption(sizeId, { timeout: 12_000 });
             await page.getByRole('button', { name: 'Add selected axis', exact: true }).click({ timeout: 12_000 });
           }
+
+          const extraSize = page.getByRole('checkbox', { name: copy.extraSize, exact: true });
+          const excludedTuples = page.getByRole('listitem').filter({ hasText: copy.extraSize });
+          await expect(extraSize).toBeChecked();
+          await expect(excludedTuples.first()).toBeVisible();
+          await extraSize.uncheck();
+          await expect(extraSize).not.toBeChecked();
+          await expect(excludedTuples).toHaveCount(0);
 
           for (const tuple of copy.tuples) {
             const row = page.getByRole('listitem').filter({ has: page.getByText(tuple, { exact: true }) });

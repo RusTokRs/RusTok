@@ -728,6 +728,43 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
 - Late session, password/email recovery, access-registration, OAuth-family and retention observations use the durable path when configured. Access extraction checks deadline crossing during commit; exact domain commit/publication instant, in-memory JWT and WebSocket timers remain separate.
 - Source regressions authored for independent rollback survival, restart, binding, unsafe sidecar journaling, source-floor rollback, zero-row witness CAS and uncertain commit. Compilation, real-file SQLite, PostgreSQL multi-pool/failover, cancellation injection and throughput evidence remain unrun. No production readiness promotion. See the clock ADR for deployment and recovery constraints.
 
+**Open reliability finding, 2026-12-18.** An ordinary local Product Admin
+browser run with an isolated PostgreSQL 16 database reached
+`ClockCommit::drop` without a confirmed commit, latching Auth even though
+all four editor cases and the database readback passed. An earlier run ended
+with an HTTP 500 at the next Leptos sign-in. This confirms an uncertain
+clock-store commit, not a host clock jump or a proven database rollback.
+The next local Chromium/PostgreSQL run recorded `observation_deadline`
+while the clock-store commit was still unconfirmed. The running server
+then refused new sign-ins; none of the four editor cases finished.
+This establishes expiry of the overall observation budget, not which
+phase consumed it or whether PostgreSQL committed. Measure pool acquisition,
+observation and commit separately before changing the budget. Keep rejecting
+an unconfirmed commit and keep the existing clock tolerance.
+
+A subsequent ordinary replay captured a distinct `observation_dropped`
+event. The writer entered COMMIT at 39.9 ms and the application's wait was
+dropped after 75.8 ms more (115.8 ms total), well below its one-second budget.
+It then refused the next Leptos sign-in; three of four editor cases passed.
+This locates the interruption in the commit wait but does not identify who
+dropped the future or whether the database committed. The other replay
+passed all four cases and the PostgreSQL readback. Treat deadline expiry
+and an early dropped wait as separate failure paths.
+
+**Cancellation fix, local verification.** After the clock floor update,
+an independent task owns the final COMMIT and shares the original
+observation deadline. A dropped request only stops waiting; a database
+error, lost commit owner, or deadline with no confirmed result still
+fences Auth. The unit regression proved the owner can confirm after the
+waiter drops. Eleven focused Auth tests passed; the separate PostgreSQL
+migration test was skipped in that command, then passed separately
+on an isolated PostgreSQL 16 database. The mounted Chromium/PostgreSQL run
+passed 4/4 with full Product readback: 254 measured commit waits returned,
+none were interrupted, and no Auth clock fault was logged. A second
+mounted run passed 4/4 with readback and 263 returned commit waits
+(maximum 50.8 ms), again without an Auth clock fault. This is not
+evidence that slow PostgreSQL commits can no longer hit the deadline.
+
 ## Final credential publication and WebSocket fencing (2026-11-27)
 
 - Direct session service and REST/cookie/lifecycle adapters revalidate exact JWT eligibility and original deadlines, including proof-bound recovery grace. OAuth checks signed access eligibility and all prepared token deadlines at response. No compensating revocation of an already committed rotation.

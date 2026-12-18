@@ -79,10 +79,27 @@ impl ClockSample {
 /// Sticky for the lifetime of the owning runtime or database authority.
 pub(crate) struct ClockGuard {
     anchor: ClockSample,
-    faulted: AtomicBool,
+    faulted: ClockFaultLatch,
     // Serialize sampling, not merely publication, to avoid treating an
     // out-of-order concurrent observation as a backward clock step.
     credential_high_water: Mutex<ClockSample>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct ClockFaultLatch(Arc<AtomicBool>);
+
+impl ClockFaultLatch {
+    #[track_caller]
+    pub(crate) fn trip(&self) {
+        if !self.0.swap(true, Ordering::AcqRel) {
+            let origin = std::panic::Location::caller();
+            tracing::error!(
+                fault_file = origin.file(),
+                fault_line = origin.line(),
+                "Auth clock fault; restart only after clock remediation"
+            );
+        }
+    }
 }
 
 impl ClockGuard {
@@ -93,19 +110,22 @@ impl ClockGuard {
     fn at(anchor: ClockSample) -> Self {
         Self {
             anchor,
-            faulted: AtomicBool::new(false),
+            faulted: ClockFaultLatch::default(),
             credential_high_water: Mutex::new(anchor),
         }
     }
 
     pub(crate) fn faulted(&self) -> bool {
-        self.faulted.load(Ordering::Acquire)
+        self.faulted.0.load(Ordering::Acquire)
     }
 
+    pub(crate) fn fault_latch(&self) -> ClockFaultLatch {
+        self.faulted.clone()
+    }
+
+    #[track_caller]
     pub(crate) fn trip(&self) {
-        if !self.faulted.swap(true, Ordering::AcqRel) {
-            tracing::error!("Auth clock fault; restart only after clock remediation");
-        }
+        self.faulted.trip();
     }
 
     pub(crate) fn healthy_at(&self, now: ClockSample) -> bool {

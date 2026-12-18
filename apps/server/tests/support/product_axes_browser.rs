@@ -19,6 +19,8 @@ use super::{
     initialize_server_context, shutdown_runtime_workers,
 };
 
+const EXTRA_SIZE: Uuid = Uuid::from_u128(0xa2518);
+
 pub(super) async fn verify(
     db_url: &str,
     db: &DatabaseConnection,
@@ -87,14 +89,18 @@ pub(super) async fn verify(
     }
     if create_sparse {
         txn.execute_unprepared(&format!(
-            "INSERT INTO product_attribute_translations (id, attribute_id, locale, label) VALUES
+            "INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code, position)
+               VALUES ('{EXTRA_SIZE}', '{tenant}', '{SIZE}', 'extra-large', 2);
+             INSERT INTO product_attribute_translations (id, attribute_id, locale, label) VALUES
                  (gen_random_uuid(), '{COLOR}', 'en', 'Color'),
                  (gen_random_uuid(), '{COLOR}', 'ru', 'Цвет');
              INSERT INTO product_attribute_option_translations (id, option_id, locale, label) VALUES
                  (gen_random_uuid(), '{RED}', 'ru', 'Красный'),
                  (gen_random_uuid(), '{BLUE}', 'ru', 'Синий'),
                  (gen_random_uuid(), '{SMALL}', 'ru', 'Маленький'),
-                 (gen_random_uuid(), '{LARGE}', 'ru', 'Большой');"
+                 (gen_random_uuid(), '{LARGE}', 'ru', 'Большой'),
+                 (gen_random_uuid(), '{EXTRA_SIZE}', 'en', 'Extra Large'),
+                 (gen_random_uuid(), '{EXTRA_SIZE}', 'ru', 'Очень большой');"
         )).await?;
     }
     txn.commit().await?;
@@ -345,6 +351,11 @@ pub(super) async fn verify(
                 "SELECT p.primary_category_id, p.status::text AS status,
                     (SELECT jsonb_agg(a.attribute_id ORDER BY a.position) FROM product_variant_axes a
                        WHERE a.tenant_id = p.tenant_id AND a.product_id = p.id) AS axes,
+                    (SELECT jsonb_agg(v.option_id ORDER BY v.position)
+                       FROM product_variant_axes a
+                       JOIN product_variant_axis_values v ON v.tenant_id = a.tenant_id AND v.axis_id = a.id
+                       WHERE a.tenant_id = p.tenant_id AND a.product_id = p.id
+                         AND a.attribute_id = $5) AS allowed_sizes,
                     (SELECT COUNT(*) FROM product_attribute_values a
                        WHERE a.tenant_id = p.tenant_id AND a.product_id = p.id
                          AND a.attribute_id IN ($4, $5)) AS duplicate_root_values,
@@ -364,6 +375,10 @@ pub(super) async fn verify(
             assert_eq!(row.try_get::<Uuid>("", "primary_category_id")?, category);
             assert_eq!(row.try_get::<String>("", "status")?, "draft");
             assert_eq!(row.try_get::<serde_json::Value>("", "axes")?, json!([COLOR, SIZE]));
+            let sizes = row.try_get::<serde_json::Value>("", "allowed_sizes")?;
+            let sizes = sizes.as_array().ok_or("missing allowed Size values")?;
+            assert_eq!(sizes.len(), 2);
+            assert!(sizes.contains(&json!(SMALL)) && sizes.contains(&json!(LARGE)));
             assert_eq!(row.try_get::<i64>("", "duplicate_root_values")?, 0);
             let tuples = row.try_get::<serde_json::Value>("", "tuples")?;
             let tuples = tuples.as_array().ok_or("missing created SKU tuples")?;
@@ -374,6 +389,14 @@ pub(super) async fn verify(
             }
         }
         if create_sparse {
+            let shared_size = db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT COUNT(*) AS count FROM product_attribute_options
+                 WHERE tenant_id = $1 AND attribute_id = $2 AND id = $3
+                   AND code = 'extra-large' AND archived_at IS NULL",
+                [tenant.into(), SIZE.into(), EXTRA_SIZE.into()],
+            )).await?.ok_or("missing shared Size option count")?;
+            assert_eq!(shared_size.try_get::<i64>("", "count")?, 1);
             let row = db.query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 "SELECT COUNT(*) AS count FROM sys_events WHERE tenant_id = $1

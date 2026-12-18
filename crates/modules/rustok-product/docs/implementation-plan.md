@@ -763,10 +763,32 @@ links and Size selections, and no write of the dirty title.
 with the same isolated database and selected host flags, without the apply
 or recovery flags. The browser opens a real create screen, picks the Lamps
 category, adds the optional Size axis, and chooses only Red/Small and
-Blue/Large. The PostgreSQL check demands one localized draft and one create
-event per case, the two exact tuples, and no copies of their axis values
-at Product scope. The four mounted results and additional option-authoring
-steps still need separate evidence.
+Blue/Large. On 2026-12-18, all four Chromium cases passed against a
+disposable PostgreSQL 16 database (Next and Leptos, English and Russian).
+PostgreSQL confirmed one localized draft per case, exactly the two selected
+SKU tuples, no duplicate axis values at Product scope, and four create
+events from the fixture operator. An earlier run stopped at Leptos sign-in
+after an Auth clock fault. A later run passed the four editor cases and
+PostgreSQL readback but logged an Auth clock fault at the end. The editor
+result does not establish an Auth fix; the Auth implementation plan tracks
+the unconfirmed clock-store commit separately. Option authoring still needs
+separate evidence.
+
+**Allowed-value subset checkpoint (2026-12-18).** Both mounted editors
+in both languages showed tuples for a third eligible Size value in the
+Lamps dictionary. Unchecking that value removed its tuples, without a
+shared write. PostgreSQL confirmed that the four saved drafts each
+allowed only Small and Large, kept exactly the two picked SKU tuples,
+and left the third shared option active. This verifies product-local
+restriction, not creation of a new dictionary option from the editor.
+
+For in-editor option authoring, use the existing shared Product schema
+write and require its permission; make the dictionary scope explicit
+before the action. Creation must not automatically broaden the product's
+selected subset. Preserve the dirty draft, use the same request key on
+retry after an unknown outcome, and re-read the effective category form
+before offering the new option. The current transports acknowledge
+creation with a boolean, not the new option ID.
 
 ### 4. Bring mobile selection to parity (deferred)
 

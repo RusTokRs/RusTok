@@ -14,6 +14,7 @@ import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { isDefinitiveOwnerWriteRefusal } from '@/shared/api/owner-write-confirmation';
 import type {
   ProductAttributeSummary,
   CreateProductAttributeOptionPayload
@@ -23,8 +24,9 @@ interface AttributeOptionsDialogProps {
   attribute: ProductAttributeSummary | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  retryScope: string;
   onCreateOption: (
-    payload: CreateProductAttributeOptionPayload
+    payload: CreateProductAttributeOptionPayload, idempotencyKey: string
   ) => Promise<void>;
 }
 
@@ -32,12 +34,20 @@ export function AttributeOptionsDialog({
   attribute,
   open,
   onOpenChange,
+  retryScope,
   onCreateOption
 }: AttributeOptionsDialogProps) {
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [label, setLabel] = React.useState('');
   const [code, setCode] = React.useState('');
   const [positionInput, setPositionInput] = React.useState('0');
+  const [retryPending, setRetryPending] = React.useState(false);
+  const sending = React.useRef(false);
+  const attempt = React.useRef<{
+    scope: string;
+    key: string;
+    input: CreateProductAttributeOptionPayload;
+  } | null>(null);
 
   const handleLabelChange = (val: string) => {
     setLabel(val);
@@ -60,7 +70,12 @@ export function AttributeOptionsDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!attribute) return;
+    if (!attribute || sending.current) return;
+    if (attempt.current && (attempt.current.scope !== retryScope ||
+        attempt.current.input.attributeId !== attribute.id)) {
+      toast.error('The dictionary context changed. Reopen the original context to retry.');
+      return;
+    }
     if (!label.trim()) {
       toast.error('Option label is required');
       return;
@@ -69,28 +84,40 @@ export function AttributeOptionsDialog({
       toast.error('Option code is required');
       return;
     }
-    const position = Number.parseInt(positionInput, 10);
-    if (!Number.isInteger(position) || position < 0) {
+    const position = Number(positionInput);
+    if (!/^\d+$/u.test(positionInput) || !Number.isInteger(position) || position < 0 || position > 2147483647) {
       toast.error('Position must be a non-negative whole number');
       return;
     }
 
+    const requested = attempt.current ?? {
+      scope: retryScope,
+      key: crypto.randomUUID(),
+      input: { attributeId: attribute.id, label: label.trim(), code: code.trim(), position }
+    };
+    attempt.current = requested;
+    sending.current = true;
     setIsSubmitting(true);
     try {
-      await onCreateOption({
-        attributeId: attribute.id,
-        label: label.trim(),
-        code: code.trim(),
-        position
-      });
+      await onCreateOption(requested.input, requested.key);
+      attempt.current = null;
+      setRetryPending(false);
       toast.success(`Option "${label}" added to ${attribute.label}`);
       setLabel('');
       setCode('');
       setPositionInput((prev) => `${Number.parseInt(prev, 10) + 1 || 1}`);
       onOpenChange(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to add option');
+      if (isDefinitiveOwnerWriteRefusal(err)) {
+        attempt.current = null;
+        setRetryPending(false);
+        toast.error(err instanceof Error ? err.message : 'The dictionary rejected the option.');
+      } else {
+        setRetryPending(true);
+        toast.error('The result is unknown. Retry the same shared dictionary request.');
+      }
     } finally {
+      sending.current = false;
       setIsSubmitting(false);
     }
   };
@@ -98,9 +125,9 @@ export function AttributeOptionsDialog({
   if (!attribute) return null;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!sending.current && !attempt.current) onOpenChange(next); }}>
       <DialogContent className='sm:max-w-[450px]'>
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={(event) => { event.stopPropagation(); void handleSubmit(event); }}>
           <DialogHeader>
             <DialogTitle>Add Option to {attribute.label}</DialogTitle>
             <DialogDescription>
@@ -108,7 +135,7 @@ export function AttributeOptionsDialog({
               <code className='bg-muted rounded px-1 text-xs'>
                 {attribute.code}
               </code>
-              .
+              . This changes the shared dictionary, not the selected SKU values.
             </DialogDescription>
           </DialogHeader>
 
@@ -121,7 +148,7 @@ export function AttributeOptionsDialog({
                 onChange={(e) => handleLabelChange(e.target.value)}
                 placeholder='e.g. Red, XL, Cherry MX Brown'
                 required
-                disabled={isSubmitting}
+                disabled={isSubmitting || retryPending}
               />
             </div>
 
@@ -134,7 +161,7 @@ export function AttributeOptionsDialog({
                   onChange={(e) => setCode(e.target.value)}
                   placeholder='e.g. red, xl, cherry_mx_brown'
                   required
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || retryPending}
                 />
               </div>
 
@@ -145,7 +172,7 @@ export function AttributeOptionsDialog({
                   type='number'
                   value={positionInput}
                   onChange={(e) => setPositionInput(e.target.value)}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || retryPending}
                 />
               </div>
             </div>
@@ -156,7 +183,7 @@ export function AttributeOptionsDialog({
               type='button'
               variant='outline'
               onClick={() => onOpenChange(false)}
-              disabled={isSubmitting}
+              disabled={isSubmitting || retryPending}
             >
               Cancel
             </Button>
@@ -167,7 +194,7 @@ export function AttributeOptionsDialog({
                   Adding...
                 </>
               ) : (
-                'Add Option'
+                retryPending ? 'Retry same request' : 'Add Option'
               )}
             </Button>
           </DialogFooter>

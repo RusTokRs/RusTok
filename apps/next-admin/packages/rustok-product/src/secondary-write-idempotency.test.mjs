@@ -494,3 +494,39 @@ test('image alt editing uses exact locale data and never submits a position', ()
   assert.doesNotMatch(card, /setEditLocale\('en'\)/);
   assert.match(api, /images \{[\s\S]*?translations \{\s*locale\s*altText/);
 });
+
+const { createProductAttributeOption } = vm.runInNewContext(
+  executable(read('./api/attributes.ts')) + '\n({ createProductAttributeOption });',
+  {
+    crypto: { randomUUID },
+    requireOwnerWriteConfirmation: (value) => {
+      if (value !== true) throw new Error('No owner acknowledgement');
+      return true;
+    }
+  }
+);
+
+test('shared option create replays the exact payload and locale after an unknown reply', async () => {
+  const requests = [];
+  const session = {
+    expectedSessionId: randomUUID(),
+    tenantId: randomUUID(),
+    tenantSlug: 'catalog',
+    async graphql(query, params) {
+      requests.push({ query, params });
+      if (requests.length === 1) throw new Error('Response interrupted');
+      return { createProductAttributeOption: true };
+    }
+  };
+  const input = { attributeId: randomUUID(), code: ' large ', label: ' Большой ', position: 2 };
+  const key = randomUUID();
+  await assert.rejects(createProductAttributeOption(session, input, 'ru', key), /interrupted/);
+  assert.equal(await createProductAttributeOption(session, input, 'ru', key), true);
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(requests[0].params.idempotencyKey, key);
+  assert.equal(requests[0].params.locale, 'ru');
+  assert.equal(requests[0].params.input.code, 'large');
+  assert.equal(requests[0].params.input.label, 'Большой');
+  await assert.rejects(createProductAttributeOption(session, input, 'ru', 'invalid'), /attempt key/);
+  assert.equal(requests.length, 2);
+});

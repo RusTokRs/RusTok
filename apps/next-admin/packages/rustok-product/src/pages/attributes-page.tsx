@@ -133,7 +133,11 @@ function AttributeWorkspace({ session, attributeId, optionId, invalidSelection, 
             <CardContent>
               <AttributesTable
                 attributes={attributes}
-                onCreateOption={write(createProductAttributeOption)}
+                retryScope={JSON.stringify([session.tenantId, session.actorId, session.expectedSessionId, locale])}
+                onCreateOption={async (payload, attemptKey) => {
+                  await createProductAttributeOption(opts, payload, locale, attemptKey);
+                  reload();
+                }}
               />
             </CardContent>
           </Card>
