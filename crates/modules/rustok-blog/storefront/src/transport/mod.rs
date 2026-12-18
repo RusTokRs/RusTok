@@ -1,8 +1,9 @@
 #[cfg(feature = "ssr")]
 pub async fn fetch_category_directory(
     locale: &str,
+    root_only: bool,
 ) -> Result<Vec<rustok_blog::BlogCategoryDirectoryEntry>, leptos::prelude::ServerFnError> {
-    native_server_adapter::read_category_directory(locale).await
+    native_server_adapter::read_category_directory(locale, root_only).await
 }
 
 #[cfg(feature = "ssr")]

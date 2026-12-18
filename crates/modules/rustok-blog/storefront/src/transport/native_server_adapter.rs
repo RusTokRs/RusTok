@@ -271,6 +271,7 @@ async fn fetch_storefront_blog_server(
 #[cfg(feature = "ssr")]
 pub(super) async fn read_category_directory(
     locale: &str,
+    root_only: bool,
 ) -> Result<Vec<rustok_blog::BlogCategoryDirectoryEntry>, ServerFnError> {
     use rustok_api::{AuthContext, HostRuntimeContext, RequestContext, TenantContext};
     use rustok_core::events::TransactionalEventBus;
@@ -300,7 +301,7 @@ pub(super) async fn read_category_directory(
     let event_bus = host.shared_get::<TransactionalEventBus>().ok_or_else(public_internal_error)?;
     rustok_blog::CategoryService::new(host.db_clone(), event_bus)
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
-        .public_directory(tenant.id, locale)
+        .public_directory(tenant.id, locale, root_only)
         .await
         .map_err(public_blog_error)
 }

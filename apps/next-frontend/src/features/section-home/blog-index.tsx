@@ -72,21 +72,22 @@ const loadEditorialFeed = cache(async (tenantId: string | null, tenantSlug: stri
     .then(({ items }) => items, () => null);
 });
 
-const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: string) => {
+const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: string, rootOnly: boolean) => {
   if (!tenantSlug) return null;
-  return fetchBlogCategoryDirectory(storefrontGraphql, tenantSlug, locale).catch(() => null);
+  return fetchBlogCategoryDirectory(storefrontGraphql, tenantSlug, locale, rootOnly).catch(() => null);
 });
 
 async function BlogEditorialSlotData({
-  tenantId, tenantSlug, ...input
+  tenantId, tenantSlug, rootCategoriesOnly, ...input
 }: Omit<React.ComponentProps<typeof BlogEditorialSection>, "posts" | "directory"> & {
   tenantId: string | null;
   tenantSlug: string | null;
+  rootCategoriesOnly: boolean;
 }) {
   // A categories-only artifact never reads posts, and the article slots
   // share one request-local feed independently of the directory.
   const posts = input.section === "categories" ? null : await loadEditorialFeed(tenantId, tenantSlug, input.locale);
-  const directory = input.section === "categories" ? await loadEditorialDirectory(tenantSlug, input.locale) : null;
+  const directory = input.section === "categories" ? await loadEditorialDirectory(tenantSlug, input.locale, rootCategoriesOnly) : null;
   return <BlogEditorialSection {...input} posts={posts} directory={directory} />;
 }
 
@@ -246,9 +247,9 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       <Suspense fallback={null}>
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
           fallback={archive} unavailable={archive}
-          blogEditorial={({ slots, latestLimit }) => {
+          blogEditorial={({ slots, latestLimit, rootCategoriesOnly }) => {
             const shared = {
-              tenantId, tenantSlug, locale, indexHref, latestLimit,
+              tenantId, tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly,
               showFeatured: slots.includes("featured-v1"),
               showCategories: slots.includes("categories-v1"),
               showLatest: slots.includes("latest-v1"),

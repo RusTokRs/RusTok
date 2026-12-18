@@ -547,7 +547,7 @@ test("editorial Blog plans admit only unique empty slots in this landing", () =>
     <div data-rustok-blog-editorial="categories-v1"></div>
     <div data-rustok-blog-editorial="featured-v1"></div>
     <div data-rustok-blog-editorial="categories-v1"></div>
-  `), { slots: ["categories-v1", "featured-v1"], latestLimit: null });
+  `), { slots: ["categories-v1", "featured-v1"], latestLimit: null, rootCategoriesOnly: false });
 });
 
 
@@ -556,10 +556,21 @@ test("only the first live latest articles slot selects the bounded count", () =>
     <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="1">not a live slot</div>
     <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="3"></div>
     <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="5"></div>
-  `), { slots: ["latest-v1"], latestLimit: 3 });
+  `), { slots: ["latest-v1"], latestLimit: 3, rootCategoriesOnly: false });
   for (const value of ["", "auto", "0", "50", "2x", " 5", "5\n"]) {
     assert.deepEqual(readBlogEditorialPlan(
       `<div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="${value}"></div>`,
-    ), { slots: ["latest-v1"], latestLimit: null });
+    ), { slots: ["latest-v1"], latestLimit: null, rootCategoriesOnly: false });
   }
+});
+
+test("only the first live category slot selects the directory depth", () => {
+  assert.deepEqual(readBlogEditorialPlan(`
+    <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="all">not a live slot</div>
+    <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="roots"></div>
+    <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="all"></div>
+  `), { slots: ["categories-v1"], latestLimit: null, rootCategoriesOnly: true });
+  assert.deepEqual(readBlogEditorialPlan(
+    '<div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="invalid"></div>',
+  ), { slots: ["categories-v1"], latestLimit: null, rootCategoriesOnly: false });
 });

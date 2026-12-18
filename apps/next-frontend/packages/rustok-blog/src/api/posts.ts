@@ -393,11 +393,17 @@ export async function fetchBlogCategoryDirectory(
   graphql: BlogGraphqlExecutor,
   tenantSlug: string,
   locale: string,
+  rootOnly = false,
 ): Promise<BlogCategoryDirectoryEntry[]> {
   const response = await graphql<{
     storefrontBlogCategoryDirectory: BlogCategoryDirectoryEntry[];
   }, { locale: string }>({
-    query: `
+    // The default request remains compatible with deployments predating the optional filter.
+    query: rootOnly ? `
+      query BlogStorefrontRootCategories($locale: String!) {
+        storefrontBlogCategoryDirectory(locale: $locale, rootOnly: true) { id name effectiveLocale }
+      }
+    ` : `
       query BlogStorefrontCategoryDirectory($locale: String!) {
         storefrontBlogCategoryDirectory(locale: $locale) { id name effectiveLocale }
       }

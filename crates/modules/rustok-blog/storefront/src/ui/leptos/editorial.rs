@@ -13,13 +13,15 @@ pub fn BlogEditorialContent(
     categories: Option<&'static str>,
     latest: Option<&'static str>,
     latest_limit: Option<usize>,
+    root_categories_only: bool,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
     let directory_locale = locale.clone();
     let directory_index = index_href.clone();
     let directory = categories.map(|slot| view! {
-        <EditorialDirectory marker=slot locale=directory_locale index_href=directory_index show_search=latest.is_none() />
+        <EditorialDirectory marker=slot locale=directory_locale index_href=directory_index
+            show_search=latest.is_none() root_only=root_categories_only />
     });
     view! {
         {directory}
@@ -88,6 +90,7 @@ fn EditorialDirectory(
     locale: String,
     index_href: String,
     show_search: bool,
+    root_only: bool,
 ) -> impl IntoView {
     view! {
         <Suspense fallback=|| ()>
@@ -95,7 +98,7 @@ fn EditorialDirectory(
                 let locale = locale.clone();
                 let index_href = index_href.clone();
                 Suspend::new(async move {
-                    let content = match transport::fetch_category_directory(&locale).await {
+                    let content = match transport::fetch_category_directory(&locale, root_only).await {
                         Ok(entries) if !entries.is_empty() => {
                             let items = entries.into_iter().map(|entry| {
                                 let href = core::editorial::category_href(&index_href, &entry.id.to_string());

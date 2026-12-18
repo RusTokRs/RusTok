@@ -2134,7 +2134,7 @@ fn PagesFlyBuilder(
             }
             #[cfg(not(target_arch = "wasm32"))]
             if shop_catalog || section_blocks.blog_editorial {
-                use crate::blog_editorial_settings::blog_latest_settings;
+                use crate::blog_editorial_settings::blog_editorial_settings;
                 use crate::shop_catalog_settings::{ShopCategoryDirectory, shop_new_products_settings};
                 let category_locale = document_locale.clone();
                 let directory = use_context::<ShopCategoryDirectory>().filter(|_| shop_catalog && can_edit);
@@ -2157,7 +2157,7 @@ fn PagesFlyBuilder(
                 ));
                 provide_context(rustok_page_builder_admin::editor::SsrInspectorPropertySection(
                     Arc::new(move |controller, editable, locale| {
-                        let blog = section_blocks.blog_editorial.then(|| blog_latest_settings(controller, editable, locale));
+                        let blog = section_blocks.blog_editorial.then(|| blog_editorial_settings(controller, editable, locale));
                         let shop = shop_catalog.then(|| shop_new_products_settings(controller, editable, locale, categories));
                         view! { {blog}{shop} }.into_any()
                     }),

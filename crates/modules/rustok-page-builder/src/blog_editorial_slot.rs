@@ -4,6 +4,35 @@ pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
 
 pub const BLOG_LATEST_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-latest-limit";
 
+pub const BLOG_CATEGORY_DEPTH_ATTRIBUTE: &str = "data-rustok-blog-category-depth";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlogCategoryDepth {
+    #[default]
+    All,
+    Roots,
+}
+
+impl BlogCategoryDepth {
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Roots => "roots",
+        }
+    }
+
+    pub fn from_attribute(value: Option<&str>) -> Self {
+        match value {
+            Some("roots") => Self::Roots,
+            _ => Self::All,
+        }
+    }
+
+    pub const fn root_only(self) -> bool {
+        matches!(self, Self::Roots)
+    }
+}
+
 /// Bounded by the editorial feed (six published posts with one reserved
 /// when a featured slot is present). Existing and unknown settings are Auto.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

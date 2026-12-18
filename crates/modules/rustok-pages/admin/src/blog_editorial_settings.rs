@@ -1,17 +1,35 @@
-//! Draft-only inspector for the bounded public Blog list size.
+//! Draft-only inspector for presentation options in public Blog slots.
 use crate::i18n::t;
 use leptos::prelude::*;
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_EDITORIAL_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BlogEditorialSlot, BlogLatestLimit,
+    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
+    BlogCategoryDepth, BlogEditorialSlot, BlogLatestLimit,
 };
 use rustok_page_builder_admin::AdminCanvasController;
 use rustok_ui_leptos::{Button, ButtonVariant, Select, SelectOption, Size};
 
-pub(crate) fn blog_latest_settings(
+pub(crate) fn blog_editorial_settings(
     controller: &AdminCanvasController,
     can_edit: bool,
     locale: Option<&str>,
 ) -> AnyView {
+    let latest = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Latest);
+    let categories =
+        blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Categories);
+    view! { {latest}{categories} }.into_any()
+}
+
+fn blog_slot_settings(
+    controller: &AdminCanvasController,
+    can_edit: bool,
+    locale: Option<&str>,
+    slot: BlogEditorialSlot,
+) -> AnyView {
+    let attribute = match slot {
+        BlogEditorialSlot::Latest => BLOG_LATEST_LIMIT_ATTRIBUTE,
+        BlogEditorialSlot::Categories => BLOG_CATEGORY_DEPTH_ATTRIBUTE,
+        BlogEditorialSlot::Featured => return ().into_any(),
+    };
     let document = controller.editor().document();
     let blocks = controller
         .layer_items()
@@ -26,75 +44,123 @@ pub(crate) fn blog_latest_settings(
                     .get("content")
                     .and_then(serde_json::Value::as_str)
                     .is_some_and(|content| !content.trim().is_empty())
+                || component
+                    .attributes
+                    .get(BLOG_EDITORIAL_ATTRIBUTE)?
+                    .as_str()?
+                    != slot.marker()
             {
                 return None;
             }
-            let marker = component
+            let raw = component
                 .attributes
-                .get(BLOG_EDITORIAL_ATTRIBUTE)?
-                .as_str()?;
-            if BlogEditorialSlot::from_marker(marker) != Some(BlogEditorialSlot::Latest) {
-                return None;
-            }
-            let raw_limit = component
-                .attributes
-                .get(BLOG_LATEST_LIMIT_ATTRIBUTE)
+                .get(attribute)
                 .and_then(serde_json::Value::as_str);
-            Some((
-                item.id,
-                BlogLatestLimit::from_attribute(raw_limit),
-                item.is_locked,
-            ))
+            let selected = match slot {
+                BlogEditorialSlot::Latest => BlogLatestLimit::from_attribute(raw).marker(),
+                BlogEditorialSlot::Categories => BlogCategoryDepth::from_attribute(raw).marker(),
+                BlogEditorialSlot::Featured => return None,
+            };
+            Some((item.id, selected, item.is_locked))
         })
         .collect::<Vec<_>>();
     if blocks.is_empty() {
         return ().into_any();
     }
-    let title = t(
-        locale,
-        "pages-builder-blog-latest-settings",
-        "Latest articles settings",
-    );
-    let count = t(
-        locale,
-        "pages-builder-blog-latest-count",
-        "Maximum number of articles",
-    );
-    let automatic = t(locale, "pages-builder-blog-latest-auto", "Automatic");
-    let apply = t(locale, "pages-builder-blog-latest-apply", "Apply count");
-    let help = t(
-        locale,
-        "pages-builder-blog-latest-count-help",
-        "Applies after publishing the Blog homepage. Automatic shows up to six articles, or five when a featured story is displayed.",
-    );
-    let options = StoredValue::new(
-        BlogLatestLimit::ALL
-            .into_iter()
-            .map(|limit| {
-                let label = limit
-                    .count()
-                    .map_or_else(|| automatic.clone(), |count| count.to_string());
-                SelectOption::new(limit.marker(), label)
-            })
-            .collect::<Vec<_>>(),
-    );
+
+    let (title, label, apply, help, options) = match slot {
+        BlogEditorialSlot::Latest => {
+            let automatic = t(locale, "pages-builder-blog-latest-auto", "Automatic");
+            let options = BlogLatestLimit::ALL
+                .into_iter()
+                .map(|limit| {
+                    let label = limit
+                        .count()
+                        .map_or_else(|| automatic.clone(), |count| count.to_string());
+                    SelectOption::new(limit.marker(), label)
+                })
+                .collect::<Vec<_>>();
+            (
+                t(
+                    locale,
+                    "pages-builder-blog-latest-settings",
+                    "Latest articles settings",
+                ),
+                t(
+                    locale,
+                    "pages-builder-blog-latest-count",
+                    "Maximum number of articles",
+                ),
+                t(locale, "pages-builder-blog-latest-apply", "Apply count"),
+                t(
+                    locale,
+                    "pages-builder-blog-latest-count-help",
+                    "Applies after publishing the Blog homepage. Automatic shows up to six articles, or five when a featured story is displayed.",
+                ),
+                options,
+            )
+        }
+        BlogEditorialSlot::Categories => (
+            t(
+                locale,
+                "pages-builder-blog-categories-settings",
+                "Blog categories settings",
+            ),
+            t(
+                locale,
+                "pages-builder-blog-category-depth",
+                "Category depth",
+            ),
+            t(
+                locale,
+                "pages-builder-blog-category-depth-apply",
+                "Apply depth",
+            ),
+            t(
+                locale,
+                "pages-builder-blog-category-depth-help",
+                "Applies after publishing the Blog homepage. Top-level only hides subcategories from this block, not from the archive.",
+            ),
+            vec![
+                SelectOption::new(
+                    BlogCategoryDepth::All.marker(),
+                    t(
+                        locale,
+                        "pages-builder-blog-category-depth-all",
+                        "All levels",
+                    ),
+                ),
+                SelectOption::new(
+                    BlogCategoryDepth::Roots.marker(),
+                    t(
+                        locale,
+                        "pages-builder-blog-category-depth-roots",
+                        "Top-level only",
+                    ),
+                ),
+            ],
+        ),
+        BlogEditorialSlot::Featured => return ().into_any(),
+    };
+    let options = StoredValue::new(options);
     view! {
-        <section class="space-y-2 rounded border border-border p-2" data-pages-blog-latest-settings="true">
+        <section class="space-y-2 rounded border border-border p-2" data-pages-blog-editorial-settings=slot.marker()
+            data-pages-blog-latest-settings={(slot == BlogEditorialSlot::Latest).then_some("true")}>
             <h3 class="text-sm font-semibold">{title}</h3>
             <p class="text-xs text-muted-foreground">{help}</p>
-            {blocks.into_iter().enumerate().map(|(index, (id, limit, locked))| {
-                let label = format!("{} ({})", count, index + 1);
+            {blocks.into_iter().enumerate().map(|(index, (id, selected, locked))| {
+                let label = format!("{} ({})", label, index + 1);
                 let apply_label = apply.clone();
                 let disabled = !can_edit || locked;
                 view! {
                     <form class="grid gap-2 border-t border-border py-2" data-fly-intent-form="patch_component_property">
                         <input type="hidden" name="component_id" value=id />
                         <input type="hidden" name="kind" value="attribute" />
-                        <input type="hidden" name="name" value=BLOG_LATEST_LIMIT_ATTRIBUTE />
+                        <input type="hidden" name="name" value=attribute />
                         <label class="grid gap-1 text-xs">
                             <span>{label}</span>
                             <Select name="value" size=Size::Sm options=Signal::derive(move || options.get_value())
-                                default_value=limit.marker() disabled=disabled required=true />
+                                default_value=selected disabled=disabled required=true />
                         </label>
                         <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
                             class="w-fit" disabled=disabled>{apply_label}</Button>
@@ -113,25 +179,51 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn saves_a_bounded_count_without_changing_the_slot_marker() {
-        let block = BlogEditorialSlot::Latest.section(Some("recent"), "Latest");
+    fn saves_latest_count_and_category_depth_without_changing_slot_markers() {
+        let latest = BlogEditorialSlot::Latest.section(Some("recent"), "Latest");
+        let categories = BlogEditorialSlot::Categories.section(Some("categories"), "Categories");
         let mut controller = AdminCanvasController::new(
             "home",
             "revision-1",
             json!({
                 "pages": [{ "id": "home", "component": {
-                    "id": "root", "type": "wrapper", "components": [block],
+                    "id": "root", "type": "wrapper", "components": [latest, categories],
                 }}],
             }),
         )
         .unwrap();
-        for limit in [BlogLatestLimit::Three, BlogLatestLimit::Auto] {
+        for (id, slot, attribute, value) in [
+            (
+                "recent-data",
+                BlogEditorialSlot::Latest,
+                BLOG_LATEST_LIMIT_ATTRIBUTE,
+                BlogLatestLimit::Three.marker(),
+            ),
+            (
+                "recent-data",
+                BlogEditorialSlot::Latest,
+                BLOG_LATEST_LIMIT_ATTRIBUTE,
+                BlogLatestLimit::Auto.marker(),
+            ),
+            (
+                "categories-data",
+                BlogEditorialSlot::Categories,
+                BLOG_CATEGORY_DEPTH_ATTRIBUTE,
+                BlogCategoryDepth::Roots.marker(),
+            ),
+            (
+                "categories-data",
+                BlogEditorialSlot::Categories,
+                BLOG_CATEGORY_DEPTH_ATTRIBUTE,
+                BlogCategoryDepth::All.marker(),
+            ),
+        ] {
             let intent = BrowserIntentEnvelope::patch_component_property(
                 "pages-test",
-                "recent-data",
+                id,
                 "attribute",
-                BLOG_LATEST_LIMIT_ATTRIBUTE,
-                limit.marker(),
+                attribute,
+                value,
                 false,
             )
             .with_page_context(
@@ -140,19 +232,12 @@ mod tests {
                 Some(controller.editor().revision().project_hash.hex()),
             );
             dispatch_browser_intent(&mut controller, intent).unwrap();
-            let component = controller
-                .editor()
-                .document()
-                .component("recent-data")
-                .unwrap();
+            let component = controller.editor().document().component(id).unwrap();
             assert_eq!(
                 component.attributes[BLOG_EDITORIAL_ATTRIBUTE].as_str(),
-                Some("latest-v1")
+                Some(slot.marker())
             );
-            assert_eq!(
-                component.attributes[BLOG_LATEST_LIMIT_ATTRIBUTE].as_str(),
-                Some(limit.marker())
-            );
+            assert_eq!(component.attributes[attribute].as_str(), Some(value));
         }
     }
 }

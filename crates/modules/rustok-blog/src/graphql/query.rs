@@ -491,6 +491,7 @@ impl BlogQuery {
         &self,
         ctx: &Context<'_>,
         locale: Option<String>,
+        root_only: Option<bool>,
     ) -> Result<Vec<GqlBlogCategoryDirectoryEntry>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let tenant = ctx.data::<TenantContext>()?;
@@ -505,7 +506,7 @@ impl BlogQuery {
             ctx.data::<TransactionalEventBus>()?.clone(),
         );
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
-        service.public_directory(tenant_id, &locale).await
+        service.public_directory(tenant_id, &locale, root_only.unwrap_or(false)).await
             .map(|rows| rows.into_iter().map(Into::into).collect())
             .map_err(crate::error::public::to_graphql_error)
     }

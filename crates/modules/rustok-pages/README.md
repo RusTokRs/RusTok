@@ -433,12 +433,16 @@ category in the Fly block palette. It is available when Blog is enabled for
 the tenant. Both insertion and drag-and-drop create complete editable sections.
 Set the size of **Latest articles** in the inspector: Automatic or a maximum of
 1–5 articles. Automatic keeps the existing six-post feed behavior, with one
-article reserved when a featured story is shown.
+article reserved when a featured story is shown. In **Blog categories
+settings**, choose **All levels** (the default for existing pages) or
+**Top-level only**. Publish the page to apply the inspector settings. The
+category depth does not affect the archive or its filters.
 
 The starter stores no Blog posts or category snapshots. Its story slots use
 the first page of published Blog content and honor Blog’s pinned-first ranking.
-The category slot reads the complete, tenant-scoped public Blog directory in
-taxonomy order, including categories with no posts. Category reads are
+The category slot reads the tenant-scoped public Blog directory in taxonomy
+order, including categories with no posts, optionally restricted to root
+categories. Category reads are
 independent of the story slots. Sections are independently removable. If the
 same slot occurs more than once, only the first valid empty slot is rendered.
 The existing admin Blog widget preview remains a separate authenticated path;

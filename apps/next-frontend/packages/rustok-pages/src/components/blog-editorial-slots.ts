@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 // Published artifact wire markers; mirrored by the canonical Rust slot contract.
 export const BLOG_EDITORIAL_ATTRIBUTE = "data-rustok-blog-editorial";
+export const BLOG_CATEGORY_DEPTH_ATTRIBUTE = "data-rustok-blog-category-depth";
 export const BLOG_LATEST_LIMIT_ATTRIBUTE = "data-rustok-blog-latest-limit";
 export const BLOG_EDITORIAL_SLOTS = ["featured-v1", "categories-v1", "latest-v1"] as const;
 export type BlogEditorialSlot = (typeof BLOG_EDITORIAL_SLOTS)[number];
@@ -14,6 +15,7 @@ export type BlogEditorialContent = Partial<Record<BlogEditorialSlot, ReactNode>>
 export interface BlogEditorialPlan {
   slots: BlogEditorialSlot[];
   latestLimit: number | null;
+  rootCategoriesOnly: boolean;
 }
 export type BlogEditorialRenderer = (plan: BlogEditorialPlan) => BlogEditorialContent;
 
