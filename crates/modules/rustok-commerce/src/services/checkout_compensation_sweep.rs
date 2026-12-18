@@ -12,7 +12,8 @@ use crate::entities::checkout_operation;
 
 use super::{
     CheckoutCompensationError, CheckoutCompensationService, CheckoutOperationError,
-    CheckoutOperationJournal, CheckoutOperationStatus, MAX_CHECKOUT_COMPENSATION_ATTEMPTS,
+    CheckoutOperationJournal, CheckoutOperationStatus,
+    checkout_operation::compensation_attempts_exhausted,
 };
 
 const DEFAULT_SWEEP_LIMIT: u64 = 25;
@@ -37,7 +38,7 @@ pub struct CheckoutCompensationSweepReport {
     pub retryable: usize,
     pub manual_reconciliation: usize,
     /// Operations parked by this sweep because their compensation attempts were
-    /// exhausted (`attempt_count >= MAX_CHECKOUT_COMPENSATION_ATTEMPTS`). They
+    /// exhausted and no operator-authorized retry remained. They
     /// are counted apart from `manual_reconciliation` because the park decision
     /// was made by the sweep cap, not by a `ManualReconciliation` failure.
     pub exhausted: usize,
@@ -119,7 +120,7 @@ impl CheckoutCompensationSweepService {
             ..Default::default()
         };
         for operation in candidates {
-            if operation.attempt_count >= MAX_CHECKOUT_COMPENSATION_ATTEMPTS {
+            if compensation_attempts_exhausted(&operation) {
                 // A cart must not stay in an endless retry loop: park the
                 // operation for an operator instead of claiming it again. Both
                 // compensation states are parkable, so a worker that died with
@@ -151,7 +152,9 @@ impl CheckoutCompensationSweepService {
                 }
                 continue;
             }
-            let lease_owner = format!("checkout-compensation:{}:{}", worker_id, operation.id);
+            // The same administrator or worker can reclaim an expired row.
+            // Its previous invocation must not settle or park the new claim.
+            let lease_owner = format!("checkout-compensation:{}", Uuid::new_v4());
             match self
                 .compensation
                 .compensate(tenant_id, actor_id, operation.id, lease_owner)

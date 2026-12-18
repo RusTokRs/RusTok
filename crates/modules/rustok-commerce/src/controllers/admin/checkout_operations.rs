@@ -215,7 +215,7 @@ pub struct AdminCheckoutCompensationSweepResponse {
 ///
 /// Which fields are mandatory depends on `action`, and the rules live next to
 /// the action in `CheckoutReconciliationAction`: `attest_external` needs
-/// `outcome` + `evidence_ref`, `write_off` needs `second_approver_id`,
+/// `outcome` + `evidence_ref`. `write_off` needs a recorded independent approval;
 /// `refund_partial` needs `amount`, and every other field is rejected when it
 /// does not belong to the action.
 #[derive(Clone, Debug, Deserialize, ToSchema)]
@@ -227,8 +227,12 @@ pub struct AdminCheckoutReconciliationActionInput {
     pub outcome: Option<CheckoutReconciliationOutcome>,
     /// Out-of-band artefact reference for `attest_external`.
     pub evidence_ref: Option<String>,
-    /// Second approver for `write_off`; must differ from the calling operator.
+    /// Claimed second approver. This field does not authorize `write_off`.
     pub second_approver_id: Option<Uuid>,
+    /// Intended executor when a second administrator submits `approve_write_off`.
+    pub write_off_operator_id: Option<Uuid>,
+    /// Decision ID returned by `approve_write_off`, required by `write_off`.
+    pub write_off_approval_id: Option<Uuid>,
     /// Refund amount for `refund_partial`.
     pub amount: Option<Decimal>,
 }
@@ -248,6 +252,10 @@ pub struct AdminCheckoutReconciliationActionResponse {
     pub refund_id: Option<Uuid>,
     pub refund_status: Option<String>,
     pub created_at: DateTime<FixedOffset>,
+    /// Present on listed write-off approvals only. A hint for this caller, not
+    /// authorization: write-off always rechecks the current park.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub write_off_actionable: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, ToSchema, IntoParams)]
@@ -458,24 +466,24 @@ pub async fn list_checkout_operations(
             ..Default::default()
         },
     );
-    let operations = crate::CheckoutOperationJournal::new(runtime.db_clone(), runtime.event_bus())
-        .list_by_status(
-            tenant.id,
-            query.status.as_deref(),
-            query.limit.unwrap_or(50),
+    let operations = crate::services::list_checkout_operations_by_status(
+        &runtime.db_clone(),
+        tenant.id,
+        query.status.as_deref(),
+        query.limit.unwrap_or(50),
+    )
+    .await
+    .map_err(|error| {
+        map_operation_error(
+            AdminCheckoutOperationErrorContext::new(
+                tenant.id,
+                auth.user_id,
+                None,
+                "list_checkout_operations",
+            ),
+            error,
         )
-        .await
-        .map_err(|error| {
-            map_operation_error(
-                AdminCheckoutOperationErrorContext::new(
-                    tenant.id,
-                    auth.user_id,
-                    None,
-                    "list_checkout_operations",
-                ),
-                error,
-            )
-        })?;
+    })?;
     Ok(Json(operations.into_iter().map(map_operation).collect()))
 }
 
@@ -489,7 +497,7 @@ pub async fn list_checkout_operations(
         (status = 201, description = "Reconciliation action recorded", body = AdminCheckoutReconciliationActionResponse),
         (status = 400, description = "Invalid request"), (status = 401, description = "Unauthorized"),
         (status = 403, description = "Forbidden"), (status = 404, description = "Checkout operation not found"),
-        (status = 409, description = "Checkout operation is not parked in reconciliation_required"),
+        (status = 409, description = "Checkout state conflicts or write-off lacks verified approval"),
         (status = 502, description = "Payment owner rejected the reconciliation step")
     )
 )]
@@ -560,6 +568,8 @@ pub async fn execute_checkout_reconciliation_action(
                 outcome: input.outcome,
                 evidence_ref: input.evidence_ref,
                 second_approver_id: input.second_approver_id,
+                write_off_operator_id: input.write_off_operator_id,
+                write_off_approval_id: input.write_off_approval_id,
                 amount: input.amount,
             },
         )
@@ -576,7 +586,7 @@ pub async fn execute_checkout_reconciliation_action(
             )
         })?;
     log_admin_checkout_reconciliation_recorded(tenant.id, auth.user_id, &record);
-    Ok((StatusCode::CREATED, Json(map_reconciliation_action(record))))
+    Ok((StatusCode::CREATED, Json(map_reconciliation_action(record, None))))
 }
 
 #[utoipa::path(
@@ -623,14 +633,15 @@ pub async fn list_checkout_reconciliation_actions(
             ..Default::default()
         },
     );
-    let actions = CheckoutReconciliationService::new(
-        runtime.db_clone(),
-        runtime.event_bus(),
-        runtime.payment_admin_read_port(),
-        runtime.payment_admin_refund_command_port(),
-        runtime.payment_admin_collection_command_port(),
+    let actions = crate::services::read_reconciliation_actions_for_operator(
+        &runtime.db_clone(),
+        tenant.id,
+        id,
+        query.limit.unwrap_or(50),
+        ensure_permissions(&auth, &[Permission::ORDERS_MANAGE], "orders:manage required")
+            .is_ok()
+            .then_some(auth.user_id),
     )
-    .list_actions(tenant.id, id, query.limit.unwrap_or(50))
     .await
     .map_err(|error| {
         map_reconciliation_error(
@@ -644,7 +655,9 @@ pub async fn list_checkout_reconciliation_actions(
         )
     })?;
     Ok(Json(
-        actions.into_iter().map(map_reconciliation_action).collect(),
+        actions.into_iter()
+            .map(|(record, actionable)| map_reconciliation_action(record, actionable))
+            .collect(),
     ))
 }
 
@@ -763,6 +776,7 @@ fn map_operation(
 
 fn map_reconciliation_action(
     action: crate::entities::checkout_reconciliation_action::Model,
+    write_off_actionable: Option<bool>,
 ) -> AdminCheckoutReconciliationActionResponse {
     AdminCheckoutReconciliationActionResponse {
         id: action.id,
@@ -778,6 +792,7 @@ fn map_reconciliation_action(
         refund_id: action.refund_id,
         refund_status: action.refund_status,
         created_at: action.created_at,
+        write_off_actionable,
     }
 }
 
@@ -890,6 +905,15 @@ fn reconciliation_error_policy(
                 "checkout_reconciliation_conflict",
                 "Checkout reconciliation cannot proceed from the current state",
                 "conflict",
+            ),
+            "rustok_commerce.checkout_reconciliation",
+        ),
+        CheckoutReconciliationError::WriteOffApprovalRequired => (
+            (
+                StatusCode::CONFLICT,
+                "checkout_write_off_approval_required",
+                "Checkout write-off requires independently verified approval",
+                "write_off_approval_required",
             ),
             "rustok_commerce.checkout_reconciliation",
         ),

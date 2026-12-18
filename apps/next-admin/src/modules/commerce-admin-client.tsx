@@ -2,6 +2,7 @@
 
 import {
   CartPromotionsTemplate,
+  CheckoutReconciliationTemplate,
   OrderChangesTemplate,
   ReturnDecisionsTemplate,
   ShippingProfilesTemplate,
@@ -31,4 +32,8 @@ export function OrderChangesClient() {
 
 export function ReturnDecisionsClient() {
   return <CommerceWorkspace Template={ReturnDecisionsTemplate} />;
+}
+
+export function CheckoutReconciliationClient() {
+  return <CommerceWorkspace Template={CheckoutReconciliationTemplate} />;
 }

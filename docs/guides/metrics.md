@@ -238,7 +238,7 @@ Track the operator reconciliation queue and the checkout execution admission con
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
 | `rustok_checkout_reconciliation_parked_total` | Counter | `reason` | Operations parked for operator reconciliation, by bounded reason (`manual_reconciliation`, `attempts_exhausted`) |
-| `rustok_checkout_reconciliation_actions_total` | Counter | `action`, `result` | Operator reconciliation actions, by the closed action registry (`refund_full`, `refund_partial`, `void_authorization`, `write_off`, `attest_external`, `retry_compensation`) and the closed result vocabulary (`succeeded`, `rejected`, `conflict`, `payment_owner`, `close_after_money_moved`, `storage_error`) |
+| `rustok_checkout_reconciliation_actions_total` | Counter | `action`, `result` | Operator reconciliation actions, by the closed action registry (`refund_full`, `refund_partial`, `void_authorization`, `approve_write_off`, `write_off`, `attest_external`, `retry_compensation`) and the closed result vocabulary (`succeeded`, `rejected`, `conflict`, `payment_owner`, `close_after_money_moved`, `storage_error`) |
 | `rustok_payment_provider_execution_admission_refused_total` | Counter | `operation`, `reason` | Provider executions refused by the checkout admission contract; `reason` is the bounded refusal code (`checkout_admission_settling`, `checkout_admission_closed`, `checkout_admission_unavailable`, `checkout_admission_epoch_mismatch`, `checkout_admission_effect_unknown`) and `operation` is the bounded effect class the gate decided on (`extending`, `unwinding`, `unknown`) |
 
 The admission counter never carries the raw journal operation string: an operation outside the

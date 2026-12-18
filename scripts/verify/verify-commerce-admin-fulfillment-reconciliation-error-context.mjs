@@ -400,7 +400,7 @@ for (const [value, label] of [
   ['.route("/{id}/retry-local", post(retry_local_persistence))', 'retry-local route'],
   ['.route("/{id}/retry-create-label", post(retry_create_label))', 'retry-label route'],
   ['FulfillmentProviderOperationRecovery::new(runtime.db_clone())', 'recovery owner construction'],
-  ['FulfillmentReconciliationService::new(runtime.db_clone())', 'local reconciliation construction'],
+  ['FulfillmentReconciliationService::new(runtime.fulfillment_admin_command_port())', 'local reconciliation uses the selected owner command port'],
   ['FulfillmentCreateLabelRecoveryService::new(runtime.db_clone())', 'label recovery construction'],
   ['.with_provider_registry(runtime.fulfillment_provider_registry())', 'provider registry composition'],
   ['input.limit.unwrap_or(100)', 'bounded input limit'],

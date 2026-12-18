@@ -1,7 +1,7 @@
 //! Commerce journal integration for embedded Inventory release on Order cancellation.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -11,8 +11,8 @@ use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::reservation_cancellation::{
-    release_adopted_checkout_in_tx, require_no_active_order_line_reservations,
-    verify_checkout_adoptions_in_tx,
+    release_adopted_checkout_in_tx, release_compensating_checkout_in_tx,
+    require_no_active_order_line_reservations, verify_checkout_adoptions_in_tx,
 };
 use rustok_inventory_ports::{
     InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
@@ -252,6 +252,7 @@ impl LocalOrderCancellationEffect for MountedCheckoutCancellationEffect<'_> {
 }
 
 const COMPENSATION_ATTEMPT_CLAIM: &str = "checkout:order-compensation-attempt:";
+pub(super) const COMPENSATION_ATTEMPT_CHANGED: &str = "checkout.order_compensation_attempt_changed";
 
 pub(super) fn compensation_attempt_claim(attempt: i32) -> String {
     format!("{COMPENSATION_ATTEMPT_CLAIM}{attempt}")
@@ -329,15 +330,7 @@ impl CompensatingCheckoutInventoryEffect {
             .await
             .map_err(storage)?
             .ok_or_else(unverified)?;
-        if operation.status != "compensating"
-            || operation.execution_admission != "settling"
-            || operation.attempt_count != attempt
-            || !operation
-                .lease_expires_at
-                .is_some_and(|deadline| deadline > Utc::now())
-        {
-            return Err(compensation_lease_changed());
-        }
+        require_current_compensation_attempt(&operation, attempt)?;
         if operation.order_id.is_some_and(|id| id != order.order_id)
             || operation.inventory_cancelled_at.is_some()
             || !matches!(
@@ -382,7 +375,11 @@ impl CompensatingCheckoutInventoryEffect {
             if rows.iter().any(|row| row.order_line_item_id.is_some()) {
                 return Err(unverified());
             }
-            return require_no_active_order_line_reservations(txn, context, &line_ids).await;
+            require_no_active_order_line_reservations(txn, context, &line_ids).await?;
+            remaining_release_budget(context, started)?;
+            lock_current_compensation_attempt(txn, &operation, attempt).await?;
+            remaining_release_budget(context, started)?;
+            return Ok(());
         }
         if rows.len() > MAX_RESERVATION_ADOPTION_ITEMS
             || operation.snapshot_hash.as_deref().is_some_and(|hash| {
@@ -403,26 +400,26 @@ impl CompensatingCheckoutInventoryEffect {
                 .map(|line| (line.id, line.variant_id, line.quantity, &line.metadata)),
         )
         .map_err(|_| unverified())?;
-        let (rows, items) = recover_adoption_checkpoints_in_tx(
+        let (batch, cart_bound) = recover_adoption_checkpoints_in_tx(
             txn, context, &operation, order, rows, &bindings, started,
         )
         .await?;
-        if rows.is_empty() {
-            // Stock proven still Cart-bound is released by the existing Cart-line
-            // path after Order cancellation. There is no Order release to fence.
-            return require_no_active_order_line_reservations(txn, context, &line_ids).await;
-        }
         release_and_checkpoint_in_tx(
             txn,
             &self.events,
             context,
             order,
             &operation,
-            rows,
-            items,
+            batch,
+            Some(&cart_bound),
             started,
         )
         .await?;
+
+        // Acquire the checkout lock after the Inventory locks, consistent with
+        // the stock-writing path. Check expiry after any wait for the checkout row.
+        lock_current_compensation_attempt(txn, &operation, attempt).await?;
+        remaining_release_budget(context, started)?;
 
         // Set only after Inventory, the exact journal checkpoints and the residual checks.
         // Recheck the attempt on this write; a stale worker rolls back every local effect.
@@ -469,13 +466,7 @@ async fn recover_adoption_checkpoints_in_tx(
     candidates: Vec<journal::Model>,
     bindings: &[super::checkout_inventory_order_adoption::OrderLineBinding],
     started: Instant,
-) -> Result<
-    (
-        Vec<journal::Model>,
-        Vec<InventoryIdentityReservationAdoptionItem>,
-    ),
-    PortError,
-> {
+) -> Result<(CancellationBatch, BTreeSet<Uuid>), PortError> {
     let mut expected = bindings
         .iter()
         .map(|part| (part.cart_line_item_id, part))
@@ -522,14 +513,14 @@ async fn recover_adoption_checkpoints_in_tx(
         verify_checkout_adoptions_in_tx(txn, &context.clone().with_deadline(budget), request)
             .await?;
 
-    let mut adopted_rows = Vec::new();
-    let mut adopted_items = Vec::new();
-    for (mut row, item) in rows.into_iter().zip(pairs) {
+    let mut cart_bound = BTreeSet::new();
+    for (row, item) in rows.iter_mut().zip(&pairs) {
         remaining_release_budget(context, started)?;
         if !verified.contains(&row.reservation_id) {
             if row.order_line_item_id.is_some() {
                 return Err(unverified());
             }
+            cart_bound.insert(row.reservation_id);
             continue;
         }
         if row.order_line_item_id.is_none() {
@@ -563,15 +554,61 @@ async fn recover_adoption_checkpoints_in_tx(
             }
             row.order_line_item_id = Some(item.order_line_item_id);
         }
-        adopted_rows.push(row);
-        adopted_items.push(item);
     }
-    Ok((adopted_rows, adopted_items))
+    Ok((CancellationBatch { rows, items: pairs }, cart_bound))
+}
+
+fn require_current_compensation_attempt(
+    operation: &checkout_operation::Model,
+    attempt: i32,
+) -> Result<(), PortError> {
+    if operation.status != "compensating"
+        || operation.execution_admission != "settling"
+        || operation.attempt_count != attempt
+        || !operation
+            .lease_expires_at
+            .is_some_and(|deadline| deadline > Utc::now())
+    {
+        return Err(compensation_lease_changed());
+    }
+    Ok(())
+}
+
+/// Commit Order cancellation only while the exact compensation attempt still
+/// owns the checkout. For SQLite, Order acquired the single writer before
+/// running this effect; PostgreSQL needs the checkout row lock explicitly.
+async fn lock_current_compensation_attempt(
+    txn: &DatabaseTransaction,
+    expected: &checkout_operation::Model,
+    attempt: i32,
+) -> Result<(), PortError> {
+    let query = checkout_operation::Entity::find_by_id(expected.id)
+        .filter(checkout_operation::Column::TenantId.eq(expected.tenant_id))
+        .filter(checkout_operation::Column::CartId.eq(expected.cart_id));
+    let query = if txn.get_database_backend() == DbBackend::Postgres {
+        query.lock_exclusive()
+    } else {
+        query
+    };
+    let current = query
+        .one(txn)
+        .await
+        .map_err(storage)?
+        .ok_or_else(compensation_lease_changed)?;
+    require_current_compensation_attempt(&current, attempt)?;
+    if current.order_id != expected.order_id
+        || current.stage != expected.stage
+        || current.snapshot_hash != expected.snapshot_hash
+        || current.inventory_cancelled_at.is_some()
+    {
+        return Err(compensation_lease_changed());
+    }
+    Ok(())
 }
 
 fn compensation_lease_changed() -> PortError {
     PortError::unavailable(
-        "checkout.order_compensation_attempt_changed",
+        COMPENSATION_ATTEMPT_CHANGED,
         "checkout compensation attempt is no longer current",
     )
 }
@@ -615,9 +652,21 @@ async fn release_completed_checkout_inventory_in_tx(
         read_completed_checkout(txn, tenant_id, order.order_id, operation_id, checkout).await?;
     let (rows, items) = read_release_batch(txn, tenant_id, operation_id, &bindings).await?;
     release_and_checkpoint_in_tx(
-        txn, events, context, order, &operation, rows, items, started,
+        txn,
+        events,
+        context,
+        order,
+        &operation,
+        CancellationBatch { rows, items },
+        None,
+        started,
     )
     .await
+}
+
+struct CancellationBatch {
+    rows: Vec<journal::Model>,
+    items: Vec<InventoryIdentityReservationAdoptionItem>,
 }
 
 async fn release_and_checkpoint_in_tx(
@@ -626,8 +675,8 @@ async fn release_and_checkpoint_in_tx(
     context: &PortContext,
     order: &OrderCancellationScope,
     operation: &checkout_operation::Model,
-    rows: Vec<journal::Model>,
-    items: Vec<InventoryIdentityReservationAdoptionItem>,
+    CancellationBatch { rows, items }: CancellationBatch,
+    cart_bound: Option<&BTreeSet<Uuid>>,
     started: Instant,
 ) -> Result<(), PortError> {
     context.require_policy(PortCallPolicy::write())?;
@@ -636,18 +685,18 @@ async fn release_and_checkpoint_in_tx(
     let operation_id = operation.id;
     let budget = remaining()?;
     if !items.is_empty() {
-        release_adopted_checkout_in_tx(
-            txn,
-            events,
-            &context.clone().with_deadline(budget),
-            InventoryIdentityReservationAdoptionRequest {
-                checkout_operation_id: operation_id,
-                cart_id: operation.cart_id,
-                order_id: order.order_id,
-                items,
-            },
-        )
-        .await?;
+        let request = InventoryIdentityReservationAdoptionRequest {
+            checkout_operation_id: operation_id,
+            cart_id: operation.cart_id,
+            order_id: order.order_id,
+            items,
+        };
+        let context = context.clone().with_deadline(budget);
+        if let Some(cart_bound) = cart_bound {
+            release_compensating_checkout_in_tx(txn, events, &context, request, cart_bound).await?;
+        } else {
+            release_adopted_checkout_in_tx(txn, events, &context, request).await?;
+        }
     }
     let all_line_ids = order.lines.iter().map(|line| line.id).collect::<Vec<_>>();
     require_no_active_order_line_reservations(txn, context, &all_line_ids).await?;
@@ -660,7 +709,10 @@ async fn release_and_checkpoint_in_tx(
             .filter(journal::Column::TenantId.eq(tenant_id))
             .filter(journal::Column::CheckoutOperationId.eq(operation_id))
             .filter(journal::Column::CartLineItemId.eq(row.cart_line_item_id))
-            .filter(journal::Column::OrderLineItemId.eq(row.order_line_item_id))
+            .filter(match row.order_line_item_id {
+                Some(id) => journal::Column::OrderLineItemId.eq(id),
+                None => journal::Column::OrderLineItemId.is_null(),
+            })
             .filter(journal::Column::VariantId.eq(row.variant_id))
             .filter(journal::Column::Quantity.eq(row.quantity))
             .filter(journal::Column::LocationId.eq(row.location_id))

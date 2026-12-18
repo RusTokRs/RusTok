@@ -142,6 +142,8 @@ export type AppMessageKey =
   | 'app.nav.catalog'
   | 'app-nav-categories'
   | 'app.nav.categories'
+  | 'app-nav-checkoutReconciliation'
+  | 'app.nav.checkoutReconciliation'
   | 'app-nav-commerce'
   | 'app.nav.commerce'
   | 'app-nav-dashboard'
@@ -740,6 +742,52 @@ export type AppMessageKey =
   | 'cache.title'
   | 'cache-yes'
   | 'cache.yes'
+  | 'commerce-reconciliation-amount'
+  | 'commerce.reconciliation.amount'
+  | 'commerce-reconciliation-approvalCurrent'
+  | 'commerce.reconciliation.approvalCurrent'
+  | 'commerce-reconciliation-approvalUnavailable'
+  | 'commerce.reconciliation.approvalUnavailable'
+  | 'commerce-reconciliation-approver'
+  | 'commerce.reconciliation.approver'
+  | 'commerce-reconciliation-decision'
+  | 'commerce.reconciliation.decision'
+  | 'commerce-reconciliation-empty'
+  | 'commerce.reconciliation.empty'
+  | 'commerce-reconciliation-evidence'
+  | 'commerce.reconciliation.evidence'
+  | 'commerce-reconciliation-hint'
+  | 'commerce.reconciliation.hint'
+  | 'commerce-reconciliation-invalid'
+  | 'commerce.reconciliation.invalid'
+  | 'commerce-reconciliation-load'
+  | 'commerce.reconciliation.load'
+  | 'commerce-reconciliation-loading'
+  | 'commerce.reconciliation.loading'
+  | 'commerce-reconciliation-operation'
+  | 'commerce.reconciliation.operation'
+  | 'commerce-reconciliation-operator'
+  | 'commerce.reconciliation.operator'
+  | 'commerce-reconciliation-queueEmpty'
+  | 'commerce.reconciliation.queueEmpty'
+  | 'commerce-reconciliation-queueLoading'
+  | 'commerce.reconciliation.queueLoading'
+  | 'commerce-reconciliation-queueOrder'
+  | 'commerce.reconciliation.queueOrder'
+  | 'commerce-reconciliation-queueRefresh'
+  | 'commerce.reconciliation.queueRefresh'
+  | 'commerce-reconciliation-queueTitle'
+  | 'commerce.reconciliation.queueTitle'
+  | 'commerce-reconciliation-queueUnavailable'
+  | 'commerce.reconciliation.queueUnavailable'
+  | 'commerce-reconciliation-refund'
+  | 'commerce.reconciliation.refund'
+  | 'commerce-reconciliation-refundStatus'
+  | 'commerce.reconciliation.refundStatus'
+  | 'commerce-reconciliation-title'
+  | 'commerce.reconciliation.title'
+  | 'commerce-reconciliation-unavailable'
+  | 'commerce.reconciliation.unavailable'
   | 'data-table-bulk-error'
   | 'data.table.bulk.error'
   | 'data-table-clear'
@@ -3900,6 +3948,8 @@ export interface AppMessageArgs {
   'app.nav.catalog'?: Record<string, never>;
   'app-nav-categories'?: Record<string, never>;
   'app.nav.categories'?: Record<string, never>;
+  'app-nav-checkoutReconciliation'?: Record<string, never>;
+  'app.nav.checkoutReconciliation'?: Record<string, never>;
   'app-nav-commerce'?: Record<string, never>;
   'app.nav.commerce'?: Record<string, never>;
   'app-nav-dashboard'?: Record<string, never>;
@@ -4498,6 +4548,52 @@ export interface AppMessageArgs {
   'cache.title'?: Record<string, never>;
   'cache-yes'?: Record<string, never>;
   'cache.yes'?: Record<string, never>;
+  'commerce-reconciliation-amount'?: Record<string, never>;
+  'commerce.reconciliation.amount'?: Record<string, never>;
+  'commerce-reconciliation-approvalCurrent'?: Record<string, never>;
+  'commerce.reconciliation.approvalCurrent'?: Record<string, never>;
+  'commerce-reconciliation-approvalUnavailable'?: Record<string, never>;
+  'commerce.reconciliation.approvalUnavailable'?: Record<string, never>;
+  'commerce-reconciliation-approver'?: Record<string, never>;
+  'commerce.reconciliation.approver'?: Record<string, never>;
+  'commerce-reconciliation-decision'?: Record<string, never>;
+  'commerce.reconciliation.decision'?: Record<string, never>;
+  'commerce-reconciliation-empty'?: Record<string, never>;
+  'commerce.reconciliation.empty'?: Record<string, never>;
+  'commerce-reconciliation-evidence'?: Record<string, never>;
+  'commerce.reconciliation.evidence'?: Record<string, never>;
+  'commerce-reconciliation-hint'?: Record<string, never>;
+  'commerce.reconciliation.hint'?: Record<string, never>;
+  'commerce-reconciliation-invalid'?: Record<string, never>;
+  'commerce.reconciliation.invalid'?: Record<string, never>;
+  'commerce-reconciliation-load'?: Record<string, never>;
+  'commerce.reconciliation.load'?: Record<string, never>;
+  'commerce-reconciliation-loading'?: Record<string, never>;
+  'commerce.reconciliation.loading'?: Record<string, never>;
+  'commerce-reconciliation-operation'?: Record<string, never>;
+  'commerce.reconciliation.operation'?: Record<string, never>;
+  'commerce-reconciliation-operator'?: Record<string, never>;
+  'commerce.reconciliation.operator'?: Record<string, never>;
+  'commerce-reconciliation-queueEmpty'?: Record<string, never>;
+  'commerce.reconciliation.queueEmpty'?: Record<string, never>;
+  'commerce-reconciliation-queueLoading'?: Record<string, never>;
+  'commerce.reconciliation.queueLoading'?: Record<string, never>;
+  'commerce-reconciliation-queueOrder'?: Record<string, never>;
+  'commerce.reconciliation.queueOrder'?: Record<string, never>;
+  'commerce-reconciliation-queueRefresh'?: Record<string, never>;
+  'commerce.reconciliation.queueRefresh'?: Record<string, never>;
+  'commerce-reconciliation-queueTitle'?: Record<string, never>;
+  'commerce.reconciliation.queueTitle'?: Record<string, never>;
+  'commerce-reconciliation-queueUnavailable'?: Record<string, never>;
+  'commerce.reconciliation.queueUnavailable'?: Record<string, never>;
+  'commerce-reconciliation-refund'?: Record<string, never>;
+  'commerce.reconciliation.refund'?: Record<string, never>;
+  'commerce-reconciliation-refundStatus'?: Record<string, never>;
+  'commerce.reconciliation.refundStatus'?: Record<string, never>;
+  'commerce-reconciliation-title'?: Record<string, never>;
+  'commerce.reconciliation.title'?: Record<string, never>;
+  'commerce-reconciliation-unavailable'?: Record<string, never>;
+  'commerce.reconciliation.unavailable'?: Record<string, never>;
   'data-table-bulk-error'?: Record<string, never>;
   'data.table.bulk.error'?: Record<string, never>;
   'data-table-clear'?: Record<string, never>;
@@ -7659,6 +7755,8 @@ export interface AppMessages {
   'app.nav.catalog': Record<string, never>;
   'app-nav-categories': Record<string, never>;
   'app.nav.categories': Record<string, never>;
+  'app-nav-checkoutReconciliation': Record<string, never>;
+  'app.nav.checkoutReconciliation': Record<string, never>;
   'app-nav-commerce': Record<string, never>;
   'app.nav.commerce': Record<string, never>;
   'app-nav-dashboard': Record<string, never>;
@@ -8257,6 +8355,52 @@ export interface AppMessages {
   'cache.title': Record<string, never>;
   'cache-yes': Record<string, never>;
   'cache.yes': Record<string, never>;
+  'commerce-reconciliation-amount': Record<string, never>;
+  'commerce.reconciliation.amount': Record<string, never>;
+  'commerce-reconciliation-approvalCurrent': Record<string, never>;
+  'commerce.reconciliation.approvalCurrent': Record<string, never>;
+  'commerce-reconciliation-approvalUnavailable': Record<string, never>;
+  'commerce.reconciliation.approvalUnavailable': Record<string, never>;
+  'commerce-reconciliation-approver': Record<string, never>;
+  'commerce.reconciliation.approver': Record<string, never>;
+  'commerce-reconciliation-decision': Record<string, never>;
+  'commerce.reconciliation.decision': Record<string, never>;
+  'commerce-reconciliation-empty': Record<string, never>;
+  'commerce.reconciliation.empty': Record<string, never>;
+  'commerce-reconciliation-evidence': Record<string, never>;
+  'commerce.reconciliation.evidence': Record<string, never>;
+  'commerce-reconciliation-hint': Record<string, never>;
+  'commerce.reconciliation.hint': Record<string, never>;
+  'commerce-reconciliation-invalid': Record<string, never>;
+  'commerce.reconciliation.invalid': Record<string, never>;
+  'commerce-reconciliation-load': Record<string, never>;
+  'commerce.reconciliation.load': Record<string, never>;
+  'commerce-reconciliation-loading': Record<string, never>;
+  'commerce.reconciliation.loading': Record<string, never>;
+  'commerce-reconciliation-operation': Record<string, never>;
+  'commerce.reconciliation.operation': Record<string, never>;
+  'commerce-reconciliation-operator': Record<string, never>;
+  'commerce.reconciliation.operator': Record<string, never>;
+  'commerce-reconciliation-queueEmpty': Record<string, never>;
+  'commerce.reconciliation.queueEmpty': Record<string, never>;
+  'commerce-reconciliation-queueLoading': Record<string, never>;
+  'commerce.reconciliation.queueLoading': Record<string, never>;
+  'commerce-reconciliation-queueOrder': Record<string, never>;
+  'commerce.reconciliation.queueOrder': Record<string, never>;
+  'commerce-reconciliation-queueRefresh': Record<string, never>;
+  'commerce.reconciliation.queueRefresh': Record<string, never>;
+  'commerce-reconciliation-queueTitle': Record<string, never>;
+  'commerce.reconciliation.queueTitle': Record<string, never>;
+  'commerce-reconciliation-queueUnavailable': Record<string, never>;
+  'commerce.reconciliation.queueUnavailable': Record<string, never>;
+  'commerce-reconciliation-refund': Record<string, never>;
+  'commerce.reconciliation.refund': Record<string, never>;
+  'commerce-reconciliation-refundStatus': Record<string, never>;
+  'commerce.reconciliation.refundStatus': Record<string, never>;
+  'commerce-reconciliation-title': Record<string, never>;
+  'commerce.reconciliation.title': Record<string, never>;
+  'commerce-reconciliation-unavailable': Record<string, never>;
+  'commerce.reconciliation.unavailable': Record<string, never>;
   'data-table-bulk-error': Record<string, never>;
   'data.table.bulk.error': Record<string, never>;
   'data-table-clear': Record<string, never>;

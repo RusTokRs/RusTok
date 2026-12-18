@@ -224,6 +224,12 @@ historical migration, receipt, buyer DTO or client route changes. The
 verification from unrun tests and unproven Rust/SQL/contention/mounted/remote behavior. Full step-8
 convergence remains open.
 
+## Fulfillment local recovery
+
+Local shipment persistence recovery takes the same host-selected
+`FulfillmentAdminCommandPort` as the normal lifecycle. It does not build a
+second Inventory adapter or retry with a local owner if the selected one refuses.
+
 ## Return-restock identity continuation (2026-10-31; source only)
 
 `ReturnCompletionOrchestrationService` binds `metadata.restock` through its already-selected
@@ -232,6 +238,12 @@ saved-binding batch supplies stable Variant/quantity facts, with full tenant/Ord
 quantity correlation. `PreparedReturnRestock` is an immutable in-memory plan projection,
 not a receipt or another owner model. Completed-return parent/item facts must still match
 before the existing native Inventory command runs.
+
+The core return executor accepts only `InventoryReturnRestockPort`. The durable
+facade binds embedded Inventory once and passes that same port to both normal
+execution and recovery. The embedded provider remains mandatory because return
+restock and native shipment share an allocation ledger; this does not enable
+remote Inventory.
 
 The operator wire shape remains absent/null, `"all"`, or an array of exactly
 `{return_item_id, quantity}`. Stock selections/required returned-item facts are bounded to 1024; IDs must be

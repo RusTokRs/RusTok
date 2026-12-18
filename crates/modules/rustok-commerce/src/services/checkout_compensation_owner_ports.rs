@@ -203,6 +203,17 @@ impl CheckoutCompensationService {
                     .await
                 {
                     Ok(_) => Err(compensation),
+                    Err(CheckoutOperationError::Conflict(_))
+                        if matches!(
+                            &compensation,
+                            CheckoutCompensationError::Boundary { stage: "compensate_order", code, .. }
+                                if code == super::super::checkout_inventory_order_cancellation::COMPENSATION_ATTEMPT_CHANGED
+                        ) =>
+                    {
+                        Err(CheckoutCompensationError::Conflict(
+                            "checkout compensation attempt is no longer current".into(),
+                        ))
+                    }
                     Err(journal) => Err(CheckoutCompensationError::CompensationAndJournal {
                         compensation: Box::new(compensation),
                         journal,

@@ -87,10 +87,8 @@ fn current_context(tenant: Uuid) -> PortContext {
 
 #[tokio::test]
 async fn retry_local_persistence_rejects_nil_uuids_before_owner_io() {
-    let db = sea_orm::Database::connect("sqlite::memory:")
-        .await
-        .expect("db without native owner tables");
-    let service = FulfillmentReconciliationService::new(db);
+    let selected = Arc::new(SelectedOwner::default());
+    let service = FulfillmentReconciliationService::new(selected.clone());
     for (tenant, operation) in [(Uuid::nil(), Uuid::new_v4()), (Uuid::new_v4(), Uuid::nil())] {
         assert!(matches!(
             service
@@ -99,24 +97,13 @@ async fn retry_local_persistence_rejects_nil_uuids_before_owner_io() {
             Err(FulfillmentOrchestrationError::Validation(_))
         ));
     }
+    assert!(selected.calls.lock().expect("calls").is_empty());
 }
 
 #[tokio::test]
 async fn selected_recovery_keeps_real_context_and_never_reconstructs_a_native_owner() {
-    let db = sea_orm::Database::connect("sqlite::memory:")
-        .await
-        .expect("db without native owner tables");
     let selected = Arc::new(SelectedOwner::default());
-    let service = FulfillmentReconciliationService::new(db.clone())
-        .with_fulfillment_admin_command_port(selected.clone())
-        .with_shipment_stock_port(Arc::new(rustok_fulfillment::UnconfiguredShipmentStockPort))
-        .with_order_read_port(
-            rustok_order::in_process_order_read_port(
-                db,
-                rustok_test_utils::mock_transactional_event_bus(),
-            ),
-            rustok_test_utils::mock_transactional_event_bus(),
-        );
+    let service = FulfillmentReconciliationService::new(selected.clone());
     let context = current_context(Uuid::new_v4());
     let operation = Uuid::new_v4();
     let error = service

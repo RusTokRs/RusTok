@@ -59,3 +59,5 @@ export {
 
 export { OrdersList, FulfillmentsList, RefundsList, PaymentsList } from './pages/commerce-lists';
 export { OrderDetail } from './pages/order-detail';
+
+export { CheckoutReconciliationTemplate } from './components/CheckoutReconciliationTemplate';

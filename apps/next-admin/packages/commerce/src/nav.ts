@@ -15,6 +15,11 @@ export const commerceNavItems: NavItem[] = [
         i18nKey: 'orders'
       },
       {
+        title: 'Checkout reconciliation',
+        url: '/dashboard/commerce/checkout-reconciliation',
+        i18nKey: 'checkoutReconciliation'
+      },
+      {
         title: 'Payments',
         url: '/dashboard/commerce/payments',
         i18nKey: 'payments'

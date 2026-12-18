@@ -78,10 +78,79 @@ The same change set bounds the compensation loop and makes parking observable.
 `checkout.compensation_attempts_exhausted`; `POST /admin/checkout-operations/compensation-sweep`
 reports those parks in the new `exhausted` field and reports a failed park with the bounded code
 `checkout.compensation_exhaustion_park_failed` (logged with `error_kind`, never with raw error text).
-Two bounded-cardinality Prometheus counters, `rustok_checkout_reconciliation_parked_total{reason}` and
-`rustok_checkout_reconciliation_actions_total{action,result}`, count parks and operator actions; alert
-rules are documented in `DECISIONS/2026-10-07-checkout-operation-invariants-owned-by-rust.md`
-(§Operational signals). No tenant identifier is used as a label.
+An audited `retry_compensation` action grants one new claim after the automatic limit without
+resetting the attempt counter. The claim consumes the authorization even if its worker later
+stops; the next sweep parks an expired or failed over-limit claim unless an operator makes a
+new decision. An identical request with the same key returns the recorded decision, even
+when submitted concurrently. A different request with that key is rejected; neither
+case grants another claim or publishes another event. An in-flight retry is
+valid only for the parked attempt the service read; if checkout has run and
+parked again before the write, make a new decision for the current state.
+The same journal check applies when recording an external settlement.
+Concurrent identical requests replay one decision without a second record
+or event.
+
+A write-off needs two authenticated administrators with `orders:manage`.
+On the existing checkout actions endpoint, the approver submits `approve_write_off`
+with `write_off_operator_id`, `reason` and optional `evidence_ref`. This appends an
+approval but leaves checkout parked. The named operator submits `write_off`
+with the returned decision ID as `write_off_approval_id` and the same reason
+and evidence. Each action uses its own idempotency key. The approval is bound
+to the tenant, checkout, parked attempt and both operators; it cannot authorize
+a later park. An unverified approval returns `checkout_write_off_approval_required`.
+Historical decisions are not approval receipts and no payment provider is called.
+
+### Finding the right approval before closing checkout
+
+In Next.js and Leptos, open **Commerce → Checkout reconciliation**. Select an
+operation from the latest 50 awaiting reconciliation, or use its UUID directly
+for older or already closed operations. The journal shows the latest 50
+decisions and whether an approval is currently usable by you. The workspace
+is read-only; use the operator API below to submit a decision.
+
+1. List parked operations with `GET /admin/checkout-operations?status=reconciliation_required`.
+2. The approver sends `POST /admin/checkout-operations/{id}/actions` with a new
+   `Idempotency-Key` and a body such as
+   `{"action":"approve_write_off","write_off_operator_id":"<executor UUID>","reason":"Reviewed case","evidence_ref":"ticket:42"}`.
+3. The executor reads `GET /admin/checkout-operations/{id}/actions`. For approval rows,
+   `write_off_actionable` is true only for the named executor with `orders:manage` and
+   the same parked attempt. The action list also requires `orders:read`.
+4. Send `{"action":"write_off","write_off_approval_id":"<decision UUID>","reason":"Reviewed case","evidence_ref":"ticket:42"}`
+   with a separate idempotency key. Use the reason and evidence from the approval row.
+   Refresh on 409; do not automatically retry under a new key.
+
+The flag is a read-only UI hint. The command checks the approval again, so an already
+rendered button cannot close a later attempt.
+
+The admin GraphQL schema exposes the same read model for both admin clients.
+The identifier is the checkout **operation** UUID, not the order or cart UUID.
+Commerce must be enabled, and tenant scope comes from the authenticated request.
+Unknown or foreign operation IDs return an empty history. The default limit is
+50, bounded to 1–200.
+
+```graphql
+query CheckoutReconciliationActions($id: UUID!, $limit: Int) {
+  adminCheckoutReconciliationActions(checkoutOperationId: $id, limit: $limit) {
+    id
+    action
+    resultStatus
+    operatorId
+    approverId
+    reason
+    evidenceRef
+    writeOffActionable
+    createdAt
+  }
+}
+```
+
+The companion query `adminCheckoutReconciliationQueue(limit: Int)` requires the
+same read permission and lists only `reconciliation_required` operations for the
+current tenant. It returns the operation UUID, optional order UUID, and latest
+update time. Refresh to remove closed operations or pick up newly parked ones.
+
+`writeOffActionable` is null for non-approval rows. Approval and write-off
+commands still use the existing REST endpoint.
 
 ## Later change: shared admin policies and the compensation variant gap
 

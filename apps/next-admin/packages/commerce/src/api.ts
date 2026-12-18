@@ -20,7 +20,9 @@ import type {
   RefundsFilter,
   RefundList,
   FulfillmentsFilter,
-  FulfillmentList
+  FulfillmentList,
+  CheckoutReconciliationEntry,
+  CheckoutReconciliationQueueItem
 } from './types';
 
 import {
@@ -989,4 +991,55 @@ export async function listFulfillments(
   );
 
   return response.fulfillments;
+}
+
+export const CHECKOUT_RECONCILIATION_QUERY = `
+query CommerceCheckoutReconciliation($id: UUID!) {
+  adminCheckoutReconciliationActions(checkoutOperationId: $id) {
+    id action resultStatus amount currencyCode reason evidenceRef
+    operatorId approverId refundId refundStatus createdAt writeOffActionable
+  }
+}`;
+
+export const CHECKOUT_RECONCILIATION_QUEUE_QUERY = `
+query CommerceCheckoutReconciliationQueue {
+  adminCheckoutReconciliationQueue { id orderId updatedAt }
+}`;
+
+async function checkoutReconciliationRead<V, T>(
+  opts: GqlOpts,
+  query: string,
+  variables?: V
+): Promise<T> {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+    throw new Error('Sign in again to read the checkout journal.');
+  }
+  return (opts.graphql ?? graphqlRequest)<V, T>(
+    query, variables, opts.token, opts.tenantSlug, {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
+  );
+}
+
+export async function listCheckoutReconciliation(
+  opts: GqlOpts,
+  id: string
+): Promise<CheckoutReconciliationEntry[]> {
+  const response = await checkoutReconciliationRead<
+    { id: string },
+    { adminCheckoutReconciliationActions: CheckoutReconciliationEntry[] }
+  >(opts, CHECKOUT_RECONCILIATION_QUERY, { id });
+  return response.adminCheckoutReconciliationActions;
+}
+
+export async function listCheckoutReconciliationQueue(
+  opts: GqlOpts
+): Promise<CheckoutReconciliationQueueItem[]> {
+  const response = await checkoutReconciliationRead<
+    never,
+    { adminCheckoutReconciliationQueue: CheckoutReconciliationQueueItem[] }
+  >(opts, CHECKOUT_RECONCILIATION_QUEUE_QUERY);
+  return response.adminCheckoutReconciliationQueue;
 }

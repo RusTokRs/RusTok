@@ -426,3 +426,25 @@ export type FulfillmentList = {
   perPage: number;
   hasNext: boolean;
 };
+
+export interface CheckoutReconciliationEntry {
+  id: string;
+  action: string;
+  resultStatus: string;
+  amount: string | null;
+  currencyCode: string | null;
+  reason: string;
+  evidenceRef: string | null;
+  operatorId: string;
+  approverId: string | null;
+  refundId: string | null;
+  refundStatus: string | null;
+  createdAt: string;
+  writeOffActionable: boolean | null;
+}
+
+export interface CheckoutReconciliationQueueItem {
+  id: string;
+  orderId: string | null;
+  updatedAt: string;
+}

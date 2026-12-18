@@ -31,6 +31,17 @@ where
 
 #[component]
 pub fn CommerceAdmin() -> impl IntoView {
+    use super::checkout_reconciliation::CheckoutReconciliation;
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    if route_context.subpath.as_deref() == Some("checkout-reconciliation") {
+        view! { <CheckoutReconciliation /> }.into_any()
+    } else {
+        view! { <CommerceWorkbench /> }.into_any()
+    }
+}
+
+#[component]
+fn CommerceWorkbench() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let ui_locale = route_context.locale.clone();
     let selected_profile_query = use_route_query_value(AdminQueryKey::ShippingProfileId.as_str());

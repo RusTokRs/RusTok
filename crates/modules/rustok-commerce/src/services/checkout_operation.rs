@@ -67,6 +67,22 @@ pub const CHECKOUT_RECONCILIATION_RESOLVED_CODE: &str = "checkout.reconciliation
 pub const CHECKOUT_COMPENSATION_ATTEMPTS_EXHAUSTED_CODE: &str =
     "checkout.compensation_attempts_exhausted";
 
+/// Only an explicitly reopened operation gets an extra claim past the cap.
+pub(super) fn compensation_attempts_exhausted(operation: &checkout_operation::Model) -> bool {
+    operation.attempt_count == i32::MAX
+        || (operation.attempt_count >= MAX_CHECKOUT_COMPENSATION_ATTEMPTS
+            && !(operation.status == CheckoutOperationStatus::CompensationRequired.as_str()
+                && operation.last_error_code.as_deref()
+                    == Some(CHECKOUT_RECONCILIATION_RETRY_REQUESTED_CODE)))
+}
+
+fn pending_operator_compensation_retry() -> Condition {
+    Condition::all()
+        .add(checkout_operation::Column::Status.eq(CheckoutOperationStatus::CompensationRequired.as_str()))
+        .add(checkout_operation::Column::LastErrorCode.is_not_null())
+        .add(checkout_operation::Column::LastErrorCode.eq(CHECKOUT_RECONCILIATION_RETRY_REQUESTED_CODE))
+}
+
 // The bounded park labels (`PARK_REASON_*`) are imported from
 // `rustok-events`: the metric label and the published `checkout.operation.parked`
 // payload share one vocabulary, so a new reason cannot reach one without the other.
@@ -509,6 +525,41 @@ fn allowed_transition_targets(status: CheckoutOperationStatus) -> String {
     }
 }
 
+/// Lists checkout operations for the admin reconciliation surfaces, newest
+/// update first, optionally filtered by exact status.
+pub(crate) async fn list_checkout_operations_by_status(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    status: Option<&str>,
+    limit: u64,
+) -> CheckoutOperationResult<Vec<checkout_operation::Model>> {
+    if tenant_id.is_nil() {
+        return Err(CheckoutOperationError::Validation(
+            "checkout operation listing requires a non-nil tenant identifier".to_string(),
+        ));
+    }
+    if let Some(status) = status
+        && !is_known_status(status)
+    {
+        return Err(CheckoutOperationError::Validation(format!(
+            "unknown checkout operation status `{status}`"
+        )));
+    }
+    let limit = limit.clamp(1, MAX_CHECKOUT_OPERATION_LIST_LIMIT);
+    let mut query = checkout_operation::Entity::find()
+        .filter(checkout_operation::Column::TenantId.eq(tenant_id));
+    if let Some(status) = status {
+        query = query.filter(checkout_operation::Column::Status.eq(status));
+    }
+    query
+        .order_by_desc(checkout_operation::Column::UpdatedAt)
+        .order_by_desc(checkout_operation::Column::Id)
+        .limit(limit)
+        .all(db)
+        .await
+        .map_err(Into::into)
+}
+
 impl CheckoutOperationJournal {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
@@ -907,40 +958,6 @@ impl CheckoutOperationJournal {
             .map_err(Into::into)
     }
 
-    /// Lists checkout operations for the admin reconciliation surfaces, newest
-    /// update first, optionally filtered by exact status.
-    pub async fn list_by_status(
-        &self,
-        tenant_id: Uuid,
-        status: Option<&str>,
-        limit: u64,
-    ) -> CheckoutOperationResult<Vec<checkout_operation::Model>> {
-        if tenant_id.is_nil() {
-            return Err(CheckoutOperationError::Validation(
-                "checkout operation listing requires a non-nil tenant identifier".to_string(),
-            ));
-        }
-        if let Some(status) = status
-            && !is_known_status(status)
-        {
-            return Err(CheckoutOperationError::Validation(format!(
-                "unknown checkout operation status `{status}`"
-            )));
-        }
-        let limit = limit.clamp(1, MAX_CHECKOUT_OPERATION_LIST_LIMIT);
-        let mut query = checkout_operation::Entity::find()
-            .filter(checkout_operation::Column::TenantId.eq(tenant_id));
-        if let Some(status) = status {
-            query = query.filter(checkout_operation::Column::Status.eq(status));
-        }
-        query
-            .order_by_desc(checkout_operation::Column::UpdatedAt)
-            .limit(limit)
-            .all(&self.db)
-            .await
-            .map_err(Into::into)
-    }
-
     pub async fn claim_execution(
         &self,
         tenant_id: Uuid,
@@ -1321,6 +1338,12 @@ impl CheckoutOperationJournal {
             .filter(checkout_operation::Column::TenantId.eq(tenant_id))
             .filter(checkout_operation::Column::Id.eq(id))
             .filter(claimable)
+            .filter(checkout_operation::Column::AttemptCount.lt(i32::MAX))
+            .filter(
+                Condition::any()
+                    .add(checkout_operation::Column::AttemptCount.lt(MAX_CHECKOUT_COMPENSATION_ATTEMPTS))
+                    .add(pending_operator_compensation_retry()),
+            )
             .exec(&self.db)
             .await?;
         if update.rows_affected == 0 {
@@ -1455,6 +1478,12 @@ impl CheckoutOperationJournal {
             .filter(checkout_operation::Column::TenantId.eq(tenant_id))
             .filter(checkout_operation::Column::Id.eq(id))
             .filter(parkable)
+            .filter(checkout_operation::Column::AttemptCount.gte(MAX_CHECKOUT_COMPENSATION_ATTEMPTS))
+            .filter(
+                Condition::any()
+                    .add(pending_operator_compensation_retry().not())
+                    .add(checkout_operation::Column::AttemptCount.eq(i32::MAX)),
+            )
             .exec(&txn)
             .await?;
         if result.rows_affected == 0 {
@@ -1574,12 +1603,13 @@ impl CheckoutOperationJournal {
     /// happened and the operator retries.
     pub async fn resolve_reconciliation_required(
         &self,
-        tenant_id: Uuid,
-        id: Uuid,
+        expected: &checkout_operation::Model,
         outcome: CheckoutReconciliationOutcome,
         reason: impl Into<String>,
         decision: CheckoutReconciliationDecision,
     ) -> CheckoutOperationResult<ReconciliationResolution> {
+        let tenant_id = expected.tenant_id;
+        let id = expected.id;
         let operator_id = decision.operator_id;
         if tenant_id.is_nil() || id.is_nil() || operator_id.is_nil() {
             return Err(CheckoutOperationError::Validation(
@@ -1593,6 +1623,7 @@ impl CheckoutOperationJournal {
         };
         let checked =
             CheckedTransition::new(CheckoutOperationStatus::ReconciliationRequired, next_status)?;
+        let park = observed_park_condition(expected)?;
         let admission = AdmissionWrite::between(checked.expected, checked.next);
         let reason = normalize_bounded("reconciliation_reason", reason.into(), 1500)?;
         let error_code = normalize_error_code(CHECKOUT_RECONCILIATION_RESOLVED_CODE.to_string())?;
@@ -1640,7 +1671,7 @@ impl CheckoutOperationJournal {
             )
             .filter(checkout_operation::Column::TenantId.eq(tenant_id))
             .filter(checkout_operation::Column::Id.eq(id))
-            .filter(checkout_operation::Column::Status.eq(checked.expected.as_str()))
+            .filter(park)
             .exec(&txn)
             .await?;
         if result.rows_affected == 0 {
@@ -1662,6 +1693,33 @@ impl CheckoutOperationJournal {
         })
     }
 
+    /// Append an authenticated approval without changing the parked checkout.
+    pub(super) async fn record_write_off_approval(
+        &self,
+        expected: &checkout_operation::Model,
+        decision: CheckoutReconciliationDecision,
+    ) -> CheckoutOperationResult<checkout_reconciliation_action::Model> {
+        let txn = self.db.begin().await?;
+        let current = checkout_operation::Entity::update_many()
+            .col_expr(
+                checkout_operation::Column::AttemptCount,
+                Expr::col(checkout_operation::Column::AttemptCount),
+            )
+            .filter(checkout_operation::Column::TenantId.eq(expected.tenant_id))
+            .filter(checkout_operation::Column::Id.eq(expected.id))
+            .filter(observed_park_condition(expected)?)
+            .exec(&txn)
+            .await?;
+        if current.rows_affected != 1 {
+            return Err(CheckoutOperationError::Conflict(
+                "checkout park changed before the approval could be recorded".into(),
+            ));
+        }
+        let approval = append_reconciliation_decision(&txn, expected, decision).await?;
+        txn.commit().await?;
+        Ok(approval)
+    }
+
     /// Sends a parked operation back to `compensation_required` so the
     /// compensation sweep may try again.
     ///
@@ -1670,13 +1728,16 @@ impl CheckoutOperationJournal {
     /// (provider outage over, supporting document attached, wrong operation
     /// parked) can re-arm automation without touching the money. The operation
     /// loses `completed_at` again because it is no longer in a settled state.
+    /// The decision grants one claim at the automatic limit without resetting
+    /// the monotone attempt counter. A claimed or failed retry cannot reuse it.
     pub async fn request_compensation_retry(
         &self,
-        tenant_id: Uuid,
-        id: Uuid,
+        expected: &checkout_operation::Model,
         reason: impl Into<String>,
         decision: CheckoutReconciliationDecision,
     ) -> CheckoutOperationResult<ReconciliationResolution> {
+        let tenant_id = expected.tenant_id;
+        let id = expected.id;
         let operator_id = decision.operator_id;
         if tenant_id.is_nil() || id.is_nil() || operator_id.is_nil() {
             return Err(CheckoutOperationError::Validation(
@@ -1688,6 +1749,7 @@ impl CheckoutOperationJournal {
             CheckoutOperationStatus::ReconciliationRequired,
             CheckoutOperationStatus::CompensationRequired,
         )?;
+        let park = observed_park_condition(expected)?;
         let admission = AdmissionWrite::between(checked.expected, checked.next);
         let reason = normalize_bounded("reconciliation_retry_reason", reason.into(), 1500)?;
         let error_code =
@@ -1731,7 +1793,7 @@ impl CheckoutOperationJournal {
             )
             .filter(checkout_operation::Column::TenantId.eq(tenant_id))
             .filter(checkout_operation::Column::Id.eq(id))
-            .filter(checkout_operation::Column::Status.eq(checked.expected.as_str()))
+            .filter(park)
             .exec(&txn)
             .await?;
         if result.rows_affected == 0 {
@@ -1971,6 +2033,26 @@ impl CheckoutOperationJournal {
             current.lease_owner.as_deref().unwrap_or("none")
         )))
     }
+}
+
+/// Match the precise park disposition the operator service observed. The
+/// same status can recur after another attempt; status alone cannot close it.
+fn observed_park_condition(
+    expected: &checkout_operation::Model,
+) -> CheckoutOperationResult<Condition> {
+    let parked = CheckoutOperationStatus::ReconciliationRequired.as_str();
+    let parked_at = expected
+        .completed_at
+        .filter(|_| expected.status == parked)
+        .ok_or_else(|| {
+            CheckoutOperationError::Conflict(
+                "checkout reconciliation requires a recorded park disposition".into(),
+            )
+        })?;
+    Ok(Condition::all()
+        .add(checkout_operation::Column::Status.eq(parked))
+        .add(checkout_operation::Column::AttemptCount.eq(expected.attempt_count))
+        .add(checkout_operation::Column::CompletedAt.eq(parked_at)))
 }
 
 /// Appends the operator decision that closed a parked operation.

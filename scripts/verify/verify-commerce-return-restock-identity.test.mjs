@@ -70,8 +70,8 @@ test("the native command must retain explicit saved Variant identity", () => {
     replace(
       root,
       "contract",
-      "pub variant_id: Option<Uuid>",
-      "pub missing_variant: Option<Uuid>",
+      /(pub struct ReturnRestockLine \{[^}]*?)pub variant_id: Option<Uuid>/,
+      "$1pub missing_variant: Option<Uuid>",
     );
     rejected(root, "explicit saved SKU binding");
   });
@@ -284,5 +284,18 @@ test("receiving locations cannot acquire locks in caller-dependent duplicate ord
       ".map(|movement| movement.location_id).collect::<Vec<_>>()",
     );
     rejected(root, "receiving location locks have stable distinct UUID order");
+  });
+});
+
+
+test("return recovery must not construct a different Inventory implementation", () => {
+  fixture((root) => {
+    replace(
+      root,
+      "recovery",
+      "self.return_restock_port.clone()",
+      "in_process_return_restock_port(self.db.clone(), other_events)",
+    );
+    rejected(root, "initial and recovery paths pass the same Inventory port");
   });
 });
