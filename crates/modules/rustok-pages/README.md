@@ -483,7 +483,11 @@ In **Blog categories
 settings**, choose **All levels** (the default for existing pages) or
 **Top-level only**. **Number of categories** can show all eligible categories
 (the default) or the first 3, 6, or 9 in taxonomy order after the depth setting.
-Publish the page to apply these settings. Neither changes the archive or its filters.
+**Which categories to show** can include all categories (the default) or only
+those with an article directly assigned to them and publicly visible in the
+current channel. Child articles do not count toward the parent. The article
+filter runs before the display limit. Publish the page to apply these settings;
+they do not change the archive or its filters.
 
 The starter stores no Blog posts or category snapshots. **Editor’s pick** uses
 the public Blog ranking. **Latest articles** is ordered by first publication date

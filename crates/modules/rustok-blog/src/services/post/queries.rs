@@ -534,6 +534,43 @@ impl PostService {
         Ok(crate::PublicEditorialFeed { featured, latest })
     }
 
+    /// Restrict the owner-admitted category directory to categories containing
+    /// at least one directly assigned article in the current public feed.
+    /// This preserves taxonomy/depth ordering and never counts drafts,
+    /// descendants' posts, or articles from another channel.
+    pub async fn filter_public_directory_by_articles(
+        &self,
+        tenant_id: Uuid,
+        channel_slug: Option<&str>,
+        mut categories: Vec<crate::BlogCategoryDirectoryEntry>,
+    ) -> BlogResult<Vec<crate::BlogCategoryDirectoryEntry>> {
+        if tenant_id.is_nil() {
+            return Err(BlogError::validation("Tenant ID must not be nil"));
+        }
+        if categories.is_empty()
+            || !self.channel_is_public_visible(tenant_id, channel_slug).await?
+        {
+            return Ok(Vec::new());
+        }
+
+        let populated = apply_public_post_channel_filter(
+            published_listing(tenant_id),
+            tenant_id,
+            channel_slug,
+        )
+        .filter(blog_post::Column::CategoryId.is_in(categories.iter().map(|entry| entry.id)))
+        .select_only()
+        .column(blog_post::Column::CategoryId)
+        .distinct()
+        .into_tuple::<Uuid>()
+        .all(&self.db)
+        .await?
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>();
+        categories.retain(|entry| populated.contains(&entry.id));
+        Ok(categories)
+    }
+
     /// Popular editorial tags are counted from visible public articles, not
     /// from the tenant-wide usage projection (which can include drafts).
     pub async fn public_tag_directory(

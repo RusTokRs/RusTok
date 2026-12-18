@@ -80,9 +80,9 @@ const loadEditorialFeed = cache(async (
     .catch(() => null);
 });
 
-const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: string, rootOnly: boolean) => {
+const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: string, rootOnly: boolean, publishedOnly: boolean) => {
   if (!tenantSlug) return null;
-  return fetchBlogCategoryDirectory(storefrontGraphql, tenantSlug, locale, rootOnly).catch(() => null);
+  return fetchBlogCategoryDirectory(storefrontGraphql, tenantSlug, locale, rootOnly, publishedOnly).catch(() => null);
 });
 
 async function BlogEditorialTagData({ tenantSlug, locale, indexHref }: {
@@ -95,16 +95,17 @@ async function BlogEditorialTagData({ tenantSlug, locale, indexHref }: {
 }
 
 async function BlogEditorialSlotData({
-  tenantSlug, rootCategoriesOnly, showFeatured, showLatest, latestCategoryId, ...input
+  tenantSlug, rootCategoriesOnly, publishedCategoriesOnly, showFeatured, showLatest, latestCategoryId, ...input
 }: Omit<React.ComponentProps<typeof BlogEditorialSection>, "feed" | "directory"> & {
   tenantSlug: string | null;
   rootCategoriesOnly: boolean;
+  publishedCategoriesOnly: boolean;
   showFeatured: boolean;
   showLatest: boolean;
 }) {
   // Both story slots share the owner selection; the directory remains independent.
   if (input.section === "categories") {
-    const directory = await loadEditorialDirectory(tenantSlug, input.locale, rootCategoriesOnly);
+    const directory = await loadEditorialDirectory(tenantSlug, input.locale, rootCategoriesOnly, publishedCategoriesOnly);
     return <BlogEditorialSection {...input} feed={null} directory={directory} latestCategoryId={null} />;
   }
   const feed = await loadEditorialFeed(
@@ -269,7 +270,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       <Suspense fallback={null}>
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
           fallback={archive} unavailable={archive}
-          blogEditorial={({ slots, latestLimit, latestList, latestCategoryId, rootCategoriesOnly, categoryLimit, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines, hiddenExcerpts }) => {
+          blogEditorial={({ slots, latestLimit, latestList, latestCategoryId, rootCategoriesOnly, categoryLimit, publishedCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines, hiddenExcerpts }) => {
             const showFeatured = slots.includes("featured-v1");
             const showCategories = slots.includes("categories-v1");
             const showLatest = slots.includes("latest-v1");
@@ -285,6 +286,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
             const shared = {
               tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly, featuredPinnedOnly, featuredSlug,
               showFeatured, showLatest, latestCategoryId,
+              publishedCategoriesOnly: publishedCategoriesOnly === true,
             };
             return {
               ...(showFeatured && { "featured-v1": <BlogEditorialSlotData {...shared}

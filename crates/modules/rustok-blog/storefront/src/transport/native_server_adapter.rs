@@ -304,12 +304,22 @@ async fn editorial_scope() -> Result<
 pub(super) async fn read_category_directory(
     locale: &str,
     root_only: bool,
+    published_only: bool,
 ) -> Result<Vec<rustok_blog::BlogCategoryDirectoryEntry>, ServerFnError> {
-    let (host, tenant, _) = editorial_scope().await?;
+    let (host, tenant, request) = editorial_scope().await?;
     let event_bus = host.shared_get::<rustok_core::events::TransactionalEventBus>().ok_or_else(public_internal_error)?;
-    rustok_blog::CategoryService::new(host.db_clone(), event_bus)
+    let rows = rustok_blog::CategoryService::new(host.db_clone(), event_bus.clone())
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
         .public_directory(tenant.id, locale, root_only)
+        .await
+        .map_err(public_blog_error)?;
+    if !published_only || rows.is_empty() {
+        return Ok(rows);
+    }
+    let channel = normalize_channel_slug(request.channel_slug.as_deref());
+    rustok_blog::PostService::new(host.db_clone(), event_bus)
+        .with_channel_availability(rustok_blog::BlogChannelAvailability::from_runtime(&host))
+        .filter_public_directory_by_articles(tenant.id, channel.as_deref(), rows)
         .await
         .map_err(public_blog_error)
 }

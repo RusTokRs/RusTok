@@ -2,12 +2,12 @@
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
+    BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
     BLOG_FEATURED_SLUG_ATTRIBUTE,
     BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE,
     BLOG_LATEST_LIMIT_ATTRIBUTE,
     BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
-    BlogCategoryLimit, BlogStoryExcerpt,
+    BlogCategoryContent, BlogCategoryLimit, BlogStoryExcerpt,
 };
 
 pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogFeaturedLayout, BlogLatestLayout, BlogLatestLimit, BlogStoryByline};
@@ -20,6 +20,7 @@ pub struct BlogEditorialPlan {
     pub latest_category_id: Option<String>,
     pub category_depth: BlogCategoryDepth,
     pub category_limit: BlogCategoryLimit,
+    pub category_content: BlogCategoryContent,
     pub featured_source: BlogFeaturedSource,
     pub featured_slug: Option<String>,
     pub featured_layout: BlogFeaturedLayout,
@@ -94,6 +95,8 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                             BlogCategoryDepth::from_attribute(attr(BLOG_CATEGORY_DEPTH_ATTRIBUTE));
                         plan.category_limit =
                             BlogCategoryLimit::from_attribute(attr(BLOG_CATEGORY_LIMIT_ATTRIBUTE));
+                        plan.category_content =
+                            BlogCategoryContent::from_attribute(attr(BLOG_CATEGORY_CONTENT_ATTRIBUTE));
                     }
                     BlogEditorialSlot::Featured => {
                         plan.featured_hide_excerpt =
@@ -145,6 +148,7 @@ mod tests {
                 latest_category_id: None,
                 category_depth: BlogCategoryDepth::All,
                 category_limit: BlogCategoryLimit::All,
+                category_content: BlogCategoryContent::All,
                 featured_source: BlogFeaturedSource::Auto,
                 featured_slug: None,
                 featured_layout: BlogFeaturedLayout::Split,
@@ -251,15 +255,17 @@ mod tests {
         let plan = discover_blog_editorial_slots(r#"
             <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-limit="3">static content</div>
             <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-category-limit="3"></div>
-            <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="roots" data-rustok-blog-category-limit="6"></div>
+            <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="roots" data-rustok-blog-category-limit="6" data-rustok-blog-category-content="published"></div>
             <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-limit="9"></div>
         "#);
         assert_eq!(plan.category_depth, BlogCategoryDepth::Roots);
         assert_eq!(plan.category_limit, BlogCategoryLimit::Six);
+        assert_eq!(plan.category_content, BlogCategoryContent::Published);
         let plan = discover_blog_editorial_slots(
             r#"<div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-limit="0"></div>"#,
         );
         assert_eq!(plan.category_limit, BlogCategoryLimit::All);
+        assert_eq!(plan.category_content, BlogCategoryContent::All);
     }
 
     #[test]

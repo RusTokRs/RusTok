@@ -1,6 +1,6 @@
 import { defaultTreeAdapter, html, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import {
-  BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, isBlogEditorialSlot,
+  BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, isBlogEditorialSlot,
   readBlogLatestLimit, readBlogStoryByline, type BlogEditorialPlan, type BlogEditorialSlot, type BlogStorySlot,
 } from "./blog-editorial-slots.ts";
 
@@ -14,6 +14,7 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
   let latestCategoryId: string | null = null;
   let rootCategoriesOnly = false;
   let categoryLimit: BlogEditorialPlan["categoryLimit"];
+  let publishedCategoriesOnly: BlogEditorialPlan["publishedCategoriesOnly"];
   let featuredPinnedOnly = false;
   let featuredWide = false;
   let featuredSlug: string | null = null;
@@ -48,6 +49,7 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
       }
       if (marker === "categories-v1") {
         rootCategoriesOnly = attr(BLOG_CATEGORY_DEPTH_ATTRIBUTE) === "roots";
+        if (attr(BLOG_CATEGORY_CONTENT_ATTRIBUTE) === "published") publishedCategoriesOnly = true;
         switch (attr(BLOG_CATEGORY_LIMIT_ATTRIBUTE)) {
           case "3": categoryLimit = 3; break;
           case "6": categoryLimit = 6; break;
@@ -60,5 +62,6 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
   return { slots: [...slots], latestLimit, latestList, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines,
     ...(hiddenExcerpts.length ? { hiddenExcerpts } : {}),
     ...(categoryLimit === undefined ? {} : { categoryLimit }),
+    ...(publishedCategoriesOnly ? { publishedCategoriesOnly } : {}),
   };
 }

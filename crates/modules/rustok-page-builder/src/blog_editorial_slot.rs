@@ -162,6 +162,34 @@ impl BlogFeaturedSource {
 
 pub const BLOG_CATEGORY_DEPTH_ATTRIBUTE: &str = "data-rustok-blog-category-depth";
 pub const BLOG_CATEGORY_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-category-limit";
+pub const BLOG_CATEGORY_CONTENT_ATTRIBUTE: &str = "data-rustok-blog-category-content";
+
+/// Whether empty categories are included in the editorial directory.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlogCategoryContent {
+    #[default]
+    All,
+    Published,
+}
+
+impl BlogCategoryContent {
+    pub const ALL: [Self; 2] = [Self::All, Self::Published];
+
+    pub fn from_attribute(value: Option<&str>) -> Self {
+        if value == Some("published") { Self::Published } else { Self::All }
+    }
+
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Published => "published",
+        }
+    }
+
+    pub const fn published_only(self) -> bool {
+        matches!(self, Self::Published)
+    }
+}
 
 /// A presentation limit applied after the Blog owner resolves category depth.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

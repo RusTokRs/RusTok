@@ -20,6 +20,7 @@ pub fn BlogEditorialContent(
     latest_category_id: Option<String>,
     root_categories_only: bool,
     category_limit: Option<usize>,
+    #[prop(optional)] published_categories_only: bool,
     featured_pinned_only: bool,
     featured_slug: Option<String>,
     featured_wide: bool,
@@ -49,7 +50,8 @@ pub fn BlogEditorialContent(
     let directory_index = index_href.clone();
     let directory = categories.map(|slot| view! {
         <EditorialDirectory marker=slot locale=directory_locale index_href=directory_index
-            show_search=embedded_search == Some(slot) root_only=root_categories_only limit=category_limit />
+            show_search=embedded_search == Some(slot) root_only=root_categories_only limit=category_limit
+            published_only=published_categories_only />
     });
     view! {
         {search_view}
@@ -159,6 +161,7 @@ fn EditorialDirectory(
     show_search: bool,
     root_only: bool,
     limit: Option<usize>,
+    published_only: bool,
 ) -> impl IntoView {
     view! {
         <Suspense fallback=|| ()>
@@ -166,7 +169,7 @@ fn EditorialDirectory(
                 let locale = locale.clone();
                 let index_href = index_href.clone();
                 Suspend::new(async move {
-                    let content = match transport::fetch_category_directory(&locale, root_only).await {
+                    let content = match transport::fetch_category_directory(&locale, root_only, published_only).await {
                         Ok(entries) if !entries.is_empty() => {
                             let items = entries.into_iter().take(limit.unwrap_or(usize::MAX)).map(|entry| {
                                 let href = core::editorial::category_href(&index_href, &entry.id.to_string());
