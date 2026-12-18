@@ -38,6 +38,18 @@ pub trait PaymentAdminRefundCommandPort: Send + Sync {
         request: CompleteAdminRefundRequest,
     ) -> Result<RefundResponse, PortError>;
 
+    /// Resume the existing provider operation, never create a new refund.
+    async fn retry_refund_provider(
+        &self,
+        _context: PortContext,
+        _request: RetryRefundProviderRequest,
+    ) -> Result<RefundResponse, PortError> {
+        Err(PortError::unavailable(
+            "payment.refund_provider_retry_unavailable",
+            "selected Payment owner does not support refund provider retry",
+        ))
+    }
+
     async fn cancel_refund(
         &self,
         context: PortContext,
@@ -62,6 +74,11 @@ pub struct CompleteAdminRefundRequest {
 pub struct CancelAdminRefundRequest {
     pub refund_id: Uuid,
     pub input: CancelRefundInput,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetryRefundProviderRequest {
+    pub refund_id: Uuid,
 }
 
 pub struct InProcessPaymentAdminRefundCommandPort {
@@ -235,6 +252,107 @@ impl PaymentAdminRefundCommandPort for InProcessPaymentAdminRefundCommandPort {
             .map_err(|error| map_payment_error(&context, OPERATION, error))
     }
 
+    async fn retry_refund_provider(
+        &self,
+        context: PortContext,
+        request: RetryRefundProviderRequest,
+    ) -> Result<RefundResponse, PortError> {
+        const OPERATION: &str = "retry_refund_provider";
+        require_refund_write_admission(&context, OPERATION)?;
+        let tenant_id = parse_tenant_id(&context, OPERATION)?;
+        let refund_id = request.refund_id;
+        if refund_id.is_nil() {
+            return Err(PortError::validation(
+                "payment.refund_id_nil",
+                "refund_id must not be a nil UUID",
+            ));
+        }
+        let map = |error| map_payment_error(&context, OPERATION, error);
+        let refund = self
+            .payment_service
+            .get_refund(tenant_id, refund_id)
+            .await
+            .map_err(map)?;
+        let collection = self
+            .payment_service
+            .get_collection(tenant_id, refund.payment_collection_id)
+            .await
+            .map_err(map)?;
+        let provider_id = provider_id_for_collection(&collection);
+        let key = format!("payment_refund:{refund_id}");
+        let operation = self
+            .operation_journal
+            .find_by_key(tenant_id, &provider_id, &key)
+            .await
+            .map_err(map)?
+            .ok_or_else(|| {
+                PortError::validation(
+                    "payment.refund_provider_operation_missing",
+                    "refund has no durable provider operation to retry",
+                )
+            })?;
+        if operation.refund_id != Some(refund_id)
+            || operation.payment_collection_id != refund.payment_collection_id
+            || operation.operation != "refund"
+        {
+            return Err(PortError::validation(
+                "payment.refund_provider_operation_mismatch",
+                "provider operation is not bound to the requested refund",
+            ));
+        }
+        if !matches!(refund.status.as_str(), "pending" | "refunded") {
+            return Err(PortError::validation(
+                "payment.refund_provider_retry_state_invalid",
+                "refund state does not permit provider retry",
+            ));
+        }
+        if operation.status == PROVIDER_OPERATION_COMMITTED {
+            return Ok(refund);
+        }
+        if refund.status != "pending"
+            || operation.status == PROVIDER_OPERATION_RECONCILIATION_REQUIRED
+        {
+            return Err(map_reserved_refund_error(
+                &context,
+                OPERATION,
+                PaymentError::provider_outcome_unknown(&provider_id, "refund"),
+            ));
+        }
+        // A recorded success needs only the local commit. Otherwise send the
+        // exact saved request, without recreating the refund or enriching its metadata.
+        let operation_id = if operation.status == PROVIDER_OPERATION_SUCCEEDED {
+            persisted_provider_result(&operation).map_err(map)?;
+            operation.id
+        } else {
+            let saved: PaymentProviderOperationRequest =
+                serde_json::from_value(operation.request_payload.clone()).map_err(|_| {
+                    map(PaymentError::provider_invalid_response(
+                        &provider_id,
+                        "refund_journal_request",
+                    ))
+                })?;
+            if saved.tenant_id != tenant_id
+                || saved.collection_id != refund.payment_collection_id
+                || saved.idempotency_key.as_deref() != Some(key.as_str())
+                || saved.amount != refund.amount
+                || saved.currency_code != refund.currency_code
+            {
+                return Err(PortError::validation(
+                    "payment.refund_provider_request_mismatch",
+                    "saved provider request does not match the requested refund",
+                ));
+            }
+            self.resume_refund_provider_operation(&context, OPERATION, operation, saved, false)
+                .await?
+        };
+        self.mark_refund_journal_committed(&context, OPERATION, tenant_id, refund_id, operation_id)
+            .await?;
+        self.payment_service
+            .get_refund(tenant_id, refund_id)
+            .await
+            .map_err(map)
+    }
+
     async fn cancel_refund(
         &self,
         context: PortContext,
@@ -314,6 +432,26 @@ impl InProcessPaymentAdminRefundCommandPort {
             .await
             .map_err(|error| map_payment_error(context, owner_operation, error))?;
 
+        self.resume_refund_provider_operation(
+            context,
+            owner_operation,
+            journal_operation,
+            request,
+            true,
+        )
+        .await
+    }
+
+    async fn resume_refund_provider_operation(
+        &self,
+        context: &PortContext,
+        owner_operation: &'static str,
+        journal_operation: crate::entities::provider_operation::Model,
+        request: PaymentProviderOperationRequest,
+        allow_retained_reconciliation: bool,
+    ) -> Result<Uuid, PortError> {
+        let tenant_id = journal_operation.tenant_id;
+        let provider_id = journal_operation.provider_id.as_str();
         let persisted = persisted_provider_result(&journal_operation)
             .map_err(|error| map_payment_error(context, owner_operation, error))?;
         if persisted.is_some() {
@@ -331,6 +469,15 @@ impl InProcessPaymentAdminRefundCommandPort {
                 .get(tenant_id, journal_operation.id)
                 .await
                 .map_err(|error| map_payment_error(context, owner_operation, error))?;
+            if !allow_retained_reconciliation
+                && current.status == PROVIDER_OPERATION_RECONCILIATION_REQUIRED
+            {
+                return Err(map_reserved_refund_error(
+                    context,
+                    owner_operation,
+                    PaymentError::provider_outcome_unknown(provider_id, "refund"),
+                ));
+            }
             let persisted = persisted_provider_result(&current)
                 .map_err(|error| map_payment_error(context, owner_operation, error))?;
             if persisted.is_some() {

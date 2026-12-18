@@ -746,14 +746,6 @@ pub(crate) fn manual_fulfillment_owner_orchestration_from_context(
     })
 }
 
-pub(crate) fn refund_reconciliation_from_context(
-    ctx: &Context<'_>,
-    db: DatabaseConnection,
-) -> crate::RefundReconciliationService {
-    crate::RefundReconciliationService::new(db)
-        .with_provider_registry(payment_provider_registry_from_context(ctx))
-}
-
 pub(crate) fn fulfillment_orchestration_from_context(
     ctx: &Context<'_>,
     db: DatabaseConnection,

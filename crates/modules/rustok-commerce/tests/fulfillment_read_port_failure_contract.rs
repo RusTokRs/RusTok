@@ -3273,3 +3273,255 @@ async fn storefront_filtered_list_uses_one_host_binding_and_fails_closed_without
         );
     }
 }
+
+#[derive(Default)]
+struct RefundRetryOwnerProbe(Mutex<Vec<(PortContext, Uuid)>>);
+
+#[async_trait]
+impl rustok_payment::PaymentAdminRefundCommandPort for RefundRetryOwnerProbe {
+    async fn create_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CreateAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("retry must not create a refund")
+    }
+
+    async fn complete_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CompleteAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("retry must not complete a refund")
+    }
+
+    async fn cancel_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CancelAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("retry must not cancel a refund")
+    }
+
+    async fn retry_refund_provider(
+        &self,
+        context: PortContext,
+        input: rustok_payment::RetryRefundProviderRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        self.0.lock().unwrap().push((context, input.refund_id));
+        Err(PortError::unavailable("payment.offline", OWNER_SENTINEL))
+    }
+}
+
+#[tokio::test]
+async fn retry_refund_provider_uses_selected_payment_and_only_resumes_safe_journal_states() {
+    use rustok_payment::{
+        BeginProviderOperation, PROVIDER_OPERATION_COMMITTED, PROVIDER_OPERATION_ERROR,
+        PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PaymentAdminCollectionCommandRuntime,
+        PaymentAdminRefundCommandRuntime, PaymentCollectionRuntime,
+        PaymentProviderOperationJournal, PaymentRefundCreationService, PaymentService,
+        dto::{
+            AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput,
+            CreateRefundInput,
+        },
+        providers::PaymentProviderOperationRequest,
+    };
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    enable_module(&db, tenant_id, "commerce").await;
+    let payment = PaymentService::new(db.clone());
+    let collection = payment
+        .create_collection(
+            tenant_id,
+            CreatePaymentCollectionInput {
+                cart_id: Some(Uuid::new_v4()),
+                order_id: None,
+                customer_id: None,
+                currency_code: "usd".into(),
+                amount: Decimal::new(30, 0),
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    payment
+        .authorize_collection(
+            tenant_id,
+            collection.id,
+            AuthorizePaymentInput {
+                provider_id: Some("manual".into()),
+                provider_payment_id: None,
+                amount: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    payment
+        .capture_collection(
+            tenant_id,
+            collection.id,
+            CapturePaymentInput {
+                amount: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+
+    let refunds = PaymentRefundCreationService::new(db.clone());
+    let journal = PaymentProviderOperationJournal::new(db.clone());
+    let seed = |name: &'static str| {
+        let refunds = &refunds;
+        let journal = &journal;
+        async move {
+            let refund = refunds
+                .create_or_replay(
+                    tenant_id,
+                    collection.id,
+                    name,
+                    CreateRefundInput {
+                        amount: Decimal::new(5, 0),
+                        reason: None,
+                        metadata: json!({}),
+                    },
+                )
+                .await
+                .unwrap();
+            let key = format!("payment_refund:{}", refund.id);
+            let row = journal
+                .begin(BeginProviderOperation {
+                    tenant_id,
+                    payment_collection_id: collection.id,
+                    refund_id: Some(refund.id),
+                    operation: "refund".into(),
+                    provider_id: "manual".into(),
+                    idempotency_key: key.clone(),
+                    request_payload: serde_json::to_value(PaymentProviderOperationRequest {
+                        tenant_id,
+                        collection_id: collection.id,
+                        amount: refund.amount,
+                        currency_code: refund.currency_code,
+                        idempotency_key: Some(key),
+                        metadata: json!({"original": name}),
+                    })
+                    .unwrap(),
+                })
+                .await
+                .unwrap();
+            assert!(
+                journal
+                    .claim_execution(tenant_id, row.id)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            (refund.id, row)
+        }
+    };
+    let (retry_id, retry) = seed("provider-error").await;
+    journal
+        .mark_provider_error(tenant_id, retry.id, "safe fixture error")
+        .await
+        .unwrap();
+    let (unknown_id, unknown) = seed("provider-unknown").await;
+    journal
+        .mark_reconciliation_required(tenant_id, unknown.id, "unknown fixture")
+        .await
+        .unwrap();
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()));
+    let probe = Arc::new(RefundRetryOwnerProbe::default());
+    let alternative = host
+        .clone()
+        .with_shared_value(CommercePaymentCommandRuntime::new(
+            PaymentCollectionRuntime::in_process(db.clone()),
+            PaymentAdminCollectionCommandRuntime::in_process(
+                db.clone(),
+                PaymentProviderRegistry::with_manual_provider(),
+                rustok_commerce::checkout_execution_admission_port(db.clone()),
+            ),
+            PaymentAdminRefundCommandRuntime::new(probe.clone()),
+        ));
+    let schema = |host, allowed| {
+        let runtime =
+            rustok_commerce::graphql_runtime::attach_schema_data(&GraphqlRuntimeInputs::new(host))
+                .unwrap();
+        let mut auth = auth_context(tenant_id, user_id);
+        if allowed {
+            auth.permissions.push(Permission::PAYMENTS_UPDATE);
+        }
+        Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(db.clone())
+        .data(tenant_context(tenant_id))
+        .data(request_context(tenant_id))
+        .data(auth)
+        .data(runtime)
+        .finish()
+    };
+    let query = |tenant, refund| {
+        format!(
+            r#"mutation {{ retryRefundProvider(tenantId: "{tenant}", refundId: "{refund}") {{ id status }} }}"#
+        )
+    };
+    let retry_query = query(tenant_id, retry_id);
+    let denied = schema(alternative.clone(), false)
+        .execute(retry_query.as_str())
+        .await;
+    assert!(!denied.errors.is_empty(), "{denied:?}");
+    let selected = schema(alternative, true);
+    assert!(
+        !selected
+            .execute(query(Uuid::new_v4(), retry_id))
+            .await
+            .errors
+            .is_empty()
+    );
+    let response = response_json(&selected.execute(retry_query.as_str()).await);
+    assert_eq!(
+        response["errors"][0]["extensions"]["code"],
+        "PAYMENT_RECONCILIATION_TEMPORARILY_UNAVAILABLE"
+    );
+    assert!(!response.to_string().contains(OWNER_SENTINEL));
+    {
+        let calls = probe.0.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1, retry_id);
+        assert_eq!(calls[0].0.tenant_id, tenant_id.to_string());
+        assert_eq!(calls[0].0.actor.id, user_id.to_string());
+    }
+    assert_eq!(
+        journal.get(tenant_id, retry.id).await.unwrap().status,
+        PROVIDER_OPERATION_ERROR
+    );
+
+    let embedded = schema(host, true);
+    let response = response_json(&embedded.execute(query(tenant_id, unknown_id)).await);
+    assert_eq!(
+        response["errors"][0]["extensions"]["code"],
+        "PAYMENT_RECONCILIATION_REQUIRED"
+    );
+    assert_eq!(
+        journal.get(tenant_id, unknown.id).await.unwrap().status,
+        PROVIDER_OPERATION_RECONCILIATION_REQUIRED
+    );
+    let first = embedded.execute(retry_query.as_str()).await;
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    assert_eq!(
+        response_json(&first)["data"]["retryRefundProvider"]["id"],
+        retry_id.to_string()
+    );
+    let committed = journal.get(tenant_id, retry.id).await.unwrap();
+    assert_eq!(committed.status, PROVIDER_OPERATION_COMMITTED);
+    assert_eq!(committed.request_payload, retry.request_payload);
+    let replay = embedded.execute(retry_query.as_str()).await;
+    assert!(replay.errors.is_empty(), "{:?}", replay.errors);
+    assert_eq!(journal.get(tenant_id, retry.id).await.unwrap(), committed);
+}

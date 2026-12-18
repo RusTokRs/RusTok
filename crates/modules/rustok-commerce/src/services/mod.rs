@@ -73,7 +73,6 @@ mod paid_order_create_label_sweep;
 mod payment_orchestration;
 mod post_order;
 mod recovering_staged_checkout;
-mod refund_reconciliation;
 mod return_completion_operation;
 mod return_completion_orchestration;
 mod return_completion_recovery;
@@ -273,7 +272,6 @@ pub use post_order::{
 pub use recovering_staged_checkout::{
     RecoveringStagedCheckoutError, RecoveringStagedCheckoutResult, RecoveringStagedCheckoutService,
 };
-pub use refund_reconciliation::RefundReconciliationService;
 pub use return_completion_operation::{
     BeginReturnCompletionOperation, DEFAULT_RETURN_COMPLETION_LEASE_SECONDS,
     MAX_RETURN_COMPLETION_LEASE_SECONDS, ReturnCompletionOperationCheckpoint,

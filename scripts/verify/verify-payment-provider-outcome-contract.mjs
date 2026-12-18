@@ -42,7 +42,7 @@ const journalPath = "crates/modules/rustok-payment/src/services/provider_operati
 const orchestrationPath =
   "crates/modules/rustok-commerce/src/services/journaled_payment_provider.rs";
 const refundReconciliationPath =
-  "crates/modules/rustok-commerce/src/services/refund_reconciliation.rs";
+  "crates/modules/rustok-payment/src/admin_refund_command.rs";
 const stripePath = "crates/modules/rustok-payment/src/stripe_provider.rs";
 const migrationPath =
   "crates/modules/rustok-payment/src/migrations/m20260714_000120_allow_uncertain_provider_outcomes.rs";
@@ -124,11 +124,15 @@ requireMarker(
   "operation.status == PROVIDER_OPERATION_RECONCILIATION_REQUIRED",
   `${refundReconciliationPath}: reconciliation-required refund must not be replayed`,
 );
-forbidMarker(
+requireMarker(
   refundReconciliation,
-  "PROVIDER_OPERATION_SUCCEEDED | PROVIDER_OPERATION_RECONCILIATION_REQUIRED",
-  `${refundReconciliationPath}: unknown refund outcome must not be treated as provider success`,
+  "&& current.status == PROVIDER_OPERATION_RECONCILIATION_REQUIRED",
+  `${refundReconciliationPath}: losing the execution claim must not replay an unknown outcome`,
 );
+const graphQlRefundRetry = read("crates/modules/rustok-commerce/src/graphql/mutations/reconciliation.rs");
+requireMarker(graphQlRefundRetry, ".refund_command_port()", "GraphQL retry must use the selected Payment command");
+forbidMarker(graphQlRefundRetry, "PaymentService::new", "GraphQL retry must not construct embedded Payment");
+forbidMarker(graphQlRefundRetry, "PaymentProviderOperationJournal", "GraphQL retry must not open the provider journal");
 for (const marker of [
   "provider_unavailable",
   "provider_rejected",

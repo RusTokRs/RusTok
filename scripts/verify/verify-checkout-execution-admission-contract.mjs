@@ -399,7 +399,6 @@ forbidText(
 );
 for (const commerceJournalOwner of [
   'crates/modules/rustok-commerce/src/services/payment_orchestration.rs',
-  'crates/modules/rustok-commerce/src/services/refund_reconciliation.rs',
   'crates/modules/rustok-commerce/src/services/checkout_compensation.rs',
 ]) {
   requireText(
