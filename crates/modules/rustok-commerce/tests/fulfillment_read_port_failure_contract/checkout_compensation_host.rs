@@ -250,7 +250,7 @@ async fn build_fixture_on_db(
         (Uuid::new_v4(), None, None)
     };
     let (order_id, payment_collection_id) = if stock_phase
-        .is_some_and(|phase| phase != stock::StockPhase::Confirmed)
+        .is_some_and(|phase| !phase.creates_order())
     {
         (None, None)
     } else {
@@ -284,7 +284,11 @@ async fn build_fixture_on_db(
                     }],
                     adjustments: Vec::new(),
                     tax_lines: Vec::new(),
-                    metadata: json!({}),
+                    metadata: if stock_phase == Some(stock::StockPhase::ConfirmedForAdoption) {
+                        json!({"checkout": {"operation_id": id}})
+                    } else {
+                        json!({})
+                    },
                 },
             )
             .await
@@ -372,7 +376,7 @@ async fn build_fixture_on_db(
             return fixture;
         }
         fixture.stock = Some(seed.reserve(&fixture, line, phase).await);
-        if phase == stock::StockPhase::Confirmed {
+        if phase.creates_order() {
             fixture.operation = checkout_operation::ActiveModel {
                 id: Set(id),
                 stage: Set("payment_ready".into()),
@@ -1036,8 +1040,8 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
                 .unwrap_or_else(|error| panic!("{}: {error}", migration.name()));
         }
         // Install the mounted route's tenant fixtures and three journal tables
-        // from their owner entities, like the SQLite host fixture. Stock is
-        // still reserved for the Cart line, not adopted by the Order.
+        // from their owner entities, like the SQLite host fixture. Run the
+        // Cart-bound cases before installing the actual Order lifecycle triggers.
         for table in [
             schema.create_table_from_entity(rustok_tenant::entities::tenant::Entity),
             schema.create_table_from_entity(rustok_tenant::entities::tenant_module::Entity),
@@ -1081,6 +1085,7 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         for checkpoint in [true, false] {
             assert_adopted_stock_requires_order_disposition(db.clone(), checkpoint).await;
         }
+        assert_order_cancellation_releases_adopted_stock(db).await;
     })
     .await;
     admin
@@ -1138,6 +1143,129 @@ async fn assert_adopted_stock_requires_order_disposition(db: DatabaseConnection,
     stock
         .assert_adopted_stock_untouched(&fixture, order_line_item_id, checkpoint)
         .await;
+}
+
+async fn assert_order_cancellation_releases_adopted_stock(db: DatabaseConnection) {
+    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
+    use sea_orm_migration::SchemaManager;
+
+    // Install the actual migration chain, not a test implementation of release.
+    let manager = SchemaManager::new(&db);
+    for migration in rustok_fulfillment::migrations::migrations()
+        .into_iter()
+        .filter(|migration| matches!(
+            migration.name(),
+            "m20260325_000105_create_fulfillment_tables"
+                | "m20260409_000106_add_fulfillment_items"
+                | "m20260409_000107_add_fulfillment_item_progress"
+        ))
+    {
+        migration
+            .up(&manager)
+            .await
+            .unwrap_or_else(|error| panic!("{}: {error}", migration.name()));
+    }
+    // The fixture built the current entity schema. Let the production fence add its column.
+    db.execute_unprepared("ALTER TABLE checkout_operations DROP COLUMN inventory_cancelled_at")
+        .await
+        .unwrap();
+    for name in [
+        "m20260713_000005_reserve_inventory_on_order_confirmation",
+        "m20260713_000013_cutover_checkout_inventory_lifecycle",
+        "m20261218_000001_scope_checkout_inventory_cancellation_triggers",
+    ] {
+        rustok_commerce::migrations::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == name)
+            .unwrap()
+            .up(&manager)
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+
+    let fixture =
+        build_fixture_on_db(db, CartFixture::GuestWithStock(stock::StockPhase::ConfirmedForAdoption)).await;
+    let tenant_id = fixture.operation.tenant_id;
+    let order_id = fixture.operation.order_id.unwrap();
+    let stock = fixture.stock.as_ref().unwrap();
+    let order_line_item_id = stock.adopt(&fixture, true).await;
+    let events = support::outbox_event_bus(&fixture.db);
+    let orders = OrderService::new(fixture.db.clone(), events.clone());
+    let host = fixture
+        .host
+        .clone()
+        .with_shared_value(rustok_payment::in_process_checkout_payment_compensation_port(
+            fixture.db.clone(),
+        ))
+        .with_shared_value(rustok_order::in_process_checkout_order_compensation_port(
+            fixture.db.clone(),
+            events,
+        ));
+    let cart_status = || async {
+        rustok_cart::services::CartService::new(fixture.db.clone())
+            .get_cart(tenant_id, fixture.operation.cart_id)
+            .await
+            .unwrap()
+            .status
+    };
+    let cancellation_events = || async {
+        rustok_outbox::SysEvents::find()
+            .filter(rustok_outbox::entity::Column::TenantId.eq(tenant_id))
+            .filter(rustok_outbox::entity::Column::EventType.eq("order.cancelled"))
+            .count(&fixture.db)
+            .await
+            .unwrap()
+    };
+
+    // The real Order BEFORE trigger has already attempted both stock and journal
+    // updates when this AFTER trigger aborts the cancellation statement.
+    fixture.db.execute_unprepared(
+        "CREATE FUNCTION reject_adopted_order_cancellation() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION 'simulated failure after Order release'; END;
+         $$;
+         CREATE TRIGGER fail_adopted_order_cancellation AFTER UPDATE OF status ON orders
+         FOR EACH ROW WHEN (NEW.status = 'cancelled')
+         EXECUTE FUNCTION reject_adopted_order_cancellation();",
+    ).await.unwrap();
+    let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "checkout_compensation_pending", "{body}");
+    assert_eq!(fixture.operation().await.status, "compensation_required");
+    fixture.assert_order_pending().await;
+    assert_eq!(cart_status().await, "checking_out");
+    assert_eq!(closed_admission_count(&fixture).await, 0);
+    assert_eq!(cancellation_events().await, 0);
+    stock
+        .assert_adopted_stock_untouched(&fixture, order_line_item_id, true)
+        .await;
+    fixture
+        .db
+        .execute_unprepared("DROP TRIGGER fail_adopted_order_cancellation ON orders")
+        .await
+        .unwrap();
+
+    for _ in 0..2 {
+        let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
+        let operation = fixture.operation().await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{body}: {:?}",
+            operation.last_error_message
+        );
+        assert_eq!(operation.status, "compensated");
+        assert!(operation.inventory_cancelled_at.is_none());
+        assert_eq!(
+            orders.get_order(tenant_id, order_id).await.unwrap().status,
+            "cancelled"
+        );
+        assert_eq!(cart_status().await, "active");
+        assert_eq!(closed_admission_count(&fixture).await, 1);
+        assert_eq!(cancellation_events().await, 1);
+        stock
+            .assert_order_trigger_release(&fixture, order_line_item_id)
+            .await;
+    }
 }
 
 async fn apply_checkout_retirement_migration(db: &DatabaseConnection) {

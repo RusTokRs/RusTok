@@ -88,8 +88,14 @@ SKU, the owner does not release the original hold, and Cart stays locked for
 reconciliation. If Inventory retires an allocation-free intent but the Commerce write fails,
 checkout stays locked and the old reserve is refused. Retrying writes the terminal
 checkpoint and unlocks Cart, with no inventory event or fake location.
-The SQLite version keeps the digital-order
-fixture; this test does not cover release of stock already adopted by Order.
+For a recorded adoption, the PostgreSQL fixture installs the actual Order
+lifecycle migrations. It proves the stock release and Commerce reservation
+disposition roll back together with Order cancellation, then verifies that retry
+settles the guest Cart once and leaves another hold on the same SKU untouched.
+This incomplete-checkout path still uses the existing Order lifecycle trigger,
+not the typed cancellation effect used for completed checkouts. The mounted
+SQLite interruption fixture uses a digital order and does not exercise this
+adopted-stock scenario.
 
 ```bash
 RUSTOK_COMMERCE_TEST_POSTGRES_URL='<disposable PostgreSQL URL>' \

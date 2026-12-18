@@ -24,6 +24,7 @@ const OTHER_QUANTITY: i32 = 2;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StockPhase {
     Confirmed,
+    ConfirmedForAdoption,
     CommitWithoutCheckpoint,
     NeverStarted,
     BeforePlanning,
@@ -77,10 +78,14 @@ pub(super) struct StockFixture {
 }
 
 impl StockPhase {
+    pub(super) fn creates_order(self) -> bool {
+        matches!(self, Self::Confirmed | Self::ConfirmedForAdoption)
+    }
+
     fn checkpointed(self) -> bool {
         matches!(
             self,
-            Self::Confirmed | Self::MismatchedConfirmedVariant | Self::MismatchedConfirmedLocation
+            Self::Confirmed | Self::ConfirmedForAdoption | Self::MismatchedConfirmedVariant | Self::MismatchedConfirmedLocation
         )
     }
 }
@@ -402,7 +407,7 @@ impl StockRecoveryProof {
     }
 
     pub(super) async fn assert(&self, fixture: &CompensationFixture, released: bool) {
-        self.assert_state(fixture, released, released).await;
+        self.assert_state(fixture, released, released, released).await;
     }
 
     pub(super) async fn assert_late_reserve_refused(&self, fixture: &CompensationFixture) {
@@ -458,7 +463,28 @@ impl StockRecoveryProof {
     }
 
     pub(super) async fn assert_uncheckpointed_release(&self, fixture: &CompensationFixture) {
-        self.assert_state(fixture, true, false).await;
+        self.assert_state(fixture, true, false, true).await;
+    }
+
+    pub(super) async fn assert_order_trigger_release(
+        &self,
+        fixture: &CompensationFixture,
+        order_line_item_id: Uuid,
+    ) {
+        self.assert_state(fixture, true, true, false).await;
+        let owner_row = reservation_item::Entity::find_by_id(self.reservation)
+            .one(&fixture.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(owner_row.line_item_id, Some(order_line_item_id));
+        assert!(owner_row.metadata.get("identity_release_quantity").is_none());
+        let saved = CheckoutInventoryReservationJournal::new(fixture.db.clone())
+            .get(fixture.operation.tenant_id, self.reservation)
+            .await
+            .unwrap();
+        assert_eq!(saved.order_line_item_id, Some(order_line_item_id));
+        assert!(saved.retired_unallocated_at.is_none());
     }
 
     async fn assert_state(
@@ -466,6 +492,7 @@ impl StockRecoveryProof {
         fixture: &CompensationFixture,
         released: bool,
         journal_released: bool,
+        identity_release_event: bool,
     ) {
         let db = &fixture.db;
         let level = inventory_level::Entity::find_by_id(self.level)
@@ -527,7 +554,7 @@ impl StockRecoveryProof {
             .count();
         assert_eq!(
             event_count,
-            1 + usize::from(acquired) + usize::from(released)
+            1 + usize::from(acquired) + usize::from(identity_release_event)
         );
     }
 }
