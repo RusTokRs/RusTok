@@ -71,6 +71,13 @@ const customerHandler = between(
   'pub(crate) fn storefront_customer_port_context(',
   'storefront customer handler',
 );
+const customerIdentity = read('crates/modules/rustok-commerce/src/storefront_customer.rs');
+for (const marker of [
+  'read_customer_projection_by_user(',
+  'CustomerUserProjectionRequest {',
+  'customer.tenant_id != tenant_id',
+  'customer.user_id != Some(auth.user_id)',
+]) requireText(customerIdentity, marker, 'shared buyer identity contract');
 const channelHandler = between(
   controller,
   'pub(crate) async fn ensure_storefront_channel_enabled(',
@@ -185,15 +192,11 @@ for (const value of [
 
 for (const [value, label] of [
   ['let Some(auth) = auth else', 'anonymous customer behavior'],
-  ['runtime.customer_read_port.as_ref()', 'host-selected customer port'],
-  ['read_customer_projection_by_user(', 'customer projection call'],
+  ['runtime.customer_read_port.as_deref()', 'host-selected customer port'],
   ['storefront_customer_port_context(tenant_id, request, auth)', 'customer port context'],
-  ['CustomerUserProjectionRequest {', 'typed customer request'],
   ['Ok(customer) => Ok(Some(customer.id))', 'customer identity response'],
   ['Err(error) if customer_identity_missing(&error) => Ok(None)', 'customer not-found fallback'],
   ['map_storefront_customer_port_error(', 'typed customer mapper use'],
-  ['customer.tenant_id != tenant_id', 'customer tenant identity check'],
-  ['customer.user_id != Some(auth.user_id)', 'customer user identity check'],
 ]) {
   requireText(customerHandler, value, label);
 }

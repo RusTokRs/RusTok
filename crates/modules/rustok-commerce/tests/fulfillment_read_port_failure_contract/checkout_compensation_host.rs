@@ -1567,7 +1567,7 @@ async fn checkout_approval_actionable(app: Router, id: Uuid, receipt_id: &Value)
     record["write_off_actionable"].as_bool().expect("listed approval has a readiness flag")
 }
 
-struct ReconciliationModulePolicy(bool);
+pub(super) struct ReconciliationModulePolicy(pub(super) bool);
 
 #[async_trait]
 impl rustok_api::module_policy::ModuleEffectivePolicyReader for ReconciliationModulePolicy {

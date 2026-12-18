@@ -32,7 +32,7 @@ impl CommerceCartMutation {
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Storefront cart creation")?;
         let customer_id =
-            resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
+            resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         let context = StoreContextService::with_optional_region_read_port(
             db.clone(),
@@ -113,7 +113,7 @@ impl CommerceCartMutation {
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Add storefront cart line item")?;
         let customer_id =
-            resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
+            resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let product_runtime =
@@ -198,7 +198,7 @@ impl CommerceCartMutation {
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Update storefront cart context")?;
         let customer_id =
-            resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
+            resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         let cart_storefront_port = contextual_cart_storefront_port(
             crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
@@ -370,7 +370,7 @@ impl CommerceCartMutation {
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Update storefront cart line item")?;
         let customer_id =
-            resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
+            resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         let cart_storefront_port = contextual_cart_storefront_port(
             crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
@@ -461,7 +461,7 @@ impl CommerceCartMutation {
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Remove storefront cart line item")?;
         let customer_id =
-            resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
+            resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         let request_context = ctx.data::<RequestContext>()?;
         let cart_storefront_port = contextual_cart_storefront_port(

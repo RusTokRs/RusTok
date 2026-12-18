@@ -14,7 +14,7 @@ use rustok_cart::{CartStorefrontReadRequest, contextual_cart_storefront_port};
 use rustok_channel_ports::{
     CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort, StoredChannelAdmissionPort,
 };
-use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
+use rustok_customer::read_customer_projection_by_user;
 use rustok_fulfillment::{
     FulfillmentService, ListAllShippingOptionProjectionsRequest,
     ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
@@ -675,7 +675,7 @@ impl CommerceQuery {
         }
         let tenant_id = tenant.id;
         let customer_id =
-            resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
+            resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         let filter = filter.unwrap_or(StorefrontContextFilter {
             cart_id: None,
@@ -783,19 +783,12 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
         let _tenant = ctx.data::<TenantContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "storefront_me")?;
         let auth = ctx
             .data::<AuthContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-        let customer = in_process_customer_read_port(db.clone())
-            .read_customer_projection_by_user(
-                graphql_customer_port_context(tenant_id, auth.user_id),
-                CustomerUserProjectionRequest {
-                    user_id: auth.user_id,
-                },
-            )
+        let customer = read_customer_projection_by_user(ctx, tenant_id, auth)
             .await
             .map_err(|error| match error.code.as_str() {
                 "customer.customer_by_user_not_found" => {
@@ -1057,7 +1050,7 @@ impl CommerceQuery {
         let auth = ctx
             .data::<AuthContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-        let customer_id = resolve_optional_storefront_customer_id(db, tenant_id, Some(auth))
+        let customer_id = resolve_optional_storefront_customer_id(ctx, tenant_id, Some(auth))
             .await?
             .ok_or_else(<FieldError as GraphQLError>::unauthenticated)?;
 
@@ -1100,7 +1093,7 @@ impl CommerceQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Storefront cart reads")?;
         let customer_id =
-            resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
+            resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         let cart_port = contextual_cart_storefront_port(
             crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
@@ -1167,7 +1160,7 @@ impl CommerceQuery {
         let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let customer_id =
-            resolve_optional_storefront_customer_id(db, tenant.id, ctx.data_opt::<AuthContext>())
+            resolve_optional_storefront_customer_id(ctx, tenant.id, ctx.data_opt::<AuthContext>())
                 .await?;
         let cart_port = contextual_cart_storefront_port(
             crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
@@ -2942,13 +2935,7 @@ async fn load_storefront_customer_order(
     let auth = ctx
         .data::<AuthContext>()
         .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-    let customer = in_process_customer_read_port(db.clone())
-        .read_customer_projection_by_user(
-            graphql_customer_port_context(tenant_id, auth.user_id),
-            CustomerUserProjectionRequest {
-                user_id: auth.user_id,
-            },
-        )
+    let customer = read_customer_projection_by_user(ctx, tenant_id, auth)
         .await
         .map_err(|error| match error.code.as_str() {
             "customer.customer_by_user_not_found" => {
@@ -3207,7 +3194,7 @@ pub(super) async fn resolve_cart_shipping_channel(
 }
 
 async fn resolve_optional_storefront_customer_id(
-    db: &DatabaseConnection,
+    ctx: &Context<'_>,
     tenant_id: Uuid,
     auth: Option<&AuthContext>,
 ) -> Result<Option<Uuid>> {
@@ -3215,29 +3202,13 @@ async fn resolve_optional_storefront_customer_id(
         return Ok(None);
     };
 
-    match in_process_customer_read_port(db.clone())
-        .read_customer_projection_by_user(
-            graphql_customer_port_context(tenant_id, auth.user_id),
-            CustomerUserProjectionRequest {
-                user_id: auth.user_id,
-            },
-        )
+    match read_customer_projection_by_user(ctx, tenant_id, auth)
         .await
     {
         Ok(customer) => Ok(Some(customer.id)),
         Err(error) if error.code == "customer.customer_by_user_not_found" => Ok(None),
         Err(error) => Err(async_graphql::Error::new(error.message)),
     }
-}
-
-fn graphql_customer_port_context(tenant_id: Uuid, user_id: Uuid) -> rustok_api::PortContext {
-    rustok_api::PortContext::new(
-        tenant_id.to_string(),
-        rustok_api::PortActor::user(user_id.to_string()),
-        "en",
-        format!("storefront-customer:{user_id}"),
-    )
-    .with_deadline(std::time::Duration::from_secs(2))
 }
 
 fn graphql_cart_port_context(tenant_id: Uuid, cart_id: Uuid) -> rustok_api::PortContext {

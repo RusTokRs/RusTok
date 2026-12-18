@@ -249,7 +249,7 @@ for (const [value, label] of [
     "let diagnostic_context = StorefrontCustomerDiagnosticContext::from(context);",
     "bounded customer context projection",
   ],
-  ["let owner_code = error.code.clone();", "retained owner code"],
+  ["let owner_code_length = error.code.chars().count();", "bounded owner code length"],
   ["let owner_kind = error.kind.clone();", "retained owner kind"],
   ["let owner_retryable = error.retryable;", "retained owner retryability"],
   [
@@ -298,7 +298,7 @@ for (const [value, label] of [
     "idempotency shape log",
   ],
   ["deadline_ms = ?diagnostic_context.deadline_ms", "customer deadline fact"],
-  ["owner_code = %owner_code", "customer owner code"],
+  ["owner_code_length,", "bounded customer owner code length"],
   ["owner_message_shape,", "customer owner message shape"],
   ["owner_message_len,", "customer owner message length"],
   ["owner_kind = ?owner_kind", "customer typed owner kind"],
@@ -379,15 +379,13 @@ if ((customerMapper.match(/error = \?error/g) ?? []).length !== 2) {
 
 for (const [value, label] of [
   [
-    "let customer_context = storefront_customer_port_context(tenant_id, auth.user_id);",
+    "crate::graphql_runtime::storefront_customer_context(ctx, tenant_id, auth);",
     "single retained customer context",
   ],
-  ["read_customer_projection_by_user(", "customer owner call"],
+  ["crate::graphql_runtime::read_storefront_customer(", "customer owner call"],
   ["customer_context.clone(),", "customer context delegation clone"],
-  ["CustomerUserProjectionRequest {", "customer projection request"],
-  ["user_id: auth.user_id,", "customer user identity"],
   [
-    'Err(error) if error.code == "customer.customer_by_user_not_found" => Ok(None)',
+    'Err(error) if crate::storefront_customer::customer_identity_missing(&error) => Ok(None)',
     "unchanged optional-customer fallback",
   ],
   ["&customer_context,", "retained customer mapper context"],

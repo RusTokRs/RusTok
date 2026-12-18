@@ -19,7 +19,7 @@ use axum::http::StatusCode;
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContext};
 use rustok_cart::{CartStatus, CartStorefrontPort, CartStorefrontRepriceRequest};
-use rustok_customer::{CustomerResponse, CustomerUserProjectionRequest};
+use rustok_customer::CustomerResponse;
 
 #[cfg(test)]
 use rustok_pricing::PricingReadPort;
@@ -292,9 +292,7 @@ pub(crate) async fn current_customer_id(
     }
 }
 
-pub(super) fn customer_identity_missing(error: &PortError) -> bool {
-    error.kind == PortErrorKind::NotFound && error.code == "customer.customer_by_user_not_found"
-}
+pub(super) use crate::storefront_customer::customer_identity_missing;
 
 pub(super) async fn read_storefront_customer_projection(
     runtime: &CommerceHttpRuntime,
@@ -302,45 +300,13 @@ pub(super) async fn read_storefront_customer_projection(
     tenant_id: Uuid,
     auth: &rustok_api::AuthContext,
 ) -> Result<CustomerResponse, PortError> {
-    if tenant_id.is_nil() || auth.tenant_id != tenant_id || auth.user_id.is_nil() {
-        return Err(PortError::forbidden(
-            "customer.identity_scope_invalid",
-            "Customer identity is not in the authenticated tenant",
-        ));
-    }
-    let port = runtime.customer_read_port.as_ref().ok_or_else(|| {
-        PortError::unavailable(
-            "customer.owner_unavailable",
-            "Customer owner is not configured",
-        )
-    })?;
-    let deadline = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default());
-    let customer = tokio::time::timeout(
-        deadline,
-        port.read_customer_projection_by_user(
-            context,
-            CustomerUserProjectionRequest {
-                user_id: auth.user_id,
-            },
-        ),
+    crate::storefront_customer::read_authenticated_customer(
+        runtime.customer_read_port.as_deref(),
+        context,
+        tenant_id,
+        auth,
     )
     .await
-    .map_err(|_| {
-        PortError::timeout(
-            "customer.identity_deadline",
-            "Customer identity lookup timed out",
-        )
-    })??;
-    if customer.id.is_nil()
-        || customer.tenant_id != tenant_id
-        || customer.user_id != Some(auth.user_id)
-    {
-        return Err(PortError::invariant_violation(
-            "customer.identity_projection_mismatch",
-            "Customer owner returned an unrelated identity",
-        ));
-    }
-    Ok(customer)
 }
 
 pub(crate) fn storefront_customer_port_context(

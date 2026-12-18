@@ -138,6 +138,8 @@ unrun regressions, not SQL/runtime certification or completion of Product step 8
 - Resolve signed-in storefront REST buyer identity through the host-selected Customer
   read port. Verify the returned tenant and user before exposing a customer or using
   its ID for Cart or Order access. Unavailability cannot be treated as a guest.
+- GraphQL storefront queries and commands consume the same host-selected Customer read
+  port and identity checks as REST. Embedded schemas supply a Customer owner explicitly.
 - Route GraphQL `retryRefundProvider` to the host-selected Payment admin refund command.
   Commerce does not open the refund journal or retry through an embedded fallback.
 - Expose admin return decision-tree transport over REST (`POST /admin/orders/{id}/returns/decision`) and GraphQL (`createOrderReturnDecision`) on top of `PostOrderOrchestrationService`, so `return_only` / `refund` / `exchange` orchestration stays service-owned.

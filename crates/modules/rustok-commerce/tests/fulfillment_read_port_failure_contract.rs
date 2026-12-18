@@ -4150,3 +4150,136 @@ async fn storefront_rest_uses_selected_customer_for_identity_and_does_not_fall_b
         assert_eq!(owner.calls.lock().unwrap().len(), 3);
     }
 }
+
+#[tokio::test]
+async fn graphql_storefront_customer_lookup_fails_closed_before_cart_access_or_creation() {
+    use rustok_customer::{CustomerReadPort, CustomerService, dto::CreateCustomerInput};
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    enable_module(&db, tenant_id, "commerce").await;
+    enable_module(&db, tenant_id, "cart").await;
+    let local = CustomerService::new(db.clone())
+        .create_customer(
+            tenant_id,
+            CreateCustomerInput {
+                user_id: Some(user_id),
+                email: "local@example.test".into(),
+                first_name: None,
+                last_name: None,
+                phone: None,
+                locale: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()));
+    let schema = |selected: HostRuntimeContext, inputs: HostRuntimeContext, authenticated: bool| {
+        let mounted = rustok_commerce::graphql_runtime::attach_schema_data(
+            &GraphqlRuntimeInputs::new(selected),
+        )
+        .unwrap();
+        let inputs = inputs.with_shared_value(
+            rustok_api::module_policy::SharedModuleEffectivePolicyReader(Arc::new(
+                checkout_compensation_host::ReconciliationModulePolicy(true),
+            )),
+        );
+        let builder = Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(db.clone())
+        .data(tenant_context(tenant_id))
+        .data(request_context(tenant_id))
+        .data(mock_transactional_event_bus())
+        .data(mounted)
+        .data(GraphqlRuntimeInputs::new(inputs));
+        if authenticated {
+            builder.data(auth_context(tenant_id, user_id)).finish()
+        } else {
+            builder.finish()
+        }
+    };
+    let me = "{ storefrontMe { id email } }";
+    let local_inputs = host
+        .clone()
+        .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()));
+    let missing = schema(host.clone(), local_inputs.clone(), true);
+    // The mounted binding is authoritative even when alternate inputs contain a local provider.
+    let result = response_json(&missing.execute(me).await);
+    assert_eq!(
+        result["errors"][0]["extensions"]["code"],
+        "CUSTOMER_TEMPORARILY_UNAVAILABLE"
+    );
+
+    let selected_id = Uuid::new_v4();
+    let selected = Arc::new(StorefrontCustomerOwner {
+        reply: Ok(rustok_customer::CustomerResponse {
+            id: selected_id,
+            email: "selected@example.test".into(),
+            ..local.clone()
+        }),
+        calls: Mutex::default(),
+    });
+    let bound = host
+        .clone()
+        .with_shared_value::<Arc<dyn CustomerReadPort>>(selected.clone());
+    let result = response_json(&schema(bound, local_inputs.clone(), true).execute(me).await);
+    assert_eq!(
+        result["data"]["storefrontMe"]["id"],
+        selected_id.to_string()
+    );
+    {
+        let calls = selected.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0.tenant_id, tenant_id.to_string());
+        assert_eq!(calls[0].0.actor.id, user_id.to_string());
+        assert_eq!(calls[0].0.locale, "ru-RU");
+        assert_eq!(calls[0].0.correlation_id, "test-correlation-id");
+        assert_eq!(calls[0].1, user_id);
+    }
+
+    let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
+    let cart_query = format!(r#"{{ storefrontCart(id: "{}") {{ id }} }}"#, cart.id);
+    let create =
+        r#"mutation { createStorefrontCart(input: { currencyCode: "EUR" }) { cart { id } } }"#;
+    for reply in [
+        Ok(rustok_customer::CustomerResponse {
+            tenant_id: Uuid::new_v4(),
+            ..local.clone()
+        }),
+        Ok(rustok_customer::CustomerResponse {
+            user_id: Some(Uuid::new_v4()),
+            ..local.clone()
+        }),
+    ] {
+        let foreign = Arc::new(StorefrontCustomerOwner {
+            reply,
+            calls: Mutex::default(),
+        });
+        let bound = host
+            .clone()
+            .with_shared_value::<Arc<dyn CustomerReadPort>>(foreign.clone());
+        let mounted = schema(bound, local_inputs.clone(), true);
+        for document in [me, cart_query.as_str(), create] {
+            let result = response_json(&mounted.execute(document).await);
+            assert_eq!(
+                result["errors"][0]["extensions"]["code"], "CUSTOMER_OPERATION_FAILED",
+                "{result}"
+            );
+            assert!(!result.to_string().contains("local@example.test"));
+        }
+        assert_eq!(foreign.calls.lock().unwrap().len(), 3);
+    }
+    let guest = schema(host.clone(), host, false);
+    let read = rustok_cart::with_guest_cart_request_scope(token, guest.execute(cart_query)).await;
+    assert_eq!(
+        response_json(&read)["data"]["storefrontCart"]["id"],
+        cart.id.to_string()
+    );
+}
