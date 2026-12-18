@@ -269,7 +269,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       <Suspense fallback={null}>
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
           fallback={archive} unavailable={archive}
-          blogEditorial={({ slots, latestLimit, latestList, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredSlug, storyBylines }) => {
+          blogEditorial={({ slots, latestLimit, latestList, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines }) => {
             const showFeatured = slots.includes("featured-v1");
             const showCategories = slots.includes("categories-v1");
             const showLatest = slots.includes("latest-v1");
@@ -288,7 +288,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
             };
             return {
               ...(showFeatured && { "featured-v1": <BlogEditorialSlotData {...shared}
-                section="featured" {...bylineProps("featured-v1")} showEmbeddedSearch={!showSearch && !showLatest && !showCategories} /> }),
+                section="featured" featuredWide={featuredWide} {...bylineProps("featured-v1")} showEmbeddedSearch={!showSearch && !showLatest && !showCategories} /> }),
               ...(showCategories && { "categories-v1": <BlogEditorialSlotData {...shared}
                 section="categories" showEmbeddedSearch={!showSearch && !showLatest} /> }),
               ...(showLatest && { "latest-v1": <BlogEditorialSlotData {...shared}

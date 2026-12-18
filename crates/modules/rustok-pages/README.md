@@ -469,6 +469,8 @@ both fields (the default), just the author, just the date, or neither. Publish
 the page to apply the setting; it does not change the archive or article pages.
 In **Latest articles**, **Card layout** switches between a responsive grid
 (the default) and a one-column list. It does not affect article order or filters.
+In **Editor’s pick**, **Cover placement** can put the same article cover above
+the text instead of beside it. A story without a cover still renders as text.
 The embedded and
 standalone search forms still
 search the whole Blog. From an article, **Back to all articles** opens the

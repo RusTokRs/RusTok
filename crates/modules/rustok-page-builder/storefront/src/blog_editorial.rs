@@ -2,13 +2,14 @@
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE,
+    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
+    BLOG_FEATURED_SLUG_ATTRIBUTE,
     BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE,
     BLOG_LATEST_LIMIT_ATTRIBUTE,
     BLOG_STORY_BYLINE_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
 };
 
-pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogLatestLayout, BlogLatestLimit, BlogStoryByline};
+pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogFeaturedLayout, BlogLatestLayout, BlogLatestLimit, BlogStoryByline};
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct BlogEditorialPlan {
@@ -19,6 +20,7 @@ pub struct BlogEditorialPlan {
     pub category_depth: BlogCategoryDepth,
     pub featured_source: BlogFeaturedSource,
     pub featured_slug: Option<String>,
+    pub featured_layout: BlogFeaturedLayout,
     pub featured_byline: BlogStoryByline,
     pub latest_byline: BlogStoryByline,
 }
@@ -86,6 +88,8 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                             BlogCategoryDepth::from_attribute(attr(BLOG_CATEGORY_DEPTH_ATTRIBUTE));
                     }
                     BlogEditorialSlot::Featured => {
+                        plan.featured_layout =
+                            BlogFeaturedLayout::from_attribute(attr(BLOG_FEATURED_LAYOUT_ATTRIBUTE));
                         plan.featured_byline =
                             BlogStoryByline::from_attribute(attr(BLOG_STORY_BYLINE_ATTRIBUTE));
                         plan.featured_source = BlogFeaturedSource::from_attribute(attr(
@@ -132,6 +136,7 @@ mod tests {
                 category_depth: BlogCategoryDepth::All,
                 featured_source: BlogFeaturedSource::Auto,
                 featured_slug: None,
+                featured_layout: BlogFeaturedLayout::Split,
                 featured_byline: BlogStoryByline::Both,
                 latest_byline: BlogStoryByline::Both,
             }
@@ -212,6 +217,20 @@ mod tests {
             r#"<div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="invalid"></div>"#,
         );
         assert_eq!(plan.category_depth, BlogCategoryDepth::All);
+    }
+
+    #[test]
+    fn only_the_first_eligible_featured_slot_can_select_the_wide_cover() {
+        let plan = discover_blog_editorial_slots(r#"
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-layout="split">static content</div>
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-layout="wide"></div>
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-layout="split"></div>
+        "#);
+        assert_eq!(plan.featured_layout, BlogFeaturedLayout::Wide);
+        let plan = discover_blog_editorial_slots(
+            r#"<div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-layout="invalid"></div>"#,
+        );
+        assert_eq!(plan.featured_layout, BlogFeaturedLayout::Split);
     }
 
     #[test]

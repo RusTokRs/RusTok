@@ -15,6 +15,7 @@ interface EditorialProps {
   latestList?: boolean;
   latestCategoryId: string | null;
   featuredPinnedOnly: boolean;
+  featuredWide?: boolean;
   featuredSlug: string | null;
   showEmbeddedSearch: boolean;
   showAuthor?: boolean;
@@ -87,8 +88,8 @@ export async function BlogEditorialRss({ locale }: { locale: string }) {
   );
 }
 
-function EditorialCard({ post, locale, indexHref, featured = false, list = false, showAuthor, showPublicationDate }: {
-  post: BlogEditorialPost; locale: string; indexHref: string; featured?: boolean; list?: boolean;
+function EditorialCard({ post, locale, indexHref, featured = false, wide = false, list = false, showAuthor, showPublicationDate }: {
+  post: BlogEditorialPost; locale: string; indexHref: string; featured?: boolean; wide?: boolean; list?: boolean;
   showAuthor: boolean; showPublicationDate: boolean;
 }) {
   const href = post.slug ? `/${locale}/blog/${encodeURIComponent(post.slug)}` : null;
@@ -96,13 +97,19 @@ function EditorialCard({ post, locale, indexHref, featured = false, list = false
   const publishedDate = showPublicationDate ? formatBlogPublicationDate(post.publishedAt, locale) : null;
   return (
     <article className={featured && post.featuredImageUrl
-      ? "overflow-hidden rounded-3xl border border-border bg-card md:grid md:grid-cols-2"
+      ? wide
+        ? "overflow-hidden rounded-3xl border border-border bg-card"
+        : "overflow-hidden rounded-3xl border border-border bg-card md:grid md:grid-cols-2"
       : list && post.featuredImageUrl
         ? "overflow-hidden rounded-2xl border border-border bg-card sm:grid sm:grid-cols-[12rem_minmax(0,1fr)]"
         : "overflow-hidden rounded-2xl border border-border bg-card"}>
       {post.featuredImageUrl && (
         <Image src={post.featuredImageUrl} alt="" width={800} height={450} unoptimized
-          className={list ? "aspect-video h-full w-full object-cover sm:aspect-auto" : "aspect-video h-full w-full object-cover"} />
+          className={list
+            ? "aspect-video h-full w-full object-cover sm:aspect-auto"
+            : wide
+              ? "aspect-video w-full object-cover md:aspect-[21/9]"
+              : "aspect-video h-full w-full object-cover"} />
       )}
       <div lang={post.effectiveLocale} className={featured ? "space-y-3 p-6 md:p-10" : "space-y-2 p-4"}>
         {post.categoryName && (
@@ -132,7 +139,7 @@ function EditorialCard({ post, locale, indexHref, featured = false, list = false
 
 export async function BlogEditorialSection({
   locale, indexHref, feed, directory, latestLimit, latestCategoryId, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
-  showAuthor = true, showPublicationDate = true, latestList = false,
+  showAuthor = true, showPublicationDate = true, latestList = false, featuredWide = false,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
   const empty = <p className="text-sm text-muted-foreground">{t(feed === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
@@ -148,7 +155,7 @@ export async function BlogEditorialSection({
       ? <p className="text-sm text-muted-foreground">{featuredSlug
         ? t("editorial.manualUnavailable") : t("editorial.noPinned")}</p>
       : empty;
-    return <>{featured ? <EditorialCard post={featured} locale={locale} indexHref={indexHref}
+    return <>{featured ? <EditorialCard post={featured} locale={locale} indexHref={indexHref} wide={featuredWide}
       showAuthor={showAuthor} showPublicationDate={showPublicationDate} featured /> : featuredEmpty}{search}</>;
   }
   if (section === "categories") {

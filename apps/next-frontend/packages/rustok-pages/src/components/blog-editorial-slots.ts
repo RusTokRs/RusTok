@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 // Published artifact wire markers; mirrored by the canonical Rust slot contract.
 export const BLOG_EDITORIAL_ATTRIBUTE = "data-rustok-blog-editorial";
 export const BLOG_STORY_BYLINE_ATTRIBUTE = "data-rustok-blog-story-byline";
+export const BLOG_FEATURED_LAYOUT_ATTRIBUTE = "data-rustok-blog-featured-layout";
 export const BLOG_FEATURED_SLUG_ATTRIBUTE = "data-rustok-blog-featured-slug";
 export const BLOG_FEATURED_SOURCE_ATTRIBUTE = "data-rustok-blog-featured-source";
 export const BLOG_CATEGORY_DEPTH_ATTRIBUTE = "data-rustok-blog-category-depth";
@@ -30,6 +31,7 @@ export interface BlogEditorialPlan {
   latestCategoryId: string | null;
   rootCategoriesOnly: boolean;
   featuredPinnedOnly: boolean;
+  featuredWide: boolean;
   featuredSlug: string | null;
   storyBylines: Partial<Record<BlogStorySlot, BlogStoryByline>>;
 }

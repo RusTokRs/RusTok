@@ -2,10 +2,11 @@
 use crate::i18n::t;
 use leptos::prelude::*;
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE,
+    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
+    BLOG_FEATURED_SLUG_ATTRIBUTE,
     BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
     BLOG_STORY_BYLINE_ATTRIBUTE, BlogCategoryDepth, BlogEditorialSlot, BlogFeaturedSource,
-    BlogLatestLayout, BlogLatestLimit, BlogStoryByline,
+    BlogFeaturedLayout, BlogLatestLayout, BlogLatestLimit, BlogStoryByline,
 };
 use rustok_page_builder_admin::AdminCanvasController;
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Select, SelectOption, Size};
@@ -80,7 +81,7 @@ struct EditorialSettingsBlock {
     locked: bool,
     manual_slug: Option<String>,
     latest_category: Option<String>,
-    latest_layout: Option<BlogLatestLayout>,
+    layout: Option<CardAppearance>,
     byline: Option<BlogStoryByline>,
 }
 
@@ -151,12 +152,18 @@ fn blog_slot_settings(
                     .trim()
                     .to_owned()
             });
-            let latest_layout = (slot == BlogEditorialSlot::Latest).then(|| {
-                BlogLatestLayout::from_attribute(
-                    component.attributes.get(BLOG_LATEST_LAYOUT_ATTRIBUTE)
-                        .and_then(serde_json::Value::as_str),
-                )
-            });
+            let read_attribute = |attribute| {
+                component.attributes.get(attribute).and_then(serde_json::Value::as_str)
+            };
+            let layout = match slot {
+                BlogEditorialSlot::Featured => Some(CardAppearance::FeaturedLayout(
+                    BlogFeaturedLayout::from_attribute(read_attribute(BLOG_FEATURED_LAYOUT_ATTRIBUTE)),
+                )),
+                BlogEditorialSlot::Latest => Some(CardAppearance::LatestLayout(
+                    BlogLatestLayout::from_attribute(read_attribute(BLOG_LATEST_LAYOUT_ATTRIBUTE)),
+                )),
+                _ => None,
+            };
             let byline = matches!(slot, BlogEditorialSlot::Featured | BlogEditorialSlot::Latest)
                 .then(|| BlogStoryByline::from_attribute(
                     component.attributes.get(BLOG_STORY_BYLINE_ATTRIBUTE)
@@ -168,7 +175,7 @@ fn blog_slot_settings(
                 locked: item.is_locked,
                 manual_slug,
                 latest_category,
-                latest_layout,
+                layout,
                 byline,
             })
         })
@@ -310,7 +317,7 @@ fn blog_slot_settings(
             <p class="text-xs text-muted-foreground">{help}</p>
             {blocks.into_iter().enumerate().map(|(index, block)| {
                 let EditorialSettingsBlock {
-                    id, selected, locked, manual_slug, latest_category, latest_layout, byline,
+                    id, selected, locked, manual_slug, latest_category, layout, byline,
                 } = block;
                 let label = format!("{} ({})", label, index + 1);
                 let apply_label = apply.clone();
@@ -324,8 +331,8 @@ fn blog_slot_settings(
                 let category = latest_category.map(|selected| {
                     latest_category_picker(id.clone(), selected, categories, disabled, locale)
                 });
-                let layout_control = latest_layout.map(|selected| {
-                    appearance_picker(id.clone(), CardAppearance::LatestLayout(selected), disabled, locale)
+                let layout_control = layout.map(|selected| {
+                    appearance_picker(id.clone(), selected, disabled, locale)
                 });
                 let byline_control = byline.map(|selected| {
                     appearance_picker(id.clone(), CardAppearance::Byline(selected), disabled, locale)
@@ -378,6 +385,7 @@ fn blog_slot_settings(
 enum CardAppearance {
     Byline(BlogStoryByline),
     LatestLayout(BlogLatestLayout),
+    FeaturedLayout(BlogFeaturedLayout),
 }
 
 fn appearance_picker(
@@ -402,6 +410,19 @@ fn appearance_picker(
                 SelectOption::new(mode.marker(), caption)
             }).collect::<Vec<_>>(),
         ),
+        CardAppearance::FeaturedLayout(layout) => (
+            BLOG_FEATURED_LAYOUT_ATTRIBUTE,
+            layout.marker(),
+            t(locale, "pages-builder-blog-featured-layout-label", "Cover placement"),
+            t(locale, "pages-builder-blog-featured-layout-apply", "Apply layout"),
+            BlogFeaturedLayout::ALL.into_iter().map(|mode| {
+                let caption = match mode {
+                    BlogFeaturedLayout::Split => t(locale, "pages-builder-blog-featured-layout-split", "Beside the text"),
+                    BlogFeaturedLayout::Wide => t(locale, "pages-builder-blog-featured-layout-wide", "Above the text"),
+                };
+                SelectOption::new(mode.marker(), caption)
+            }).collect::<Vec<_>>(),
+        ),
         CardAppearance::LatestLayout(layout) => (
             BLOG_LATEST_LAYOUT_ATTRIBUTE,
             layout.marker(),
@@ -420,7 +441,8 @@ fn appearance_picker(
     view! {
         <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property"
             data-pages-blog-story-byline={(attribute == BLOG_STORY_BYLINE_ATTRIBUTE).then_some("true")}
-            data-pages-blog-latest-layout={(attribute == BLOG_LATEST_LAYOUT_ATTRIBUTE).then_some("true")}>
+            data-pages-blog-latest-layout={(attribute == BLOG_LATEST_LAYOUT_ATTRIBUTE).then_some("true")}
+            data-pages-blog-featured-layout={(attribute == BLOG_FEATURED_LAYOUT_ATTRIBUTE).then_some("true")}>
             <input type="hidden" name="component_id" value=component />
             <input type="hidden" name="kind" value="attribute" />
             <input type="hidden" name="name" value=attribute />
@@ -656,6 +678,12 @@ mod tests {
                 BlogEditorialSlot::Latest,
                 BLOG_LATEST_LAYOUT_ATTRIBUTE,
                 BlogLatestLayout::List.marker(),
+            ),
+            (
+                "featured-data",
+                BlogEditorialSlot::Featured,
+                BLOG_FEATURED_LAYOUT_ATTRIBUTE,
+                BlogFeaturedLayout::Wide.marker(),
             ),
             (
                 "categories-data",

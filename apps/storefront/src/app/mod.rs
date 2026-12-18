@@ -273,6 +273,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                     root_categories_only=plan.category_depth.root_only()
                     featured_pinned_only=plan.featured_source.pinned_only()
                     featured_slug=plan.featured_slug
+                    featured_wide=plan.featured_layout.is_wide()
                     featured_byline=rustok_blog_storefront::EditorialByline {
                         show_author: plan.featured_byline.show_author(),
                         show_date: plan.featured_byline.show_date(),

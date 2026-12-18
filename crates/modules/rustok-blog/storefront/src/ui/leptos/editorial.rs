@@ -21,6 +21,7 @@ pub fn BlogEditorialContent(
     root_categories_only: bool,
     featured_pinned_only: bool,
     featured_slug: Option<String>,
+    featured_wide: bool,
     featured_byline: EditorialByline,
     latest_byline: EditorialByline,
 ) -> impl IntoView {
@@ -97,7 +98,7 @@ pub fn BlogEditorialContent(
                             message.clone()
                         };
                         let content = page.featured.map(|post| view! {
-                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() byline=featured_byline featured=true />
+                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() byline=featured_byline featured=true wide=featured_wide />
                         }.into_any()).unwrap_or_else(|| view! {
                             <p class="text-sm text-muted-foreground">{featured_empty}</p>
                         }.into_any());
@@ -296,6 +297,7 @@ fn EditorialCard(
     index_href: String,
     byline: EditorialByline,
     #[prop(optional)] featured: bool,
+    #[prop(optional)] wide: bool,
     #[prop(optional)] list: bool,
 ) -> impl IntoView {
     let has_thumbnail = post.featured_image_url.is_some();
@@ -316,8 +318,10 @@ fn EditorialCard(
             .map(|label| (date_time, label))
     });
     view! {
-        <article class=if has_cover {
+        <article class=if has_cover && !wide {
             "overflow-hidden rounded-3xl border border-border bg-card md:grid md:grid-cols-2"
+        } else if has_cover {
+            "overflow-hidden rounded-3xl border border-border bg-card"
         } else if list && has_thumbnail {
             "overflow-hidden rounded-2xl border border-border bg-card sm:grid sm:grid-cols-[12rem_minmax(0,1fr)]"
         } else {
@@ -326,6 +330,8 @@ fn EditorialCard(
             {post.featured_image_url.map(|url| view! {
                 <img src=url alt="" loading="lazy" class=if list {
                     "aspect-video h-full w-full object-cover sm:aspect-auto"
+                } else if wide {
+                    "aspect-video w-full object-cover md:aspect-[21/9]"
                 } else {
                     "aspect-video h-full w-full object-cover"
                 } />
