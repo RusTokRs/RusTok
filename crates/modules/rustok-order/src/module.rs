@@ -57,6 +57,14 @@ impl MigrationSource for OrderModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
         migrations::OrderMigrationSource.migrations()
     }
+
+    fn migration_dependencies(&self) -> Vec<rustok_core::MigrationDependencyDescriptor> {
+        migrations::OrderMigrationSource.migration_dependencies()
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<rustok_core::MigrationSafetyMetadata> {
+        migrations::OrderMigrationSource.migration_safety_metadata()
+    }
 }
 
 #[cfg(test)]

@@ -136,10 +136,8 @@ the existing manual-reconciliation error is returned. A concurrent cancellation 
 adopted without publishing a second cancellation. The ordinary admin cancellation path keeps
 its own admission and is not narrowed by this checkout rule.
 
-The SQLite lifecycle fixture uses the current identity entity schema: the historical SQLite
-identity guard expects text UUIDs, but the SeaORM write binds UUIDs as blobs. That storage
-compatibility is separate from the lifecycle fix and is not covered by the SQLite test.
-The PostgreSQL regression holds an uncommitted payment update, confirms that compensation has
+The SQLite lifecycle regression applies the actual Order migration chain for checkout identity,
+including the [UUID normalization](../README.md#sqlite-checkout-identity-upgrade). The PostgreSQL regression holds an uncommitted payment update, confirms that compensation has
 reached the Order row lock, and commits payment before allowing compensation to proceed.
 To run it, set `RUSTOK_ORDER_TEST_POSTGRES_URL` to a disposable PostgreSQL database:
 
@@ -162,7 +160,7 @@ cancellation flow, and source-only validation flags.
 
 ## Source status and remaining gaps
 
-The original diagnostic review was **source-only**. The locked-admission tests above
+The original diagnostic review remains **source-closed / unvalidated** for its broader scope. The locked-admission tests above
 cover embedded compensation replay and the payment race, not process exit, restart,
 mounted transport, remote profiles, CI, or production deployment.
 

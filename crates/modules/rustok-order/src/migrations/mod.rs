@@ -19,10 +19,17 @@ mod m20260722_000118_create_order_checkout_identities;
 mod m20260722_000119_extend_order_checkout_identity_result;
 mod m20260925_000120_add_order_line_fulfillment_requirement;
 mod m20260925_000121_create_order_command_receipts;
+mod m20261218_000122_normalize_sqlite_checkout_identity_uuids;
 
+use rustok_core::{
+    MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
+    MigrationSafetyMetadata,
+};
 use sea_orm_migration::MigrationTrait;
 
 pub const MODULE_SLUG: &str = "order";
+
+const SQLITE_CHECKOUT_UUIDS: &str = "m20261218_000122_normalize_sqlite_checkout_identity_uuids";
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OrderMigrationSource;
@@ -30,6 +37,20 @@ pub struct OrderMigrationSource;
 impl rustok_core::MigrationSource for OrderMigrationSource {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
         migrations()
+    }
+    fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+        vec![MigrationDependencyDescriptor::new(
+            SQLITE_CHECKOUT_UUIDS,
+            vec!["m20260722_000119_extend_order_checkout_identity_result"],
+        )]
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
+        vec![MigrationSafetyMetadata::new(
+            SQLITE_CHECKOUT_UUIDS,
+            MigrationSafetyClass::MaintenanceOnly,
+            MigrationPhaseConstraint::MaintenanceWindow,
+        )]
     }
 }
 
@@ -56,6 +77,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260722_000119_extend_order_checkout_identity_result::Migration),
         Box::new(m20260925_000120_add_order_line_fulfillment_requirement::Migration),
         Box::new(m20260925_000121_create_order_command_receipts::Migration),
+        Box::new(m20261218_000122_normalize_sqlite_checkout_identity_uuids::Migration),
     ]
 }
 
@@ -69,9 +91,24 @@ mod tests {
         let migration_steps = OrderMigrationSource.migrations();
         let names: Vec<_> = migration_steps.iter().map(|step| step.name()).collect();
         assert_eq!(MODULE_SLUG, "order");
-        assert_eq!(names.len(), 21);
+        assert_eq!(names.len(), 22);
         assert_eq!(names[0], "m20260325_000101_create_order_tables");
         assert_eq!(names[20], "m20260925_000121_create_order_command_receipts");
-        assert!(OrderMigrationSource.migration_dependencies().is_empty());
+        assert_eq!(names[21], SQLITE_CHECKOUT_UUIDS);
+        let dependencies = OrderMigrationSource.migration_dependencies();
+        assert_eq!(dependencies.len(), 1);
+        assert_eq!(dependencies[0].migration, SQLITE_CHECKOUT_UUIDS);
+        assert_eq!(
+            dependencies[0].after,
+            ["m20260722_000119_extend_order_checkout_identity_result"],
+        );
+        let safety = OrderMigrationSource.migration_safety_metadata();
+        assert_eq!(safety.len(), 1);
+        assert_eq!(safety[0].migration, SQLITE_CHECKOUT_UUIDS);
+        assert_eq!(
+            safety[0].phase_constraint,
+            MigrationPhaseConstraint::MaintenanceWindow
+        );
+        assert!(!safety[0].allows_concurrent_writes);
     }
 }

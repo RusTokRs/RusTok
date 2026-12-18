@@ -14,6 +14,8 @@ use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement, T
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
+#[path = "order_lifecycle_serialization/sqlite_checkout_identity_upgrade.rs"]
+mod sqlite_checkout_identity_upgrade;
 mod support;
 
 async fn setup() -> (sea_orm::DatabaseConnection, OrderService) {
@@ -30,37 +32,21 @@ async fn setup() -> (sea_orm::DatabaseConnection, OrderService) {
 
 async fn apply_order_migrations(db: &sea_orm::DatabaseConnection) {
     let manager = SchemaManager::new(db);
-    let find = |name: &str| {
-        migrations::migrations()
-            .into_iter()
-            .find(|m| m.name() == name)
-            .unwrap()
-    };
-    find("m20260713_000115_serialize_order_lifecycle")
-        .up(&manager)
-        .await
-        .unwrap();
-    if db.get_database_backend() == DbBackend::Sqlite {
-        // This suite validates lifecycle, not the historical SQLite identity backfill:
-        // the old guard expects text UUIDs, while SeaORM binds UUIDs as blobs.
-        // Keep the persisted identity through the current entity schema on SQLite;
-        // PostgreSQL below exercises the full production identity guard.
-        manager
-            .create_table(
-                sea_orm::Schema::new(DbBackend::Sqlite).create_table_from_entity(
-                    rustok_order::entities::order_checkout_identity::Entity,
-                ),
-            )
-            .await
-            .unwrap();
-    } else {
-        for name in [
-            "m20260722_000118_create_order_checkout_identities",
-            "m20260722_000119_extend_order_checkout_identity_result",
-        ] {
-            find(name).up(&manager).await.unwrap();
-        }
+    for name in [
+        "m20260713_000115_serialize_order_lifecycle",
+        "m20260722_000118_create_order_checkout_identities",
+        "m20260722_000119_extend_order_checkout_identity_result",
+        "m20261218_000122_normalize_sqlite_checkout_identity_uuids",
+    ] {
+        order_migration(name).up(&manager).await.unwrap();
     }
+}
+
+fn order_migration(name: &str) -> Box<dyn sea_orm_migration::MigrationTrait> {
+    migrations::migrations()
+        .into_iter()
+        .find(|m| m.name() == name)
+        .unwrap()
 }
 
 fn order_input() -> CreateOrderInput {
