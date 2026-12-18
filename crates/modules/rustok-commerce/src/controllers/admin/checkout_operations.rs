@@ -215,7 +215,7 @@ pub struct AdminCheckoutCompensationSweepResponse {
 ///
 /// Which fields are mandatory depends on `action`, and the rules live next to
 /// the action in `CheckoutReconciliationAction`: `attest_external` needs
-/// `outcome` + `evidence_ref`, `write_off` needs `second_approver_id`,
+/// `outcome` + `evidence_ref`. `write_off` is disabled until independent approval is available;
 /// `refund_partial` needs `amount`, and every other field is rejected when it
 /// does not belong to the action.
 #[derive(Clone, Debug, Deserialize, ToSchema)]
@@ -227,7 +227,7 @@ pub struct AdminCheckoutReconciliationActionInput {
     pub outcome: Option<CheckoutReconciliationOutcome>,
     /// Out-of-band artefact reference for `attest_external`.
     pub evidence_ref: Option<String>,
-    /// Second approver for `write_off`; must differ from the calling operator.
+    /// Claimed second approver. This field does not authorize `write_off`.
     pub second_approver_id: Option<Uuid>,
     /// Refund amount for `refund_partial`.
     pub amount: Option<Decimal>,
@@ -489,7 +489,7 @@ pub async fn list_checkout_operations(
         (status = 201, description = "Reconciliation action recorded", body = AdminCheckoutReconciliationActionResponse),
         (status = 400, description = "Invalid request"), (status = 401, description = "Unauthorized"),
         (status = 403, description = "Forbidden"), (status = 404, description = "Checkout operation not found"),
-        (status = 409, description = "Checkout operation is not parked in reconciliation_required"),
+        (status = 409, description = "Checkout state conflicts or write-off lacks verified approval"),
         (status = 502, description = "Payment owner rejected the reconciliation step")
     )
 )]
@@ -890,6 +890,15 @@ fn reconciliation_error_policy(
                 "checkout_reconciliation_conflict",
                 "Checkout reconciliation cannot proceed from the current state",
                 "conflict",
+            ),
+            "rustok_commerce.checkout_reconciliation",
+        ),
+        CheckoutReconciliationError::WriteOffApprovalRequired => (
+            (
+                StatusCode::CONFLICT,
+                "checkout_write_off_approval_required",
+                "Checkout write-off requires independently verified approval",
+                "write_off_approval_required",
             ),
             "rustok_commerce.checkout_reconciliation",
         ),

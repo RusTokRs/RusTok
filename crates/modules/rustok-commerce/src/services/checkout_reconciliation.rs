@@ -51,8 +51,8 @@ pub enum CheckoutReconciliationAction {
     /// provider dashboard, ticket in another system). Requires `evidence_ref`
     /// and an explicit terminal `outcome`.
     AttestExternal,
-    /// Books the checkout as failed without returning funds. Always requires a
-    /// second approver different from the operator.
+    /// Books the checkout as failed without returning funds. Disabled until
+    /// the server can verify independent approval for the exact disposition.
     WriteOff,
     /// Refunds every refundable unit of the bound payment collection through the
     /// payment owner, then closes the operation as compensated.
@@ -96,7 +96,7 @@ impl CheckoutReconciliationAction {
     }
 
     fn is_local_decision(self) -> bool {
-        matches!(self, Self::RetryCompensation | Self::AttestExternal | Self::WriteOff)
+        matches!(self, Self::RetryCompensation | Self::AttestExternal)
     }
 
     pub const fn requires_second_approver(self) -> bool {
@@ -148,6 +148,8 @@ pub enum CheckoutReconciliationError {
     Conflict(String),
     #[error("checkout reconciliation action journal conflict: {0}")]
     JournalConflict(String),
+    #[error("checkout write-off requires independently verified approval")]
+    WriteOffApprovalRequired,
     #[error("payment owner rejected `{operation}`: [{code}] {message} (retryable: {retryable})")]
     PaymentOwner {
         operation: &'static str,
@@ -253,6 +255,12 @@ impl CheckoutReconciliationService {
         mut request: CheckoutReconciliationActionRequest,
     ) -> CheckoutReconciliationResult<ActionOutcome> {
         validate_request(&mut request)?;
+        // An ID supplied by the caller proves nothing about anyone else's
+        // authorization. Refuse even before replay: historical write-off
+        // records are readable, but are not independent approval receipts.
+        if request.action.requires_second_approver() {
+            return Err(CheckoutReconciliationError::WriteOffApprovalRequired);
+        }
         let request_hash = fingerprint(&request);
 
         if let Some(outcome) = self.replay_action(&request, &request_hash).await? {
@@ -404,7 +412,9 @@ impl CheckoutReconciliationService {
                 Ok(ActionEffect::without_money(Settlement::Retry))
             }
             CheckoutReconciliationAction::AttestExternal => self.attest_external(request).await,
-            CheckoutReconciliationAction::WriteOff => self.write_off(request).await,
+            CheckoutReconciliationAction::WriteOff => {
+                Err(CheckoutReconciliationError::WriteOffApprovalRequired)
+            }
             CheckoutReconciliationAction::RefundFull => self.refund(request, operation, None).await,
             CheckoutReconciliationAction::RefundPartial => {
                 self.refund(request, operation, request.amount).await
@@ -505,29 +515,6 @@ impl CheckoutReconciliationService {
             outcome,
             reason: format!(
                 "attested externally: {} (evidence: {evidence_ref})",
-                request.reason
-            ),
-        }))
-    }
-
-    async fn write_off(
-        &self,
-        request: &CheckoutReconciliationActionRequest,
-    ) -> CheckoutReconciliationResult<ActionEffect> {
-        let approver_id = request.second_approver_id.ok_or_else(|| {
-            CheckoutReconciliationError::Validation(
-                "`write_off` requires a second approver".to_string(),
-            )
-        })?;
-        if approver_id == request.operator_id {
-            return Err(CheckoutReconciliationError::Validation(
-                "the second approver of a `write_off` must differ from the operator".to_string(),
-            ));
-        }
-        Ok(ActionEffect::without_money(Settlement::Resolve {
-            outcome: CheckoutReconciliationOutcome::Failed,
-            reason: format!(
-                "written off (approved by {approver_id}): {}",
                 request.reason
             ),
         }))
@@ -963,7 +950,8 @@ fn action_metadata(request: &CheckoutReconciliationActionRequest) -> serde_json:
 /// Bounded `result` label for a failed action.
 fn action_result_label(error: &CheckoutReconciliationError) -> &'static str {
     match error {
-        CheckoutReconciliationError::Validation(_) => "rejected",
+        CheckoutReconciliationError::Validation(_)
+        | CheckoutReconciliationError::WriteOffApprovalRequired => "rejected",
         CheckoutReconciliationError::NotFound(_) => "not_found",
         CheckoutReconciliationError::Conflict(_) => "conflict",
         CheckoutReconciliationError::JournalConflict(_) => "idempotency_conflict",

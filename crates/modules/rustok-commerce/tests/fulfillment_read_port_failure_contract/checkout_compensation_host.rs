@@ -1531,6 +1531,81 @@ async fn assert_local_closure_uses_current_park(
 }
 
 #[tokio::test]
+async fn sqlite_write_off_requires_independent_approval() {
+    let fixture = build_fixture(CartFixture::Guest).await;
+    rustok_commerce::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261007_000011_create_checkout_reconciliation_actions")
+        .unwrap()
+        .up(&sea_orm_migration::SchemaManager::new(&fixture.db))
+        .await
+        .unwrap();
+    assert_unverified_write_off_is_refused(fixture).await;
+}
+
+async fn assert_unverified_write_off_is_refused(fixture: CompensationFixture) {
+    use rustok_commerce::entities::checkout_reconciliation_action as action;
+    use rustok_commerce::services::{CheckoutOperationJournal, MAX_CHECKOUT_COMPENSATION_ATTEMPTS};
+    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
+
+    let db = &fixture.db;
+    let id = fixture.operation.id;
+    let tenant = fixture.operation.tenant_id;
+    checkout_operation::ActiveModel {
+        id: Set(id),
+        attempt_count: Set(MAX_CHECKOUT_COMPENSATION_ATTEMPTS),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .unwrap();
+    let parked = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(db))
+        .park_exhausted_compensation(tenant, id, "provider unavailable")
+        .await
+        .unwrap();
+    for (key, approver) in [
+        ("claimed-approver", Some(Uuid::new_v4())),
+        ("self-approval", Some(fixture.actor)),
+        ("no-approval", None),
+    ] {
+        let (status, body) = operator_action_request(
+            fixture.router(&fixture.host),
+            id,
+            key,
+            json!({
+                "action": "write_off",
+                "reason": "Reviewed issue",
+                "second_approver_id": approver,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "checkout_write_off_approval_required");
+    }
+    assert_eq!(fixture.operation().await, parked);
+    assert_eq!(
+        action::Entity::find()
+            .filter(action::Column::TenantId.eq(tenant))
+            .filter(action::Column::CheckoutOperationId.eq(id))
+            .count(db)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        rustok_outbox::SysEvents::find()
+            .filter(rustok_outbox::entity::Column::TenantId.eq(tenant))
+            .filter(rustok_outbox::entity::Column::EventType.eq("checkout.operation.reconciled"))
+            .count(db)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(closed_admission_count(&fixture).await, 0);
+    fixture.assert_order_pending().await;
+}
+
+#[tokio::test]
 async fn mounted_checkout_compensation_recovers_customer_cart_after_interruption() {
     assert_interrupted_compensation(build_fixture(CartFixture::Customer).await).await;
 }
@@ -1662,16 +1737,7 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
             "compensated",
         )
         .await;
-        assert_local_closure_uses_current_park(
-            build_fixture_on_db(db, CartFixture::Guest).await,
-            json!({
-                "action": "write_off",
-                "reason": "Reviewed documented write-off",
-                "second_approver_id": Uuid::new_v4(),
-            }),
-            "failed",
-        )
-        .await;
+        assert_unverified_write_off_is_refused(build_fixture_on_db(db, CartFixture::Guest).await).await;
     })
     .await;
     admin
