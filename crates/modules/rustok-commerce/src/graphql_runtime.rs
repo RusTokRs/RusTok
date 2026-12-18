@@ -23,6 +23,7 @@ use sea_orm::DatabaseConnection;
 mod fulfillment_commands;
 mod payment_commands;
 mod payment_reads;
+mod shipping_option_reads;
 pub use fulfillment_commands::CommerceFulfillmentCommandRuntime;
 pub use payment_commands::CommercePaymentCommandRuntime;
 pub use payment_reads::CommercePaymentReadRuntime;
@@ -43,9 +44,13 @@ impl CommerceShippingOptionReadRuntime {
         shipping_option_reads: Arc<dyn ShippingOptionReadPort>,
         shipping_option_admin_reads: Arc<dyn ShippingOptionAdminReadPort>,
     ) -> Self {
+        let scoped = Arc::new(shipping_option_reads::ScopedShippingOptionReads {
+            storefront: shipping_option_reads,
+            admin: shipping_option_admin_reads,
+        });
         Self {
-            shipping_option_reads,
-            shipping_option_admin_reads,
+            shipping_option_reads: scoped.clone(),
+            shipping_option_admin_reads: scoped,
         }
     }
 

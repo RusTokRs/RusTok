@@ -286,6 +286,15 @@ Projection reads and writes the Order through the selected Order ports, using
 the raw command port to avoid re-entering the manual shipment guard. It does
 not substitute an embedded Order if the selected owner refuses.
 
+## Shipping option read projections
+
+Commerce admission checks the tenant and identity of projections returned by
+the host-selected shipping option reader. A single read must return the exact
+requested option for the admitted tenant. Storefront and administrative lists
+reject the entire reply if any option belongs to a different tenant or has a
+nil identifier. There is no embedded retry after an owner reply fails these
+checks.
+
 ## Fulfillment carrier-label recovery
 
 The REST label retry delegates to the host-selected Fulfillment create command
