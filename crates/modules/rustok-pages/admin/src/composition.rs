@@ -2131,34 +2131,37 @@ fn PagesFlyBuilder(
                         <p role="alert">{t(ui.as_deref(), "pages-builder-shop-catalog-install-error", "Could not load the Shop catalog block. Reload the editor.")}</p>
                     }.into_any();
                 }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    use crate::shop_catalog_settings::{ShopCategoryDirectory, shop_new_products_settings};
-                    let category_locale = document_locale.clone();
-                    let directory = use_context::<ShopCategoryDirectory>().filter(|_| can_edit);
-                    let categories = directory.map(|directory| Resource::new(
-                        move || {
-                            let allowed = current_user.get().is_some_and(|user| {
-                                crate::effective_permissions_grant(&user.permissions, "products:read")
-                            });
-                            (token.get(), tenant.get(), allowed)
-                        },
-                        move |(token, tenant, allowed)| {
-                            let locale = category_locale.clone();
-                            async move {
-                                if !allowed || tenant.is_none() {
-                                    return Err("Product category directory unavailable".to_owned());
-                                }
-                                (directory.0)(token, tenant, locale).await
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if shop_catalog || section_blocks.blog_editorial {
+                use crate::blog_editorial_settings::blog_latest_settings;
+                use crate::shop_catalog_settings::{ShopCategoryDirectory, shop_new_products_settings};
+                let category_locale = document_locale.clone();
+                let directory = use_context::<ShopCategoryDirectory>().filter(|_| shop_catalog && can_edit);
+                let categories = directory.map(|directory| Resource::new(
+                    move || {
+                        let allowed = current_user.get().is_some_and(|user| {
+                            crate::effective_permissions_grant(&user.permissions, "products:read")
+                        });
+                        (token.get(), tenant.get(), allowed)
+                    },
+                    move |(token, tenant, allowed)| {
+                        let locale = category_locale.clone();
+                        async move {
+                            if !allowed || tenant.is_none() {
+                                return Err("Product category directory unavailable".to_owned());
                             }
-                        },
-                    ));
-                    provide_context(rustok_page_builder_admin::editor::SsrInspectorPropertySection(
-                        Arc::new(move |controller, editable, locale| {
-                            shop_new_products_settings(controller, editable, locale, categories)
-                        }),
-                    ));
-                }
+                            (directory.0)(token, tenant, locale).await
+                        }
+                    },
+                ));
+                provide_context(rustok_page_builder_admin::editor::SsrInspectorPropertySection(
+                    Arc::new(move |controller, editable, locale| {
+                        let blog = section_blocks.blog_editorial.then(|| blog_latest_settings(controller, editable, locale));
+                        let shop = shop_catalog.then(|| shop_new_products_settings(controller, editable, locale, categories));
+                        view! { {blog}{shop} }.into_any()
+                    }),
+                ));
             }
             let page_id = page.id.clone();
             let locale_query = rustok_ui_core::encode_ui_query_pairs(&[(core::DOCUMENT_LOCALE_QUERY_KEY, &document_locale)]);

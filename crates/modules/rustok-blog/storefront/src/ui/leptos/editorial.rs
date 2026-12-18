@@ -12,6 +12,7 @@ pub fn BlogEditorialContent(
     featured: Option<&'static str>,
     categories: Option<&'static str>,
     latest: Option<&'static str>,
+    latest_limit: Option<usize>,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
@@ -26,7 +27,7 @@ pub fn BlogEditorialContent(
                     let request = core::build_storefront_fetch_request(&route, Some(locale.clone()));
                     let result = transport::fetch_blog(request, 1).await;
                     let unavailable = result.is_err();
-                    let page = result.map(|data| EditorialPage::from_posts(data.posts.items, featured.is_some())).unwrap_or_default();
+                    let page = result.map(|data| EditorialPage::from_posts(data.posts.items, featured.is_some(), latest_limit)).unwrap_or_default();
                     let message = if unavailable {
                         t(Some(&locale), "blog.editorial.unavailable", "Blog articles are temporarily unavailable.")
                     } else {

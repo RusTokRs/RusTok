@@ -61,8 +61,8 @@ export async function PublishedSectionHome({
     const landing = await fetchPublishedSectionHome(section, locale, tenantSlug);
     if (!landing?.html.trim()) return fallback;
     const nonce = await getRequestCspNonce();
-    const blogPlan = section === "BLOG" && blogEditorial ? readBlogEditorialPlan(landing.html) : [];
-    const editorial = blogPlan.length > 0 ? blogEditorial?.(blogPlan) ?? null : null;
+    const blogPlan = section === "BLOG" && blogEditorial ? readBlogEditorialPlan(landing.html) : null;
+    const editorial = blogPlan?.slots.length ? blogEditorial?.(blogPlan) ?? null : null;
     const content = (
       <PageBuilderContent
         key={section === "SHOP" || editorial ? landing.artifactHash : undefined}

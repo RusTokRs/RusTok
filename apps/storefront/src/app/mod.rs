@@ -255,15 +255,16 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                 .module_route_base("blog")
         });
         let slot_locale = locale.clone();
-        let slot: rustok_pages_storefront::BlogEditorialSlotRenderer = std::sync::Arc::new(move |slots| {
+        let slot: rustok_pages_storefront::BlogEditorialSlotRenderer = std::sync::Arc::new(move |plan| {
             use rustok_pages_storefront::BlogEditorialSlot;
-            let marker = |kind: BlogEditorialSlot| slots.contains(&kind).then_some(kind.marker());
+            let marker = |kind: BlogEditorialSlot| plan.slots.contains(&kind).then_some(kind.marker());
             view! {
                 <rustok_blog_storefront::BlogEditorialContent
                     locale=slot_locale.clone() index_href=index_href.clone()
                     featured=marker(BlogEditorialSlot::Featured)
                     categories=marker(BlogEditorialSlot::Categories)
                     latest=marker(BlogEditorialSlot::Latest)
+                    latest_limit=plan.latest_limit.count()
                 />
             }.into_any()
         });

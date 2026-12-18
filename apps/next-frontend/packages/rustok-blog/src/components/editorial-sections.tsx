@@ -8,6 +8,7 @@ interface EditorialProps {
   locale: string;
   indexHref: string;
   posts: BlogPostSummary[];
+  latestLimit: number | null;
   showFeatured: boolean;
   showLatest: boolean;
   showCategories: boolean;
@@ -52,7 +53,7 @@ function EditorialCard({ post, locale, featured = false }: { post: BlogPostSumma
 }
 
 export async function BlogEditorialSection({
-  locale, indexHref, posts, showFeatured, showCategories, showLatest, section,
+  locale, indexHref, posts, latestLimit, showFeatured, showCategories, showLatest, section,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
   const feed = posts.slice(0, 6);
@@ -80,7 +81,8 @@ export async function BlogEditorialSection({
       {!showLatest && search}
     </>;
   }
-  const recent = showFeatured ? feed.slice(1) : feed;
+  const unfeatured = showFeatured ? feed.slice(1) : feed;
+  const recent = latestLimit === null ? unfeatured : unfeatured.slice(0, latestLimit);
   return <>
     {search}
     {recent.length > 0 ? <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">

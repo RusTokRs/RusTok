@@ -40,6 +40,8 @@ mod preview;
 mod rollback_control;
 #[cfg(not(target_arch = "wasm32"))]
 mod shop_catalog_settings;
+#[cfg(not(target_arch = "wasm32"))]
+mod blog_editorial_settings;
 mod standalone_metadata;
 mod starter_admin;
 mod starter_editor;

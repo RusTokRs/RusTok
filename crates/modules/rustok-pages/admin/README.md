@@ -139,7 +139,12 @@ and the same inert storefront slot as the **Editorial Blog** starter. The
 authenticated intent rechecks module admission and normal edit permission.
 The blocks do not read drafts or query Blog in the canvas. On a published
 **Blog** homepage assignment, both storefronts fill them with public Blog
-data. Publication and the Blog homepage assignment are still separate actions.
+data. In the inspector, **Latest articles settings** lets authors select
+**Automatic** or a maximum of 1–5 articles for each Latest articles block.
+The setting is draft-only until publish; the first eligible block still wins
+on the storefront. Automatic retains the existing behavior: at most six
+articles, or five when a featured story is shown. Publication and the Blog
+homepage assignment are still separate actions.
 
 The Next.js admin Pages list opens this same Fly editor through **Open in
 builder**; it does not host a second palette.

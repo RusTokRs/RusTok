@@ -437,3 +437,9 @@ pages-builder-blog-editorial-categories = Explore categories
 pages-builder-blog-editorial-latest = Latest articles
 pages-builder-blog-editorial-install-error = Could not load the Editorial Blog blocks. Reload the editor.
 pages-builder-blog-editorial-group = Editorial Blog
+
+pages-builder-blog-latest-settings = Latest articles settings
+pages-builder-blog-latest-count = Maximum number of articles
+pages-builder-blog-latest-auto = Automatic
+pages-builder-blog-latest-apply = Apply count
+pages-builder-blog-latest-count-help = Applies after publishing the Blog homepage. Automatic shows up to six articles, or five when a featured story is displayed.

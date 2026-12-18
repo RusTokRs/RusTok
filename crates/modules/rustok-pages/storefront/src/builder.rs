@@ -48,11 +48,11 @@ pub fn PublishedStorefrontCategoryLayout(locale: String) -> impl IntoView {
 }
 
 #[cfg(feature = "ssr")]
-pub use rustok_page_builder_storefront::{BlogEditorialSlot, ShopCatalogRequest, ShopCatalogSlot};
+pub use rustok_page_builder_storefront::{BlogEditorialPlan, BlogEditorialSlot, ShopCatalogRequest, ShopCatalogSlot};
 
 #[cfg(feature = "ssr")]
 pub type BlogEditorialSlotRenderer =
-    std::sync::Arc<dyn Fn(Vec<BlogEditorialSlot>) -> AnyView + Send + Sync>;
+    std::sync::Arc<dyn Fn(BlogEditorialPlan) -> AnyView + Send + Sync>;
 
 #[cfg(feature = "ssr")]
 pub type ShopCatalogSlotRenderer = std::sync::Arc<
@@ -93,8 +93,8 @@ pub fn PublishedStorefrontSectionHome(
                             let blog_editorial = blog_slot.as_ref()
                                 .filter(|_| section == rustok_pages::StorefrontSection::Blog)
                                 .and_then(|render| {
-                                    let slots = rustok_page_builder_storefront::discover_blog_editorial_slots(&landing.html);
-                                    (!slots.is_empty()).then(|| render(slots))
+                                    let plan = rustok_page_builder_storefront::discover_blog_editorial_slots(&landing.html);
+                                    (!plan.slots.is_empty()).then(|| render(plan))
                                 });
                             // Preserve generic Blog decorations followed by the archive;
                             // an editorial artifact with live slots owns its overview.
