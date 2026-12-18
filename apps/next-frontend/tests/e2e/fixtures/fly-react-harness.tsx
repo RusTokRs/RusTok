@@ -32,7 +32,7 @@ declare global {
       deferRead: boolean;
       failRead: boolean;
       failUpdateResponse: boolean;
-      addResult: boolean | null;
+      addResult: Cart | false | null;
       updateResult: boolean | null;
       ownerCart: Cart;
       productQuote: StorefrontProductPricingDetail;
@@ -57,7 +57,7 @@ const product: StorefrontProductDetail = {
   sellerId: 'platform', tags: [], images: [], translations: [], variantAxes: [],
   variants: [{
     id: variantId, title: 'Cup', sku: 'CUP', inventoryQuantity: 20, inventoryPolicy: 'deny',
-    combinationIdentity: null, axisValues: [], inStock: true, prices: [],
+    imageId: null, combinationIdentity: null, axisValues: [], inStock: true, prices: [],
   }],
 };
 const productQuote: StorefrontProductPricingDetail = {
