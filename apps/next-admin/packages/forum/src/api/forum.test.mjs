@@ -9,7 +9,7 @@ import test from 'node:test';
 const source = readFileSync(new URL('./forum.ts', import.meta.url), 'utf8');
 const listSource = source
   .slice(
-    source.indexOf('export async function listForumTopics('),
+    source.indexOf('const ADMIN_TOPIC_PAGE_SIZE'),
     source.indexOf('/** Upper bound for admin operations')
   )
   .replace('export async function', 'async function');
@@ -103,7 +103,7 @@ test('admin selectors load all topics beyond 100 with the same tenant, auth and 
   assert.deepEqual(calls, [null, '100', '200']);
 });
 
-test('a cursor overlap does not duplicate topics moved by concurrent writes', async () => {
+test('a cursor overlap rejects an incomplete topic snapshot', async () => {
   let call = 0;
   const list = loadTopics(async () => ({
     forumTopics:
@@ -111,7 +111,7 @@ test('a cursor overlap does not duplicate topics moved by concurrent writes', as
         ? { items: [{ id: 'a' }, { id: 'b' }], nextCursor: 'next' }
         : { items: [{ id: 'b' }, { id: 'c' }], nextCursor: null }
   }));
-  assert.deepEqual(await list(), [{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+  await assert.rejects(list(), /duplicate topic/);
 });
 
 test('empty forums return an empty selector', async () => {
@@ -411,3 +411,25 @@ test('category create and update send topic policy in the same GraphQL mutation'
   assert.equal(calls[1].variables.input.allowsTopics, true);
 });
 
+
+test('reply pagination accepts 5000 replies and refuses overflow without returning a partial thread', async () => {
+  const run = (count) => loadReplies(async (_query, { after, perPage }) => {
+    assert.equal(perPage, 100);
+    const offset = Number(after ?? 0);
+    const end = Math.min(offset + perPage, count);
+    return {
+      forumReplies: {
+        items: Array.from({ length: end - offset }, (_, n) => ({ id: `reply-${offset + n}` })),
+        nextCursor: end < count ? String(end) : null
+      }
+    };
+  })('topic-id');
+
+  assert.equal((await run(5000)).items.length, 5000);
+  await assert.rejects(run(5001), /more than 5000 replies/);
+  const oversizedPage = loadReplies(async () => ({ forumReplies: {
+    items: Array.from({ length: 101 }, (_, n) => ({ id: `reply-${n}` })),
+    nextCursor: null
+  }}));
+  await assert.rejects(oversizedPage('topic-id'), /exceeded the owner limit/);
+});

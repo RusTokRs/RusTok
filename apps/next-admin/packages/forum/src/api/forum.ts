@@ -351,8 +351,6 @@ export async function updateForumTopic(
 
 /** Load every owner-visible candidate for admin topic selectors. Never return a partial list. */
 const ADMIN_TOPIC_PAGE_SIZE = 100;
-const ADMIN_REPLY_PAGE_SIZE = 100;
-const ADMIN_REPLY_LOAD_LIMIT = 5000;
 const ADMIN_TOPIC_LOAD_LIMIT = 5_000;
 
 export async function listForumTopics(
@@ -451,6 +449,10 @@ export async function listForumTopics(
     after = nextCursor;
   }
 }
+/** Upper bound for admin operations that need a whole thread. Above it the load is refused. */
+const ADMIN_REPLY_LOAD_LIMIT = 5_000;
+const ADMIN_REPLY_PAGE_SIZE = 100;
+
 export async function listForumTopicReplies(
   topicId: string,
   opts: GqlOpts = {},
