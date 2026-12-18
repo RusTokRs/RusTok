@@ -12,10 +12,10 @@ const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8')
 
 const source = read('crates/modules/rustok-commerce/src/controllers/reconciliation.rs');
 const labelRecovery = read(
-  'crates/modules/rustok-commerce/src/services/fulfillment_create_label_recovery.rs',
+  'crates/modules/rustok-fulfillment/src/admin_create_command.rs',
 );
 const localRecovery = read(
-  'crates/modules/rustok-commerce/src/services/fulfillment_reconciliation.rs',
+  'crates/modules/rustok-fulfillment/src/admin_command/recovery.rs',
 );
 
 const openapi = read('crates/modules/rustok-commerce/src/openapi.rs');
@@ -65,9 +65,9 @@ const requireBefore = (content, first, second, label) => {
 
 for (const [value, label] of [
   ['ship_fulfillment_with_provider_result(', 'local ship reconciliation must retain provider receipt'],
-  ['reship_fulfillment_with_provider_result(', 'local reship reconciliation must retain provider receipt'],
+  ['reship_fulfillment_with_prepared_provider_result(', 'local reship reconciliation must retain provider receipt'],
   ['cancel_fulfillment_with_provider_result(', 'local cancel reconciliation must retain provider receipt'],
-  ['request.idempotency_key.as_deref().map(str::trim)', 'local reconciliation request identity'],
+  ['context.with_idempotency_key(operation.idempotency_key.clone())', 'local reconciliation request identity'],
 ]) requireText(localRecovery, value, label);
 
 for (const forbidden of [
@@ -80,7 +80,7 @@ for (const [value, label] of [
   ['mark_reconciliation_required(', 'create-label recovery reconciliation checkpoint'],
   ['mark_execution_reconciliation_required(', 'create-label recovery execution quarantine'],
   ['request.idempotency_key.as_deref().map(str::trim)', 'create-label recovery request idempotency binding'],
-  ['FulfillmentOrchestrationError::ProviderAfterPersistence', 'create-label recovery reconciliation classification'],
+  ['"fulfillment.reconciliation_required"', 'create-label recovery reconciliation classification'],
   ['commit_create_label_provider_result(', 'create-label recovery owner persistence boundary'],
 ]) requireText(labelRecovery, value, label);
 
@@ -118,27 +118,27 @@ forbidText(
   'create-label recovery silent reconciliation checkpoint suppression',
 );
 
-// Ordering is pinned by call sites, not by one formatting of them: rustfmt splits the
-// `serde_json::from_value(...)` call across lines, and an exact-string marker silently
-// degraded into "the payload is never validated".
-const requestDeserialize = labelRecovery.indexOf('serde_json::from_value(');
-const requestPayloadBinding = labelRecovery.indexOf('operation.request_payload.clone()');
-if (requestDeserialize < 0 || requestPayloadBinding < requestDeserialize) {
-  failures.push('create-label recovery must decode the stored request payload');
-}
-const providerExecute = labelRecovery.indexOf('.execute_create_label(operation.provider_id.as_str(), request)');
-if (providerExecute < 0 || requestDeserialize > providerExecute) {
-  failures.push('create-label recovery request payload must be validated before provider execution');
-}
-// `claim_execution` moves the operation to `executing`, which is not claimable again, so
-// a corrupt payload discovered after the claim strands the operation. Validation has to
-// happen first.
-const claimMarker = labelRecovery.indexOf('.claim_execution(tenant_id, operation_id)');
-if (claimMarker < 0) {
-  failures.push('create-label recovery must claim the provider operation before execution');
-} else if (requestDeserialize > claimMarker) {
-  failures.push('create-label recovery request payload must be validated before claim_execution');
-}
+const retryLabel = between(
+  labelRecovery,
+  'const OPERATION: &str = "retry_create_label";',
+  '    async fn saved_create_label_request(',
+  'native label retry',
+);
+const savedLabelInput = between(
+  labelRecovery,
+  '    async fn saved_create_label_request(',
+  '    async fn execute_create_label(',
+  'native carrier input recovery',
+);
+const executeLabel = between(
+  labelRecovery,
+  '    async fn execute_create_label(',
+  '    async fn commit_create_label_provider_result(',
+  'native carrier execution',
+);
+requireText(savedLabelInput, 'serde_json::from_value(operation.request_payload.clone())', 'decode original carrier input');
+requireBefore(retryLabel, '.saved_create_label_request(', '.execute_create_label(', 'validate original request before claiming execution');
+requireBefore(executeLabel, '.claim_execution(', '.execute_create_label(provider_id, request)', 'claim operation before invoking carrier');
 
 for (const [value, label] of [
   ['Json<Vec<provider_operation::Model>>', 'raw provider-operation list response'],
@@ -374,7 +374,7 @@ if (forbiddenResponses.length < 6) {
 for (const [value, expected, label] of [
   ['AdminReconciliationErrorContext::new(', 6, 'six route contexts'],
   ['map_reconciliation_fulfillment_error(', 6, 'owner mapper definition and five handoffs'],
-  ['map_reconciliation_orchestration_error(', 3, 'orchestration mapper definition and two handoffs'],
+  ['map_reconciliation_orchestration_error(', 2, 'orchestration mapper definition and local retry handoff'],
   ['map_provider_result_encoding_error(', 2, 'encoding mapper definition and handoff'],
 ]) {
   const count = source.split(value).length - 1;
@@ -401,8 +401,8 @@ for (const [value, label] of [
   ['.route("/{id}/retry-create-label", post(retry_create_label))', 'retry-label route'],
   ['FulfillmentProviderOperationRecovery::new(runtime.db_clone())', 'recovery owner construction'],
   ['FulfillmentReconciliationService::new(runtime.fulfillment_admin_command_port())', 'local reconciliation uses the selected owner command port'],
-  ['FulfillmentCreateLabelRecoveryService::new(runtime.db_clone())', 'label recovery construction'],
-  ['.with_provider_registry(runtime.fulfillment_provider_registry())', 'provider registry composition'],
+  ['.fulfillment_admin_create_command_port()', 'label recovery uses selected owner'],
+  ['.retry_create_label(context, RetryCreateLabelRequest { operation_id })', 'label retry sends only the saved operation identity'],
   ['input.limit.unwrap_or(100)', 'bounded input limit'],
   ['input.stale_after_seconds.clamp(60, 7 * 24 * 60 * 60)', 'stale interval clamp'],
 ]) requireText(source, value, label);

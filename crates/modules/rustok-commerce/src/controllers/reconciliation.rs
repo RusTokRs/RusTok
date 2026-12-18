@@ -8,6 +8,7 @@ use rustok_api::{AuthContext, Permission, PortContext, RequestContext, TenantCon
 use rustok_fulfillment::providers::FulfillmentProviderOperationResult;
 use rustok_fulfillment::{
     FulfillmentError, FulfillmentProviderOperationRecovery, ProviderOperationSnapshot,
+    RetryCreateLabelRequest,
 };
 use rustok_web::{HttpError, HttpResult};
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ use uuid::Uuid;
 
 use super::CommerceHttpRuntime;
 use crate::{
-    FulfillmentCreateLabelRecoveryService, FulfillmentOrchestrationError,
+    FulfillmentOrchestrationError,
     FulfillmentReconciliationService,
 };
 
@@ -483,6 +484,7 @@ pub async fn retry_create_label(
     State(runtime): State<CommerceHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
+    request_context: RequestContext,
     Path(operation_id): Path<Uuid>,
 ) -> HttpResult<Json<crate::dto::FulfillmentResponse>> {
     require_manage_permission(&auth)?;
@@ -506,12 +508,28 @@ pub async fn retry_create_label(
         operation_id = %operation_id,
         "retrying fulfillment create label"
     );
-    let fulfillment = FulfillmentCreateLabelRecoveryService::new(runtime.db_clone())
-        .with_provider_registry(runtime.fulfillment_provider_registry())
-        .retry(tenant.id, operation_id)
+    let mut context = PortContext::new(
+        tenant.id.to_string(),
+        rustok_api::PortActor::user(auth.user_id.to_string()),
+        request_context.locale.as_str(),
+        request_context.correlation_id.clone(),
+    )
+    .with_deadline(std::time::Duration::from_secs(30));
+    context.claims = auth
+        .permissions
+        .iter()
+        .map(ToString::to_string)
+        .chain(auth.scopes.iter().cloned())
+        .collect();
+    if let Some(channel) = request_context.channel_slug.as_deref() {
+        context = context.with_channel(channel);
+    }
+    let fulfillment = runtime
+        .fulfillment_admin_create_command_port()
+        .retry_create_label(context, RetryCreateLabelRequest { operation_id })
         .await
         .map_err(|error| {
-            map_reconciliation_orchestration_error(
+            map_reconciliation_port_error(
                 AdminReconciliationErrorContext::new(
                     tenant.id,
                     auth.user_id,

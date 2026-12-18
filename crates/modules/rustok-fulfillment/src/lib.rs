@@ -59,7 +59,7 @@ pub use admin_command::{
 pub use admin_create_command::{
     CreateAdminFulfillmentRequest, FulfillmentAdminCreateCommandPort,
     FulfillmentAdminCreateCommandRuntime, InProcessFulfillmentAdminCreateCommandPort,
-    in_process_fulfillment_admin_create_command_port,
+    RetryCreateLabelRequest, in_process_fulfillment_admin_create_command_port,
 };
 #[cfg(feature = "server")]
 pub use checkout_execution::{

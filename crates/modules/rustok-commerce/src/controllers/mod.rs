@@ -257,10 +257,6 @@ impl CommerceHttpRuntime {
         self.payment_provider_registry.clone()
     }
 
-    fn fulfillment_provider_registry(&self) -> FulfillmentProviderRegistry {
-        self.fulfillment_provider_registry.clone()
-    }
-
     fn cart_storefront_port(&self) -> std::sync::Arc<dyn CartStorefrontPort> {
         self.cart_storefront_port.clone()
     }

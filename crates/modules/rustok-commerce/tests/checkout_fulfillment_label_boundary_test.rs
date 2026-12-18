@@ -22,9 +22,12 @@ fn paid_order_recovery_owns_fulfillment_label_execution() {
 
     assert!(handler.contains("DomainEvent::OrderStatusChanged"));
     assert!(handler.contains("new_status == \"paid\""));
-    assert!(recovery.contains(".execute_create_label("));
-    assert!(recovery.contains("claim_execution_snapshot("));
-    assert!(recovery.contains("mark_provider_succeeded_snapshot("));
+    let owner = include_str!("../../rustok-fulfillment/src/admin_create_command.rs");
+    assert!(recovery.contains(".retry_create_label("));
+    assert!(!recovery.contains(".execute_create_label("));
+    assert!(owner.contains(".claim_execution("));
+    assert!(owner.contains(".mark_provider_succeeded("));
+    assert!(owner.contains(".commit_create_label_provider_result("));
     assert!(sweep.contains("PaidOrderCreateLabelSweepService"));
     assert!(!handler.contains("entities::"));
     assert!(!recovery.contains("entities::"));
@@ -119,8 +122,9 @@ async fn paid_order_sweep_does_not_starve_earlier_ready_ops_before_later_orphans
         idempotency_key: Some("ready-k1".to_string()),
         metadata: serde_json::json!({}),
     };
+    let ready_operation_id = Uuid::new_v4();
     provider_operation::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(ready_operation_id),
         tenant_id: Set(tenant_id),
         fulfillment_id: Set(fulfillment_id),
         operation: Set("create_label".to_string()),
@@ -164,7 +168,7 @@ async fn paid_order_sweep_does_not_starve_earlier_ready_ops_before_later_orphans
     }
 
     let sweep = PaidOrderCreateLabelSweepService::new(
-        db,
+        db.clone(),
         FulfillmentProviderRegistry::with_manual_provider(),
     );
 
@@ -178,6 +182,14 @@ async fn paid_order_sweep_does_not_starve_earlier_ready_ops_before_later_orphans
             failed: 0,
         }
     );
+
+    let saved = rustok_fulfillment::FulfillmentProviderOperationJournal::new(db)
+        .get_snapshot(tenant_id, ready_operation_id)
+        .await
+        .unwrap();
+    assert_eq!(saved.idempotency_key, "ready-k1");
+    assert_eq!(saved.status, rustok_fulfillment::PROVIDER_OPERATION_COMMITTED);
+    assert!(saved.provider_result.is_some());
 
     let second_report = sweep.process_pending_once(1).await.unwrap();
     assert_eq!(

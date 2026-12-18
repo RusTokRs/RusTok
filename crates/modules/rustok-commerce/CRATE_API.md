@@ -274,6 +274,14 @@ the Order receipt, even before Payment writes a refund. An in-flight REST
 exchange with an older receipt lacking this binding fails closed on retry;
 reconcile its applied Order and Payment result rather than using a fresh key.
 
+## Fulfillment carrier-label recovery
+
+The REST label retry delegates to the host-selected Fulfillment create command
+port. The owner validates the saved operation and reuses its carrier key.
+A retained result is persisted without contacting the carrier again; an unknown
+result still requires reconciliation. Paid-order workers use the same owner
+command against the embedded journal they already enumerate.
+
 ## Fulfillment local recovery
 
 Local shipment persistence recovery takes the same host-selected

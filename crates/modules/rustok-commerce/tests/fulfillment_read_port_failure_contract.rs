@@ -2864,6 +2864,73 @@ async fn rest_exchange_retry_cannot_change_refund_before_payment_reserves_it() {
 }
 
 #[derive(Default)]
+struct RefuseLabelRecovery(Mutex<Vec<(PortContext, Uuid)>>);
+
+#[async_trait]
+impl rustok_fulfillment::FulfillmentAdminCreateCommandPort for RefuseLabelRecovery {
+    async fn create_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::CreateAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("label recovery must not create a fulfillment")
+    }
+
+    async fn retry_create_label(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment::RetryCreateLabelRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        self.0.lock().unwrap().push((context, request.operation_id));
+        Err(PortError::unavailable(
+            "fulfillment.owner_offline",
+            OWNER_SENTINEL,
+        ))
+    }
+}
+
+#[tokio::test]
+async fn rest_label_retry_keeps_selected_owner_and_operator_context() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let operator = Uuid::new_v4();
+    let operation_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let mut auth = auth_context(tenant_id, operator);
+    auth.permissions.push(Permission::FULFILLMENTS_MANAGE);
+    let owner = Arc::new(RefuseLabelRecovery::default());
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(
+            rustok_fulfillment::FulfillmentAdminCreateCommandRuntime::new(owner.clone()),
+        );
+    let response = rest_router_with_host(&host, tenant_context(tenant_id), auth)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/admin/fulfillment-provider-operations/{operation_id}/retry-create-label"
+                ))
+                .header("X-Tenant-ID", tenant_id.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(!String::from_utf8_lossy(&body).contains(OWNER_SENTINEL));
+    let calls = owner.0.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let (context, received_operation) = &calls[0];
+    assert_eq!(*received_operation, operation_id);
+    assert_eq!(context.tenant_id, tenant_id.to_string());
+    assert_eq!(context.actor.id, operator.to_string());
+    assert_eq!(context.deadline_ms, Some(30_000));
+    assert!(context.idempotency_key.is_none());
+}
+
+#[derive(Default)]
 struct StorefrontListProbe(
     Mutex<
         Vec<(
