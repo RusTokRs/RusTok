@@ -2724,6 +2724,62 @@ restoring a withdrawn Product. Unenrolled channel copies were untouched.
 This was direct local listener delivery, not evidence from a production
 relay or a mounted storefront.
 
+### Ranked Search: durable Product withdrawal and republication
+
+Local PostgreSQL evidence now runs the actual Product owner commands through
+the durable Outbox and the selected acknowledged Search listener. A repeated
+withdrawal writes one `product.unpublished` event. If the receiver is stopped,
+the relay leaves that event pending, increments its retry count and schedules
+another attempt; both stored copies stay intact. Ranked reads already exclude
+the withdrawn Product using current owner state.
+
+Fresh relay and listener instances deliver the same pending row and remove
+the English and French copies. Republication writes one `product.published`
+event even when retried; until delivery, ranked reads refuse missing coverage
+instead of returning a partial result. Acknowledged delivery restores both
+locales, and replaying the actual earlier withdrawal envelope does not remove
+either current copy or repopulate the deleted Beta scope.
+
+This covers local PostgreSQL delivery and runtime recreation for these two
+Product lifecycle transitions. It does not establish broker or separate-process
+crash recovery, schema/locale-wide invalidation, or readiness of public serving.
+
+### Ranked Search: durable Inventory stock correction
+
+The PostgreSQL regression now uses the Inventory owner's actual quantity
+command and Outbox rather than a direct SQL change followed by manual
+reindexing for the Alpha stockout. Setting the saved default level from
+5 to 0 while the receiver is stopped records one `inventory.updated`
+event even when the command is repeated. Product and SKU revisions do
+not change. Both stored copies still show stock, but exact ranked reads
+refuse those stale copies until the new listener and relay deliver the
+pending row. Delivery updates both English and French copies; the
+in-stock result and its SKU facet disappear, while the stock-independent
+query still finds the product.
+
+Restocking to 7 and replaying the original stockout envelope preserves
+the live stock, exact ranked result, and facet. The deleted Beta corpus
+stays empty. This is local PostgreSQL evidence for the root Inventory
+quantity event and the opt-in named Search listener; reservation,
+location-policy propagation, and broker restart are separate boundaries.
+
+### Ranked Search: durable channel base-price correction
+
+The PostgreSQL regression changes Alpha's base price through the actual
+Pricing owner command while the Search receiver is stopped. A write with
+unavailable publication leaves the previous price visible. A successful
+USD 19 → 31 write leaves a pending `price.updated` event and old copies
+in both locales; exact ranked reads reject them before counts or facets.
+A recreated relay and listener deliver the event and update both copies.
+The red in-stock SKU no longer qualifies for a USD 19 ceiling and cannot
+borrow the unstocked blue SKU's lower price.
+
+A second write lowers the red SKU to USD 17. Replaying the original
+increase leaves the new price and matching result/facet intact. The
+unscoped USD 25 price and Product/SKU revisions do not change; the deleted
+Beta corpus stays empty. These are local Outbox and exact ranked-read
+checks, not mounted storefront or external broker evidence.
+
 ### Ranked Search: Channel owner lifecycle deliveries
 
 The opt-in Search listener consumes sealed SalesChannel refresh notifications.

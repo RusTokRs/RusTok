@@ -7,6 +7,12 @@ use crate::{
         read_managed_slug, validate_scope,
     },
 };
+use serde::{
+    Deserializer,
+    de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor},
+};
+use serde_json::{Number, Value as Json};
+use std::borrow::Cow;
 use uuid::Uuid;
 
 /// Independent caps for the entire internal request, not pagination cutoffs.
@@ -224,6 +230,11 @@ impl PgSearchEngine {
                 enumerate_us, owner_us, freshness_us, ranked_us,
                 copy_fetch_us = copy_profile.fetch_us,
                 copy_compare_us = copy_profile.compare_us,
+                copy_decode_us = copy_profile.decode_us,
+                copy_current_json_us = copy_profile.current_json_us,
+                copy_equality_us = copy_profile.equality_us,
+                copy_drop_us = copy_profile.drop_us,
+                copy_full_decodes = copy_profile.full_decodes,
                 search_total_us = elapsed.as_micros() as u64,
                 "Named Product Search request");
         }
@@ -341,20 +352,38 @@ fn stale_named_products() -> Error {
 struct CopyVerificationProfile {
     fetch_us: u64,
     compare_us: u64,
+    decode_us: u64,
+    current_json_us: u64,
+    equality_us: u64,
+    drop_us: u64,
+    full_decodes: u64,
+}
+
+// Do not read the clock (or emit anything) unless this request is profiled.
+fn measure_copy_stage<T>(elapsed: Option<&mut u64>, stage: impl FnOnce() -> T) -> T {
+    match elapsed {
+        Some(elapsed) => {
+            let started = std::time::Instant::now();
+            let result = stage();
+            *elapsed += started.elapsed().as_micros() as u64;
+            result
+        }
+        None => stage(),
+    }
 }
 
 async fn ensure_current(
     tx: &DatabaseTransaction,
     scope: &ProductChannelProjectionScope,
     mut docs: BTreeMap<Uuid, SearchProjectionDocument>,
-    profile: Option<&mut CopyVerificationProfile>,
+    mut profile: Option<&mut CopyVerificationProfile>,
 ) -> Result<()> {
     let fetch_started = profile.is_some().then(std::time::Instant::now);
     let ids: Vec<_> = docs.keys().copied().collect();
     let rows = tx
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT product_id, document FROM search_product_channel_documents
+            "SELECT product_id, document::text AS document_text FROM search_product_channel_documents
          WHERE tenant_id = $1 AND channel_id = $2 AND locale = $3 AND channel_slug = $4
            AND product_id IN (SELECT value::uuid FROM jsonb_array_elements_text($5::jsonb))",
             [
@@ -389,8 +418,35 @@ async fn ensure_current(
         {
             return Err(stale_named_products());
         }
-        let indexed: serde_json::Value = row.try_get("", "document").map_err(Error::Database)?;
-        if indexed != into_copy_json(current)? {
+        let text: String =
+            measure_copy_stage(profile.as_deref_mut().map(|p| &mut p.decode_us), || {
+                row.try_get("", "document_text").map_err(Error::Database)
+            })?;
+        let current = measure_copy_stage(
+            profile.as_deref_mut().map(|p| &mut p.current_json_us),
+            || into_copy_json(current),
+        )?;
+        let (matches, used_full_decode) =
+            measure_copy_stage(profile.as_deref_mut().map(|p| &mut p.equality_us), || {
+                if proves_copy_equality(&text, &current) {
+                    return Ok((true, false));
+                }
+                // Use the original Value semantics for anything the streaming
+                // check cannot prove, including uncommon serde representations.
+                let indexed: Json = serde_json::from_str(&text).map_err(|_| {
+                    Error::Database(sea_orm::DbErr::Json(
+                        "Invalid stored named Product Search JSON".into(),
+                    ))
+                })?;
+                Ok::<_, Error>((indexed == current, true))
+            })?;
+        measure_copy_stage(profile.as_deref_mut().map(|p| &mut p.drop_us), || {
+            drop((text, current));
+        });
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.full_decodes += u64::from(used_full_decode);
+        }
+        if !matches {
             return Err(stale_named_products());
         }
     }
@@ -399,6 +455,106 @@ async fn ensure_current(
         profile.compare_us += started.elapsed().as_micros() as u64;
     }
     Ok(())
+}
+
+// Prove equality while walking the PostgreSQL JSONB text, without materializing
+// a second tree. False means unproven, not necessarily unequal.
+fn proves_copy_equality(text: &str, current: &Json) -> bool {
+    let mut parser = serde_json::Deserializer::from_str(text);
+    CopyProof(current).deserialize(&mut parser).is_ok() && parser.end().is_ok()
+}
+
+struct CopyProof<'a>(&'a Json);
+
+impl<'de> DeserializeSeed<'de> for CopyProof<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, parser: D) -> std::result::Result<(), D::Error> {
+        parser.deserialize_any(self)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct CopyKey<'a>(#[serde(borrow)] Cow<'a, str>);
+
+fn require_copy_match<E: de::Error>(matches: bool) -> std::result::Result<(), E> {
+    if matches {
+        Ok(())
+    } else {
+        Err(E::custom("Named Product JSON equality not proved"))
+    }
+}
+
+impl<'de> Visitor<'de> for CopyProof<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the current named Product document value")
+    }
+
+    fn visit_unit<E: de::Error>(self) -> std::result::Result<(), E> {
+        require_copy_match(self.0.is_null())
+    }
+
+    fn visit_bool<E: de::Error>(self, value: bool) -> std::result::Result<(), E> {
+        require_copy_match(self.0.as_bool() == Some(value))
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<(), E> {
+        require_copy_match(self.0.as_str() == Some(value))
+    }
+
+    fn visit_i64<E: de::Error>(self, value: i64) -> std::result::Result<(), E> {
+        require_copy_match(self.0.as_number() == Some(&Number::from(value)))
+    }
+
+    fn visit_u64<E: de::Error>(self, value: u64) -> std::result::Result<(), E> {
+        require_copy_match(self.0.as_number() == Some(&Number::from(value)))
+    }
+
+    fn visit_f64<E: de::Error>(self, value: f64) -> std::result::Result<(), E> {
+        require_copy_match(
+            Number::from_f64(value)
+                .as_ref()
+                .is_some_and(|n| self.0.as_number() == Some(n)),
+        )
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<(), A::Error> {
+        let Some(expected) = self.0.as_array() else {
+            return require_copy_match(false);
+        };
+        for value in expected {
+            require_copy_match(seq.next_element_seed(CopyProof(value))?.is_some())?;
+        }
+        require_copy_match(seq.next_element::<de::IgnoredAny>()?.is_none())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<(), A::Error> {
+        let Some(expected) = self.0.as_object() else {
+            return require_copy_match(false);
+        };
+        let mut previous: Option<Cow<'de, str>> = None;
+        let mut count = 0;
+        while let Some(CopyKey(key)) = map.next_key()? {
+            // PostgreSQL JSONB emits keys ordered by byte length then bytes.
+            // Check the order, rather than trusting it, to prove uniqueness
+            // without allocating a set. If ordering changes, use the Value path.
+            require_copy_match(
+                !key.starts_with("$serde_json::private::")
+                    && previous.as_ref().is_none_or(|prev| {
+                        (prev.len(), prev.as_bytes()) < (key.len(), key.as_bytes())
+                    }),
+            )?;
+            let value = expected
+                .get(key.as_ref())
+                .ok_or_else(|| de::Error::custom("Named Product JSON equality not proved"))?;
+            map.next_value_seed(CopyProof(value))?;
+            previous = Some(key);
+            count += 1;
+        }
+        require_copy_match(count == expected.len())
+    }
 }
 
 fn into_copy_json(mut doc: SearchProjectionDocument) -> Result<serde_json::Value> {
@@ -452,6 +608,46 @@ mod tests {
         assert!(validate_batch(&batch, &axes, &documents, None, true).is_err());
         assert!(validate_batch(&batch, &axes, &documents, None, false).is_ok());
         assert!(validate_batch(&[], &axes, &documents, None, true).is_ok());
+    }
+
+    #[test]
+    fn streaming_copy_proof_checks_every_node_without_loose_numeric_equality() {
+        let text =
+            r#"{"z":null,"aa":[true,-2,18446744073709551615,"été\n"],"nested":{"a":0,"b":false}}"#;
+        let expected: Json = serde_json::from_str(text).unwrap();
+        assert!(proves_copy_equality(text, &expected));
+        for wrong in [
+            text.replace("null", "false"),
+            text.replace("-2", "-2.0"),
+            text.replace("18446744073709551615", "18446744073709551614"),
+            text.replace("été", "ete"),
+            text.replace("true,-2", "-2,true"),
+            text.replace("true,-2", "true"),
+            text.replace("true,-2", "false,true,-2"),
+            text.replace(r#","b":false"#, ""),
+            text.replace(r#""b":false"#, r#""a":0"#),
+            text.replace(r#""b":false"#, r#""c":false"#),
+            format!("{text} null"),
+        ] {
+            assert!(!proves_copy_equality(&wrong, &expected), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn streaming_proof_defers_ambiguous_objects_to_canonical_value_parsing() {
+        let text = r#"{"bb":2,"a":1}"#;
+        let expected = json!({"a":1, "bb":2});
+        assert!(!proves_copy_equality(text, &expected));
+        assert_eq!(serde_json::from_str::<Json>(text).unwrap(), expected);
+
+        // serde_json interprets these reserved keys specially in some builds.
+        for key in [
+            "$serde_json::private::Number",
+            "$serde_json::private::RawValue",
+        ] {
+            let expected = json!({(key): "123"});
+            assert!(!proves_copy_equality(&expected.to_string(), &expected));
+        }
     }
 
     #[test]

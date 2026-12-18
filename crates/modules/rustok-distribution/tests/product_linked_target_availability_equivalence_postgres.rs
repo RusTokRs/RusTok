@@ -627,6 +627,11 @@ async fn run_product_search_catalog_evidence(
                     step.name() != "m20260713_000019_reserve_checkout_order_inventory"
                 }),
         )
+        // The regression uses the real Inventory quantity writer. Its
+        // source-history tables must exist even in pre-baseline mode.
+        .chain(rustok_inventory::migrations::migrations().into_iter().filter(|step| {
+            !load_probe && step.name() == "m20261101_000027_create_inventory_source_history"
+        }))
         .chain(rustok_outbox::OutboxModule.migrations())
         .chain(SearchModule.migrations())
     {
@@ -694,8 +699,8 @@ async fn run_product_search_catalog_evidence(
         .writer
         .execute_unprepared(&format!(
             r#"
-        INSERT INTO stock_locations (id, tenant_id)
-        VALUES ('{location}', '{TENANT_ID}');
+        INSERT INTO stock_locations (id, tenant_id, code)
+        VALUES ('{location}', '{TENANT_ID}', 'default');
         INSERT INTO inventory_items (id, variant_id)
         VALUES ('{item}', '{VARIANT_A_ID}');
         INSERT INTO inventory_levels (id, inventory_item_id, location_id, stocked_quantity)
@@ -2305,7 +2310,7 @@ async fn run_product_search_catalog_evidence(
     let bus = EventBus::new();
     let mut dispatcher = EventDispatcher::new(bus.clone());
     dispatcher.register_boxed(named.clone());
-    let _dispatcher = dispatcher.start_with_contract_delivery()?;
+    let channel_dispatcher = dispatcher.start_with_contract_delivery()?;
     let target = Arc::new(AcknowledgedModuleDelivery::new(bus)?);
     let relay = rustok_outbox::OutboxRelay::new(database.source.clone(), target.clone());
     let owner = rustok_channel::ChannelService::new(database.writer.clone()).with_index_events(
@@ -2819,16 +2824,292 @@ async fn run_product_search_catalog_evidence(
         assert_eq!(ordinary_quote(id).await.expect_err("invalid quote region").code, expected);
     }
 
-    // Inventory may change without a Product/SKU revision. Refuse exact
-    // results while the stored document still claims the old channel stock.
-    database.writer.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres, "UPDATE inventory_levels SET stocked_quantity = 0 WHERE id = $1",
-        [level.into()],
-    )).await?;
-    assert!(matches!(ranked(vec![], 1900, true, 0, "USD").await,
+    // Exercise the real lifecycle command, durable PostgreSQL outbox and
+    // acknowledged listener, not just a synthetic event and a SQL update.
+    // Drain earlier fixture notifications before stopping the receiver.
+    let start_delivery = || {
+        let mut listeners = ModuleEventListenerRegistry::new();
+        SearchModule.register_event_listeners(&mut listeners, &ModuleEventListenerContext {
+            db: database.work.clone(), extensions: &extensions,
+        });
+        let named = listeners.into_handlers().into_iter()
+            .find(|listener| listener.name() == "search_named_product_projection")
+            .ok_or_else(|| rustok_core::Error::Internal("named Search listener missing after restart".into()))?;
+        let bus = EventBus::new();
+        let mut dispatcher = EventDispatcher::new(bus.clone());
+        dispatcher.register_boxed(named);
+        let running = dispatcher.start_with_contract_delivery()?;
+        let target = Arc::new(AcknowledgedModuleDelivery::new(bus)?);
+        Ok::<_, rustok_core::Error>((running, target))
+    };
+    let make_relay = |target: Arc<AcknowledgedModuleDelivery>| {
+        rustok_outbox::OutboxRelay::new(database.source.clone(), target)
+    };
+    drop(relay);
+    drop(target);
+    channel_dispatcher.stop().await?;
+    let (receiver, target) = start_delivery()?;
+    let relay = make_relay(target.clone());
+    relay.process_pending_once(Some(100)).await?;
+    assert_eq!(relay.process_pending_once(Some(100)).await?, 0);
+    let en_before = stored(CHANNEL_A_ID, "en").await?.ok_or("missing enrolled English copy")?;
+    let fr_before = stored(CHANNEL_A_ID, "fr").await?.ok_or("missing enrolled French copy")?;
+    let (en_before, fr_before): (Value, Value) = (
+        en_before.try_get("", "document")?, fr_before.try_get("", "document")?,
+    );
+    assert_eq!(ranked(vec![], 1900, false, 0, "USD").await?.total, 1);
+
+    let writer = rustok_core::events::TransactionalEventBus::new(Arc::new(
+        rustok_outbox::OutboxTransport::new(database.work.clone()),
+    ));
+    let lifecycle = rustok_product::CatalogService::new(database.writer.clone(), writer.clone())
+        .with_pricing_port(pricing.clone())
+        .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+            database.work.clone(), writer,
+        ))
+        .with_taxonomy_port(rustok_distribution::in_process_product_taxonomy_port(
+            database.writer.clone(),
+        ));
+    let lifecycle_actor = Uuid::new_v4();
+    let outbox = |event_type: &'static str, actor: Uuid| async move {
+        let rows = database.query.query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT id, payload, dispatched_at IS NOT NULL AS delivered, retry_count,
+                    next_attempt_at IS NOT NULL AS scheduled
+             FROM sys_events WHERE tenant_id = $1 AND event_type = $2
+               AND payload ->> 'actor_id' = $3",
+            [TENANT_ID.into(), event_type.into(), actor.to_string().into()],
+        )).await?;
+        assert_eq!(rows.len(), 1, "{event_type} must be recorded exactly once");
+        let row = &rows[0];
+        let event: EventEnvelope = serde_json::from_value(row.try_get("", "payload")?)?;
+        assert_eq!(event.id, row.try_get::<Uuid>("", "id")?);
+        assert_eq!(event.tenant_id, TENANT_ID);
+        assert_eq!(event.actor_id, Some(actor));
+        assert_eq!(event.event_type, event_type);
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((
+            event, row.try_get::<bool>("", "delivered")?,
+            row.try_get::<i32>("", "retry_count")?, row.try_get::<bool>("", "scheduled")?,
+        ))
+    };
+
+    receiver.stop().await?;
+    for _ in 0..2 {
+        lifecycle.unpublish_product(TENANT_ID, lifecycle_actor, PRODUCT_A_ID).await?;
+    }
+    let (withdrawal, delivered, retries, scheduled) = outbox("product.unpublished", lifecycle_actor).await?;
+    assert!(matches!(withdrawal.event, DomainEvent::ProductUnpublished { product_id } if product_id == PRODUCT_A_ID));
+    assert_eq!((delivered, retries, scheduled), (false, 0, false));
+    assert_eq!(ranked(vec![], 1900, false, 0, "USD").await?.total, 0);
+    assert_eq!(relay.process_pending_once(Some(1)).await?, 1);
+    let (_, delivered, retries, scheduled) = outbox("product.unpublished", lifecycle_actor).await?;
+    assert_eq!((delivered, retries, scheduled), (false, 1, true));
+    for (locale, prior) in [("en", en_before), ("fr", fr_before)] {
+        let indexed: Value = stored(CHANNEL_A_ID, locale).await?
+            .ok_or("failed delivery touched a copy")?.try_get("", "document")?;
+        assert_eq!(indexed, prior);
+    }
+
+    drop(relay);
+    drop(target);
+    let (receiver, target) = start_delivery()?;
+    let relay = make_relay(target.clone());
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !outbox("product.unpublished", lifecycle_actor).await?.1 {
+            relay.process_pending_once(Some(1)).await?;
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    }).await??;
+    assert!(stored(CHANNEL_A_ID, "en").await?.is_none());
+    assert!(stored(CHANNEL_A_ID, "fr").await?.is_none());
+    assert_eq!(beta_en_count().await?, 0);
+
+    receiver.stop().await?;
+    drop(relay);
+    drop(target);
+    for _ in 0..2 {
+        lifecycle.publish_product(TENANT_ID, lifecycle_actor, PRODUCT_A_ID).await?;
+    }
+    let (_, delivered, retries, scheduled) = outbox("product.published", lifecycle_actor).await?;
+    assert_eq!((delivered, retries, scheduled), (false, 0, false));
+    assert!(matches!(ranked(vec![], 1900, false, 0, "USD").await,
         Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
-    assert_eq!(reindex(CHANNEL_A_ID, "alpha", "en").await?.present, 1);
-    assert_eq!(ranked(vec![], 1900, true, 0, "USD").await?.total, 0);
+
+    let (receiver, target) = start_delivery()?;
+    let relay = make_relay(target.clone());
+    assert_eq!(relay.process_pending_once(Some(1)).await?, 1);
+    let (publication, delivered, ..) = outbox("product.published", lifecycle_actor).await?;
+    assert!(delivered);
+    assert!(matches!(publication.event, DomainEvent::ProductPublished { product_id } if product_id == PRODUCT_A_ID));
+    // The actual earlier Outbox envelope may be redelivered after publication.
+    target.publish(withdrawal).await?;
+    assert_eq!(ranked(vec![], 1900, false, 0, "USD").await?.total, 1);
+    let fr: Value = stored(CHANNEL_A_ID, "fr").await?
+        .ok_or("replayed withdrawal removed the republished French copy")?.try_get("", "document")?;
+    assert_eq!(fr["title"], "Localized Product A");
+    assert_eq!(beta_en_count().await?, 0);
+    assert_eq!(relay.process_pending_once(Some(1)).await?, 0);
+    receiver.stop().await?;
+
+    // Inventory changes do not advance Product or SKU revisions. A real owner
+    // write must still make old named copies unusable until durable delivery.
+    let revisions = || async {
+        let row = database.query.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT p.revision AS product_revision, v.revision AS variant_revision
+             FROM products p JOIN product_variants v ON v.product_id = p.id
+             WHERE p.tenant_id = $1 AND p.id = $2 AND v.id = $3",
+            [TENANT_ID.into(), PRODUCT_A_ID.into(), VARIANT_A_ID.into()],
+        )).await?.ok_or("missing Product/SKU revisions")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((
+            row.try_get::<i32>("", "product_revision")?,
+            row.try_get::<i64>("", "variant_revision")?,
+        ))
+    };
+    let stock_copy = |locale: &'static str| async move {
+        let document: Value = stored(CHANNEL_A_ID, locale).await?
+            .ok_or("missing enrolled stock copy")?.try_get("", "document")?;
+        let variants = document["payload"]["variant_commerce"].as_array().ok_or("missing SKU facts")?;
+        let wanted = VARIANT_A_ID.to_string();
+        variants.iter().find(|sku| sku["variant_id"] == wanted.as_str())
+            .and_then(|sku| sku["has_channel_stock"].as_bool())
+            .ok_or_else(|| Box::<dyn std::error::Error + Send + Sync>::from("missing SKU stock fact"))
+    };
+    let unchanged = revisions().await?;
+    assert_eq!(ranked(vec![(color, red)], 1900, true, 0, "USD").await?.total, 1);
+    assert!(stock_copy("en").await? && stock_copy("fr").await?);
+    drop(relay);
+    drop(target);
+
+    let inventory_owner = rustok_inventory::InventoryService::new(
+        database.writer.clone(),
+        rustok_core::events::TransactionalEventBus::new(Arc::new(
+            rustok_outbox::OutboxTransport::new(database.work.clone()),
+        )),
+    );
+    let stockout_actor = Uuid::new_v4();
+    for _ in 0..2 {
+        assert_eq!(inventory_owner.set_inventory(TENANT_ID, stockout_actor, VARIANT_A_ID, 0).await?, 0);
+    }
+    let (stockout, delivered, ..) = outbox("inventory.updated", stockout_actor).await?;
+    assert!(!delivered);
+    assert!(matches!(stockout.event, DomainEvent::InventoryUpdated {
+        product_id: PRODUCT_A_ID, variant_id: VARIANT_A_ID, location_id, old_quantity: 5, new_quantity: 0,
+    } if location_id == location));
+    assert_eq!(revisions().await?, unchanged);
+    assert!(stock_copy("en").await? && stock_copy("fr").await?);
+    assert!(matches!(ranked(vec![(color, red)], 1900, true, 0, "USD").await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+
+    let (receiver, target) = start_delivery()?;
+    let relay = make_relay(target.clone());
+    assert!(relay.process_pending_once(Some(100)).await? > 0);
+    assert!(outbox("inventory.updated", stockout_actor).await?.1);
+    assert!(!stock_copy("en").await? && !stock_copy("fr").await?);
+    let empty = ranked(vec![(color, red)], 1900, true, 0, "USD").await?;
+    assert_eq!(empty.total, 0);
+    assert!(axis_buckets(&empty, color).is_empty());
+    assert_eq!(ranked(vec![(color, red)], 1900, false, 0, "USD").await?.total, 1);
+
+    let restock_actor = Uuid::new_v4();
+    assert_eq!(inventory_owner.set_inventory(TENANT_ID, restock_actor, VARIANT_A_ID, 7).await?, 7);
+    assert!(relay.process_pending_once(Some(100)).await? > 0);
+    assert!(outbox("inventory.updated", restock_actor).await?.1);
+    target.publish(stockout).await?;
+    assert!(stock_copy("en").await? && stock_copy("fr").await?);
+    let restored = ranked(vec![(color, red)], 1900, true, 0, "USD").await?;
+    assert_eq!((restored.total, restored.items[0].id), (1, PRODUCT_A_ID));
+    assert_eq!(axis_buckets(&restored, color), BTreeSet::from([(red, 1)]));
+    assert_eq!(revisions().await?, unchanged);
+    assert_eq!(beta_en_count().await?, 0);
+    receiver.stop().await?;
+    drop(relay);
+    drop(target);
+
+    let stored_price = |locale: &'static str| async move {
+        let document: Value = stored(CHANNEL_A_ID, locale).await?
+            .ok_or("missing enrolled price copy")?.try_get("", "document")?;
+        let variants = document["payload"]["variant_commerce"].as_array().ok_or("missing SKU facts")?;
+        let wanted = VARIANT_A_ID.to_string();
+        let price = variants.iter().find(|sku| sku["variant_id"] == wanted.as_str())
+            .and_then(|sku| sku["channel_base_prices"].as_array())
+            .and_then(|prices| prices.iter().find(|price| price["currency_code"] == "USD"))
+            .ok_or("missing SKU base price")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(serde_json::from_value::<Decimal>(
+            price["amount"].clone(),
+        )?)
+    };
+    let global_price = || async {
+        let row = database.query.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT amount_decimal FROM prices WHERE variant_id = $1 AND currency_code = 'USD'
+               AND channel_id IS NULL AND channel_slug IS NULL AND price_list_id IS NULL
+               AND region_id IS NULL AND min_quantity IS NULL AND max_quantity IS NULL",
+            [VARIANT_A_ID.into()],
+        )).await?.ok_or("missing unscoped USD base price")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(row.try_get::<Decimal>("", "amount_decimal")?)
+    };
+
+    for locale in ["en", "fr"] {
+        assert_eq!(stored_price(locale).await?, Decimal::from(19));
+    }
+    assert_eq!(global_price().await?, Decimal::from(25));
+    let rejected_writer = PricingService::new(database.writer.clone(),
+        rustok_core::events::TransactionalEventBus::read_only());
+    assert!(rejected_writer.set_price_tier_with_channel(
+        TENANT_ID, Uuid::new_v4(), VARIANT_A_ID, "USD", Decimal::from(31), None,
+        Some(CHANNEL_A_ID), Some("alpha".into()), None, None,
+    ).await.is_err());
+    assert_eq!(ranked(vec![(color, red)], 1900, true, 0, "USD").await?.total, 1);
+
+    let raise_actor = Uuid::new_v4();
+    pricing_owner.set_price_tier_with_channel(
+        TENANT_ID, raise_actor, VARIANT_A_ID, "USD", Decimal::from(31), None,
+        Some(CHANNEL_A_ID), Some("alpha".into()), None, None,
+    ).await?;
+    let (raise, delivered, ..) = outbox("price.updated", raise_actor).await?;
+    assert!(!delivered);
+    assert!(matches!(&raise.event, DomainEvent::PriceUpdated {
+        product_id, variant_id, currency, old_amount: Some(1900), new_amount: 3100
+    } if *product_id == PRODUCT_A_ID && *variant_id == VARIANT_A_ID && currency == "USD"));
+    for locale in ["en", "fr"] {
+        assert_eq!(stored_price(locale).await?, Decimal::from(19));
+    }
+    assert!(matches!(ranked(vec![(color, red)], 1900, true, 0, "USD").await,
+        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+
+    let (receiver, target) = start_delivery()?;
+    let relay = make_relay(target.clone());
+    assert!(relay.process_pending_once(Some(100)).await? > 0);
+    assert!(outbox("price.updated", raise_actor).await?.1);
+    for locale in ["en", "fr"] {
+        assert_eq!(stored_price(locale).await?, Decimal::from(31));
+    }
+    // Red cannot borrow the lower price from an unstocked blue SKU.
+    assert_eq!(ranked(vec![(color, red)], 1900, true, 0, "USD").await?.total, 0);
+    assert_eq!(ranked(vec![(color, blue)], 1900, false, 0, "USD").await?.total, 1);
+    assert_eq!(ranked(vec![(color, red)], 3100, true, 0, "USD").await?.total, 1);
+
+    let lower_actor = Uuid::new_v4();
+    pricing_owner.set_price_tier_with_channel(
+        TENANT_ID, lower_actor, VARIANT_A_ID, "USD", Decimal::from(17), None,
+        Some(CHANNEL_A_ID), Some("alpha".into()), None, None,
+    ).await?;
+    assert!(relay.process_pending_once(Some(100)).await? > 0);
+    assert!(outbox("price.updated", lower_actor).await?.1);
+    target.publish(raise).await?;
+    for locale in ["en", "fr"] {
+        assert_eq!(stored_price(locale).await?, Decimal::from(17));
+    }
+    let lowered = ranked(vec![(color, red)], 1900, true, 0, "USD").await?;
+    assert_eq!((lowered.total, lowered.items[0].id), (1, PRODUCT_A_ID));
+    assert_eq!(axis_buckets(&lowered, color), BTreeSet::from([(red, 1)]));
+    assert_eq!(global_price().await?, Decimal::from(25));
+    assert_eq!(revisions().await?, unchanged);
+    assert_eq!(beta_en_count().await?, 0);
+    receiver.stop().await?;
+
     channel_owner.bind_module(CHANNEL_A_ID, binding("commerce", false, None)).await?;
     assert!(stored(CHANNEL_A_ID, "en").await?.is_some());
     assert!(matches!(ranked(vec![], 1900, false, 0, "USD").await,
@@ -2958,9 +3239,10 @@ async fn measure_named_search_load(
     use tracing::{Event, Subscriber, field::{Field, Visit}, instrument::WithSubscriber};
     use tracing_subscriber::{Layer, filter::filter_fn, layer::{Context, SubscriberExt}};
 
-    const PROFILE_FIELDS: [&str; 27] = [
+    const PROFILE_FIELDS: [&str; 32] = [
         "search_total_us", "enumerate_us", "owner_us", "quote_us", "projection_us",
         "freshness_us", "copy_fetch_us", "copy_compare_us", "ranked_us", "count_page_us", "root_facets_us", "axis_facets_us",
+        "copy_decode_us", "copy_current_json_us", "copy_equality_us", "copy_drop_us", "copy_full_decodes",
         "product_facts_us", "product_document_json_us", "product_rows_us",
         "product_axes_us", "product_commerce_us", "product_category_edges_us",
         "product_category_ancestors_us", "product_attributes_us", "product_facts_finish_us",
@@ -3009,6 +3291,12 @@ async fn measure_named_search_load(
             assert!(self.time("ranked_us") >= self.time("count_page_us")
                 + self.time("root_facets_us") + self.time("axis_facets_us"));
             assert!(self.time("freshness_us") >= self.time("copy_fetch_us") + self.time("copy_compare_us"));
+            assert!(self.time("copy_compare_us") >= self.time("copy_decode_us")
+                + self.time("copy_current_json_us") + self.time("copy_equality_us")
+                + self.time("copy_drop_us"));
+            if result.total > 0 {
+                assert!(self.time("copy_decode_us") > 0);
+            }
             assert!(self.time("search_total_us") >= self.time("enumerate_us") + self.time("owner_us")
                 + self.time("freshness_us") + self.time("ranked_us"));
         }

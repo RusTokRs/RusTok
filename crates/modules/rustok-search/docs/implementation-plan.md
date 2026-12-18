@@ -1142,10 +1142,17 @@ a facet, top-level metadata, and the representation of a numeric SKU count
 a targeted refresh restores the current copy. This preserves the existing
 Rust comparison rather than accepting numerically equal JSONB values.
 
-The private timing event additionally separates copy retrieval
-(`copy_fetch_us`, including PostgreSQL and transfer) from Rust row decoding,
-identity checks, and full comparison (`copy_compare_us`). Both contribute to
-`freshness_us`; none measures database CPU or emits document data.
+The private timing event separates copy retrieval (`copy_fetch_us`,
+including PostgreSQL and transfer) from Rust-side verification
+(`copy_compare_us`). The latter contains stored JSONB decoding
+(`copy_decode_us`), construction of the current wire value
+(`copy_current_json_us`), exact equality (`copy_equality_us`), and
+deallocation of the compared trees (`copy_drop_us`), plus untimed identity
+checks and row handling. The substeps sum per-copy microseconds and do not
+read the clock unless DEBUG profiling is enabled. The load fixture checks
+that these substeps are reported once per request and fit inside the
+enclosing wall time; independently reported medians are not additive.
+Nothing here measures database CPU or emits document data.
 
 Complete named Search applies its candidate budget to the Product owner's
 visible Channel/locale page, not to all tenant Products. The engine requires
@@ -1181,3 +1188,71 @@ not change.
 The [option membership query comparison](../../rustok-product/docs/implementation-plan.md#bound-option-memberships-without-an-unnecessary-inner-order)
 reduced the Product owner read phase on paired local release runs without
 altering Search's exact copy equality, global facets or public admission.
+
+#### Isolate stored-copy decoding from exact equality
+
+The dense effective-price release probe on local PostgreSQL measured these
+phase medians (milliseconds, rounded). The 512-Product probe used 3 / 12
+samples; the 1,024-Product probe used 20 per concurrency level.
+
+| Products | Parallel queries | Freshness total | Rust verification | Decode indexed JSONB | Build current wire value | Exact equality | Free both trees |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 | 1 | 278 | 202 | 110 | 3 | 22 | 66 |
+| 512 | 4 | 553 | 399 | 169 | 5 | 33 | 187 |
+| 1,024 | 1 | 577 | 417 | 224 | 5 | 46 | 136 |
+| 1,024 | 4 | 1,118 | 827 | 347 | 10 | 69 | 404 |
+
+The 1,024-Product embedded query had p50 / p95 of 1,765 / 1,814 ms
+serial and 3,121 / 3,256 ms with four parallel queries. These instrumented
+runs are diagnostic, not a paired speed comparison or a storefront result.
+Both load sizes preserved exact totals (248 / 504 effective-price matches),
+ordered pages and root/SKU facets. The rebuild/refresh regression also
+passed with missing and modified copies, including the integer/float case.
+
+#### Verify the stored copy without rebuilding its JSON tree
+
+The existing bounded snapshot query reads the stored JSONB as text. The
+fast check walks that text with the existing Serde parser and compares
+directly with the current owner value: every scalar has the same Rust
+type and value, arrays are verified in order, and object keys must be
+strictly ordered, unique, present in the owner value, and complete.
+The parser must consume the entire document. If the check cannot prove
+equality, the same text is decoded into the canonical Rust Value and
+compared in full before admitting or rejecting the copy. This is not a
+query fallback and does not use PostgreSQL's looser numeric equality.
+Missing rows still fail before ranking. No public route or cap changed.
+
+With this path, `copy_decode_us` measures extraction of the text from
+the returned row. `copy_equality_us` includes the streaming parse and
+comparison, or a full decode and comparison when required.
+`copy_full_decodes` counts those legacy decodes; `copy_drop_us` now
+covers the owner tree and stored text on the fast path. The comparable
+aggregates across implementations are `copy_compare_us` and
+`freshness_us`, not the individual nested phases.
+
+Four local release runs on identical dense 512-Product fixtures (old,
+new, new, old; a fresh PostgreSQL database per run) measured the following
+ranges of run medians for the effective-price query, in milliseconds:
+
+| Parallel queries | Rust verification before → after | Full freshness before → after | Full request before → after |
+| ---: | ---: | ---: | ---: |
+| 1 | 177–179 → 80–83 | 250–272 → 159–182 | 782–795 → 673–723 |
+| 4 | 349–350 → 148–152 | 463–480 → 278–282 | 1,321–1,356 → 1,098–1,156 |
+
+The median number of full decodes was zero in both candidate runs.
+All four runs returned the same 248 effective-price matches, exact
+first/last pages, and unchanged root and SKU facets. The rebuild/refresh
+regression independently passed the missing-copy and modified-copy cases.
+These are embedded PostgreSQL measurements, not mounted storefront results.
+
+A separate 1,024-Product acceptance run preserved 504 effective-price
+matches and the same ordering and facets. It recorded p50 / p95 of
+1,396 / 1,465 ms serial and 2,200 / 2,327 ms at concurrency four
+(20 samples per condition). The candidate's Rust verification medians
+were 161 / 302 ms. This extended run is not a paired speed comparison.
+
+The [durable Product lifecycle regression](../../rustok-product/docs/implementation-plan.md#ranked-search-durable-product-withdrawal-and-republication)
+passed through the local PostgreSQL Outbox and recreated Search listener.
+During a receiver outage, ranked reads excluded withdrawn Products and
+refused missing republished copies. Acknowledged delivery and replay of the
+older stored withdrawal converged to the current two-locale corpus.
