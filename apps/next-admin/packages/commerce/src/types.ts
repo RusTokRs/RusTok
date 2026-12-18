@@ -442,3 +442,9 @@ export interface CheckoutReconciliationEntry {
   createdAt: string;
   writeOffActionable: boolean | null;
 }
+
+export interface CheckoutReconciliationQueueItem {
+  id: string;
+  orderId: string | null;
+  updatedAt: string;
+}

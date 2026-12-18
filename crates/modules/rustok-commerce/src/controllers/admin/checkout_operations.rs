@@ -466,24 +466,24 @@ pub async fn list_checkout_operations(
             ..Default::default()
         },
     );
-    let operations = crate::CheckoutOperationJournal::new(runtime.db_clone(), runtime.event_bus())
-        .list_by_status(
-            tenant.id,
-            query.status.as_deref(),
-            query.limit.unwrap_or(50),
+    let operations = crate::services::list_checkout_operations_by_status(
+        &runtime.db_clone(),
+        tenant.id,
+        query.status.as_deref(),
+        query.limit.unwrap_or(50),
+    )
+    .await
+    .map_err(|error| {
+        map_operation_error(
+            AdminCheckoutOperationErrorContext::new(
+                tenant.id,
+                auth.user_id,
+                None,
+                "list_checkout_operations",
+            ),
+            error,
         )
-        .await
-        .map_err(|error| {
-            map_operation_error(
-                AdminCheckoutOperationErrorContext::new(
-                    tenant.id,
-                    auth.user_id,
-                    None,
-                    "list_checkout_operations",
-                ),
-                error,
-            )
-        })?;
+    })?;
     Ok(Json(operations.into_iter().map(map_operation).collect()))
 }
 

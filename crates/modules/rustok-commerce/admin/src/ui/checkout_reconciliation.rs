@@ -5,7 +5,10 @@ use uuid::Uuid;
 
 use crate::{
     i18n::t,
-    transport::{CheckoutReconciliationEntry, fetch_checkout_reconciliation},
+    transport::{
+        CheckoutReconciliationEntry, CheckoutReconciliationQueueItem,
+        fetch_checkout_reconciliation, fetch_checkout_reconciliation_queue,
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -50,9 +53,8 @@ pub fn CheckoutReconciliation() -> impl IntoView {
     };
     let busy = move || matches!(current(), Some(Lookup::Loading));
     let request_locale = locale.clone();
-    let on_submit = move |event: SubmitEvent| {
-        event.prevent_default();
-        if busy() {
+    let load_journal = Callback::new(move |input_id: String| {
+        if untrack(busy) {
             return;
         }
         let (Some(scope), Some(token), Some(tenant)) = (
@@ -62,7 +64,7 @@ pub fn CheckoutReconciliation() -> impl IntoView {
         ) else {
             return;
         };
-        let Some(id) = operation_id(&input.get_untracked()) else {
+        let Some(id) = operation_id(&input_id) else {
             lookup.set(Some((scope, Lookup::Failed(LookupError::InvalidId))));
             return;
         };
@@ -77,7 +79,19 @@ pub fn CheckoutReconciliation() -> impl IntoView {
                 let _ = lookup.try_update(|value| *value = Some((scope, result)));
             }
         });
+    });
+    let on_submit = move |event: SubmitEvent| {
+        event.prevent_default();
+        load_journal.run(input.get_untracked());
     };
+    let select_operation = Callback::new(move |id: Uuid| {
+        if untrack(busy) {
+            return;
+        }
+        let id = id.to_string();
+        input.set(id.clone());
+        load_journal.run(id);
+    });
     let title = t(
         locale.as_deref(),
         "commerce.reconciliation.title",
@@ -122,6 +136,7 @@ pub fn CheckoutReconciliation() -> impl IntoView {
         <section aria-labelledby="checkout-journal-title" class="space-y-4 rounded-3xl border border-border bg-card p-6">
             <h2 id="checkout-journal-title" class="text-2xl font-semibold">{title}</h2>
             <p class="text-sm text-muted-foreground">{hint}</p>
+            <ReconciliationQueue select=select_operation journal_busy=Signal::derive(busy) />
             <form class="space-y-2" on:submit=on_submit>
                 <label class="block text-sm font-medium" for="checkout-operation-id">{label}</label>
                 <div class="flex flex-wrap gap-2">
@@ -149,6 +164,100 @@ pub fn CheckoutReconciliation() -> impl IntoView {
                 Some(Lookup::Loaded(entries)) => view! {
                     <ul class="space-y-3">{entries.into_iter().map(|entry| {
                         view! { <JournalEntry entry locale=locale.clone() /> }
+                    }).collect_view()}</ul>
+                }.into_any(),
+            }}
+        </section>
+    }
+}
+
+#[component]
+fn ReconciliationQueue(select: Callback<Uuid>, journal_busy: Signal<bool>) -> impl IntoView {
+    let locale = use_context::<UiRouteContext>().and_then(|context| context.locale);
+    let auth = use_auth();
+    let token = use_token();
+    let tenant = use_tenant();
+    let refresh = RwSignal::new(0_u64);
+    let key = Memo::new(move |_| {
+        let scope = auth.client_scope();
+        (scope.is_ready() && token.get().is_some() && tenant.get().is_some())
+            .then(|| (scope.generation, refresh.get()))
+    });
+    type QueueState = Option<((u64, u64), Result<Vec<CheckoutReconciliationQueueItem>, ()>)>;
+    let result = RwSignal::new(QueueState::None);
+    let request_locale = locale.clone();
+    Effect::new(move |_| {
+        let (Some(stamp), Some(token), Some(tenant)) =
+            (key.get(), token.get_untracked(), tenant.get_untracked())
+        else {
+            result.set(None);
+            return;
+        };
+        let locale = request_locale.clone();
+        spawn_local(async move {
+            let rows = fetch_checkout_reconciliation_queue(token, tenant, locale)
+                .await
+                .map_err(|_| ());
+            if key.try_get_untracked().flatten() == Some(stamp) {
+                let _ = result.try_update(|value| *value = Some((stamp, rows)));
+            }
+        });
+    });
+    let current = move || {
+        let stamp = key.get()?;
+        result
+            .get()
+            .filter(|(observed, _)| *observed == stamp)
+            .map(|(_, rows)| rows)
+    };
+    let text = |key, fallback| t(locale.as_deref(), key, fallback);
+    let title = text(
+        "commerce.reconciliation.queueTitle",
+        "Latest 50 checkouts awaiting reconciliation",
+    );
+    let refresh_label = text("commerce.reconciliation.queueRefresh", "Refresh list");
+    let empty = text(
+        "commerce.reconciliation.queueEmpty",
+        "No checkouts are awaiting reconciliation.",
+    );
+    let loading = text(
+        "commerce.reconciliation.queueLoading",
+        "Loading operations…",
+    );
+    let unavailable = text(
+        "commerce.reconciliation.queueUnavailable",
+        "Could not load operations. Refresh to try again.",
+    );
+    let order_label = text("commerce.reconciliation.queueOrder", "Order");
+    view! {
+        <section aria-labelledby="checkout-queue-title" class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 id="checkout-queue-title" class="font-medium">{title}</h3>
+                <button type="button" class="rounded-xl border border-border px-3 py-2 disabled:opacity-50"
+                    disabled=move || key.get().is_none() || current().is_none()
+                    on:click=move |_| refresh.update(|value| *value += 1)>{refresh_label}</button>
+            </div>
+            {move || match (key.get(), current()) {
+                (None, _) => ().into_any(),
+                (_, None) => view! { <p role="status">{loading.clone()}</p> }.into_any(),
+                (_, Some(Err(()))) => view! { <p role="alert" class="text-destructive">{unavailable.clone()}</p> }.into_any(),
+                (_, Some(Ok(rows))) if rows.is_empty() =>
+                    view! { <p role="status">{empty.clone()}</p> }.into_any(),
+                (_, Some(Ok(rows))) => view! {
+                    <ul class="max-h-72 space-y-2 overflow-y-auto">{rows.into_iter().map(|row| {
+                        let id = row.id;
+                        let order = row.order_id.map(|id| format!("{}: {id}", order_label));
+                        let timestamp = row.updated_at.clone();
+                        view! {
+                            <li>
+                                <button type="button" class="w-full rounded-xl border border-border p-3 text-left disabled:opacity-50"
+                                    disabled=move || journal_busy.get() on:click=move |_| select.run(id)>
+                                    <span class="block break-all font-mono">{id.to_string()}</span>
+                                    {order.map(|label| view! { <span class="block break-all text-sm">{label}</span> })}
+                                    <time class="block text-sm text-muted-foreground" datetime=timestamp>{row.updated_at}</time>
+                                </button>
+                            </li>
+                        }
                     }).collect_view()}</ul>
                 }.into_any(),
             }}

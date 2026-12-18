@@ -21,7 +21,8 @@ import type {
   RefundList,
   FulfillmentsFilter,
   FulfillmentList,
-  CheckoutReconciliationEntry
+  CheckoutReconciliationEntry,
+  CheckoutReconciliationQueueItem
 } from './types';
 
 import {
@@ -1000,20 +1001,45 @@ query CommerceCheckoutReconciliation($id: UUID!) {
   }
 }`;
 
+export const CHECKOUT_RECONCILIATION_QUEUE_QUERY = `
+query CommerceCheckoutReconciliationQueue {
+  adminCheckoutReconciliationQueue { id orderId updatedAt }
+}`;
+
+async function checkoutReconciliationRead<V, T>(
+  opts: GqlOpts,
+  query: string,
+  variables?: V
+): Promise<T> {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+    throw new Error('Sign in again to read the checkout journal.');
+  }
+  return (opts.graphql ?? graphqlRequest)<V, T>(
+    query, variables, opts.token, opts.tenantSlug, {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
+  );
+}
+
 export async function listCheckoutReconciliation(
   opts: GqlOpts,
   id: string
 ): Promise<CheckoutReconciliationEntry[]> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
-    throw new Error('Sign in again to read the checkout journal.');
-  }
-  const response = await (opts.graphql ?? graphqlRequest)<
+  const response = await checkoutReconciliationRead<
     { id: string },
     { adminCheckoutReconciliationActions: CheckoutReconciliationEntry[] }
-  >(CHECKOUT_RECONCILIATION_QUERY, { id }, opts.token, opts.tenantSlug, {
-    tenantId: opts.tenantId,
-    expectedSessionId: opts.expectedSessionId,
-    locale: opts.locale
-  });
+  >(opts, CHECKOUT_RECONCILIATION_QUERY, { id });
   return response.adminCheckoutReconciliationActions;
+}
+
+export async function listCheckoutReconciliationQueue(
+  opts: GqlOpts
+): Promise<CheckoutReconciliationQueueItem[]> {
+  const response = await checkoutReconciliationRead<
+    never,
+    { adminCheckoutReconciliationQueue: CheckoutReconciliationQueueItem[] }
+  >(opts, CHECKOUT_RECONCILIATION_QUEUE_QUERY);
+  return response.adminCheckoutReconciliationQueue;
 }

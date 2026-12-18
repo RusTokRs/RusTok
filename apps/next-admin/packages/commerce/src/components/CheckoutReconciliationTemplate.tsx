@@ -1,12 +1,19 @@
 'use client';
 
 import { useTranslations } from '@rustok/next-fluent/client';
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
-import { PageContainer } from '@/widgets/app-shell';
-import { listCheckoutReconciliation, type GqlOpts } from '../api';
-import type { CheckoutReconciliationEntry } from '../types';
+import PageContainer from '@/widgets/app-shell/page-container';
+import {
+  listCheckoutReconciliation,
+  listCheckoutReconciliationQueue,
+  type GqlOpts
+} from '../api';
+import type {
+  CheckoutReconciliationEntry,
+  CheckoutReconciliationQueueItem
+} from '../types';
 
 type Lookup =
   | { state: 'idle' | 'loading' | 'invalid' | 'unavailable' }
@@ -18,10 +25,9 @@ export function CheckoutReconciliationTemplate({ opts }: { opts: GqlOpts }) {
   const [lookup, setLookup] = useState<Lookup>({ state: 'idle' });
   const pending = useRef(false);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function loadJournal(value: string) {
     if (pending.current) return;
-    const id = input.trim();
+    const id = value.trim();
     if (
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
         id
@@ -43,10 +49,24 @@ export function CheckoutReconciliationTemplate({ opts }: { opts: GqlOpts }) {
     }
   }
 
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void loadJournal(input);
+  }
+
   const busy = lookup.state === 'loading';
   return (
     <PageContainer pageTitle={t('title')} pageDescription={t('hint')}>
       <section aria-label={t('title')} className='space-y-4'>
+        <ReconciliationQueue
+          opts={opts}
+          journalBusy={busy}
+          select={(id) => {
+            if (pending.current) return;
+            setInput(id);
+            void loadJournal(id);
+          }}
+        />
         <form className='space-y-2' onSubmit={submit}>
           <label
             className='block text-sm font-medium'
@@ -90,6 +110,92 @@ export function CheckoutReconciliationTemplate({ opts }: { opts: GqlOpts }) {
           ))}
       </section>
     </PageContainer>
+  );
+}
+
+function ReconciliationQueue({
+  opts,
+  journalBusy,
+  select
+}: {
+  opts: GqlOpts;
+  journalBusy: boolean;
+  select: (id: string) => void;
+}) {
+  const t = useTranslations('commerce.reconciliation');
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<{
+    revision: number;
+    rows: CheckoutReconciliationQueueItem[] | null;
+  } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void listCheckoutReconciliationQueue(opts).then(
+      (rows) => {
+        if (live) setResult({ revision, rows });
+      },
+      () => {
+        if (live) setResult({ revision, rows: null });
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, [opts, revision]);
+
+  const current = result?.revision === revision ? result : null;
+  return (
+    <section aria-labelledby='checkout-queue-title' className='space-y-3'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h2 id='checkout-queue-title' className='font-medium'>
+          {t('queueTitle')}
+        </h2>
+        <Button
+          type='button'
+          variant='outline'
+          disabled={!current}
+          onClick={() => setRevision((value) => value + 1)}
+        >
+          {t('queueRefresh')}
+        </Button>
+      </div>
+      {!current ? (
+        <p role='status'>{t('queueLoading')}</p>
+      ) : current.rows === null ? (
+        <p role='alert' className='text-destructive'>
+          {t('queueUnavailable')}
+        </p>
+      ) : current.rows.length === 0 ? (
+        <p role='status'>{t('queueEmpty')}</p>
+      ) : (
+        <ul className='max-h-72 space-y-2 overflow-y-auto'>
+          {current.rows.map((row) => (
+            <li key={row.id}>
+              <button
+                type='button'
+                className='border-border w-full rounded-xl border p-3 text-left disabled:opacity-50'
+                disabled={journalBusy}
+                onClick={() => select(row.id)}
+              >
+                <span className='block font-mono break-all'>{row.id}</span>
+                {row.orderId && (
+                  <span className='block text-sm break-all'>
+                    {t('queueOrder')}: {row.orderId}
+                  </span>
+                )}
+                <time
+                  className='text-muted-foreground block text-sm'
+                  dateTime={row.updatedAt}
+                >
+                  {row.updatedAt}
+                </time>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

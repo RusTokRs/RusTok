@@ -47,6 +47,8 @@ const createApiModule = (mockGraphqlRequest) => {
       REFUNDS_QUERY,
       FULFILLMENTS_QUERY,
       CHECKOUT_RECONCILIATION_QUERY,
+      CHECKOUT_RECONCILIATION_QUEUE_QUERY,
+      listCheckoutReconciliationQueue,
       listCheckoutReconciliation,
       listShippingProfiles,
       getShippingProfile,
@@ -504,5 +506,36 @@ test('journal lookup uses the same read-only operation as Leptos with a frozen s
     undefined,
     'shop-a',
     { tenantId: 'tenant-a', expectedSessionId: 'session-a', locale: 'ru' }
+  ]]);
+});
+
+test('parked checkout list matches Leptos and sends only the current session scope', async () => {
+  const rows = [{ id: 'operation', orderId: null, updatedAt: '2026-12-18T14:00:00Z' }];
+  const calls = [];
+  const api = createApiModule(async (...args) => {
+    calls.push(args);
+    return { adminCheckoutReconciliationQueue: rows };
+  });
+  const native = readFileSync(new URL(
+    '../../../../../crates/modules/rustok-commerce/admin/src/transport/checkout_reconciliation.rs',
+    import.meta.url
+  ), 'utf8');
+  const nativeQuery = native.match(/CHECKOUT_RECONCILIATION_QUEUE_QUERY: &str = r#"([\s\S]+?)"#/u)?.[1];
+  assert.equal(api.CHECKOUT_RECONCILIATION_QUEUE_QUERY.trim(), nativeQuery?.trim());
+  await assert.rejects(() => api.listCheckoutReconciliationQueue({}), /Sign in again/u);
+  assert.deepEqual(calls, []);
+
+  const opts = {
+    expectedSessionId: 'session-a',
+    tenantSlug: 'shop-a',
+    tenantId: 'tenant-a'
+  };
+  assert.deepEqual(await api.listCheckoutReconciliationQueue(opts), rows);
+  assert.deepEqual(calls, [[
+    api.CHECKOUT_RECONCILIATION_QUEUE_QUERY,
+    undefined,
+    undefined,
+    'shop-a',
+    { tenantId: 'tenant-a', expectedSessionId: 'session-a', locale: undefined }
   ]]);
 });

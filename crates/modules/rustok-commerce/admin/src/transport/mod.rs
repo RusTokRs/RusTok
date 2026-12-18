@@ -19,4 +19,7 @@ pub use shipping_profile::{
     fetch_shipping_profiles, reactivate_shipping_profile, update_shipping_profile,
 };
 
-pub use checkout_reconciliation::{CheckoutReconciliationEntry, fetch_checkout_reconciliation};
+pub use checkout_reconciliation::{
+    CheckoutReconciliationEntry, CheckoutReconciliationQueueItem, fetch_checkout_reconciliation,
+    fetch_checkout_reconciliation_queue,
+};

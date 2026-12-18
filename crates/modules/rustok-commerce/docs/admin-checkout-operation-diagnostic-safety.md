@@ -102,11 +102,11 @@ Historical decisions are not approval receipts and no payment provider is called
 
 ### Finding the right approval before closing checkout
 
-In Next.js and Leptos, open **Commerce → Checkout reconciliation** and enter the
-operation UUID. The journal shows the latest 50 decisions, including whether an
-approval is currently usable by you. It is read-only; it cannot approve or
-execute a write-off. Use the operator API below to find an operation or submit
-a decision.
+In Next.js and Leptos, open **Commerce → Checkout reconciliation**. Select an
+operation from the latest 50 awaiting reconciliation, or use its UUID directly
+for older or already closed operations. The journal shows the latest 50
+decisions and whether an approval is currently usable by you. The workspace
+is read-only; use the operator API below to submit a decision.
 
 1. List parked operations with `GET /admin/checkout-operations?status=reconciliation_required`.
 2. The approver sends `POST /admin/checkout-operations/{id}/actions` with a new
@@ -143,6 +143,11 @@ query CheckoutReconciliationActions($id: UUID!, $limit: Int) {
   }
 }
 ```
+
+The companion query `adminCheckoutReconciliationQueue(limit: Int)` requires the
+same read permission and lists only `reconciliation_required` operations for the
+current tenant. It returns the operation UUID, optional order UUID, and latest
+update time. Refresh to remove closed operations or pick up newly parked ones.
 
 `writeOffActionable` is null for non-approval rows. Approval and write-off
 commands still use the existing REST endpoint.

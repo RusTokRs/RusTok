@@ -1596,6 +1596,22 @@ async fn read_reconciliation_graphql(
     id: Uuid,
     limit: Option<i32>,
 ) -> async_graphql::Response {
+    let limit = limit.map_or_else(|| "null".to_owned(), |limit| limit.to_string());
+    let query = format!(
+        r#"{{ adminCheckoutReconciliationActions(checkoutOperationId: "{id}", limit: {limit}) {{
+            id checkoutOperationId action resultStatus operatorId approverId reason evidenceRef writeOffActionable
+        }} }}"#
+    );
+    execute_reconciliation_graphql(fixture, tenant_id, auth, enabled, query).await
+}
+
+async fn execute_reconciliation_graphql(
+    fixture: &CompensationFixture,
+    tenant_id: Uuid,
+    auth: Option<AuthContext>,
+    enabled: bool,
+    query: impl Into<String>,
+) -> async_graphql::Response {
     use rustok_api::module_policy::SharedModuleEffectivePolicyReader;
     let schema = Schema::build(CommerceQuery, CommerceMutation::default(), EmptySubscription)
         .data(fixture.db.clone())
@@ -1604,16 +1620,59 @@ async fn read_reconciliation_graphql(
         )))
         .data(tenant_context(tenant_id))
         .finish();
-    let limit = limit.map_or_else(|| "null".to_owned(), |limit| limit.to_string());
-    let mut request = GraphqlRequest::new(format!(
-        r#"{{ adminCheckoutReconciliationActions(checkoutOperationId: "{id}", limit: {limit}) {{
-            id checkoutOperationId action resultStatus operatorId approverId reason evidenceRef writeOffActionable
-        }} }}"#
-    ));
+    let mut request = GraphqlRequest::new(query);
     if let Some(auth) = auth {
         request = request.data(auth);
     }
     schema.execute(request).await
+}
+
+const CHECKOUT_QUEUE_QUERY: &str =
+    "{ adminCheckoutReconciliationQueue { id orderId updatedAt } }";
+
+async fn queue_for(fixture: &CompensationFixture, tenant: Uuid) -> Vec<Value> {
+    let response = execute_reconciliation_graphql(
+        fixture, tenant, Some(auth_context(tenant, fixture.actor)), true, CHECKOUT_QUEUE_QUERY,
+    ).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    response_json(&response)["data"]["adminCheckoutReconciliationQueue"]
+        .as_array().unwrap().clone()
+}
+
+async fn assert_reconciliation_queue(fixture: &CompensationFixture, parked: &checkout_operation::Model) {
+    let tenant = parked.tenant_id;
+    let rows = queue_for(fixture, tenant).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], json!(parked.id));
+    assert_eq!(rows[0]["orderId"], json!(parked.order_id));
+    assert!(queue_for(fixture, Uuid::new_v4()).await.is_empty());
+
+    let mut no_read = auth_context(tenant, fixture.actor);
+    no_read.permissions.clear();
+    for (auth, enabled, code) in [
+        (None, true, "UNAUTHENTICATED"),
+        (Some(no_read), true, "PERMISSION_DENIED"),
+        (Some(auth_context(tenant, fixture.actor)), false, "MODULE_NOT_ENABLED"),
+    ] {
+        let response = execute_reconciliation_graphql(
+            fixture, tenant, auth, enabled, CHECKOUT_QUEUE_QUERY,
+        ).await;
+        let body = response_json(&response);
+        assert_eq!(body["data"], Value::Null);
+        assert_eq!(body["errors"][0]["extensions"]["code"], code);
+    }
+
+    let rest = fixture.router(&fixture.host).oneshot(
+        Request::builder()
+            .uri("/admin/checkout-operations?status=reconciliation_required")
+            .body(Body::empty()).unwrap(),
+    ).await.unwrap();
+    assert_eq!(rest.status(), StatusCode::OK);
+    let bytes = to_bytes(rest.into_body(), usize::MAX).await.unwrap();
+    let records: Vec<Value> = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["id"], rows[0]["id"]);
+    assert_eq!(records[0]["order_id"], rows[0]["orderId"]);
 }
 
 async fn assert_unverified_write_off_is_refused(fixture: CompensationFixture) {
@@ -1632,10 +1691,12 @@ async fn assert_unverified_write_off_is_refused(fixture: CompensationFixture) {
     .update(db)
     .await
     .unwrap();
+    assert!(queue_for(&fixture, tenant).await.is_empty());
     let parked = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(db))
         .park_exhausted_compensation(tenant, id, "provider unavailable")
         .await
         .unwrap();
+    assert_reconciliation_queue(&fixture, &parked).await;
     for (key, approver) in [
         ("claimed-approver", Some(Uuid::new_v4())),
         ("self-approval", Some(fixture.actor)),
@@ -1820,6 +1881,7 @@ async fn assert_unverified_write_off_is_refused(fixture: CompensationFixture) {
     assert_eq!(status, StatusCode::CREATED, "{duplicate}");
     assert_eq!(duplicate, closed);
     assert_eq!(fixture.operation().await.status, "failed");
+    assert!(queue_for(&fixture, tenant).await.is_empty());
     assert!(!checkout_approval_actionable(fixture.router(&fixture.host), id, &current_receipt["id"]).await);
     let response = read_reconciliation_graphql(&fixture, tenant, Some(manager), true, id, Some(2)).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);

@@ -9,7 +9,10 @@ use rustok_api::{
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::services::read_reconciliation_actions_for_operator;
+use crate::services::{
+    CheckoutOperationStatus, list_checkout_operations_by_status,
+    read_reconciliation_actions_for_operator,
+};
 
 use super::{MODULE_SLUG, require_commerce_permission};
 
@@ -18,6 +21,46 @@ pub struct CheckoutReconciliationQuery;
 
 #[Object]
 impl CheckoutReconciliationQuery {
+    /// The current tenant's checkout operations waiting for manual reconciliation.
+    async fn admin_checkout_reconciliation_queue(
+        &self,
+        ctx: &Context<'_>,
+        limit: Option<i32>,
+    ) -> Result<Vec<CheckoutReconciliationQueueItemGql>> {
+        let auth = require_commerce_permission(
+            ctx,
+            &[Permission::ORDERS_READ],
+            "Permission denied: orders:read required",
+        )?;
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        let operations = list_checkout_operations_by_status(
+            ctx.data::<DatabaseConnection>()?,
+            auth.tenant_id,
+            Some(CheckoutOperationStatus::ReconciliationRequired.as_str()),
+            limit.unwrap_or(50).max(1) as u64,
+        )
+        .await
+        .map_err(|_| {
+            tracing::error!(
+                owner = "rustok_commerce.checkout_operation",
+                boundary = "commerce_admin_checkout_reconciliation_graphql",
+                operation = "admin_checkout_reconciliation_queue",
+                "Checkout reconciliation queue read failed"
+            );
+            <FieldError as GraphQLError>::internal_error(
+                "Checkout reconciliation queue is unavailable",
+            )
+        })?;
+        Ok(operations
+            .into_iter()
+            .map(|row| CheckoutReconciliationQueueItemGql {
+                id: row.id,
+                order_id: row.order_id,
+                updated_at: row.updated_at,
+            })
+            .collect())
+    }
+
     /// Read the current tenant's recorded decisions for a checkout operation, newest first.
     async fn admin_checkout_reconciliation_actions(
         &self,
@@ -100,4 +143,11 @@ struct CheckoutReconciliationActionGql {
     created_at: DateTime<FixedOffset>,
     /// Only set for approval rows. The write path checks again under lock.
     write_off_actionable: Option<bool>,
+}
+
+#[derive(SimpleObject)]
+struct CheckoutReconciliationQueueItemGql {
+    id: Uuid,
+    order_id: Option<Uuid>,
+    updated_at: DateTime<FixedOffset>,
 }

@@ -768,6 +768,18 @@ export type AppMessageKey =
   | 'commerce.reconciliation.operation'
   | 'commerce-reconciliation-operator'
   | 'commerce.reconciliation.operator'
+  | 'commerce-reconciliation-queueEmpty'
+  | 'commerce.reconciliation.queueEmpty'
+  | 'commerce-reconciliation-queueLoading'
+  | 'commerce.reconciliation.queueLoading'
+  | 'commerce-reconciliation-queueOrder'
+  | 'commerce.reconciliation.queueOrder'
+  | 'commerce-reconciliation-queueRefresh'
+  | 'commerce.reconciliation.queueRefresh'
+  | 'commerce-reconciliation-queueTitle'
+  | 'commerce.reconciliation.queueTitle'
+  | 'commerce-reconciliation-queueUnavailable'
+  | 'commerce.reconciliation.queueUnavailable'
   | 'commerce-reconciliation-refund'
   | 'commerce.reconciliation.refund'
   | 'commerce-reconciliation-refundStatus'
@@ -4562,6 +4574,18 @@ export interface AppMessageArgs {
   'commerce.reconciliation.operation'?: Record<string, never>;
   'commerce-reconciliation-operator'?: Record<string, never>;
   'commerce.reconciliation.operator'?: Record<string, never>;
+  'commerce-reconciliation-queueEmpty'?: Record<string, never>;
+  'commerce.reconciliation.queueEmpty'?: Record<string, never>;
+  'commerce-reconciliation-queueLoading'?: Record<string, never>;
+  'commerce.reconciliation.queueLoading'?: Record<string, never>;
+  'commerce-reconciliation-queueOrder'?: Record<string, never>;
+  'commerce.reconciliation.queueOrder'?: Record<string, never>;
+  'commerce-reconciliation-queueRefresh'?: Record<string, never>;
+  'commerce.reconciliation.queueRefresh'?: Record<string, never>;
+  'commerce-reconciliation-queueTitle'?: Record<string, never>;
+  'commerce.reconciliation.queueTitle'?: Record<string, never>;
+  'commerce-reconciliation-queueUnavailable'?: Record<string, never>;
+  'commerce.reconciliation.queueUnavailable'?: Record<string, never>;
   'commerce-reconciliation-refund'?: Record<string, never>;
   'commerce.reconciliation.refund'?: Record<string, never>;
   'commerce-reconciliation-refundStatus'?: Record<string, never>;
@@ -8357,6 +8381,18 @@ export interface AppMessages {
   'commerce.reconciliation.operation': Record<string, never>;
   'commerce-reconciliation-operator': Record<string, never>;
   'commerce.reconciliation.operator': Record<string, never>;
+  'commerce-reconciliation-queueEmpty': Record<string, never>;
+  'commerce.reconciliation.queueEmpty': Record<string, never>;
+  'commerce-reconciliation-queueLoading': Record<string, never>;
+  'commerce.reconciliation.queueLoading': Record<string, never>;
+  'commerce-reconciliation-queueOrder': Record<string, never>;
+  'commerce.reconciliation.queueOrder': Record<string, never>;
+  'commerce-reconciliation-queueRefresh': Record<string, never>;
+  'commerce.reconciliation.queueRefresh': Record<string, never>;
+  'commerce-reconciliation-queueTitle': Record<string, never>;
+  'commerce.reconciliation.queueTitle': Record<string, never>;
+  'commerce-reconciliation-queueUnavailable': Record<string, never>;
+  'commerce.reconciliation.queueUnavailable': Record<string, never>;
   'commerce-reconciliation-refund': Record<string, never>;
   'commerce.reconciliation.refund': Record<string, never>;
   'commerce-reconciliation-refundStatus': Record<string, never>;

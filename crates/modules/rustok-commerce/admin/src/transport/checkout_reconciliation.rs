@@ -55,3 +55,38 @@ pub async fn fetch_checkout_reconciliation(
     .await?;
     Ok(response.admin_checkout_reconciliation_actions)
 }
+
+const CHECKOUT_RECONCILIATION_QUEUE_QUERY: &str = r#"
+query CommerceCheckoutReconciliationQueue {
+  adminCheckoutReconciliationQueue { id orderId updatedAt }
+}"#;
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutReconciliationQueueItem {
+    pub id: Uuid,
+    pub order_id: Option<Uuid>,
+    pub updated_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueueResponse {
+    admin_checkout_reconciliation_queue: Vec<CheckoutReconciliationQueueItem>,
+}
+
+pub async fn fetch_checkout_reconciliation_queue(
+    token: String,
+    tenant_slug: String,
+    locale: Option<String>,
+) -> Result<Vec<CheckoutReconciliationQueueItem>, GraphqlHttpError> {
+    let response: QueueResponse = execute(
+        &graphql_url(),
+        GraphqlRequest::<()>::new(CHECKOUT_RECONCILIATION_QUEUE_QUERY, None),
+        Some(token),
+        Some(tenant_slug),
+        locale,
+    )
+    .await?;
+    Ok(response.admin_checkout_reconciliation_queue)
+}

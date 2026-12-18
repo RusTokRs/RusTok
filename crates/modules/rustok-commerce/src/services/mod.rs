@@ -146,6 +146,7 @@ pub use checkout_marketplace_financial_legacy::{
     MarketplaceFinancialOperationJournal, MarketplaceFinancialOperationResult,
     MarketplaceFinancialOperationStatus,
 };
+pub(crate) use checkout_operation::list_checkout_operations_by_status;
 pub use checkout_operation::{
     BeginCheckoutOperation, CHECKOUT_COMPENSATION_ATTEMPTS_EXHAUSTED_CODE,
     CheckoutOperationCheckpoint, CheckoutOperationError, CheckoutOperationJournal,

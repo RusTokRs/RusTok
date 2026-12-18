@@ -525,6 +525,41 @@ fn allowed_transition_targets(status: CheckoutOperationStatus) -> String {
     }
 }
 
+/// Lists checkout operations for the admin reconciliation surfaces, newest
+/// update first, optionally filtered by exact status.
+pub(crate) async fn list_checkout_operations_by_status(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    status: Option<&str>,
+    limit: u64,
+) -> CheckoutOperationResult<Vec<checkout_operation::Model>> {
+    if tenant_id.is_nil() {
+        return Err(CheckoutOperationError::Validation(
+            "checkout operation listing requires a non-nil tenant identifier".to_string(),
+        ));
+    }
+    if let Some(status) = status
+        && !is_known_status(status)
+    {
+        return Err(CheckoutOperationError::Validation(format!(
+            "unknown checkout operation status `{status}`"
+        )));
+    }
+    let limit = limit.clamp(1, MAX_CHECKOUT_OPERATION_LIST_LIMIT);
+    let mut query = checkout_operation::Entity::find()
+        .filter(checkout_operation::Column::TenantId.eq(tenant_id));
+    if let Some(status) = status {
+        query = query.filter(checkout_operation::Column::Status.eq(status));
+    }
+    query
+        .order_by_desc(checkout_operation::Column::UpdatedAt)
+        .order_by_desc(checkout_operation::Column::Id)
+        .limit(limit)
+        .all(db)
+        .await
+        .map_err(Into::into)
+}
+
 impl CheckoutOperationJournal {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
@@ -919,40 +954,6 @@ impl CheckoutOperationJournal {
             .filter(checkout_operation::Column::Status.is_in(active_statuses()))
             .order_by_desc(checkout_operation::Column::CreatedAt)
             .one(&self.db)
-            .await
-            .map_err(Into::into)
-    }
-
-    /// Lists checkout operations for the admin reconciliation surfaces, newest
-    /// update first, optionally filtered by exact status.
-    pub async fn list_by_status(
-        &self,
-        tenant_id: Uuid,
-        status: Option<&str>,
-        limit: u64,
-    ) -> CheckoutOperationResult<Vec<checkout_operation::Model>> {
-        if tenant_id.is_nil() {
-            return Err(CheckoutOperationError::Validation(
-                "checkout operation listing requires a non-nil tenant identifier".to_string(),
-            ));
-        }
-        if let Some(status) = status
-            && !is_known_status(status)
-        {
-            return Err(CheckoutOperationError::Validation(format!(
-                "unknown checkout operation status `{status}`"
-            )));
-        }
-        let limit = limit.clamp(1, MAX_CHECKOUT_OPERATION_LIST_LIMIT);
-        let mut query = checkout_operation::Entity::find()
-            .filter(checkout_operation::Column::TenantId.eq(tenant_id));
-        if let Some(status) = status {
-            query = query.filter(checkout_operation::Column::Status.eq(status));
-        }
-        query
-            .order_by_desc(checkout_operation::Column::UpdatedAt)
-            .limit(limit)
-            .all(&self.db)
             .await
             .map_err(Into::into)
     }
