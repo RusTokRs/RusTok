@@ -1,4 +1,11 @@
 #[cfg(feature = "ssr")]
+pub async fn fetch_category_directory(
+    locale: &str,
+) -> Result<Vec<rustok_blog::BlogCategoryDirectoryEntry>, leptos::prelude::ServerFnError> {
+    native_server_adapter::read_category_directory(locale).await
+}
+
+#[cfg(feature = "ssr")]
 pub mod feed;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 pub mod graphql_adapter;

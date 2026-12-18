@@ -14,13 +14,14 @@ use super::commands::{
     BlogCategoryDeleteCleanup, CategoryCommandCore, validate_persisted_category_settings,
 };
 use crate::dto::{
-    CategoryListItem, CategoryResponse, CreateCategoryInput, ListCategoriesFilter,
-    MAX_BLOG_CATEGORY_TREE_NODES, UpdateCategoryInput,
+    BlogCategoryDirectoryEntry, CategoryListItem, CategoryResponse, CreateCategoryInput,
+    ListCategoriesFilter, MAX_BLOG_CATEGORY_TREE_NODES, UpdateCategoryInput,
 };
 use crate::entities::blog_category;
 use crate::error::{BlogError, BlogResult};
 use crate::ports::taxonomy::{
-    BlogCategoryDeleteCleanupPort, BlogTaxonomyPort, NoopBlogTaxonomyPort,
+    BlogCategoryDeleteCleanupPort, BlogTaxonomyCategorySnapshot, BlogTaxonomyPort,
+    NoopBlogTaxonomyPort,
 };
 use crate::services::rbac::enforce_scope;
 
@@ -175,6 +176,69 @@ impl CategoryService {
         let page = filter.page.max(1);
         let per_page = filter.per_page.clamp(1, 100);
 
+        let rows = self.ordered_category_rows(tenant_id, &locale).await?;
+        let total = rows.len() as u64;
+        let offset = page.saturating_sub(1).saturating_mul(per_page);
+        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+        let items = rows
+            .into_iter()
+            .skip(offset)
+            .take(per_page as usize)
+            .map(|(category, canonical)| CategoryListItem {
+                locale: canonical.requested_locale,
+                effective_locale: canonical.effective_locale,
+                id: category.id,
+                name: canonical.name,
+                slug: canonical.slug,
+                description: canonical.description,
+                parent_id: canonical.parent_id,
+                position: canonical.position,
+                settings: category.settings,
+                created_at: category.created_at.into(),
+                updated_at: category.updated_at.into(),
+            })
+            .collect();
+
+        Ok((items, total))
+    }
+
+    /// Complete, bounded navigation projection for the admitted public Blog storefront.
+    /// Transports own tenant/channel admission before calling the public category owner.
+    pub async fn public_directory(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+    ) -> BlogResult<Vec<BlogCategoryDirectoryEntry>> {
+        if tenant_id.is_nil() {
+            return Err(BlogError::validation("Tenant ID must not be nil"));
+        }
+        enforce_scope(
+            &SecurityContext::public_read(),
+            Resource::BlogCategories,
+            Action::List,
+        )?;
+        let locale = normalize_locale(locale)?;
+        if !self.taxonomy_port.is_available() {
+            return Err(BlogError::TaxonomyUnavailable);
+        }
+        self.ordered_category_rows(tenant_id, &locale)
+            .await
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|(category, copy)| BlogCategoryDirectoryEntry {
+                        id: category.id,
+                        name: copy.name,
+                        effective_locale: copy.effective_locale,
+                    })
+                    .collect()
+            })
+    }
+
+    async fn ordered_category_rows(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+    ) -> BlogResult<Vec<(blog_category::Model, BlogTaxonomyCategorySnapshot)>> {
         let categories = blog_category::Entity::find()
             .filter(blog_category::Column::TenantId.eq(tenant_id))
             .order_by_asc(blog_category::Column::Id)
@@ -187,7 +251,7 @@ impl CategoryService {
             )));
         }
         if categories.is_empty() {
-            return Ok((Vec::new(), 0));
+            return Ok(Vec::new());
         }
 
         let category_ids = categories
@@ -201,7 +265,7 @@ impl CategoryService {
                 (&self.db).into(),
                 tenant_id,
                 Some(&category_ids),
-                &locale,
+                locale,
                 Some(PLATFORM_FALLBACK_LOCALE),
             )
             .await?;
@@ -253,7 +317,7 @@ impl CategoryService {
             .into_iter()
             .map(|(category, canonical)| (category.id, (category, canonical)))
             .collect::<HashMap<_, _>>();
-        let rows = ordered_ids
+        ordered_ids
             .into_iter()
             .map(|category_id| {
                 rows_by_id.remove(&category_id).ok_or_else(|| {
@@ -262,35 +326,7 @@ impl CategoryService {
                     ))
                 })
             })
-            .collect::<BlogResult<Vec<_>>>()?;
-
-        let total = rows.len() as u64;
-        let offset = page.saturating_sub(1).saturating_mul(per_page);
-        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
-        let items = rows
-            .into_iter()
-            .skip(offset)
-            .take(per_page as usize)
-            .map(|(category, canonical)| {
-                let (locale, effective_locale) =
-                    (canonical.requested_locale, canonical.effective_locale);
-                Ok(CategoryListItem {
-                    id: category.id,
-                    locale,
-                    effective_locale,
-                    name: canonical.name,
-                    slug: canonical.slug,
-                    description: canonical.description,
-                    parent_id: canonical.parent_id,
-                    position: canonical.position,
-                    settings: category.settings,
-                    created_at: category.created_at.into(),
-                    updated_at: category.updated_at.into(),
-                })
-            })
-            .collect::<BlogResult<Vec<_>>>()?;
-
-        Ok((items, total))
+            .collect()
     }
 }
 

@@ -2,6 +2,60 @@
 
 pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
 
+pub const BLOG_LATEST_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-latest-limit";
+
+/// Bounded by the editorial feed (six published posts with one reserved
+/// when a featured slot is present). Existing and unknown settings are Auto.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlogLatestLimit {
+    #[default]
+    Auto,
+    One,
+    Two,
+    Three,
+    Four,
+    Five,
+}
+
+impl BlogLatestLimit {
+    pub const ALL: [Self; 6] = [
+        Self::Auto,
+        Self::One,
+        Self::Two,
+        Self::Three,
+        Self::Four,
+        Self::Five,
+    ];
+
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::One => "1",
+            Self::Two => "2",
+            Self::Three => "3",
+            Self::Four => "4",
+            Self::Five => "5",
+        }
+    }
+
+    pub const fn count(self) -> Option<usize> {
+        match self {
+            Self::Auto => None,
+            Self::One => Some(1),
+            Self::Two => Some(2),
+            Self::Three => Some(3),
+            Self::Four => Some(4),
+            Self::Five => Some(5),
+        }
+    }
+
+    pub fn from_attribute(value: Option<&str>) -> Self {
+        value
+            .and_then(|value| Self::ALL.into_iter().find(|limit| limit.marker() == value))
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BlogEditorialSlot {
     Featured,

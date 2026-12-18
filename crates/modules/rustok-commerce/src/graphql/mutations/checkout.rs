@@ -139,7 +139,7 @@ impl CommerceCheckoutMutation {
             .await
             .map_err(cart_port_error)?;
         let customer_id =
-            resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
+            resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         ensure_storefront_cart_access(&cart, customer_id)?;
         let cart = reprice_storefront_cart_line_items(

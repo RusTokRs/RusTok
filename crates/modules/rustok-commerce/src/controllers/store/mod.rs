@@ -13,11 +13,13 @@ pub use products::*;
 #[cfg(test)]
 mod tests;
 
+use super::CommerceHttpRuntime;
+
 use axum::http::StatusCode;
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContext};
 use rustok_cart::{CartStatus, CartStorefrontPort, CartStorefrontRepriceRequest};
-use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
+use rustok_customer::CustomerResponse;
 
 #[cfg(test)]
 use rustok_pricing::PricingReadPort;
@@ -92,12 +94,47 @@ fn map_storefront_context_error(error: StoreContextError, tenant_id: Uuid) -> Ht
     HttpError::new(status, code, message)
 }
 
+fn storefront_customer_public_error(error: &PortError) -> HttpError {
+    let (code, message) = match error.kind {
+        PortErrorKind::Validation => (
+            "commerce_store_customer_invalid",
+            "Customer query is invalid",
+        ),
+        PortErrorKind::NotFound => (
+            "commerce_store_customer_not_found",
+            "Customer account was not found",
+        ),
+        PortErrorKind::Conflict => (
+            "commerce_store_customer_conflict",
+            "Customer state conflicts with this request",
+        ),
+        PortErrorKind::Forbidden => (
+            "commerce_store_customer_forbidden",
+            "Customer access denied",
+        ),
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => (
+            "commerce_store_customer_unavailable",
+            "Customer data is temporarily unavailable",
+        ),
+        PortErrorKind::InvariantViolation => (
+            "commerce_store_customer_failed",
+            "Customer identity could not be verified",
+        ),
+    };
+    port_error_to_http_error(PortError::new(
+        error.kind.clone(),
+        code,
+        message,
+        error.retryable,
+    ))
+}
+
 fn map_storefront_customer_port_error(
     error: PortError,
     tenant_id: Uuid,
     user_id: Uuid,
 ) -> HttpError {
-    let public = port_error_to_http_error(error.clone());
+    let public = storefront_customer_public_error(&error);
     tracing::error!(
         owner = "rustok_customer",
         operation = "resolve_current_customer",
@@ -233,26 +270,20 @@ async fn resolve_context_with_region(
         .map_err(|error| map_storefront_context_error(error, tenant_id))
 }
 
-pub(crate) async fn current_customer_id_for_db(
-    db: &DatabaseConnection,
+pub(crate) async fn current_customer_id(
+    runtime: &CommerceHttpRuntime,
     tenant_id: Uuid,
+    request: &RequestContext,
     auth: Option<&rustok_api::AuthContext>,
 ) -> HttpResult<Option<Uuid>> {
     let Some(auth) = auth else {
         return Ok(None);
     };
 
-    match in_process_customer_read_port(db.clone())
-        .read_customer_projection_by_user(
-            storefront_customer_port_context(tenant_id, auth.user_id),
-            CustomerUserProjectionRequest {
-                user_id: auth.user_id,
-            },
-        )
-        .await
-    {
+    let context = storefront_customer_port_context(tenant_id, request, auth);
+    match read_storefront_customer_projection(runtime, context, tenant_id, auth).await {
         Ok(customer) => Ok(Some(customer.id)),
-        Err(error) if error.code == "customer.customer_by_user_not_found" => Ok(None),
+        Err(error) if customer_identity_missing(&error) => Ok(None),
         Err(error) => Err(map_storefront_customer_port_error(
             error,
             tenant_id,
@@ -261,14 +292,39 @@ pub(crate) async fn current_customer_id_for_db(
     }
 }
 
-pub(crate) fn storefront_customer_port_context(tenant_id: Uuid, user_id: Uuid) -> PortContext {
-    PortContext::new(
-        tenant_id.to_string(),
-        PortActor::user(user_id.to_string()),
-        "en",
-        format!("storefront-customer:{user_id}"),
+pub(super) use crate::storefront_customer::customer_identity_missing;
+
+pub(super) async fn read_storefront_customer_projection(
+    runtime: &CommerceHttpRuntime,
+    context: PortContext,
+    tenant_id: Uuid,
+    auth: &rustok_api::AuthContext,
+) -> Result<CustomerResponse, PortError> {
+    crate::storefront_customer::read_authenticated_customer(
+        runtime.customer_read_port.as_deref(),
+        context,
+        tenant_id,
+        auth,
     )
-    .with_deadline(std::time::Duration::from_secs(2))
+    .await
+}
+
+pub(crate) fn storefront_customer_port_context(
+    tenant_id: Uuid,
+    request: &RequestContext,
+    auth: &rustok_api::AuthContext,
+) -> PortContext {
+    let context = PortContext::new(
+        tenant_id.to_string(),
+        auth.port_actor(),
+        &request.locale,
+        &request.correlation_id,
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    match request.channel_slug.as_deref() {
+        Some(channel) => context.with_channel(channel),
+        None => context,
+    }
 }
 
 pub(crate) fn storefront_cart_port_context(

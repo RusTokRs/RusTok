@@ -299,7 +299,7 @@ pub(crate) async fn ensure_storefront_order_access(
         ));
     }
     let customer_id = super::cart_safe_helpers::resolve_optional_storefront_customer_id(
-        db,
+        ctx,
         tenant_id,
         Some(auth),
     )

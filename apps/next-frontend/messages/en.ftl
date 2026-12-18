@@ -681,3 +681,7 @@ Blog-layout-feature = Featured image
 Blog-layout-sidebar = Article with sidebar
 Blog-layout-recent = Recent articles
 Blog-layout-recentUnavailable = Recent articles are temporarily unavailable.
+
+Blog-editorial-categoriesEmpty = No blog categories yet.
+Blog-editorial-categoriesUnavailable = Blog categories are temporarily unavailable.
+Blog-editorial-unavailable = Blog articles are temporarily unavailable.

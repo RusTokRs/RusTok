@@ -1,13 +1,15 @@
 import { getTranslations } from "@rustok/next-fluent/server";
 import Image from "next/image";
 import Link from "@/shared/locale/shopper-navigation";
-import type { BlogPostSummary } from "../api/posts";
+import type { BlogCategoryDirectoryEntry, BlogPostSummary } from "../api/posts";
 import { blogLayoutHref } from "../utils/layout";
 
 interface EditorialProps {
   locale: string;
   indexHref: string;
-  posts: BlogPostSummary[];
+  posts: BlogPostSummary[] | null;
+  directory: BlogCategoryDirectoryEntry[] | null;
+  latestLimit: number | null;
   showFeatured: boolean;
   showLatest: boolean;
   showCategories: boolean;
@@ -52,35 +54,36 @@ function EditorialCard({ post, locale, featured = false }: { post: BlogPostSumma
 }
 
 export async function BlogEditorialSection({
-  locale, indexHref, posts, showFeatured, showCategories, showLatest, section,
+  locale, indexHref, posts, directory, latestLimit, showFeatured, showCategories, showLatest, section,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
-  const feed = posts.slice(0, 6);
-  const categories = new Map<string, string>();
-  for (const post of feed) {
-    if (post.categoryId && post.categoryName && !categories.has(post.categoryId)) {
-      categories.set(post.categoryId, post.categoryName);
-    }
-  }
-  const empty = <p className="text-sm text-muted-foreground">{t("listing.emptyTitle")}</p>;
+  const feed = posts?.slice(0, 6) ?? [];
+  const empty = <p className="text-sm text-muted-foreground">{t(posts === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
   const search = <EditorialSearch indexHref={indexHref} locale={locale} />;
   if (section === "featured") {
     return <>{feed[0] ? <EditorialCard post={feed[0]} locale={locale} featured /> : empty}{!showLatest && !showCategories && search}</>;
   }
   if (section === "categories") {
     return <>
-      {categories.size > 0 ? (
+      {directory === null ? (
+        <p className="text-sm text-muted-foreground">{t("editorial.categoriesUnavailable")}</p>
+      ) : directory.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t("editorial.categoriesEmpty")}</p>
+      ) : (
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {[...categories].map(([id, name]) => (
-            <li key={id}><Link href={blogLayoutHref(indexHref, { view: "archive", category: id })}
-              className="block rounded-xl border border-border bg-card px-4 py-3 font-medium hover:bg-muted">{name}</Link></li>
+          {directory.map(({ id, name, effectiveLocale }) => (
+            <li key={id} lang={effectiveLocale}>
+              <Link href={blogLayoutHref(indexHref, { view: "archive", category: id })}
+                className="block rounded-xl border border-border bg-card px-4 py-3 font-medium hover:bg-muted">{name}</Link>
+            </li>
           ))}
         </ul>
-      ) : empty}
+      )}
       {!showLatest && search}
     </>;
   }
-  const recent = showFeatured ? feed.slice(1) : feed;
+  const unfeatured = showFeatured ? feed.slice(1) : feed;
+  const recent = latestLimit === null ? unfeatured : unfeatured.slice(0, latestLimit);
   return <>
     {search}
     {recent.length > 0 ? <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">

@@ -11,7 +11,7 @@ pub use widget::{
 };
 
 pub use category::{
-    CategoryListItem, CategoryListResponse, CategoryResponse, CreateCategoryInput,
+    BlogCategoryDirectoryEntry, CategoryListItem, CategoryListResponse, CategoryResponse, CreateCategoryInput,
     ListCategoriesFilter, UpdateCategoryInput,
 };
 pub use category_command::{

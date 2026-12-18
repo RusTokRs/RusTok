@@ -85,7 +85,7 @@ const ownershipHelper = blockBetween(
 const optionalHelper = blockBetween(
   query,
   'async fn resolve_optional_storefront_customer_id(',
-  'fn graphql_customer_port_context(',
+  'fn graphql_cart_port_context(',
   'optional storefront customer read',
 );
 const mapper = blockBetween(
@@ -97,20 +97,17 @@ const mapper = blockBetween(
 const compatibilityMapping = blockBetween(
   customerShim,
   'impl From<PortError> for CustomerQueryPortError {',
-  '/// Compatibility facade for the unchanged Commerce query source.',
+  '/// Read through the selected Customer instance',
   'customer compatibility mapping',
 );
 
 for (const block of [storefrontMe, ownershipHelper, optionalHelper]) {
   for (const marker of [
-    'in_process_customer_read_port(db.clone())',
-    '.read_customer_projection_by_user(',
-    'CustomerUserProjectionRequest {',
-    'graphql_customer_port_context(tenant_id, auth.user_id)',
+    'read_customer_projection_by_user(ctx, tenant_id, auth)',
   ]) requireText(block, marker, `${paths.query}: preserved customer call`);
 }
 
-const readCallCount = query.split('.read_customer_projection_by_user(').length - 1;
+const readCallCount = query.split('read_customer_projection_by_user(ctx, tenant_id, auth)').length - 1;
 if (readCallCount !== 3) {
   failures.push(`${paths.query}: expected 3 customer-by-user reads, found ${readCallCount}`);
 }
@@ -140,16 +137,14 @@ for (const marker of [
 ]) requireText(safeSource, marker, `${paths.safeSource}: mounted customer shim`);
 
 for (const marker of [
-  'use ::rustok_customer::{CustomerReadPort, CustomerResponse};',
-  'pub(crate) use ::rustok_customer::CustomerUserProjectionRequest;',
-  'inner: Arc<dyn CustomerReadPort>',
-  'inner: ::rustok_customer::in_process_customer_read_port(db)',
-  '.read_customer_projection_by_user(context, request)',
+  'use ::rustok_customer::CustomerResponse;',
+  'crate::graphql_runtime::storefront_customer_context(ctx, tenant_id, auth)',
+  'crate::graphql_runtime::read_storefront_customer(ctx, context, tenant_id, auth)',
   '.map_err(Into::into)',
 ]) requireText(customerShim, marker, `${paths.customerShim}: owner delegation`);
 
 for (const marker of [
-  'let identity_missing = matches!(&error.kind, PortErrorKind::NotFound);',
+  'let identity_missing = crate::storefront_customer::customer_identity_missing(&error);',
   'code: CustomerQueryCode { identity_missing }',
   'message: CustomerGraphqlMessage { error }',
 ]) requireText(compatibilityMapping, marker, `${paths.customerShim}: typed identity classification`);
@@ -187,7 +182,7 @@ for (const marker of [
   'owner_message_present = !self.error.message.is_empty()',
   'owner_message_length = self.error.message.chars().count()',
   'error = ?diagnostic_error',
-  'owner_code = %self.error.code',
+  'owner_code_length = self.error.code.chars().count()',
   'owner_retryable = self.error.retryable',
   'tracing::error!(',
   'tracing::warn!(',
@@ -213,6 +208,18 @@ for (const marker of [
   '"customer.customer_by_user_not_found"',
 ]) requireText(customerPorts, marker, `${paths.customerPorts}: preserved owner contract`);
 
+const graphqlRuntime = read('crates/modules/rustok-commerce/src/graphql_runtime.rs');
+const identity = read('crates/modules/rustok-commerce/src/storefront_customer.rs');
+const selectedIdentity = functionBody(graphqlRuntime, 'read_storefront_customer');
+requireText(selectedIdentity, 'Some(runtime) => runtime.customer_read_port.clone()', 'mounted Customer owner is authoritative');
+requireText(selectedIdentity, 'inputs.shared_get::<Arc<dyn rustok_customer::CustomerReadPort>>()', 'detached Customer supplied explicitly');
+forbidText(selectedIdentity, 'in_process_customer_read_port', 'no local Customer fallback');
+for (const marker of ['customer.tenant_id != tenant_id', 'customer.user_id != Some(auth.user_id)', 'customer.id.is_nil()']) {
+  requireText(identity, marker, 'shared identity projection scope');
+}
+requireText(identity, 'error.kind == PortErrorKind::NotFound && error.code == "customer.customer_by_user_not_found"', 'only typed missing-user result is absence');
+
+// Keep the original evidence artifact intact; it records the earlier source-only pass.
 for (const [key, expected] of Object.entries({
   query_resolver_source_changed: false,
   customer_read_call_count: 3,
@@ -260,12 +267,10 @@ for (const [key, expected] of Object.entries({
 }
 
 for (const marker of [
-  'Status: `source_closed_unvalidated`',
-  'The compatibility resolver source in `crates/modules/rustok-commerce/src/graphql/query.rs` remains unchanged',
-  'derives the compatibility sentinel only from `PortErrorKind::NotFound`',
+  'host-selected Customer owner',
+  'does not construct a local customer provider',
   '`CUSTOMER_TEMPORARILY_UNAVAILABLE`',
-  'Owner code strings are therefore no longer a control-flow boundary',
-  'No tests, Node verifiers, Cargo commands, formatting, mounted GraphQL scenarios, workflows, or CI were executed',
+  'both `NotFound` and `customer.customer_by_user_not_found`',
 ]) requireText(document, marker, `${paths.document}: documentation contract`);
 
 if (failures.length > 0) {

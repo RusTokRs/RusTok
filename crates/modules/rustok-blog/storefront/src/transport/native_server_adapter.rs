@@ -266,6 +266,45 @@ async fn fetch_storefront_blog_server(
     .map_err(ApiError::from)
 }
 
+/// The editorial directory is an in-process storefront document read. Its
+/// tenant and channel come from middleware; no browser selector is accepted.
+#[cfg(feature = "ssr")]
+pub(super) async fn read_category_directory(
+    locale: &str,
+) -> Result<Vec<rustok_blog::BlogCategoryDirectoryEntry>, ServerFnError> {
+    use rustok_api::{AuthContext, HostRuntimeContext, RequestContext, TenantContext};
+    use rustok_core::events::TransactionalEventBus;
+
+    let host = use_context::<HostRuntimeContext>().ok_or_else(public_internal_error)?;
+    let tenant = leptos_axum::extract::<TenantContext>()
+        .await
+        .map_err(|_| public_internal_error())?;
+    let request = leptos_axum::extract::<RequestContext>()
+        .await
+        .map_err(|_| public_internal_error())?;
+    if tenant.id.is_nil() || !tenant.is_active || request.tenant_id != tenant.id {
+        return Err(public_internal_error());
+    }
+    let auth = leptos_axum::extract::<AuthContext>().await.ok();
+    ensure_storefront_tenant_binding(auth.as_ref(), tenant.id)?;
+
+    match rustok_api::is_tenant_module_enabled(host.db(), tenant.id, MODULE_SLUG).await {
+        Ok(true) => {}
+        Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
+        Err(_) => return Err(ServerFnError::new("Blog module state is temporarily unavailable")),
+    }
+    // The published directory applies the public channel gate even for signed-in users.
+    if read_blog_channel_binding(&host, tenant.id, Some(&request)).await? == Some(false) {
+        return Err(blog_channel_disabled());
+    }
+    let event_bus = host.shared_get::<TransactionalEventBus>().ok_or_else(public_internal_error)?;
+    rustok_blog::CategoryService::new(host.db_clone(), event_bus)
+        .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
+        .public_directory(tenant.id, locale)
+        .await
+        .map_err(public_blog_error)
+}
+
 #[cfg(feature = "ssr")]
 fn public_blog_error(error: rustok_blog::BlogError) -> ServerFnError {
     let public = rustok_blog::BlogPublicError::from(error);

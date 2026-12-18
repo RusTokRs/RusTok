@@ -685,3 +685,7 @@ Blog-layout-feature = Широкая обложка
 Blog-layout-sidebar = Статья с панелью
 Blog-layout-recent = Недавние статьи
 Blog-layout-recentUnavailable = Недавние статьи временно недоступны.
+
+Blog-editorial-categoriesEmpty = Рубрик пока нет.
+Blog-editorial-categoriesUnavailable = Рубрики блога временно недоступны.
+Blog-editorial-unavailable = Статьи блога временно недоступны.

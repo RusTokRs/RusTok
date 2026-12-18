@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 // Published artifact wire markers; mirrored by the canonical Rust slot contract.
 export const BLOG_EDITORIAL_ATTRIBUTE = "data-rustok-blog-editorial";
+export const BLOG_LATEST_LIMIT_ATTRIBUTE = "data-rustok-blog-latest-limit";
 export const BLOG_EDITORIAL_SLOTS = ["featured-v1", "categories-v1", "latest-v1"] as const;
 export type BlogEditorialSlot = (typeof BLOG_EDITORIAL_SLOTS)[number];
 
@@ -10,4 +11,13 @@ export function isBlogEditorialSlot(value: string | null): value is BlogEditoria
 }
 
 export type BlogEditorialContent = Partial<Record<BlogEditorialSlot, ReactNode>>;
-export type BlogEditorialRenderer = (slots: BlogEditorialSlot[]) => BlogEditorialContent;
+export interface BlogEditorialPlan {
+  slots: BlogEditorialSlot[];
+  latestLimit: number | null;
+}
+export type BlogEditorialRenderer = (plan: BlogEditorialPlan) => BlogEditorialContent;
+
+/** Match the bounded Rust contract; old and unknown attributes mean automatic. */
+export function readBlogLatestLimit(value: string | null): number | null {
+  return value !== null && value.length === 1 && /^[1-5]$/.test(value) ? Number(value) : null;
+}

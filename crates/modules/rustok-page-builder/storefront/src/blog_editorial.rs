@@ -1,18 +1,26 @@
 //! Find real, empty Blog slots in the reviewed artifact before loading Blog content.
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
-use rustok_page_builder::blog_editorial_slot::BLOG_EDITORIAL_ATTRIBUTE;
+use rustok_page_builder::blog_editorial_slot::{
+    BLOG_EDITORIAL_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
+};
 
-pub use rustok_page_builder::blog_editorial_slot::BlogEditorialSlot;
+pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogLatestLimit};
 
-pub fn discover_blog_editorial_slots(markup: &str) -> Vec<BlogEditorialSlot> {
+#[derive(Debug, Default, Eq, PartialEq)]
+pub struct BlogEditorialPlan {
+    pub slots: Vec<BlogEditorialSlot>,
+    pub latest_limit: BlogLatestLimit,
+}
+
+pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
     let needle = BLOG_EDITORIAL_ATTRIBUTE.as_bytes();
     if !markup
         .as_bytes()
         .windows(needle.len())
         .any(|window| window.eq_ignore_ascii_case(needle))
     {
-        return Vec::new();
+        return BlogEditorialPlan::default();
     }
     let dom = parse_fragment(
         RcDom::default(),
@@ -22,7 +30,7 @@ pub fn discover_blog_editorial_slots(markup: &str) -> Vec<BlogEditorialSlot> {
         true,
     )
     .one(markup);
-    let mut slots = Vec::new();
+    let mut plan = BlogEditorialPlan::default();
     let mut pending = vec![dom.document];
     while let Some(node) = pending.pop() {
         if let NodeData::Element { name, attrs, .. } = &node.data {
@@ -46,15 +54,19 @@ pub fn discover_blog_editorial_slots(markup: &str) -> Vec<BlogEditorialSlot> {
                 && name.local == local_name!("div")
                 && let Some(slot) =
                     attr(BLOG_EDITORIAL_ATTRIBUTE).and_then(BlogEditorialSlot::from_marker)
-                && !slots.contains(&slot)
+                && !plan.slots.contains(&slot)
                 && super::published_slot::empty_slot(&node)
             {
-                slots.push(slot);
+                plan.slots.push(slot);
+                if slot == BlogEditorialSlot::Latest {
+                    plan.latest_limit =
+                        BlogLatestLimit::from_attribute(attr(BLOG_LATEST_LIMIT_ATTRIBUTE));
+                }
             }
         }
         pending.extend(node.children.borrow().iter().rev().cloned());
     }
-    slots
+    plan
 }
 
 #[cfg(test)]
@@ -74,7 +86,29 @@ mod tests {
           <div data-rustok-blog-editorial="categories-v1"></div>
         "#
             ),
-            [BlogEditorialSlot::Categories, BlogEditorialSlot::Featured]
+            BlogEditorialPlan {
+                slots: vec![BlogEditorialSlot::Categories, BlogEditorialSlot::Featured],
+                latest_limit: BlogLatestLimit::Auto,
+            }
         );
+    }
+    #[test]
+    fn first_live_latest_slot_owns_the_limit_with_safe_defaults() {
+        let plan = discover_blog_editorial_slots(
+            r#"
+            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="1">not empty</div>
+            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="3"></div>
+            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="5"></div>
+        "#,
+        );
+        assert_eq!(plan.latest_limit, BlogLatestLimit::Three);
+        assert_eq!(plan.slots, [BlogEditorialSlot::Latest]);
+        for value in ["", "auto", "0", "50", "2x", " 5", "5\n"] {
+            let plan = discover_blog_editorial_slots(&format!(
+                r#"<div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="{value}"></div>"#
+            ));
+            assert_eq!(plan.latest_limit, BlogLatestLimit::Auto);
+            assert_eq!(plan.slots, [BlogEditorialSlot::Latest]);
+        }
     }
 }

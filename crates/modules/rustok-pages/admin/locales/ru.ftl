@@ -433,3 +433,9 @@ pages-builder-blog-editorial-categories = Рубрики блога
 pages-builder-blog-editorial-latest = Свежие статьи
 pages-builder-blog-editorial-install-error = Не удалось загрузить редакционные блоки блога. Перезагрузите редактор.
 pages-builder-blog-editorial-group = Редакционный блог
+
+pages-builder-blog-latest-settings = Настройки свежих статей
+pages-builder-blog-latest-count = Максимум статей
+pages-builder-blog-latest-auto = Автоматически
+pages-builder-blog-latest-apply = Применить количество
+pages-builder-blog-latest-count-help = Вступает в силу после публикации главной блога. В автоматическом режиме показывается до шести статей или до пяти, если есть «Выбор редакции».

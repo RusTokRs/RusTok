@@ -371,6 +371,7 @@ pub(crate) fn product_catalog_command_runtime_for_current_graphql_scope(
 #[derive(Clone)]
 pub struct CommerceGraphqlRuntimeData {
     cart_storefront_port: Arc<dyn CartStorefrontPort>,
+    customer_read_port: Option<Arc<dyn rustok_customer::CustomerReadPort>>,
     payment_provider_registry: PaymentProviderRegistry,
     fulfillment_provider_registry: FulfillmentProviderRegistry,
     #[cfg(feature = "marketplace-financial")]
@@ -504,6 +505,7 @@ pub fn attach_schema_data(
 
     Ok(CommerceGraphqlRuntimeData {
         cart_storefront_port,
+        customer_read_port: inputs.shared_get::<Arc<dyn rustok_customer::CustomerReadPort>>(),
         payment_provider_registry,
         fulfillment_provider_registry,
         #[cfg(feature = "marketplace-financial")]
@@ -568,6 +570,62 @@ pub(crate) fn selected_cart_storefront_port(
                 },
             )
         })
+}
+
+pub(crate) fn storefront_customer_context(
+    ctx: &Context<'_>,
+    tenant_id: uuid::Uuid,
+    auth: &AuthContext,
+) -> rustok_api::PortContext {
+    let request = ctx.data_opt::<RequestContext>();
+    let context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        auth.port_actor(),
+        request.map(|r| r.locale.as_str()).unwrap_or("und"),
+        request
+            .map(|r| r.correlation_id.clone())
+            .unwrap_or_else(|| format!("storefront-customer:{}", auth.user_id)),
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    match request.and_then(|r| r.channel_slug.as_deref()) {
+        Some(channel) => context.with_channel(channel),
+        None => context,
+    }
+}
+
+/// The mounted Customer binding is authoritative. Detached schemas must supply their
+/// own explicit host inputs; no resolver is allowed to instantiate embedded Customer.
+pub(crate) async fn read_storefront_customer(
+    ctx: &Context<'_>,
+    context: rustok_api::PortContext,
+    tenant_id: uuid::Uuid,
+    auth: &AuthContext,
+) -> Result<rustok_customer::CustomerResponse, rustok_api::PortError> {
+    if ctx
+        .data_opt::<rustok_api::TenantContext>()
+        .is_some_and(|t| t.id != tenant_id)
+        || ctx.data_opt::<RequestContext>().is_some_and(|r| {
+            r.tenant_id != tenant_id || r.user_id.is_some_and(|id| id != auth.user_id)
+        })
+    {
+        return Err(rustok_api::PortError::forbidden(
+            "customer.identity_scope_invalid",
+            "Customer identity is not in the authenticated tenant",
+        ));
+    }
+    let port = match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        Some(runtime) => runtime.customer_read_port.clone(),
+        None => ctx
+            .data_opt::<GraphqlRuntimeInputs>()
+            .and_then(|inputs| inputs.shared_get::<Arc<dyn rustok_customer::CustomerReadPort>>()),
+    };
+    crate::storefront_customer::read_authenticated_customer(
+        port.as_deref(),
+        context,
+        tenant_id,
+        auth,
+    )
+    .await
 }
 
 pub(crate) fn payment_provider_registry_from_context(ctx: &Context<'_>) -> PaymentProviderRegistry {

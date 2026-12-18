@@ -543,6 +543,7 @@ fn build_schema_with_region(
             rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone()),
         ))
         .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+        .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()))
         .with_shared_value(rustok_inventory::InventoryCheckoutRuntime::in_process(
             db.clone(),
             event_bus.clone(),

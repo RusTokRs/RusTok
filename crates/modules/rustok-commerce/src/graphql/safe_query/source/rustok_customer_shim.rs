@@ -1,9 +1,7 @@
-use std::sync::Arc;
-
-use ::rustok_api::{PortContext, PortError, PortErrorKind};
-pub(crate) use ::rustok_customer::CustomerUserProjectionRequest;
-use ::rustok_customer::{CustomerReadPort, CustomerResponse};
-use ::sea_orm::DatabaseConnection;
+use ::async_graphql::Context;
+use ::rustok_api::{AuthContext, PortError, PortErrorKind};
+use ::rustok_customer::CustomerResponse;
+use ::uuid::Uuid;
 
 use super::super::query_error_boundary::{BoundaryError, QueryGraphqlMessage};
 
@@ -90,6 +88,7 @@ impl QueryGraphqlMessage for CustomerGraphqlMessage {
                 true,
             ),
         };
+        let owner_code_length = self.error.code.chars().count();
         let owner_message_present = !self.error.message.is_empty();
         let owner_message_length = self.error.message.chars().count();
         let diagnostic_error = CustomerQueryDiagnosticError;
@@ -98,7 +97,7 @@ impl QueryGraphqlMessage for CustomerGraphqlMessage {
                 error = ?diagnostic_error,
                 owner = "rustok_customer",
                 error_kind,
-                owner_code = %self.error.code,
+                owner_code_length,
                 owner_message_present,
                 owner_message_length,
                 owner_retryable = self.error.retryable,
@@ -112,7 +111,7 @@ impl QueryGraphqlMessage for CustomerGraphqlMessage {
                 error = ?diagnostic_error,
                 owner = "rustok_customer",
                 error_kind,
-                owner_code = %self.error.code,
+                owner_code_length,
                 owner_message_present,
                 owner_message_length,
                 owner_retryable = self.error.retryable,
@@ -137,7 +136,7 @@ pub(crate) struct CustomerQueryPortError {
 
 impl From<PortError> for CustomerQueryPortError {
     fn from(error: PortError) -> Self {
-        let identity_missing = matches!(&error.kind, PortErrorKind::NotFound);
+        let identity_missing = crate::storefront_customer::customer_identity_missing(&error);
         Self {
             code: CustomerQueryCode { identity_missing },
             message: CustomerGraphqlMessage { error },
@@ -145,30 +144,14 @@ impl From<PortError> for CustomerQueryPortError {
     }
 }
 
-/// Compatibility facade for the unchanged Commerce query source.
-///
-/// The legacy resolver may inspect `code` only to retain customer-identity
-/// absence semantics. The shim derives that decision from `PortErrorKind`, while
-/// every remaining failure keeps the complete typed error for the transport mapper.
-pub(crate) struct CustomerQueryReadPort {
-    inner: Arc<dyn CustomerReadPort>,
-}
-
-pub(crate) fn in_process_customer_read_port(db: DatabaseConnection) -> CustomerQueryReadPort {
-    CustomerQueryReadPort {
-        inner: ::rustok_customer::in_process_customer_read_port(db),
-    }
-}
-
-impl CustomerQueryReadPort {
-    pub(crate) async fn read_customer_projection_by_user(
-        &self,
-        context: PortContext,
-        request: CustomerUserProjectionRequest,
-    ) -> Result<CustomerResponse, CustomerQueryPortError> {
-        self.inner
-            .read_customer_projection_by_user(context, request)
-            .await
-            .map_err(Into::into)
-    }
+/// Read through the selected Customer instance and keep the typed query error.
+pub(crate) async fn read_customer_projection_by_user(
+    ctx: &Context<'_>,
+    tenant_id: Uuid,
+    auth: &AuthContext,
+) -> Result<CustomerResponse, CustomerQueryPortError> {
+    let context = crate::graphql_runtime::storefront_customer_context(ctx, tenant_id, auth);
+    crate::graphql_runtime::read_storefront_customer(ctx, context, tenant_id, auth)
+        .await
+        .map_err(Into::into)
 }

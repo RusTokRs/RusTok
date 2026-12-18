@@ -3,6 +3,19 @@ use uuid::Uuid;
 
 use crate::BlogError;
 
+#[derive(SimpleObject)]
+pub struct GqlBlogCategoryDirectoryEntry {
+    pub id: Uuid,
+    pub name: String,
+    pub effective_locale: String,
+}
+
+impl From<crate::BlogCategoryDirectoryEntry> for GqlBlogCategoryDirectoryEntry {
+    fn from(entry: crate::BlogCategoryDirectoryEntry) -> Self {
+        Self { id: entry.id, name: entry.name, effective_locale: entry.effective_locale }
+    }
+}
+
 #[derive(SimpleObject, Clone, Debug)]
 #[graphql(name = "BlogCategory")]
 pub struct GqlBlogCategory {

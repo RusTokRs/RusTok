@@ -9,7 +9,7 @@
  */
 
 import type { Metadata } from "next";
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
 import { PublishedSectionHome } from "@rustok/pages-frontend";
 import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import {
@@ -22,6 +22,7 @@ import {
   fetchPublishedPosts,
   searchPublishedPosts,
   fetchBlogCategories,
+  fetchBlogCategoryDirectory,
   fetchBlogTags,
   BlogListingView,
   BlogEditorialSection,
@@ -65,8 +66,38 @@ export async function blogIndexMetadata(locale: string, segment: string, routes:
   };
 }
 
-export async function renderBlogIndex(locale: string, segment: string, query: SectionQuery, languageLinks?: React.ReactNode) {
-  const indexHref = sectionIndexHref(locale, segment);
+const loadEditorialFeed = cache(async (tenantId: string | null, tenantSlug: string | null, locale: string) => {
+  if (!tenantId) return null;
+  return fetchPublishedPosts(storefrontGraphql, tenantId, tenantSlug, null, 6, undefined, undefined, locale)
+    .then(({ items }) => items, () => null);
+});
+
+const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: string) => {
+  if (!tenantSlug) return null;
+  return fetchBlogCategoryDirectory(storefrontGraphql, tenantSlug, locale).catch(() => null);
+});
+
+async function BlogEditorialSlotData({
+  tenantId, tenantSlug, ...input
+}: Omit<React.ComponentProps<typeof BlogEditorialSection>, "posts" | "directory"> & {
+  tenantId: string | null;
+  tenantSlug: string | null;
+}) {
+  // A categories-only artifact never reads posts, and the article slots
+  // share one request-local feed independently of the directory.
+  const posts = input.section === "categories" ? null : await loadEditorialFeed(tenantId, tenantSlug, input.locale);
+  const directory = input.section === "categories" ? await loadEditorialDirectory(tenantSlug, input.locale) : null;
+  return <BlogEditorialSection {...input} posts={posts} directory={directory} />;
+}
+
+async function BlogArchive({
+  locale, indexHref, query, languageLinks,
+}: {
+  locale: string;
+  indexHref: string;
+  query: SectionQuery;
+  languageLinks?: React.ReactNode;
+}) {
   const layout = parseBlogListingLayout(query.layout);
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();
@@ -175,14 +206,11 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
     allCategories = Array.from(categoriesMap.entries()).map(([id, name]) => ({ id, name }));
   }
 
-  const isBaseView = !["q", "search", "tag", "category", "after", "page", "view", "layout"]
-    .some((key) => Object.hasOwn(query, key));
-
-  const archive = (
+  return (
     <BlogListingView
       locale={locale}
       indexHref={indexHref}
-      languageLinks={isBaseView ? undefined : languageLinks}
+      languageLinks={languageLinks}
       searchQuery={searchQuery}
       selectedCategory={selectedCategory}
       selectedTag={selectedTag}
@@ -199,26 +227,38 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       searchPageHref={searchPageHref}
     />
   );
+}
+
+export async function renderBlogIndex(locale: string, segment: string, query: SectionQuery, languageLinks?: React.ReactNode) {
+  const indexHref = sectionIndexHref(locale, segment);
+  const isBaseView = !["q", "search", "tag", "category", "after", "page", "view", "layout"]
+    .some((key) => Object.hasOwn(query, key));
+
+  const archive = <BlogArchive locale={locale} indexHref={indexHref} query={query}
+    languageLinks={isBaseView ? undefined : languageLinks} />;
   if (!isBaseView) return archive;
+
+  const tenantSlug = getStorefrontTenantSlug();
+  const tenantId = getStorefrontTenantId();
   return (
     <>
       {languageLinks && <div className="mx-auto max-w-7xl px-4 pt-4">{languageLinks}</div>}
       <Suspense fallback={null}>
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
-        fallback={archive} unavailable={archive}
-        blogEditorial={(slots) => {
-          const shared = {
-            locale, indexHref, posts,
-            showFeatured: slots.includes("featured-v1"),
-            showCategories: slots.includes("categories-v1"),
-            showLatest: slots.includes("latest-v1"),
-          };
-          return {
-            ...(shared.showFeatured && { "featured-v1": <BlogEditorialSection {...shared} section="featured" /> }),
-            ...(shared.showCategories && { "categories-v1": <BlogEditorialSection {...shared} section="categories" /> }),
-            ...(shared.showLatest && { "latest-v1": <BlogEditorialSection {...shared} section="latest" /> }),
-          };
-        }}
+          fallback={archive} unavailable={archive}
+          blogEditorial={({ slots, latestLimit }) => {
+            const shared = {
+              tenantId, tenantSlug, locale, indexHref, latestLimit,
+              showFeatured: slots.includes("featured-v1"),
+              showCategories: slots.includes("categories-v1"),
+              showLatest: slots.includes("latest-v1"),
+            };
+            return {
+              ...(shared.showFeatured && { "featured-v1": <BlogEditorialSlotData {...shared} section="featured" /> }),
+              ...(shared.showCategories && { "categories-v1": <BlogEditorialSlotData {...shared} section="categories" /> }),
+              ...(shared.showLatest && { "latest-v1": <BlogEditorialSlotData {...shared} section="latest" /> }),
+            };
+          }}
         />
       </Suspense>
     </>

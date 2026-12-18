@@ -5,13 +5,12 @@ use axum::{
 };
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContext, TenantContext};
 use rustok_customer::dto::CustomerResponse;
-use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 use rustok_order::{
     CreateOrderReturnRequest, ListOrderChangeProjectionsRequest, ListOrderReturnProjectionsRequest,
     ReadOrderProjectionRequest,
 };
 use rustok_payment::ListRefundsByOrderRequest;
-use rustok_web::{HttpError, HttpResult, port_error_to_http_error};
+use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;
 
 use super::{
@@ -71,7 +70,7 @@ fn map_storefront_customer_port_error(
     };
     let owner_code_length = error.code.chars().count();
     let retryable = error.retryable;
-    let public = port_error_to_http_error(error);
+    let public = super::storefront_customer_public_error(&error);
     let critical = matches!(
         public.status,
         StatusCode::SERVICE_UNAVAILABLE
@@ -462,21 +461,14 @@ fn map_storefront_payment_port_error(
 async fn current_storefront_customer_id(
     runtime: &CommerceHttpRuntime,
     tenant_id: Uuid,
+    request_context: &RequestContext,
     auth: &rustok_api::AuthContext,
     operation: &'static str,
 ) -> HttpResult<Option<Uuid>> {
-    let customer_context = super::storefront_customer_port_context(tenant_id, auth.user_id);
-    match in_process_customer_read_port(runtime.db_clone())
-        .read_customer_projection_by_user(
-            customer_context.clone(),
-            CustomerUserProjectionRequest {
-                user_id: auth.user_id,
-            },
-        )
-        .await
-    {
+    let customer_context = super::storefront_customer_port_context(tenant_id, request_context, auth);
+    match super::read_storefront_customer_projection(runtime, customer_context.clone(), tenant_id, auth).await {
         Ok(customer) => Ok(Some(customer.id)),
-        Err(error) if error.code == "customer.customer_by_user_not_found" => Ok(None),
+        Err(error) if super::customer_identity_missing(&error) => Ok(None),
         Err(error) => Err(map_storefront_customer_port_error(
             error,
             &customer_context,
@@ -530,7 +522,7 @@ async fn ensure_customer_owns_order(
     order_id: Uuid,
     operation: &'static str,
 ) -> HttpResult<Uuid> {
-    let customer_id = current_storefront_customer_id(runtime, tenant_id, auth, operation)
+    let customer_id = current_storefront_customer_id(runtime, tenant_id, request_context, auth, operation)
         .await?
         .ok_or_else(|| {
             HttpError::unauthorized(
@@ -598,14 +590,8 @@ pub async fn get_me(
 
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
-    let customer_context = super::storefront_customer_port_context(tenant.id, auth.user_id);
-    let customer = in_process_customer_read_port(runtime.db_clone())
-        .read_customer_projection_by_user(
-            customer_context.clone(),
-            CustomerUserProjectionRequest {
-                user_id: auth.user_id,
-            },
-        )
+    let customer_context = super::storefront_customer_port_context(tenant.id, &request_context, &auth);
+    let customer = super::read_storefront_customer_projection(&runtime, customer_context.clone(), tenant.id, &auth)
         .await
         .map_err(|error| {
             map_storefront_customer_port_error(error, &customer_context, auth.user_id, "get_me")
@@ -661,7 +647,7 @@ pub async fn get_order(
 
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
-    let customer_id = current_storefront_customer_id(&runtime, tenant.id, &auth, "get_order")
+    let customer_id = current_storefront_customer_id(&runtime, tenant.id, &request_context, &auth, "get_order")
         .await?
         .ok_or_else(|| {
             HttpError::unauthorized(

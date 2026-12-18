@@ -153,3 +153,67 @@ async fn public_get_and_list_use_taxonomy_copy_and_placement_after_storage_retir
         serde_json::json!({"layout": "blog-owned"})
     );
 }
+
+#[tokio::test]
+async fn public_directory_includes_all_tenant_categories_without_posts_or_settings() {
+    let db = setup().await;
+    let service = service(&db);
+    let tenant_id = Uuid::new_v4();
+
+    let root = create_category(
+        &service,
+        tenant_id,
+        "Root",
+        None,
+        0,
+        serde_json::json!({"layout": "private-setting"}),
+    )
+    .await;
+    let child = create_category(
+        &service,
+        tenant_id,
+        "Child",
+        Some(root),
+        0,
+        serde_json::json!({}),
+    )
+    .await;
+    let mut expected = vec![root, child];
+    for position in 1..=7 {
+        expected.push(
+            create_category(
+                &service,
+                tenant_id,
+                &format!("Topic {position}"),
+                None,
+                position,
+                serde_json::json!({}),
+            )
+            .await,
+        );
+    }
+
+    create_category(
+        &service,
+        Uuid::new_v4(),
+        "Other Tenant",
+        None,
+        0,
+        serde_json::json!({}),
+    )
+    .await;
+
+    let directory = service.public_directory(tenant_id, "ar").await.unwrap();
+    assert_eq!(
+        directory.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(directory[1].name, "Child");
+    assert!(directory.iter().all(|entry| entry.effective_locale == "en"));
+    assert_eq!(
+        serde_json::to_value(&directory[0]).unwrap(),
+        serde_json::json!({
+            "id": root, "name": "Root", "effectiveLocale": "en"
+        })
+    );
+}

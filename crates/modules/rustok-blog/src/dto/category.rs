@@ -70,6 +70,15 @@ pub struct CategoryListItem {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Localized, public navigation data, with no Blog settings or draft fields.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlogCategoryDirectoryEntry {
+    pub id: Uuid,
+    pub name: String,
+    pub effective_locale: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CategoryListResponse {
     pub items: Vec<CategoryListItem>,

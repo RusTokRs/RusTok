@@ -382,6 +382,36 @@ export async function createBlogComment(
   return response.data.createBlogComment;
 }
 
+export interface BlogCategoryDirectoryEntry {
+  id: string;
+  name: string;
+  effectiveLocale: string;
+}
+
+/** The Blog owner supplies the bounded public directory in hierarchy order. */
+export async function fetchBlogCategoryDirectory(
+  graphql: BlogGraphqlExecutor,
+  tenantSlug: string,
+  locale: string,
+): Promise<BlogCategoryDirectoryEntry[]> {
+  const response = await graphql<{
+    storefrontBlogCategoryDirectory: BlogCategoryDirectoryEntry[];
+  }, { locale: string }>({
+    query: `
+      query BlogStorefrontCategoryDirectory($locale: String!) {
+        storefrontBlogCategoryDirectory(locale: $locale) { id name effectiveLocale }
+      }
+    `,
+    variables: { locale },
+    tenant: tenantSlug,
+  });
+  const directory = response.data?.storefrontBlogCategoryDirectory;
+  if (response.errors?.length || !Array.isArray(directory)) {
+    throw new Error(response.errors?.[0]?.message ?? "Blog category directory is unavailable");
+  }
+  return directory;
+}
+
 export interface BlogCategorySummary {
   id: string;
   name: string;

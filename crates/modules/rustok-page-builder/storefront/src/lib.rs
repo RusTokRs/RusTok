@@ -31,7 +31,7 @@ mod published_slot;
 #[cfg(feature = "ssr")]
 mod shop_catalog;
 #[cfg(feature = "ssr")]
-pub use blog_editorial::{BlogEditorialSlot, discover_blog_editorial_slots};
+pub use blog_editorial::{BlogEditorialPlan, BlogEditorialSlot, discover_blog_editorial_slots};
 #[cfg(feature = "ssr")]
 pub use shop_catalog::discover_shop_catalog_sources;
 

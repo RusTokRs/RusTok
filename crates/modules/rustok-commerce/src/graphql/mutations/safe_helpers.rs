@@ -1,9 +1,8 @@
 use async_graphql::{ErrorExtensions, Result};
 use rustok_api::{
-    AuthContext, PortActor, PortActorKind, PortContext, PortError, PortErrorKind, RequestContext,
+    AuthContext, PortActorKind, PortContext, PortError, PortErrorKind, RequestContext,
 };
 use rustok_cart::CartStorefrontPort;
-use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 use uuid::Uuid;
 
 pub(crate) use super::legacy_helpers::*;
@@ -137,16 +136,6 @@ fn public_graphql_error(
     })
 }
 
-fn storefront_customer_port_context(tenant_id: Uuid, user_id: Uuid) -> PortContext {
-    PortContext::new(
-        tenant_id.to_string(),
-        PortActor::user(user_id.to_string()),
-        "en",
-        format!("storefront-customer:{user_id}"),
-    )
-    .with_deadline(std::time::Duration::from_secs(2))
-}
-
 fn customer_port_graphql_error(
     context: &PortContext,
     consumer_operation: &'static str,
@@ -186,7 +175,7 @@ fn customer_port_graphql_error(
         PortErrorKind::Unavailable | PortErrorKind::Timeout | PortErrorKind::InvariantViolation
     );
     let diagnostic_context = StorefrontCustomerDiagnosticContext::from(context);
-    let owner_code = error.code.clone();
+    let owner_code_length = error.code.chars().count();
     let owner_kind = error.kind.clone();
     let owner_retryable = error.retryable;
     let owner_message_shape = text_shape(error.message.as_str());
@@ -211,7 +200,7 @@ fn customer_port_graphql_error(
             traceparent_shape = diagnostic_context.traceparent_shape,
             idempotency_key_shape = diagnostic_context.idempotency_key_shape,
             deadline_ms = ?diagnostic_context.deadline_ms,
-            owner_code = %owner_code,
+            owner_code_length,
             owner_message_shape,
             owner_message_len,
             owner_kind = ?owner_kind,
@@ -239,7 +228,7 @@ fn customer_port_graphql_error(
             traceparent_shape = diagnostic_context.traceparent_shape,
             idempotency_key_shape = diagnostic_context.idempotency_key_shape,
             deadline_ms = ?diagnostic_context.deadline_ms,
-            owner_code = %owner_code,
+            owner_code_length,
             owner_message_shape,
             owner_message_len,
             owner_kind = ?owner_kind,
@@ -326,7 +315,7 @@ pub(crate) fn cart_port_error(error: PortError) -> async_graphql::Error {
 }
 
 pub(crate) async fn resolve_optional_storefront_customer_id(
-    db: &sea_orm::DatabaseConnection,
+    ctx: &async_graphql::Context<'_>,
     tenant_id: Uuid,
     auth: Option<&AuthContext>,
 ) -> Result<Option<Uuid>> {
@@ -334,18 +323,18 @@ pub(crate) async fn resolve_optional_storefront_customer_id(
         return Ok(None);
     };
 
-    let customer_context = storefront_customer_port_context(tenant_id, auth.user_id);
-    match in_process_customer_read_port(db.clone())
-        .read_customer_projection_by_user(
-            customer_context.clone(),
-            CustomerUserProjectionRequest {
-                user_id: auth.user_id,
-            },
-        )
-        .await
+    let customer_context =
+        crate::graphql_runtime::storefront_customer_context(ctx, tenant_id, auth);
+    match crate::graphql_runtime::read_storefront_customer(
+        ctx,
+        customer_context.clone(),
+        tenant_id,
+        auth,
+    )
+    .await
     {
         Ok(customer) => Ok(Some(customer.id)),
-        Err(error) if error.code == "customer.customer_by_user_not_found" => Ok(None),
+        Err(error) if crate::storefront_customer::customer_identity_missing(&error) => Ok(None),
         Err(error) => Err(customer_port_graphql_error(
             &customer_context,
             "resolve_optional_storefront_customer_id",

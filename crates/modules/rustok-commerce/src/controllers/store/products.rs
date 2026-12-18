@@ -628,7 +628,7 @@ pub async fn list_shipping_options(
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
-        super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
+        super::current_customer_id(&runtime, tenant.id, &request_context, auth.0.as_ref()).await?;
     let requested_cart_id = query.cart_id;
     let (context, public_channel_slug, required_shipping_profiles) =
         if let Some(cart_id) = requested_cart_id {

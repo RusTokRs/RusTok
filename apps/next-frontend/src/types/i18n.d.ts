@@ -70,6 +70,12 @@ export type AppMessageKey =
   | 'Blog.comments.unavailableCached'
   | 'Blog-comments-user'
   | 'Blog.comments.user'
+  | 'Blog-editorial-categoriesEmpty'
+  | 'Blog.editorial.categoriesEmpty'
+  | 'Blog-editorial-categoriesUnavailable'
+  | 'Blog.editorial.categoriesUnavailable'
+  | 'Blog-editorial-unavailable'
+  | 'Blog.editorial.unavailable'
   | 'Blog-latest-subtitle'
   | 'Blog.latest.subtitle'
   | 'Blog-latest-title'
@@ -1322,6 +1328,12 @@ export interface AppMessageArgs {
   'Blog.comments.unavailableCached'?: Record<string, never>;
   'Blog-comments-user'?: Record<string, never>;
   'Blog.comments.user'?: Record<string, never>;
+  'Blog-editorial-categoriesEmpty'?: Record<string, never>;
+  'Blog.editorial.categoriesEmpty'?: Record<string, never>;
+  'Blog-editorial-categoriesUnavailable'?: Record<string, never>;
+  'Blog.editorial.categoriesUnavailable'?: Record<string, never>;
+  'Blog-editorial-unavailable'?: Record<string, never>;
+  'Blog.editorial.unavailable'?: Record<string, never>;
   'Blog-latest-subtitle'?: Record<string, never>;
   'Blog.latest.subtitle'?: Record<string, never>;
   'Blog-latest-title'?: Record<string, never>;
@@ -2575,6 +2587,12 @@ export interface AppMessages {
   'Blog.comments.unavailableCached': Record<string, never>;
   'Blog-comments-user': Record<string, never>;
   'Blog.comments.user': Record<string, never>;
+  'Blog-editorial-categoriesEmpty': Record<string, never>;
+  'Blog.editorial.categoriesEmpty': Record<string, never>;
+  'Blog-editorial-categoriesUnavailable': Record<string, never>;
+  'Blog.editorial.categoriesUnavailable': Record<string, never>;
+  'Blog-editorial-unavailable': Record<string, never>;
+  'Blog.editorial.unavailable': Record<string, never>;
   'Blog-latest-subtitle': Record<string, never>;
   'Blog.latest.subtitle': Record<string, never>;
   'Blog-latest-title': Record<string, never>;
