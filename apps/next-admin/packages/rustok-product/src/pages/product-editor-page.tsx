@@ -96,6 +96,7 @@ type SiteLanguageSelection = import('@/shared/api/site-languages-api').SiteLangu
 
 export interface ProductEditorPageProps {
   languageSelection: SiteLanguageSelection | null;
+  initialEditorLocale: string;
   writeScope: ProductWriteScope;
   resourceId: string;
   recoveryOnly?: boolean;
@@ -213,6 +214,7 @@ const EMPTY_BUNDLES: ProductBundle[] = [];
 
 export function ProductEditorPage({
   languageSelection,
+  initialEditorLocale,
   writeScope,
   resourceId,
   recoveryOnly = false,
@@ -267,7 +269,7 @@ export function ProductEditorPage({
   const enabledLanguages = languageSelection?.enabledLanguages ?? [];
   const activeLocale = requestedLocale && enabledLanguages.some((entry) => entry.locale === requestedLocale)
     ? requestedLocale
-    : languageSelection?.defaultLocale ?? '';
+    : initialEditorLocale;
   const [isSaving, setIsSaving] = React.useState(false);
   const peerWriteIdentity = JSON.stringify([
     writeScope.tenantId, writeScope.actorId, isNew ? null : initialProduct?.id ?? null
@@ -470,10 +472,12 @@ export function ProductEditorPage({
   // values are shared so switching locale cannot fork a global field.
   const [attributeValuesByLocale, setAttributeValuesByLocale] = React.useState<
     Record<string, Record<string, ProductAttributeValuePatch>>
-  >(() => ({ en: toProductAttributeValueMap(initialAttributeValues) }));
+  >(() => (initialAttributeValuesLoaded && initialEditorLocale
+    ? { [initialEditorLocale]: toProductAttributeValueMap(initialAttributeValues) }
+    : {}));
   const [loadedAttributeLocales, setLoadedAttributeLocales] = React.useState<
     Set<string>
-  >(() => new Set(initialAttributeValuesLoaded ? ['en'] : []));
+  >(() => new Set(initialAttributeValuesLoaded && initialEditorLocale ? [initialEditorLocale] : []));
   const [loadingAttributeLocale, setLoadingAttributeLocale] =
     React.useState<string | null>(null);
   const [attributeValuesLoadErrors, setAttributeValuesLoadErrors] =

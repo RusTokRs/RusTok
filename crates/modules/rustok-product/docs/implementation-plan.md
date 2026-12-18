@@ -659,6 +659,13 @@ the same features and Admin route base, then the live Chromium fixture.
 The stylesheet builds and Playwright lists all four locale/host cases;
 neither check is evidence that the Leptos editor works in the browser.
 
+A later native build reproduced the same pagination resolve-depth error in
+Finance, Tasks and Party. The shared Leptos DataGrid footer now erases its
+nested view type at the component boundary. Grid, Party and Tasks passed 18
+SSR tests in total, with no Tasks-specific recursion override. The refreshed
+optimized Admin WASM and wasm-bindgen also passed. The embedded host and
+browser collision evidence are recorded separately below.
+
 A live collision scenario for both editors and languages is in
 [`variant-axis-collision.spec.ts`](../../../../apps/next-admin/tests/product-admin/variant-axis-collision.spec.ts).
 Run it from `apps/next-admin`:
@@ -701,10 +708,59 @@ RUST_MIN_STACK=8388608 RUSTOK_PRODUCT_AXES_NEXT_BROWSER=1 \
 ```
 
 The same fixture selects Leptos with `RUSTOK_PRODUCT_AXES_LEPTOS_BROWSER=1`
-and the additional `embed-admin` feature, using built embedded Admin assets.
-The Leptos host passed the full hydrate-profile type check, but the browser
-run is still pending. Successful apply, stale preview and lost-reply browser
-scenarios remain open on both hosts.
+and the additional `embed-admin` feature, using embedded Admin assets built
+with `csr,ui-commerce` and the `/admin/` browser route base. For the static
+embedded shell, the release build plan selects CSR: `hydrate` uses the native
+server-function login transport instead of the browser cookie-session endpoint.
+The earlier hydrate build compiled and Chromium rendered the sign-in form,
+but it did not authenticate or reach the editor. With the embedded CSR build,
+both Leptos Playwright cases passed in Chromium (English and Russian, 25.6 s
+total) against the same Axum/PostgreSQL fixture. The browser signed in using
+the normal cookie-session endpoint, navigated to the real editor, reported
+both conflicting variants, blocked apply, and preserved the open title
+draft. The owner readback confirmed unchanged Product revision, SKU
+identities and axes.
+
+The joint Chromium run passed all four Next/Leptos × English/Russian cases
+against the same disposable PostgreSQL catalog after aligning Next's initial
+editable language with the language of the effective form and attribute
+values. An enabled interface locale is selected first, otherwise the enabled
+site default. Next also seeds the draft values under the actual read locale,
+not hardcoded English. Reload preserved the Russian axis label, and the
+owner readback confirmed no change to the Product revision, SKU identities
+or axes. Twenty focused Next locale and retry tests also passed.
+
+**Mounted successful apply.** With the same isolated PostgreSQL fixture,
+set `RUSTOK_PRODUCT_AXES_APPLY_BROWSER=1` in addition to the selected host
+flags. The fixture supplies a separate Product with Red/Small and Blue/Large
+for each host/language. All four cases passed: a keyboard preview followed by
+explicit confirmation applied the Size removal, the dirty title remained in
+the open editor, and reload showed the saved title and no Size axis. The
+owner readback confirmed exactly one revision per Product, unchanged SKU
+identities, price/inventory/image links and ordinary Size values. The collision
+control Product was unchanged. The write scenario refuses non-loopback hosts.
+
+**Mounted stale preview.** Add `RUSTOK_PRODUCT_AXES_STALE_BROWSER=1` to the
+apply fixture. After the browser obtains and confirms its preview, the
+fixture issues a real owner command that changes the vendor at the current
+revision. All four Chromium cases rejected the obsolete apply, kept the
+dirty title in the open editor, and left the restored axis locked after
+reload until the operator explicitly opens a fresh editor. PostgreSQL
+confirmed the vendor change was the only revision increment, both axes and
+all SKU links remained, and no title draft was saved.
+
+**Mounted lost reply.** Add `RUSTOK_PRODUCT_AXES_LOST_REPLY_BROWSER=1` to the
+apply fixture instead of stale mode. Playwright forwards the actual write and
+holds its successful HTTP response until an independent PostgreSQL read
+confirms the revision and new axes. It then discards that response. After
+reload, both editors restored the pending operation and only retried on an
+explicit click. All four cases sent the same Product, locale, idempotency key,
+proposal and preview token. The owner confirmed exactly one revision and
+one Product update event for each case, unchanged SKU/price/inventory/image
+links and Size selections, and no write of the dirty title.
+
+Mounted creation of sparse combinations and the option-authoring steps above
+still need separate evidence.
 
 ### 4. Bring mobile selection to parity (deferred)
 

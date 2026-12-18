@@ -15,6 +15,7 @@ const loaderSource = workspace.slice(
 
 test('the Product editor reads only enabled catalog owners', async () => {
   const calls = [];
+  const editReads = [];
   const stub = (key, result) => async () => {
     calls.push(key);
     return result;
@@ -23,7 +24,7 @@ test('the Product editor reads only enabled catalog owners', async () => {
     defaultLocale: 'fr',
     enabledLanguages: [
       { locale: 'fr', name: 'French', nativeName: 'Français' },
-      { locale: 'en', name: 'English', nativeName: 'English' }
+      { locale: 'ru', name: 'Russian', nativeName: 'Русский' }
     ]
   };
   const loader = vm.runInNewContext(
@@ -32,25 +33,46 @@ test('the Product editor reads only enabled catalog owners', async () => {
       listCatalogCategories: stub('categories', []),
       listBrands: stub('brand', { items: [] }),
       fetchSiteLanguageSelection: stub('site-languages', languageSelection),
-      fetchProductDetail: stub('product', { primaryCategoryId: null }),
-      fetchProductAttributeValues: stub('attributes', []),
+      fetchProductDetail: stub('product', { primaryCategoryId: 'category' }),
+      getCategoryEffectiveForm: async (_session, _category, locale) => {
+        editReads.push(['form', locale]);
+        return {};
+      },
+      fetchProductAttributeValues: async (_session, _product, locale) => {
+        calls.push('attributes');
+        editReads.push(['values', locale]);
+        return [];
+      },
       fetchProductRelations: stub('relations', []),
       fetchProductBundles: stub('bundles', [])
     }
   );
 
-  const disabled = await loader({ locale: 'en' }, 'product', {
+  const disabled = await loader({ locale: 'ru' }, 'product', {
     brand: false, bundles: false, relations: false
   });
   assert.deepEqual(calls, ['categories', 'product', 'site-languages', 'attributes']);
   assert.equal(disabled.languageSelection, languageSelection);
+  assert.equal(disabled.initialEditorLocale, 'ru');
+  assert.deepEqual(editReads, [['form', 'ru'], ['values', 'ru']]);
   assert.equal(disabled.brands, undefined);
   assert.equal(disabled.bundles.value, null);
   assert.equal(disabled.relations.value, null);
 
   calls.length = 0;
-  await loader({ locale: 'en' }, 'product', {
+  editReads.length = 0;
+  const fallback = await loader({ locale: 'en' }, 'product', {
     brand: true, bundles: false, relations: true
   });
+  assert.equal(fallback.initialEditorLocale, 'fr');
+  assert.deepEqual(editReads, [['form', 'fr'], ['values', 'fr']]);
   assert.deepEqual(calls, ['categories', 'brand', 'product', 'site-languages', 'attributes', 'relations']);
+});
+
+test('Next starts and seeds its attribute draft in the owner read locale', () => {
+  const page = readFileSync(new URL('./pages/product-editor-page.tsx', import.meta.url), 'utf8');
+  assert.match(workspace, /initialEditorLocale=\{initialEditorLocale\}/);
+  assert.match(page, /: initialEditorLocale;/);
+  assert.match(page, /\[initialEditorLocale\]: toProductAttributeValueMap\(initialAttributeValues\)/);
+  assert.match(page, /new Set\(initialAttributeValuesLoaded && initialEditorLocale \? \[initialEditorLocale\] : \[\]\)/);
 });

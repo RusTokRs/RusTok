@@ -79,6 +79,7 @@ pub(crate) fn shop_new_products_settings(
             <p class="text-xs text-muted-foreground">{help}</p>
             {blocks.into_iter().enumerate().map(|(index, (id, kind, locked, category))| {
                 let label = format!("{} ({})", limit_label, index + 1);
+                let apply_label = apply.clone();
                 let disabled = !can_edit || locked;
                 let category_fields = category_settings(id.clone(), disabled, category, categories, category_copy);
                 view! {
@@ -90,10 +91,10 @@ pub(crate) fn shop_new_products_settings(
                         <label class="grid gap-1 text-xs">
                             <span>{label}</span>
                             <Select name="value" size=Size::Sm options=Signal::derive(move || options.get_value())
-                                default_value=kind.marker() disabled=(!can_edit || locked) required=true />
+                                default_value=kind.marker() disabled=disabled required=true />
                         </label>
                         <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
-                            class="w-fit" disabled=(!can_edit || locked)>{apply.clone()}</Button>
+                            class="w-fit" disabled=disabled>{apply_label}</Button>
                     </form>
                     {category_fields}
                     </div>

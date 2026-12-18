@@ -56,6 +56,11 @@ async function loadEditor(
   const categories = categoriesResult.status === 'fulfilled' ? categoriesResult.value : [];
   const brands = brandsResult.status === 'fulfilled' ? brandsResult.value?.items : undefined;
   const product = productResult.status === 'fulfilled' ? productResult.value : null;
+  const languageSelection = languagesResult.status === 'fulfilled' ? languagesResult.value : null;
+  // The initial editor selection and all editable values must use the same enabled site locale.
+  const initialEditorLocale = languageSelection?.enabledLanguages.some((entry) => entry.locale === locale)
+    ? locale
+    : languageSelection?.defaultLocale ?? '';
   const warnings: string[] = [];
   if (categoriesResult.status === 'rejected') warnings.push('Product categories could not be loaded.');
   if (brandsResult.status === 'rejected') warnings.push('The brand directory could not be loaded.');
@@ -63,8 +68,9 @@ async function loadEditor(
 
   const [effectiveForm, attributeValues, relations, bundles] = product
     ? await Promise.allSettled([
-      product.primaryCategoryId ? getCategoryEffectiveForm(session, product.primaryCategoryId, locale) : null,
-      fetchProductAttributeValues(session, productId, locale),
+      product.primaryCategoryId && initialEditorLocale
+        ? getCategoryEffectiveForm(session, product.primaryCategoryId, initialEditorLocale) : null,
+      initialEditorLocale ? fetchProductAttributeValues(session, productId, initialEditorLocale) : [],
       availability.relations ? fetchProductRelations(session, productId) : null,
       availability.bundles ? fetchProductBundles(session, productId, locale) : null
     ])
@@ -75,7 +81,7 @@ async function loadEditor(
   if (bundles?.status === 'rejected') warnings.push('Product bundles could not be loaded.');
   return {
     categories, brands, product, effectiveForm, attributeValues, relations, bundles, warnings,
-    languageSelection: languagesResult.status === 'fulfilled' ? languagesResult.value : null,
+    languageSelection, initialEditorLocale,
     productReadFailed: productResult.status === 'rejected'
   };
 }
@@ -115,7 +121,7 @@ export function ProductEditorWorkspace({
   const hasVariantRecovery = isProductEditorIntent(variantIntent);
   const writeScope = { tenantId: session.tenantId, actorId: session.actorId };
   const editorKey = JSON.stringify([session.expectedSessionId, productId, editorIntent ?? null, variantIntent ?? null]);
-  const { categories, brands, product, productReadFailed, warnings, languageSelection } = result.data;
+  const { categories, brands, product, productReadFailed, warnings, languageSelection, initialEditorLocale } = result.data;
   if (!languageSelection && (isNew || product)) {
     return <p role='alert'>Site languages could not be loaded. Product editing is unavailable.</p>;
   }
@@ -160,6 +166,7 @@ export function ProductEditorWorkspace({
           resourceId={productId}
           writeScope={writeScope}
           languageSelection={languageSelection}
+          initialEditorLocale={initialEditorLocale}
           isNew={true}
           categories={categories}
           brands={availability.brand ? brands : undefined}
@@ -186,6 +193,7 @@ export function ProductEditorWorkspace({
           resourceId={productId}
           writeScope={writeScope}
           languageSelection={languageSelection}
+          initialEditorLocale={initialEditorLocale}
           recoveryOnly
           variantRecoveryOnly={!hasProductRecovery && hasVariantRecovery}
           categories={[]}
@@ -229,6 +237,7 @@ export function ProductEditorWorkspace({
         resourceId={productId}
         writeScope={writeScope}
         languageSelection={languageSelection}
+        initialEditorLocale={initialEditorLocale}
         isNew={false}
         initialProduct={product}
         categories={categories}

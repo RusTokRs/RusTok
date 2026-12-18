@@ -1,9 +1,11 @@
 use std::{net::SocketAddr, path::Path, time::Duration};
 
+use rustok_api::Patch;
 use rustok_auth::{AuthUserBootstrapDbWriter, AuthUserBootstrapRequest};
 use rustok_core::UserRole;
 use rustok_modules::ModuleControlPlane;
-use rustok_product_ports::ProductResponse;
+use rustok_product::CatalogService;
+use rustok_product_ports::{ProductResponse, UpdateProductInput};
 use rustok_rbac::RbacRoleAssignmentDbWriter;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use serde_json::json;
@@ -11,7 +13,7 @@ use tokio::{net::TcpListener, process::Command};
 use uuid::Uuid;
 
 use super::{
-    ManifestManager, PlatformCompositionService, RustokSettings, SIZE, ServerAuthRuntime,
+    COLOR, ManifestManager, PlatformCompositionService, RustokSettings, SIZE, ServerAuthRuntime,
     ServerRuntimeContext, TenantResolutionMode, TenantRuntimeProfile, TestResult,
     bootstrap_application_router, build_application_router, build_registry,
     initialize_server_context, shutdown_runtime_workers,
@@ -22,9 +24,16 @@ pub(super) async fn verify(
     db: &DatabaseConnection,
     tenant: Uuid,
     collision: &ProductResponse,
-    run_next: bool,
-    run_leptos: bool,
+    apply_products: &[(String, Uuid)],
+    hosts: (bool, bool),
+    peer: (&CatalogService, Uuid),
 ) -> TestResult<()> {
+    let (run_next, run_leptos) = hosts;
+    let stale = std::env::var("RUSTOK_PRODUCT_AXES_STALE_BROWSER").as_deref() == Ok("1");
+    let lost_reply = std::env::var("RUSTOK_PRODUCT_AXES_LOST_REPLY_BROWSER").as_deref() == Ok("1");
+    if (stale || lost_reply) && apply_products.is_empty() || (stale && lost_reply) {
+        return Err("Choose one recovery scenario with writable disposable fixtures".into());
+    }
     if run_leptos && !cfg!(feature = "embed-admin") {
         return Err(
             "The Leptos browser scenario requires the embed-admin feature and Admin assets".into(),
@@ -63,6 +72,14 @@ pub(super) async fn verify(
          INSERT INTO product_translations (id, product_id, tenant_id, locale, title, handle)
              VALUES (gen_random_uuid(), '{product}', '{tenant}', 'ru', 'Тестовая лампа', 'test-lamp-ru');"
     )).await?;
+    for (_, product_id) in apply_products {
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO product_translations (id, product_id, tenant_id, locale, title, handle)
+             VALUES (gen_random_uuid(), $1, $2, 'ru', 'Лампа для проверки осей', 'safe-axis-ru-' || CAST($1 AS text))",
+            [(*product_id).into(), tenant.into()],
+        )).await?;
+    }
     txn.commit().await?;
 
     let registry = build_registry();
@@ -85,7 +102,10 @@ pub(super) async fn verify(
     let mut settings = RustokSettings::default();
     settings.tenant.profile = TenantRuntimeProfile::Development;
     settings.tenant.resolution = TenantResolutionMode::Header;
-    settings.rate_limit.burst = 100;
+    // All four browser cases share one loopback IP and a disposable server.
+    // Keep throttling enabled, but size its API budget for the complete matrix.
+    settings.rate_limit.requests_per_minute = 240;
+    settings.rate_limit.burst = 240;
     let ctx = ServerRuntimeContext::new(db.clone(), settings.clone());
     let auth = super::support::test_auth_config();
     let router = build_application_router(settings.runtime.host_mode, &settings)
@@ -112,14 +132,16 @@ pub(super) async fn verify(
             .map(|row| row.id.to_string())
             .collect::<Vec<_>>()
             .join(",");
-        let owner_state = || async {
+        let owner_state = |product: Uuid| async move {
             let row = db.query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT revision,
+                "SELECT revision, vendor,
                      (SELECT jsonb_agg(jsonb_build_array(v.id, v.sku) ORDER BY v.id)
                         FROM product_variants v WHERE v.product_id = $1 AND v.tenant_id = $2) AS skus,
                      (SELECT jsonb_agg(a.attribute_id ORDER BY a.position)
-                        FROM product_variant_axes a WHERE a.product_id = $1 AND a.tenant_id = $2) AS axes
+                        FROM product_variant_axes a WHERE a.product_id = $1 AND a.tenant_id = $2) AS axes,
+                     (SELECT jsonb_object_agg(t.locale, t.title)
+                        FROM product_translations t WHERE t.product_id = $1 AND t.tenant_id = $2) AS titles
                  FROM products WHERE id = $1 AND tenant_id = $2",
                 [product.into(), tenant.into()],
             )).await?.ok_or("browser fixture Product missing")?;
@@ -127,9 +149,30 @@ pub(super) async fn verify(
                 row.try_get::<i32>("", "revision")?,
                 row.try_get::<serde_json::Value>("", "skus")?,
                 row.try_get::<serde_json::Value>("", "axes")?,
+                row.try_get::<serde_json::Value>("", "titles")?,
+                row.try_get::<Option<String>>("", "vendor")?,
             ))
         };
-        let prior = owner_state().await?;
+        let prior = owner_state(product).await?;
+        let operator_axis_events = || async {
+            let row = db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT COUNT(*) AS count FROM sys_events WHERE tenant_id = $1 AND event_type = 'product.updated'
+                 AND payload ->> 'actor_id' = $2",
+                [tenant.into(), operator.id.to_string().into()],
+            )).await?.ok_or("missing browser operator event count")?;
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(row.try_get::<i64>("", "count")?)
+        };
+        let event_baseline = operator_axis_events().await?;
+
+        let mut before_apply = Vec::new();
+        for (case, id) in apply_products {
+            let baseline = owner_state(*id).await?;
+            let links = super::product_create_publication::axis_preserved_links(db, tenant, *id).await?;
+            assert_eq!(links.as_array().map(Vec::len), Some(2));
+            assert_eq!(baseline.2, json!([COLOR, SIZE]));
+            before_apply.push((case, id, baseline, links));
+        }
         let mut browser = Command::new("node");
         browser
             .arg("node_modules/@playwright/test/cli.js")
@@ -173,13 +216,100 @@ pub(super) async fn verify(
                 .env("RUSTOK_PRODUCT_AXES_LEPTOS_EN_EDITOR_URL", format!("{backend}/admin/modules/product/edit/{product}"))
                 .env("RUSTOK_PRODUCT_AXES_LEPTOS_RU_EDITOR_URL", format!("{backend}/admin/modules/product/edit/{product}"));
         }
-        let status = tokio::time::timeout(Duration::from_secs(300), browser.status()).await;
+        if !apply_products.is_empty() {
+            browser.env("RUSTOK_PRODUCT_AXES_APPLY_BROWSER", "1");
+            for (case, id) in apply_products {
+                let locale = if case.ends_with("_RU") { "ru" } else { "en" };
+                let url = if case.starts_with("NEXT_") {
+                    format!("{base}/dashboard/product/{id}?locale={locale}")
+                } else {
+                    format!("{backend}/admin/modules/product/edit/{id}")
+                };
+                browser.env(format!("RUSTOK_PRODUCT_AXES_{case}_EDITOR_URL"), url);
+            }
+        } else {
+            browser.env_remove("RUSTOK_PRODUCT_AXES_APPLY_BROWSER");
+        }
+        // A filesystem rendezvous lets the test issue a legitimate owner command only after
+        // the browser holds a preview. It is not a new HTTP surface or a mocked owner response.
+        let sync = instance.join("product-axes-commands");
+        browser.env_remove("RUSTOK_PRODUCT_AXES_STALE_SYNC")
+            .env_remove("RUSTOK_PRODUCT_AXES_LOST_REPLY_SYNC");
+        if stale || lost_reply {
+            std::fs::create_dir(&sync)?;
+            browser.env(
+                if stale { "RUSTOK_PRODUCT_AXES_STALE_SYNC" } else { "RUSTOK_PRODUCT_AXES_LOST_REPLY_SYNC" },
+                &sync,
+            );
+        }
+        let browser_run = async {
+            if !browser.status().await?.success() {
+                return Err("Product admin browser scenario failed".into());
+            }
+            Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+        };
+        let coordinate = async {
+            if stale || lost_reply {
+                let (catalog, actor) = peer;
+                let mut pending = before_apply.iter().collect::<Vec<_>>();
+                while !pending.is_empty() {
+                    if let Some(index) = pending.iter().position(|(case, ..)| {
+                        sync.join(format!("{case}.request")).is_file()
+                    }) {
+                        let (case, id, baseline, _) = pending.swap_remove(index);
+                        if stale {
+                            let changed = catalog.update_product(tenant, actor, **id, UpdateProductInput {
+                                expected_revision: Some(baseline.0),
+                                vendor: Patch::Set("Concurrent catalog edit".into()),
+                                ..Default::default()
+                            }).await?;
+                            assert_eq!(changed.revision, baseline.0 + 1);
+                        } else {
+                            // The browser is holding the actual successful HTTP reply.
+                            // Verify the commit independently before it drops that reply.
+                            let after = owner_state(**id).await?;
+                            assert_eq!(after.0, baseline.0 + 1, "{case}: first write must already be committed");
+                            assert_eq!(after.2, json!([COLOR]));
+                        }
+                        std::fs::write(sync.join(format!("{case}.committed")), b"ok")?;
+                    } else {
+                        tokio::time::sleep(Duration::from_millis(35)).await;
+                    }
+                }
+            }
+            Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+        };
+        let outcome = tokio::time::timeout(Duration::from_secs(300), async {
+            tokio::try_join!(browser_run, coordinate)
+        }).await;
         server.abort();
         let _ = server.await;
-        if !status??.success() {
-            return Err("Product admin browser scenario failed".into());
+        outcome??;
+        assert_eq!(owner_state(product).await?, prior, "Collision fixture changed");
+        if lost_reply {
+            assert_eq!(
+                operator_axis_events().await? - event_baseline,
+                i64::try_from(apply_products.len())?,
+                "a lost acknowledgement and retry must not emit a second Product update"
+            );
         }
-        assert_eq!(owner_state().await?, prior, "Preview changed saved Product");
+        for (case, id, (revision, skus, axes, titles, vendor), links) in before_apply {
+            let after = owner_state(*id).await?;
+            let (expected_axes, expected_vendor) = if stale {
+                (axes, Some("Concurrent catalog edit".into()))
+            } else {
+                (json!([COLOR]), vendor)
+            };
+            assert_eq!(
+                after, (revision + 1, skus, expected_axes, titles, expected_vendor),
+                "{case}: only the authorized write may advance the predecessor"
+            );
+            assert_eq!(
+                super::product_create_publication::axis_preserved_links(db, tenant, *id).await?,
+                links,
+                "{case}: SKU, pricing, inventory, image and ordinary Size selections must be unchanged"
+            );
+        }
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
     }
     .await;

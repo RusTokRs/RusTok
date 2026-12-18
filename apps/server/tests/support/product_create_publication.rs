@@ -243,11 +243,33 @@ async fn verify_create_publication(url: &str) -> TestResult<()> {
     verify_required_axis_removal(&db, &catalog, tenant, actor, &moved).await?;
     verify_schema_change(&db, tenant, actor, &moved).await?;
     verify_optional_axis_removal(&db, &catalog, tenant, actor, &moved).await?;
-    let collision = verify_optional_axis_collision(&catalog, tenant, actor, input).await?;
+    let collision = verify_optional_axis_collision(&catalog, tenant, actor, input.clone()).await?;
     let run_next = std::env::var("RUSTOK_PRODUCT_AXES_NEXT_BROWSER").as_deref() == Ok("1");
     let run_leptos = std::env::var("RUSTOK_PRODUCT_AXES_LEPTOS_BROWSER").as_deref() == Ok("1");
     if run_next || run_leptos {
-        super::product_axes_browser::verify(url, &db, tenant, &collision, run_next, run_leptos).await?;
+        let mut apply_products = Vec::new();
+        if std::env::var("RUSTOK_PRODUCT_AXES_APPLY_BROWSER").as_deref() == Ok("1") {
+            for (host, enabled) in [("NEXT", run_next), ("LEPTOS", run_leptos)] {
+                if !enabled {
+                    continue;
+                }
+                for locale in ["EN", "RU"] {
+                    let case = format!("{host}_{locale}");
+                    let slug = case.to_ascii_lowercase().replace('_', "-");
+                    let mut fixture = input.clone();
+                    fixture.translations[0].title = format!("Safe axis fixture {case}");
+                    fixture.translations[0].handle = Some(format!("safe-axis-{slug}"));
+                    fixture.variants[0].sku = Some(format!("{slug}-red-small"));
+                    fixture.variants[1].sku = Some(format!("{slug}-blue-large"));
+                    let product = catalog.create_product(tenant, actor, fixture).await?;
+                    attach_variant_images(&db, tenant, product.id).await?;
+                    apply_products.push((case, product.id));
+                }
+            }
+        }
+        super::product_axes_browser::verify(
+            url, &db, tenant, &collision, &apply_products, (run_next, run_leptos), (&catalog, actor),
+        ).await?;
     }
     db.close().await?;
     Ok(())
@@ -557,40 +579,8 @@ async fn verify_optional_axis_removal(
     product: &ProductResponse,
 ) -> TestResult<()> {
     let product_id = product.id;
-    db.execute_unprepared(&format!(
-        r#"
-        WITH images AS (
-            INSERT INTO product_images (id, product_id, media_id, position)
-            SELECT gen_random_uuid(), product_id, gen_random_uuid(), position
-            FROM product_variants WHERE tenant_id = '{tenant}' AND product_id = '{product_id}'
-            RETURNING id, position
-        )
-        UPDATE product_variants AS variant SET image_id = images.id FROM images
-        WHERE variant.tenant_id = '{tenant}' AND variant.product_id = '{product_id}'
-          AND variant.position = images.position;
-    "#
-    ))
-    .await?;
-    let links = || async {
-        let row = db.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT jsonb_agg(jsonb_build_array(variant.id, variant.sku, price.id, price.amount,
-                     item.id, level.id, level.stocked_quantity, image.id, image.media_id, choice.option_id)
-                     ORDER BY variant.id) AS links
-             FROM product_variants variant
-             JOIN prices price ON price.variant_id = variant.id
-             JOIN inventory_items item ON item.variant_id = variant.id
-             JOIN inventory_levels level ON level.inventory_item_id = item.id
-             JOIN product_images image ON image.id = variant.image_id AND image.product_id = variant.product_id
-             JOIN product_variant_attribute_values size ON size.tenant_id = variant.tenant_id
-                 AND size.variant_id = variant.id AND size.attribute_id = $3
-             JOIN product_variant_attribute_value_options choice ON choice.tenant_id = variant.tenant_id
-                 AND choice.value_id = size.id
-             WHERE variant.tenant_id = $1 AND variant.product_id = $2",
-            [tenant.into(), product_id.into(), SIZE.into()],
-        )).await?.ok_or("missing Product collaborator links")?;
-        Ok::<_, Box<dyn Error + Send + Sync>>(row.try_get::<Value>("", "links")?)
-    };
+    attach_variant_images(db, tenant, product_id).await?;
+    let links = || axis_preserved_links(db, tenant, product_id);
     let prior = links().await?;
     assert_eq!(prior.as_array().ok_or("missing SKU links")?.len(), 2);
     let mut removal = SetVariantAxesInput {
@@ -643,6 +633,49 @@ async fn verify_optional_axis_removal(
     );
     assert_eq!(links().await?, prior);
     Ok(())
+}
+
+async fn attach_variant_images(
+    db: &DatabaseConnection, tenant: Uuid, product_id: Uuid,
+) -> TestResult<()> {
+    db.execute_unprepared(&format!(
+        r#"
+        WITH images AS (
+            INSERT INTO product_images (id, product_id, media_id, position)
+            SELECT gen_random_uuid(), product_id, gen_random_uuid(), position
+            FROM product_variants WHERE tenant_id = '{tenant}' AND product_id = '{product_id}'
+            RETURNING id, position
+        )
+        UPDATE product_variants AS variant SET image_id = images.id FROM images
+        WHERE variant.tenant_id = '{tenant}' AND variant.product_id = '{product_id}'
+          AND variant.position = images.position;
+    "#
+    ))
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn axis_preserved_links(
+    db: &DatabaseConnection, tenant: Uuid, product_id: Uuid,
+) -> Result<Value, Box<dyn Error + Send + Sync>> {
+    let row = db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT jsonb_agg(jsonb_build_array(variant.id, variant.sku, price.id, price.amount,
+                 item.id, level.id, level.stocked_quantity, image.id, image.media_id, choice.option_id)
+                 ORDER BY variant.id) AS links
+         FROM product_variants variant
+         JOIN prices price ON price.variant_id = variant.id
+         JOIN inventory_items item ON item.variant_id = variant.id
+         JOIN inventory_levels level ON level.inventory_item_id = item.id
+         JOIN product_images image ON image.id = variant.image_id AND image.product_id = variant.product_id
+         JOIN product_variant_attribute_values size ON size.tenant_id = variant.tenant_id
+             AND size.variant_id = variant.id AND size.attribute_id = $3
+         JOIN product_variant_attribute_value_options choice ON choice.tenant_id = variant.tenant_id
+             AND choice.value_id = size.id
+         WHERE variant.tenant_id = $1 AND variant.product_id = $2",
+        [tenant.into(), product_id.into(), SIZE.into()],
+    )).await?.ok_or("missing Product collaborator links")?;
+    Ok::<_, Box<dyn Error + Send + Sync>>(row.try_get::<Value>("", "links")?)
 }
 
 async fn verify_optional_axis_collision(

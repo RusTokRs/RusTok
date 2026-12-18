@@ -269,6 +269,9 @@ pub fn GridPaginationBar(
             </Show>
         </div>
     }
+    // Keep the footer’s nested resolve future out of the generic DataGrid
+    // instantiated by each consumer.
+    .into_any()
 }
 
 /// Navigation for a server page whose absolute position and total are unknown.
