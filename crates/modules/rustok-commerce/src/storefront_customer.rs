@@ -1,7 +1,25 @@
 //! Storefront identity admission shared by owner-port HTTP and GraphQL adapters.
-use rustok_api::{AuthContext, PortContext, PortError, PortErrorKind};
+use rustok_api::{AuthContext, PortContext, PortError, PortErrorKind, RequestContext};
 use rustok_customer::{CustomerReadPort, CustomerResponse, CustomerUserProjectionRequest};
 use uuid::Uuid;
+
+pub(crate) fn authenticated_customer_context(
+    tenant_id: Uuid,
+    request: &RequestContext,
+    auth: &AuthContext,
+) -> PortContext {
+    let context = PortContext::new(
+        tenant_id.to_string(),
+        auth.port_actor(),
+        &request.locale,
+        &request.correlation_id,
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    match request.channel_slug.as_deref() {
+        Some(channel) => context.with_channel(channel),
+        None => context,
+    }
+}
 
 pub(crate) fn customer_identity_missing(error: &PortError) -> bool {
     error.kind == PortErrorKind::NotFound && error.code == "customer.customer_by_user_not_found"

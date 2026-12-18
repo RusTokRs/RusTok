@@ -210,7 +210,8 @@ for (const marker of [
 
 const graphqlRuntime = read('crates/modules/rustok-commerce/src/graphql_runtime.rs');
 const identity = read('crates/modules/rustok-commerce/src/storefront_customer.rs');
-const selectedIdentity = functionBody(graphqlRuntime, 'read_storefront_customer');
+const selectedIdentity = functionBody(graphqlRuntime, 'selected_customer_read_port');
+requireText(functionBody(graphqlRuntime, 'read_storefront_customer'), 'selected_customer_read_port(ctx)', 'GraphQL identity uses the selected binding');
 requireText(selectedIdentity, 'Some(runtime) => runtime.customer_read_port.clone()', 'mounted Customer owner is authoritative');
 requireText(selectedIdentity, 'inputs.shared_get::<Arc<dyn rustok_customer::CustomerReadPort>>()', 'detached Customer supplied explicitly');
 forbidText(selectedIdentity, 'in_process_customer_read_port', 'no local Customer fallback');

@@ -613,12 +613,7 @@ pub(crate) async fn read_storefront_customer(
             "Customer identity is not in the authenticated tenant",
         ));
     }
-    let port = match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
-        Some(runtime) => runtime.customer_read_port.clone(),
-        None => ctx
-            .data_opt::<GraphqlRuntimeInputs>()
-            .and_then(|inputs| inputs.shared_get::<Arc<dyn rustok_customer::CustomerReadPort>>()),
-    };
+    let port = selected_customer_read_port(ctx);
     crate::storefront_customer::read_authenticated_customer(
         port.as_deref(),
         context,
@@ -626,6 +621,17 @@ pub(crate) async fn read_storefront_customer(
         auth,
     )
     .await
+}
+
+pub(crate) fn selected_customer_read_port(
+    ctx: &Context<'_>,
+) -> Option<Arc<dyn rustok_customer::CustomerReadPort>> {
+    match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        Some(runtime) => runtime.customer_read_port.clone(),
+        None => ctx
+            .data_opt::<GraphqlRuntimeInputs>()
+            .and_then(|inputs| inputs.shared_get::<Arc<dyn rustok_customer::CustomerReadPort>>()),
+    }
 }
 
 pub(crate) fn payment_provider_registry_from_context(ctx: &Context<'_>) -> PaymentProviderRegistry {

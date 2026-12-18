@@ -284,6 +284,7 @@ impl CommerceCheckoutMutation {
             db.clone(),
             event_bus.clone(),
         )
+        .with_customer_read_port(crate::graphql_runtime::selected_customer_read_port(ctx))
         .with_product_catalog_read_runtime(
             crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
                 db.clone(),

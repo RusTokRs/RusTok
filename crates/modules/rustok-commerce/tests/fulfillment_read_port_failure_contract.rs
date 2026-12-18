@@ -1496,6 +1496,7 @@ async fn native_refund_summary_uses_selected_owners_only_after_order_admission()
     let host = HostRuntimeContext::new(db.clone()).with_shared_value(
         CommerceOrderReadRuntime::in_process(order_db, event_bus.clone()),
     );
+    let customer_db = db.clone();
     let runtime = StorefrontCheckoutRuntime::new(db, event_bus).with_host_order_read_port(&host);
     let tenant = tenant_context(tenant_id);
     let request = request_context(tenant_id);
@@ -1509,6 +1510,39 @@ async fn native_refund_summary_uses_selected_owners_only_after_order_admission()
 
     let host = host.with_shared_value(PaymentOrderReadRuntime::new(probe.clone()));
     let runtime = runtime.with_host_payment_ports(&host);
+    let missing_customer =
+        read_storefront_order_refunds(&runtime, &tenant, &request, auth(owner), order.id)
+            .await
+            .expect_err("a local customer record cannot replace an unbound native Customer");
+    assert!(missing_customer.retryable());
+    assert!(probe.calls.lock().unwrap().is_empty());
+
+    let mismatched = Arc::new(StorefrontCustomerOwner {
+        reply: Ok(rustok_customer::CustomerResponse {
+            user_id: Some(stranger),
+            ..customer.clone()
+        }),
+        calls: Mutex::default(),
+    });
+    let invalid_host = host.clone()
+        .with_shared_value::<Arc<dyn rustok_customer::CustomerReadPort>>(mismatched.clone());
+    let denied = read_storefront_order_refunds(
+        &runtime.clone().with_host_customer_read_port(&invalid_host),
+        &tenant, &request, auth(owner), order.id,
+    ).await.expect_err("another user cannot supply the buyer identity");
+    assert!(!denied.retryable());
+    assert!(probe.calls.lock().unwrap().is_empty());
+    {
+        let calls = mismatched.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0.actor.id, owner.to_string());
+        assert_eq!(calls[0].0.tenant_id, tenant_id.to_string());
+        assert_eq!(calls[0].0.correlation_id, request.correlation_id);
+        assert_eq!(calls[0].1, owner);
+    }
+
+    let host = host.with_shared_value(rustok_customer::in_process_customer_read_port(customer_db));
+    let runtime = runtime.with_host_customer_read_port(&host);
     for caller in [auth(stranger), OptionalAuthContext(None)] {
         assert!(
             read_storefront_order_refunds(&runtime, &tenant, &request, caller, order.id)

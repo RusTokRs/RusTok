@@ -286,6 +286,7 @@ async fn storefront_order_complete_checkout_native(
             })?;
         let runtime = StorefrontCheckoutRuntime::new(runtime_ctx.db_clone(), event_bus)
             .with_product_catalog_read_runtime(product_catalog_read_runtime.clone())
+            .with_host_customer_read_port(&runtime_ctx)
             .with_host_pricing_read_port(&runtime_ctx)
             .with_host_region_read_port(&runtime_ctx)
             .with_host_checkout_inventory(&runtime_ctx)
