@@ -47,6 +47,7 @@ const locales = {
 
 const createCategory = process.env.RUSTOK_PRODUCT_AXES_CREATE_CATEGORY;
 const limitedRole = process.env.RUSTOK_PRODUCT_AXES_LIMITED_BROWSER === '1';
+const reloadSharedOption = process.env.RUSTOK_PRODUCT_AXES_SHARED_OPTION_RELOAD === '1';
 const lostReplySync = process.env.RUSTOK_PRODUCT_AXES_LOST_REPLY_SYNC;
 const staleSync = process.env.RUSTOK_PRODUCT_AXES_STALE_SYNC;
 const applyChanges = process.env.RUSTOK_PRODUCT_AXES_APPLY_BROWSER === '1';
@@ -298,59 +299,108 @@ for (const host of ['next', 'leptos'] as const) {
           const sizeId = process.env.RUSTOK_PRODUCT_AXES_CREATE_SIZE!;
           expect(uuid.test(createCategory) && uuid.test(sizeId)).toBe(true);
           expect(draftTitle).toBe(`Sparse browser draft ${caseId}`);
-          await title.fill(draftTitle, { timeout: 15_000 });
-          if (host === 'next') {
-            await page.locator('#product-type').click();
-            await page.getByRole('option', { name: 'Variable (Matrix)', exact: true }).click();
-            await page.locator('#category-select').click();
-            await page.getByRole('option', { name: /^Lamps$/iu }).click();
-            await page.getByRole('group', { name: `${size} (allowed)` })
-              .getByRole('checkbox', { name: 'Use as an axis' }).check();
-          } else {
-            await page.getByRole('button', { name: /Variable|Вариативный/u }).click({ timeout: 12_000 });
-            await page.locator('select').filter({
-              has: page.locator(`option[value="${createCategory}"]`)
-            }).selectOption(createCategory, { timeout: 12_000 });
-            await page.locator('label').filter({
-              has: page.getByText('Add an axis', { exact: true })
-            }).locator('select').selectOption(sizeId, { timeout: 12_000 });
-            await page.getByRole('button', { name: 'Add selected axis', exact: true }).click({ timeout: 12_000 });
+          const optionLabel = host === 'next' ? 'Тестовый размер' : 'Размер из Leptos';
+          const optionCode = host === 'next' ? 'editor-shared-size' : 'leptos-shared-size';
+          const sizeAxis = page.getByRole('group', {
+            name: host === 'next' ? `${size} (allowed)` : sizeId,
+            exact: true
+          });
+          const option = sizeAxis.getByRole('checkbox', { name: optionLabel, exact: true });
+          let optionRequests = 0;
+          let droppedAfterConfirmation = false;
+          if (reloadSharedOption && locale === 'ru') {
+            expect(localLogin).toBe(true);
+            const graphql = host === 'next' ? '/api/rustok/graphql' : '/api/graphql';
+            await page.route(new URL(graphql, url).href, async (route) => {
+              const request = route.request();
+              if (request.method() !== 'POST') return route.fallback();
+              const payload = request.postDataJSON();
+              if (!/\bcreateProductAttributeOption\s*\(/u.test(payload?.query ?? '')) {
+                return route.fallback();
+              }
+              optionRequests += 1;
+              if (optionRequests !== 1 ||
+                  payload.variables?.input?.attributeId !== sizeId ||
+                  payload.variables?.input?.code !== optionCode ||
+                  payload.variables?.locale !== locale ||
+                  !uuid.test(payload.variables?.idempotencyKey ?? '')) {
+                await route.abort();
+                return;
+              }
+              try {
+                const reply = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+                const owner = await reply.json();
+                droppedAfterConfirmation = reply.ok() && !owner.errors?.length &&
+                  owner.data?.createProductAttributeOption === true;
+              } finally {
+                await route.abort();
+              }
+            });
           }
+          const prepareDraft = async (afterReload = false) => {
+            await title.fill(draftTitle, { timeout: 15_000 });
+            if (host === 'next') {
+              await page.locator('#product-type').click();
+              await page.getByRole('option', { name: 'Variable (Matrix)', exact: true }).click();
+              await page.locator('#category-select').click();
+              await page.getByRole('option', { name: /^Lamps$/iu }).click();
+              await page.getByRole('group', { name: `${size} (allowed)` })
+                .getByRole('checkbox', { name: 'Use as an axis' }).check();
+            } else {
+              await page.getByRole('button', { name: /Variable|Вариативный/u }).click({ timeout: 12_000 });
+              await page.locator('select').filter({
+                has: page.locator(`option[value="${createCategory}"]`)
+              }).selectOption(createCategory, { timeout: 12_000 });
+              await page.locator('label').filter({
+                has: page.getByText('Add an axis', { exact: true })
+              }).locator('select').selectOption(sizeId, { timeout: 12_000 });
+              await page.getByRole('button', { name: 'Add selected axis', exact: true }).click({ timeout: 12_000 });
+            }
 
-          const extraSize = page.getByRole('checkbox', { name: copy.extraSize, exact: true });
-          const excludedTuples = page.getByRole('listitem').filter({ hasText: copy.extraSize });
-          await expect(extraSize).toBeChecked();
-          await expect(excludedTuples.first()).toBeVisible();
-          await extraSize.uncheck();
-          await expect(extraSize).not.toBeChecked();
-          await expect(excludedTuples).toHaveCount(0);
+            if (afterReload) await expect(option).toHaveCount(1);
+            if (reloadSharedOption) {
+              // Start a new local selection; never silently include the test's newly shared values.
+              const authored = sizeAxis.getByRole('checkbox', {
+                name: /^(Тестовый размер|Размер из Leptos|editor-shared-size|leptos-shared-size)$/u
+              });
+              for (const checkbox of await authored.all()) await checkbox.uncheck();
+            }
+            const extraSize = page.getByRole('checkbox', { name: copy.extraSize, exact: true });
+            const excludedTuples = page.getByRole('listitem').filter({ hasText: copy.extraSize });
+            await expect(extraSize).toBeChecked();
+            await expect(excludedTuples.first()).toBeVisible();
+            await extraSize.uncheck();
+            await expect(extraSize).not.toBeChecked();
+            await expect(excludedTuples).toHaveCount(0);
 
-          for (const tuple of copy.tuples) {
-            const row = page.getByRole('listitem').filter({ has: page.getByText(tuple, { exact: true }) });
-            const add = row.getByRole('button', { name: new RegExp(`^${copy.addTuple}`, 'u') });
-            await expect(add).toBeEnabled();
-            await add.click();
-            await expect(add).toHaveCount(0);
-          }
+            for (const tuple of copy.tuples) {
+              const row = page.getByRole('listitem').filter({ has: page.getByText(tuple, { exact: true }) });
+              const add = row.getByRole('button', { name: new RegExp(`^${copy.addTuple}`, 'u') });
+              await expect(add).toBeEnabled();
+              await add.click();
+              await expect(add).toHaveCount(0);
+            }
 
-          if (host === 'next') {
-            // The editor starts with one blank SKU so a simple Product can be created.
-            // Once two explicit tuples are chosen, discard the untouched starter row.
-            await page.getByRole('group', { name: 'Selected SKU 1', exact: true })
-              .getByRole('button', { name: 'Remove draft SKU', exact: true }).click();
-            await expect(page.getByRole('group', { name: /^Selected SKU [12]$/u })).toHaveCount(2);
-          } else {
-            await expect(page.getByRole('button', { name: 'Remove draft SKU', exact: true })).toHaveCount(2);
-          }
+            if (host === 'next') {
+              // The editor starts with one blank SKU so a simple Product can be created.
+              // Once two explicit tuples are chosen, discard the untouched starter row.
+              await page.getByRole('group', { name: 'Selected SKU 1', exact: true })
+                .getByRole('button', { name: 'Remove draft SKU', exact: true }).click();
+              await expect(page.getByRole('group', { name: /^Selected SKU [12]$/u })).toHaveCount(2);
+            } else {
+              await expect(page.getByRole('button', { name: 'Remove draft SKU', exact: true })).toHaveCount(2);
+            }
+          };
+          await prepareDraft();
 
-          if ((limitedRole || process.env.RUSTOK_PRODUCT_AXES_AUTHOR_OPTION === '1') &&
+          if ((reloadSharedOption || limitedRole || process.env.RUSTOK_PRODUCT_AXES_AUTHOR_OPTION === '1') &&
               host === 'next' && locale === 'ru') {
             await page.getByRole('group', { name: `${size} (allowed)` })
               .getByRole('button', { name: 'Add shared value' }).click();
             const dialog = page.getByRole('dialog');
             await expect(dialog.getByText(/changes the shared dictionary/u)).toBeVisible();
-            await dialog.getByLabel('Option Label', { exact: false }).fill('Тестовый размер');
-            await dialog.getByLabel('Option Code', { exact: false }).fill('editor-shared-size');
+            await dialog.getByLabel('Option Label', { exact: false }).fill(optionLabel);
+            await dialog.getByLabel('Option Code', { exact: false }).fill(optionCode);
             const submit = () => dialog.getByRole('button', { name: 'Add Option', exact: true }).click();
             const created = page.getByRole('checkbox', { name: 'Тестовый размер', exact: true });
             if (limitedRole) {
@@ -359,29 +409,39 @@ for (const host of ['next', 'leptos'] as const) {
               await expect(cancel).toBeEnabled();
               await cancel.click();
               await expect(created).toHaveCount(0);
+            } else if (reloadSharedOption) {
+              await submit();
+              await expect(dialog.getByRole('button', { name: 'Retry same request' })).toBeEnabled();
             } else {
               await submit();
               await expect(dialog).toHaveCount(0);
               await expect(created).toBeVisible();
               await expect(created).not.toBeChecked();
             }
-            await expect(dialog).toHaveCount(0);
-            await expect(page.getByRole('group', { name: /^Selected SKU [12]$/u })).toHaveCount(2);
+            if (!reloadSharedOption) await expect(dialog).toHaveCount(0);
+            // A modal leaves the draft mounted but hides it from the accessibility tree.
+            await expect(page.getByRole('group', {
+              name: /^Selected SKU [12]$/u,
+              includeHidden: reloadSharedOption
+            })).toHaveCount(2);
           }
 
-          if ((limitedRole || process.env.RUSTOK_PRODUCT_AXES_LEPTOS_AUTHOR_OPTION === '1') &&
+          if ((reloadSharedOption || limitedRole || process.env.RUSTOK_PRODUCT_AXES_LEPTOS_AUTHOR_OPTION === '1') &&
               host === 'leptos' && locale === 'ru') {
             const axis = page.getByRole('group', { name: sizeId, exact: true });
             await axis.getByRole('button', { name: 'Добавить значение в справочник', exact: true }).click();
             await expect(axis.getByText(/Будет изменён общий справочник/u)).toBeVisible();
-            await axis.getByLabel('Название значения', { exact: true }).fill('Размер из Leptos');
-            await axis.getByLabel('Код значения', { exact: true }).fill('leptos-shared-size');
+            await axis.getByLabel('Название значения', { exact: true }).fill(optionLabel);
+            await axis.getByLabel('Код значения', { exact: true }).fill(optionCode);
             const submit = () => axis.getByRole('button', { name: 'Сохранить в справочник', exact: true }).click();
             const created = axis.getByRole('checkbox', { name: 'Размер из Leptos', exact: true });
             if (limitedRole) {
               await expectDictionaryDenied(page, submit);
               await expect(axis.getByRole('alert')).toContainText('Нужны права на справочник');
               await expect(created).toHaveCount(0);
+            } else if (reloadSharedOption) {
+              await submit();
+              await expect(axis.getByRole('button', { name: 'Повторить тот же запрос' })).toBeEnabled();
             } else {
               await submit();
               await expect(created).toBeVisible();
@@ -391,6 +451,18 @@ for (const host of ['next', 'leptos'] as const) {
           }
 
           await expect(title).toHaveValue(draftTitle);
+          if (reloadSharedOption && locale === 'ru') {
+            expect(droppedAfterConfirmation).toBe(true);
+            expect(optionRequests).toBe(1);
+            const refreshed = await page.reload();
+            expect(refreshed?.ok()).toBe(true);
+            // This reads the committed dictionary in a new document. The unsaved
+            // Product document is entered again, not presented as automatically recovered.
+            await expect(title).not.toHaveValue(draftTitle);
+            await prepareDraft(true);
+            await expect(option).not.toBeChecked();
+            expect(optionRequests).toBe(1);
+          }
           await page.getByRole('button', {
             name: host === 'next' ? 'Create Product' : copy.saveDraft,
             exact: true

@@ -810,8 +810,14 @@ regression test exercised the Product owner ports with `products:read`
 and `products:create`, without `products:manage`. It saved a draft with
 two SKUs and rejected option creation without inserting a dictionary row.
 The same option request succeeded once the context included
-`products:manage`. This verifies the owner boundary; a signed-in
-limited-role browser scenario remains open on both admin hosts.
+`products:manage`. The follow-up Chromium run started from `52e133e605`
+and passed all four signed-in Manager scenarios across Next and Leptos.
+The English controls saved drafts; the Russian scenarios received the
+explicit permission denial, then saved their drafts with the same titles
+and two selected SKUs. PostgreSQL confirmed the exact allowed Size values
+and SKU tuples on all four drafts and that the shared Size dictionary
+still held exactly its three original options. This does not verify draft
+or pending-write recovery across reload.
 
 ### 4. Bring mobile selection to parity (deferred)
 

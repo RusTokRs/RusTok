@@ -35,6 +35,10 @@ pub(super) async fn verify(
     let lost_reply = std::env::var("RUSTOK_PRODUCT_AXES_LOST_REPLY_BROWSER").as_deref() == Ok("1");
     let create_sparse = std::env::var("RUSTOK_PRODUCT_AXES_CREATE_BROWSER").as_deref() == Ok("1");
     let limited = std::env::var("RUSTOK_PRODUCT_AXES_LIMITED_BROWSER").as_deref() == Ok("1");
+    let shared_reload = std::env::var("RUSTOK_PRODUCT_AXES_SHARED_OPTION_RELOAD").as_deref() == Ok("1");
+    if shared_reload && (!create_sparse || limited) {
+        return Err("Shared option reload requires the authorized sparse creation fixture".into());
+    }
     if limited && !create_sparse {
         return Err("The limited Product role scenario requires sparse creation mode".into());
     }
@@ -391,6 +395,24 @@ pub(super) async fn verify(
             for (color, size) in [(RED, SMALL), (BLUE, LARGE)] {
                 assert!(tuples.contains(&json!({ (COLOR.to_string()): color, (SIZE.to_string()): size })),
                     "{case}: missing selected SKU tuple");
+            }
+        }
+        if shared_reload {
+            for (enabled, code, label) in [
+                (run_next, "editor-shared-size", "Тестовый размер"),
+                (run_leptos, "leptos-shared-size", "Размер из Leptos"),
+            ] {
+                if !enabled { continue; }
+                let rows = db.query_all_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT t.label FROM product_attribute_options o
+                     JOIN product_attribute_option_translations t ON t.option_id = o.id
+                     WHERE o.tenant_id = $1 AND o.attribute_id = $2 AND o.code = $3
+                       AND t.locale = 'ru' AND o.archived_at IS NULL",
+                    [tenant.into(), SIZE.into(), code.into()],
+                )).await?;
+                assert_eq!(rows.len(), 1, "{code}: exactly one committed localized option");
+                assert_eq!(rows[0].try_get::<String>("", "label")?, label);
             }
         }
         if limited {
