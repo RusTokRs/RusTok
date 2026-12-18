@@ -10,7 +10,7 @@ use rustok_fulfillment::{
 };
 use rustok_test_utils::db::setup_test_db;
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
-use sea_orm_migration::SchemaManager;
+use sea_orm_migration::{MigrationTrait, SchemaManager};
 use std::str::FromStr;
 use uuid::Uuid;
 
@@ -22,9 +22,10 @@ async fn setup() -> (
 ) {
     let db = setup_test_db().await;
     support::ensure_fulfillment_schema(&db).await;
-    rustok_outbox::migration::create_owner_operation_receipts_table(&SchemaManager::new(&db))
+    rustok_outbox::SysEventsMigration
+        .up(&SchemaManager::new(&db))
         .await
-        .expect("owner operation receipt schema should be created");
+        .expect("owner operation receipts and durable Outbox clock must be present");
     let port = in_process_shipping_option_admin_command_port(db.clone());
     (
         db,
