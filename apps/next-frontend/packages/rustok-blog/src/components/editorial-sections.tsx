@@ -102,9 +102,17 @@ function EditorialCard({ post, locale, indexHref, featured = false, wide = false
   post: BlogEditorialPost; locale: string; indexHref: string; featured?: boolean; wide?: boolean; list?: boolean;
   showAuthor: boolean; showPublicationDate: boolean; showExcerpt: boolean;
 }) {
-  const href = post.slug ? `/${locale}/blog/${encodeURIComponent(post.slug)}` : null;
+  const href = post.slug?.trim() ? `/${locale}/blog/${encodeURIComponent(post.slug)}` : null;
   const author = showAuthor ? post.authorProfile?.displayName.trim() : null;
   const publishedDate = showPublicationDate ? formatBlogPublicationDate(post.publishedAt, locale) : null;
+  const cover = post.featuredImageUrl ? (
+    <Image src={post.featuredImageUrl} alt="" width={800} height={450} unoptimized
+      className={list
+        ? "aspect-video h-full w-full object-cover sm:aspect-auto"
+        : wide
+          ? "aspect-video w-full object-cover md:aspect-[21/9]"
+          : "aspect-video h-full w-full object-cover"} />
+  ) : null;
   return (
     <article className={featured && post.featuredImageUrl
       ? wide
@@ -113,14 +121,12 @@ function EditorialCard({ post, locale, indexHref, featured = false, wide = false
       : list && post.featuredImageUrl
         ? "overflow-hidden rounded-2xl border border-border bg-card sm:grid sm:grid-cols-[12rem_minmax(0,1fr)]"
         : "overflow-hidden rounded-2xl border border-border bg-card"}>
-      {post.featuredImageUrl && (
-        <Image src={post.featuredImageUrl} alt="" width={800} height={450} unoptimized
-          className={list
-            ? "aspect-video h-full w-full object-cover sm:aspect-auto"
-            : wide
-              ? "aspect-video w-full object-cover md:aspect-[21/9]"
-              : "aspect-video h-full w-full object-cover"} />
-      )}
+      {cover && href ? (
+        <Link href={href} prefetch={false} aria-label={post.title} lang={post.effectiveLocale}
+          className="grid min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary">
+          {cover}
+        </Link>
+      ) : cover}
       <div lang={post.effectiveLocale} className={featured ? "space-y-3 p-6 md:p-10" : "space-y-2 p-4"}>
         {post.categoryName && (
           <p className="text-xs font-semibold uppercase tracking-wide text-primary">
@@ -133,7 +139,7 @@ function EditorialCard({ post, locale, indexHref, featured = false, wide = false
           </p>
         )}
         <h3 className={featured ? "text-3xl font-bold tracking-tight" : "text-lg font-semibold"}>
-          {href ? <Link href={href} className="hover:underline">{post.title}</Link> : post.title}
+          {href ? <Link href={href} className="hover:underline focus-visible:underline">{post.title}</Link> : post.title}
         </h3>
         {(author || publishedDate) && (
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">

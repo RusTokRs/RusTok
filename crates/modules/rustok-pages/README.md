@@ -476,12 +476,13 @@ the page to apply the setting; it does not change the archive or article pages.
 In **Latest articles**, **Card layout** switches between a responsive grid
 (the default) and a one-column list. It does not affect article order or filters.
 In **Editor’s pick**, **Cover placement** can put the same article cover above
-the text instead of beside it. A story without a cover still renders as text.
+the text instead of beside it. In both story blocks, the cover and title open
+the same article; the category still opens its archive. A story without a cover
+still renders as text.
 In either story block, **Article excerpt** can hide the existing summary from
 its cards after publishing. It does not edit the article or affect its archive.
-The embedded and
-standalone search forms still
-search the whole Blog. From an article, **Back to all articles** opens the
+The embedded search form still searches the whole Blog. From an article,
+**Back to all articles** opens the
 archive on the locale's configured Blog index. Article URLs stay unchanged.
 Archive links retain the archive when readers clear filters, return to the
 first page, or select the default layout again.

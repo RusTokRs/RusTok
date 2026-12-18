@@ -334,6 +334,7 @@ fn EditorialCard(
     let href = post
         .slug
         .as_deref()
+        .filter(|slug| !slug.trim().is_empty())
         .map(|slug| core::module_href(&article_base, &core::percent_encode(slug)));
     let category_href = post.category_id.as_deref()
         .filter(|id| !id.is_empty())
@@ -346,6 +347,26 @@ fn EditorialCard(
         core::editorial::format_publication_date(&date_time, &locale)
             .map(|label| (date_time, label))
     });
+    let cover = post.featured_image_url.map(|url| {
+        let image = view! {
+            <img src=url alt="" loading="lazy" class=if list {
+                "aspect-video h-full w-full object-cover sm:aspect-auto"
+            } else if wide {
+                "aspect-video w-full object-cover md:aspect-[21/9]"
+            } else {
+                "aspect-video h-full w-full object-cover"
+            } />
+        };
+        match href.clone() {
+            Some(href) => view! {
+                <a href=href aria-label=post.title.clone() lang=post.effective_locale.clone()
+                    class="grid min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary">
+                    {image}
+                </a>
+            }.into_any(),
+            None => image.into_any(),
+        }
+    });
     view! {
         <article class=if has_cover && !wide {
             "overflow-hidden rounded-3xl border border-border bg-card md:grid md:grid-cols-2"
@@ -356,15 +377,7 @@ fn EditorialCard(
         } else {
             "overflow-hidden rounded-2xl border border-border bg-card"
         }>
-            {post.featured_image_url.map(|url| view! {
-                <img src=url alt="" loading="lazy" class=if list {
-                    "aspect-video h-full w-full object-cover sm:aspect-auto"
-                } else if wide {
-                    "aspect-video w-full object-cover md:aspect-[21/9]"
-                } else {
-                    "aspect-video h-full w-full object-cover"
-                } />
-            })}
+            {cover}
             <div class=if featured { "space-y-3 p-6 md:p-10" } else { "space-y-2 p-4" } lang=post.effective_locale>
                 {post.category_name.map(|name| view! {
                     <p class="text-xs font-semibold uppercase tracking-wide text-primary">
@@ -378,7 +391,7 @@ fn EditorialCard(
                 })}
                 <h3 class=if featured { "text-3xl font-bold tracking-tight" } else { "text-lg font-semibold" }>
                     {match href {
-                        Some(href) => view! { <a class="hover:underline" href=href>{post.title}</a> }.into_any(),
+                        Some(href) => view! { <a class="hover:underline focus-visible:underline" href=href>{post.title}</a> }.into_any(),
                         None => post.title.into_any(),
                     }}
                 </h3>
@@ -395,5 +408,80 @@ fn EditorialCard(
                 })}
             </div>
         </article>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render_card(
+        slug: Option<&str>,
+        cover: Option<&str>,
+        featured: bool,
+        wide: bool,
+        list: bool,
+    ) -> String {
+        let post = BlogPostListItem {
+            id: "42".into(),
+            title: "Article title".into(),
+            effective_locale: "en".into(),
+            slug: slug.map(str::to_owned),
+            excerpt: None,
+            status: "published".into(),
+            published_at: None,
+            tags: Vec::new(),
+            featured_image_url: cover.map(str::to_owned),
+            author_profile: None,
+            category_id: Some("category-42".into()),
+            category_name: Some("Topic".into()),
+        };
+        Owner::new().with(|| {
+            view! {
+                <EditorialCard post=post locale="ru".to_owned()
+                    article_base="/ru/blog".to_owned() index_href="/ru/stati".to_owned()
+                    byline=EditorialByline { show_author: false, show_date: false }
+                    featured=featured wide=wide list=list />
+            }
+            .to_html()
+        })
+    }
+
+    #[test]
+    fn cover_opens_same_article_as_title_in_every_editorial_layout() {
+        let article_href = r#"href="/ru/blog?slug=story%20slug""#;
+        for (featured, wide, list) in [
+            (true, false, false),
+            (true, true, false),
+            (false, false, false),
+            (false, false, true),
+        ] {
+            let html = render_card(Some("story slug"), Some("/cover.jpg"), featured, wide, list);
+            assert_eq!(html.matches(article_href).count(), 2, "{html}");
+            let (cover_link, after) = html.split_once("</a>").expect("cover is the first link");
+            assert!(cover_link.contains(article_href), "{cover_link}");
+            assert!(
+                cover_link.contains(r#"aria-label="Article title""#),
+                "{cover_link}"
+            );
+            assert!(cover_link.contains(r#"lang="en""#), "{cover_link}");
+            assert!(cover_link.contains("<img"), "{cover_link}");
+            assert!(
+                after.contains(r#"href="/ru/stati?view=archive&amp;category=category-42""#),
+                "{after}"
+            );
+        }
+    }
+
+    #[test]
+    fn editorial_card_has_no_empty_cover_link() {
+        let no_cover = render_card(Some("story"), None, true, false, false);
+        assert!(!no_cover.contains("<img"), "{no_cover}");
+        assert!(!no_cover.contains("aria-label"), "{no_cover}");
+        assert_eq!(no_cover.matches(r#"href="/ru/blog?slug=story""#).count(), 1);
+        let no_slug = render_card(None, Some("/cover.jpg"), false, false, true);
+        assert!(no_slug.contains("<img"), "{no_slug}");
+        assert!(!no_slug.contains(r#"href="/ru/blog"#), "{no_slug}");
+        assert!(!no_slug.contains("aria-label"), "{no_slug}");
     }
 }
