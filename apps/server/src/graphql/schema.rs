@@ -71,7 +71,8 @@ use rustok_rbac::graphql::{
 };
 #[cfg(feature = "mod-forum")]
 use rustok_search::graphql::ForumSearchProjectionReconciliationQuery;
-use rustok_search::graphql::{SearchGraphqlRateLimiterHandle, SearchMutationRoot, SearchQueryRoot};
+use rustok_search::graphql::{SearchMutationRoot, SearchQueryRoot};
+use rustok_search::storefront_rate_limit::SearchRateLimiterHandle;
 
 /// Slugs used for runtime `tenant_modules.is_enabled()` guards.
 pub mod module_slug {
@@ -149,7 +150,7 @@ pub struct GraphqlSchemaDependencies {
     pub stop_handle: StopHandle,
     pub rbac_role_writer: RbacGraphqlRoleWriterHandle,
     pub rbac_module_availability: Option<RbacModuleAvailabilityHandle>,
-    pub search_rate_limiter: Option<SearchGraphqlRateLimiterHandle>,
+    pub search_rate_limiter: Option<SearchRateLimiterHandle>,
     pub auth_rate_limiter: Option<AuthGraphqlRateLimiterHandle>,
     #[cfg(feature = "mod-blog")]
     pub blog_rate_limiter: Option<BlogGraphqlRateLimiterHandle>,

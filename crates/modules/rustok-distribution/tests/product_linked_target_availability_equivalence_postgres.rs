@@ -649,6 +649,12 @@ async fn run_product_search_catalog_evidence(
         ))
         .await?;
 
+    // Host composition uses the work connection for both owner projection
+    // and ranking. Its isolated schema must also expose public pg_trgm.
+    database.work.execute_unprepared(&format!(
+        r#"SET search_path TO "{}", public"#, database.schema_name,
+    )).await?;
+
     let retired = database
         .query
         .query_one_raw(Statement::from_string(
@@ -1710,7 +1716,39 @@ async fn run_product_search_catalog_evidence(
         )).await?.ok_or("missing Beta document count")?;
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(row.try_get::<i64>("", "copies")?)
     };
-    assert_eq!(rebuild_named("beta", "en").await?.present, 19);
+    let pilot_scope = rustok_search::product_channel_projection::ProductChannelProjectionScope {
+        tenant_id: TENANT_ID,
+        channel_id: CHANNEL_B_ID,
+        channel_slug: "beta".into(),
+        locale: "en".into(),
+    };
+    use rustok_distribution::product_search::{ProductCatalogPilotEnrollment, configure_product_catalog_pilot};
+    use rustok_search::storefront_product_catalog::SharedStorefrontProductCatalogSearch;
+    use rustok_search::product_channel_projection::{NamedProductSearchEventListener, is_product_channel_scope_enrolled};
+    let mut host_pilot = ModuleRuntimeExtensions::default();
+    let mut public_audience = rustok_search::SearchAudienceRegistry::new();
+    public_audience.declare_public("commerce")?;
+    host_pilot.insert(public_audience);
+    assert!(configure_product_catalog_pilot(&mut host_pilot, &database.work, pilot_scope.clone()).is_err());
+    host_pilot.insert(extensions.get::<ProductCatalogReadRuntime>().unwrap().clone());
+    configure_product_catalog_pilot(&mut host_pilot, &database.work, pilot_scope.clone())?;
+    assert!(host_pilot.contains::<NamedProductSearchEventListener>());
+    assert!(configure_product_catalog_pilot(&mut host_pilot, &database.work, pilot_scope.clone()).is_err());
+    let enrollment = host_pilot.get::<Arc<ProductCatalogPilotEnrollment>>().unwrap();
+    assert!(!is_product_channel_scope_enrolled(&database.query, &pilot_scope).await?);
+    enrollment.ensure_enrolled().await?;
+    assert!(is_product_channel_scope_enrolled(&database.query, &pilot_scope).await?);
+    let generation = || async {
+        let row = database.query.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres, "SELECT generation FROM search_product_channel_scopes WHERE tenant_id = $1 AND channel_id = $2 AND locale = 'en'",
+            [TENANT_ID.into(), CHANNEL_B_ID.into()],
+        )).await?.ok_or("missing Beta generation")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(row.try_get::<i64>("", "generation")?)
+    };
+    let first_generation = generation().await?;
+    enrollment.ensure_enrolled().await?;
+    assert_eq!(generation().await?, first_generation);
+    let provider = host_pilot.get::<SharedStorefrontProductCatalogSearch>().unwrap().clone();
     assert_eq!(beta_en_count().await?, 19);
     let complete_budgeted = |terms: &str, offset, limit, commerce, candidates| search_named_product_catalog(
         &engine, axis_catalog.clone(), module_read.clone(),
@@ -1733,12 +1771,9 @@ async fn run_product_search_catalog_evidence(
     let complete = |terms: &str, offset, limit| {
         complete_with(terms, offset, limit, NamedProductCommerceFilter::default())
     };
-    use rustok_distribution::product_search::{ProductSearchPilotQuery, search_pilot_product_catalog};
-    let pilot_scope = rustok_search::product_channel_projection::ProductChannelProjectionScope {
-        tenant_id: TENANT_ID,
-        channel_id: CHANNEL_B_ID,
-        channel_slug: "beta".into(),
-        locale: "en".into(),
+    use rustok_distribution::product_search::{
+        ProductSearchPilotQuery, StorefrontProductSearchUnavailable, search_pilot_product_catalog,
+        search_storefront_product_pilot,
     };
     let pilot_request = rustok_api::RequestContext {
         tenant_id: TENANT_ID,
@@ -1749,20 +1784,37 @@ async fn run_product_search_catalog_evidence(
         locale: "en".into(),
         correlation_id: "named-search-pilot".into(),
     };
+    let pilot_input = |text: &str, offset| ProductSearchPilotQuery {
+        text: text.into(),
+        offset,
+        limit: 1,
+        axis_pairs: vec![],
+        facet_axes: vec![color],
+        in_stock_only: false,
+        base_price: None,
+    };
+    let mut registry = rustok_search::SearchAudienceRegistry::new();
+    registry.declare_public("commerce")?;
+    let storefront = |registry: Option<&rustok_search::SearchAudienceRegistry>, text, offset| {
+        let registry = registry.cloned();
+        let input = pilot_input(text, offset);
+        let engine = &engine;
+        let channel = module_read.clone();
+        let catalog = axis_catalog.clone();
+        let scope = &pilot_scope;
+        let request = &pilot_request;
+        async move {
+            search_storefront_product_pilot(
+                engine, catalog, channel, registry.as_ref(), Some(scope), request, input,
+            ).await
+        }
+    };
     let pilot = |enabled: bool, request: rustok_api::RequestContext, text: &str, offset| {
         let scope = enabled.then_some(&pilot_scope);
         let engine = &engine;
         let axis_catalog = axis_catalog.clone();
         let module_read = module_read.clone();
-        let input = ProductSearchPilotQuery {
-            text: text.into(),
-            offset,
-            limit: 1,
-            axis_pairs: vec![],
-            facet_axes: vec![color],
-            in_stock_only: false,
-            base_price: None,
-        };
+        let input = pilot_input(text, offset);
         async move {
             search_pilot_product_catalog(engine, axis_catalog, module_read, scope, &request, input).await
         }
@@ -1783,6 +1835,138 @@ async fn run_product_search_catalog_evidence(
     assert_eq!((rehearsal.total, rehearsal.items[0].id), (1, late));
     assert_eq!(axis_buckets(&rehearsal, color), BTreeSet::from([(red, 1)]));
     assert_eq!(pilot(true, pilot_request.clone(), "not-in-the-catalog", 0).await?.total, 0);
+
+    assert!(matches!(storefront(None, "specialneedle", 0).await, Err(StorefrontProductSearchUnavailable)));
+    let safe = storefront(Some(&registry), "specialneedle", 0).await
+        .map_err(|error| std::io::Error::other(format!("storefront pilot hit: {error}")))?;
+    assert_eq!((safe.total, safe.items[0].id), (1, late));
+    assert_eq!(safe.items[0].url, format!("/store/products/{late}"));
+    assert_eq!(safe.axis_facets.len(), 1);
+    assert_eq!(safe.axis_facets[0].name, format!("axis:{color}"));
+    assert_eq!(safe.axis_facets[0].buckets[0].value, red.to_string());
+    assert_eq!(safe.axis_facets[0].buckets[0].count, 1);
+    let serialized = serde_json::to_value(safe)?;
+    assert_eq!(serialized["items"][0].as_object().unwrap().len(), 3);
+    assert_eq!(storefront(Some(&registry), "not-in-the-catalog", 0).await?.total, 0);
+
+    // Exercise the actual GraphQL field with the composed PostgreSQL provider.
+    // Supply the same effective module policy port used by a serving host.
+    use async_graphql::{EmptyMutation, EmptySubscription, Schema};
+    use rustok_api::module_policy::{
+        ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError, SharedModuleEffectivePolicyReader,
+    };
+    use rustok_search::graphql::SearchQueryRoot;
+    struct PilotTestPolicy(bool);
+    #[async_trait::async_trait]
+    impl ModuleEffectivePolicyReader for PilotTestPolicy {
+        async fn resolve(&self, tenant_id: Uuid) -> Result<rustok_api::ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            assert_eq!(tenant_id, TENANT_ID);
+            Ok(rustok_api::ModuleEffectivePolicyView {
+                policy_revision: "catalog-test".into(),
+                decisions: vec![rustok_api::ModuleEffectivePolicyDecisionView {
+                    module_slug: "search".into(),
+                    enabled: self.0,
+                    selection_source: if self.0 {
+                        rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault
+                    } else {
+                        rustok_api::ModuleEffectivePolicySelectionSource::Disabled
+                    },
+                    policy_revision: "catalog-test".into(),
+                    denial_reasons: vec![],
+                }],
+            })
+        }
+    }
+    struct PilotTestLimiter(bool);
+    #[async_trait::async_trait]
+    impl rustok_search::storefront_rate_limit::SearchRateLimiter for PilotTestLimiter {
+        fn namespace(&self) -> &str { "search-catalog-test" }
+
+        async fn check_rate_limit(&self, key: &str) -> Result<(), rustok_search::storefront_rate_limit::SearchRateLimitError> {
+            assert_eq!(key, format!("tenant:{TENANT_ID}:storefront_search:anonymous"));
+            use rustok_search::storefront_rate_limit::{SearchRateLimitError, SearchRateLimitExceeded};
+            if self.0 {
+                Ok(())
+            } else {
+                Err(SearchRateLimitError::Exceeded(SearchRateLimitExceeded {
+                    limit: 1, retry_after: 5,
+                }))
+            }
+        }
+    }
+    let pilot_tenant = rustok_api::TenantContext {
+        id: TENANT_ID, name: "Catalog".into(), slug: "catalog".into(),
+        domain: None, settings: serde_json::json!({}), default_locale: "en".into(),
+        is_active: true,
+    };
+    let native_host = rustok_api::HostRuntimeContext::new(database.query.clone())
+        .with_shared_value(provider.clone())
+        .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(PilotTestPolicy(true))))
+        .with_shared_value(rustok_search::storefront_rate_limit::SearchRateLimiterHandle(Arc::new(PilotTestLimiter(true))))
+        .with_shared_value(registry.clone());
+    let native = |terms: &str, offset| {
+        let input = rustok_search::storefront_product_catalog::normalize_catalog_query(
+            terms.into(), Some(12), Some(offset), vec![], vec![color.to_string()], false,
+        ).unwrap();
+        rustok_search::storefront_product_catalog::execute_native_catalog_search(
+            &native_host, &pilot_tenant, &pilot_request, None, input,
+        )
+    };
+    let graphql = |installed: bool, enabled: bool, quota: Option<bool>| {
+        let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
+        if installed {
+            extensions.insert(provider.clone());
+        }
+        let host = rustok_api::HostRuntimeContext::new(database.query.clone())
+            .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(PilotTestPolicy(enabled))));
+        let mut schema = Schema::build(SearchQueryRoot, EmptyMutation, EmptySubscription)
+            .data(Arc::new(extensions))
+            .data(rustok_api::graphql::GraphqlRuntimeInputs::new(host))
+            .data(registry.clone())
+            .data(pilot_tenant.clone())
+            .data(pilot_request.clone());
+        if let Some(allow) = quota {
+            schema = schema.data(rustok_search::storefront_rate_limit::SearchRateLimiterHandle(
+                Arc::new(PilotTestLimiter(allow)),
+            ));
+        }
+        schema.finish()
+    };
+    let catalog_operation = |text: &str, offset| format!(
+        r#"{{ storefrontProductCatalogSearch(input: {{query: "{text}", offset: {offset}, facetAxes: ["{color}"]}}) {{
+            total items {{ id title url }} axisFacets {{ name buckets {{ value count }} }}
+        }} }}"#
+    );
+    let no_partial = |scenario: &str, response: async_graphql::Response| {
+        assert_eq!(response.errors.len(), 1, "{scenario}: {:?}", response.data);
+        assert!(response.data.into_json().unwrap()["storefrontProductCatalogSearch"].is_null());
+    };
+    no_partial("provider absent", graphql(false, true, Some(true)).execute(catalog_operation("specialneedle", 0)).await);
+    no_partial("module disabled", graphql(true, false, Some(true)).execute(catalog_operation("specialneedle", 0)).await);
+    no_partial("limiter absent", graphql(true, true, None).execute(catalog_operation("specialneedle", 0)).await);
+    no_partial("quota exceeded", graphql(true, true, Some(false)).execute(catalog_operation("specialneedle", 0)).await);
+    let catalog_schema = graphql(true, true, Some(true));
+    let response = catalog_schema.execute(catalog_operation("specialneedle", 0)).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json()?;
+    let page = &data["storefrontProductCatalogSearch"];
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["id"], late.to_string());
+    assert_eq!(page["items"][0]["url"], format!("/store/products/{late}"));
+    assert_eq!(page["axisFacets"][0]["buckets"][0]["value"], red.to_string());
+    assert_eq!(page["axisFacets"][0]["buckets"][0]["count"], 1);
+    let native_page = native("specialneedle", 0).await
+        .map_err(|error| std::io::Error::other(format!("composed native hit: {error}")))?;
+    assert_eq!(native_page.total, page["total"].as_u64().unwrap());
+    assert_eq!(native_page.items[0].id.to_string(), page["items"][0]["id"]);
+    assert_eq!(native_page.items[0].url, page["items"][0]["url"]);
+    assert_eq!(native_page.axis_facets[0].buckets[0].value, page["axisFacets"][0]["buckets"][0]["value"]);
+    assert_eq!(native("not-in-the-catalog", 0).await
+        .map_err(|error| std::io::Error::other(format!("composed native zero: {error}")))?.total, 0);
+    let response = catalog_schema.execute(catalog_operation("not-in-the-catalog", 0)).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(response.data.into_json()?["storefrontProductCatalogSearch"]["total"], 0);
+    no_partial("negative offset", catalog_schema.execute(catalog_operation("specialneedle", -1)).await);
 
     let unique = complete("specialneedle", 0, 1).await?;
     assert_eq!(unique.total, 1);
@@ -1838,6 +2022,12 @@ async fn run_product_search_catalog_evidence(
         pilot(true, pilot_request.clone(), "specialneedle", 0).await,
         Err(NamedProductSearchError::ProjectionNotCurrent)
     ));
+    assert!(matches!(
+        storefront(Some(&registry), "specialneedle", 0).await,
+        Err(StorefrontProductSearchUnavailable)
+    ));
+    no_partial("missing copy", catalog_schema.execute(catalog_operation("specialneedle", 0)).await);
+    assert!(matches!(native("specialneedle", 0).await, Err(StorefrontProductSearchUnavailable)));
     assert_eq!(rustok_distribution::product_search::reindex_named_product_search_batch(
         &database.work, axis_catalog.clone(), module_read.clone(),
         context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID, &[late],
@@ -2212,9 +2402,34 @@ async fn run_product_search_catalog_evidence(
             Err(NamedProductSearchError::ProductBudgetExceeded)));
     }
     assert!(matches!(
-        pilot(true, pilot_request, "not-in-the-catalog", 50).await,
+        pilot(true, pilot_request.clone(), "not-in-the-catalog", 50).await,
         Err(NamedProductSearchError::ProductBudgetExceeded)
     ));
+    assert!(matches!(
+        storefront(Some(&registry), "not-in-the-catalog", 50).await,
+        Err(StorefrontProductSearchUnavailable)
+    ));
+    no_partial("product budget", catalog_schema.execute(catalog_operation("not-in-the-catalog", 50)).await);
+    assert!(matches!(native("not-in-the-catalog", 50).await, Err(StorefrontProductSearchUnavailable)));
+    // Simulate a first enrollment attempt for this exact over-budget scope.
+    // Existing batch copies are not an enrollment proof and must survive rollback.
+    let set_managed_slug = |slug: Option<String>| database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE search_product_channel_scopes SET managed_slug = $3
+         WHERE tenant_id = $1 AND channel_id = $2 AND locale = 'en'",
+        [TENANT_ID.into(), CHANNEL_B_ID.into(), slug.into()],
+    ));
+    let before_overflow = beta_en_count().await?;
+    let before_generation = generation().await?;
+    set_managed_slug(None).await?;
+    let overflow = enrollment.ensure_enrolled().await
+        .expect_err("overflow cannot enroll a partial corpus");
+    assert!(matches!(&overflow, rustok_core::Error::Validation(message) if message.contains("512")), "{overflow:?}");
+    assert!(!is_product_channel_scope_enrolled(&database.query, &pilot_scope).await?);
+    assert_eq!(beta_en_count().await?, before_overflow);
+    assert_eq!(generation().await?, before_generation);
+    set_managed_slug(Some("beta".into())).await?;
+
     // Extend the already-visible 513 Products to exactly 1,024. The default
     // still refuses; the explicit internal budget must verify all 11 batches.
     let extended_range = other_channel_range.replace("000000001393", "000000001905");
@@ -2303,6 +2518,20 @@ async fn run_product_search_catalog_evidence(
     assert!(rebuild_named("old-beta", "en").await.is_err());
     assert_eq!(beta_en_count().await?, 19);
     assert_eq!(rebuild_named("beta", "fr").await?.present, 1);
+    let fr_generation = || async {
+        let row = database.query.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres, "SELECT generation FROM search_product_channel_scopes WHERE tenant_id = $1 AND channel_id = $2 AND locale = 'fr'",
+            [TENANT_ID.into(), CHANNEL_B_ID.into()],
+        )).await?.ok_or("missing French generation")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(row.try_get::<i64>("", "generation")?)
+    };
+    let en_before = generation().await?;
+    let fr_before = fr_generation().await?;
+    host_pilot.get::<NamedProductSearchEventListener>().unwrap().0.handle(&envelope(
+        DomainEvent::ProductUpdated { product_id: PRODUCT_A_ID },
+    )).await?;
+    assert!(generation().await? > en_before);
+    assert_eq!(fr_generation().await?, fr_before);
     let beta_ranked = |minimum_minor| search_named_product_catalog(
         &engine, axis_catalog.clone(), module_read.clone(), context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID,
         NamedProductSearchInput {

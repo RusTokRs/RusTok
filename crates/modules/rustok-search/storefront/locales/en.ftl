@@ -44,3 +44,12 @@ search-suggestions-open = Open
 search-suggestions-search = Search
 search-suggestions-title = Suggestions
 search-title = Search across published content and catalog
+
+search-catalog-title = Search products
+search-catalog-query = Product query
+search-catalog-inStock = In stock
+search-catalog-total = Products found
+search-catalog-options = Product options
+search-catalog-previous = Previous page
+search-catalog-next = Next page
+search-catalog-loading = Searching…

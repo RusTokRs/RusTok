@@ -24,7 +24,10 @@ use super::types::{
     SearchFilterPresetPayload, SearchFilterPresetsInput, SearchPreviewInput, SearchPreviewPayload,
     SearchSettingsPayload, SearchSuggestionPayload, SearchSuggestionsInput,
 };
-use super::{SearchGraphqlRateLimitError, SearchGraphqlRateLimiterHandle};
+use crate::storefront_rate_limit::{
+    STOREFRONT_SEARCH_SURFACE, TRUSTED_CLIENT_IP_HEADER, SearchRateLimitError,
+    SearchRateLimiterHandle, storefront_rate_limit_key,
+};
 
 #[derive(Default)]
 pub struct SearchQueryRoot;
@@ -40,7 +43,6 @@ const DEFAULT_SUGGESTIONS_LIMIT: usize = 6;
 const MAX_SUGGESTIONS_LIMIT: usize = 10;
 const SEARCH_PREVIEW_SURFACE: &str = "search_preview";
 const ADMIN_GLOBAL_SEARCH_SURFACE: &str = "admin_global_search";
-const STOREFRONT_SEARCH_SURFACE: &str = "storefront_search";
 const STOREFRONT_SUGGESTIONS_SURFACE: &str = "storefront_search_suggestions";
 /// Returned when the host did not compose the Search audience registry. Storefront
 /// reads refuse to run instead of degrading to "nothing is gated".
@@ -534,6 +536,15 @@ impl SearchQueryRoot {
         .await
     }
 
+    /// Exact opt-in Product catalog search, separate from mixed-source Search.
+    async fn storefront_product_catalog_search(
+        &self,
+        ctx: &Context<'_>,
+        input: super::product_catalog::StorefrontProductCatalogSearchInput,
+    ) -> Result<super::product_catalog::StorefrontProductCatalogSearchPayload> {
+        super::product_catalog::execute(ctx, input).await
+    }
+
     /// Returns public storefront suggestions and autocomplete candidates.
     async fn storefront_search_suggestions(
         &self,
@@ -988,7 +999,7 @@ pub async fn enforce_public_search_rate_limit(ctx: &Context<'_>) -> Result<()> {
 }
 
 async fn enforce_storefront_rate_limit(ctx: &Context<'_>, surface: &'static str) -> Result<()> {
-    let Some(shared) = ctx.data_opt::<SearchGraphqlRateLimiterHandle>() else {
+    let Some(shared) = ctx.data_opt::<SearchRateLimiterHandle>() else {
         return Ok(());
     };
 
@@ -1004,7 +1015,7 @@ async fn enforce_storefront_rate_limit(ctx: &Context<'_>, surface: &'static str)
             metrics::record_search_rate_limit_outcome(surface, shared.0.namespace(), "allowed");
             Ok(())
         }
-        Err(SearchGraphqlRateLimitError::Exceeded(exceeded)) => {
+        Err(SearchRateLimitError::Exceeded(exceeded)) => {
             metrics::record_rate_limit_exceeded(shared.0.namespace());
             metrics::record_search_rate_limit_outcome(surface, shared.0.namespace(), "exceeded");
             Err(FieldError::new(format!(
@@ -1012,7 +1023,7 @@ async fn enforce_storefront_rate_limit(ctx: &Context<'_>, surface: &'static str)
                 exceeded.retry_after
             )))
         }
-        Err(SearchGraphqlRateLimitError::BackendUnavailable(reason)) => {
+        Err(SearchRateLimitError::BackendUnavailable(reason)) => {
             metrics::record_rate_limit_backend_unavailable(shared.0.namespace());
             metrics::record_search_rate_limit_outcome(
                 surface,
@@ -1032,26 +1043,6 @@ async fn enforce_storefront_rate_limit(ctx: &Context<'_>, surface: &'static str)
     }
 }
 
-/// Header carrying the client IP after the server's request-trust evaluation.
-/// The server middleware strips any client-supplied value and re-inserts the
-/// effective IP, so this is the only forwarding header a module may trust.
-const TRUSTED_CLIENT_IP_HEADER: &str = "x-rustok-trusted-client-ip";
-
-fn extract_client_id(headers: &HeaderMap) -> String {
-    // The storefront rate limit is keyed by this identity, so it must not
-    // come from client-controlled forwarding headers: rotating
-    // `X-Forwarded-For` per request would mint a fresh bucket every time.
-    // Without the server-trusted IP the caller falls through to the
-    // user/anonymous identity in the key builder (fail-closed).
-    headers
-        .get(TRUSTED_CLIENT_IP_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| value.parse::<std::net::IpAddr>().is_ok())
-        .map(|value| format!("ip:{value}"))
-        .unwrap_or_else(|| "ip:unknown".to_string())
-}
-
 fn build_storefront_rate_limit_key(
     tenant: &TenantContext,
     request_context: &RequestContext,
@@ -1059,20 +1050,13 @@ fn build_storefront_rate_limit_key(
     headers: Option<&HeaderMap>,
     surface: &str,
 ) -> String {
-    let client_key = headers
-        .map(extract_client_id)
-        .filter(|value| value != "ip:unknown")
-        .or_else(|| {
-            auth.map(|auth| format!("user:{}", auth.user_id))
-                .or_else(|| {
-                    request_context
-                        .user_id
-                        .map(|user_id| format!("user:{user_id}"))
-                })
-        })
-        .unwrap_or_else(|| "anonymous".to_string());
-
-    format!("tenant:{}:{surface}:{client_key}", tenant.id)
+    storefront_rate_limit_key(
+        tenant.id,
+        auth.map(|auth| auth.user_id).or(request_context.user_id),
+        headers.and_then(|headers| headers.get(TRUSTED_CLIENT_IP_HEADER))
+            .and_then(|value| value.to_str().ok()),
+        surface,
+    )
 }
 
 async fn finalize_search_result(
@@ -1223,11 +1207,11 @@ async fn record_search_query_log(
 mod tests {
     use super::{
         ADMIN_GLOBAL_SEARCH_SURFACE, SEARCH_PREVIEW_SURFACE, STOREFRONT_SEARCH_SURFACE,
-        SearchSurfacePolicy, TRUSTED_CLIENT_IP_HEADER, extract_client_id,
+        SearchSurfacePolicy, TRUSTED_CLIENT_IP_HEADER, build_storefront_rate_limit_key,
         resolve_surface_tenant_scope,
     };
     use axum::http::HeaderMap;
-    use rustok_api::TenantContext;
+    use rustok_api::{TenantContext, RequestContext};
     use uuid::Uuid;
 
     fn tenant_context(id: Uuid) -> TenantContext {
@@ -1298,14 +1282,23 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(TRUSTED_CLIENT_IP_HEADER, "203.0.113.7".parse().unwrap());
         headers.insert("x-forwarded-for", "198.51.100.9".parse().unwrap());
-        assert_eq!(extract_client_id(&headers), "ip:203.0.113.7");
+        let tenant_id = Uuid::new_v4();
+        let tenant = tenant_context(tenant_id);
+        let request = RequestContext {
+            tenant_id, user_id: None, channel_id: None, channel_slug: None,
+            channel_resolution_source: None, locale: "en".into(), correlation_id: "test".into(),
+        };
+        let key = |headers| build_storefront_rate_limit_key(
+            &tenant, &request, None, Some(headers), STOREFRONT_SEARCH_SURFACE,
+        );
+        assert!(key(&headers).ends_with(":ip:203.0.113.7"));
 
         // Rotating client-supplied forwarding headers must not mint fresh
         // rate-limit buckets.
         let mut spoofed = HeaderMap::new();
         spoofed.insert("x-forwarded-for", "198.51.100.9".parse().unwrap());
         spoofed.insert("x-real-ip", "192.0.2.44".parse().unwrap());
-        assert_eq!(extract_client_id(&spoofed), "ip:unknown");
+        assert!(key(&spoofed).ends_with(":anonymous"));
     }
 
     #[test]

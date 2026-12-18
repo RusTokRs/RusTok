@@ -661,3 +661,12 @@ Search-unavailableTitle = Search is temporarily unavailable
 Search-unavailableBody = Try again in a moment.
 Search-loading = Searching…
 Search-noResults = No results
+
+Search-catalogTitle = Search products
+Search-catalogQuery = Product query
+Search-catalogInStock = In stock
+Search-catalogSubmit = Search
+Search-catalogTotal = Products found
+Search-catalogOptions = Product options
+Search-catalogPrevious = Previous page
+Search-catalogNext = Next page

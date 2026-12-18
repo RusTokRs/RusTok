@@ -170,6 +170,7 @@ rustok-digital-key = { workspace = true, optional = true, features = ["server"] 
 rustok-digiseller-connector = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-search = { workspace = true, features = ["graphql"] }
 axum.workspace = true
 rustok-storage.workspace = true
 base64.workspace = true

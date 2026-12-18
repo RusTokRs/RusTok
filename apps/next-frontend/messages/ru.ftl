@@ -665,3 +665,12 @@ Search-unavailableTitle = Поиск временно недоступен
 Search-unavailableBody = Попробуйте ещё раз чуть позже.
 Search-loading = Идёт поиск…
 Search-noResults = Ничего не найдено
+
+Search-catalogTitle = Поиск товаров
+Search-catalogQuery = Запрос по товарам
+Search-catalogInStock = В наличии
+Search-catalogSubmit = Найти
+Search-catalogTotal = Найдено товаров
+Search-catalogOptions = Варианты товара
+Search-catalogPrevious = Предыдущая страница
+Search-catalogNext = Следующая страница

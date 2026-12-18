@@ -125,7 +125,7 @@ impl RateLimitCleanupTaskRegistry {
 
 /// Host-internal header populated only after applying the configured proxy trust policy.
 /// Incoming values are always removed before a trusted value is inserted.
-pub const TRUSTED_CLIENT_IP_HEADER: &str = "x-rustok-trusted-client-ip";
+pub use rustok_search::storefront_rate_limit::TRUSTED_CLIENT_IP_HEADER;
 
 /// Public readiness performs multiple runtime checks and is public in every host profile.
 /// Keep it on the distributed API limiter to bound probe-driven resource consumption.

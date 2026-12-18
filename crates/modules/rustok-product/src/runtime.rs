@@ -257,7 +257,7 @@ impl ProductCatalogReadRuntime {
 
     /// Search must read the same owner service and collaborators selected for Product.
     /// External or partially configured runtimes intentionally expose no local source.
-    pub(crate) fn search_projection_catalog_service(&self) -> Option<Arc<CatalogService>> {
+    pub fn search_projection_catalog_service(&self) -> Option<Arc<CatalogService>> {
         self.search_projection_catalog.clone()
     }
 

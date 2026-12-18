@@ -22,6 +22,7 @@ ssr = [
   "leptos/ssr",
   "rustok-forms-leptos/ssr",
   "dep:leptos_axum",
+  "dep:http",
   "dep:rustok-search",
   "dep:rustok-api",
   "rustok-api/server",
@@ -29,6 +30,7 @@ ssr = [
 ]
 
 [dependencies]
+http = { workspace = true, optional = true }
 rustok-ui-core.workspace = true
 rustok-forms-leptos.workspace = true
 rustok-ui-i18n.workspace = true
@@ -43,3 +45,9 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 uuid = { workspace = true, optional = true }
 tracing.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tower = { workspace = true, features = ["util"] }

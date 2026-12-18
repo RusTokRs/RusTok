@@ -226,3 +226,23 @@ test("fetchStorefrontSuggestions returns suggestions and propagates errors", asy
   );
 });
 
+
+test("catalog scope stays distinct, restores SKU filters and refuses partial GraphQL data", async () => {
+  const { parseProductCatalogRoute, productCatalogHref, toggleProductCatalogAxis, fetchStorefrontProductCatalog } = await import("./api.ts");
+  assert.equal(parseProductCatalogRoute({ q: "boots" }), undefined);
+  const route = parseProductCatalogRoute({ scope: "catalog", q: " boots ", page: "2", in_stock: "true", sku_facets: "color,size", sku_axes: "color:red", channel_id: "untrusted" });
+  let request;
+  const graphql = async (input) => {
+    request = input;
+    return { data: { storefrontProductCatalogSearch: { total: 1, items: [], axisFacets: [] } }, errors: [{ message: "partial" }] };
+  };
+  await assert.rejects(fetchStorefrontProductCatalog(route, { graphql, locale: "fr" }), /unavailable/);
+  assert.deepEqual(request.variables.input, {
+    query: "boots", offset: 12, limit: 12, facetAxes: ["color", "size"],
+    axisValues: [{ attributeId: "color", optionId: "red" }], inStockOnly: true,
+  });
+  assert.equal(request.locale, "fr");
+  const href = productCatalogHref(toggleProductCatalogAxis(route, "color", "red"));
+  assert.match(href, /scope=catalog/);
+  assert.doesNotMatch(href, /sku_axes|channel_id|page=/);
+});

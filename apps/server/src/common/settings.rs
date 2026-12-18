@@ -245,6 +245,7 @@ impl std::fmt::Debug for SearchSettings {
             )
             .field("index_prefix", &self.index_prefix)
             .field("reindex", &self.reindex)
+            .field("product_catalog_pilot_configured", &self.product_catalog_pilot.is_some())
             .finish()
     }
 }
@@ -443,6 +444,18 @@ pub struct SearchSettings {
     pub index_prefix: String,
     #[serde(default)]
     pub reindex: SearchReindexSettings,
+    /// Optional single-scope exact Product Search pilot. Absent by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_catalog_pilot: Option<ProductCatalogPilotSettings>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductCatalogPilotSettings {
+    pub tenant_id: Uuid,
+    pub channel_id: Uuid,
+    pub channel_slug: String,
+    pub locale: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -721,6 +734,7 @@ impl Default for SearchSettings {
             api_key: None,
             index_prefix: default_index_prefix(),
             reindex: SearchReindexSettings::default(),
+            product_catalog_pilot: None,
         }
     }
 }

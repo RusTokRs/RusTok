@@ -259,6 +259,15 @@ pub(super) async fn bootstrap_app_runtime_inner(
         runtime_ctx.clone(),
         auth_config.clone(),
     )?;
+    let Some(product_search_pilot) = await_worker_startup_or_stop(
+        &stop,
+        super::search_product_catalog_pilot::prepare(&runtime_extensions),
+    ).await else {
+        return Err(Error::Message(
+            "server shutdown started during Product Search pilot preparation".into(),
+        ));
+    };
+    product_search_pilot?;
     runtime_ctx.shared_insert(runtime_extensions.clone());
     runtime_ctx.shared_insert(registry.clone());
     runtime_ctx.shared_insert(rustok_modules::SharedModuleMarketplaceCatalog(Arc::new(

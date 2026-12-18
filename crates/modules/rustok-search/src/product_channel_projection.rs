@@ -170,6 +170,19 @@ where
     move |tx, product| project(tx, scope.clone(), product)
 }
 
+/// Exact completed enrollment, not inferred from individual named copies.
+pub async fn is_product_channel_scope_enrolled(
+    db: &DatabaseConnection,
+    scope: &ProductChannelProjectionScope,
+) -> Result<bool> {
+    validate_scope(db, scope)?;
+    let tx = begin(db).await?;
+    let result = read_managed_slug(&tx, scope)
+        .await
+        .map(|slug| slug.as_deref() == Some(scope.channel_slug.as_str()));
+    finish(tx, result).await
+}
+
 pub(crate) async fn read_managed_slug(
     tx: &DatabaseTransaction,
     scope: &ProductChannelProjectionScope,

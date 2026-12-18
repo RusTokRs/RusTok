@@ -1155,3 +1155,111 @@ pub fn build_search_results_view_model(
 pub fn has_items<T>(items: &[T]) -> bool {
     !items.is_empty()
 }
+
+const PRODUCT_CATALOG_PAGE_SIZE: i32 = 12;
+const PRODUCT_CATALOG_MAX_PAGE: i32 = 10_000 / PRODUCT_CATALOG_PAGE_SIZE + 1;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProductCatalogRoute {
+    pub query: String,
+    pub page: i32,
+    pub in_stock_only: bool,
+    pub facet_axes: Vec<String>,
+    pub axis_values: Vec<(String, String)>,
+}
+
+impl ProductCatalogRoute {
+    pub fn parse(
+        query: &str,
+        page: &str,
+        in_stock: &str,
+        facet_axes: &str,
+        axis_values: &str,
+    ) -> Self {
+        let page = if page.len() <= 4 && !page.starts_with('0') && page.bytes().all(|b| b.is_ascii_digit()) {
+            page.parse::<i32>().unwrap_or(1).min(PRODUCT_CATALOG_MAX_PAGE)
+        } else { 1 };
+        Self {
+            query: query.trim().to_owned(), page, in_stock_only: in_stock == "true",
+            facet_axes: parse_csv(facet_axes),
+            axis_values: parse_csv(axis_values).into_iter().map(|term| {
+                let (attribute_id, option_id) = term.split_once(':').unwrap_or((&term, ""));
+                (attribute_id.to_owned(), option_id.to_owned())
+            }).collect(),
+        }
+    }
+
+    pub fn request(&self) -> Option<crate::model::ProductCatalogSearchInput> {
+        if self.query.is_empty() { return None; }
+        Some(crate::model::ProductCatalogSearchInput {
+            query: self.query.clone(), limit: Some(PRODUCT_CATALOG_PAGE_SIZE),
+            offset: Some((self.page - 1) * PRODUCT_CATALOG_PAGE_SIZE),
+            axis_values: self.axis_values.iter().map(|(attribute_id, option_id)|
+                crate::model::ProductCatalogAxisInput {
+                    attribute_id: attribute_id.clone(), option_id: option_id.clone(),
+                }
+            ).collect(),
+            facet_axes: self.facet_axes.clone(), in_stock_only: self.in_stock_only,
+        })
+    }
+
+    pub fn axis_terms(&self) -> String {
+        self.axis_values.iter().map(|(axis, option)| format!("{axis}:{option}")).collect::<Vec<_>>().join(",")
+    }
+
+    pub fn href(&self, base: &str) -> String {
+        let page = self.page.to_string();
+        let facets = self.facet_axes.join(",");
+        let axes = self.axis_terms();
+        let mut query = vec![("scope", "catalog"), ("q", &self.query)];
+        if self.in_stock_only { query.push(("in_stock", "true")); }
+        if !facets.is_empty() { query.push(("sku_facets", &facets)); }
+        if !axes.is_empty() { query.push(("sku_axes", &axes)); }
+        if self.page > 1 { query.push(("page", &page)); }
+        format!("{base}?{}", rustok_ui_core::encode_ui_query_pairs(&query))
+    }
+
+    pub fn toggle_axis(&self, axis: &str, option: &str) -> Self {
+        let mut route = self.clone();
+        let pair = (axis.to_owned(), option.to_owned());
+        if route.axis_values.contains(&pair) {
+            route.axis_values.retain(|value| value != &pair);
+        } else {
+            route.axis_values.push(pair);
+        }
+        route.page = 1;
+        route
+    }
+
+    pub fn previous_href(&self, base: &str) -> Option<String> {
+        (self.page > 1).then(|| Self { page: self.page - 1, ..self.clone() }.href(base))
+    }
+
+    pub fn next_href(&self, base: &str, total: u64) -> Option<String> {
+        (self.page < PRODUCT_CATALOG_MAX_PAGE && ((self.page * PRODUCT_CATALOG_PAGE_SIZE) as u64) < total)
+            .then(|| Self { page: self.page + 1, ..self.clone() }.href(base))
+    }
+}
+
+#[cfg(test)]
+mod product_catalog_tests {
+    use super::*;
+
+    #[test]
+    fn catalog_links_retain_only_catalog_filters_and_reset_page_on_axis_changes() {
+        let route = ProductCatalogRoute::parse(" chair & lamp ", "2", "true", "color,size", "color:red");
+        let input = route.request().unwrap();
+        assert_eq!((input.query.as_str(), input.limit, input.offset), ("chair & lamp", Some(12), Some(12)));
+        assert!(input.in_stock_only);
+        let base = "/en/modules/search";
+        assert!(route.next_href(base, 24).is_none());
+        assert!(route.next_href(base, 25).unwrap().ends_with("page=3"));
+        let toggled = route.toggle_axis("color", "red");
+        let href = toggled.href(base);
+        assert!(href.starts_with("/en/modules/search?scope=catalog&q=chair+%26+lamp"));
+        assert!(href.contains("sku_facets=color%2Csize"));
+        assert!(!href.contains("sku_axes"));
+        assert!(!href.contains("page="));
+        assert!(ProductCatalogRoute::parse(" ", "0", "", "", "").request().is_none());
+    }
+}

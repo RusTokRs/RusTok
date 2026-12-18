@@ -27,6 +27,7 @@ import {
 } from './api';
 
 export * from './api';
+export { ProductCatalogSearchView } from './product-catalog';
 
 type ResultsState =
   | { kind: 'idle' }

@@ -14,7 +14,7 @@ import { getStorefrontTenantSlug } from '@/shared/api/modules';
 import { buildRequestSeoMetadata } from '@/shared/seo/request-site.server';
 import { resolveSeoPageContextForRoute } from '@/shared/seo/runtime';
 import { fetchCatalogSearchOptions } from '@rustok/product-frontend';
-import type { SearchCatalogFilterOption } from '@rustok/search-frontend';
+import { parseProductCatalogRoute, type SearchCatalogFilterOption } from '@rustok/search-frontend/src/api';
 import { SearchRouteClient } from '@/features/search/components/search-route-client';
 
 interface SearchPageProps {
@@ -54,6 +54,7 @@ export default async function SearchRoutePage({
   const { locale } = await params;
   const query = await searchParams;
   const tenantSlug = getStorefrontTenantSlug();
+  const catalog = parseProductCatalogRoute(query);
 
   const initialQuery =
     typeof query.q === 'string'
@@ -65,17 +66,19 @@ export default async function SearchRoutePage({
   let categoryOptions: SearchCatalogFilterOption[] = [];
   let attributeOptions: SearchCatalogFilterOption[] = [];
 
-  try {
-    const opts = await fetchCatalogSearchOptions(
-      storefrontGraphql,
-      locale,
-      tenantSlug
-    );
-    categoryOptions = opts.categoryOptions || [];
-    attributeOptions = opts.attributeOptions || [];
-  } catch {
-    categoryOptions = [];
-    attributeOptions = [];
+  if (!catalog) {
+    try {
+      const opts = await fetchCatalogSearchOptions(
+        storefrontGraphql,
+        locale,
+        tenantSlug
+      );
+      categoryOptions = opts.categoryOptions || [];
+      attributeOptions = opts.attributeOptions || [];
+    } catch {
+      categoryOptions = [];
+      attributeOptions = [];
+    }
   }
 
   return (
@@ -96,6 +99,7 @@ export default async function SearchRoutePage({
           tenantSlug={tenantSlug}
           locale={locale}
           initialQuery={initialQuery}
+          catalog={catalog}
           categoryOptions={categoryOptions}
           attributeOptions={attributeOptions}
         />

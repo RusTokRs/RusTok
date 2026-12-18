@@ -13,6 +13,20 @@ fallback to another corpus or budget. It accepts channel base-price and stock
 filters, not price-list selection. This is not an installed route or an
 audience-policy decision; its raw Search result is internal only.
 
+`search_storefront_product_pilot` is the common response boundary for
+GraphQL and native Leptos. It only admits a Commerce source declared
+public in the existing Search audience registry. Missing, undeclared, and
+gated sources refuse the entire query; gated eligibility cannot be applied
+after totals and facets. The response contains Product ID, title, canonical
+link, exact total, and requested SKU-axis facets only. The GraphQL operation
+`storefrontProductCatalogSearch` requires the host to explicitly install the
+provider returned by `storefront_product_catalog_provider` in
+`ModuleRuntimeExtensions`. It also requires the host's effective Search
+enablement and the shared storefront Search quota. Default composition leaves
+the provider absent; neither field nor server function enables the pilot.
+Both consume the same host quota namespace and key; the native host attaches
+the limiter after the HTTP runtime initializes it.
+
 ## Purpose
 
 `rustok-distribution` assembles the module registry selected by a RusToK

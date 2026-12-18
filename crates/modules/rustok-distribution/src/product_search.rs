@@ -21,7 +21,7 @@ use rustok_search::{
     pg_engine::{MAX_NAMED_PRODUCT_SEARCH_VARIANTS, NamedProductSearchAdmission, NamedProductSearchError, NamedProductSearchInput, PgSearchEngine},
 };
 use rustok_search::product_channel_projection::{
-    NamedProductSearchEventListener, ProductChannelDocumentFuture, ProductChannelPageFuture,
+    MAX_PRODUCT_CHANNEL_REFRESH_BATCH, NamedProductSearchEventListener, ProductChannelDocumentFuture, ProductChannelPageFuture,
     ProductChannelProjectionScope, ProductChannelRefreshResult,
     fence_product_channel_event_fanout, page_managed_product_channel_scopes,
     page_managed_product_search_channel,
@@ -34,9 +34,11 @@ use uuid::Uuid;
 mod pilot;
 pub use pilot::{ProductSearchPilotQuery, search_pilot_product_catalog};
 mod storefront;
+mod deployment;
+pub use deployment::{ProductCatalogPilotEnrollment, configure_product_catalog_pilot};
 pub use storefront::{
     StorefrontProductSearchItem, StorefrontProductSearchPage, StorefrontProductSearchUnavailable,
-    search_storefront_product_pilot,
+    search_storefront_product_pilot, storefront_product_catalog_provider,
 };
 
 type ChannelPort = Arc<dyn ChannelPublicModuleTransactionReadPort>;
@@ -345,6 +347,7 @@ pub async fn search_named_product_catalog(
 enum CandidateRead {
     Rebuild,
     Ranked,
+    PilotEnrollment,
 }
 
 fn candidate_pages(
@@ -387,12 +390,18 @@ fn candidate_pages(
                     "Named Product Search scope is not admitted".into(),
                 ));
             }
-            let channel_slug = match read {
-                CandidateRead::Rebuild => None,
-                CandidateRead::Ranked => Some(scope.channel_slug.as_str()),
+            let (channel_slug, page_size) = match read {
+                CandidateRead::Rebuild => (None, MAX_PRODUCT_CHANNEL_REFRESH_BATCH),
+                CandidateRead::Ranked => (
+                    Some(scope.channel_slug.as_str()),
+                    rustok_search_ports::embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS,
+                ),
+                CandidateRead::PilotEnrollment => (
+                    Some(scope.channel_slug.as_str()), MAX_PRODUCT_CHANNEL_REFRESH_BATCH,
+                ),
             };
             catalog
-                .page_named_search_candidates_in(tx, scope.tenant_id, &scope.locale, channel_slug, after)
+                .page_named_search_candidates_in(tx, scope.tenant_id, &scope.locale, channel_slug, after, page_size)
                 .await
         })
     }
@@ -410,6 +419,18 @@ pub fn named_product_search_event_listener(
         db,
         catalog,
         channel,
+        pilot_scope: None,
+    }))
+}
+
+fn scoped_named_product_search_event_listener(
+    db: DatabaseConnection,
+    catalog: Arc<CatalogService>,
+    channel: ChannelPort,
+    scope: ProductChannelProjectionScope,
+) -> NamedProductSearchEventListener {
+    NamedProductSearchEventListener(Arc::new(NamedProductSearchListener {
+        db, catalog, channel, pilot_scope: Some(scope),
     }))
 }
 
@@ -417,6 +438,17 @@ struct NamedProductSearchListener {
     db: DatabaseConnection,
     catalog: Arc<CatalogService>,
     channel: ChannelPort,
+    pilot_scope: Option<ProductChannelProjectionScope>,
+}
+
+impl NamedProductSearchListener {
+    fn includes_scope(&self, scope: &ProductChannelProjectionScope) -> bool {
+        self.pilot_scope.as_ref().is_none_or(|pilot| {
+            pilot.tenant_id == scope.tenant_id
+                && pilot.channel_id == scope.channel_id
+                && pilot.locale == scope.locale
+        })
+    }
 }
 
 #[async_trait]
@@ -433,6 +465,9 @@ impl EventHandler for NamedProductSearchListener {
         let product_id = event_product_id(&envelope.event)
             .filter(|id| !id.is_nil())
             .ok_or_else(|| Error::Validation("Invalid named Product Search event".into()))?;
+        if self.pilot_scope.as_ref().is_some_and(|scope| scope.tenant_id != envelope.tenant_id) {
+            return Ok(());
+        }
         fence_product_channel_event_fanout(&self.db, envelope.tenant_id).await?;
         let mut after: Option<(Uuid, String)> = None;
         loop {
@@ -446,7 +481,7 @@ impl EventHandler for NamedProductSearchListener {
                 return Ok(());
             };
             after = Some((last.channel_id, last.locale.clone()));
-            for scope in scopes {
+            for scope in scopes.into_iter().filter(|scope| self.includes_scope(scope)) {
                 refresh_managed_product_channel_copy(
                     &self.db,
                     &scope,
@@ -473,6 +508,11 @@ impl EventHandler for NamedProductSearchListener {
             return Err(invalid());
         };
         let minimum = fact.source_version;
+        if self.pilot_scope.as_ref().is_some_and(|scope| {
+            scope.tenant_id != envelope.tenant_id() || scope.channel_id != fact.channel_id
+        }) {
+            return Ok(());
+        }
         fence_product_channel_event_fanout(&self.db, envelope.tenant_id()).await?;
         let mut after = None;
         loop {
@@ -487,7 +527,7 @@ impl EventHandler for NamedProductSearchListener {
                 return Ok(());
             };
             after = Some(last.locale.clone());
-            for scope in scopes {
+            for scope in scopes.into_iter().filter(|scope| self.includes_scope(scope)) {
                 let catalog = self.catalog.clone();
                 let channel = self.channel.clone();
                 let tenant_id = scope.tenant_id;
@@ -516,7 +556,7 @@ impl EventHandler for NamedProductSearchListener {
                         let (catalog, locale) = (catalog.clone(), locale.clone());
                         Box::pin(async move {
                             catalog
-                                .page_named_search_candidates_in(tx, tenant_id, &locale, None, after)
+                                .page_named_search_candidates_in(tx, tenant_id, &locale, None, after, MAX_PRODUCT_CHANNEL_REFRESH_BATCH)
                                 .await
                         })
                     },

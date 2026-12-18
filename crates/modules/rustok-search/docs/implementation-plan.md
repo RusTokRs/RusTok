@@ -1328,3 +1328,135 @@ context, one matching Product and its axis facet, exact zero matches, a
 missing copy, and budget refusal at 513 visible Products even on a later
 page for text with no matches. The projection-writer verifier and all 17
 Search UI boundary fixtures also passed.
+
+#### Use the same audience gate and response shape for both storefront transports
+
+The shared Distribution adapter requires an explicit public Commerce
+declaration in the host Search audience registry before using the pilot.
+With a missing registry, undeclared source or gated Commerce it refuses the
+operation entirely. This pilot cannot compute a complete gated-candidate
+result, so it never tries to filter a ranked page after counting.
+
+The result exposes Product ID, title, canonical link, total and only the
+requested SKU-axis facets. The stored payload cannot supply the link; SKU
+commerce facts, visibility data, snippets and internal diagnostics are not
+returned. A failed exact read yields only an unavailable error, not a page
+with zero or partial results. Route registration, host request limits and
+native/GraphQL live parity are still pending; no existing route is changed.
+
+The PostgreSQL catalog regression confirmed the public result shape and SKU
+facet, exact zero, and the same unavailable outcome for a missing registry,
+stale corpus, and more than 512 visible Products. Two focused unit tests
+confirmed explicit public admission, refusal of gated Commerce, and that
+even a stored module route cannot change the Product link. All 17 UI
+boundary verifier cases passed.
+
+#### GraphQL entry, disabled by default
+
+`storefrontProductCatalogSearch` is a separate operation, not a preset or
+fallback for mixed-source Search. The GraphQL schema dispatches through the
+Search-owned, host-installed capability. Distribution provides an explicit
+constructor binding the owner and one Channel/locale scope; normal composition
+does not install it. Required host effective Search policy and a real shared
+Search rate limiter are checked before dispatch. The client sends text, paging,
+SKU-axis selections/facets and the in-stock predicate, not tenant, channel,
+locale, price list, candidate set or budget. The operation uses the same
+restricted response and refuses errors without partial fields.
+
+The Next UI, the native Leptos operation and deployment opt-in remain
+unconnected. The ordinary GraphQL and native Search operations are unchanged.
+
+The PostgreSQL catalog fixture executed this field with the explicitly
+composed Distribution provider in a GraphQL schema. It verified a real
+Product hit and SKU facet, exact zero, and no result on missing provider,
+disabled Search, missing/exhausted quota, invalid paging, missing copy or
+513 visible Products. This is not a mounted Next/Leptos or production-host
+acceptance result. All 17 UI boundary verifier cases also passed.
+
+#### Native Leptos server function
+
+The Leptos package now has a separate Product catalog transport facade.
+SSR/hydrate uses its native server function; the headless profile uses the
+GraphQL operation. Both use the same normalized input bounds and explicitly
+composed Product-only provider. The native host reuses the serving Search
+limiter after runtime setup and derives the identical `storefront_search`
+bucket from the tenant and host-trusted IP (or authenticated user / shared
+anonymous identity). It reads effective Search availability from the Modules
+owner; missing policy, registry, limiter or provider refuses the request.
+No transport fallback or mixed-source reroute is installed.
+
+This is a transport change, not a widget or deployment opt-in. The existing
+storefront results panel and Next integration still use ordinary Search.
+
+The mounted Leptos server-function HTTP test verified hit/zero responses,
+no response page for unavailable data, missing or exhausted quota, disabled
+Search and absent provider. It used the real server-function endpoint with
+fixture host providers and checked the host-trusted quota identity. The
+real PostgreSQL fixture separately compared the GraphQL and native service
+results: same Product link, SKU facet, zero results, error for a missing copy
+and for 513 visible Products, with the same anonymous quota key. The 22
+storefront SSR tests and 17 UI boundary cases passed. A complete application
+host build and mounting the pilot in an actual storefront remain unverified.
+
+#### Explicit catalog view on both web storefronts
+
+The existing Search page can now select the Product-only view with
+`scope=catalog`: Next uses `/{locale}/search`, Leptos uses the host module
+route. Omit this selector to keep the mixed-source page. Catalog mode does
+not fetch mixed-source suggestions or presets, and failure does not fall
+back to ordinary Search. Only query, page, stock and SKU-axis filters are
+carried in the catalog URL; tenant, channel and effective locale are decided
+by the host. Headless callers send route locale as a normal language
+preference instead of a scope argument.
+
+The GET form retains catalog scope and requested SKU axes. Selecting a SKU
+facet toggles its term, resets pagination and preserves the stock filter.
+A failure does not render prior or partial items, totals or facets, and
+is distinct from a successful empty page. The UI selection is not provider
+enrollment: the deployment still must explicitly compose the pilot for the
+trusted scope, and no public navigation defaults to this view.
+
+Chromium passed both the existing mounted Next search regression and the
+explicit catalog case, with fixture GraphQL. The latter verified facet
+navigation, stock, language preference, partial-response refusal, exact
+zero, and no ordinary Search calls while in catalog mode. The actual Leptos
+view rendered in a separate SSR fixture with JavaScript disabled in English
+and Russian; catalog GET form and facet links worked, failures and zeros
+remained distinct, and ordinary Search still rendered separately. This
+Leptos browser fixture used the GraphQL transport; the native server
+function has a separate passing HTTP test. These are not a live deployment
+check with the Product provider installed. Six Next Search tests,
+23 Leptos SSR unit tests, the native HTTP test and 17 boundary cases passed.
+The Next app-wide typecheck still reports existing errors in Blog, Pages,
+section routing and the Fly fixture, not in the changed Search files.
+
+#### Explicit server composition
+
+The Full server can bind one exact tenant, Channel UUID/current slug, and
+locale through `rustok.search.product_catalog_pilot`. Missing configuration
+installs neither provider nor listener. See the [server configuration
+example](../../../../apps/server/docs/README.md#optional-exact-product-search-pilot).
+The host reuses the selected embedded Product reader; it rejects an external
+or incomplete owner instead of opening local fallback tables. The pilot
+requires PostgreSQL, public Commerce, Search quota and indexing, and the
+durable local Outbox with SalesChannel refresh enabled.
+
+First enrollment runs before the serving extension snapshot is published.
+It keyset-pages the live visible Product set and atomically replaces this
+one channel/locale, with a 512-Product guard and a 30-second deadline. A
+completed exact enrollment is reused on restart; individual batch copies
+are not enrollment. The installed listener refreshes only the configured
+tenant, Channel and locale. Missing or stale owner evidence still refuses
+the entire query. Removing the setting uninstalls serving and refresh for
+this scope without deleting private copies. No configuration is enabled in
+a shipped environment, and ordinary Search is unchanged.
+
+The PostgreSQL catalog regression used the actual composed Product runtime:
+first enrollment found 19 Beta/en Products, a second preparation did not
+advance the scope generation, and the scoped listener refreshed Beta/en
+without advancing Beta/fr. For 513 visible Products the initial preflight
+refused enrollment before projecting any copies; the previous stored rows
+and generation remained intact. GraphQL and the native service reused the
+composed provider with the same Product hit, SKU facet, zero and refusals.
+The Search writer-boundary verifier passed. A Full application-host build
+and live boot with the setting enabled have not been verified.

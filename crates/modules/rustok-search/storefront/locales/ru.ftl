@@ -46,3 +46,12 @@ search-suggestions-open = Открыть
 search-suggestions-search = Искать
 search-suggestions-title = Подсказки
 search-title = Поиск по опубликованному контенту и каталогу
+
+search-catalog-title = Поиск товаров
+search-catalog-query = Запрос по товарам
+search-catalog-inStock = В наличии
+search-catalog-total = Найдено товаров
+search-catalog-options = Варианты товара
+search-catalog-previous = Предыдущая страница
+search-catalog-next = Следующая страница
+search-catalog-loading = Поиск…

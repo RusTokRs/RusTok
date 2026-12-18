@@ -108,12 +108,20 @@ where
     V: Serialize,
     T: for<'de> Deserialize<'de>,
 {
+    request_with_locale(query, variables, None).await
+}
+
+async fn request_with_locale<V, T>(query: &str, variables: V, locale: Option<String>) -> Result<T, ApiError>
+where
+    V: Serialize,
+    T: for<'de> Deserialize<'de>,
+{
     execute_graphql(
         &graphql_url(),
         GraphqlRequest::new(query, Some(variables)),
         None,
         configured_tenant_slug(),
-        None,
+        locale,
     )
     .await
     .map_err(|error| ApiError::Graphql(error.to_string()))
@@ -257,4 +265,22 @@ async fn track_search_click_graphql(
     .await?;
 
     Ok(response.track_search_click)
+}
+
+pub async fn fetch_product_catalog(
+    input: crate::model::ProductCatalogSearchInput,
+    locale: Option<String>,
+) -> Result<crate::model::ProductCatalogSearchPage, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        storefront_product_catalog_search: crate::model::ProductCatalogSearchPage,
+    }
+
+    let response: Response = request_with_locale(
+        "query StorefrontProductCatalog($input: StorefrontProductCatalogSearchInput!) { storefrontProductCatalogSearch(input: $input) { total items { id title url } axisFacets { name buckets { value label count } } } }",
+        serde_json::json!({ "input": input }),
+        locale,
+    ).await?;
+    Ok(response.storefront_product_catalog_search)
 }

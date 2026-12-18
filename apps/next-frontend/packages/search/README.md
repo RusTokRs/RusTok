@@ -17,3 +17,9 @@ A new request clears the previous results snapshot. When an exact response
 cannot be loaded, the results panel shows a localized unavailable alert
 without previous or partial counts, facets or items. Only a successful
 zero-match response renders the no-results state.
+
+Use `/search?scope=catalog&q=...` for the explicitly composed Product
+pilot. The page keeps stock, pagination and SKU-axis selections in the URL
+and calls only `storefrontProductCatalogSearch`. The deployed host must
+admit the pilot; this selector does not enable it. Without `scope=catalog`,
+the ordinary Search surface is unchanged.

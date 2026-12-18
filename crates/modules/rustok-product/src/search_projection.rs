@@ -429,12 +429,14 @@ impl CatalogService {
         locale: &str,
         channel_slug: Option<&str>,
         after: Option<Uuid>,
+        page_size: usize,
     ) -> Result<Vec<Uuid>> {
         use crate::entities::product::{Column, Entity, ProductStatus};
         use crate::index_channel_visibility::canonical_channel_slug;
         use crate::services::catalog::helpers::product_channel_visibility_condition;
 
         if transaction.get_database_backend() != DbBackend::Postgres
+            || !(1..=MAX_PRODUCT_AXIS_READ_PRODUCTS).contains(&page_size)
             || tenant_id.is_nil()
             || after.is_some_and(|id| id.is_nil())
             || rustok_api::normalize_locale_tag(locale).as_deref() != Some(locale)
@@ -454,14 +456,9 @@ impl CatalogService {
                      AND t.locale = $1)",
                 [locale.to_owned()],
             ));
-        let page_size = if channel_slug.is_some() {
+        if channel_slug.is_some() {
             query = query.filter(product_channel_visibility_condition(DbBackend::Postgres, channel_slug));
-            // Only IDs cross this boundary; keep ranked seek pages aligned
-            // with the bounded witness read and leave rebuild pages unchanged.
-            MAX_PRODUCT_AXIS_READ_PRODUCTS
-        } else {
-            PRODUCT_SEARCH_PROJECTION_PAGE_SIZE
-        };
+        }
         if let Some(after) = after {
             query = query.filter(Column::Id.gt(after));
         }

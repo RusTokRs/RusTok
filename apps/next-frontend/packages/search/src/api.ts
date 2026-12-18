@@ -262,3 +262,111 @@ export async function fetchStorefrontSuggestions(
   return response.data?.storefrontSearchSuggestions ?? [];
 }
 
+
+const PRODUCT_CATALOG_PAGE_SIZE = 12;
+const PRODUCT_CATALOG_MAX_PAGE = Math.floor(10_000 / PRODUCT_CATALOG_PAGE_SIZE) + 1;
+
+export type ProductCatalogRoute = {
+  query: string;
+  page: number;
+  inStockOnly: boolean;
+  facetAxes: string[];
+  axisValues: Array<{ attributeId: string; optionId: string }>;
+};
+
+export type ProductCatalogSearchPage = {
+  total: number;
+  items: Array<{ id: string; title: string; url: string }>;
+  axisFacets: SearchFacetGroup[];
+};
+
+type RouteParams = Record<string, string | string[] | undefined>;
+
+export function parseProductCatalogRoute(params: RouteParams): ProductCatalogRoute | undefined {
+  if (params.scope !== 'catalog') return undefined;
+  const read = (key: string) => typeof params[key] === 'string' ? params[key] : '';
+  const rawPage = read('page');
+  const page = /^[1-9]\d{0,3}$/.test(rawPage) ? Number(rawPage) : 1;
+  return {
+    query: read('q').trim(),
+    page: Math.min(page, PRODUCT_CATALOG_MAX_PAGE),
+    inStockOnly: read('in_stock') === 'true',
+    facetAxes: parseCsv(read('sku_facets')),
+    axisValues: parseCsv(read('sku_axes')).map((pair) => {
+      const separator = pair.indexOf(':');
+      return separator < 0 ? { attributeId: pair, optionId: '' } : {
+        attributeId: pair.slice(0, separator), optionId: pair.slice(separator + 1),
+      };
+    }),
+  };
+}
+
+export function productCatalogAxisTerms(route: ProductCatalogRoute): string {
+  return route.axisValues.map(({ attributeId, optionId }) => `${attributeId}:${optionId}`).join(',');
+}
+
+export function productCatalogHref(route: ProductCatalogRoute): string {
+  const params = new URLSearchParams({ scope: 'catalog', q: route.query });
+  if (route.inStockOnly) params.set('in_stock', 'true');
+  if (route.facetAxes.length) params.set('sku_facets', route.facetAxes.join(','));
+  if (route.axisValues.length) params.set('sku_axes', productCatalogAxisTerms(route));
+  if (route.page > 1) params.set('page', String(route.page));
+  return `?${params.toString()}`;
+}
+
+export function nextProductCatalogPage(page: number, total: number): number | undefined {
+  return page < PRODUCT_CATALOG_MAX_PAGE && page * PRODUCT_CATALOG_PAGE_SIZE < total
+    ? page + 1
+    : undefined;
+}
+
+export function toggleProductCatalogAxis(route: ProductCatalogRoute, attributeId: string, optionId: string): ProductCatalogRoute {
+  const selected = ({ attributeId: axis, optionId: option }: ProductCatalogRoute['axisValues'][number]) =>
+    axis === attributeId && option === optionId;
+  const axisValues = route.axisValues.some(selected)
+    ? route.axisValues.filter((pair) => !selected(pair))
+    : [...route.axisValues, { attributeId, optionId }];
+  return { ...route, page: 1, axisValues };
+}
+
+export const STOREFRONT_PRODUCT_CATALOG_QUERY = `
+  query StorefrontProductCatalog($input: StorefrontProductCatalogSearchInput!) {
+    storefrontProductCatalogSearch(input: $input) {
+      total
+      items { id title url }
+      axisFacets { name buckets { value label count } }
+    }
+  }
+`;
+
+export async function fetchStorefrontProductCatalog(
+  route: ProductCatalogRoute,
+  props: SearchStorefrontPageProps
+): Promise<ProductCatalogSearchPage> {
+  const response = await props.graphql<
+    { storefrontProductCatalogSearch: ProductCatalogSearchPage },
+    { input: Record<string, unknown> }
+  >({
+    query: STOREFRONT_PRODUCT_CATALOG_QUERY,
+    variables: {
+      input: {
+        query: route.query,
+        offset: (route.page - 1) * PRODUCT_CATALOG_PAGE_SIZE,
+        limit: PRODUCT_CATALOG_PAGE_SIZE,
+        facetAxes: route.facetAxes,
+        axisValues: route.axisValues,
+        inStockOnly: route.inStockOnly,
+      },
+    },
+    token: props.token ?? undefined,
+    tenant: props.tenantSlug ?? undefined,
+    baseUrl: props.graphqlUrl,
+    locale: props.locale,
+  });
+  if ('errors' in response && response.errors?.length) {
+    throw new Error('Catalog search is unavailable');
+  }
+  const page = response.data?.storefrontProductCatalogSearch;
+  if (!page) throw new Error('Catalog search is unavailable');
+  return page;
+}

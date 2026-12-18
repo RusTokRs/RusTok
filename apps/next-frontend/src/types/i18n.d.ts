@@ -1164,6 +1164,22 @@ export type AppMessageKey =
   | 'richText.strike'
   | 'richText-undo'
   | 'richText.undo'
+  | 'Search-catalogInStock'
+  | 'Search.catalogInStock'
+  | 'Search-catalogNext'
+  | 'Search.catalogNext'
+  | 'Search-catalogOptions'
+  | 'Search.catalogOptions'
+  | 'Search-catalogPrevious'
+  | 'Search.catalogPrevious'
+  | 'Search-catalogQuery'
+  | 'Search.catalogQuery'
+  | 'Search-catalogSubmit'
+  | 'Search.catalogSubmit'
+  | 'Search-catalogTitle'
+  | 'Search.catalogTitle'
+  | 'Search-catalogTotal'
+  | 'Search.catalogTotal'
   | 'Search-loading'
   | 'Search.loading'
   | 'Search-noResults'
@@ -2380,6 +2396,22 @@ export interface AppMessageArgs {
   'richText.strike'?: Record<string, never>;
   'richText-undo'?: Record<string, never>;
   'richText.undo'?: Record<string, never>;
+  'Search-catalogInStock'?: Record<string, never>;
+  'Search.catalogInStock'?: Record<string, never>;
+  'Search-catalogNext'?: Record<string, never>;
+  'Search.catalogNext'?: Record<string, never>;
+  'Search-catalogOptions'?: Record<string, never>;
+  'Search.catalogOptions'?: Record<string, never>;
+  'Search-catalogPrevious'?: Record<string, never>;
+  'Search.catalogPrevious'?: Record<string, never>;
+  'Search-catalogQuery'?: Record<string, never>;
+  'Search.catalogQuery'?: Record<string, never>;
+  'Search-catalogSubmit'?: Record<string, never>;
+  'Search.catalogSubmit'?: Record<string, never>;
+  'Search-catalogTitle'?: Record<string, never>;
+  'Search.catalogTitle'?: Record<string, never>;
+  'Search-catalogTotal'?: Record<string, never>;
+  'Search.catalogTotal'?: Record<string, never>;
   'Search-loading'?: Record<string, never>;
   'Search.loading'?: Record<string, never>;
   'Search-noResults'?: Record<string, never>;
@@ -3597,6 +3629,22 @@ export interface AppMessages {
   'richText.strike': Record<string, never>;
   'richText-undo': Record<string, never>;
   'richText.undo': Record<string, never>;
+  'Search-catalogInStock': Record<string, never>;
+  'Search.catalogInStock': Record<string, never>;
+  'Search-catalogNext': Record<string, never>;
+  'Search.catalogNext': Record<string, never>;
+  'Search-catalogOptions': Record<string, never>;
+  'Search.catalogOptions': Record<string, never>;
+  'Search-catalogPrevious': Record<string, never>;
+  'Search.catalogPrevious': Record<string, never>;
+  'Search-catalogQuery': Record<string, never>;
+  'Search.catalogQuery': Record<string, never>;
+  'Search-catalogSubmit': Record<string, never>;
+  'Search.catalogSubmit': Record<string, never>;
+  'Search-catalogTitle': Record<string, never>;
+  'Search.catalogTitle': Record<string, never>;
+  'Search-catalogTotal': Record<string, never>;
+  'Search.catalogTotal': Record<string, never>;
   'Search-loading': Record<string, never>;
   'Search.loading': Record<string, never>;
   'Search-noResults': Record<string, never>;

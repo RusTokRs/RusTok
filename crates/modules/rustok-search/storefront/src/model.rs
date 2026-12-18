@@ -110,3 +110,39 @@ pub struct TrackSearchClickPayload {
     pub success: bool,
     pub tracked: bool,
 }
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductCatalogSearchInput {
+    pub query: String,
+    pub limit: Option<i32>,
+    pub offset: Option<i32>,
+    #[serde(default)]
+    pub axis_values: Vec<ProductCatalogAxisInput>,
+    #[serde(default)]
+    pub facet_axes: Vec<String>,
+    #[serde(default)]
+    pub in_stock_only: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductCatalogAxisInput {
+    pub attribute_id: String,
+    pub option_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductCatalogSearchPage {
+    pub items: Vec<ProductCatalogSearchHit>,
+    pub total: u64,
+    pub axis_facets: Vec<SearchFacetGroup>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProductCatalogSearchHit {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+}

@@ -1,7 +1,7 @@
 mod forum_projection_reconciliation;
 mod mutation;
+mod product_catalog;
 mod query;
-mod rate_limit;
 mod types;
 
 pub use forum_projection_reconciliation::{
@@ -10,10 +10,6 @@ pub use forum_projection_reconciliation::{
 };
 pub use mutation::SearchMutationRoot;
 pub use query::{SearchQueryRoot, enforce_public_search_rate_limit};
-pub use rate_limit::{
-    SearchGraphqlRateLimitError, SearchGraphqlRateLimitExceeded, SearchGraphqlRateLimiter,
-    SearchGraphqlRateLimiterHandle,
-};
 pub use types::*;
 
 const SEARCH_INTERNAL_ERROR_MESSAGE: &str = "Search service is temporarily unavailable";

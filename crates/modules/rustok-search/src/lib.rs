@@ -35,6 +35,8 @@ pub mod ranking;
 pub mod search_settings;
 pub mod storefront_category_scope;
 pub mod storefront_channel_authority;
+pub mod storefront_product_catalog;
+pub mod storefront_rate_limit;
 mod storefront_product_channel_visibility;
 pub mod suggestions;
 

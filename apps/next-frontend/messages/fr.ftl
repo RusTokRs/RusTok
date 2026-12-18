@@ -655,3 +655,12 @@ Search-unavailableTitle = La recherche est temporairement indisponible
 Search-unavailableBody = Réessayez dans un instant.
 Search-loading = Recherche en cours…
 Search-noResults = Aucun résultat
+
+Search-catalogTitle = Rechercher des produits
+Search-catalogQuery = Recherche de produits
+Search-catalogInStock = En stock
+Search-catalogSubmit = Rechercher
+Search-catalogTotal = Produits trouvés
+Search-catalogOptions = Options de produit
+Search-catalogPrevious = Page précédente
+Search-catalogNext = Page suivante

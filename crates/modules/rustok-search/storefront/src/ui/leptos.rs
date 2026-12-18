@@ -22,6 +22,18 @@ pub fn SearchView(
     #[prop(optional)] attribute_options: Vec<SearchCatalogFilterOption>,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    if read_route_query_value(&route_context, "scope").as_deref() == Some("catalog") {
+        return view! { <super::product_catalog::ProductCatalogSearchView /> }.into_any();
+    }
+    view! { <MixedSearchView category_options=category_options attribute_options=attribute_options /> }.into_any()
+}
+
+#[component]
+fn MixedSearchView(
+    category_options: Vec<SearchCatalogFilterOption>,
+    attribute_options: Vec<SearchCatalogFilterOption>,
+) -> impl IntoView {
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let query = read_route_query_value(&route_context, "q").unwrap_or_default();
     let (search_input, set_search_input) = signal(query.clone());
     let preset_key = read_route_query_value(&route_context, "preset").unwrap_or_default();

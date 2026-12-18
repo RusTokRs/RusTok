@@ -189,3 +189,18 @@ mod tests {
         assert_eq!(selected_transport_path(), UiTransportPath::NativeServer);
     }
 }
+
+/// Separate exact Product operation. The selected transport never retries it on
+/// mixed-source Search or the other transport.
+pub async fn fetch_product_catalog(
+    input: crate::model::ProductCatalogSearchInput,
+    locale: Option<String>,
+) -> Result<crate::model::ProductCatalogSearchPage, SearchTransportError> {
+    let native = input.clone();
+    execute_selected_transport(
+        "search",
+        selected_transport_path(),
+        move || native_server_adapter::fetch_product_catalog(native),
+        move || graphql_adapter::fetch_product_catalog(input, locale),
+    ).await
+}

@@ -36,6 +36,7 @@ export type FrontendGraphqlOptions<V> = {
   token?: string;
   tenant?: string;
   baseUrl?: string;
+  locale?: string;
 };
 
 const apolloClients = new Map<string, ApolloClient>();
@@ -82,12 +83,13 @@ export async function storefrontGraphql<T, V = Record<string, unknown>>(
   options: FrontendGraphqlOptions<V>,
   serverProxy?: { headers: Record<string, string> },
 ): Promise<GraphqlResponse<T>> {
-  const { query, variables, token, tenant, baseUrl } = options;
+  const { query, variables, token, tenant, baseUrl, locale } = options;
   const headers: Record<string, string> = {};
 
   if (tenant) {
     headers[TENANT_HEADER] = tenant;
   }
+  if (locale) headers["Accept-Language"] = locale;
   if (serverProxy) Object.assign(headers, serverProxy.headers);
 
   if (token) {

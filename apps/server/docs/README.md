@@ -3630,3 +3630,36 @@ its exact PID, database, backend and worker/traffic keys, then carries the
 local gate forward only on newer live owner generations. An expired or
 withdrawn gate cannot reopen. There is still no external ingress, Active
 acknowledgement or stock update orchestration in this mode.
+
+### Optional exact Product Search pilot
+
+Normal deployments omit `rustok.search.product_catalog_pilot`. To select a
+single explicit embedded scope in a local or staging Full host, put the
+following under the server's `settings` object (substitute the fixture's
+actual IDs, exact current Channel slug and enabled locale):
+
+```yaml
+rustok:
+  search:
+    product_catalog_pilot:
+      tenant_id: "00000000-0000-0000-0000-000000000001"
+      channel_id: "00000000-0000-0000-0000-000000000002"
+      channel_slug: "beta"
+      locale: "en"
+  events:
+    sales_channel_index_refresh_enabled: true
+```
+
+This selection requires PostgreSQL, the embedded Product owner with Pricing,
+Inventory and Taxonomy, public Commerce and the Channel/Search modules;
+deploy with the durable Outbox, Search indexing, and Search rate limiting.
+Split, registry-only, and broker profiles are not part of this pilot.
+Before serving, the first enrollment builds one complete named scope in a
+transaction, at most 512 visible Products and at most 30 seconds; failure
+does not publish a partial index or an empty success. A completed enrollment
+is reused at restart. Requests still recheck the live owners and refuse
+stale copies, and the configured listener refreshes only this tenant,
+Channel and locale. A different or renamed scope requires a matching host
+configuration. Neither the server setting nor the UI parameter replaces
+mixed-source Search. The pilot UI is selected explicitly with
+`?scope=catalog` on the Search page.

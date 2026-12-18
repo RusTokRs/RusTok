@@ -752,3 +752,57 @@ fn map_suggestion(value: rustok_search::SearchSuggestion) -> SearchSuggestion {
 fn server_error(error: impl std::fmt::Display) -> ServerFnError {
     ServerFnError::new(error.to_string())
 }
+
+pub async fn fetch_product_catalog(
+    input: crate::model::ProductCatalogSearchInput,
+) -> Result<crate::model::ProductCatalogSearchPage, ApiError> {
+    storefront_product_catalog_native(input).await.map_err(ApiError::from)
+}
+
+#[server(prefix = "/api/fn", endpoint = "search/storefront-product-catalog", input = leptos::server_fn::codec::Json)]
+pub async fn storefront_product_catalog_native(
+    input: crate::model::ProductCatalogSearchInput,
+) -> Result<crate::model::ProductCatalogSearchPage, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use crate::model::{ProductCatalogSearchHit, ProductCatalogSearchPage};
+        use rustok_api::{HostRuntimeContext, RequestContext, TenantContext};
+        use rustok_search::{
+            storefront_product_catalog::{
+                execute_native_catalog_search, normalize_catalog_query, StorefrontProductSearchUnavailable,
+            },
+            storefront_rate_limit::TRUSTED_CLIENT_IP_HEADER,
+        };
+        let unavailable = |_| ServerFnError::new(StorefrontProductSearchUnavailable.to_string());
+        let unavailable_context = || ServerFnError::new(StorefrontProductSearchUnavailable.to_string());
+        let host = use_context::<HostRuntimeContext>().ok_or_else(unavailable_context)?;
+        let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| unavailable_context())?;
+        let request = leptos_axum::extract::<RequestContext>().await.map_err(|_| unavailable_context())?;
+        let headers = leptos_axum::extract::<http::HeaderMap>().await.map_err(|_| unavailable_context())?;
+        let trusted_ip = headers.get(TRUSTED_CLIENT_IP_HEADER).and_then(|value| value.to_str().ok());
+        let query = normalize_catalog_query(
+            input.query, input.limit, input.offset,
+            input.axis_values.into_iter().map(|axis| (axis.attribute_id, axis.option_id)).collect(),
+            input.facet_axes, input.in_stock_only,
+        ).map_err(unavailable)?;
+        let page = execute_native_catalog_search(&host, &tenant, &request, trusted_ip, query)
+            .await.map_err(unavailable)?;
+        Ok(ProductCatalogSearchPage {
+            total: page.total,
+            items: page.items.into_iter().map(|item| ProductCatalogSearchHit {
+                id: item.id.to_string(), title: item.title, url: item.url,
+            }).collect(),
+            axis_facets: page.axis_facets.into_iter().map(|facet| SearchFacetGroup {
+                name: facet.name,
+                buckets: facet.buckets.into_iter().map(|bucket| SearchFacetBucket {
+                    value: bucket.value, label: bucket.label, count: bucket.count,
+                }).collect(),
+            }).collect(),
+        })
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = input;
+        Err(ServerFnError::new("Product search is temporarily unavailable"))
+    }
+}

@@ -350,6 +350,9 @@ pub mod module_event_dispatcher {
                 ))
             })?;
         extensions.insert(audience_registry);
+        super::search_product_catalog_pilot::configure(
+            &runtime_ctx, registry, settings, &mut extensions,
+        )?;
 
         #[cfg(all(feature = "mod-forum", feature = "mod-moderation"))]
         {
@@ -768,6 +771,7 @@ pub mod registry_principal;
 pub mod registry_remote_runner;
 pub mod registry_remote_transitions;
 pub mod runtime_guardrails;
+mod search_product_catalog_pilot;
 pub mod search_product_channel_reconciliation;
 #[cfg(feature = "mod-seo")]
 pub mod seo_redirect_cache_reconciliation;

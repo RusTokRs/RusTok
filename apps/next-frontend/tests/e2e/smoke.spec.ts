@@ -145,3 +145,50 @@ test('both storefronts render the live remote Product catalog', async ({ page, b
     await nativePage.close();
   }
 });
+
+test('catalog mode uses only the exact Product operation and hides partial results', async ({ page }) => {
+  test.skip(
+    !process.env.RUSTOK_NEXT_FRONTEND_E2E_URL && !process.env.NEXT_PUBLIC_TENANT_SLUG && !process.env.NEXT_PUBLIC_DEFAULT_TENANT_SLUG,
+    'A mounted storefront with tenant module policy is required.'
+  );
+  const calls: { query: string, inStockOnly: boolean, axisValues: unknown[] }[] = [];
+  const excluded: string[] = [];
+  const axis = '00000000-0000-0000-0000-000000000100';
+  const option = '00000000-0000-0000-0000-000000000101';
+  await page.route('**/api/graphql', async (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    if (query.includes('query StorefrontProductCatalog(')) {
+      const input = variables.input;
+      calls.push(input);
+      expect(route.request().headers()['accept-language']).toBe('en');
+      const empty = input.query === 'empty';
+      const payload = {
+        total: empty ? 0 : 1,
+        items: empty ? [] : [{ id: 'p1', title: 'Catalog fixture lamp', url: '/store/products/p1' }],
+        axisFacets: empty ? [] : [{ name: `axis:${axis}`, buckets: [{ value: option, label: 'Red SKU', count: 1 }] }],
+      };
+      return route.fulfill({ json: { data: { storefrontProductCatalogSearch: payload },
+        ...(input.query === 'over-budget' ? { errors: [{ message: 'private detail' }] } : {}) } });
+    }
+    if (query.includes('query StorefrontSearch') || query.includes('query StorefrontFilterPresets')) excluded.push(query);
+    return route.continue();
+  });
+  await page.goto(`/en/search?scope=catalog&q=lamp&sku_facets=${axis}`);
+  await expect(page.getByRole('link', { name: 'Catalog fixture lamp' })).toBeVisible();
+  await page.getByRole('link', { name: 'Red SKU (1)' }).click();
+  await expect.poll(() => calls.at(-1)?.axisValues).toEqual([{ attributeId: axis, optionId: option }]);
+
+  await page.getByRole('checkbox', { name: 'In stock' }).check();
+  await page.getByRole('searchbox', { name: 'Product query' }).fill('over-budget');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Search is temporarily unavailable' })).toBeVisible();
+  await expect(page.getByText('Catalog fixture lamp')).toHaveCount(0);
+  await expect(page.getByText('Red SKU')).toHaveCount(0);
+  await expect(page.getByText('private detail')).toHaveCount(0);
+  expect(calls.at(-1)?.inStockOnly).toBe(true);
+
+  await page.getByRole('searchbox', { name: 'Product query' }).fill('empty');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page.getByText('No results', { exact: true })).toBeVisible();
+  expect(excluded).toEqual([]);
+});

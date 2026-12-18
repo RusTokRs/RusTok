@@ -45,3 +45,17 @@ Leptos storefront UI package for the `rustok-search` module.
 
 - [CRATE_API.md](CRATE_API.md) — Public API contract, FFA view-models, and capability bindings.
 - See [platform docs](../../../../docs/index.md).
+
+## Optional Product catalog transport
+
+`transport::fetch_product_catalog` is separate from mixed-source Search.
+SSR/hydrate uses the native `search/storefront-product-catalog` server
+function; the headless adapter uses `storefrontProductCatalogSearch`.
+Neither retries against the other transport or ordinary Search. The native
+server uses trusted tenant/channel/locale, the host's effective Search
+policy and the same storefront Search quota as GraphQL. The Product
+provider is not installed by default. The mixed-source Search widget does not select this operation by default.
+
+The existing module page selects this transport only with `scope=catalog`.
+The GET form carries SKU facets, selected SKU axes and stock in the URL.
+This selector does not enable the pilot or fall back to mixed-source Search.

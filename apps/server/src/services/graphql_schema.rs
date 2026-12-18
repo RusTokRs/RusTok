@@ -5,7 +5,7 @@ use crate::graphql::auth_rate_limit::auth_graphql_rate_limiter_from_context;
 #[cfg(feature = "mod-blog")]
 use crate::graphql::blog_rate_limit::blog_graphql_rate_limiter_from_context;
 use crate::graphql::rbac_runtime::rbac_graphql_role_writer_from_context;
-use crate::graphql::search_rate_limit::search_graphql_rate_limiter_from_context;
+use crate::graphql::search_rate_limit::search_rate_limiter_from_context;
 use crate::graphql::{AppSchema, GraphqlSchemaDependencies, SharedGraphqlSchema, build_schema};
 use crate::services::app_lifecycle::StopHandle;
 use crate::services::build_event_hub::build_event_hub_from_context;
@@ -123,7 +123,7 @@ fn compose_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>> 
         rbac_role_writer: rbac_graphql_role_writer_from_context(ctx),
         rbac_module_availability:
             crate::services::rbac_module_availability::rbac_module_availability_handle(ctx),
-        search_rate_limiter: search_graphql_rate_limiter_from_context(ctx),
+        search_rate_limiter: search_rate_limiter_from_context(ctx),
         auth_rate_limiter: auth_graphql_rate_limiter_from_context(ctx),
         #[cfg(feature = "mod-blog")]
         blog_rate_limiter: blog_graphql_rate_limiter_from_context(ctx),
