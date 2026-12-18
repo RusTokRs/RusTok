@@ -661,6 +661,10 @@ Forum-historicalQuoteUnavailable = Историческая цитата нед�
 
 SectionIndex-languages = Доступные языки
 
+Search-siteTitle = Поиск по сайту
+Search-headerPlaceholder = Найти товары, статьи и обсуждения
+Search-headerSubmit = Найти
+Search-siteDescription = Ищите товары и опубликованные материалы по всему сайту.
 Search-unavailableTitle = Поиск временно недоступен
 Search-unavailableBody = Попробуйте ещё раз чуть позже.
 Search-loading = Идёт поиск…

@@ -64,7 +64,11 @@ test('storefront search discards stale results and distinguishes unavailable fro
   });
 
   try {
-    await page.goto('/en/search?q=canvas');
+    await page.goto('/en/search');
+    const siteSearch = page.getByRole('banner').getByRole('search', { name: 'Search the site' });
+    await siteSearch.getByRole('searchbox').fill('canvas');
+    await siteSearch.getByRole('button', { name: 'Search the site' }).click();
+    await expect(page).toHaveURL(/\/(?:en\/)?search\?q=canvas$/);
     await expect(page.getByText('Result for canvas', { exact: true })).toBeVisible();
     const initialSearches = searches.length;
     const field = page.getByPlaceholder('Search products and published content');

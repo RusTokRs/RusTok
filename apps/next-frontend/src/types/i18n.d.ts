@@ -1216,6 +1216,14 @@ export type AppMessageKey =
   | 'Search.noResults'
   | 'Search-unavailableBody'
   | 'Search.unavailableBody'
+  | 'Search-headerPlaceholder'
+  | 'Search.headerPlaceholder'
+  | 'Search-headerSubmit'
+  | 'Search.headerSubmit'
+  | 'Search-siteDescription'
+  | 'Search.siteDescription'
+  | 'Search-siteTitle'
+  | 'Search.siteTitle'
   | 'Search-unavailableTitle'
   | 'Search.unavailableTitle'
   | 'SectionIndex-languages'
@@ -2478,6 +2486,14 @@ export interface AppMessageArgs {
   'Search.noResults'?: Record<string, never>;
   'Search-unavailableBody'?: Record<string, never>;
   'Search.unavailableBody'?: Record<string, never>;
+  'Search-headerPlaceholder'?: Record<string, never>;
+  'Search.headerPlaceholder'?: Record<string, never>;
+  'Search-headerSubmit'?: Record<string, never>;
+  'Search.headerSubmit'?: Record<string, never>;
+  'Search-siteDescription'?: Record<string, never>;
+  'Search.siteDescription'?: Record<string, never>;
+  'Search-siteTitle'?: Record<string, never>;
+  'Search.siteTitle'?: Record<string, never>;
   'Search-unavailableTitle'?: Record<string, never>;
   'Search.unavailableTitle'?: Record<string, never>;
   'SectionIndex-languages'?: Record<string, never>;
@@ -3741,6 +3757,14 @@ export interface AppMessages {
   'Search.noResults': Record<string, never>;
   'Search-unavailableBody': Record<string, never>;
   'Search.unavailableBody': Record<string, never>;
+  'Search-headerPlaceholder': Record<string, never>;
+  'Search.headerPlaceholder': Record<string, never>;
+  'Search-headerSubmit': Record<string, never>;
+  'Search.headerSubmit': Record<string, never>;
+  'Search-siteDescription': Record<string, never>;
+  'Search.siteDescription': Record<string, never>;
+  'Search-siteTitle': Record<string, never>;
+  'Search.siteTitle': Record<string, never>;
   'Search-unavailableTitle': Record<string, never>;
   'Search.unavailableTitle': Record<string, never>;
   'SectionIndex-languages': Record<string, never>;

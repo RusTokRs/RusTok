@@ -657,6 +657,10 @@ Forum-historicalQuoteUnavailable = Historical quote unavailable
 
 SectionIndex-languages = Available languages
 
+Search-siteTitle = Search the site
+Search-headerPlaceholder = Find products, articles and discussions
+Search-headerSubmit = Find
+Search-siteDescription = Search products and published content across the site.
 Search-unavailableTitle = Search is temporarily unavailable
 Search-unavailableBody = Try again in a moment.
 Search-loading = Searching…

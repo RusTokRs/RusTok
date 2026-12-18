@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { setRequestLocale } from "@rustok/next-fluent/server";
+import { StorefrontHeader } from "@/widgets/header/storefront-header";
 import { StorefrontProviders } from "@/widgets/providers/storefront-providers";
 import { ShopperNavigationProvider } from "@/shared/locale/shopper-navigation";
 import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
@@ -21,6 +22,7 @@ export default async function LocaleLayout({
   return (
     <ShopperNavigationProvider locale={locale} clean={localeMode === "shopper"}>
       <StorefrontProviders locale={locale} tenantSlug={tenantSlug}>
+        <StorefrontHeader locale={locale} clean={localeMode === "shopper"} />
         {children}
       </StorefrontProviders>
     </ShopperNavigationProvider>
