@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext};
-use rustok_commerce::OrderCancellationOrchestrator;
+use rustok_commerce::{
+    OrderCancellationOrchestrator, graphql_runtime::CommercePaymentCommandRuntime,
+};
 use rustok_order::CancelOrderRequest;
 use rustok_order::dto::{
     CreateOrderInput, CreateOrderLineItemInput, OrderLineFulfillmentRequirement, OrderResponse,
@@ -38,11 +40,22 @@ fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrat
         rustok_order::in_process_order_read_port(db.clone(), events.clone()),
     )
     .command_port();
+    let payments = embedded_payment_commands(db);
     OrderCancellationOrchestrator::new(
         db.clone(),
         events,
         rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
         commands,
+        rustok_payment::in_process_payment_admin_read_port(db.clone()),
+        payments.collection_command_port(),
+        payments.refund_command_port(),
+    )
+}
+
+fn embedded_payment_commands(db: &DatabaseConnection) -> CommercePaymentCommandRuntime {
+    CommercePaymentCommandRuntime::in_process(
+        db.clone(),
+        rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
     )
 }
 
@@ -336,11 +349,15 @@ async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_paym
         .await
         .unwrap();
     let selected = std::sync::Arc::new(RejectPendingCancellation::default());
+    let payments = embedded_payment_commands(&db);
     let orchestrator = OrderCancellationOrchestrator::new(
         db.clone(),
         mock_transactional_event_bus(),
         rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
         selected.clone(),
+        rustok_payment::in_process_payment_admin_read_port(db.clone()),
+        payments.collection_command_port(),
+        payments.refund_command_port(),
     );
     let intent = context(tenant, actor, "user-cancel");
     let refusal = orchestrator
@@ -386,4 +403,234 @@ async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_paym
             .status,
         collection.status
     );
+}
+
+struct SelectedPayment {
+    page: rustok_payment::PaymentCollectionProjectionPage,
+    reads: std::sync::Mutex<Vec<rustok_payment::ListPaymentCollectionProjectionsRequest>>,
+    commands: std::sync::Mutex<
+        Vec<(
+            PortContext,
+            rustok_payment::CancelAdminPaymentCollectionRequest,
+        )>,
+    >,
+}
+
+#[async_trait::async_trait]
+impl rustok_payment::PaymentAdminReadPort for SelectedPayment {
+    async fn list_payment_collection_projections(
+        &self,
+        _: PortContext,
+        request: rustok_payment::ListPaymentCollectionProjectionsRequest,
+    ) -> Result<rustok_payment::PaymentCollectionProjectionPage, rustok_api::PortError> {
+        self.reads.lock().unwrap().push(request);
+        Ok(self.page.clone())
+    }
+
+    async fn read_payment_collection_projection(
+        &self,
+        _: PortContext,
+        _: rustok_payment::ReadPaymentCollectionProjectionRequest,
+    ) -> Result<PaymentCollectionResponse, rustok_api::PortError> {
+        panic!("cancellation must use the selected list projection")
+    }
+
+    async fn list_refund_projections(
+        &self,
+        _: PortContext,
+        _: rustok_payment::ListRefundProjectionsRequest,
+    ) -> Result<rustok_payment::RefundProjectionPage, rustok_api::PortError> {
+        panic!("refunds are part of the collection projection")
+    }
+
+    async fn read_refund_projection(
+        &self,
+        _: PortContext,
+        _: rustok_payment::ReadRefundProjectionRequest,
+    ) -> Result<rustok_payment::RefundResponse, rustok_api::PortError> {
+        panic!("refunds are part of the collection projection")
+    }
+}
+
+#[async_trait::async_trait]
+impl rustok_payment::PaymentAdminCollectionCommandPort for SelectedPayment {
+    async fn authorize_payment_collection(
+        &self,
+        _: PortContext,
+        _: rustok_payment::AuthorizeAdminPaymentCollectionRequest,
+    ) -> Result<PaymentCollectionResponse, rustok_api::PortError> {
+        panic!("cancel must not authorize")
+    }
+
+    async fn capture_payment_collection(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CaptureAdminPaymentCollectionRequest,
+    ) -> Result<PaymentCollectionResponse, rustok_api::PortError> {
+        panic!("cancel must not capture")
+    }
+
+    async fn cancel_payment_collection(
+        &self,
+        context: PortContext,
+        request: rustok_payment::CancelAdminPaymentCollectionRequest,
+    ) -> Result<PaymentCollectionResponse, rustok_api::PortError> {
+        self.commands.lock().unwrap().push((context, request));
+        Err(rustok_api::PortError::conflict(
+            "fixture.payment_refused",
+            "selected payment owner refused void",
+        ))
+    }
+}
+
+#[tokio::test]
+async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_payment() {
+    use rustok_payment::PaymentCollectionProjectionPage;
+
+    let (db, tenant, actor) = setup().await;
+    let order = create_order(&db, tenant, actor).await;
+    let collection = create_collection(&db, tenant, &order, false).await;
+    let mut foreign = collection.clone();
+    foreign.tenant_id = Uuid::new_v4();
+    let mut other_order = collection.clone();
+    other_order.order_id = Some(Uuid::new_v4());
+
+    for (page, expected_error, command_count) in [
+        (
+            PaymentCollectionProjectionPage {
+                items: vec![collection.clone()],
+                total: 101,
+            },
+            "order_cancellation.payment_scope_unverified",
+            0,
+        ),
+        (
+            PaymentCollectionProjectionPage {
+                items: vec![foreign],
+                total: 1,
+            },
+            "order_cancellation.payment_scope_unverified",
+            0,
+        ),
+        (
+            PaymentCollectionProjectionPage {
+                items: vec![other_order],
+                total: 1,
+            },
+            "order_cancellation.payment_scope_unverified",
+            0,
+        ),
+        (
+            PaymentCollectionProjectionPage {
+                items: vec![collection.clone()],
+                total: 1,
+            },
+            "fixture.payment_refused",
+            1,
+        ),
+    ] {
+        let selected = std::sync::Arc::new(SelectedPayment {
+            page,
+            reads: Default::default(),
+            commands: Default::default(),
+        });
+        let events = mock_transactional_event_bus();
+        let fulfillment_commands = rustok_commerce::fulfillment_admin_command_runtime(
+            db.clone(),
+            events.clone(),
+            rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
+            rustok_order::in_process_order_read_port(db.clone(), events.clone()),
+        );
+        let orchestrator = OrderCancellationOrchestrator::new(
+            db.clone(),
+            events,
+            rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+            fulfillment_commands.command_port(),
+            selected.clone(),
+            selected.clone(),
+            embedded_payment_commands(&db).refund_command_port(),
+        );
+        let intent = context(tenant, actor, "cancel-with-selected-payment");
+        let error = orchestrator
+            .cancel(intent.clone(), request(order.id))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, expected_error);
+        {
+            let reads = selected.reads.lock().unwrap();
+            assert_eq!(reads.len(), 1);
+            assert_eq!(reads[0].order_id, Some(order.id));
+            let commands = selected.commands.lock().unwrap();
+            assert_eq!(commands.len(), command_count);
+            if let Some((seen, request)) = commands.first() {
+                assert_eq!(request.collection_id, collection.id);
+                assert_eq!(
+                    *seen,
+                    intent.with_idempotency_key(format!(
+                        "payment_collection:{}:cancel",
+                        collection.id
+                    ))
+                );
+            }
+        }
+        assert_eq!(
+            PaymentService::new(db.clone())
+                .get_collection(tenant, collection.id)
+                .await
+                .unwrap()
+                .status,
+            collection.status
+        );
+        assert_eq!(
+            OrderService::new(db.clone(), mock_transactional_event_bus())
+                .get_order(tenant, order.id)
+                .await
+                .unwrap()
+                .status,
+            order.status
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancellation_adopts_the_existing_refund_from_the_previous_payment_path() {
+    let (db, tenant, actor) = setup().await;
+    let order = create_order(&db, tenant, actor).await;
+    let collection = create_collection(&db, tenant, &order, true).await;
+    // The old payment path finished its provider call but the order never closed.
+    let earlier = rustok_commerce::PaymentOrchestrationService::new(db.clone())
+        .create_refund_idempotent(
+            tenant,
+            collection.id,
+            format!("order_cancellation:{}:refund", collection.id),
+            rustok_payment::dto::CreateRefundInput {
+                amount: collection.captured_amount,
+                reason: Some("customer asked".into()),
+                metadata: serde_json::json!({"order_cancellation": {"order_id": order.id}}),
+            },
+        )
+        .await
+        .unwrap();
+    let cancelled = embedded_orchestrator(&db)
+        .cancel(
+            context(tenant, actor, "retry-existing-refund"),
+            request(order.id),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    let after = PaymentService::new(db.clone())
+        .get_collection(tenant, collection.id)
+        .await
+        .unwrap();
+    assert_eq!(after.refunds.len(), 1);
+    assert_eq!(after.refunds[0].id, earlier.id);
+    let provider_key = format!("payment_refund:{}", earlier.id);
+    let provider_journal = rustok_payment::PaymentProviderOperationJournal::new(db);
+    let saved = provider_journal
+        .find_by_key(tenant, "manual", &provider_key)
+        .await
+        .unwrap()
+        .expect("same provider journal identity");
+    assert_eq!(saved.idempotency_key, provider_key);
 }

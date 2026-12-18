@@ -661,13 +661,19 @@ pub(crate) fn order_admin_command_runtime_from_context(
         .unwrap_or_else(|| rustok_fulfillment::in_process_fulfillment_read_port(db.clone()));
     let commands =
         fulfillment_command_runtime_from_context(ctx, db.clone()).lifecycle_command_port();
+    let payment_reads = ctx.data_opt::<CommerceGraphqlRuntimeData>()
+        .map(CommerceGraphqlRuntimeData::payment_read_runtime)
+        .unwrap_or_else(|| CommercePaymentReadRuntime::in_process(db.clone()));
+    let payment_commands = payment_command_runtime_from_context(ctx, db.clone());
     let cancellation_orchestrator = crate::OrderCancellationOrchestrator::new(
         db.clone(),
         event_bus.clone(),
         reads,
         commands,
-    )
-    .with_payment_provider_registry(payment_provider_registry_from_context(ctx));
+        payment_reads.admin_read_port(),
+        payment_commands.collection_command_port(),
+        payment_commands.refund_command_port(),
+    );
     crate::orchestrated_order_admin_command_runtime(
         ctx.data_opt::<CommerceGraphqlRuntimeData>()
             .map(CommerceGraphqlRuntimeData::order_admin_command_runtime)

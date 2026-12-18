@@ -106,11 +106,19 @@ async fn service(reads: Arc<dyn FulfillmentReadPort>) -> OrderCancellationOrches
         rustok_fulfillment::providers::FulfillmentProviderRegistry::new(),
     )
     .command_port();
+    let payments = crate::graphql_runtime::CommercePaymentCommandRuntime::in_process(
+        db.clone(),
+        rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+    );
+    let payment_reads = rustok_payment::in_process_payment_admin_read_port(db.clone());
     OrderCancellationOrchestrator::new(
         db,
         rustok_test_utils::mock_transactional_event_bus(),
         reads,
         commands,
+        payment_reads,
+        payments.collection_command_port(),
+        payments.refund_command_port(),
     )
 }
 

@@ -820,11 +820,18 @@ async fn mounted_checkout_cancellation(completed: bool) {
         rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
         rustok_order::in_process_order_read_port(db.clone(), events.clone()),
     ).command_port();
+    let payments = rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::in_process(
+        db.clone(),
+        rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+    );
     let orchestrator = OrderCancellationOrchestrator::new(
         db.clone(),
         events.clone(),
         rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
         commands,
+        rustok_payment::in_process_payment_admin_read_port(db.clone()),
+        payments.collection_command_port(),
+        payments.refund_command_port(),
     );
     let cancel = || {
         orchestrator.cancel(

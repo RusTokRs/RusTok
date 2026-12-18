@@ -224,12 +224,18 @@ historical migration, receipt, buyer DTO or client route changes. The
 verification from unrun tests and unproven Rust/SQL/contention/mounted/remote behavior. Full step-8
 convergence remains open.
 
-## Order cancellation and Fulfillment
+## Order cancellation owner ports
 
 `OrderCancellationOrchestrator` requires the selected Fulfillment read and admin
 command ports at construction. A pending-only cancellation refusal is returned
 as-is; Commerce neither substitutes a native owner nor calls full cancellation.
 The refusal stops the order and payment steps.
+
+Cancellation also receives Payment's selected admin projection, collection
+command and refund command ports. It validates a complete tenant/Order payment
+view before any Fulfillment or Payment mutation. Incomplete or foreign results
+stop the cancellation; there is no native Payment fallback. The existing
+collection void and refund creation keys are preserved across the cutover.
 
 ## Fulfillment local recovery
 

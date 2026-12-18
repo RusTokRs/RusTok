@@ -87,16 +87,7 @@ impl CommerceHttpRuntime {
                 db.clone(),
                 fulfillment_provider_registry.clone(),
             );
-        let order_admin_command_runtime = crate::orchestrated_order_admin_command_runtime(
-            rustok_order::OrderAdminCommandRuntime::in_process(db.clone(), event_bus.clone()),
-            crate::OrderCancellationOrchestrator::new(
-                db.clone(),
-                event_bus.clone(),
-                fulfillment_lifecycle_read_runtime.fulfillment_read_port(),
-                fulfillment_admin_command_runtime.command_port(),
-            )
-            .with_payment_provider_registry(payment_provider_registry.clone()),
-        );
+
         let order_post_order_command_runtime =
             rustok_order::OrderPostOrderCommandRuntime::in_process(db.clone(), event_bus.clone());
         let payment_order_read_runtime =
@@ -118,6 +109,18 @@ impl CommerceHttpRuntime {
                 db.clone(),
                 payment_provider_registry.clone(),
             );
+        let order_admin_command_runtime = crate::orchestrated_order_admin_command_runtime(
+            rustok_order::OrderAdminCommandRuntime::in_process(db.clone(), event_bus.clone()),
+            crate::OrderCancellationOrchestrator::new(
+                db.clone(),
+                event_bus.clone(),
+                fulfillment_lifecycle_read_runtime.fulfillment_read_port(),
+                fulfillment_admin_command_runtime.command_port(),
+                payment_admin_read_runtime.read_port(),
+                payment_admin_collection_command_runtime.command_port(),
+                payment_admin_refund_command_runtime.command_port(),
+            ),
+        );
         let product_pricing =
             rustok_pricing::in_process_product_pricing_port(db.clone(), event_bus.clone());
         let product_catalog_read_runtime =
@@ -461,16 +464,7 @@ impl CommerceHttpRuntime {
                 "OrderAdminCommandRuntime",
             ))?;
         // Admin cancellation must unwind fulfillments and payments, not only flip the status.
-        let order_admin_command_runtime = crate::orchestrated_order_admin_command_runtime(
-            order_admin_command_runtime,
-            crate::OrderCancellationOrchestrator::new(
-                runtime.db_clone(),
-                event_bus.clone(),
-                fulfillment_lifecycle_read_runtime.fulfillment_read_port(),
-                fulfillment_admin_command_runtime.command_port(),
-            )
-            .with_payment_provider_registry(payment_provider_registry.clone()),
-        );
+
         let order_post_order_command_runtime = runtime
             .shared_get::<rustok_order::OrderPostOrderCommandRuntime>()
             .ok_or(CommerceControllerError::MissingHostDependency(
@@ -506,6 +500,18 @@ impl CommerceHttpRuntime {
             .ok_or(CommerceControllerError::MissingHostDependency(
                 "PaymentAdminRefundCommandRuntime",
             ))?;
+        let order_admin_command_runtime = crate::orchestrated_order_admin_command_runtime(
+            order_admin_command_runtime,
+            crate::OrderCancellationOrchestrator::new(
+                runtime.db_clone(),
+                event_bus.clone(),
+                fulfillment_lifecycle_read_runtime.fulfillment_read_port(),
+                fulfillment_admin_command_runtime.command_port(),
+                payment_admin_read_runtime.read_port(),
+                payment_admin_collection_command_runtime.command_port(),
+                payment_admin_refund_command_runtime.command_port(),
+            ),
+        );
         let product_catalog_read_runtime = runtime
             .shared_get::<rustok_product::ProductCatalogReadRuntime>()
             .ok_or(CommerceControllerError::MissingHostDependency(
