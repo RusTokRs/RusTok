@@ -87,7 +87,8 @@ pub use entities::shipping_option as shipping_option_entity;
 #[cfg(feature = "server")]
 pub use fulfillment_read::{
     FindLatestFulfillmentByOrderProjectionRequest, FulfillmentProjectionPage, FulfillmentReadPort,
-    InProcessFulfillmentReadPort, ListFulfillmentProjectionsRequest,
+    FulfillmentReconciliationOperation, InProcessFulfillmentReadPort, ListFulfillmentProjectionsRequest,
+    ListFulfillmentReconciliationRequest,
     ReadFulfillmentProjectionRequest, in_process_fulfillment_read_port,
 };
 #[cfg(feature = "server")]

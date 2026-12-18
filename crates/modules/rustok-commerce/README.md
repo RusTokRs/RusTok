@@ -129,6 +129,8 @@ unrun regressions, not SQL/runtime certification or completion of Product step 8
 - Expose admin/manual post-order fulfillment creation over REST and GraphQL with typed `items[]`, seller-aware delivery-group consistency checks, and remaining-quantity validation against order line items.
 - Expose partial item-level `ship` / `deliver` adjustments over admin REST and GraphQL, with per-item shipped/delivered counters and a language-agnostic metadata-based audit trail.
 - Expose explicit admin `reopen` / `reship` fulfillment recovery operations over REST and GraphQL, so post-order delivery corrections do not rely on implicit status rewrites.
+- Read the admin fulfillment reconciliation queue through the host-selected Fulfillment
+  read port. A refusal from that owner never falls back to the embedded journal.
 - Route GraphQL `retryRefundProvider` to the host-selected Payment admin refund command.
   Commerce does not open the refund journal or retry through an embedded fallback.
 - Expose admin return decision-tree transport over REST (`POST /admin/orders/{id}/returns/decision`) and GraphQL (`createOrderReturnDecision`) on top of `PostOrderOrchestrationService`, so `return_only` / `refund` / `exchange` orchestration stays service-owned.

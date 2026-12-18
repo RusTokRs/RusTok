@@ -152,9 +152,14 @@ for (const [value, label] of [
   ['struct AdminReconciliationProviderOperationResponse {', 'safe provider-operation response projection'],
   ['provider_result_present: bool,', 'provider result presence projection'],
   ['error_present: bool,', 'error presence projection'],
-  ['operation.provider_result.is_some()', 'provider result presence projection'],
-  ['operation.error_message.is_some()', 'error presence projection'],
 ]) requireText(source, value, label);
+
+const reconciliationRead = read('crates/modules/rustok-fulfillment/src/fulfillment_read.rs');
+requireText(reconciliationRead, 'operation.provider_result.is_some()', 'owner result presence projection');
+requireText(reconciliationRead, 'operation.error_message.is_some()', 'owner error presence projection');
+const listRoute = between(source, 'pub async fn list_reconciliation_required(', '#[utoipa::path(');
+requireText(listRoute, '.list_reconciliation_operations(', 'list uses selected owner read');
+forbidText(listRoute, 'FulfillmentProviderOperationRecovery::new', 'list cannot construct embedded journal recovery');
 
 const ownerMapper = between(
   source,
@@ -373,7 +378,7 @@ if (forbiddenResponses.length < 6) {
 
 for (const [value, expected, label] of [
   ['AdminReconciliationErrorContext::new(', 6, 'six route contexts'],
-  ['map_reconciliation_fulfillment_error(', 6, 'owner mapper definition and five handoffs'],
+  ['map_reconciliation_fulfillment_error(', 5, 'owner mapper definition and four embedded handoffs'],
   ['map_reconciliation_orchestration_error(', 2, 'orchestration mapper definition and local retry handoff'],
   ['map_provider_result_encoding_error(', 2, 'encoding mapper definition and handoff'],
 ]) {

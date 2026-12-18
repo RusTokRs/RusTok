@@ -49,6 +49,7 @@ const OWNER_SENTINEL: &str = "secret owner connector detail must not escape";
 #[derive(Clone)]
 struct ScriptedFulfillmentReadPort {
     read_error: Option<PortError>,
+    reconciliation_items: Vec<rustok_fulfillment::FulfillmentReconciliationOperation>,
     list_total: u64,
     list_items: Vec<FulfillmentResponse>,
     calls: Arc<Mutex<Vec<RecordedCall>>>,
@@ -64,6 +65,7 @@ impl ScriptedFulfillmentReadPort {
     fn failing(error: PortError) -> Self {
         Self {
             read_error: Some(error),
+            reconciliation_items: vec![],
             list_total: 0,
             list_items: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
@@ -73,6 +75,7 @@ impl ScriptedFulfillmentReadPort {
     fn recording() -> Self {
         Self {
             read_error: None,
+            reconciliation_items: vec![],
             list_total: 0,
             list_items: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
@@ -96,6 +99,19 @@ impl ScriptedFulfillmentReadPort {
 
 #[async_trait]
 impl FulfillmentReadPort for ScriptedFulfillmentReadPort {
+    async fn list_reconciliation_operations(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment::ListFulfillmentReconciliationRequest,
+    ) -> Result<Vec<rustok_fulfillment::FulfillmentReconciliationOperation>, PortError> {
+        assert_eq!(request.limit, 1);
+        self.record("list_reconciliation_operations", context);
+        match &self.read_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(self.reconciliation_items.clone()),
+        }
+    }
+
     async fn read_fulfillment_projection(
         &self,
         context: PortContext,
@@ -3524,4 +3540,156 @@ async fn retry_refund_provider_uses_selected_payment_and_only_resumes_safe_journ
     let replay = embedded.execute(retry_query.as_str()).await;
     assert!(replay.errors.is_empty(), "{:?}", replay.errors);
     assert_eq!(journal.get(tenant_id, retry.id).await.unwrap(), committed);
+}
+
+#[tokio::test]
+async fn reconciliation_queue_uses_selected_fulfillment_and_rejects_unscoped_results() {
+    use rustok_fulfillment::{
+        BeginProviderOperation, CreateFulfillmentInput, FulfillmentProviderOperationJournal,
+        FulfillmentReconciliationOperation, FulfillmentService, in_process_fulfillment_read_port,
+    };
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let (order, _) = create_exchange_test_order(&orders, tenant_id, user_id).await;
+    let fulfillment = FulfillmentService::new(db.clone())
+        .create_fulfillment(
+            tenant_id,
+            CreateFulfillmentInput {
+                order_id: order.id,
+                shipping_option_id: None,
+                customer_id: None,
+                carrier: None,
+                tracking_number: None,
+                items: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let journal = FulfillmentProviderOperationJournal::new(db.clone());
+    let local = journal
+        .begin(BeginProviderOperation {
+            tenant_id,
+            fulfillment_id: fulfillment.id,
+            operation: "ship".into(),
+            provider_id: "manual".into(),
+            idempotency_key: "local-journal-key".into(),
+            request_payload: json!({"test": "local-journal-request"}),
+        })
+        .await
+        .unwrap();
+    assert!(
+        journal
+            .claim_execution(tenant_id, local.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    journal
+        .mark_reconciliation_required(tenant_id, local.id, "local-journal-error")
+        .await
+        .unwrap();
+
+    let request = || {
+        Request::builder()
+            .uri("/admin/fulfillment-provider-operations/reconciliation?limit=0")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let denied = auth_context(tenant_id, user_id);
+    let mut allowed = denied.clone();
+    allowed.permissions.push(Permission::FULFILLMENTS_MANAGE);
+    let native = rest_router(
+        &db,
+        tenant_context(tenant_id),
+        allowed.clone(),
+        in_process_fulfillment_read_port(db.clone()),
+    )
+    .oneshot(request())
+    .await
+    .unwrap();
+    assert_eq!(native.status(), StatusCode::OK);
+    let native = to_bytes(native.into_body(), usize::MAX).await.unwrap();
+    assert!(!String::from_utf8_lossy(&native).contains("local-journal-"));
+    let native: Value = serde_json::from_slice(&native).unwrap();
+    assert_eq!(native[0]["id"], local.id.to_string());
+    assert_eq!(native[0]["error_present"], true);
+    assert!(native[0].get("tenant_id").is_none());
+
+    let now = chrono::Utc::now().fixed_offset();
+    let row = FulfillmentReconciliationOperation {
+        id: Uuid::new_v4(),
+        tenant_id,
+        fulfillment_id: Uuid::new_v4(),
+        operation: "ship".into(),
+        provider_id: "selected-carrier".into(),
+        status: "reconciliation_required".into(),
+        provider_reference: None,
+        provider_result_present: false,
+        error_present: true,
+        created_at: now,
+        updated_at: now,
+        provider_completed_at: None,
+        committed_at: None,
+    };
+    let selected = Arc::new(ScriptedFulfillmentReadPort {
+        reconciliation_items: vec![row.clone()],
+        ..ScriptedFulfillmentReadPort::recording()
+    });
+    let forbidden = rest_router(&db, tenant_context(tenant_id), denied, selected.clone())
+        .oneshot(request())
+        .await
+        .unwrap();
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    assert!(selected.calls().is_empty());
+    let response = rest_router(
+        &db,
+        tenant_context(tenant_id),
+        allowed.clone(),
+        selected.clone(),
+    )
+    .oneshot(request())
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let payload: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(payload[0]["id"], row.id.to_string());
+    let calls = selected.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].context.tenant_id, tenant_id.to_string());
+    assert_eq!(calls[0].context.actor.id, user_id.to_string());
+    assert_eq!(
+        calls[0].context.claims,
+        vec![Permission::FULFILLMENTS_MANAGE.to_string()]
+    );
+    assert!(calls[0].context.idempotency_key.is_none());
+
+    let foreign = Arc::new(ScriptedFulfillmentReadPort {
+        reconciliation_items: vec![FulfillmentReconciliationOperation {
+            tenant_id: Uuid::new_v4(),
+            ..row
+        }],
+        ..ScriptedFulfillmentReadPort::recording()
+    });
+    let response = rest_router(&db, tenant_context(tenant_id), allowed.clone(), foreign)
+        .oneshot(request())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let refusing = Arc::new(ScriptedFulfillmentReadPort::failing(
+        PortError::unavailable("fulfillment.owner_offline", OWNER_SENTINEL),
+    ));
+    let response = rest_router(&db, tenant_context(tenant_id), allowed, refusing)
+        .oneshot(request())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let payload = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(!String::from_utf8_lossy(&payload).contains(OWNER_SENTINEL));
 }

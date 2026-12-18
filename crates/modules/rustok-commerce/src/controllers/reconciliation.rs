@@ -7,8 +7,8 @@ use chrono::{Duration, Utc};
 use rustok_api::{AuthContext, Permission, PortContext, RequestContext, TenantContext};
 use rustok_fulfillment::providers::FulfillmentProviderOperationResult;
 use rustok_fulfillment::{
-    FulfillmentError, FulfillmentProviderOperationRecovery, ProviderOperationSnapshot,
-    RetryCreateLabelRequest,
+    FulfillmentError, FulfillmentProviderOperationRecovery, FulfillmentReconciliationOperation,
+    ListFulfillmentReconciliationRequest, ProviderOperationSnapshot, RetryCreateLabelRequest,
 };
 use rustok_web::{HttpError, HttpResult};
 use serde::{Deserialize, Serialize};
@@ -130,6 +130,12 @@ pub struct AdminReconciliationProviderOperationResponse {
 
 impl From<ProviderOperationSnapshot> for AdminReconciliationProviderOperationResponse {
     fn from(operation: ProviderOperationSnapshot) -> Self {
+        FulfillmentReconciliationOperation::from(operation).into()
+    }
+}
+
+impl From<FulfillmentReconciliationOperation> for AdminReconciliationProviderOperationResponse {
+    fn from(operation: FulfillmentReconciliationOperation) -> Self {
         Self {
             id: operation.id,
             fulfillment_id: operation.fulfillment_id,
@@ -137,8 +143,8 @@ impl From<ProviderOperationSnapshot> for AdminReconciliationProviderOperationRes
             provider_id: operation.provider_id,
             status: operation.status,
             provider_reference: operation.provider_reference,
-            provider_result_present: operation.provider_result.is_some(),
-            error_present: operation.error_message.is_some(),
+            provider_result_present: operation.provider_result_present,
+            error_present: operation.error_present,
             created_at: operation.created_at.to_rfc3339(),
             updated_at: operation.updated_at.to_rfc3339(),
             provider_completed_at: operation
@@ -178,6 +184,7 @@ pub async fn list_reconciliation_required(
     State(runtime): State<CommerceHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
+    request_context: RequestContext,
     Query(params): Query<ListReconciliationParams>,
 ) -> HttpResult<Json<Vec<AdminReconciliationProviderOperationResponse>>> {
     require_manage_permission(&auth)?;
@@ -195,20 +202,68 @@ pub async fn list_reconciliation_required(
         limit = ?params.limit,
         "listing reconciliation required provider operations"
     );
-    let operations = FulfillmentProviderOperationRecovery::new(runtime.db_clone())
-        .list_reconciliation_required_snapshots(tenant.id, params.limit.unwrap_or(100))
-        .await
-        .map_err(|error| {
-            map_reconciliation_fulfillment_error(
-                AdminReconciliationErrorContext::new(
-                    tenant.id,
-                    auth.user_id,
-                    None,
-                    "list_reconciliation_required",
-                ),
-                error,
-            )
-        })?;
+    if auth.tenant_id != tenant.id || request_context.tenant_id != tenant.id {
+        return Err(HttpError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "commerce_permission_denied",
+            "Permission denied",
+        ));
+    }
+    let diagnostic = AdminReconciliationErrorContext::new(
+        tenant.id,
+        auth.user_id,
+        None,
+        "list_reconciliation_required",
+    );
+    let deadline = std::time::Duration::from_secs(2);
+    let mut context = PortContext::new(
+        tenant.id.to_string(),
+        auth.port_actor(),
+        request_context.locale,
+        request_context.correlation_id,
+    )
+    .with_deadline(deadline)
+    .with_claim(Permission::FULFILLMENTS_MANAGE.to_string());
+    if let Some(channel) = request_context.channel_slug {
+        context = context.with_channel(channel);
+    }
+    let request = ListFulfillmentReconciliationRequest::new(params.limit.unwrap_or(100));
+    let limit = request.limit;
+    let port = runtime.fulfillment_read_port();
+    let operations = tokio::time::timeout(
+        deadline,
+        port.list_reconciliation_operations(context, request),
+    )
+    .await
+    .map_err(|_| {
+        map_reconciliation_port_error(
+            diagnostic,
+            rustok_api::PortError::timeout(
+                "fulfillment.deadline_exceeded",
+                "Fulfillment reconciliation read timed out",
+            ),
+        )
+    })?
+    .map_err(|error| map_reconciliation_port_error(diagnostic, error))?;
+    let mut identities = std::collections::HashSet::new();
+    if operations.len() as u64 > limit
+        || operations.iter().any(|row| {
+            row.tenant_id != tenant.id
+                || row.id.is_nil()
+                || row.fulfillment_id.is_nil()
+                || !identities.insert(row.id)
+        })
+    {
+        return Err(map_reconciliation_port_error(
+            diagnostic,
+            rustok_api::PortError::new(
+                rustok_api::PortErrorKind::InvariantViolation,
+                "fulfillment.reconciliation_projection_invalid",
+                "Fulfillment returned an invalid reconciliation list",
+                false,
+            ),
+        ));
+    }
     Ok(Json(operations.into_iter().map(Into::into).collect()))
 }
 
