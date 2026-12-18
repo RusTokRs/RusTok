@@ -16,6 +16,7 @@ pub fn BlogEditorialContent(
     rss: Option<&'static str>,
     tags: Option<&'static str>,
     latest_limit: Option<usize>,
+    latest_list: bool,
     latest_category_id: Option<String>,
     root_categories_only: bool,
     featured_pinned_only: bool,
@@ -112,7 +113,7 @@ pub fn BlogEditorialContent(
                     let latest_view = latest.map(|slot| {
                         let empty = page.latest.is_empty();
                         let posts = page.latest.into_iter().map(|post| view! {
-                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() byline=latest_byline />
+                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() byline=latest_byline list=latest_list />
                         }).collect_view();
                         view! {
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
@@ -128,7 +129,12 @@ pub fn BlogEditorialContent(
                                 {if empty {
                                     view! { <p class="text-sm text-muted-foreground">{message}</p> }.into_any()
                                 } else {
-                                    view! { <div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{posts}</div> }.into_any()
+                                    let class = if latest_list {
+                                        "grid gap-4"
+                                    } else {
+                                        "grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
+                                    };
+                                    view! { <div class=class>{posts}</div> }.into_any()
                                 }}
                             </div>
                         }
@@ -290,8 +296,10 @@ fn EditorialCard(
     index_href: String,
     byline: EditorialByline,
     #[prop(optional)] featured: bool,
+    #[prop(optional)] list: bool,
 ) -> impl IntoView {
-    let has_cover = featured && post.featured_image_url.is_some();
+    let has_thumbnail = post.featured_image_url.is_some();
+    let has_cover = featured && has_thumbnail;
     let href = post
         .slug
         .as_deref()
@@ -310,11 +318,17 @@ fn EditorialCard(
     view! {
         <article class=if has_cover {
             "overflow-hidden rounded-3xl border border-border bg-card md:grid md:grid-cols-2"
+        } else if list && has_thumbnail {
+            "overflow-hidden rounded-2xl border border-border bg-card sm:grid sm:grid-cols-[12rem_minmax(0,1fr)]"
         } else {
             "overflow-hidden rounded-2xl border border-border bg-card"
         }>
             {post.featured_image_url.map(|url| view! {
-                <img src=url alt="" loading="lazy" class="aspect-video h-full w-full object-cover" />
+                <img src=url alt="" loading="lazy" class=if list {
+                    "aspect-video h-full w-full object-cover sm:aspect-auto"
+                } else {
+                    "aspect-video h-full w-full object-cover"
+                } />
             })}
             <div class=if featured { "space-y-3 p-6 md:p-10" } else { "space-y-2 p-4" } lang=post.effective_locale>
                 {post.category_name.map(|name| view! {

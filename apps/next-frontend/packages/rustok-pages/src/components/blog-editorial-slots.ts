@@ -8,6 +8,7 @@ export const BLOG_FEATURED_SOURCE_ATTRIBUTE = "data-rustok-blog-featured-source"
 export const BLOG_CATEGORY_DEPTH_ATTRIBUTE = "data-rustok-blog-category-depth";
 export const BLOG_LATEST_CATEGORY_ATTRIBUTE = "data-rustok-blog-latest-category";
 export const BLOG_LATEST_LIMIT_ATTRIBUTE = "data-rustok-blog-latest-limit";
+export const BLOG_LATEST_LAYOUT_ATTRIBUTE = "data-rustok-blog-latest-layout";
 export const BLOG_EDITORIAL_SLOTS = ["featured-v1", "categories-v1", "latest-v1", "search-v1", "rss-v1", "tags-v1"] as const;
 export type BlogEditorialSlot = (typeof BLOG_EDITORIAL_SLOTS)[number];
 export type BlogStoryByline = "both" | "author" | "date" | "hidden";
@@ -25,6 +26,7 @@ export type BlogEditorialContent = Partial<Record<BlogEditorialSlot, ReactNode>>
 export interface BlogEditorialPlan {
   slots: BlogEditorialSlot[];
   latestLimit: number | null;
+  latestList: boolean;
   latestCategoryId: string | null;
   rootCategoriesOnly: boolean;
   featuredPinnedOnly: boolean;

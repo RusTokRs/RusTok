@@ -467,6 +467,8 @@ public profiles. Private or unavailable profiles do not hide the article.
 Each **Editor’s pick** or **Latest articles** block can independently show
 both fields (the default), just the author, just the date, or neither. Publish
 the page to apply the setting; it does not change the archive or article pages.
+In **Latest articles**, **Card layout** switches between a responsive grid
+(the default) and a one-column list. It does not affect article order or filters.
 The embedded and
 standalone search forms still
 search the whole Blog. From an article, **Back to all articles** opens the

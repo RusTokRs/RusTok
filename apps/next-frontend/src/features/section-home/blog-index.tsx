@@ -269,7 +269,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       <Suspense fallback={null}>
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
           fallback={archive} unavailable={archive}
-          blogEditorial={({ slots, latestLimit, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredSlug, storyBylines }) => {
+          blogEditorial={({ slots, latestLimit, latestList, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredSlug, storyBylines }) => {
             const showFeatured = slots.includes("featured-v1");
             const showCategories = slots.includes("categories-v1");
             const showLatest = slots.includes("latest-v1");
@@ -292,7 +292,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
               ...(showCategories && { "categories-v1": <BlogEditorialSlotData {...shared}
                 section="categories" showEmbeddedSearch={!showSearch && !showLatest} /> }),
               ...(showLatest && { "latest-v1": <BlogEditorialSlotData {...shared}
-                section="latest" {...bylineProps("latest-v1")} showEmbeddedSearch={!showSearch} /> }),
+                section="latest" latestList={latestList} {...bylineProps("latest-v1")} showEmbeddedSearch={!showSearch} /> }),
               ...(showSearch && { "search-v1": <BlogEditorialSearch indexHref={indexHref} locale={locale} /> }),
               ...(slots.includes("rss-v1") && { "rss-v1": <BlogEditorialRss locale={locale} /> }),
               ...(slots.includes("tags-v1") && {

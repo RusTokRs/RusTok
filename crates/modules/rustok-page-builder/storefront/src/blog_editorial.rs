@@ -3,16 +3,18 @@ use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
 use rustok_page_builder::blog_editorial_slot::{
     BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE,
-    BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
+    BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE,
+    BLOG_LATEST_LIMIT_ATTRIBUTE,
     BLOG_STORY_BYLINE_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
 };
 
-pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogLatestLimit, BlogStoryByline};
+pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogLatestLayout, BlogLatestLimit, BlogStoryByline};
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct BlogEditorialPlan {
     pub slots: Vec<BlogEditorialSlot>,
     pub latest_limit: BlogLatestLimit,
+    pub latest_layout: BlogLatestLayout,
     pub latest_category_id: Option<String>,
     pub category_depth: BlogCategoryDepth,
     pub featured_source: BlogFeaturedSource,
@@ -72,6 +74,8 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                             BlogStoryByline::from_attribute(attr(BLOG_STORY_BYLINE_ATTRIBUTE));
                         plan.latest_limit =
                             BlogLatestLimit::from_attribute(attr(BLOG_LATEST_LIMIT_ATTRIBUTE));
+                        plan.latest_layout =
+                            BlogLatestLayout::from_attribute(attr(BLOG_LATEST_LAYOUT_ATTRIBUTE));
                         plan.latest_category_id = attr(BLOG_LATEST_CATEGORY_ATTRIBUTE)
                             .map(str::trim)
                             .filter(|id| !id.is_empty())
@@ -123,6 +127,7 @@ mod tests {
             BlogEditorialPlan {
                 slots: vec![BlogEditorialSlot::Categories, BlogEditorialSlot::Featured],
                 latest_limit: BlogLatestLimit::Auto,
+                latest_layout: BlogLatestLayout::Grid,
                 latest_category_id: None,
                 category_depth: BlogCategoryDepth::All,
                 featured_source: BlogFeaturedSource::Auto,
@@ -227,15 +232,16 @@ mod tests {
     }
 
     #[test]
-    fn first_live_latest_slot_owns_the_limit_and_category() {
+    fn first_live_latest_slot_owns_the_limit_category_and_layout() {
         let plan = discover_blog_editorial_slots(
             r#"
-            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="1">not empty</div>
-            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="3" data-rustok-blog-latest-category=" 00000000-0000-4000-8000-000000000003 "></div>
+            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="1" data-rustok-blog-latest-layout="grid">not empty</div>
+            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="3" data-rustok-blog-latest-layout="list" data-rustok-blog-latest-category=" 00000000-0000-4000-8000-000000000003 "></div>
             <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="5"></div>
         "#,
         );
         assert_eq!(plan.latest_limit, BlogLatestLimit::Three);
+        assert_eq!(plan.latest_layout, BlogLatestLayout::List);
         assert_eq!(
             plan.latest_category_id.as_deref(),
             Some("00000000-0000-4000-8000-000000000003")
@@ -246,6 +252,7 @@ mod tests {
                 r#"<div data-rustok-blog-editorial="latest-v1" data-rustok-blog-latest-limit="{value}"></div>"#
             ));
             assert_eq!(plan.latest_limit, BlogLatestLimit::Auto);
+            assert_eq!(plan.latest_layout, BlogLatestLayout::Grid);
             assert_eq!(plan.latest_category_id, None);
             assert_eq!(plan.slots, [BlogEditorialSlot::Latest]);
         }

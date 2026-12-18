@@ -1,15 +1,16 @@
 import { defaultTreeAdapter, html, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import {
-  BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, isBlogEditorialSlot,
+  BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, isBlogEditorialSlot,
   readBlogLatestLimit, readBlogStoryByline, type BlogEditorialPlan, type BlogEditorialSlot,
 } from "./blog-editorial-slots.ts";
 
 export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
-  if (!markup.toLowerCase().includes(BLOG_EDITORIAL_ATTRIBUTE)) return { slots: [], latestLimit: null, latestCategoryId: null, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredSlug: null, storyBylines: {} };
+  if (!markup.toLowerCase().includes(BLOG_EDITORIAL_ATTRIBUTE)) return { slots: [], latestLimit: null, latestList: false, latestCategoryId: null, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredSlug: null, storyBylines: {} };
   const context = defaultTreeAdapter.createElement("div", html.NS.HTML, []);
   const fragment = parseFragment(context, markup, { scriptingEnabled: true });
   const slots = new Set<BlogEditorialSlot>();
   let latestLimit: number | null = null;
+  let latestList = false;
   let latestCategoryId: string | null = null;
   let rootCategoriesOnly = false;
   let featuredPinnedOnly = false;
@@ -37,11 +38,12 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
       }
       if (marker === "latest-v1") {
         latestLimit = readBlogLatestLimit(attr(BLOG_LATEST_LIMIT_ATTRIBUTE));
+        latestList = attr(BLOG_LATEST_LAYOUT_ATTRIBUTE) === "list";
         latestCategoryId = attr(BLOG_LATEST_CATEGORY_ATTRIBUTE)?.trim() || null;
       }
       if (marker === "categories-v1") rootCategoriesOnly = attr(BLOG_CATEGORY_DEPTH_ATTRIBUTE) === "roots";
     }
     for (let i = node.childNodes.length - 1; i >= 0; i--) pending.push(node.childNodes[i]);
   }
-  return { slots: [...slots], latestLimit, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredSlug, storyBylines };
+  return { slots: [...slots], latestLimit, latestList, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredSlug, storyBylines };
 }

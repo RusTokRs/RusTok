@@ -3,9 +3,9 @@ use crate::i18n::t;
 use leptos::prelude::*;
 use rustok_page_builder::blog_editorial_slot::{
     BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE,
-    BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
+    BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
     BLOG_STORY_BYLINE_ATTRIBUTE, BlogCategoryDepth, BlogEditorialSlot, BlogFeaturedSource,
-    BlogLatestLimit, BlogStoryByline,
+    BlogLatestLayout, BlogLatestLimit, BlogStoryByline,
 };
 use rustok_page_builder_admin::AdminCanvasController;
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Select, SelectOption, Size};
@@ -80,6 +80,7 @@ struct EditorialSettingsBlock {
     locked: bool,
     manual_slug: Option<String>,
     latest_category: Option<String>,
+    latest_layout: Option<BlogLatestLayout>,
     byline: Option<BlogStoryByline>,
 }
 
@@ -150,6 +151,12 @@ fn blog_slot_settings(
                     .trim()
                     .to_owned()
             });
+            let latest_layout = (slot == BlogEditorialSlot::Latest).then(|| {
+                BlogLatestLayout::from_attribute(
+                    component.attributes.get(BLOG_LATEST_LAYOUT_ATTRIBUTE)
+                        .and_then(serde_json::Value::as_str),
+                )
+            });
             let byline = matches!(slot, BlogEditorialSlot::Featured | BlogEditorialSlot::Latest)
                 .then(|| BlogStoryByline::from_attribute(
                     component.attributes.get(BLOG_STORY_BYLINE_ATTRIBUTE)
@@ -161,6 +168,7 @@ fn blog_slot_settings(
                 locked: item.is_locked,
                 manual_slug,
                 latest_category,
+                latest_layout,
                 byline,
             })
         })
@@ -301,7 +309,9 @@ fn blog_slot_settings(
             <h3 class="text-sm font-semibold">{title}</h3>
             <p class="text-xs text-muted-foreground">{help}</p>
             {blocks.into_iter().enumerate().map(|(index, block)| {
-                let EditorialSettingsBlock { id, selected, locked, manual_slug, latest_category, byline } = block;
+                let EditorialSettingsBlock {
+                    id, selected, locked, manual_slug, latest_category, latest_layout, byline,
+                } = block;
                 let label = format!("{} ({})", label, index + 1);
                 let apply_label = apply.clone();
                 let disabled = !can_edit || locked;
@@ -314,8 +324,11 @@ fn blog_slot_settings(
                 let category = latest_category.map(|selected| {
                     latest_category_picker(id.clone(), selected, categories, disabled, locale)
                 });
+                let layout_control = latest_layout.map(|selected| {
+                    appearance_picker(id.clone(), CardAppearance::LatestLayout(selected), disabled, locale)
+                });
                 let byline_control = byline.map(|selected| {
-                    story_byline_picker(id.clone(), selected, disabled, locale)
+                    appearance_picker(id.clone(), CardAppearance::Byline(selected), disabled, locale)
                 });
                 let manual = manual_slug.map(|value| {
                     let slug_label = slug_label.clone();
@@ -354,6 +367,7 @@ fn blog_slot_settings(
                     {suggestions}
                     {manual}
                     {category}
+                    {layout_control}
                     {byline_control}
                 }
             }).collect_view()}
@@ -361,35 +375,59 @@ fn blog_slot_settings(
     }.into_any()
 }
 
-fn story_byline_picker(
+enum CardAppearance {
+    Byline(BlogStoryByline),
+    LatestLayout(BlogLatestLayout),
+}
+
+fn appearance_picker(
     component: String,
-    selected: BlogStoryByline,
+    selected: CardAppearance,
     disabled: bool,
     locale: Option<&str>,
 ) -> AnyView {
-    let label = t(locale, "pages-builder-blog-byline-label", "Author and date on cards");
-    let apply = t(locale, "pages-builder-blog-byline-apply", "Apply byline");
-    let options = StoredValue::new(
-        BlogStoryByline::ALL.into_iter().map(|mode| {
-            let caption = match mode {
-                BlogStoryByline::Both => t(locale, "pages-builder-blog-byline-both", "Author and date"),
-                BlogStoryByline::Author => t(locale, "pages-builder-blog-byline-author", "Author only"),
-                BlogStoryByline::Date => t(locale, "pages-builder-blog-byline-date", "Date only"),
-                BlogStoryByline::Hidden => t(locale, "pages-builder-blog-byline-hidden", "Hide both"),
-            };
-            SelectOption::new(mode.marker(), caption)
-        }).collect::<Vec<_>>(),
-    );
+    let (attribute, current, label, apply, options) = match selected {
+        CardAppearance::Byline(byline) => (
+            BLOG_STORY_BYLINE_ATTRIBUTE,
+            byline.marker(),
+            t(locale, "pages-builder-blog-byline-label", "Author and date on cards"),
+            t(locale, "pages-builder-blog-byline-apply", "Apply byline"),
+            BlogStoryByline::ALL.into_iter().map(|mode| {
+                let caption = match mode {
+                    BlogStoryByline::Both => t(locale, "pages-builder-blog-byline-both", "Author and date"),
+                    BlogStoryByline::Author => t(locale, "pages-builder-blog-byline-author", "Author only"),
+                    BlogStoryByline::Date => t(locale, "pages-builder-blog-byline-date", "Date only"),
+                    BlogStoryByline::Hidden => t(locale, "pages-builder-blog-byline-hidden", "Hide both"),
+                };
+                SelectOption::new(mode.marker(), caption)
+            }).collect::<Vec<_>>(),
+        ),
+        CardAppearance::LatestLayout(layout) => (
+            BLOG_LATEST_LAYOUT_ATTRIBUTE,
+            layout.marker(),
+            t(locale, "pages-builder-blog-latest-layout-label", "Card layout"),
+            t(locale, "pages-builder-blog-latest-layout-apply", "Apply layout"),
+            BlogLatestLayout::ALL.into_iter().map(|mode| {
+                let caption = match mode {
+                    BlogLatestLayout::Grid => t(locale, "pages-builder-blog-latest-layout-grid", "Grid"),
+                    BlogLatestLayout::List => t(locale, "pages-builder-blog-latest-layout-list", "List"),
+                };
+                SelectOption::new(mode.marker(), caption)
+            }).collect::<Vec<_>>(),
+        ),
+    };
+    let options = StoredValue::new(options);
     view! {
         <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property"
-            data-pages-blog-story-byline="true">
+            data-pages-blog-story-byline={(attribute == BLOG_STORY_BYLINE_ATTRIBUTE).then_some("true")}
+            data-pages-blog-latest-layout={(attribute == BLOG_LATEST_LAYOUT_ATTRIBUTE).then_some("true")}>
             <input type="hidden" name="component_id" value=component />
             <input type="hidden" name="kind" value="attribute" />
-            <input type="hidden" name="name" value=BLOG_STORY_BYLINE_ATTRIBUTE />
+            <input type="hidden" name="name" value=attribute />
             <label class="grid gap-1 text-xs">
                 <span>{label}</span>
                 <Select name="value" size=Size::Sm options=Signal::derive(move || options.get_value())
-                    default_value=selected.marker() disabled=disabled required=true />
+                    default_value=current disabled=disabled required=true />
             </label>
             <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
                 class="w-fit" disabled=disabled>{apply}</Button>
@@ -612,6 +650,12 @@ mod tests {
                 BlogEditorialSlot::Latest,
                 BLOG_STORY_BYLINE_ATTRIBUTE,
                 BlogStoryByline::Date.marker(),
+            ),
+            (
+                "recent-data",
+                BlogEditorialSlot::Latest,
+                BLOG_LATEST_LAYOUT_ATTRIBUTE,
+                BlogLatestLayout::List.marker(),
             ),
             (
                 "categories-data",

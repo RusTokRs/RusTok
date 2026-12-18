@@ -12,6 +12,7 @@ interface EditorialProps {
   feed: BlogEditorialFeed | null;
   directory: BlogCategoryDirectoryEntry[] | null;
   latestLimit: number | null;
+  latestList?: boolean;
   latestCategoryId: string | null;
   featuredPinnedOnly: boolean;
   featuredSlug: string | null;
@@ -86,8 +87,8 @@ export async function BlogEditorialRss({ locale }: { locale: string }) {
   );
 }
 
-function EditorialCard({ post, locale, indexHref, featured = false, showAuthor, showPublicationDate }: {
-  post: BlogEditorialPost; locale: string; indexHref: string; featured?: boolean;
+function EditorialCard({ post, locale, indexHref, featured = false, list = false, showAuthor, showPublicationDate }: {
+  post: BlogEditorialPost; locale: string; indexHref: string; featured?: boolean; list?: boolean;
   showAuthor: boolean; showPublicationDate: boolean;
 }) {
   const href = post.slug ? `/${locale}/blog/${encodeURIComponent(post.slug)}` : null;
@@ -96,10 +97,12 @@ function EditorialCard({ post, locale, indexHref, featured = false, showAuthor, 
   return (
     <article className={featured && post.featuredImageUrl
       ? "overflow-hidden rounded-3xl border border-border bg-card md:grid md:grid-cols-2"
-      : "overflow-hidden rounded-2xl border border-border bg-card"}>
+      : list && post.featuredImageUrl
+        ? "overflow-hidden rounded-2xl border border-border bg-card sm:grid sm:grid-cols-[12rem_minmax(0,1fr)]"
+        : "overflow-hidden rounded-2xl border border-border bg-card"}>
       {post.featuredImageUrl && (
         <Image src={post.featuredImageUrl} alt="" width={800} height={450} unoptimized
-          className="aspect-video h-full w-full object-cover" />
+          className={list ? "aspect-video h-full w-full object-cover sm:aspect-auto" : "aspect-video h-full w-full object-cover"} />
       )}
       <div lang={post.effectiveLocale} className={featured ? "space-y-3 p-6 md:p-10" : "space-y-2 p-4"}>
         {post.categoryName && (
@@ -129,7 +132,7 @@ function EditorialCard({ post, locale, indexHref, featured = false, showAuthor, 
 
 export async function BlogEditorialSection({
   locale, indexHref, feed, directory, latestLimit, latestCategoryId, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
-  showAuthor = true, showPublicationDate = true,
+  showAuthor = true, showPublicationDate = true, latestList = false,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
   const empty = <p className="text-sm text-muted-foreground">{t(feed === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
@@ -173,8 +176,8 @@ export async function BlogEditorialSection({
     {search ?? (categoryArchive && <div className="my-4">
       <BlogEditorialArchiveLink locale={locale} href={categoryArchive} category />
     </div>)}
-    {recent.length > 0 ? <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-      {recent.map((post) => <EditorialCard key={post.id} post={post} locale={locale} indexHref={indexHref}
+    {recent.length > 0 ? <div className={latestList ? "grid gap-4" : "grid gap-5 sm:grid-cols-2 lg:grid-cols-3"}>
+      {recent.map((post) => <EditorialCard key={post.id} post={post} locale={locale} indexHref={indexHref} list={latestList}
         showAuthor={showAuthor} showPublicationDate={showPublicationDate} />)}
     </div> : empty}
   </>;

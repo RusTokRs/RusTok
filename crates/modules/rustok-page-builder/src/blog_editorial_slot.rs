@@ -5,9 +5,37 @@ pub const BLOG_STORY_BYLINE_ATTRIBUTE: &str = "data-rustok-blog-story-byline";
 
 pub const BLOG_LATEST_CATEGORY_ATTRIBUTE: &str = "data-rustok-blog-latest-category";
 pub const BLOG_LATEST_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-latest-limit";
+pub const BLOG_LATEST_LAYOUT_ATTRIBUTE: &str = "data-rustok-blog-latest-layout";
 
 pub const BLOG_FEATURED_SLUG_ATTRIBUTE: &str = "data-rustok-blog-featured-slug";
 pub const BLOG_FEATURED_SOURCE_ATTRIBUTE: &str = "data-rustok-blog-featured-source";
+
+/// Presentation of the homepage's recent cards, independent of archive layouts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlogLatestLayout {
+    #[default]
+    Grid,
+    List,
+}
+
+impl BlogLatestLayout {
+    pub const ALL: [Self; 2] = [Self::Grid, Self::List];
+
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::Grid => "grid",
+            Self::List => "list",
+        }
+    }
+
+    pub fn from_attribute(value: Option<&str>) -> Self {
+        if value == Some("list") { Self::List } else { Self::Grid }
+    }
+
+    pub const fn is_list(self) -> bool {
+        matches!(self, Self::List)
+    }
+}
 
 /// Presentation only: neither the article corpus nor its publication date changes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
