@@ -989,6 +989,108 @@ impl CheckoutOrderCompensationPort for PauseBeforeOrder {
     }
 }
 
+#[derive(Default)]
+struct HoldSweepOrder {
+    entered: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+    inner: Option<Arc<dyn CheckoutOrderCompensationPort>>,
+}
+
+#[async_trait]
+impl CheckoutOrderCompensationPort for HoldSweepOrder {
+    async fn compensate_checkout_order(
+        &self,
+        context: PortContext,
+        request: CheckoutOrderCompensationRequest,
+    ) -> Result<Option<CheckoutOrderCompensationSnapshot>, PortError> {
+        self.entered.notify_one();
+        self.resume.notified().await;
+        match &self.inner {
+            Some(port) => port.compensate_checkout_order(context, request).await,
+            None => Err(PortError::conflict(
+                "order.checkout_compensation_manual_reconciliation",
+                "earlier Order outcome requires reconciliation",
+            )),
+        }
+    }
+}
+
+#[tokio::test]
+async fn sqlite_sweep_reclaim_by_same_admin_keeps_new_claim() {
+    assert_sweep_reclaim_by_same_admin(build_fixture(CartFixture::Guest).await).await;
+}
+
+async fn assert_sweep_reclaim_by_same_admin(fixture: CompensationFixture) {
+    let db = &fixture.db;
+    let stale = Arc::new(HoldSweepOrder::default());
+    let current = Arc::new(HoldSweepOrder {
+        inner: Some(
+            rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
+                db.clone(), support::outbox_event_bus(db),
+            ),
+        ),
+        ..Default::default()
+    });
+    let host = fixture
+        .host
+        .clone()
+        .with_shared_value(rustok_payment::in_process_checkout_payment_compensation_port(db.clone()));
+    let sweep = |port: Arc<dyn CheckoutOrderCompensationPort>| {
+        let app = fixture.router(&host.clone().with_shared_value(port));
+        tokio::spawn(async move { compensate_request(app, SWEEP).await })
+    };
+    let first = sweep(stale.clone());
+    tokio::time::timeout(std::time::Duration::from_secs(5), stale.entered.notified())
+        .await
+        .expect("first sweep reached Order");
+    let old = fixture.operation().await;
+    assert_eq!(old.status, "compensating");
+    checkout_operation::ActiveModel {
+        id: Set(old.id),
+        lease_expires_at: Set(Some(
+            (chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset(),
+        )),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .unwrap();
+    let second = sweep(current.clone());
+    tokio::time::timeout(std::time::Duration::from_secs(5), current.entered.notified())
+        .await
+        .expect("same administrator reclaimed the expired operation");
+
+    let replacement = fixture.operation().await;
+    assert_eq!(replacement.attempt_count, old.attempt_count + 1);
+    stale.resume.notify_one();
+    let (status, body) = first.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["retryable"], 1, "{body}");
+    assert_eq!(body["manual_reconciliation"], 0, "{body}");
+    assert_eq!(fixture.operation().await, replacement);
+    assert_ne!(replacement.lease_owner, old.lease_owner);
+    fixture.assert_order_pending().await;
+    assert_eq!(closed_admission_count(&fixture).await, 0);
+
+    current.resume.notify_one();
+    let (status, body) = second.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["compensated"], 1, "{body}");
+    let finished = fixture.operation().await;
+    assert_eq!(finished.status, "compensated");
+    assert_eq!(finished.attempt_count, replacement.attempt_count);
+    assert!(finished.lease_owner.is_none());
+    assert_eq!(closed_admission_count(&fixture).await, 1);
+    assert_eq!(
+        rustok_cart::services::CartService::new(db.clone())
+            .get_cart(finished.tenant_id, finished.cart_id)
+            .await
+            .unwrap()
+            .status,
+        "active"
+    );
+}
+
 #[tokio::test]
 async fn mounted_checkout_compensation_recovers_customer_cart_after_interruption() {
     assert_interrupted_compensation(build_fixture(CartFixture::Customer).await).await;
@@ -1105,7 +1207,8 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         assert_typed_cancellation_refuses_conflicting_adoption(db.clone()).await;
         assert_typed_order_cancellation_closes_cart_bound_stock(db.clone()).await;
         assert_superseded_attempt_cannot_cancel_order(db.clone(), false).await;
-        assert_superseded_attempt_cannot_cancel_order(db, true).await;
+        assert_superseded_attempt_cannot_cancel_order(db.clone(), true).await;
+        assert_sweep_reclaim_by_same_admin(build_fixture_on_db(db, CartFixture::Guest).await).await;
     })
     .await;
     admin

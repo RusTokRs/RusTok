@@ -151,7 +151,9 @@ impl CheckoutCompensationSweepService {
                 }
                 continue;
             }
-            let lease_owner = format!("checkout-compensation:{}:{}", worker_id, operation.id);
+            // The same administrator or worker can reclaim an expired row.
+            // Its previous invocation must not settle or park the new claim.
+            let lease_owner = format!("checkout-compensation:{}", Uuid::new_v4());
             match self
                 .compensation
                 .compensate(tenant_id, actor_id, operation.id, lease_owner)

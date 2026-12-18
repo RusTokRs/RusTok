@@ -106,7 +106,9 @@ Order keep the separate Cart-bound settlement path.
 Apply `m20261218_000003_fence_compensating_inventory_cancellation` before running
 the updated provider. The Order transaction rechecks the live attempt under
 the checkout lock after Inventory validation, even without a stock release.
-A superseded attempt cannot change Order, the journal or the outbox. The
+A superseded attempt cannot change Order, the journal or the outbox. Each
+sweep claim uses a fresh lease identity even if the same administrator or
+worker reclaims the checkout. A delayed outcome cannot park the newer claim. The
 `inventory_cancelled_at` receipt is written only when stock was released, and
 makes the old Order trigger skip the already-handled cancellation. Completed
 checkout and legacy paths retain their existing admission and fence rules.
