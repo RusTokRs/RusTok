@@ -23,7 +23,6 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::{
     CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, FulfillmentAdminCommandPort,
     FulfillmentAdminCommandRuntime, FulfillmentReadPort, FulfillmentResponse,
@@ -31,11 +30,13 @@ use rustok_fulfillment::{
     ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest, ShipAdminFulfillmentRequest,
 };
 use rustok_order::dto::OrderLineFulfillmentRequirement;
-use rustok_order::{OrderResponse, OrderService};
-use sea_orm::DatabaseConnection;
+use rustok_order::{
+    DeliverOrderRequest, OrderAdminCommandPort, OrderReadPort, OrderResponse,
+    ReadOrderProjectionRequest, ShipOrderRequest,
+};
 use uuid::Uuid;
 
-use super::order_cancellation::{map_order_error, parse_uuid};
+use super::order_cancellation::parse_uuid;
 
 const SHIPMENT_PROJECTION_BOUNDARY: &str = "commerce_order_shipment_projection";
 const FALLBACK_CARRIER: &str = "unspecified";
@@ -183,20 +184,20 @@ pub fn manual_command_verdict(
 /// Reads fulfillment truth and advances or guards the order accordingly.
 #[derive(Clone)]
 pub struct OrderShipmentProjector {
-    db: DatabaseConnection,
-    event_bus: TransactionalEventBus,
+    order_reads: Arc<dyn OrderReadPort>,
+    order_commands: Arc<dyn OrderAdminCommandPort>,
     fulfillment_reads: Arc<dyn FulfillmentReadPort>,
 }
 
 impl OrderShipmentProjector {
     pub fn new(
-        db: DatabaseConnection,
-        event_bus: TransactionalEventBus,
+        order_reads: Arc<dyn OrderReadPort>,
+        order_commands: Arc<dyn OrderAdminCommandPort>,
         fulfillment_reads: Arc<dyn FulfillmentReadPort>,
     ) -> Self {
         Self {
-            db,
-            event_bus,
+            order_reads,
+            order_commands,
             fulfillment_reads,
         }
     }
@@ -207,10 +208,19 @@ impl OrderShipmentProjector {
         tenant_id: Uuid,
         order_id: Uuid,
     ) -> Result<(OrderResponse, Vec<FulfillmentResponse>), PortError> {
-        let order = OrderService::new(self.db.clone(), self.event_bus.clone())
-            .get_order(tenant_id, order_id)
-            .await
-            .map_err(map_order_error)?;
+        let order = self
+            .order_reads
+            .read_order_projection(
+                shipment_read_context(context, "read_order", order_id),
+                ReadOrderProjectionRequest {
+                    order_id,
+                    tenant_default_locale: None,
+                },
+            )
+            .await?;
+        if order.id != order_id || order.tenant_id != tenant_id || order_id.is_nil() {
+            return Err(unverified_order_projection());
+        }
         let fulfillments = self.read_fulfillments(context, tenant_id, order_id).await?;
         Ok((order, fulfillments))
     }
@@ -223,12 +233,7 @@ impl OrderShipmentProjector {
     ) -> Result<Vec<FulfillmentResponse>, PortError> {
         const PAGE_SIZE: u64 = 100;
         const MAX_FULFILLMENTS: u64 = 1024;
-        let mut context = context.clone();
-        context.idempotency_key = None;
-        context.correlation_id = format!(
-            "{}:list_order_fulfillments:{order_id}",
-            context.correlation_id
-        );
+        let context = shipment_read_context(context, "list_order_fulfillments", order_id);
         let mut rows = Vec::new();
         let mut expected_total = None;
         let mut fulfillment_ids = BTreeSet::new();
@@ -312,7 +317,7 @@ impl OrderShipmentProjector {
             format!("commerce-order-shipment:{order_id}"),
         )
         .with_deadline(std::time::Duration::from_secs(2));
-        self.project_with_context(&context, tenant_id, actor_id, order_id)
+        self.project_with_context(&context, tenant_id, order_id)
             .await
     }
 
@@ -320,7 +325,6 @@ impl OrderShipmentProjector {
         &self,
         context: &PortContext,
         tenant_id: Uuid,
-        actor_id: Uuid,
         order_id: Uuid,
     ) -> Result<ShipmentTruth, PortError> {
         let (order, fulfillments) = self.load(context, tenant_id, order_id).await?;
@@ -329,21 +333,45 @@ impl OrderShipmentProjector {
             return Ok(truth);
         }
 
-        let order_service = OrderService::new(self.db.clone(), self.event_bus.clone());
-        let mut status = order.status.clone();
+        let mut status = order.status.as_str();
         if status == "paid" {
             let (carrier, tracking_number) = shipment_carrier_and_tracking(&fulfillments);
-            order_service
-                .ship_order(tenant_id, actor_id, order_id, tracking_number, carrier)
-                .await
-                .map_err(map_order_error)?;
-            status = "shipped".to_string();
+            let outcome = self
+                .order_commands
+                .ship(
+                    shipment_write_context(context, "ship", order_id),
+                    ShipOrderRequest {
+                        order_id,
+                        tracking_number,
+                        carrier,
+                    },
+                )
+                .await?;
+            if outcome.id != order_id
+                || outcome.tenant_id != tenant_id
+                || outcome.status != "shipped"
+            {
+                return Err(unverified_order_projection());
+            }
+            status = "shipped";
         }
         if truth == ShipmentTruth::Delivered && status == "shipped" {
-            order_service
-                .deliver_order(tenant_id, actor_id, order_id, None)
-                .await
-                .map_err(map_order_error)?;
+            let outcome = self
+                .order_commands
+                .deliver(
+                    shipment_write_context(context, "deliver", order_id),
+                    DeliverOrderRequest {
+                        order_id,
+                        delivered_signature: None,
+                    },
+                )
+                .await?;
+            if outcome.id != order_id
+                || outcome.tenant_id != tenant_id
+                || outcome.status != "delivered"
+            {
+                return Err(unverified_order_projection());
+            }
         }
         tracing::debug!(
             boundary = SHIPMENT_PROJECTION_BOUNDARY,
@@ -364,17 +392,14 @@ impl OrderShipmentProjector {
         fulfillment: &FulfillmentResponse,
         expected_fulfillment_id: Option<Uuid>,
     ) {
-        let ids = parse_uuid(context.tenant_id.as_str(), "tenant_id").and_then(|tenant_id| {
-            parse_uuid(context.actor.id.as_str(), "actor_id").map(|actor_id| (tenant_id, actor_id))
-        });
-        let outcome = match ids {
-            Ok((tenant_id, actor_id))
+        let outcome = match parse_uuid(context.tenant_id.as_str(), "tenant_id") {
+            Ok(tenant_id)
                 if fulfillment.tenant_id == tenant_id
                     && !fulfillment.id.is_nil()
                     && !fulfillment.order_id.is_nil()
                     && expected_fulfillment_id.is_none_or(|id| id == fulfillment.id) =>
             {
-                self.project_with_context(context, tenant_id, actor_id, fulfillment.order_id)
+                self.project_with_context(context, tenant_id, fulfillment.order_id)
                     .await
             }
             Ok(_) => Err(unverified_shipment_projection()),
@@ -390,6 +415,25 @@ impl OrderShipmentProjector {
             );
         }
     }
+}
+
+fn shipment_read_context(context: &PortContext, operation: &str, order_id: Uuid) -> PortContext {
+    let mut read = context.clone();
+    read.idempotency_key = None;
+    read.correlation_id = format!("{}:{operation}:{order_id}", context.correlation_id);
+    read
+}
+
+fn shipment_write_context(context: &PortContext, operation: &str, order_id: Uuid) -> PortContext {
+    shipment_read_context(context, operation, order_id)
+        .with_idempotency_key(format!("commerce-order-shipment:{order_id}:{operation}"))
+}
+
+fn unverified_order_projection() -> PortError {
+    PortError::invariant_violation(
+        "order_shipment.order_projection_unverified",
+        "Order did not confirm the expected shipment transition",
+    )
 }
 
 fn unverified_shipment_projection() -> PortError {

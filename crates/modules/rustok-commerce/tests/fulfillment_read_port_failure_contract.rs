@@ -2933,6 +2933,48 @@ async fn rest_label_retry_keeps_selected_owner_and_operator_context() {
     assert!(context.idempotency_key.is_none());
 }
 
+#[derive(Default)]
+struct RefuseOrderShipment(Mutex<Vec<(PortContext, rustok_order::ShipOrderRequest)>>);
+
+#[async_trait]
+impl rustok_order::OrderAdminCommandPort for RefuseOrderShipment {
+    async fn mark_paid(
+        &self,
+        _: PortContext,
+        _: rustok_order::MarkOrderPaidRequest,
+    ) -> Result<rustok_order::OrderResponse, PortError> {
+        panic!("shipment projection must not mark the order paid")
+    }
+
+    async fn ship(
+        &self,
+        context: PortContext,
+        request: rustok_order::ShipOrderRequest,
+    ) -> Result<rustok_order::OrderResponse, PortError> {
+        self.0.lock().unwrap().push((context, request));
+        Err(PortError::unavailable(
+            "order.owner_offline",
+            OWNER_SENTINEL,
+        ))
+    }
+
+    async fn deliver(
+        &self,
+        _: PortContext,
+        _: rustok_order::DeliverOrderRequest,
+    ) -> Result<rustok_order::OrderResponse, PortError> {
+        panic!("shipment projection must not deliver after a refused shipment")
+    }
+
+    async fn cancel(
+        &self,
+        _: PortContext,
+        _: rustok_order::CancelOrderRequest,
+    ) -> Result<rustok_order::OrderResponse, PortError> {
+        panic!("shipment projection must not cancel the order")
+    }
+}
+
 #[tokio::test]
 async fn shipment_status_uses_selected_fulfillment_truth_and_refuses_incomplete_history() {
     let db = setup_test_db().await;
@@ -3052,16 +3094,46 @@ async fn shipment_status_uses_selected_fulfillment_truth_and_refuses_incomplete_
         }],
         ..ScriptedFulfillmentReadPort::recording()
     });
-    let truth = rustok_commerce::OrderShipmentProjector::new(db, events, selected.clone())
-        .project(tenant_id, actor, order_id)
-        .await
-        .unwrap();
+    let order_reads = rustok_order::in_process_order_read_port(db.clone(), events.clone());
+    let refusing = Arc::new(RefuseOrderShipment::default());
+    let error = rustok_commerce::OrderShipmentProjector::new(
+        order_reads.clone(),
+        refusing.clone(),
+        selected.clone(),
+    )
+    .project(tenant_id, actor, order_id)
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, "order.owner_offline");
+    assert_eq!(
+        orders.get_order(tenant_id, order_id).await.unwrap().status,
+        "paid"
+    );
+    {
+        let calls = refusing.0.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0.actor.id, actor.to_string());
+        assert_eq!(
+            calls[0].0.idempotency_key.as_deref(),
+            Some(format!("commerce-order-shipment:{order_id}:ship").as_str()),
+        );
+        assert_eq!(calls[0].1.order_id, order_id);
+        assert_eq!(calls[0].1.tracking_number, "selected-track");
+    }
+    let truth = rustok_commerce::OrderShipmentProjector::new(
+        order_reads,
+        rustok_order::in_process_order_admin_command_port(db, events),
+        selected.clone(),
+    )
+    .project(tenant_id, actor, order_id)
+    .await
+    .unwrap();
     assert_eq!(truth, rustok_commerce::ShipmentTruth::Shipped);
     assert_eq!(
         orders.get_order(tenant_id, order_id).await.unwrap().status,
         "shipped"
     );
-    assert_eq!(selected.calls().len(), 1);
+    assert_eq!(selected.calls().len(), 2);
 }
 
 #[derive(Default)]

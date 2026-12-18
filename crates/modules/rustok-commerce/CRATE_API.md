@@ -281,6 +281,9 @@ read the same selected Fulfillment owner in REST and GraphQL. A refusal or an
 incomplete, foreign or duplicate projection is not treated as an empty shipment
 history. A projection failure after a successful shipment leaves the Fulfillment
 result committed and does not advance the Order from unverified facts.
+Projection reads and writes the Order through the selected Order ports, using
+the raw command port to avoid re-entering the manual shipment guard. It does
+not substitute an embedded Order if the selected owner refuses.
 
 ## Fulfillment carrier-label recovery
 
