@@ -2,7 +2,7 @@ use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError};
 use rustok_cart::{
     CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest, CartStatus,
 };
-use rustok_inventory::{
+use rustok_inventory_ports::{
     InventoryIdentityReservationReleaseRequest, InventoryReservationIdentityPort,
 };
 use rustok_order::{

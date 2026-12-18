@@ -12,7 +12,17 @@ use sea_orm::{
     QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
-use serde::{Deserialize, Serialize};
+use rustok_inventory_ports::{
+    InventoryAvailabilityRequest, InventoryAvailabilitySnapshot,
+    InventoryIdentityReservationAdoptionRequest,
+    InventoryIdentityReservationAdoptionSnapshot,
+    InventoryIdentityReservationReleaseRequest,
+    InventoryIdentityReservationReleaseSnapshot, InventoryIdentityReservationRequest,
+    InventoryIdentityReservationSnapshot, InventoryReservationIdentityPort,
+    InventoryReservationPort, InventoryReservationReleaseRequest,
+    InventoryReservationReleaseSnapshot, InventoryReservationRequest,
+    InventoryReservationSnapshot,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
@@ -20,185 +30,6 @@ use uuid::Uuid;
 const MAX_RESERVATION_EXTERNAL_ID_LENGTH: usize = 191;
 const MAX_RESERVATION_CANDIDATE_LEVELS: usize = 4096;
 const INVENTORY_PORT_BOUNDARY: &str = "inventory_reservation_port";
-
-/// Transport-neutral owner boundary for checkout/storefront inventory availability and legacy
-/// quantity-based reservations.
-///
-/// New reservation consumers must use [`InventoryReservationIdentityPort`]. The quantity-based
-/// mutation methods remain temporarily for the proved anonymous compatibility pool only. They
-/// refuse Cart/Order/line selectors and cannot mutate keyed allocations. These operations are
-/// non-idempotent: a transport key is not a durable receipt or permission for automatic replay.
-#[async_trait]
-pub trait InventoryReservationPort: Send + Sync {
-    async fn check_availability(
-        &self,
-        context: PortContext,
-        request: InventoryAvailabilityRequest,
-    ) -> Result<InventoryAvailabilitySnapshot, PortError>;
-
-    async fn reserve_inventory(
-        &self,
-        context: PortContext,
-        request: InventoryReservationRequest,
-    ) -> Result<InventoryReservationSnapshot, PortError>;
-
-    async fn release_inventory_reservation(
-        &self,
-        context: PortContext,
-        request: InventoryReservationReleaseRequest,
-    ) -> Result<InventoryReservationReleaseSnapshot, PortError>;
-}
-
-/// Owner boundary for durable, replay-safe inventory reservations.
-///
-/// `reservation_id` and `external_id` together identify one logical reservation. Repeating the
-/// same reserve request returns the existing reservation. Reusing either identity for another
-/// variant, quantity, line item or location fails closed. Release only affects the exact row.
-/// Initial allocation honors the effective `PortContext.channel` visibility of stock locations.
-/// A matching replay returns its original allocation, not a new eligibility proof or a second
-/// allocation. In particular, release/replay never relocates stock after visibility changes.
-#[async_trait]
-pub trait InventoryReservationIdentityPort: Send + Sync {
-    async fn reserve_inventory_by_identity(
-        &self,
-        context: PortContext,
-        request: InventoryIdentityReservationRequest,
-    ) -> Result<InventoryIdentityReservationSnapshot, PortError>;
-
-    async fn release_inventory_by_identity(
-        &self,
-        context: PortContext,
-        request: InventoryIdentityReservationReleaseRequest,
-    ) -> Result<InventoryIdentityReservationReleaseSnapshot, PortError>;
-
-    /// Atomically rebinds existing checkout allocations to their immutable Order lines.
-    /// This does not allocate, release, consume or relocate stock. Exact replay is a no-op.
-    async fn adopt_inventory_by_identity(
-        &self,
-        context: PortContext,
-        request: InventoryIdentityReservationAdoptionRequest,
-    ) -> Result<InventoryIdentityReservationAdoptionSnapshot, PortError>;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryAvailabilityRequest {
-    pub variant_id: Uuid,
-    pub requested_quantity: i32,
-    pub channel_slug: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryReservationRequest {
-    pub variant_id: Uuid,
-    pub quantity: i32,
-    /// Nonempty identity selectors refuse; use InventoryReservationIdentityPort instead.
-    pub cart_id: Option<Uuid>,
-    /// Nonempty identity selectors refuse; this command only targets the anonymous pool.
-    pub line_item_id: Option<Uuid>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryReservationReleaseRequest {
-    pub variant_id: Uuid,
-    pub quantity: i32,
-    /// Nonempty identity selectors refuse; use InventoryReservationIdentityPort instead.
-    pub order_id: Option<Uuid>,
-    /// Nonempty identity selectors refuse; no keyed allocation is released by quantity.
-    pub line_item_id: Option<Uuid>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct InventoryIdentityReservationRequest {
-    pub reservation_id: Uuid,
-    pub external_id: String,
-    pub variant_id: Uuid,
-    pub quantity: i32,
-    pub line_item_id: Option<Uuid>,
-    pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryIdentityReservationReleaseRequest {
-    pub reservation_id: Uuid,
-    pub external_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryAvailabilitySnapshot {
-    pub variant_id: Uuid,
-    pub requested_quantity: i32,
-    pub available: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryReservationSnapshot {
-    pub variant_id: Uuid,
-    pub reserved_quantity: i32,
-    pub available_quantity: i32,
-    pub in_stock: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryReservationReleaseSnapshot {
-    pub variant_id: Uuid,
-    pub released_quantity: i32,
-    pub available_quantity: i32,
-    pub in_stock: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryIdentityReservationSnapshot {
-    pub reservation_id: Uuid,
-    pub external_id: String,
-    pub variant_id: Uuid,
-    pub location_id: Uuid,
-    pub reserved_quantity: i32,
-    pub available_quantity: i32,
-    pub in_stock: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryIdentityReservationReleaseSnapshot {
-    pub reservation_id: Uuid,
-    pub external_id: String,
-    pub variant_id: Uuid,
-    pub location_id: Uuid,
-    pub released_quantity: i32,
-    pub available_quantity: i32,
-    pub in_stock: bool,
-}
-
-/// The owner-local adoption batch is bounded independently of any transport envelope.
-pub const MAX_RESERVATION_ADOPTION_ITEMS: usize = 1024;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryIdentityReservationAdoptionItem {
-    pub reservation_id: Uuid,
-    pub external_id: String,
-    pub variant_id: Uuid,
-    pub quantity: i32,
-    /// The saved allocation location, not a location selector or a relocation request.
-    pub location_id: Uuid,
-    pub cart_line_item_id: Uuid,
-    pub order_line_item_id: Uuid,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryIdentityReservationAdoptionRequest {
-    pub checkout_operation_id: Uuid,
-    pub cart_id: Uuid,
-    pub order_id: Uuid,
-    pub items: Vec<InventoryIdentityReservationAdoptionItem>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct InventoryIdentityReservationAdoptionSnapshot {
-    pub checkout_operation_id: Uuid,
-    pub cart_id: Uuid,
-    pub order_id: Uuid,
-    /// Complete validated bindings, in request order, returned only after owner commit.
-    pub items: Vec<InventoryIdentityReservationAdoptionItem>,
-}
 
 #[derive(Clone)]
 pub struct PersistentInventoryReservationIdentityPort {

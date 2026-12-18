@@ -2,8 +2,12 @@
 //! order_inventory_reservation_test target; these definitions are not execution evidence.
 use super::*;
 use rustok_fulfillment::dto::FulfillmentResponse;
-use rustok_inventory::return_restock::{ReturnRestockLine, restock_returned_items};
+use rustok_inventory::return_restock::{in_process_return_restock_port, restock_returned_items};
+use rustok_inventory_ports::ReturnRestockLine;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, sea_query::Expr};
+
+#[path = "shipment_stock_provenance/postgres_overlap.rs"]
+mod postgres_overlap;
 
 #[path = "shipment_stock_provenance/stock_events.rs"]
 mod stock_events;
@@ -458,9 +462,9 @@ async fn shipment_outstanding_restoration_blocks_fresh_return_restock_without_a_
     assert_eq!(proof.restored, 2);
     let event_count = stock_events::stock_events(&f).await.len();
     let line = f.returned_line();
-    let events = support::outbox_event_bus(&f.db);
+    let port = in_process_return_restock_port(f.db.clone(), support::outbox_event_bus(&f.db));
     let context = return_restock_context(f.tenant, line.return_id);
-    let refusal = restock_returned_items(&f.db, &events, context.clone(), &[line])
+    let refusal = port.restock(context.clone(), &[line])
         .await
         .expect_err("outstanding restoration requires reconciliation");
     assert_eq!(refusal.code, STOCK_OVERLAP);
@@ -480,11 +484,11 @@ async fn shipment_outstanding_restoration_blocks_fresh_return_restock_without_a_
     assert_eq!(f.stock().await, (2, 0));
     assert_eq!(f.proof().await.expect("proof").restored, 0);
     let events_after_reopen = stock_events::stock_events(&f).await.len();
-    let accepted = restock_returned_items(&f.db, &events, context.clone(), &[line])
+    let accepted = port.restock(context.clone(), &[line])
         .await
         .expect("the same return identity can now restock the delivered unit");
     assert_eq!(accepted.restocked, vec![(line.return_item_id, 1)]);
-    let replay = restock_returned_items(&f.db, &events, context, &[line])
+    let replay = port.restock(context, &[line])
         .await
         .expect("replay retains the committed receipt");
     assert_eq!(replay.already_restocked, vec![line.return_item_id]);

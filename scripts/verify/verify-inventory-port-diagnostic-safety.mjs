@@ -13,6 +13,7 @@ const read = (relativePath) =>
 const failures = [];
 
 const paths = {
+  contract: 'crates/modules/rustok-inventory/ports/src/lib.rs',
   ports: 'crates/modules/rustok-inventory/src/ports.rs',
   error: 'crates/modules/rustok-commerce-foundation/src/error.rs',
   evidence:
@@ -66,6 +67,14 @@ function functionBody(source, functionName) {
 for (const marker of [
   'pub trait InventoryReservationPort: Send + Sync',
   'pub trait InventoryReservationIdentityPort: Send + Sync',
+  'async fn check_availability(',
+  'async fn reserve_inventory(',
+  'async fn release_inventory_reservation(',
+  'async fn reserve_inventory_by_identity(',
+  'async fn release_inventory_by_identity(',
+]) requireText(read(paths.contract), marker, paths.contract);
+
+for (const marker of [
   'async fn check_availability(',
   'async fn reserve_inventory(',
   'async fn release_inventory_reservation(',

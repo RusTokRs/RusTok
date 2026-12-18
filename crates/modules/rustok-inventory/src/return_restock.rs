@@ -4,10 +4,18 @@
 //! owner-read correlation. Inventory owns allocation identity, stock and the existing ledger.
 //! The ledger's return-item primary key is the mutation identity, not a retry/no-effect hint.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use async_trait::async_trait;
 
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
+use rustok_inventory_ports::{
+    InventoryReturnRestockPort, MAX_RETURN_RESTOCK_ITEMS, ReturnRestockLine, ReturnRestockOutcome,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
@@ -24,7 +32,6 @@ use crate::reservation_adoption::has_terminal_disposition;
 use crate::stock_events::{StockEventPlan, StockLevelChange};
 
 const RESTOCK_OPERATION: &str = "restock_returned_items";
-pub const MAX_RETURN_RESTOCK_ITEMS: usize = 1024;
 
 /// Inventory-owned ledger of restocked return items. Its applied schema is unchanged.
 pub mod ledger {
@@ -51,23 +58,28 @@ pub mod ledger {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
-/// One operator-selected return item, bound to its immutable Order-owned SKU.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReturnRestockLine {
-    pub return_item_id: Uuid,
-    pub return_id: Uuid,
-    pub order_line_item_id: Uuid,
-    /// None is an explicit SKU-less saved Order binding, never lookup failure.
-    pub variant_id: Option<Uuid>,
-    pub quantity: i32,
+struct EmbeddedReturnRestock {
+    db: DatabaseConnection,
+    events: rustok_core::events::TransactionalEventBus,
 }
 
-/// Exactly one outcome per requested return item. Correlate by UUID, not vector position.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ReturnRestockOutcome {
-    pub restocked: Vec<(Uuid, i32)>,
-    pub already_restocked: Vec<Uuid>,
-    pub untracked: Vec<Uuid>,
+#[async_trait]
+impl InventoryReturnRestockPort for EmbeddedReturnRestock {
+    async fn restock(
+        &self,
+        context: PortContext,
+        lines: &[ReturnRestockLine],
+    ) -> Result<ReturnRestockOutcome, PortError> {
+        restock_returned_items(&self.db, &self.events, context, lines).await
+    }
+}
+
+/// Bind the contract to the same embedded stock ledger used by native shipment writes.
+pub fn in_process_return_restock_port(
+    db: DatabaseConnection,
+    events: rustok_core::events::TransactionalEventBus,
+) -> Arc<dyn InventoryReturnRestockPort> {
+    Arc::new(EmbeddedReturnRestock { db, events })
 }
 
 #[derive(Clone, Copy)]

@@ -6,7 +6,7 @@ use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::ports::{
+use rustok_inventory_ports::{
     InventoryAvailabilityRequest, InventoryAvailabilitySnapshot, InventoryReservationPort,
     InventoryReservationReleaseRequest, InventoryReservationReleaseSnapshot,
     InventoryReservationRequest, InventoryReservationSnapshot,
@@ -43,7 +43,7 @@ pub fn in_process_inventory_reservation_port(
 #[derive(Clone)]
 pub struct InventoryCheckoutRuntime {
     availability: Arc<dyn InventoryReservationPort>,
-    reservations: Arc<dyn crate::InventoryReservationIdentityPort>,
+    reservations: Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort>,
 }
 
 impl InventoryCheckoutRuntime {
@@ -58,7 +58,7 @@ impl InventoryCheckoutRuntime {
         self.availability.clone()
     }
 
-    pub fn reservation_port(&self) -> Arc<dyn crate::InventoryReservationIdentityPort> {
+    pub fn reservation_port(&self) -> Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort> {
         self.reservations.clone()
     }
 }

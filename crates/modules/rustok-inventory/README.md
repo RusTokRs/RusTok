@@ -141,9 +141,11 @@ operator-selected returned units back on the shelf and owns the idempotency ledg
 missing/ambiguous tracked allocation and correlates exact ledger replay; it does not treat an
 absent reservation as untracked.
 
-The new native shipment protocol accepts canonical context and bounded saved nullable-Variant
-batches. Preparation probes immutable proof keys in a rolled-back transaction; actual movement,
-`inventory_shipment_stock_proofs` and F progress/checkpoint use the caller's single transaction.
+The native shipment protocol accepts canonical context and bounded saved nullable-Variant
+batches from `rustok-inventory-ports`. Commerce uses `InventoryShipmentPreparationPort` with the
+same embedded `InventoryShipmentRuntime` that performs movement. Preparation probes immutable
+proof keys in a rolled-back transaction. Movement, proof, Events and Fulfillment progress/checkpoint
+use the caller's single transaction.
 It preserves the original allocation/location, checked cumulative shipped/outstanding restored
 units and terminal facts. Missing/ambiguous history, changed identity, archived location and
 insufficient unreserved restored units refuse, without relocation or historical backfill.

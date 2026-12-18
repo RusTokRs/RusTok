@@ -8,6 +8,7 @@ use rustok_fulfillment::dto::{
 use rustok_fulfillment::{FulfillmentService, migrations as fulfillment_migrations};
 use rustok_inventory::InventoryService;
 use rustok_inventory::entities::{inventory_item, inventory_level, reservation_item};
+use rustok_inventory_ports::ReturnRestockLine;
 use rustok_order::OrderService;
 use rustok_order::dto::{
     CreateOrderInput, CreateOrderLineItemInput, OrderLineFulfillmentRequirement,
@@ -807,7 +808,7 @@ async fn shipping_through_an_unwired_fulfillment_service_fails_closed() {
 
 #[tokio::test]
 async fn return_restock_adds_stock_once_and_skips_untracked_lines() {
-    use rustok_inventory::return_restock::{ReturnRestockLine, restock_returned_items};
+    use rustok_inventory::return_restock::restock_returned_items;
 
     let (db, catalog, inventory, orders) = setup().await;
     let service = rustok_commerce::fulfillment_service(
@@ -908,7 +909,7 @@ struct ReturnStockFixture {
     tenant_id: Uuid,
     variant_id: Uuid,
     order_id: Uuid,
-    line: rustok_inventory::return_restock::ReturnRestockLine,
+    line: ReturnRestockLine,
 }
 
 async fn shipped_return_stock_fixture() -> ReturnStockFixture {
@@ -933,7 +934,7 @@ async fn shipped_return_stock_fixture() -> ReturnStockFixture {
         tenant_id,
         variant_id,
         order_id: fulfillment.order_id,
-        line: rustok_inventory::return_restock::ReturnRestockLine {
+        line: ReturnRestockLine {
             return_item_id: Uuid::new_v4(),
             return_id: Uuid::new_v4(),
             order_line_item_id: fulfillment.items[0].order_line_item_id,
@@ -958,7 +959,7 @@ async fn return_stock_receipts(
 #[tokio::test]
 async fn return_restock_refuses_foreign_tenant_and_does_not_reclassify_missing_tracked_allocation()
 {
-    use rustok_inventory::return_restock::{ReturnRestockLine, restock_returned_items};
+    use rustok_inventory::return_restock::restock_returned_items;
     let f = shipped_return_stock_fixture().await;
     let foreign = return_restock_context(Uuid::new_v4(), f.line.return_id);
     assert!(
@@ -1014,7 +1015,7 @@ async fn return_restock_refuses_ambiguous_consumed_allocations_instead_of_taking
 
 #[tokio::test]
 async fn return_restock_changed_replay_refuses_and_preserves_the_original_receipt() {
-    use rustok_inventory::return_restock::{ReturnRestockLine, restock_returned_items};
+    use rustok_inventory::return_restock::restock_returned_items;
     let f = shipped_return_stock_fixture().await;
     restock_returned_items(
         &f.db,
@@ -1112,7 +1113,7 @@ async fn return_restock_exact_replay_uses_saved_receipt_without_reselecting_a_le
 
 #[tokio::test]
 async fn return_restock_overflow_rolls_back_every_new_receipt_and_stock_addition() {
-    use rustok_inventory::return_restock::{ReturnRestockLine, restock_returned_items};
+    use rustok_inventory::return_restock::restock_returned_items;
     let f = shipped_return_stock_fixture().await;
     let first = ReturnRestockLine {
         return_item_id: Uuid::from_u128(1),
@@ -1150,7 +1151,7 @@ async fn return_restock_overflow_rolls_back_every_new_receipt_and_stock_addition
 
 #[tokio::test]
 async fn return_restock_rejects_a_later_invalid_line_without_partial_batch_effects() {
-    use rustok_inventory::return_restock::{ReturnRestockLine, restock_returned_items};
+    use rustok_inventory::return_restock::restock_returned_items;
     let f = shipped_return_stock_fixture().await;
     let invalid = ReturnRestockLine {
         return_item_id: Uuid::new_v4(),
@@ -1173,7 +1174,7 @@ async fn return_restock_rejects_a_later_invalid_line_without_partial_batch_effec
 
 #[tokio::test]
 async fn return_restock_global_primary_key_collision_never_adopts_a_foreign_tenant_receipt() {
-    use rustok_inventory::return_restock::{ReturnRestockLine, restock_returned_items};
+    use rustok_inventory::return_restock::restock_returned_items;
     let (db, catalog, inventory, orders) = setup().await;
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
@@ -1314,7 +1315,7 @@ async fn concurrent_return_restock_keeps_one_receipt_and_one_stock_addition() {
 #[tokio::test]
 async fn archived_return_location_replays_exactly_but_refuses_new_or_mixed_stock() {
     use rustok_inventory::entities::stock_location;
-    use rustok_inventory::return_restock::{ReturnRestockLine, restock_returned_items};
+    use rustok_inventory::return_restock::restock_returned_items;
 
     let mut f = shipped_return_stock_fixture().await;
     f.line.quantity = 1; // Split the selected two units across replay and fresh inspection.

@@ -191,7 +191,7 @@ pub(super) fn validate_variant_line(
 pub(crate) mod tests;
 
 pub(crate) fn validate_inventory_observation(
-    observation: &rustok_inventory::InventoryAvailabilitySnapshot,
+    observation: &rustok_inventory_ports::InventoryAvailabilitySnapshot,
     variant_id: Uuid,
     quantity: i32,
 ) -> Result<(), rustok_api::PortError> {

@@ -51,6 +51,7 @@ server = [
     "dep:chrono",
     "dep:rustok-web",
     "dep:rustok-api",
+    "dep:rustok-inventory-ports",
     "dep:rustok-channel",
     "dep:rustok-channel-ports",
     "dep:rustok-telemetry",
@@ -97,6 +98,7 @@ rustok-product-bundles = { workspace = true, optional = true }
 rustok-region = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
+rustok-inventory-ports = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true, features = ["server"] }
 rustok-payment = { workspace = true, optional = true }
 rustok-fulfillment = { workspace = true, optional = true }

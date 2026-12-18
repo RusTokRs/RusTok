@@ -7,10 +7,10 @@ use rustok_api::{PortActor, PortContext};
 use rustok_commerce::CommerceError;
 use rustok_commerce_foundation::dto::AdjustInventoryInput;
 use rustok_inventory::entities;
-use rustok_inventory::{
+use rustok_inventory::{InventoryService, in_process_inventory_reservation_identity_port};
+use rustok_inventory_ports::{
     InventoryAvailabilityRequest, InventoryIdentityReservationReleaseRequest,
-    InventoryIdentityReservationRequest, InventoryReservationPort, InventoryService,
-    in_process_inventory_reservation_identity_port,
+    InventoryIdentityReservationRequest, InventoryReservationPort,
 };
 use rustok_product::CatalogService;
 use rustok_product::dto::{CreateProductInput, CreateVariantInput, ProductTranslationInput};

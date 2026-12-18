@@ -1,6 +1,6 @@
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
-use rustok_inventory::InventoryReservationIdentityPort;
+use rustok_inventory_ports::InventoryReservationIdentityPort;
 use rustok_order::{
     CheckoutOrderIdentityPort, CheckoutOrderIdentitySnapshot, CreateCheckoutOrderIdentityInput,
     CreateOrderInput, OrderError, OrderResponse, OrderService, OrderStatusKind,

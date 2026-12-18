@@ -13,6 +13,7 @@ const repository = path.resolve(
   "../..",
 );
 export const sourceFiles = {
+  contract: "crates/modules/rustok-inventory/ports/src/lib.rs",
   ports: "crates/modules/rustok-inventory/src/ports.rs",
   facade: "crates/modules/rustok-inventory/src/lib.rs",
   policy: "crates/libs/rustok-api/src/ports.rs",
@@ -93,10 +94,10 @@ export function verifyCommerceCheckoutInventoryAdoption({
     "pub cart_line_item_id: Uuid",
     "pub order_line_item_id: Uuid",
   ])
-    require(sources.ports, marker, "one explicit owner command");
-  const identityContract = sources.ports.slice(
-    sources.ports.indexOf("pub trait InventoryReservationIdentityPort"),
-    sources.ports.indexOf("pub struct InventoryAvailabilityRequest"),
+    require(sources.contract, marker, "one explicit owner command");
+  const identityContract = sources.contract.slice(
+    sources.contract.indexOf("pub trait InventoryReservationIdentityPort"),
+    sources.contract.indexOf("pub struct InventoryAvailabilityRequest"),
   );
   require(identityContract, /async fn adopt_inventory_by_identity\(\s*&self,\s*context:\s*PortContext,\s*request:\s*InventoryIdentityReservationAdoptionRequest\s*,?\s*\)\s*->\s*Result<InventoryIdentityReservationAdoptionSnapshot,\s*PortError>;/, "adoption is mandatory on the existing identity capability, not a default or noop");
   for (const marker of [
@@ -112,13 +113,8 @@ export function verifyCommerceCheckoutInventoryAdoption({
       ),
       "adopt_inventory_by_identity",
     ), marker, "persistent entry admission");
-  for (const marker of [
-    "mod reservation_adoption;",
-    "InventoryIdentityReservationAdoptionRequest",
-    "InventoryIdentityReservationAdoptionSnapshot",
-  ])
-    require(sources.facade, marker, "canonical private implementation and public DTOs");
-  require(sources.facade, /#\[path\s*=\s*"ports.rs"\]\s*mod ports_impl;/, "persistent implementation has no public bypass");
+  require(sources.facade, "mod reservation_adoption;", "private adoption implementation");
+  require(sources.facade, /#\[path\s*=\s*"ports.rs"\]\s*(?:#\[cfg\(feature = "server"\)\]\s*)?mod ports_impl;/, "persistent implementation has no public bypass");
   forbid(
     sources.facade,
     "pub mod ports_impl",
@@ -132,7 +128,7 @@ export function verifyCommerceCheckoutInventoryAdoption({
   require(body(
     sources.admitted,
     "new",
-  ), "crate::ports_impl::PersistentInventoryReservationIdentityPort::new(db)", "only admitted wrapper constructs the persistent implementation");
+  ), "crate::ports_impl::PersistentInventoryReservationIdentityPort::new(db, events)", "only admitted wrapper constructs the persistent implementation");
   before(
     body(sources.admitted, "require_inventory_reservation_write_admission"),
     ".require_policy(PortCallPolicy::write())",

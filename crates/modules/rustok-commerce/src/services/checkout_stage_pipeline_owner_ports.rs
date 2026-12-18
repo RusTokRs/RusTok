@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rustok_cart::{CartCheckoutPort, PreparedCartCheckoutSnapshot};
 use rustok_core::events::TransactionalEventBus;
-use rustok_inventory::InventoryReservationIdentityPort;
+use rustok_inventory_ports::InventoryReservationIdentityPort;
 #[cfg(feature = "marketplace-financial")]
 use rustok_marketplace_allocation::MarketplaceAllocationCommandPort;
 #[cfg(feature = "marketplace-financial")]

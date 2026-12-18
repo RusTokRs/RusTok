@@ -1,10 +1,10 @@
 //! Native stock/outbox coupling. Included by the registered parent target, not a new binary.
-//! These regression definitions have not been compiled or executed by the authoring agent.
 use super::*;
 use rustok_api::PortActor;
 use rustok_events::{DomainEvent, EventEnvelope};
-use rustok_inventory::shipment_stock::{
-    ShipmentStockAction, ShipmentStockBatch, ShipmentStockLine, validate_shipment_stock_preparation,
+use rustok_inventory::shipment_stock::InventoryShipmentRuntime;
+use rustok_inventory_ports::{
+    InventoryShipmentPreparationPort, ShipmentStockAction, ShipmentStockBatch, ShipmentStockLine,
 };
 use rustok_outbox::entity::{self as outbox, SysEventStatus};
 
@@ -141,14 +141,14 @@ async fn preparation_never_publishes_or_requires_outbox_storage() {
     let f = Fixture::new().await;
     let original = f.allocation().await;
     remove_outbox(&f).await;
-    validate_shipment_stock_preparation(
-        &f.db,
-        &support::shipment_context(f.tenant),
-        &pending_batch(&f),
-        ShipmentStockAction::Ship,
-    )
-    .await
-    .expect("rolled-back probe needs no notification persistence");
+    let port = InventoryShipmentRuntime::in_process(f.db.clone(), support::outbox_event_bus(&f.db));
+    let batch = pending_batch(&f);
+    let context = support::shipment_context(f.tenant);
+    for _ in 0..2 {
+        port.validate(&context, &batch, ShipmentStockAction::Ship)
+            .await
+            .expect("rolled-back probe needs neither notification persistence nor a receipt");
+    }
     assert_eq!(f.allocation().await, original);
     assert!(f.proof().await.is_none());
     assert_eq!(f.stock().await, (5, 3));

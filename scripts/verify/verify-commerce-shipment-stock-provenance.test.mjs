@@ -1,4 +1,4 @@
-// Maintainer-run source mutations only. The agent has not executed this module.
+// Source mutation checks for the shipment stock boundary.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -413,5 +413,12 @@ test("explicit late success resolution must not be blocked by the new SQL guard 
       root,
       "create success checkpoint is not native completion receipt",
     );
+  });
+});
+
+test("shipment movement cannot escape the caller's transaction", () => {
+  fixture((root) => {
+    replace(root, "inventory", "Application::Move(&self.events)", "return txn.commit().await;");
+    rejected(root, "Inventory does not open or commit a separate movement transaction");
   });
 });

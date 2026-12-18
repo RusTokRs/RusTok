@@ -15,7 +15,7 @@ const forbidText = (source, value, label) => {
 const services = read('crates/modules/rustok-commerce/src/services/mod.rs');
 const facade = read('crates/modules/rustok-commerce/src/services/checkout_compensation_error_safe.rs');
 const retained = read('crates/modules/rustok-commerce/src/services/checkout_compensation_owner_ports.rs');
-const ownerContract = read('crates/modules/rustok-inventory/src/ports.rs');
+const ownerContract = read('crates/modules/rustok-inventory/ports/src/lib.rs');
 const ownerWrapper = read('crates/modules/rustok-inventory/src/reservation_owner_context.rs');
 const evidence = JSON.parse(read(
   'crates/modules/rustok-commerce/contracts/evidence/checkout-inventory-compensation-error-safety-source-review.json',

@@ -429,3 +429,13 @@ No existing stock history is backfilled. Events, native stock and proof/receipt 
 claim distributed atomicity with carrier, Order, financial or Commerce checkpoints. Compilation,
 SQL rollback/contention, actual relay/Search delivery, mounted/remote behavior and the remaining
 Product step-8 gates require separate verification; regression sources are written but not run.
+
+## Embedded shipment composition
+
+The transport-neutral `InventoryShipmentPreparationPort` and batch types live in
+`rustok-inventory-ports`. Commerce binds preparation and commit-time movement to one
+`InventoryShipmentRuntime` with the embedded database and transactional publisher.
+`apply_in_tx` handles ship, restore and reconsume inside Fulfillment's existing transaction.
+Preparation remains rollback-only; successful preparation is neither stock reservation nor
+permission to change the stock authority. The mutation method is local composition, not a
+remotely invocable capability, and exposes no registration for a separate movement provider.
