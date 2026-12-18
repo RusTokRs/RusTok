@@ -13,6 +13,9 @@
 //! Leptos admin UI package for Operational Finance & Cash Desks in the `rustok-finance` module.
 //! Provides finance listing table rows, in-memory search filtering, and admin page components.
 
+// SSR resolves nested Leptos views into a deeply typed future.
+#![cfg_attr(feature = "ssr", recursion_limit = "256")]
+
 pub mod core;
 pub mod i18n;
 pub mod transport;
