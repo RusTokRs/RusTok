@@ -392,14 +392,15 @@ export async function fetchBlogEditorialFeed(
   tenantSlug: string,
   locale: string,
   featuredPinnedOnly: boolean | null,
+  featuredSlug: string | null,
   includeLatest: boolean,
 ): Promise<BlogEditorialFeed> {
   const response = await graphql<{
     storefrontBlogEditorialFeed: BlogEditorialFeed;
-  }, { locale: string; featuredPinnedOnly: boolean | null; includeLatest: boolean }>({
+  }, { locale: string; featuredPinnedOnly: boolean | null; featuredSlug: string | null; includeLatest: boolean }>({
     query: `
-      query BlogStorefrontEditorialFeed($locale: String!, $featuredPinnedOnly: Boolean, $includeLatest: Boolean!) {
-        storefrontBlogEditorialFeed(locale: $locale, featuredPinnedOnly: $featuredPinnedOnly, includeLatest: $includeLatest) {
+      query BlogStorefrontEditorialFeed($locale: String!, $featuredPinnedOnly: Boolean, $featuredSlug: String, $includeLatest: Boolean!) {
+        storefrontBlogEditorialFeed(locale: $locale, featuredPinnedOnly: $featuredPinnedOnly, featuredSlug: $featuredSlug, includeLatest: $includeLatest) {
           featured { ...EditorialPost }
           latest { ...EditorialPost }
         }
@@ -408,7 +409,7 @@ export async function fetchBlogEditorialFeed(
         id title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt effectiveLocale
       }
     `,
-    variables: { locale, featuredPinnedOnly, includeLatest },
+    variables: { locale, featuredPinnedOnly, featuredSlug, includeLatest },
     tenant: tenantSlug,
   });
   const feed = response.data?.storefrontBlogEditorialFeed;

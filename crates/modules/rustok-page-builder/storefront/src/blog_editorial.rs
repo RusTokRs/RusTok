@@ -2,8 +2,9 @@
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE,
-    BLOG_LATEST_LIMIT_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
+    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE,
+    BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BlogCategoryDepth,
+    BlogFeaturedSource,
 };
 
 pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogLatestLimit};
@@ -14,6 +15,7 @@ pub struct BlogEditorialPlan {
     pub latest_limit: BlogLatestLimit,
     pub category_depth: BlogCategoryDepth,
     pub featured_source: BlogFeaturedSource,
+    pub featured_slug: Option<String>,
 }
 
 pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
@@ -74,6 +76,10 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                         plan.featured_source = BlogFeaturedSource::from_attribute(attr(
                             BLOG_FEATURED_SOURCE_ATTRIBUTE,
                         ));
+                        plan.featured_slug = attr(BLOG_FEATURED_SLUG_ATTRIBUTE)
+                            .map(str::trim)
+                            .filter(|slug| !slug.is_empty())
+                            .map(str::to_owned);
                     }
                 }
             }
@@ -105,6 +111,7 @@ mod tests {
                 latest_limit: BlogLatestLimit::Auto,
                 category_depth: BlogCategoryDepth::All,
                 featured_source: BlogFeaturedSource::Auto,
+                featured_slug: None,
             }
         );
     }
@@ -113,15 +120,17 @@ mod tests {
         let plan = discover_blog_editorial_slots(
             r#"
             <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="auto">not empty</div>
-            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="pinned"></div>
-            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="auto"></div>
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="pinned" data-rustok-blog-featured-slug=" chosen-article "></div>
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="auto" data-rustok-blog-featured-slug="ignore-duplicate"></div>
         "#,
         );
         assert_eq!(plan.featured_source, BlogFeaturedSource::Pinned);
+        assert_eq!(plan.featured_slug.as_deref(), Some("chosen-article"));
         let plan = discover_blog_editorial_slots(
             r#"<div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="unknown"></div>"#,
         );
         assert_eq!(plan.featured_source, BlogFeaturedSource::Auto);
+        assert_eq!(plan.featured_slug, None);
     }
 
     #[test]

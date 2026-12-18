@@ -4,6 +4,7 @@ pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
 
 pub const BLOG_LATEST_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-latest-limit";
 
+pub const BLOG_FEATURED_SLUG_ATTRIBUTE: &str = "data-rustok-blog-featured-slug";
 pub const BLOG_FEATURED_SOURCE_ATTRIBUTE: &str = "data-rustok-blog-featured-source";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

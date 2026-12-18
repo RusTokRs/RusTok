@@ -68,10 +68,10 @@ export async function blogIndexMetadata(locale: string, segment: string, routes:
 }
 
 const loadEditorialFeed = cache(async (
-  tenantSlug: string | null, locale: string, featuredPinnedOnly: boolean | null, includeLatest: boolean,
+  tenantSlug: string | null, locale: string, featuredPinnedOnly: boolean | null, featuredSlug: string | null, includeLatest: boolean,
 ) => {
   if (!tenantSlug) return null;
-  return fetchBlogEditorialFeed(storefrontGraphql, tenantSlug, locale, featuredPinnedOnly, includeLatest)
+  return fetchBlogEditorialFeed(storefrontGraphql, tenantSlug, locale, featuredPinnedOnly, featuredSlug, includeLatest)
     .catch(() => null);
 });
 
@@ -93,7 +93,8 @@ async function BlogEditorialSlotData({
     return <BlogEditorialSection {...input} feed={null} directory={directory} />;
   }
   const feed = await loadEditorialFeed(
-    tenantSlug, input.locale, showFeatured ? input.featuredPinnedOnly : null, input.showLatest,
+    tenantSlug, input.locale, showFeatured ? input.featuredPinnedOnly : null,
+    showFeatured ? input.featuredSlug : null, input.showLatest,
   );
   return <BlogEditorialSection {...input} feed={feed} directory={null} />;
 }
@@ -253,9 +254,9 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       <Suspense fallback={null}>
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
           fallback={archive} unavailable={archive}
-          blogEditorial={({ slots, latestLimit, rootCategoriesOnly, featuredPinnedOnly }) => {
+          blogEditorial={({ slots, latestLimit, rootCategoriesOnly, featuredPinnedOnly, featuredSlug }) => {
             const shared = {
-              tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly, featuredPinnedOnly,
+              tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly, featuredPinnedOnly, featuredSlug,
               showFeatured: slots.includes("featured-v1"),
               showCategories: slots.includes("categories-v1"),
               showLatest: slots.includes("latest-v1"),

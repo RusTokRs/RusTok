@@ -487,12 +487,13 @@ impl BlogQuery {
     }
 
     /// Bounded homepage selection; never reads the editor preview or draft posts.
-    /// Omit featuredPinnedOnly to skip the featured card.
+    /// A manual slug wins; omit both feature inputs to skip the featured card.
     async fn storefront_blog_editorial_feed(
         &self,
         ctx: &Context<'_>,
         locale: Option<String>,
         featured_pinned_only: Option<bool>,
+        featured_slug: Option<String>,
         include_latest: bool,
     ) -> Result<GqlPublicEditorialFeed> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -516,7 +517,7 @@ impl BlogQuery {
                 &locale,
                 Some(tenant.default_locale.as_str()),
                 public_channel_slug(ctx).as_deref(),
-                featured_pinned_only,
+                crate::PublicFeaturedSelection::from_settings(featured_pinned_only, featured_slug.as_deref()),
                 include_latest,
             )
             .await

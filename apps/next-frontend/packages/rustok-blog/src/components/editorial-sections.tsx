@@ -11,6 +11,7 @@ interface EditorialProps {
   directory: BlogCategoryDirectoryEntry[] | null;
   latestLimit: number | null;
   featuredPinnedOnly: boolean;
+  featuredSlug: string | null;
   showLatest: boolean;
   showCategories: boolean;
 }
@@ -54,15 +55,16 @@ function EditorialCard({ post, locale, featured = false }: { post: BlogPostSumma
 }
 
 export async function BlogEditorialSection({
-  locale, indexHref, feed, directory, latestLimit, featuredPinnedOnly, showCategories, showLatest, section,
+  locale, indexHref, feed, directory, latestLimit, featuredPinnedOnly, featuredSlug, showCategories, showLatest, section,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
   const empty = <p className="text-sm text-muted-foreground">{t(feed === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
   const search = <EditorialSearch indexHref={indexHref} locale={locale} />;
   if (section === "featured") {
     const featured = feed?.featured;
-    const featuredEmpty = featuredPinnedOnly && feed !== null
-      ? <p className="text-sm text-muted-foreground">{t("editorial.noPinned")}</p>
+    const featuredEmpty = feed !== null && (featuredSlug || featuredPinnedOnly)
+      ? <p className="text-sm text-muted-foreground">{featuredSlug
+        ? t("editorial.manualUnavailable") : t("editorial.noPinned")}</p>
       : empty;
     return <>{featured ? <EditorialCard post={featured} locale={locale} featured /> : featuredEmpty}{!showLatest && !showCategories && search}</>;
   }

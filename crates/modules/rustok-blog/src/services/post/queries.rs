@@ -465,8 +465,8 @@ impl PostService {
         Ok(PublicPostPage { items, next_cursor })
     }
 
-    /// Public homepage cards. The featured card uses the owner's pinned-first
-    /// archive rank, but the recent window is ordered before LIMIT by the
+    /// Public homepage cards. The feature uses an explicit public slug or the
+    /// owner's pinned-first rank; the recent window is ordered before LIMIT by the
     /// original publication timestamp and ID. No archive cursor is involved.
     pub async fn public_editorial_feed(
         &self,
@@ -474,7 +474,7 @@ impl PostService {
         locale: &str,
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
-        featured_pinned_only: Option<bool>,
+        featured_selection: crate::PublicFeaturedSelection<'_>,
         include_latest: bool,
     ) -> BlogResult<crate::PublicEditorialFeed> {
         if tenant_id.is_nil() {
@@ -486,18 +486,29 @@ impl PostService {
             return Ok(crate::PublicEditorialFeed::default());
         }
         let base = apply_public_post_channel_filter(published_listing(tenant_id), tenant_id, channel_slug);
-        let featured = if let Some(pinned_only) = featured_pinned_only {
-            let select = if pinned_only {
-                base.clone().filter(blog_post::Column::IsPinned.eq(true))
-            } else {
-                base.clone()
-            };
-            let rows = order_public_post_list(select).limit(1).all(&self.db).await?;
-            self.summarize_posts(tenant_id, rows, locale.clone(), fallback_locale.clone(), true, channel_slug)
-                .await?
-                .into_iter()
-                .next()
-                .filter(|post| !pinned_only || post.is_pinned)
+        use crate::PublicFeaturedSelection;
+        let feature_query = match featured_selection {
+            PublicFeaturedSelection::Omit => None,
+            PublicFeaturedSelection::Automatic => Some(order_public_post_list(base.clone())),
+            PublicFeaturedSelection::Pinned => Some(order_public_post_list(
+                base.clone().filter(blog_post::Column::IsPinned.eq(true)),
+            )),
+            PublicFeaturedSelection::ArticleSlug(slug) => {
+                // Manual references are exact, canonical post slugs, not hrefs.
+                // An invalid or unavailable selection never falls back to another story.
+                (!slug.is_empty() && slug.len() <= 255 && normalize_slug(slug) == slug)
+                    .then(|| base.clone().filter(blog_post::Column::Slug.eq(slug)))
+            }
+        };
+        let featured = if let Some(select) = feature_query {
+            let rows = select.limit(1).all(&self.db).await?;
+            self.summarize_posts(
+                tenant_id, rows, locale.clone(), fallback_locale.clone(), true, channel_slug,
+            )
+            .await?
+            .into_iter()
+            .next()
+            .filter(|post| featured_selection != PublicFeaturedSelection::Pinned || post.is_pinned)
         } else {
             None
         };

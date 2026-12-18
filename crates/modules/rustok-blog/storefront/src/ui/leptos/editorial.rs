@@ -15,6 +15,7 @@ pub fn BlogEditorialContent(
     latest_limit: Option<usize>,
     root_categories_only: bool,
     featured_pinned_only: bool,
+    featured_slug: Option<String>,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
@@ -31,10 +32,15 @@ pub fn BlogEditorialContent(
                 let locale = locale.clone();
                 let index_href = index_href.clone();
                 let article_base = article_base.clone();
+                let featured_slug = featured_slug.clone();
                 Suspend::new(async move {
                     let (mut page, unavailable) = if featured.is_some() || latest.is_some() {
                         match transport::fetch_editorial_feed(
-                            &locale, featured.map(|_| featured_pinned_only), latest.is_some(),
+                            &locale,
+                            rustok_blog::PublicFeaturedSelection::from_settings(
+                                featured.map(|_| featured_pinned_only), featured_slug.as_deref(),
+                            ),
+                            latest.is_some(),
                         ).await {
                             Ok(page) => (page, false),
                             Err(_) => (EditorialPage::default(), true),
@@ -49,7 +55,9 @@ pub fn BlogEditorialContent(
                         t(Some(&locale), "blog.editorial.empty", "No articles have been published here yet.")
                     };
                     let featured_view = featured.map(|slot| {
-                        let featured_empty = if featured_pinned_only && !unavailable {
+                        let featured_empty = if featured_slug.is_some() && !unavailable {
+                            t(Some(&locale), "blog.editorial.manualUnavailable", "The selected article is not available here.")
+                        } else if featured_pinned_only && !unavailable {
                             t(Some(&locale), "blog.editorial.noPinned", "No pinned articles yet.")
                         } else {
                             message.clone()

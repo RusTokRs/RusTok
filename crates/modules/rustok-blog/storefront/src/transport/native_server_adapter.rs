@@ -317,7 +317,7 @@ pub(super) async fn read_category_directory(
 #[cfg(feature = "ssr")]
 pub(super) async fn read_editorial_feed(
     locale: &str,
-    featured_pinned_only: Option<bool>,
+    featured_selection: rustok_blog::PublicFeaturedSelection<'_>,
     include_latest: bool,
 ) -> Result<crate::core::editorial::EditorialPage, ServerFnError> {
     let (host, tenant, request) = editorial_scope().await?;
@@ -330,7 +330,7 @@ pub(super) async fn read_editorial_feed(
             locale,
             Some(tenant.default_locale.as_str()),
             normalize_channel_slug(request.channel_slug.as_deref()).as_deref(),
-            featured_pinned_only,
+            featured_selection,
             include_latest,
         )
         .await

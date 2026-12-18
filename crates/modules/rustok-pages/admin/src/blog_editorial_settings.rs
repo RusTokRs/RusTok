@@ -2,12 +2,12 @@
 use crate::i18n::t;
 use leptos::prelude::*;
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE,
-    BLOG_LATEST_LIMIT_ATTRIBUTE, BlogCategoryDepth, BlogEditorialSlot, BlogFeaturedSource,
-    BlogLatestLimit,
+    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE,
+    BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BlogCategoryDepth,
+    BlogEditorialSlot, BlogFeaturedSource, BlogLatestLimit,
 };
 use rustok_page_builder_admin::AdminCanvasController;
-use rustok_ui_leptos::{Button, ButtonVariant, Select, SelectOption, Size};
+use rustok_ui_leptos::{Button, ButtonVariant, Input, Select, SelectOption, Size};
 
 pub(crate) fn blog_editorial_settings(
     controller: &AdminCanvasController,
@@ -63,7 +63,15 @@ fn blog_slot_settings(
                 BlogEditorialSlot::Categories => BlogCategoryDepth::from_attribute(raw).marker(),
                 BlogEditorialSlot::Featured => BlogFeaturedSource::from_attribute(raw).marker(),
             };
-            Some((item.id, selected, item.is_locked))
+            let manual_slug = (slot == BlogEditorialSlot::Featured).then(|| {
+                component
+                    .attributes
+                    .get(BLOG_FEATURED_SLUG_ATTRIBUTE)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            });
+            Some((item.id, selected, item.is_locked, manual_slug))
         })
         .collect::<Vec<_>>();
     if blocks.is_empty() {
@@ -171,19 +179,52 @@ fn blog_slot_settings(
             ],
         ),
     };
+    let slug_label = t(locale, "pages-builder-blog-featured-slug", "Article slug");
+    let slug_help = t(
+        locale,
+        "pages-builder-blog-featured-slug-help",
+        "Enter the last part of the article URL, such as my-article. Leave empty to use the article source above.",
+    );
+    let slug_apply = t(
+        locale,
+        "pages-builder-blog-featured-slug-apply",
+        "Save article",
+    );
     let options = StoredValue::new(options);
     view! {
         <section class="space-y-2 rounded border border-border p-2" data-pages-blog-editorial-settings=slot.marker()
             data-pages-blog-latest-settings={(slot == BlogEditorialSlot::Latest).then_some("true")}>
             <h3 class="text-sm font-semibold">{title}</h3>
             <p class="text-xs text-muted-foreground">{help}</p>
-            {blocks.into_iter().enumerate().map(|(index, (id, selected, locked))| {
+            {blocks.into_iter().enumerate().map(|(index, (id, selected, locked, manual_slug))| {
                 let label = format!("{} ({})", label, index + 1);
                 let apply_label = apply.clone();
                 let disabled = !can_edit || locked;
+                let source_id = id.clone();
+                let manual = manual_slug.map(|value| {
+                    let slug_label = slug_label.clone();
+                    let slug_help = slug_help.clone();
+                    let slug_apply = slug_apply.clone();
+                    view! {
+                        <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property">
+                            <input type="hidden" name="component_id" value=id />
+                            <input type="hidden" name="kind" value="attribute" />
+                            <input type="hidden" name="name" value=BLOG_FEATURED_SLUG_ATTRIBUTE />
+                            <label class="grid gap-1 text-xs">
+                                <span>{slug_label}</span>
+                                <Input name="value" default_value=value render_value=true size=Size::Sm
+                                    placeholder="my-article" disabled=disabled attr:maxlength="255"
+                                    attr:pattern="[a-z0-9]+(-[a-z0-9]+)*" attr:spellcheck="false" />
+                                <span class="text-muted-foreground">{slug_help}</span>
+                            </label>
+                            <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
+                                class="w-fit" disabled=disabled>{slug_apply}</Button>
+                        </form>
+                    }
+                });
                 view! {
                     <form class="grid gap-2 border-t border-border py-2" data-fly-intent-form="patch_component_property">
-                        <input type="hidden" name="component_id" value=id />
+                        <input type="hidden" name="component_id" value=source_id />
                         <input type="hidden" name="kind" value="attribute" />
                         <input type="hidden" name="name" value=attribute />
                         <label class="grid gap-1 text-xs">
@@ -194,6 +235,7 @@ fn blog_slot_settings(
                         <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
                             class="w-fit" disabled=disabled>{apply_label}</Button>
                     </form>
+                    {manual}
                 }
             }).collect_view()}
         </section>
@@ -223,6 +265,18 @@ mod tests {
         )
         .unwrap();
         for (id, slot, attribute, value) in [
+            (
+                "featured-data",
+                BlogEditorialSlot::Featured,
+                BLOG_FEATURED_SLUG_ATTRIBUTE,
+                "example-article",
+            ),
+            (
+                "featured-data",
+                BlogEditorialSlot::Featured,
+                BLOG_FEATURED_SLUG_ATTRIBUTE,
+                "",
+            ),
             (
                 "featured-data",
                 BlogEditorialSlot::Featured,

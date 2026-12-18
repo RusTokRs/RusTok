@@ -435,6 +435,9 @@ pages-builder-blog-editorial-install-error = Не удалось загрузи�
 pages-builder-blog-editorial-group = Редакционный блог
 
 pages-builder-blog-featured-settings = Настройки выбора редакции
+pages-builder-blog-featured-slug = Слаг статьи
+pages-builder-blog-featured-slug-help = Укажи последнюю часть адреса статьи, например my-article. Пустое поле возвращает источник статьи, выбранный выше.
+pages-builder-blog-featured-slug-apply = Сохранить статью
 pages-builder-blog-featured-source = Источник статьи
 pages-builder-blog-featured-apply = Применить источник
 pages-builder-blog-featured-help = Вступает в силу после публикации главной блога. В режиме «Только закреплённая» обычные статьи в этом блоке не показываются.
