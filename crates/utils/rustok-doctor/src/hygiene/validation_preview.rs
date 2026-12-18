@@ -78,9 +78,12 @@ fn predicate(mut expr: &Expr) -> Option<(&syn::ExprMethodCall, bool)> {
 }
 
 fn guard_receiver(expr: &Expr) -> Option<GuardCondition<'_>> {
-    predicate(expr).map(|(call, _)| GuardCondition {
+    predicate(expr).map(|(call, positive)| GuardCondition {
         receiver: call.receiver.as_ref(),
-        permits_exit: call.method == "is_ok" || call.method == "is_err",
+        // Only the opposite Result status on the direct true branch
+        // is a candidate for the inverted-result rule.
+        direct_exit_status: (call.method == "is_ok" || call.method == "is_err")
+            .then_some(!positive),
     })
 }
 
@@ -112,7 +115,7 @@ fn result_status(mut expr: &Expr) -> Option<bool> {
 }
 
 fn sink_receiver(expr: &Expr) -> Option<GuardSink<'_>> {
-    if returned_status(expr).is_some() { return Some(GuardSink::Exit); }
+    if let Some(status) = returned_status(expr) { return Some(GuardSink::Exit(status)); }
     let Expr::MethodCall(call) = expr else { return None; };
     (call.attrs.is_empty() && call.turbofish.is_none()
         && ((call.method == "unwrap" && call.args.is_empty())
@@ -1867,6 +1870,12 @@ fn unresolved_guard_without_a_structurally_eligible_sink_is_not_incomplete() {
         "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_err() {} return Ok(()); }",
         "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_some() { return Err(error()); } Ok(()) }",
         "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_none() { return Err(error()); } Ok(()) }",
+        // The guard receiver is unresolved, but the direct return has
+        // the conventional matching Result status, so no inversion pair.
+        "fn f(input: Input) -> Result<(), E> { if parse(input).is_err() { return Err(error()); } Ok(()) }",
+        "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_ok() { return Ok(()); } Err(error()) }",
+        "fn f(holder: Holder) -> Result<(), E> { if !holder.value.is_ok() { return Err(error()); } Ok(()) }",
+        "fn f(holder: Holder) -> Result<(), E> { if !holder.value.is_err() { return Ok(()); } Err(error()) }",
     ] {
         let result = preview(text).unwrap();
         assert!(!result.incomplete_stages.contains("guarded-condition-receiver-unresolved"),
@@ -1898,12 +1907,19 @@ fn large_roots_charge_order_and_lifecycle_queries_for_selected_work() {
 }
 
 #[test]
-fn unresolved_guard_with_direct_return_stays_incomplete() {
-    let text = "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_err() { return Ok(()); } Err(error()) }";
-    let result = preview(text).unwrap();
-    assert!(result.incomplete_stages.contains("guarded-condition-receiver-unresolved"),
-        "{:?}", result.incomplete_stages);
-    assert!(result.candidates.is_empty());
+fn unresolved_guard_with_opposite_direct_return_stays_incomplete() {
+    for text in [
+        "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_err() { return Ok(()); } Err(error()) }",
+        "fn f(input: Input) -> Result<(), E> { if parse(input).is_err() { return Ok(()); } Err(error()) }",
+        "fn f(holder: Holder) -> Result<(), E> { if holder.value.is_ok() { return Err(error()); } Ok(()) }",
+        "fn f(holder: Holder) -> Result<(), E> { if !holder.value.is_ok() { return Ok(()); } Err(error()) }",
+        "fn f(holder: Holder) -> Result<(), E> { if !holder.value.is_err() { return Err(error()); } Ok(()) }",
+    ] {
+        let result = preview(text).unwrap();
+        assert!(result.incomplete_stages.contains("guarded-condition-receiver-unresolved"),
+            "{text}: {:?}", result.incomplete_stages);
+        assert!(result.candidates.is_empty(), "{text}");
+    }
 }
 
 #[test]

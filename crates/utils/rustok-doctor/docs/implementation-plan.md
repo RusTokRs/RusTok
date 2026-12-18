@@ -2080,3 +2080,51 @@ verification until actual execution or maintainer-provided results exist.
   semantic review (including false negatives), and fresh corpus results.
   No changes to production producers, resource bounds, dependencies, CI,
   or Commerce owner files.
+
+## Direct-return polarity relevance — 2026-12-18
+
+- CI run `50227940999`, Doctor job `154910985249` on `de1b979`
+  passed the locked package suite (290 library, 50 CLI, 108 hygiene and
+  30 logic tests; 478 passed, three ignored). The separate 21-file corpus
+  observation passed in 14.43 seconds. The new-hygiene gate was skipped;
+  the new ignored discovery test was not executed.
+- The corpus retained one SQL and 37 ignored-validation shared production
+  findings, with no legacy-only, preview-only or unassessed keys, anchor or
+  endpoint differences, multiplicity blockers, or full-record handoff
+  rejections. SQL had zero incomplete files (25 excluded migration hits).
+  The seven other validation rules still have no shared production witness.
+  All eight validation rows remain blocked by one incomplete file:
+  `crates/workers/rustok-sandbox/src/capability/data.rs`, stage
+  `guarded-condition-receiver-unresolved`. The Fly negative control was
+  complete. Both new propagated-validation controls passed their targeted
+  tests. This is diagnostic parity evidence, not a defect or cutover verdict.
+- The Sandbox source contains two direct `Uuid::parse_str(...).is_err()`
+  checks (lines 166 and 278) that correctly return `Err`. The visitor
+  previously only distinguished Result from Option predicates before
+  requesting receiver identity. It marked correct-polarity returns
+  incomplete even though the rule's opposite-status predicate could
+  never emit a witness for them.
+- The validation selector now supplies the specific direct-return status
+  that can form an inversion candidate. The generic guard visitor compares
+  the selected status class before attribution for both resolved and
+  unresolved receivers. It still requires exact direct-if ownership and
+  graph dominance, retains unresolved unwrap/expect pairs and
+  opposite-status returns as incomplete, and preserves all solver and
+  query failures. The existing diagnostic callback still validates the
+  graph outcome and original spans. No types, custom predicate semantics,
+  aliases, or safe unwraps are inferred; no resource limit is raised.
+- Extended regression coverage for both matching and opposite Result
+  polarity, including negated predicates, unresolved field receivers and
+  direct call-result receivers. The two real propagated-validation files
+  now require complete validation analysis in addition to no lost-result
+  findings. Their fresh execution remains pending.
+- A further source-text search at `9d091d67` covered 1,014 Rust files
+  across 27 additional non-Commerce module roots and three application UI
+  roots. It found no explicit candidate for the seven uncovered rules.
+  This is not an executed analyzer search or proof of absence; the ignored
+  legacy discovery runner now includes these roots so the search can be
+  reproduced with the actual analyzers in a checkout.
+- Input main: `9d091d67d671427cc1ffbcfb216194b11956bad2`. Scoped
+  Cargo, Clippy, the remediation gate and the new corpus run remain
+  outstanding for this change (no local Rust toolchain). D04.3 remains
+  open; no production approval, producer switch, Commerce or CI change.
