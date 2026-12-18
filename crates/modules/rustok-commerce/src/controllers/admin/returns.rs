@@ -432,6 +432,7 @@ pub async fn create_order_return_decision(
         runtime.db_clone(),
         runtime.order_post_order_command_port(),
         runtime.payment_admin_read_port(),
+        runtime.fulfillment_read_port(),
     )
     .with_order_read_port(runtime.order_read_port())
     .with_payment_provider_registry(runtime.payment_provider_registry());

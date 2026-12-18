@@ -741,6 +741,7 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
             db,
             runtime.order_post_order_command_runtime().command_port(),
             runtime.payment_read_runtime().admin_read_port(),
+            runtime.fulfillment_lifecycle_read_runtime().fulfillment_read_port(),
         )
         .with_order_read_port(runtime.order_read_runtime().order_read_port()),
         None => {
@@ -751,6 +752,7 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
                 db.clone(),
                 order_runtime.command_port(),
                 payment_runtime.admin_read_port(),
+                rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
             )
             .with_order_read_port(in_process_order_read_port(db, event_bus))
         }

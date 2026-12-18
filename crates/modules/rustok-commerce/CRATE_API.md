@@ -243,6 +243,15 @@ Inventory release and Commerce journal. An opaque host Order runtime is refused
 before Fulfillment or Payment effects; Commerce does not call its bare cancel
 command or substitute the embedded owner.
 
+## Shipment history for return refunds
+
+REST and GraphQL refund decisions read shipments through the selected
+`FulfillmentReadPort` before creating a Payment refund. Missing or inconsistent
+pages, foreign projections and mismatched child identities fail without a local
+read fallback. A rejected decision can leave an existing draft return; it does
+not move money or complete that return. Legacy orders with a verified empty
+shipment history retain their previous treatment.
+
 ## Fulfillment local recovery
 
 Local shipment persistence recovery takes the same host-selected

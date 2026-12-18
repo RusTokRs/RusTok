@@ -1,7 +1,10 @@
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use rustok_api::{PortContext, PortError};
-use rustok_fulfillment::FulfillmentService;
+use rustok_fulfillment::{
+    FulfillmentReadPort, FulfillmentResponse, ListFulfillmentProjectionsRequest,
+    MAX_SHIPMENT_STOCK_ITEMS,
+};
 use rustok_order::{
     CompleteOrderReturnInput, CompleteOrderReturnRequest, CreateOrderChangeInput,
     CreateOrderChangeRequest, CreateOrderReturnRequest, ListOrderReturnProjectionsRequest,
@@ -52,6 +55,7 @@ pub struct ReturnDecisionOwnerOrchestrationService {
     db: DatabaseConnection,
     order_commands: Arc<dyn OrderPostOrderCommandPort>,
     payment_reads: Arc<dyn PaymentAdminReadPort>,
+    fulfillment_reads: Arc<dyn FulfillmentReadPort>,
     order_reads: Option<Arc<dyn OrderReadPort>>,
     payment_provider_registry: PaymentProviderRegistry,
 }
@@ -61,11 +65,13 @@ impl ReturnDecisionOwnerOrchestrationService {
         db: DatabaseConnection,
         order_commands: Arc<dyn OrderPostOrderCommandPort>,
         payment_reads: Arc<dyn PaymentAdminReadPort>,
+        fulfillment_reads: Arc<dyn FulfillmentReadPort>,
     ) -> Self {
         Self {
             db,
             order_commands,
             payment_reads,
+            fulfillment_reads,
             order_reads: None,
             payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
         }
@@ -317,7 +323,7 @@ impl ReturnDecisionOwnerOrchestrationService {
         let collection_id = match input.payment_collection_id {
             Some(id) => {
                 let read_context =
-                    payment_read_context_for(base_context, "read_refund_collection", id);
+                    owner_read_context_for(base_context, "read_refund_collection", id);
                 let collection = self
                     .payment_reads
                     .read_payment_collection_projection(
@@ -330,7 +336,7 @@ impl ReturnDecisionOwnerOrchestrationService {
             }
             None => {
                 let read_context =
-                    payment_read_context_for(base_context, "list_captured_collections", order_id);
+                    owner_read_context_for(base_context, "list_captured_collections", order_id);
                 let page = self
                     .payment_reads
                     .list_payment_collection_projections(
@@ -366,7 +372,7 @@ impl ReturnDecisionOwnerOrchestrationService {
         })?;
         let order = order_reads
             .read_order_projection(
-                payment_read_context_for(base_context, "read_return_order", order_id),
+                owner_read_context_for(base_context, "read_return_order", order_id),
                 ReadOrderProjectionRequest {
                     order_id,
                     tenant_default_locale: None,
@@ -374,19 +380,12 @@ impl ReturnDecisionOwnerOrchestrationService {
             )
             .await
             .map_err(ReturnDecisionOwnerOrchestrationError::OrderCommand)?;
-        let fulfillments = FulfillmentService::new(self.db.clone())
-            .list_by_order(tenant_id, order_id)
-            .await
-            .map_err(|error| PostOrderOrchestrationError::OwnerPort {
-                owner: "fulfillment",
-                error: PortError::unavailable(
-                    "return_decision.fulfillment_read_failed",
-                    error.to_string(),
-                ),
-            })?;
+        let fulfillments = self
+            .read_order_shipments(base_context, tenant_id, order_id)
+            .await?;
         let other_returns = order_reads
             .list_order_return_projections(
-                payment_read_context_for(base_context, "list_order_returns", order_id),
+                owner_read_context_for(base_context, "list_order_returns", order_id),
                 ListOrderReturnProjectionsRequest {
                     page: 1,
                     per_page: 100,
@@ -423,6 +422,86 @@ impl ReturnDecisionOwnerOrchestrationService {
             .map_err(PostOrderOrchestrationError::from)
             .map_err(ReturnDecisionOwnerOrchestrationError::PostOrder)
     }
+
+    async fn read_order_shipments(
+        &self,
+        context: &PortContext,
+        tenant_id: Uuid,
+        order_id: Uuid,
+    ) -> PostOrderOrchestrationResult<Vec<FulfillmentResponse>> {
+        const PAGE_SIZE: u64 = 100;
+        const MAX_SHIPMENTS: u64 = 1024;
+        let mut result = Vec::new();
+        let mut expected_total = None;
+        let mut shipment_ids = BTreeSet::new();
+        let mut item_ids = BTreeSet::new();
+        for page in 1..=MAX_SHIPMENTS.div_ceil(PAGE_SIZE) {
+            let response = self
+                .fulfillment_reads
+                .list_fulfillment_projections(
+                    owner_read_context_for(context, "list_return_shipments", order_id),
+                    ListFulfillmentProjectionsRequest {
+                        page,
+                        per_page: PAGE_SIZE,
+                        status: None,
+                        order_id: Some(order_id),
+                        customer_id: None,
+                    },
+                )
+                .await
+                .map_err(fulfillment_read_error)?;
+            let total = *expected_total.get_or_insert(response.total);
+            let expected_count = total.saturating_sub(result.len() as u64).min(PAGE_SIZE);
+            if total > MAX_SHIPMENTS
+                || response.total != total
+                || response.items.len() as u64 != expected_count
+            {
+                return Err(invalid_shipment_scope());
+            }
+
+            for shipment in response.items {
+                let mut order_lines = BTreeSet::new();
+                if shipment.tenant_id != tenant_id
+                    || shipment.order_id != order_id
+                    || shipment.id.is_nil()
+                    || !shipment_ids.insert(shipment.id)
+                    || shipment.items.len() > MAX_SHIPMENT_STOCK_ITEMS
+                    || shipment.items.iter().any(|item| {
+                        item.id.is_nil()
+                            || !item_ids.insert(item.id)
+                            || item.fulfillment_id != shipment.id
+                            || item.order_line_item_id.is_nil()
+                            || !order_lines.insert(item.order_line_item_id)
+                            || item.quantity <= 0
+                            || !(0..=item.quantity).contains(&item.shipped_quantity)
+                            || !(0..=item.shipped_quantity).contains(&item.delivered_quantity)
+                    })
+                {
+                    return Err(invalid_shipment_scope());
+                }
+                result.push(shipment);
+            }
+
+            if result.len() as u64 == total {
+                return Ok(result);
+            }
+        }
+        Err(invalid_shipment_scope())
+    }
+}
+
+fn fulfillment_read_error(error: PortError) -> PostOrderOrchestrationError {
+    PostOrderOrchestrationError::OwnerPort {
+        owner: "fulfillment",
+        error,
+    }
+}
+
+fn invalid_shipment_scope() -> PostOrderOrchestrationError {
+    fulfillment_read_error(PortError::invariant_violation(
+        "return_decision.fulfillment_scope_unverified",
+        "cannot verify the complete shipment history for the return",
+    ))
 }
 
 fn validate_return_payment_collection_order(
@@ -438,7 +517,7 @@ fn validate_return_payment_collection_order(
     Ok(collection_id)
 }
 
-fn payment_read_context_for(
+fn owner_read_context_for(
     base: &PortContext,
     operation: &'static str,
     resource_id: Uuid,

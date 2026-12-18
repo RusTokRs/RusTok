@@ -49,6 +49,7 @@ const OWNER_SENTINEL: &str = "secret owner connector detail must not escape";
 #[derive(Clone)]
 struct ScriptedFulfillmentReadPort {
     read_error: Option<PortError>,
+    list_total: u64,
     calls: Arc<Mutex<Vec<RecordedCall>>>,
 }
 
@@ -62,6 +63,7 @@ impl ScriptedFulfillmentReadPort {
     fn failing(error: PortError) -> Self {
         Self {
             read_error: Some(error),
+            list_total: 0,
             calls: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -69,6 +71,7 @@ impl ScriptedFulfillmentReadPort {
     fn recording() -> Self {
         Self {
             read_error: None,
+            list_total: 0,
             calls: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -112,7 +115,7 @@ impl FulfillmentReadPort for ScriptedFulfillmentReadPort {
             Some(error) => Err(error),
             None => Ok(FulfillmentProjectionPage {
                 items: Vec::new(),
-                total: 0,
+                total: self.list_total,
             }),
         }
     }
@@ -2034,6 +2037,189 @@ async fn admin_rest_fulfillment_list_preserves_typed_errors_and_request_context(
             call.context.correlation_id,
             format!("commerce-admin-fulfillment:list_fulfillments:{tenant_id}")
         );
+    }
+}
+
+#[tokio::test]
+async fn return_refund_stops_on_unavailable_or_incomplete_selected_shipment_history() {
+    use rustok_payment::{
+        PaymentService,
+        dto::{AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput},
+    };
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let tenant = tenant_context(tenant_id);
+    let mut auth = auth_context(tenant_id, actor);
+    auth.permissions
+        .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
+    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let payments = PaymentService::new(db.clone());
+
+    for use_graphql in [false, true] {
+        let order = orders
+            .create_order(
+                tenant_id,
+                actor,
+                CreateOrderInput {
+                    customer_id: None,
+                    currency_code: "usd".into(),
+                    shipping_total: Decimal::ZERO,
+                    line_items: vec![CreateOrderLineItemInput {
+                        product_id: None,
+                        variant_id: None,
+                        fulfillment_requirement: OrderLineFulfillmentRequirement::Physical,
+                        shipping_profile_slug: Some("default".into()),
+                        seller_id: None,
+                        sku: None,
+                        title: "Return decision item".into(),
+                        quantity: 1,
+                        unit_price: Decimal::new(1200, 2),
+                        metadata: json!({}),
+                    }],
+                    adjustments: vec![],
+                    tax_lines: vec![],
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        let order_id = order.id;
+        let line = order.line_items[0].id;
+        let collection = payments
+            .create_collection(
+                tenant_id,
+                CreatePaymentCollectionInput {
+                    cart_id: None,
+                    order_id: Some(order_id),
+                    customer_id: None,
+                    currency_code: "usd".into(),
+                    amount: order.total_amount,
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        payments
+            .authorize_collection(
+                tenant_id,
+                collection.id,
+                AuthorizePaymentInput {
+                    provider_id: Some("manual".into()),
+                    provider_payment_id: Some(collection.id.to_string()),
+                    amount: None,
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        payments
+            .capture_collection(
+                tenant_id,
+                collection.id,
+                CapturePaymentInput {
+                    amount: None,
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        let collection_id = collection.id;
+        let port = Arc::new(if use_graphql {
+            ScriptedFulfillmentReadPort {
+                list_total: 1,
+                ..ScriptedFulfillmentReadPort::recording()
+            }
+        } else {
+            ScriptedFulfillmentReadPort::failing(PortError::unavailable(
+                "fulfillment.owner_offline",
+                OWNER_SENTINEL,
+            ))
+        });
+        if use_graphql {
+            let response = graphql_schema(
+                &db, tenant.clone(), request_context(tenant_id), auth.clone(), port.clone(),
+            )
+            .execute(GraphqlRequest::new(format!(
+                r#"mutation {{
+                    createOrderReturnDecision(
+                        tenantId: "{tenant_id}", orderId: "{order_id}",
+                        input: {{
+                            returnRequest: {{ items: [{{ lineItemId: "{line}", quantity: 1 }}] }},
+                            decision: {{ action: "refund", refund: {{ paymentCollectionId: "{collection_id}" }} }}
+                        }}
+                    ) {{ action }}
+                }}"#,
+            )))
+            .await;
+            assert_eq!(response.errors.len(), 1);
+            assert!(!response.errors[0].message.contains(OWNER_SENTINEL));
+        } else {
+            let response = rest_router(&db, tenant.clone(), auth.clone(), port.clone())
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/admin/orders/{order_id}/returns/decision"))
+                        .header("Content-Type", "application/json")
+                        .header("X-Tenant-ID", tenant_id.to_string())
+                        .header("Idempotency-Key", "return-selected-shipment-owner")
+                        .body(Body::from(json!({
+                            "return_request": {"metadata": {}, "items": [{"line_item_id": line, "quantity": 1, "metadata": {}}]},
+                            "decision": {
+                                "action": "refund",
+                                "metadata": {},
+                                "refund": {"payment_collection_id": collection_id, "metadata": {}},
+                            },
+                        }).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(
+                status,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "{}",
+                String::from_utf8_lossy(&body)
+            );
+            assert!(!String::from_utf8_lossy(&body).contains(OWNER_SENTINEL));
+        }
+
+        let calls = port.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].operation, "list_fulfillment_projections");
+        assert_eq!(calls[0].context.tenant_id, tenant_id.to_string());
+        assert_eq!(calls[0].context.actor.id, actor.to_string());
+        assert!(calls[0].context.idempotency_key.is_none());
+        assert!(
+            calls[0]
+                .context
+                .correlation_id
+                .ends_with(&format!(":list_return_shipments:{order_id}"))
+        );
+        let collection = payments
+            .get_collection(tenant_id, collection_id)
+            .await
+            .unwrap();
+        assert!(collection.refunds.is_empty());
+        let (returns, total) = orders
+            .list_returns(
+                tenant_id,
+                rustok_order::ListOrderReturnsInput {
+                    page: 1,
+                    per_page: 10,
+                    order_id: Some(order_id),
+                    status: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(returns[0].status, "pending");
     }
 }
 
