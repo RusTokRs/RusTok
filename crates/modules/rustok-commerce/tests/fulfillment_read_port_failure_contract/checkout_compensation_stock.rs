@@ -6,11 +6,12 @@ use rustok_inventory::entities::{
     inventory_item, inventory_level, reservation_item, stock_location,
 };
 use rustok_inventory_ports::{
-    InventoryIdentityReservationRequest, InventoryIdentityReservationSnapshot,
+    InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRequest,
+    InventoryIdentityReservationRetirement, InventoryIdentityReservationSnapshot,
     InventoryReservationIdentityPort,
 };
 use rustok_product::entities::{product, product_variant};
-use sea_orm::{ColumnTrait, QueryFilter, Schema};
+use sea_orm::{ColumnTrait, QueryFilter, QuerySelect, Schema, TransactionTrait};
 use sea_orm_migration::SchemaManager;
 
 use super::*;
@@ -55,6 +56,7 @@ pub(super) async fn prepare_schema(manager: &SchemaManager<'_>) {
                     | "m20260713_000017_enforce_reservation_identity"
                     | "m20260713_000018_enforce_inventory_state_invariants"
                     | "m20261101_000027_create_inventory_source_history"
+                    | "m20261218_000031_create_inventory_reservation_identities"
             )
         })
     {
@@ -400,5 +402,170 @@ impl StockRecoveryProof {
             event_count,
             1 + usize::from(acquired) + usize::from(released)
         );
+    }
+}
+
+pub(super) async fn prove_retirement_arbitration(db: &DatabaseConnection) {
+    use InventoryIdentityReservationRetirement::{AllocationExists, RetiredUnallocated};
+    for retirement_first in [true, false] {
+        let tenant = Uuid::new_v4();
+        let mut owner = rustok_tenant::entities::tenant::ActiveModel::new(
+            "Inventory retirement",
+            &format!("inventory-retirement-{tenant}"),
+        );
+        owner.id = Set(tenant);
+        owner.insert(db).await.unwrap();
+        let stock = StockFixture::seed(db, tenant).await;
+        let port = rustok_inventory::in_process_inventory_reservation_identity_port(
+            db.clone(),
+            support::outbox_event_bus(db),
+        );
+        let context = |key: &str| {
+            PortContext::new(
+                tenant.to_string(),
+                rustok_api::PortActor::service("inventory-test"),
+                "en",
+                "inventory-retirement-race",
+            )
+            .with_idempotency_key(key)
+            .with_deadline(std::time::Duration::from_secs(10))
+        };
+        let reserve = InventoryIdentityReservationRequest {
+            reservation_id: Uuid::new_v4(),
+            external_id: "race-with-retirement".into(),
+            variant_id: stock.variant,
+            quantity: CHECKOUT_QUANTITY,
+            line_item_id: None,
+            metadata: json!({}),
+        };
+        let retirement = InventoryIdentityReservationReleaseRequest {
+            reservation_id: reserve.reservation_id,
+            external_id: reserve.external_id.clone(),
+            variant_id: stock.variant,
+        };
+        let other = InventoryIdentityReservationRequest {
+            reservation_id: Uuid::new_v4(),
+            external_id: "unrelated-hold".into(),
+            quantity: OTHER_QUANTITY,
+            ..reserve.clone()
+        };
+        port.reserve_inventory_by_identity(context("other"), other.clone())
+            .await
+            .unwrap();
+        let original_other = reservation_item::Entity::find_by_id(other.reservation_id)
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Hold the Inventory item: the first operation acquires the UUID/external
+        // claim, then waits on this item. The second must wait for that claim.
+        let blocker = db.begin().await.unwrap();
+        inventory_item::Entity::find()
+            .filter(inventory_item::Column::VariantId.eq(stock.variant))
+            .lock_exclusive()
+            .one(&blocker)
+            .await
+            .unwrap()
+            .unwrap();
+        let reserve_call = port.reserve_inventory_by_identity(context("reserve"), reserve.clone());
+        let retire_call =
+            port.retire_unallocated_inventory_by_identity(context("retire"), retirement.clone());
+        tokio::pin!(reserve_call, retire_call);
+        let probe = std::time::Duration::from_millis(200);
+        if retirement_first {
+            assert!(tokio::time::timeout(probe, &mut retire_call).await.is_err());
+            assert!(
+                tokio::time::timeout(probe, &mut reserve_call)
+                    .await
+                    .is_err()
+            );
+        } else {
+            assert!(
+                tokio::time::timeout(probe, &mut reserve_call)
+                    .await
+                    .is_err()
+            );
+            assert!(tokio::time::timeout(probe, &mut retire_call).await.is_err());
+        }
+        blocker.commit().await.unwrap();
+        let (allocated, retired) =
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                tokio::join!(reserve_call, retire_call)
+            })
+            .await
+            .unwrap();
+        let expected = if retirement_first {
+            assert_eq!(allocated.unwrap_err().code, "inventory.reservation_retired");
+            let duplicate = InventoryIdentityReservationRequest {
+                reservation_id: Uuid::new_v4(),
+                ..reserve.clone()
+            };
+            assert_eq!(
+                port.reserve_inventory_by_identity(context("changed-id"), duplicate)
+                    .await
+                    .unwrap_err()
+                    .code,
+                "inventory.reservation_identity_conflict"
+            );
+            assert!(
+                reservation_item::Entity::find_by_id(reserve.reservation_id)
+                    .one(db)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            RetiredUnallocated
+        } else {
+            assert_eq!(allocated.unwrap().reserved_quantity, CHECKOUT_QUANTITY);
+            let actual = reservation_item::Entity::find_by_id(reserve.reservation_id)
+                .one(db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(actual.quantity, CHECKOUT_QUANTITY);
+            assert!(actual.deleted_at.is_none());
+            AllocationExists
+        };
+        assert_eq!(retired.unwrap(), expected);
+        assert_eq!(
+            port.retire_unallocated_inventory_by_identity(context("retire"), retirement)
+                .await
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            reservation_item::Entity::find_by_id(other.reservation_id)
+                .one(db)
+                .await
+                .unwrap()
+                .unwrap(),
+            original_other
+        );
+        let level = inventory_level::Entity::find_by_id(stock.level)
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            level.reserved_quantity,
+            OTHER_QUANTITY
+                + if retirement_first {
+                    0
+                } else {
+                    CHECKOUT_QUANTITY
+                }
+        );
+        let events = rustok_outbox::SysEvents::find()
+            .all(db)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|event| {
+                event.tenant_id == Some(tenant)
+                    && event.event_type == rustok_events::INVENTORY_RESERVATION_CHANGED_EVENT_TYPE
+            })
+            .count();
+        assert_eq!(events, if retirement_first { 1 } else { 2 });
     }
 }

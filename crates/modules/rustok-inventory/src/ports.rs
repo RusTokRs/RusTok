@@ -1,4 +1,5 @@
 use crate::reservation_events::ReservationEventPlan;
+use crate::reservation_identity::Identity;
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
@@ -18,7 +19,7 @@ use rustok_inventory_ports::{
     InventoryIdentityReservationAdoptionSnapshot,
     InventoryIdentityReservationReleaseRequest,
     InventoryIdentityReservationReleaseSnapshot, InventoryIdentityReservationRequest,
-    InventoryIdentityReservationSnapshot, InventoryReservationIdentityPort,
+    InventoryIdentityReservationRetirement, InventoryIdentityReservationSnapshot, InventoryReservationIdentityPort,
     InventoryReservationPort, InventoryReservationReleaseRequest,
     InventoryReservationReleaseSnapshot, InventoryReservationRequest,
     InventoryReservationSnapshot,
@@ -268,6 +269,15 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             self.db.begin().await.map_err(|error| {
                 storage_unavailable_with_context(&context, owner_operation, error)
             })?;
+        let identity = Identity {
+            id: request.reservation_id,
+            tenant_id,
+            variant_id: request.variant_id,
+            external_id: &request.external_id,
+        };
+        let new_identity = identity.lock(&txn).await.map_err(|error| {
+            storage_unavailable_with_context(&context, owner_operation, error)
+        })?;
         // Product policy and deletion serialize before the shared Inventory item lock.
         let variant = require_tenant_variant(
             &context,
@@ -280,6 +290,12 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             )
             .await,
         )?;
+        if identity_retired(&identity, &txn, &context, owner_operation).await? {
+            return Err(PortError::conflict(
+                "inventory.reservation_retired",
+                "the reservation identity was permanently retired before allocation",
+            ));
+        }
         let inventory_item =
             load_inventory_item_for_update(&context, owner_operation, &txn, request.variant_id)
                 .await?
@@ -334,6 +350,10 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
                 storage_unavailable_with_context(&context, owner_operation, error)
             })?;
             return Ok(snapshot);
+        }
+
+        if !new_identity {
+            return Err(bound_identity_missing_ledger());
         }
 
         let event_plan = ReservationEventPlan::prepare(&txn, &context, owner_operation, &variant)
@@ -534,6 +554,70 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         })
     }
 
+    async fn retire_unallocated_inventory_by_identity(
+        &self,
+        context: PortContext,
+        mut request: InventoryIdentityReservationReleaseRequest,
+    ) -> Result<InventoryIdentityReservationRetirement, PortError> {
+        use InventoryIdentityReservationRetirement::{AllocationExists, RetiredUnallocated};
+        let owner_operation = "retire_unallocated_inventory_by_identity";
+        context.require_policy(PortCallPolicy::write())?;
+        context.require_write_semantics()?;
+        let tenant_id = parse_port_tenant_id(&context, owner_operation)?;
+        validate_non_nil_uuid(request.reservation_id, "reservation_id")?;
+        validate_non_nil_uuid(request.variant_id, "variant_id")?;
+        request.external_id = normalize_external_id(request.external_id)?;
+        let storage = |error| storage_unavailable_with_context(&context, owner_operation, error);
+        let txn = self.db.begin().await.map_err(storage)?;
+        let identity = Identity {
+            id: request.reservation_id,
+            tenant_id,
+            variant_id: request.variant_id,
+            external_id: &request.external_id,
+        };
+        let new_identity = identity.lock(&txn).await.map_err(storage)?;
+        load_tenant_variant(&context, owner_operation, &txn, tenant_id, request.variant_id).await?;
+        let retired = identity_retired(&identity, &txn, &context, owner_operation).await?;
+
+        // Old allocations predate this identity registry. Attest absence against
+        // the historical ledger too, including terminal/deleted allocations.
+        let item = load_inventory_item_for_update(
+            &context, owner_operation, &txn, request.variant_id,
+        ).await?;
+        let reservation = reservation_item::Entity::find_by_id(request.reservation_id)
+            .one(&txn).await.map_err(storage)?;
+        if let Some(reservation) = reservation {
+            if !item.as_ref().is_some_and(|item| item.id == reservation.inventory_item_id)
+                || reservation.external_id.as_deref() != Some(request.external_id.as_str())
+            {
+                return Err(reservation_identity_conflict());
+            }
+            if retired {
+                return Err(PortError::invariant_violation(
+                    "inventory.retired_identity_has_allocation",
+                    "retired reservation identity has an allocation",
+                ));
+            }
+            txn.commit().await.map_err(storage)?;
+            return Ok(AllocationExists);
+        }
+        if let Some(item) = item
+            && find_reservation_by_external_id(
+                &context, owner_operation, &txn, item.id, &request.external_id,
+            ).await?.is_some()
+        {
+            return Err(reservation_identity_conflict());
+        }
+        if !retired {
+            if !new_identity {
+                return Err(bound_identity_missing_ledger());
+            }
+            identity.retire(&txn).await.map_err(storage)?;
+        }
+        txn.commit().await.map_err(storage)?;
+        Ok(RetiredUnallocated)
+    }
+
     async fn release_inventory_by_identity(
         &self,
         context: PortContext,
@@ -699,6 +783,31 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             in_stock: available_quantity > 0 || allows_backorder,
         })
     }
+}
+
+fn reservation_identity_conflict() -> PortError {
+    PortError::conflict(
+        "inventory.reservation_identity_conflict",
+        "reservation keys do not match the bound identity",
+    )
+}
+
+fn bound_identity_missing_ledger() -> PortError {
+    PortError::invariant_violation(
+        "inventory.bound_reservation_missing",
+        "a previously bound reservation identity is missing from the allocation ledger",
+    )
+}
+
+async fn identity_retired(
+    identity: &Identity<'_>,
+    txn: &sea_orm::DatabaseTransaction,
+    context: &PortContext,
+    operation: &'static str,
+) -> Result<bool, PortError> {
+    identity.retired(txn).await
+        .map_err(|error| storage_unavailable_with_context(context, operation, error))?
+        .ok_or_else(reservation_identity_conflict)
 }
 
 /// An explicit selector and trusted context must agree. Absence borrows the trusted

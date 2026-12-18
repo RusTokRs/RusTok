@@ -1,4 +1,5 @@
 mod shared;
+mod m20261218_000031_create_inventory_reservation_identities;
 
 mod m20250130_000016_create_commerce_inventory;
 mod m20260411_000001_add_stock_location_translations;
@@ -38,11 +39,16 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261208_000028_order_stock_location_translation_change_commits::Migration),
         Box::new(m20261212_000029_index_stock_location_refresh_fanout::Migration),
         Box::new(m20261212_000030_create_channel_stock_backfills::Migration),
+        Box::new(m20261218_000031_create_inventory_reservation_identities::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261218_000031_create_inventory_reservation_identities",
+            vec!["m20260713_000017_enforce_reservation_identity"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261212_000030_create_channel_stock_backfills",
             vec![

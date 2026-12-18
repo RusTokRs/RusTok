@@ -56,6 +56,15 @@ pub trait InventoryReservationIdentityPort: Send + Sync {
         request: InventoryIdentityReservationReleaseRequest,
     ) -> Result<InventoryIdentityReservationReleaseSnapshot, PortError>;
 
+    /// Permanently closes the exact identity only if it never allocated stock.
+    /// An existing allocation is reported without touching it. Once closed,
+    /// neither the original UUID nor the same variant/external key can reserve.
+    async fn retire_unallocated_inventory_by_identity(
+        &self,
+        context: PortContext,
+        request: InventoryIdentityReservationReleaseRequest,
+    ) -> Result<InventoryIdentityReservationRetirement, PortError>;
+
     /// Atomically rebinds existing checkout allocations to their immutable Order lines.
     /// This does not allocate, release, consume or relocate stock. Exact replay is a no-op.
     async fn adopt_inventory_by_identity(
@@ -108,6 +117,13 @@ pub struct InventoryIdentityReservationReleaseRequest {
     pub variant_id: Uuid,
     pub reservation_id: Uuid,
     pub external_id: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InventoryIdentityReservationRetirement {
+    RetiredUnallocated,
+    AllocationExists,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

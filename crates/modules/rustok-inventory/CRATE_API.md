@@ -66,6 +66,21 @@ commit together or not at all. No-op retries do not republish. This is not a pub
   variant_id (optional only for a proved SKU-less Order line), positive quantity. Location
   is resolved from Inventory's saved allocation/receipt, never supplied as a replacement.
 
+### Closing an unallocated reservation identity
+
+`retire_unallocated_inventory_by_identity` uses the same exact tenant, variant,
+UUID and external key as release, but makes no stock movement. It returns
+`RetiredUnallocated` only after a durable commitment preventing a later reserve
+with either key; exact repeats return the same disposition. If allocation already
+won, including a historical released allocation, it returns `AllocationExists`
+without changing stock. The caller must then use the existing release operation
+if appropriate. A scope mismatch or missing historical ledger fails closed.
+
+This operation is owned by Inventory. Its identity migration is required by the
+embedded keyed writers. Do not use retirement as checkout settlement authority
+until every active Inventory writer shares this contract and Commerce can persist
+the no-allocation disposition without fabricating a warehouse location.
+
 ### Domain Invariants
 
 - Denies float arithmetic; stock quantities are exact signed/unsigned integers.

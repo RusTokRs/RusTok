@@ -1050,6 +1050,7 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
             manager.create_table(table).await.unwrap();
         }
         stock::prepare_schema(&manager).await;
+        stock::prove_retirement_arbitration(&db).await;
         assert_late_planner_cannot_race_compensation(db.clone()).await;
         let fixture = build_fixture_on_db(
             db.clone(),

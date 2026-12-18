@@ -8,7 +8,7 @@ use uuid::Uuid;
 use rustok_inventory_ports::{
     InventoryIdentityReservationAdoptionRequest,
     InventoryIdentityReservationAdoptionSnapshot,
-    InventoryIdentityReservationReleaseRequest,
+    InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRetirement,
     InventoryIdentityReservationReleaseSnapshot, InventoryIdentityReservationRequest,
     InventoryIdentityReservationSnapshot, InventoryReservationIdentityPort,
     MAX_RESERVATION_ADOPTION_ITEMS,
@@ -205,6 +205,25 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
                 error,
             )
         })
+    }
+
+    async fn retire_unallocated_inventory_by_identity(
+        &self,
+        context: PortContext,
+        request: InventoryIdentityReservationReleaseRequest,
+    ) -> Result<InventoryIdentityReservationRetirement, PortError> {
+        const OPERATION: &str = "retire_unallocated_inventory_by_identity";
+        require_inventory_reservation_write_admission(&context, OPERATION)?;
+        parse_inventory_reservation_tenant_id(&context, OPERATION)?;
+        let facts = InventoryReservationIdentityDiagnostic::release(&request);
+        let original_context = context.clone();
+        self.inner.retire_unallocated_inventory_by_identity(context, request)
+            .await
+            .map_err(|error| {
+                map_inventory_reservation_identity_local_port_error(
+                    &original_context, OPERATION, &facts, error,
+                )
+            })
     }
 
     async fn release_inventory_by_identity(

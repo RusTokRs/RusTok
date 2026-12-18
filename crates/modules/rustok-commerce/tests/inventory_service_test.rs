@@ -921,3 +921,47 @@ mod quantity_release;
 
 #[path = "inventory_reservation_events.rs"]
 mod reservation_events;
+
+#[tokio::test]
+async fn identity_retirement_is_semantic_and_tenant_scoped_on_sqlite() {
+    use rustok_inventory_ports::InventoryIdentityReservationRetirement::RetiredUnallocated;
+    let (db, service, catalog) = setup().await;
+    let tenant = Uuid::new_v4();
+    let (_, variant_id) = create_test_product(&catalog, tenant).await;
+    let (_, wrong_variant) = create_test_product(&catalog, tenant).await;
+    service.set_inventory(tenant, Uuid::new_v4(), variant_id, 5).await.unwrap();
+    let port = rustok_inventory::in_process_inventory_reservation_identity_port(
+        db.clone(), support::outbox_event_bus(&db),
+    );
+    let retire = InventoryIdentityReservationReleaseRequest {
+        reservation_id: Uuid::new_v4(),
+        external_id: "never-allocated".into(),
+        variant_id,
+    };
+    assert_eq!(port.retire_unallocated_inventory_by_identity(
+        inventory_port_context(Uuid::new_v4(), "foreign", true), retire.clone(),
+    ).await.unwrap_err().code, "inventory.variant_not_found");
+    assert_eq!(port.retire_unallocated_inventory_by_identity(
+        inventory_port_context(tenant, "retire", true), retire.clone(),
+    ).await.unwrap(), RetiredUnallocated);
+    assert_eq!(port.retire_unallocated_inventory_by_identity(
+        inventory_port_context(tenant, "wrong-variant", true),
+        InventoryIdentityReservationReleaseRequest { variant_id: wrong_variant, ..retire.clone() },
+    ).await.unwrap_err().code, "inventory.reservation_identity_conflict");
+    assert_eq!(port.reserve_inventory_by_identity(
+        inventory_port_context(tenant, "late", true),
+        InventoryIdentityReservationRequest {
+            reservation_id: retire.reservation_id, external_id: retire.external_id,
+            variant_id, quantity: 2, line_item_id: None, metadata: serde_json::json!({}),
+        },
+    ).await.unwrap_err().code, "inventory.reservation_retired");
+    assert!(entities::reservation_item::Entity::find_by_id(retire.reservation_id)
+        .one(&db).await.unwrap().is_none());
+    let item = entities::inventory_item::Entity::find()
+        .filter(entities::inventory_item::Column::VariantId.eq(variant_id))
+        .one(&db).await.unwrap().unwrap();
+    let level = entities::inventory_level::Entity::find()
+        .filter(entities::inventory_level::Column::InventoryItemId.eq(item.id))
+        .one(&db).await.unwrap().unwrap();
+    assert_eq!((level.stocked_quantity, level.reserved_quantity), (5, 0));
+}
