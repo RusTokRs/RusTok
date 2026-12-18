@@ -125,7 +125,7 @@ impl InProcessCheckoutOrderCompensationPort {
         match order.status_kind() {
             OrderStatusKind::Pending | OrderStatusKind::Confirmed => match self
                 .order_service
-                .cancel_order(tenant_id, actor_id, order.id, reason)
+                .cancel_order_for_checkout_compensation(tenant_id, actor_id, order.id, reason)
                 .await
             {
                 Ok(cancelled) => Ok(cancelled),
@@ -143,6 +143,15 @@ impl InProcessCheckoutOrderCompensationPort {
                         })?;
                     if current.status_kind() == OrderStatusKind::Cancelled {
                         Ok(current)
+                    } else if matches!(
+                        current.status_kind(),
+                        OrderStatusKind::Paid | OrderStatusKind::Shipped | OrderStatusKind::Delivered
+                    ) {
+                        Err(reconcile_advanced_order(
+                            context,
+                            current.id,
+                            current.status_kind(),
+                        ))
                     } else {
                         log_compensation_transition_conflict(
                             context,
@@ -167,13 +176,7 @@ impl InProcessCheckoutOrderCompensationPort {
             OrderStatusKind::Cancelled => Ok(order),
             state @ (OrderStatusKind::Paid
             | OrderStatusKind::Shipped
-            | OrderStatusKind::Delivered) => Err(manual_reconciliation(
-                context,
-                "cancel_checkout_order",
-                Some(order.id),
-                state,
-                "checkout order has financial or fulfillment effects and cannot be cancelled automatically",
-            )),
+            | OrderStatusKind::Delivered) => Err(reconcile_advanced_order(context, order.id, state)),
             OrderStatusKind::Unknown => Err(manual_reconciliation(
                 context,
                 "cancel_checkout_order",
@@ -630,6 +633,20 @@ fn log_context_parse_rejection(
         boundary = ORDER_COMPENSATION_BOUNDARY,
         "order port received invalid request context"
     );
+}
+
+fn reconcile_advanced_order(
+    context: &PortContext,
+    order_id: Uuid,
+    state: OrderStatusKind,
+) -> PortError {
+    manual_reconciliation(
+        context,
+        "cancel_checkout_order",
+        Some(order_id),
+        state,
+        "checkout order has financial or fulfillment effects and cannot be cancelled automatically",
+    )
 }
 
 fn manual_reconciliation(

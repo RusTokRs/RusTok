@@ -1,9 +1,16 @@
+use std::{sync::Arc, time::Duration};
+
 use rust_decimal::Decimal;
-use rustok_order::OrderService;
+use rustok_api::{PortActor, PortContext};
+use rustok_core::events::TransactionalEventBus;
 use rustok_order::dto::{CreateOrderInput, CreateOrderLineItemInput};
 use rustok_order::migrations;
-use rustok_test_utils::{db::setup_test_db, mock_transactional_event_bus};
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use rustok_order::{
+    CheckoutOrderCompensationRequest, CreateCheckoutOrderIdentityInput, OrderService,
+    in_process_checkout_order_compensation_port,
+};
+use rustok_test_utils::{MockEventTransport, db::setup_test_db, mock_transactional_event_bus};
+use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -13,20 +20,47 @@ async fn setup() -> (sea_orm::DatabaseConnection, OrderService) {
     let db = setup_test_db().await;
     support::ensure_order_schema(&db).await;
 
-    let manager = SchemaManager::new(&db);
-    let lifecycle = migrations::migrations()
-        .into_iter()
-        .find(|m| m.name() == "m20260713_000115_serialize_order_lifecycle")
-        .expect("order lifecycle serialization migration should exist");
-    lifecycle
-        .up(&manager)
-        .await
-        .expect("order lifecycle serialization migration should install on SQLite");
+    apply_order_migrations(&db).await;
 
     (
         db.clone(),
         OrderService::new(db, mock_transactional_event_bus()),
     )
+}
+
+async fn apply_order_migrations(db: &sea_orm::DatabaseConnection) {
+    let manager = SchemaManager::new(db);
+    let find = |name: &str| {
+        migrations::migrations()
+            .into_iter()
+            .find(|m| m.name() == name)
+            .unwrap()
+    };
+    find("m20260713_000115_serialize_order_lifecycle")
+        .up(&manager)
+        .await
+        .unwrap();
+    if db.get_database_backend() == DbBackend::Sqlite {
+        // This suite validates lifecycle, not the historical SQLite identity backfill:
+        // the old guard expects text UUIDs, while SeaORM binds UUIDs as blobs.
+        // Keep the persisted identity through the current entity schema on SQLite;
+        // PostgreSQL below exercises the full production identity guard.
+        manager
+            .create_table(
+                sea_orm::Schema::new(DbBackend::Sqlite).create_table_from_entity(
+                    rustok_order::entities::order_checkout_identity::Entity,
+                ),
+            )
+            .await
+            .unwrap();
+    } else {
+        for name in [
+            "m20260722_000118_create_order_checkout_identities",
+            "m20260722_000119_extend_order_checkout_identity_result",
+        ] {
+            find(name).up(&manager).await.unwrap();
+        }
+    }
 }
 
 fn order_input() -> CreateOrderInput {
@@ -138,4 +172,237 @@ async fn order_lifecycle_rejects_stale_and_reverse_transitions() {
         cancel_delivered.is_err(),
         "delivered orders must remain terminal"
     );
+}
+
+async fn checkout_order(
+    service: &OrderService,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+) -> (PortContext, CheckoutOrderCompensationRequest) {
+    let operation_id = Uuid::new_v4();
+    let cart_id = Uuid::new_v4();
+    let order = service
+        .create_checkout_order_with_channel(
+            tenant_id,
+            actor_id,
+            order_input(),
+            None,
+            None,
+            CreateCheckoutOrderIdentityInput {
+                checkout_operation_id: operation_id,
+                source_cart_id: cart_id,
+                payment_collection_id: None,
+                shipping_option_id: None,
+                snapshot_hash: "a".repeat(64),
+                request_hash: "b".repeat(64),
+            },
+        )
+        .await
+        .unwrap();
+    let context = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::service(actor_id.to_string()),
+        "en",
+        "checkout-compensation-order-lifecycle",
+    )
+    .with_causation_id(operation_id.to_string())
+    .with_idempotency_key(format!("checkout:{operation_id}:compensate:order"))
+    .with_deadline(Duration::from_secs(10));
+    (
+        context,
+        CheckoutOrderCompensationRequest {
+            checkout_operation_id: operation_id,
+            cart_id,
+            expected_order_id: Some(order.id),
+            reason: Some("checkout_compensation".into()),
+        },
+    )
+}
+
+#[tokio::test]
+async fn checkout_compensation_only_cancels_unpaid_orders_and_replays_once() {
+    let (db, _) = setup().await;
+    let transport = Arc::new(MockEventTransport::new());
+    let events = TransactionalEventBus::new(transport.clone());
+    let service = OrderService::new(db.clone(), events.clone());
+    let port = in_process_checkout_order_compensation_port(db, events);
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    for confirmed in [false, true] {
+        let (context, request) = checkout_order(&service, tenant_id, actor_id).await;
+        let order_id = request.expected_order_id.unwrap();
+        if confirmed {
+            service
+                .confirm_order(tenant_id, actor_id, order_id)
+                .await
+                .unwrap();
+        }
+        transport.clear();
+        let cancelled = port
+            .compensate_checkout_order(context.clone(), request.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cancelled.order_id, order_id);
+        assert_eq!(cancelled.status, "cancelled");
+        let published = transport.event_count();
+        assert!(published > 0);
+        let replay = port
+            .compensate_checkout_order(context, request)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(replay, cancelled);
+        assert_eq!(transport.event_count(), published);
+    }
+
+    let (context, request) = checkout_order(&service, tenant_id, actor_id).await;
+    let order_id = request.expected_order_id.unwrap();
+    service
+        .confirm_order(tenant_id, actor_id, order_id)
+        .await
+        .unwrap();
+    service
+        .mark_paid(
+            tenant_id,
+            actor_id,
+            order_id,
+            "pay-1".into(),
+            "manual".into(),
+        )
+        .await
+        .unwrap();
+    transport.clear();
+    let error = port
+        .compensate_checkout_order(context, request)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.code,
+        "order.checkout_compensation_manual_reconciliation"
+    );
+    assert_eq!(
+        service.get_order(tenant_id, order_id).await.unwrap().status,
+        "paid"
+    );
+    assert_eq!(transport.event_count(), 0);
+
+    // Ordinary Order cancellation still accepts a paid order. The stricter admission
+    // belongs to failed checkout, not the admin post-order cancellation command.
+    assert_eq!(
+        service
+            .cancel_order(tenant_id, actor_id, order_id, None)
+            .await
+            .unwrap()
+            .status,
+        "cancelled"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn postgres_checkout_compensation_cannot_cancel_after_payment_commits_under_order_lock() {
+    let url = std::env::var("RUSTOK_ORDER_TEST_POSTGRES_URL").unwrap();
+    let schema = format!("order_compensation_{}", Uuid::new_v4().simple());
+    let admin = Database::connect(url.clone()).await.unwrap();
+    admin
+        .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+        .await
+        .unwrap();
+
+    let mut options = ConnectOptions::new(url);
+    options.max_connections(4).set_schema_search_path(&schema);
+    let db = Database::connect(options).await.unwrap();
+    assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+    support::ensure_order_schema(&db).await;
+    apply_order_migrations(&db).await;
+
+    let transport = Arc::new(MockEventTransport::new());
+    let events = TransactionalEventBus::new(transport.clone());
+    let service = OrderService::new(db.clone(), events.clone());
+    let port = in_process_checkout_order_compensation_port(db.clone(), events);
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let (context, request) = checkout_order(&service, tenant_id, actor_id).await;
+    let order_id = request.expected_order_id.unwrap();
+    service
+        .confirm_order(tenant_id, actor_id, order_id)
+        .await
+        .unwrap();
+
+    // Advance the real lifecycle inside a payment-side transaction, but leave it
+    // uncommitted so compensation's normal read still observes the confirmed order.
+    let payment = db.begin().await.unwrap();
+    payment
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE orders SET status = 'paid', paid_at = CURRENT_TIMESTAMP,
+            payment_id = 'concurrent-pay', payment_method = 'manual'
+         WHERE id = $1 AND tenant_id = $2",
+            [order_id.into(), tenant_id.into()],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        service.get_order(tenant_id, order_id).await.unwrap().status,
+        "confirmed"
+    );
+    let payment_pid: i32 = payment
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "pid")
+        .unwrap();
+    transport.clear();
+
+    let pending =
+        tokio::spawn(async move { port.compensate_checkout_order(context, request).await });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let blocked: bool = db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                 WHERE $1 = ANY(pg_blocking_pids(pid)) AND query ILIKE '%FOR UPDATE%') AS blocked",
+                    [payment_pid.into()],
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get("", "blocked")
+                .unwrap();
+            if blocked {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("compensation must wait on the Order lock held by payment");
+    payment.commit().await.unwrap();
+
+    let refused = tokio::time::timeout(Duration::from_secs(5), pending)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        refused.code,
+        "order.checkout_compensation_manual_reconciliation"
+    );
+    let order = service.get_order(tenant_id, order_id).await.unwrap();
+    assert_eq!(order.status, "paid");
+    assert_eq!(order.payment_id.as_deref(), Some("concurrent-pay"));
+    assert!(order.cancelled_at.is_none());
+    assert_eq!(transport.event_count(), 0);
+
+    db.close().await.unwrap();
+    admin
+        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
 }

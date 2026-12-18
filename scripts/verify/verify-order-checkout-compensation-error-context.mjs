@@ -227,7 +227,7 @@ for (const marker of [
   "return if request.expected_order_id.is_none()",
   "validate_identity(&context, tenant_id, &request, &identity)?;",
   ".get_order(tenant_id, identity.order_id)",
-  ".cancel_order(tenant_id, actor_id, order.id, reason)",
+  ".cancel_order_for_checkout_compensation(tenant_id, actor_id, order.id, reason)",
   "if current.status_kind() == OrderStatusKind::Cancelled",
   "state @ (OrderStatusKind::Paid",
 ]) requireText(source, marker, `${paths.source}: preserved compensation flow`);
