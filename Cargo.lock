@@ -13700,7 +13700,6 @@ dependencies = [
  "rustok-cart",
  "rustok-commerce",
  "rustok-core",
- "rustok-customer",
  "rustok-graphql",
  "rustok-inventory",
  "rustok-pricing",

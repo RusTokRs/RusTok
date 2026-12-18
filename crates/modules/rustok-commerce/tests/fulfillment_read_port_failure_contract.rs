@@ -4317,3 +4317,98 @@ async fn graphql_storefront_customer_lookup_fails_closed_before_cart_access_or_c
         cart.id.to_string()
     );
 }
+
+#[tokio::test]
+async fn native_cart_customer_lookup_only_allows_guest_or_confirmed_missing_identity() {
+    use rustok_commerce::resolve_host_storefront_customer_id;
+    use rustok_customer::{CustomerReadPort, CustomerResponse};
+
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    let customer_id = Uuid::new_v4();
+    let auth = auth_context(tenant_id, user_id);
+    let mut request = request_context(tenant_id);
+    request.channel_slug = Some("web".into());
+    let empty_host = HostRuntimeContext::new(DatabaseConnection::default());
+    assert_eq!(
+        resolve_host_storefront_customer_id(&empty_host, tenant_id, &request, None)
+            .await
+            .unwrap(),
+        None
+    );
+    let unavailable =
+        resolve_host_storefront_customer_id(&empty_host, tenant_id, &request, Some(&auth))
+            .await
+            .unwrap_err();
+    assert_eq!(unavailable.kind, PortErrorKind::Unavailable);
+
+    let now = chrono::Utc::now();
+    let selected = Arc::new(StorefrontCustomerOwner {
+        reply: Ok(CustomerResponse {
+            id: customer_id,
+            tenant_id,
+            user_id: Some(user_id),
+            email: "selected@example.test".into(),
+            first_name: None,
+            last_name: None,
+            phone: None,
+            locale: None,
+            metadata: json!({}),
+            created_at: now,
+            updated_at: now,
+        }),
+        calls: Mutex::default(),
+    });
+    let host = empty_host
+        .clone()
+        .with_shared_value::<Arc<dyn CustomerReadPort>>(selected.clone());
+    assert_eq!(
+        resolve_host_storefront_customer_id(&host, tenant_id, &request, Some(&auth))
+            .await
+            .unwrap(),
+        Some(customer_id)
+    );
+    assert!(
+        resolve_host_storefront_customer_id(&host, tenant_id, &request, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let wrong_auth = auth_context(Uuid::new_v4(), user_id);
+    assert_eq!(
+        resolve_host_storefront_customer_id(&host, tenant_id, &request, Some(&wrong_auth))
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden,
+    );
+    {
+        let calls = selected.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0.actor.id, user_id.to_string());
+        assert_eq!(calls[0].0.channel.as_deref(), Some("web"));
+        assert_eq!(calls[0].0.locale, "ru-RU");
+        assert_eq!(calls[0].0.correlation_id, "test-correlation-id");
+        assert_eq!(calls[0].1, user_id);
+    }
+
+    for (code, missing) in [
+        ("customer.customer_by_user_not_found", true),
+        ("customer.customer_not_found", false),
+    ] {
+        let provider = Arc::new(StorefrontCustomerOwner {
+            reply: Err(PortError::not_found(code, OWNER_SENTINEL)),
+            calls: Mutex::default(),
+        });
+        let host = empty_host
+            .clone()
+            .with_shared_value::<Arc<dyn CustomerReadPort>>(provider);
+        let result =
+            resolve_host_storefront_customer_id(&host, tenant_id, &request, Some(&auth)).await;
+        if missing {
+            assert_eq!(result.unwrap(), None);
+        } else {
+            assert_eq!(result.unwrap_err().kind, PortErrorKind::NotFound);
+        }
+    }
+}

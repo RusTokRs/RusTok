@@ -80,10 +80,10 @@ pub(super) async fn buyer_scope(operation: &'static str) -> Result<BuyerScope, S
         .await
         .map_err(port_error)?;
     let customer_id = resolve_storefront_customer_id(
-        host.db_clone(),
+        &host,
         tenant.id,
-        auth.0.clone(),
-        Some(&request),
+        auth.0.as_ref(),
+        &request,
         operation,
     )
     .await?;

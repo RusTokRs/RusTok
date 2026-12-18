@@ -104,3 +104,7 @@ an unconfirmed command.
   it cannot authorize repricing. The shared native owner-error envelope is static and asks the
   user to inspect before retrying. These source changes do not provide durable replay/receipts,
   atomic context patch + repricing, remote execution or live authorization-revocation proof.
+
+Native buyer routes resolve the authenticated Customer through the host-selected read
+port used by Commerce. A guest cart does not require Customer; an unavailable owner
+or an unrelated tenant/user projection does not silently acquire guest access.

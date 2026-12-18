@@ -44,6 +44,14 @@ const forbid = (source, marker, label) => {
     failures.push(`${label}: forbidden ${marker}`);
 };
 
+const customerIdentity = read("crates/modules/rustok-commerce/src/storefront_customer.rs");
+require(buyer, "resolve_storefront_customer_id(", "native buyer verifies selected Customer before Cart");
+require(buyer, "auth.0.as_ref()", "native buyer carries the authenticated actor");
+require(customerIdentity, "host.shared_get::<Arc<dyn CustomerReadPort>>()", "shared Customer owner selected by host");
+require(customerIdentity, "Err(error) if customer_identity_missing(&error) => Ok(None)", "only confirmed identity absence is optional");
+forbid(safe, "CustomerService::new(", "no local Customer bypass in native Cart");
+forbid(rustFunctionBody(safe, "resolve_storefront_customer_id") ?? "", "db_clone()", "no native Cart customer database fallback");
+
 for (const marker of [
   "mod native_server_adapter;",
   "mod native_server_adapter_ssr;",
@@ -65,7 +73,7 @@ for (const marker of [
   "fn customer_error",
   "std::any::type_name::<E>()",
   "std::any::type_name_of_val(&error)",
-  "Err(rustok_customer::CustomerError::CustomerByUserNotFound(_)) => Ok(None)",
+  "rustok_commerce::resolve_host_storefront_customer_id(host, tenant_id, request_context, auth)",
   "Customer information is temporarily unavailable",
   "Invalid cart selection",
   "Invalid cart line item selection",
