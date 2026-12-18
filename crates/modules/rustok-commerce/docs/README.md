@@ -235,3 +235,23 @@ The [source continuation](implementation-plan.md#native-stock-outbox-continuatio
 records Inventory-owned canonical invalidation on the physical transaction, with no C/host
 publisher. The added 16 Rust/10 Node cases are unrun. Search's source refetch path is traced;
 relay durability, generic Index, reservation notifications and full step 8 remain unverified.
+
+### Completed checkout cancellation stock boundary
+
+The mounted Order cancellation command routes verified completed checkouts through embedded
+Inventory on PostgreSQL and SQLite. The saved plan, exact adopted allocations, Order status,
+Commerce journal and outbox remain correlated. Commerce sets its release checkpoint in the same
+transaction, so the old triggers skip only that order while unmarked and incomplete cancellations
+continue to work. Payment and Fulfillment are still outside Order's local transaction.
+
+Scope checks:
+
+```sh
+cargo test --locked -p rustok-commerce --test inventory_service_test checkout_cancellation
+cargo test --locked -p rustok-commerce --test inventory_service_test postgres_checkout_cancellation -- --ignored
+```
+
+The opt-in test uses `RUSTOK_COMMERCE_TEST_POSTGRES_URL` on a disposable database and checks the
+actual PostgreSQL migration/trigger behavior. See the
+[Order cancellation ADR](../../../../DECISIONS/2026-10-21-order-cancellation-orchestration.md)
+for the deployment boundary. MySQL retains its legacy release path.

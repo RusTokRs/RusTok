@@ -499,6 +499,20 @@ fn production_duplicate_insert_guard_is_reported_incomplete() {
     assert!(!report.invalid_comparison, "{report:#?}");
     assert!(report.shared.is_empty(), "{report:#?}");
     assert!(report.unassessed_legacy.is_empty(), "{report:#?}");
+
+    // Even explicit rehearsal approval cannot replace an incomplete group.
+    let approved: BTreeSet<_> = validation_preview::RULES.into_iter().collect();
+    let (owners, _) = report.rehearsal(&approved);
+    for rule in approved {
+        assert_eq!(owners[rule], Producer::Legacy, "{rule}: {report:#?}");
+    }
+    let dependencies = BTreeSet::new();
+    assert_eq!(
+        super::scan_with_approved_dataflow(
+            relative_path, &source, &dependencies, &validation_preview::RULES,
+        ),
+        super::scan_crate_source_with_status(relative_path, &source, &dependencies),
+    );
 }
 
 #[test]
@@ -546,7 +560,9 @@ const CORPUS: &[&str] = &[
     "crates/modules/rustok-taxonomy/src/category_presentation.rs",
     "crates/modules/rustok-taxonomy/src/migrations/m20260812_000008_add_route_key_registry.rs",
     "crates/modules/rustok-taxonomy/src/owner_category_sync.rs",
+    "crates/ui/fly/src/rich_text.rs",
     "crates/utils/rustok-doctor/tests/logic.rs",
+    "crates/workers/rustok-sandbox/src/capability/data.rs",
 ];
 
 // Corpus-wide readiness is distinct from per-file rehearsal. A ready row
@@ -567,6 +583,7 @@ struct CorpusRow {
     uncertain_guards: usize,
     anchor_deltas: usize,
     endpoint_deltas: usize,
+    record_handoff_deltas: usize,
     incomplete_files: usize,
     incomplete_stages: BTreeMap<&'static str, usize>,
     sql_incomplete_lines: BTreeSet<usize>,
@@ -623,6 +640,7 @@ impl CorpusRow {
         if self.uncertain_guards != 0 { blockers.push("uncertain guard evidence"); }
         if self.anchor_deltas != 0 { blockers.push("different or unavailable primary anchors"); }
         if self.endpoint_deltas != 0 { blockers.push("different or unavailable source/sink endpoints"); }
+        if self.record_handoff_deltas != 0 { blockers.push("full-record handoff rejected"); }
         if self.incomplete_files != 0 { blockers.push("incomplete files"); }
         blockers
     }
@@ -636,21 +654,34 @@ fn compare_selected_repository_corpus() {
     for rule in std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES) {
         totals.insert(rule, CorpusRow::default());
     }
+    let approved: BTreeSet<_> =
+        std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES).collect();
     for relative in CORPUS {
         let path = workspace.join(relative);
         let size = std::fs::metadata(&path).expect("selected corpus file").len();
         assert!(size <= 500_000, "oversized corpus file: {relative}");
         let original = std::fs::read_to_string(&path).expect("selected UTF-8 corpus file");
         assert!(original.len() <= 500_000, "oversized corpus file: {relative}");
-        let report = compare(Path::new(relative), &original);
+        let relative_path = Path::new(relative);
+        let (observed, legacy) = Observed::scan_with_findings(relative_path, &original);
+        let report = compare_observed(&original, &observed);
+        assert!(!report.invalid_comparison, "{relative}: {report:#?}");
+        let (key_owners, _) = report.rehearsal(&approved);
+        let (record_owners, selected) =
+            rehearse_records(relative_path, &original, &report, &legacy, &approved);
+        assert_eq!(selected, legacy, "{relative}: rehearsal changed public findings");
         assert_eq!(report.sql_incomplete, !report.sql_incomplete_stages.is_empty(), "{relative}");
         assert_eq!(report.validation_incomplete, !report.validation_incomplete_stages.is_empty(), "{relative}");
-        println!("{relative}: {report:#?}");
+        println!("{relative}: {report:#?}; key owners={key_owners:?}; full-record owners={record_owners:?}");
         // Explicit test-path control cannot establish non-control coverage.
         // Non-control matches are still candidates, not verified defects.
         let control = relative.starts_with("crates/utils/rustok-doctor/tests/");
         for (&rule, row) in &mut totals {
             row.observe(rule, &report, control);
+            // An otherwise eligible key handoff is not full-record parity.
+            if key_owners[rule] == Producer::Preview && record_owners[rule] == Producer::Legacy {
+                row.record_handoff_deltas += 1;
+            }
         }
     }
     for (rule, row) in totals {
@@ -659,6 +690,110 @@ fn compare_selected_repository_corpus() {
         println!("{rule}: {row:?}; {status}; blockers={blockers:?}");
     }
     println!("Observation only: no production approval; review every per-file witness and exclusion.");
+}
+
+#[test]
+fn production_propagated_validation_controls_do_not_report_lost_results() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for (relative, call) in [
+        ("crates/ui/fly/src/rich_text.rs", "validate_node(document, 0, &mut nodes)?;"),
+        ("crates/workers/rustok-sandbox/src/capability/data.rs", "self.validate_write(call, input)?;"),
+    ] {
+        let path = Path::new(relative);
+        let source = std::fs::read_to_string(workspace.join(path))
+            .expect("production negative control must be readable");
+        let lines: Vec<_> = source.lines().collect();
+        let mut matches = lines.iter().enumerate().filter(|(_, line)| line.trim() == call);
+        let (index, _) = matches.next().expect("original propagated validation");
+        assert!(matches.next().is_none(), "{relative}: ambiguous control");
+        assert_eq!(lines.get(index + 1).map(|line| line.trim()), Some("Ok(())"));
+        let report = compare(path, &source);
+        assert!(!report.parse_failed, "{relative}: {report:#?}");
+        for rule in ["P-RUST-IGNORED-VALIDATION-RESULT", "P-RUST-VALIDATION-BEFORE-SUCCESS"] {
+            for line in [index + 1, index + 2] {
+                let key = (rule, line);
+                assert!(!report.shared.contains(&key)
+                    && !report.legacy_only.contains(&key)
+                    && !report.unassessed_legacy.contains(&key)
+                    && !report.preview_only.contains(&key)
+                    && report.witnesses.iter().all(|witness| witness.key != key),
+                    "{relative}: propagated result reported as lost: {report:#?}");
+            }
+        }
+        // The corpus summary, not the local absence assertion, accounts for
+        // group-wide incompleteness elsewhere in these production files.
+    }
+}
+
+// Discover candidate files with the actual legacy producer, not source-text
+// approximations. The explicit scope avoids Commerce owners and Doctor's
+// synthetic examples. This is a search aid, not an acceptance corpus.
+#[test]
+#[ignore = "explicit production witness discovery; review candidates before adding to the fixed corpus"]
+fn discover_repository_corpus_candidates() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let output = std::process::Command::new("git")
+        .current_dir(&workspace)
+        .args(["ls-files", "-z", "--",
+            "crates/libs", "crates/utils", "crates/workers", "crates/ui",
+            "apps/server/src", "crates/modules/alloy", "crates/modules/flex",
+            "crates/modules/rustok-auth", "crates/modules/rustok-blog",
+            "crates/modules/rustok-comments", "crates/modules/rustok-content",
+            "crates/modules/rustok-content-orchestration", "crates/modules/rustok-forum",
+            "crates/modules/rustok-mcp", "crates/modules/rustok-media",
+            "crates/modules/rustok-messenger", "crates/modules/rustok-modules",
+            "crates/modules/rustok-page-builder", "crates/modules/rustok-pages",
+            "crates/modules/rustok-rbac", "crates/modules/rustok-security",
+            "crates/modules/rustok-tenant", "crates/modules/rustok-translation",
+            "crates/modules/rustok-workflow",
+        ])
+        .output()
+        .expect("Git checkout required for candidate discovery");
+    assert!(output.status.success(), "git ls-files failed: {}", String::from_utf8_lossy(&output.stderr));
+    let paths = String::from_utf8(output.stdout).expect("UTF-8 repository paths");
+    let mut totals: BTreeMap<_, usize> =
+        std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES)
+            .map(|rule| (rule, 0)).collect();
+    let mut scanned = 0;
+    let mut parse_failures = 0;
+    let mut oversized = 0;
+    for relative in paths.split('\0').filter(|path| path.ends_with(".rs") && path.contains("/src/")) {
+        // Exclude obvious non-production paths; the analyzer also applies
+        // its canonical source eligibility rules. Review each remaining hit.
+        if relative.starts_with("crates/utils/rustok-doctor/")
+            || relative.split('/').any(|part| matches!(part,
+                "tests" | "benches" | "fixtures" | "mocks" | "testing" | "test_helpers" | "test_support"))
+            || relative.ends_with("_test.rs") || relative.ends_with("_tests.rs")
+        {
+            continue;
+        }
+        let path = workspace.join(relative);
+        if std::fs::metadata(&path).expect("tracked source metadata").len() > 500_000 {
+            oversized += 1;
+            println!("oversized source: {relative}");
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("tracked UTF-8 source");
+        assert!(source.len() <= 500_000, "oversized source after read: {relative}");
+        scanned += 1;
+        let observed = Observed::scan(Path::new(relative), &source);
+        if observed.parse_failed {
+            parse_failures += 1;
+            println!("parse failure: {relative}");
+        }
+        if observed.legacy.is_empty() {
+            continue;
+        }
+        for (rule, _) in &observed.legacy {
+            *totals.get_mut(rule).expect("D04 rule") += 1;
+        }
+        let report = compare_observed(&source, &observed);
+        assert!(!report.invalid_comparison, "{relative}: {report:#?}");
+        println!("candidate {relative}: {report:#?}");
+    }
+    assert!(scanned > 0, "empty discovery scope");
+    println!("Discovery only: scanned={scanned}, parse_failures={parse_failures}, oversized={oversized}");
+    println!("Legacy candidate rule/line counts: {totals:?}; no production approval");
 }
 
 #[test]
@@ -847,6 +982,8 @@ fn corpus_readiness_rejects_vacuous_and_control_only_coverage() {
     row.observe(rule, &report, false);
     assert_eq!(row.non_control_shared, 1);
     assert!(row.blockers().is_empty());
+    row.record_handoff_deltas = 1;
+    assert_eq!(row.blockers(), ["full-record handoff rejected"]);
 }
 
 #[test]

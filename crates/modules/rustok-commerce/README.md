@@ -198,12 +198,15 @@ the affected operation boundary. Mixed carts must not assign a synthetic shippin
 profile to digital lines. See
 [`docs/architecture/settings.md`](../../../docs/architecture/settings.md).
 
-## Post-order lifecycle orchestration (2026-10-21, unverified)
+## Post-order lifecycle orchestration
 
 - Admin order `cancel` is routed through `OrderCancellationOrchestrator` (decorator of
   `OrderAdminCommandPort`): it cancels live fulfillments, voids authorized collections, requests a
   full refund of captured money and only then cancels the order. Orders with shipped items are
-  rejected (use a return). See `DECISIONS/2026-10-21-order-cancellation-orchestration.md`.
+  rejected (use a return). For a verified completed checkout on PostgreSQL and SQLite, Inventory
+  releases the original reservation in Order's transaction. A Commerce checkpoint in that
+  transaction fences the old release triggers. Incomplete checkout, other orders and MySQL
+  retain the existing trigger behavior. See `DECISIONS/2026-10-21-order-cancellation-orchestration.md`.
 - Return refunds are valued on the server (`return_refund_value.rs`) from the order line price,
   discounts and tax; an explicit amount may only be lower. Physical lines cannot be returned beyond
   their shipped quantity (cumulative over live returns) when fulfillment records exist. See

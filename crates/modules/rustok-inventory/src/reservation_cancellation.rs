@@ -1,0 +1,227 @@
+//! Embedded release of adopted checkout reservations inside the caller's cancellation transaction.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
+
+use chrono::Utc;
+use rustok_api::{PortCallPolicy, PortContext, PortError};
+use rustok_core::events::TransactionalEventBus;
+use rustok_inventory_ports::InventoryIdentityReservationAdoptionRequest;
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
+    QuerySelect,
+    sea_query::{Expr, ExprTrait},
+};
+use uuid::Uuid;
+
+use crate::entities::{inventory_level, reservation_item, stock_location};
+use crate::ports_impl::{
+    inventory_error_to_port_error, load_inventory_item_for_update, load_tenant_variants,
+    parse_port_tenant_id, storage_unavailable_with_context,
+};
+use crate::reservation_adoption::{validate_request, validate_saved_reservation};
+use crate::reservation_events::ReservationEventPlan;
+
+const OPERATION: &str = "release_adopted_checkout";
+
+/// Releases a complete, still-active checkout allocation batch at its saved locations.
+///
+/// The caller must hold the Order cancellation transition and correlate the batch from the
+/// original adoption with the checkout journal. Order, journal and owner events must commit
+/// with this call or all roll back. This method neither commits nor retries; the caller admits
+/// a completed cancellation before calling it. A co-located SQL writer must be fenced.
+/// Legacy/unkeyed allocations, incomplete adoption and partially consumed stock are not admitted.
+pub async fn release_adopted_checkout_in_tx(
+    txn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
+    context: &PortContext,
+    mut adoption: InventoryIdentityReservationAdoptionRequest,
+) -> Result<(), PortError> {
+    let started = Instant::now();
+    context.require_policy(PortCallPolicy::write())?;
+    let tenant_id = parse_port_tenant_id(context, OPERATION)?;
+    validate_request(&mut adoption)?;
+    let backend = txn.get_database_backend();
+    if !matches!(backend, DbBackend::Postgres | DbBackend::Sqlite) {
+        return Err(PortError::validation(
+            "inventory.cancellation_backend_unsupported",
+            "embedded reservation cancellation requires PostgreSQL or SQLite",
+        ));
+    }
+    let budget = Duration::from_millis(std::cmp::min(
+        context.deadline_ms.unwrap_or_default(),
+        30_000,
+    ));
+    let check_budget = || {
+        if started.elapsed() >= budget {
+            Err(PortError::timeout(
+                "inventory.cancellation_deadline_expired",
+                "reservation cancellation exceeded its admitted transaction budget",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    let storage = |cause| storage_unavailable_with_context(context, OPERATION, cause);
+
+    let variant_ids = adoption
+        .items
+        .iter()
+        .map(|binding| binding.variant_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let variants = load_tenant_variants(context, OPERATION, txn, tenant_id, &variant_ids).await?;
+    let mut items = BTreeMap::new();
+    let mut event_plans = Vec::new();
+    // Same Variant order as adoption and shipment. Hold all item locks before touching allocations.
+    for variant_id in variant_ids {
+        check_budget()?;
+        let item = load_inventory_item_for_update(context, OPERATION, txn, variant_id)
+            .await?
+            .ok_or_else(binding_unverified)?;
+        items.insert(variant_id, item);
+        event_plans.push(
+            ReservationEventPlan::prepare(txn, context, OPERATION, &variants[&variant_id])
+                .await
+                .map_err(|error| inventory_error_to_port_error(context, OPERATION, error))?,
+        );
+    }
+    let bindings = adoption
+        .items
+        .iter()
+        .map(|binding| (binding.reservation_id, binding))
+        .collect::<BTreeMap<_, _>>();
+    let mut checked_locations = BTreeSet::new();
+    let mut releases = BTreeMap::<(Uuid, Uuid), i32>::new();
+    let mut allocations = Vec::with_capacity(bindings.len());
+    for (reservation_id, binding) in bindings {
+        check_budget()?;
+        let item = &items[&binding.variant_id];
+        let query = reservation_item::Entity::find()
+            .filter(reservation_item::Column::InventoryItemId.eq(item.id))
+            .filter(reservation_item::Column::LineItemId.eq(binding.order_line_item_id))
+            .filter(reservation_item::Column::DeletedAt.is_null())
+            .limit(2);
+        let query = if backend == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        let rows = query.all(txn).await.map_err(storage)?;
+        let [reservation] = rows.as_slice() else {
+            return Err(binding_unverified());
+        };
+        if reservation.id != reservation_id {
+            return Err(binding_unverified());
+        }
+        validate_saved_reservation(&adoption, binding, reservation, item)?;
+        if checked_locations.insert(binding.location_id) {
+            // No active/channel condition: release the original tenant-owned allocation.
+            stock_location::Entity::find_by_id(binding.location_id)
+                .filter(stock_location::Column::TenantId.eq(tenant_id))
+                .one(txn)
+                .await
+                .map_err(storage)?
+                .ok_or_else(binding_unverified)?;
+        }
+        let release = releases.entry((item.id, binding.location_id)).or_default();
+        *release = release
+            .checked_add(binding.quantity)
+            .ok_or_else(ledger_inconsistent)?;
+        allocations.extend(rows);
+    }
+
+    let now = Utc::now();
+    for ((item_id, location_id), quantity) in releases {
+        check_budget()?;
+        let updated = inventory_level::Entity::update_many()
+            .col_expr(
+                inventory_level::Column::ReservedQuantity,
+                Expr::col(inventory_level::Column::ReservedQuantity).sub(quantity),
+            )
+            .col_expr(inventory_level::Column::UpdatedAt, Expr::value(now))
+            .filter(inventory_level::Column::InventoryItemId.eq(item_id))
+            .filter(inventory_level::Column::LocationId.eq(location_id))
+            .filter(inventory_level::Column::ReservedQuantity.gte(quantity))
+            .exec(txn)
+            .await
+            .map_err(storage)?;
+        if updated.rows_affected != 1 {
+            return Err(ledger_inconsistent());
+        }
+    }
+    for allocation in allocations {
+        check_budget()?;
+        // The saved allocation is locked; retain the original identities and metadata for audit.
+        let updated = reservation_item::Entity::update_many()
+            .col_expr(reservation_item::Column::Quantity, Expr::value(0))
+            .col_expr(reservation_item::Column::DeletedAt, Expr::value(now))
+            .col_expr(reservation_item::Column::UpdatedAt, Expr::value(now))
+            .filter(reservation_item::Column::Id.eq(allocation.id))
+            .filter(reservation_item::Column::InventoryItemId.eq(allocation.inventory_item_id))
+            .filter(reservation_item::Column::LocationId.eq(allocation.location_id))
+            .filter(reservation_item::Column::Quantity.eq(allocation.quantity))
+            .filter(reservation_item::Column::DeletedAt.is_null())
+            .exec(txn)
+            .await
+            .map_err(storage)?;
+        if updated.rows_affected != 1 {
+            return Err(ledger_inconsistent());
+        }
+    }
+    for plan in event_plans {
+        check_budget()?;
+        plan.publish(txn, events)
+            .await
+            .map_err(|error| inventory_error_to_port_error(context, OPERATION, error))?;
+    }
+    check_budget()
+}
+
+/// Fail closed if the order still has an allocation not covered by the saved checkout batch.
+/// The caller holds the Order lock and passes its complete set of persisted line identities.
+pub async fn require_no_active_order_line_reservations(
+    txn: &DatabaseTransaction,
+    context: &PortContext,
+    order_line_ids: &[Uuid],
+) -> Result<(), PortError> {
+    if order_line_ids.len() > rustok_inventory_ports::MAX_RESERVATION_ADOPTION_ITEMS
+        || order_line_ids.iter().any(Uuid::is_nil)
+    {
+        return Err(binding_unverified());
+    }
+    // Use chunks below SQLite's bind limit; even a zero-quantity active row is inconsistent.
+    for chunk in order_line_ids.chunks(500) {
+        if reservation_item::Entity::find()
+            .select_only()
+            .column(reservation_item::Column::Id)
+            .filter(reservation_item::Column::LineItemId.is_in(chunk.iter().copied()))
+            .filter(reservation_item::Column::DeletedAt.is_null())
+            .into_tuple::<Uuid>()
+            .one(txn)
+            .await
+            .map_err(|error| storage_unavailable_with_context(context, OPERATION, error))?
+            .is_some()
+        {
+            return Err(binding_unverified());
+        }
+    }
+    Ok(())
+}
+
+fn binding_unverified() -> PortError {
+    PortError::conflict(
+        "inventory.cancellation_binding_unverified",
+        "saved checkout allocation is missing, ambiguous or bound elsewhere",
+    )
+}
+
+fn ledger_inconsistent() -> PortError {
+    PortError::invariant_violation(
+        "inventory.cancellation_ledger_inconsistent",
+        "original reserved counters do not cover the checkout allocation batch",
+    )
+}

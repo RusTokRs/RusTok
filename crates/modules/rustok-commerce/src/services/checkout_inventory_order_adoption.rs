@@ -104,11 +104,11 @@ pub struct CheckoutInventoryOrderAdoptionService {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct OrderLineBinding {
-    cart_line_item_id: Uuid,
-    order_line_item_id: Uuid,
-    variant_id: Uuid,
-    quantity: i32,
+pub(super) struct OrderLineBinding {
+    pub(super) cart_line_item_id: Uuid,
+    pub(super) order_line_item_id: Uuid,
+    pub(super) variant_id: Uuid,
+    pub(super) quantity: i32,
 }
 
 impl CheckoutInventoryOrderAdoptionService {
@@ -559,25 +559,37 @@ fn validate_order_provenance(
 fn order_line_bindings(
     order: &rustok_order::OrderResponse,
 ) -> CheckoutInventoryOrderAdoptionResult<Vec<OrderLineBinding>> {
+    order_line_bindings_from(
+        order.id,
+        order
+            .line_items
+            .iter()
+            .map(|line| (line.id, line.variant_id, line.quantity, &line.metadata)),
+    )
+}
+
+pub(super) fn order_line_bindings_from<'a>(
+    order_id: Uuid,
+    lines: impl IntoIterator<Item = (Uuid, Option<Uuid>, i32, &'a Value)>,
+) -> CheckoutInventoryOrderAdoptionResult<Vec<OrderLineBinding>> {
     let mut bindings = Vec::new();
     let mut cart_line_ids = HashSet::new();
     let mut order_line_ids = HashSet::new();
-    for line in &order.line_items {
-        let Some(variant_id) = line.variant_id else {
+    for (line_id, variant_id, quantity, metadata) in lines {
+        let Some(variant_id) = variant_id else {
             continue;
         };
-        if line.quantity <= 0
-            || line.id.is_nil()
+        if quantity <= 0
+            || line_id.is_nil()
             || variant_id.is_nil()
-            || !order_line_ids.insert(line.id)
+            || !order_line_ids.insert(line_id)
         {
             return Err(CheckoutInventoryOrderAdoptionError::Conflict(format!(
                 "order line {} has an invalid quantity or identity",
-                line.id
+                line_id
             )));
         }
-        let cart_line_item_id = line
-            .metadata
+        let cart_line_item_id = metadata
             .get("checkout")
             .and_then(|checkout| checkout.get("cart_line_item_id"))
             .and_then(Value::as_str)
@@ -585,27 +597,27 @@ fn order_line_bindings(
             .ok_or_else(|| {
                 CheckoutInventoryOrderAdoptionError::Conflict(format!(
                     "order line {} has no valid checkout cart-line provenance",
-                    line.id
+                    line_id
                 ))
             })?;
         if cart_line_item_id.is_nil() || !cart_line_ids.insert(cart_line_item_id) {
             return Err(CheckoutInventoryOrderAdoptionError::Conflict(format!(
                 "order {} maps multiple lines to cart line {}",
-                order.id, cart_line_item_id
+                order_id, cart_line_item_id
             )));
         }
         bindings.push(OrderLineBinding {
             cart_line_item_id,
-            order_line_item_id: line.id,
+            order_line_item_id: line_id,
             variant_id,
-            quantity: line.quantity,
+            quantity,
         });
     }
     bindings.sort_by_key(|binding| binding.cart_line_item_id);
     Ok(bindings)
 }
 
-fn validate_mapping(
+pub(super) fn validate_mapping(
     mapping: &checkout_inventory_reservation::Model,
     tenant_id: Uuid,
     operation_id: Uuid,
@@ -847,7 +859,8 @@ mod tests {
             &self,
             _context: PortContext,
             _request: rustok_inventory_ports::InventoryIdentityReservationRequest,
-        ) -> Result<rustok_inventory_ports::InventoryIdentityReservationSnapshot, PortError> {
+        ) -> Result<rustok_inventory_ports::InventoryIdentityReservationSnapshot, PortError>
+        {
             Err(PortError::forbidden(
                 "inventory.test_reserve_not_used",
                 "test only exercises adoption",

@@ -257,7 +257,7 @@ fn metadata_size_unverified() -> PortError {
     )
 }
 
-fn validate_request(
+pub(super) fn validate_request(
     request: &mut InventoryIdentityReservationAdoptionRequest,
 ) -> Result<(), PortError> {
     validate_non_nil_uuid(request.checkout_operation_id, "checkout_operation_id")?;
@@ -307,7 +307,7 @@ fn validate_request(
     Ok(())
 }
 
-fn validate_saved_reservation(
+pub(super) fn validate_saved_reservation(
     request: &InventoryIdentityReservationAdoptionRequest,
     binding: &InventoryIdentityReservationAdoptionItem,
     reservation: &reservation_item::Model,

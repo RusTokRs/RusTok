@@ -1306,7 +1306,7 @@ pub(super) fn storage_unavailable() -> PortError {
     )
 }
 
-fn inventory_error_to_port_error(
+pub(super) fn inventory_error_to_port_error(
     context: &PortContext,
     owner_operation: &'static str,
     error: CommerceError,

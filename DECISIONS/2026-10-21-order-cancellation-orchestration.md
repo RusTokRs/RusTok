@@ -94,7 +94,7 @@ repeating the command resumes. A refund that the provider rejected is re-submitt
 
 ## Migration and cutover
 
-No schema change. Runtimes that construct `OrderAdminCommandRuntime` in commerce are wrapped;
+The original saga required no schema change. Runtimes that construct `OrderAdminCommandRuntime` in commerce are wrapped;
 `apps/server` needs no change because the HTTP and GraphQL runtime assembly wraps whatever
 `OrderAdminCommandRuntime` the host injected.
 
@@ -106,7 +106,7 @@ No schema change. Runtimes that construct `OrderAdminCommandRuntime` in commerce
   multi-step flow.
 - A saga journal table: stronger audit but needs a migration that cannot be validated in this
   change; the stateless re-run saga is sufficient while every step is idempotent.
-- Calling an inventory port to release stock: duplicates the status trigger.
+- Calling Inventory without fencing the corresponding status trigger: risks duplicating stock release.
 
 ## Verification
 
@@ -119,3 +119,29 @@ semantics). **Not compiled or run when written**: the authoring environment had 
 Cancellation is no longer a single owner call; `OrderCancelled` consumers must not repeat
 compensation. There is no durable per-cancellation journal; operators trace it through the owner
 audit trails. Refund completion remains a provider/operator step.
+
+## Completed checkout Inventory cancellation
+
+On PostgreSQL and SQLite the mounted Commerce admin command plans against the saved checkout
+operation and its bound order plan and verifies the reservation journal before cancelling
+fulfillments or unwinding payment. Order rechecks the route under its transition lock. For
+a completed checkout, its local effect releases the original allocations through the embedded
+Inventory owner, marks the exact Commerce journal rows released, and records
+`checkout_operations.inventory_cancelled_at`. Order status, Inventory movements and events,
+the Commerce checkpoint, and `OrderCancelled` commit together. The checkpoint is not read from
+Order metadata or from client input; metadata only identifies the saved operation whose tenant and
+Order must match. No peer calls are made under the Order lock.
+
+The additive migration makes the PostgreSQL checkout lifecycle trigger and both SQLite release
+triggers skip only a cancellation covered by that completed-operation checkpoint. Older application
+code leaves it null, so trigger-driven release still works after schema migration. New application code
+requires the migrated schema. Incomplete checkout, standalone Order, unmarked legacy orders and
+MySQL retain their existing release behavior. The stock logic for those paths has not been migrated.
+Confirmation, shipment and delivery guards are unchanged. The migration can be reversed before
+starting older application code; already cancelled orders do not re-enter a cancellation transition.
+
+A failed journal or Order outbox write rolls back the new checkpoint along with the movements.
+An exact replay returns the cancelled Order and does not decrement stock or publish another
+reservation event. The existing Fulfillment and Payment saga remains outside this database
+transaction and is still retried independently; no distributed atomicity or remote Inventory
+provider is implied.

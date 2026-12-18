@@ -374,7 +374,7 @@ fn require_embedded_inventory_owner(value: Option<&Value>) -> CheckoutOrderPlanR
     }
 }
 
-fn read_bound_model(
+pub(super) fn read_bound_model(
     model: checkout_order_plan::Model,
     snapshot_hash: Option<&str>,
 ) -> CheckoutOrderPlanResult<CheckoutOrderPlanRecord> {
