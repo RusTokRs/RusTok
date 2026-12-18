@@ -55,7 +55,7 @@ for (const marker of [
 ]) forbidText(facade, marker, 'raw mounted context diagnostics');
 
 for (const marker of [
-  'self.compensate_payment(tenant_id, actor_id, operation)',
+  'self.compensate_payment(payment_port, tenant_id, actor_id, operation)',
   'self.compensate_order(order_port, tenant_id, actor_id, operation)',
   'self.release_remaining_reservations(tenant_id, operation)',
   'self.release_cart(tenant_id, operation)',

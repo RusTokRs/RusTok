@@ -2,6 +2,19 @@
 
 Status: **source-reviewed / unvalidated**
 
+## Host selection
+
+The server publishes one selected `CheckoutPaymentCompensationPort` for REST,
+GraphQL, native checkout recovery, admin compensation and its sweep. It preserves
+an injected provider. The standard embedded implementation receives the selected
+Payment provider registry at server composition, not inside compensation.
+
+Missing Payment or Order prevents a new lease and any owner side effects. Completed
+compensation still replays read-only. A Payment refusal does not fall back to the
+local provider or allow Order, Inventory or Cart compensation to proceed.
+An invalid collection identity is refused, and a response reporting captured funds
+requires reconciliation even if it also reports a cancelled status.
+
 ## Scope
 
 The mounted Commerce checkout compensation facade is now
@@ -13,8 +26,7 @@ This document records the payment side of the combined four-owner facade.
 
 ## Payment boundary policy
 
-The default payment factory, provider-registry constructor, and custom payment
-port injection are wrapped. The wrapper preserves the canonical request and
+The selected Payment compensation port is wrapped. The wrapper preserves the canonical request and
 response, delegated `PortContext`, `PortError.kind`, exact owner `code`,
 `retryable`, successful snapshot, and compensation ordering.
 
@@ -29,9 +41,10 @@ forward.
 
 ## Preserved behavior
 
-Payment provider selection, collection identity checks, cancellation status
-checks, compensation ordering, journal control flow, and public builder signatures
-are unchanged. The retained compensation source remains private and unchanged.
+The compensation sequence remains Payment, Order, Inventory, then Cart. Payment
+retains its provider-state checks and resolves the collection by checkout and cart
+when no ID was recorded. Commerce checks the returned identity against any recorded
+ID, the cancelled state, and that no funds were captured before continuing to Order.
 
 ## Remaining work
 

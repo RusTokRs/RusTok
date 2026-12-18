@@ -10,8 +10,8 @@ Order storefront, and the admin compensation command and sweep take that same
 selection. The default embedded implementation is installed in server composition,
 not created as a fallback by compensation.
 
-Missing Order admission does not take a compensation lease or call Payment, Cart or
-Inventory. A completed compensation can still replay from its journal without Order.
+If either Order or Payment compensation is unavailable, a new attempt does not take a
+compensation lease or call any owner. A completed compensation can still replay from its journal without Order.
 A selected rejection keeps its owner outcome and does not trigger a local retry;
 the pre-existing Payment-before-Order sequence for admitted compensation is unchanged.
 

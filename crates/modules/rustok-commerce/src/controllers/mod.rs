@@ -28,6 +28,8 @@ pub struct CommerceHttpRuntime {
     region_read_port: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
     order_compensation_port: Option<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
+    payment_compensation_port:
+        Option<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
     channel_public_module_read_port:
         Option<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>,
     stored_channel_admission:
@@ -154,6 +156,12 @@ impl CommerceHttpRuntime {
                 db.clone(),
                 event_bus.clone(),
             )),
+            payment_compensation_port: Some(std::sync::Arc::new(
+                rustok_payment::InProcessCheckoutPaymentCompensationPort::with_provider_registry(
+                    db.clone(),
+                    payment_provider_registry.clone(),
+                ),
+            )),
             pricing_read_port: Some(rustok_pricing::in_process_pricing_read_port(
                 db.clone(),
                 event_bus.clone(),
@@ -215,6 +223,12 @@ impl CommerceHttpRuntime {
         &self,
     ) -> Option<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>> {
         self.order_compensation_port.clone()
+    }
+
+    fn selected_payment_compensation_port(
+        &self,
+    ) -> Option<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>> {
+        self.payment_compensation_port.clone()
     }
 
     fn checkout_inventory(&self) -> rustok_web::HttpResult<&rustok_inventory::InventoryCheckoutRuntime> {
@@ -518,6 +532,8 @@ impl CommerceHttpRuntime {
             checkout_inventory: runtime.shared_get::<rustok_inventory::InventoryCheckoutRuntime>(),
             order_compensation_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>(),
+            payment_compensation_port: runtime
+                .shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>(),
             region_read_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>(),
             pricing_read_port: runtime

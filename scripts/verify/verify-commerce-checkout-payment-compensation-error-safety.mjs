@@ -26,10 +26,8 @@ for (const marker of [
   'use super::rustok_payment_shim as rustok_payment;',
   'CheckoutPaymentCompensationPort as CanonicalCheckoutPaymentCompensationPort',
   'BoundaryFacts::payment(&request)',
-  'in_process_checkout_payment_compensation_port(',
-  'InProcessCheckoutPaymentCompensationPort::with_provider_registry(',
-  'wrap_checkout_payment_compensation_port(',
-  'with_payment_compensation_port(',
+  'payment_compensation_port: Option<Arc<dyn CanonicalCheckoutPaymentCompensationPort>>',
+  'payment_compensation_port.map(rustok_payment_shim::wrap_checkout_payment_compensation_port)',
   '"Checkout payment compensation requires manual reconciliation"',
   '"Checkout payment compensation request is invalid"',
   '"Checkout payment compensation resource was not found"',
@@ -41,6 +39,17 @@ for (const marker of [
   'code: error.code',
   'retryable: error.retryable',
 ]) requireText(facade, marker, 'payment adapter');
+
+for (const marker of [
+  'in_process_checkout_payment_compensation_port(',
+  'InProcessCheckoutPaymentCompensationPort::with_provider_registry(',
+]) forbidText(`${facade}
+${retained}`, marker, 'mounted Payment must not construct a fallback');
+const missing = retained.indexOf('self.payment_compensation_port.as_deref()');
+const claim = retained.indexOf('.claim_compensation(');
+if (missing < 0 || claim <= missing) {
+  failures.push('missing Payment admission must precede the compensation claim');
+}
 
 for (const marker of [
   'error = ?error',

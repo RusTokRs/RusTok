@@ -40,6 +40,34 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
+        use rustok_payment::{
+            CheckoutPaymentCompensationPort, InProcessCheckoutPaymentCompensationPort,
+            providers::PaymentProviderRegistry,
+        };
+        use std::sync::Arc;
+
+        let port = host
+            .shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>()
+            .or_else(|| server.shared_get::<Arc<dyn CheckoutPaymentCompensationPort>>())
+            .or_else(|| {
+                host.shared_get::<PaymentProviderRegistry>().map(|registry| {
+                    Arc::new(InProcessCheckoutPaymentCompensationPort::with_provider_registry(
+                        server.db_clone(),
+                        registry,
+                    )) as Arc<dyn CheckoutPaymentCompensationPort>
+                })
+            });
+        match port {
+            Some(port) => {
+                server.shared_insert(port.clone());
+                host.with_shared_value(port)
+            }
+            None => host,
+        }
+    };
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
+    let host = {
         let runtime = host
             .shared_get::<rustok_payment::PaymentCollectionRuntime>()
             .or_else(|| server.shared_get::<rustok_payment::PaymentCollectionRuntime>())

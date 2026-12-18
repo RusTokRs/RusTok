@@ -272,7 +272,8 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
         event_bus.clone(),
         rustok_inventory::in_process_inventory_reservation_identity_port(db.clone(), event_bus.clone()),
         in_process_cart_checkout_port(db.clone()),
-        rustok_order::in_process_checkout_order_compensation_port(db, event_bus),
+        rustok_order::in_process_checkout_order_compensation_port(db.clone(), event_bus),
+        rustok_payment::in_process_checkout_payment_compensation_port(db),
     )
     .run(tenant_id, actor_id, "reconciliation-smoke", Some(10))
     .await

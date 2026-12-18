@@ -4,10 +4,7 @@ use rustok_cart::CartCheckoutPort as CanonicalCartCheckoutPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort as CanonicalInventoryReservationIdentityPort;
 use rustok_order::CheckoutOrderCompensationPort as CanonicalCheckoutOrderCompensationPort;
-use rustok_payment::{
-    CheckoutPaymentCompensationPort as CanonicalCheckoutPaymentCompensationPort,
-    PaymentProviderRegistry,
-};
+use rustok_payment::CheckoutPaymentCompensationPort as CanonicalCheckoutPaymentCompensationPort;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -418,7 +415,7 @@ mod rustok_payment_shim {
     use super::safe_boundary::{BoundaryFacts, sanitize};
 
     pub use ::rustok_payment::{
-        CheckoutPaymentCompensationRequest, PaymentCollectionStatusKind, PaymentProviderRegistry,
+        CheckoutPaymentCompensationRequest, PaymentCollectionStatusKind,
     };
 
     #[async_trait]
@@ -448,47 +445,6 @@ mod rustok_payment_shim {
                 .await
                 .map_err(|error| sanitize(&error_context, facts, error))
         }
-    }
-
-    pub struct InProcessCheckoutPaymentCompensationPort {
-        inner: Arc<dyn CheckoutPaymentCompensationPort>,
-    }
-
-    impl InProcessCheckoutPaymentCompensationPort {
-        pub fn with_provider_registry(
-            db: sea_orm::DatabaseConnection,
-            payment_provider_registry: PaymentProviderRegistry,
-        ) -> Self {
-            Self {
-                inner: wrap_checkout_payment_compensation_port(Arc::new(
-                    ::rustok_payment::InProcessCheckoutPaymentCompensationPort::with_provider_registry(
-                        db,
-                        payment_provider_registry,
-                    ),
-                )),
-            }
-        }
-    }
-
-    #[async_trait]
-    impl CheckoutPaymentCompensationPort for InProcessCheckoutPaymentCompensationPort {
-        async fn compensate_checkout_payment(
-            &self,
-            context: PortContext,
-            request: CheckoutPaymentCompensationRequest,
-        ) -> Result<Option<::rustok_payment::PaymentCollectionStatusSnapshot>, PortError> {
-            self.inner
-                .compensate_checkout_payment(context, request)
-                .await
-        }
-    }
-
-    pub fn in_process_checkout_payment_compensation_port(
-        db: sea_orm::DatabaseConnection,
-    ) -> Arc<dyn CheckoutPaymentCompensationPort> {
-        wrap_checkout_payment_compensation_port(
-            ::rustok_payment::in_process_checkout_payment_compensation_port(db),
-        )
     }
 
     pub(crate) fn wrap_checkout_payment_compensation_port(
@@ -721,6 +677,7 @@ impl CheckoutCompensationService {
         reservation_port: Arc<dyn CanonicalInventoryReservationIdentityPort>,
         cart_port: Arc<dyn CanonicalCartCheckoutPort>,
         order_compensation_port: Option<Arc<dyn CanonicalCheckoutOrderCompensationPort>>,
+        payment_compensation_port: Option<Arc<dyn CanonicalCheckoutPaymentCompensationPort>>,
     ) -> Self {
         Self {
             inner: legacy::CheckoutCompensationService::new(
@@ -729,28 +686,9 @@ impl CheckoutCompensationService {
                 rustok_inventory_shim::wrap_inventory_reservation_identity_port(reservation_port),
                 rustok_cart_shim::wrap_cart_checkout_port(cart_port),
                 order_compensation_port.map(rustok_order_shim::wrap_checkout_order_compensation_port),
+                payment_compensation_port.map(rustok_payment_shim::wrap_checkout_payment_compensation_port),
             ),
         }
-    }
-
-    pub fn with_payment_provider_registry(
-        mut self,
-        payment_provider_registry: PaymentProviderRegistry,
-    ) -> Self {
-        self.inner = self
-            .inner
-            .with_payment_provider_registry(payment_provider_registry);
-        self
-    }
-
-    pub fn with_payment_compensation_port(
-        mut self,
-        payment_compensation_port: Arc<dyn CanonicalCheckoutPaymentCompensationPort>,
-    ) -> Self {
-        self.inner = self.inner.with_payment_compensation_port(
-            rustok_payment_shim::wrap_checkout_payment_compensation_port(payment_compensation_port),
-        );
-        self
     }
 
     pub fn with_lease_seconds(mut self, lease_seconds: i64) -> Self {
