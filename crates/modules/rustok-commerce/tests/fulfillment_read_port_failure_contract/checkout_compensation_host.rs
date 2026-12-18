@@ -1103,7 +1103,9 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         assert_order_cancellation_releases_adopted_stock(db.clone(), true, true).await;
         assert_order_cancellation_releases_adopted_stock(db.clone(), true, false).await;
         assert_typed_cancellation_refuses_conflicting_adoption(db.clone()).await;
-        assert_typed_order_cancellation_closes_cart_bound_stock(db).await;
+        assert_typed_order_cancellation_closes_cart_bound_stock(db.clone()).await;
+        assert_superseded_attempt_cannot_cancel_order(db.clone(), false).await;
+        assert_superseded_attempt_cannot_cancel_order(db, true).await;
     })
     .await;
     admin
@@ -1415,6 +1417,134 @@ async fn assert_typed_order_cancellation_closes_cart_bound_stock(db: DatabaseCon
     assert_eq!(operation.inventory_cancelled_at, Some(receipt));
     assert_eq!(closed_admission_count(&fixture).await, 1);
     stock.assert_cart_line_release(&fixture).await;
+}
+
+async fn assert_superseded_attempt_cannot_cancel_order(db: DatabaseConnection, with_stock: bool) {
+    use rustok_commerce::services::CheckoutOperationJournal;
+    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter, TransactionTrait};
+
+    let cart = if with_stock {
+        CartFixture::GuestWithStock(stock::StockPhase::ConfirmedForAdoption)
+    } else {
+        CartFixture::Guest
+    };
+    let fixture = build_fixture_on_db(db.clone(), cart).await;
+    let id = fixture.operation.id;
+    let tenant = fixture.operation.tenant_id;
+    let stock = fixture.stock.as_ref();
+    let order_line = if let Some(stock) = stock {
+        Some(stock.adopt(&fixture, false).await)
+    } else {
+        None
+    };
+    let events = support::outbox_event_bus(&db);
+    let host = fixture
+        .host
+        .clone()
+        .with_shared_value(rustok_payment::in_process_checkout_payment_compensation_port(db.clone()))
+        .with_shared_value(
+            rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
+                db.clone(), events.clone(),
+            ),
+        );
+    let order_events = || async {
+        rustok_outbox::SysEvents::find()
+            .filter(rustok_outbox::entity::Column::TenantId.eq(tenant))
+            .filter(rustok_outbox::entity::Column::EventType.eq("order.cancelled"))
+            .count(&db)
+            .await
+            .unwrap()
+    };
+
+    // Force the mounted Order effect to pause in the Inventory read, after it
+    // saw the incumbent claim. Observe the real PostgreSQL wait, not a sleep.
+    let gate = db.begin().await.unwrap();
+    gate.execute_unprepared("LOCK TABLE reservation_items IN ACCESS EXCLUSIVE MODE")
+        .await
+        .unwrap();
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "pid")
+        .unwrap();
+    let waiting = Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        r#"SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+         WHERE query LIKE '%FROM "reservation_items"%' AND $1 = ANY(pg_blocking_pids(pid))) AS waiting"#,
+        [gate_pid.into()],
+    );
+    let route = fixture.router(&host);
+    let path = fixture.single.clone();
+    let previous = tokio::spawn(async move { compensate_request(route, &path).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if db
+                .query_one_raw(waiting.clone())
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get::<bool>("", "waiting")
+                .unwrap()
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Order compensation must wait inside the Inventory read");
+
+    let old = fixture.operation().await;
+    assert_eq!(old.status, "compensating");
+    let expire = || async {
+        checkout_operation::ActiveModel {
+            id: Set(id),
+            lease_expires_at: Set(Some(
+                (chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset(),
+            )),
+            ..Default::default()
+        }
+        .update(&db)
+        .await
+        .unwrap();
+    };
+    expire().await;
+    let replacement = CheckoutOperationJournal::new(db.clone(), events)
+        .claim_compensation(tenant, id, "replacement-checkout-worker", 60)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(replacement.attempt_count, old.attempt_count + 1);
+    gate.commit().await.unwrap();
+
+    let (status, body) = previous.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "checkout_compensation_conflict");
+    assert_eq!(fixture.operation().await, replacement);
+    fixture.assert_order_pending().await;
+    assert_eq!(order_events().await, 0);
+    assert_eq!(closed_admission_count(&fixture).await, 0);
+    if let (Some(stock), Some(line)) = (stock, order_line) {
+        stock.assert_adopted_stock_untouched(&fixture, line, false).await;
+    }
+
+    expire().await;
+    let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let recovered = fixture.operation().await;
+    assert_eq!(recovered.attempt_count, replacement.attempt_count + 1);
+    assert_eq!(recovered.status, "compensated");
+    assert_eq!(recovered.inventory_cancelled_at.is_some(), with_stock);
+    assert_eq!(order_events().await, 1);
+    assert_eq!(closed_admission_count(&fixture).await, 1);
+    if let (Some(stock), Some(line)) = (stock, order_line) {
+        stock.assert_order_release(&fixture, line, true).await;
+    }
 }
 
 async fn assert_typed_cancellation_refuses_conflicting_adoption(db: DatabaseConnection) {

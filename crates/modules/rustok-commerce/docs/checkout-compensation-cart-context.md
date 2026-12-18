@@ -104,8 +104,10 @@ requires manual reconciliation without reopening Cart. Checkouts without an
 Order keep the separate Cart-bound settlement path.
 
 Apply `m20261218_000003_fence_compensating_inventory_cancellation` before running
-the updated provider. The live compensation attempt and its exact Order, tenant
-and Cart are rechecked when recording `inventory_cancelled_at`. This receipt
+the updated provider. The Order transaction rechecks the live attempt under
+the checkout lock after Inventory validation, even without a stock release.
+A superseded attempt cannot change Order, the journal or the outbox. The
+`inventory_cancelled_at` receipt is written only when stock was released, and
 makes the old Order trigger skip the already-handled cancellation. Completed
 checkout and legacy paths retain their existing admission and fence rules.
 A backend without the embedded release capability or an explicitly selected

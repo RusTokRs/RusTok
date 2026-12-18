@@ -252,6 +252,7 @@ impl LocalOrderCancellationEffect for MountedCheckoutCancellationEffect<'_> {
 }
 
 const COMPENSATION_ATTEMPT_CLAIM: &str = "checkout:order-compensation-attempt:";
+pub(super) const COMPENSATION_ATTEMPT_CHANGED: &str = "checkout.order_compensation_attempt_changed";
 
 pub(super) fn compensation_attempt_claim(attempt: i32) -> String {
     format!("{COMPENSATION_ATTEMPT_CLAIM}{attempt}")
@@ -329,15 +330,7 @@ impl CompensatingCheckoutInventoryEffect {
             .await
             .map_err(storage)?
             .ok_or_else(unverified)?;
-        if operation.status != "compensating"
-            || operation.execution_admission != "settling"
-            || operation.attempt_count != attempt
-            || !operation
-                .lease_expires_at
-                .is_some_and(|deadline| deadline > Utc::now())
-        {
-            return Err(compensation_lease_changed());
-        }
+        require_current_compensation_attempt(&operation, attempt)?;
         if operation.order_id.is_some_and(|id| id != order.order_id)
             || operation.inventory_cancelled_at.is_some()
             || !matches!(
@@ -382,7 +375,11 @@ impl CompensatingCheckoutInventoryEffect {
             if rows.iter().any(|row| row.order_line_item_id.is_some()) {
                 return Err(unverified());
             }
-            return require_no_active_order_line_reservations(txn, context, &line_ids).await;
+            require_no_active_order_line_reservations(txn, context, &line_ids).await?;
+            remaining_release_budget(context, started)?;
+            lock_current_compensation_attempt(txn, &operation, attempt).await?;
+            remaining_release_budget(context, started)?;
+            return Ok(());
         }
         if rows.len() > MAX_RESERVATION_ADOPTION_ITEMS
             || operation.snapshot_hash.as_deref().is_some_and(|hash| {
@@ -418,6 +415,11 @@ impl CompensatingCheckoutInventoryEffect {
             started,
         )
         .await?;
+
+        // Acquire the checkout lock after the Inventory locks, consistent with
+        // the stock-writing path. Check expiry after any wait for the checkout row.
+        lock_current_compensation_attempt(txn, &operation, attempt).await?;
+        remaining_release_budget(context, started)?;
 
         // Set only after Inventory, the exact journal checkpoints and the residual checks.
         // Recheck the attempt on this write; a stale worker rolls back every local effect.
@@ -556,9 +558,57 @@ async fn recover_adoption_checkpoints_in_tx(
     Ok((CancellationBatch { rows, items: pairs }, cart_bound))
 }
 
+fn require_current_compensation_attempt(
+    operation: &checkout_operation::Model,
+    attempt: i32,
+) -> Result<(), PortError> {
+    if operation.status != "compensating"
+        || operation.execution_admission != "settling"
+        || operation.attempt_count != attempt
+        || !operation
+            .lease_expires_at
+            .is_some_and(|deadline| deadline > Utc::now())
+    {
+        return Err(compensation_lease_changed());
+    }
+    Ok(())
+}
+
+/// Commit Order cancellation only while the exact compensation attempt still
+/// owns the checkout. For SQLite, Order acquired the single writer before
+/// running this effect; PostgreSQL needs the checkout row lock explicitly.
+async fn lock_current_compensation_attempt(
+    txn: &DatabaseTransaction,
+    expected: &checkout_operation::Model,
+    attempt: i32,
+) -> Result<(), PortError> {
+    let query = checkout_operation::Entity::find_by_id(expected.id)
+        .filter(checkout_operation::Column::TenantId.eq(expected.tenant_id))
+        .filter(checkout_operation::Column::CartId.eq(expected.cart_id));
+    let query = if txn.get_database_backend() == DbBackend::Postgres {
+        query.lock_exclusive()
+    } else {
+        query
+    };
+    let current = query
+        .one(txn)
+        .await
+        .map_err(storage)?
+        .ok_or_else(compensation_lease_changed)?;
+    require_current_compensation_attempt(&current, attempt)?;
+    if current.order_id != expected.order_id
+        || current.stage != expected.stage
+        || current.snapshot_hash != expected.snapshot_hash
+        || current.inventory_cancelled_at.is_some()
+    {
+        return Err(compensation_lease_changed());
+    }
+    Ok(())
+}
+
 fn compensation_lease_changed() -> PortError {
     PortError::unavailable(
-        "checkout.order_compensation_attempt_changed",
+        COMPENSATION_ATTEMPT_CHANGED,
         "checkout compensation attempt is no longer current",
     )
 }
