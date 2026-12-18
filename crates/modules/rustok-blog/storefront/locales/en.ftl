@@ -103,6 +103,7 @@ blog-layout-back = Back to all articles
 
 blog-editorial-empty = No articles have been published here yet.
 blog-editorial-manualUnavailable = The selected article is not available here.
+blog-editorial-categoryArchive = All articles in this category
 blog-editorial-tagsEmpty = No tags on published articles yet.
 blog-editorial-tagsUnavailable = Blog tags are temporarily unavailable.
 blog-editorial-rssHelp = Add the feed address to your RSS reader to receive new articles.

@@ -3,7 +3,7 @@ import Image from "next/image";
 import Link from "@/shared/locale/shopper-navigation";
 import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogPostSummary, BlogTagDirectoryEntry } from "../api/posts";
 import { blogFeedHref } from "../utils/feed";
-import { blogLayoutHref } from "../utils/layout";
+import { blogEditorialCategoryHref, blogLayoutHref } from "../utils/layout";
 
 interface EditorialProps {
   locale: string;
@@ -11,12 +11,26 @@ interface EditorialProps {
   feed: BlogEditorialFeed | null;
   directory: BlogCategoryDirectoryEntry[] | null;
   latestLimit: number | null;
+  latestCategoryId: string | null;
   featuredPinnedOnly: boolean;
   featuredSlug: string | null;
   showEmbeddedSearch: boolean;
 }
 
-export async function BlogEditorialSearch({ locale, indexHref }: Pick<EditorialProps, "locale" | "indexHref">) {
+async function BlogEditorialArchiveLink({ locale, href, category }: {
+  locale: string; href: string; category: boolean;
+}) {
+  const t = await getTranslations("Blog");
+  return (
+    <Link href={href} lang={locale} className="text-sm font-medium text-primary hover:underline">
+      {category ? t("editorial.categoryArchive") : t("article.back")}
+    </Link>
+  );
+}
+
+export async function BlogEditorialSearch({ locale, indexHref, categoryArchive }: Pick<EditorialProps, "locale" | "indexHref"> & {
+  categoryArchive?: string | null;
+}) {
   const t = await getTranslations("Blog");
   return (
     <div className="my-4 flex flex-wrap items-center justify-between gap-3">
@@ -26,9 +40,9 @@ export async function BlogEditorialSearch({ locale, indexHref }: Pick<EditorialP
           className="rounded-xl border border-border bg-card px-3 py-2 text-sm" />
         <button type="submit" aria-label={t("listing.search")} className="rounded-xl border border-border px-3 py-2 text-sm">→</button>
       </form>
-      <Link href={blogLayoutHref(indexHref, { view: "archive" })} lang={locale} className="text-sm font-medium text-primary hover:underline">
-        {t("article.back")}
-      </Link>
+      <BlogEditorialArchiveLink locale={locale}
+        href={categoryArchive ?? blogLayoutHref(indexHref, { view: "archive" })}
+        category={Boolean(categoryArchive)} />
     </div>
   );
 }
@@ -91,11 +105,16 @@ function EditorialCard({ post, locale, featured = false }: { post: BlogPostSumma
 }
 
 export async function BlogEditorialSection({
-  locale, indexHref, feed, directory, latestLimit, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
+  locale, indexHref, feed, directory, latestLimit, latestCategoryId, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
   const empty = <p className="text-sm text-muted-foreground">{t(feed === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
-  const search = showEmbeddedSearch ? <BlogEditorialSearch indexHref={indexHref} locale={locale} /> : null;
+  const categoryArchive = section === "latest"
+    ? blogEditorialCategoryHref(indexHref, latestCategoryId, feed)
+    : null;
+  const search = showEmbeddedSearch
+    ? <BlogEditorialSearch indexHref={indexHref} locale={locale} categoryArchive={categoryArchive} />
+    : null;
   if (section === "featured") {
     const featured = feed?.featured;
     const featuredEmpty = feed !== null && (featuredSlug || featuredPinnedOnly)
@@ -126,7 +145,9 @@ export async function BlogEditorialSection({
   const latest = feed?.latest ?? [];
   const recent = latestLimit === null ? latest : latest.slice(0, latestLimit);
   return <>
-    {search}
+    {search ?? (categoryArchive && <div className="my-4">
+      <BlogEditorialArchiveLink locale={locale} href={categoryArchive} category />
+    </div>)}
     {recent.length > 0 ? <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
       {recent.map((post) => <EditorialCard key={post.id} post={post} locale={locale} />)}
     </div> : empty}

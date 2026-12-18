@@ -101,18 +101,17 @@ async function BlogEditorialSlotData({
   rootCategoriesOnly: boolean;
   showFeatured: boolean;
   showLatest: boolean;
-  latestCategoryId: string | null;
 }) {
   // Both story slots share the owner selection; the directory remains independent.
   if (input.section === "categories") {
     const directory = await loadEditorialDirectory(tenantSlug, input.locale, rootCategoriesOnly);
-    return <BlogEditorialSection {...input} feed={null} directory={directory} />;
+    return <BlogEditorialSection {...input} feed={null} directory={directory} latestCategoryId={null} />;
   }
   const feed = await loadEditorialFeed(
     tenantSlug, input.locale, showFeatured ? input.featuredPinnedOnly : null,
     showFeatured ? input.featuredSlug : null, showLatest, latestCategoryId,
   );
-  return <BlogEditorialSection {...input} feed={feed} directory={null} />;
+  return <BlogEditorialSection {...input} feed={feed} directory={null} latestCategoryId={latestCategoryId} />;
 }
 
 async function BlogArchive({

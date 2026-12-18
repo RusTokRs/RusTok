@@ -458,7 +458,10 @@ article reserved when a featured story is shown. To show articles assigned to
 one category (not its subcategories), choose a category and apply it in the
 same inspector. Clearing the filter restores all categories. The saved category
 does not change **Editor’s pick** or the archive, and an unavailable reference
-does not fall back to all posts. In **Blog categories
+does not fall back to all posts. When the public feed confirms the selected
+category has an article on the current channel, **All articles in this category**
+opens its standard archive. The embedded and standalone search forms still
+search the whole Blog. In **Blog categories
 settings**, choose **All levels** (the default for existing pages) or
 **Top-level only**. Publish the page to apply the inspector settings. The
 category depth does not affect the archive or its filters.

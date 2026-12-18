@@ -25,7 +25,7 @@ pub fn BlogEditorialContent(
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
     let search_view = search.map(|slot| view! {
         <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
-            <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+            <EditorialSearch locale=locale.clone() index_href=index_href.clone() category_archive=None />
         </div>
     });
     let rss_view = rss.map(|slot| view! {
@@ -73,6 +73,12 @@ pub fn BlogEditorialContent(
                     } else {
                         (EditorialPage::default(), false)
                     };
+                    let category_archive = match latest_selection {
+                        rustok_blog::PublicLatestSelection::Category(id) => {
+                            page.category_archive_href(&index_href, &id.to_string())
+                        }
+                        _ => None,
+                    };
                     page.limit_latest(latest_limit);
                     let message = if unavailable {
                         t(Some(&locale), "blog.editorial.unavailable", "Blog articles are temporarily unavailable.")
@@ -96,7 +102,7 @@ pub fn BlogEditorialContent(
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
                                 {content}
                                 {(embedded_search == Some(slot)).then(|| view! {
-                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() category_archive=None />
                                 })}
                             </div>
                         }
@@ -109,8 +115,14 @@ pub fn BlogEditorialContent(
                         view! {
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
                                 {(embedded_search == Some(slot)).then(|| view! {
-                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone()
+                                        category_archive=category_archive.clone() />
                                 })}
+                                {(embedded_search != Some(slot)).then(|| category_archive.map(|href| view! {
+                                    <div class="my-4">
+                                        <EditorialArchiveLink locale=locale.clone() href category=true />
+                                    </div>
+                                }))}
                                 {if empty {
                                     view! { <p class="text-sm text-muted-foreground">{message}</p> }.into_any()
                                 } else {
@@ -163,7 +175,7 @@ fn EditorialDirectory(
                         <div data-rustok-blog-editorial-source=marker lang=locale.clone()>
                             {content}
                             {show_search.then(|| view! {
-                                <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                <EditorialSearch locale=locale.clone() index_href=index_href.clone() category_archive=None />
                             })}
                         </div>
                     }
@@ -231,14 +243,15 @@ fn EditorialRss(locale: String) -> impl IntoView {
 }
 
 #[component]
-fn EditorialSearch(locale: String, index_href: String) -> impl IntoView {
+fn EditorialSearch(locale: String, index_href: String, category_archive: Option<String>) -> impl IntoView {
     let label = t(
         Some(&locale),
         "blog.search.placeholder",
         "Search articles and tags...",
     );
     let search_label = t(Some(&locale), "blog.editorial.search", "Search");
-    let archive_label = t(Some(&locale), "blog.layout.back", "Back to all articles");
+    let scoped = category_archive.is_some();
+    let archive_href = category_archive.unwrap_or_else(|| core::editorial::archive_href(&index_href));
     let value = RwSignal::new(String::new());
     view! {
         <div class="my-4 flex flex-wrap items-center justify-between gap-3">
@@ -252,11 +265,19 @@ fn EditorialSearch(locale: String, index_href: String) -> impl IntoView {
                     {search_label}
                 </Button>
             </form>
-            <a class="text-sm font-medium text-primary hover:underline" href=core::editorial::archive_href(&index_href)>
-                {archive_label}
-            </a>
+            <EditorialArchiveLink locale href=archive_href category=scoped />
         </div>
     }
+}
+
+#[component]
+fn EditorialArchiveLink(locale: String, href: String, category: bool) -> impl IntoView {
+    let label = if category {
+        t(Some(&locale), "blog.editorial.categoryArchive", "All articles in this category")
+    } else {
+        t(Some(&locale), "blog.layout.back", "Back to all articles")
+    };
+    view! { <a class="text-sm font-medium text-primary hover:underline" href=href>{label}</a> }
 }
 
 #[component]
