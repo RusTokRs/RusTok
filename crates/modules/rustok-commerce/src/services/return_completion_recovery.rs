@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use chrono::Utc;
 use rustok_api::{PortActor, PortContext};
 use rustok_core::generate_id;
+use rustok_inventory::return_restock::in_process_return_restock_port;
+use rustok_inventory_ports::InventoryReturnRestockPort;
 use rustok_order::dto::OrderReturnResponse;
 use rustok_order::error::OrderError;
 use rustok_order::{OrderReadPort, ReadOrderReturnProjectionRequest};
@@ -65,7 +67,7 @@ pub struct ReturnCompletionOperationResponse {
 /// execute provider/owner effects.
 pub struct ReturnCompletionOrchestrationService {
     db: DatabaseConnection,
-    events: rustok_core::events::TransactionalEventBus,
+    return_restock_port: std::sync::Arc<dyn InventoryReturnRestockPort>,
     order_read_port: std::sync::Arc<dyn OrderReadPort>,
     order_post_order_command_port: std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>,
     payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
@@ -81,9 +83,12 @@ impl ReturnCompletionOrchestrationService {
         payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
         payment_admin_refund_command_port: std::sync::Arc<dyn PaymentAdminRefundCommandPort>,
     ) -> Self {
+        // Restock and native shipment share the embedded Inventory ledger.
+        // Do not let recovery choose a different owner mid-operation.
+        let return_restock_port = in_process_return_restock_port(db.clone(), events);
         Self {
             db,
-            events,
+            return_restock_port,
             order_read_port,
             order_post_order_command_port,
             payment_admin_read_port,
@@ -317,7 +322,7 @@ impl ReturnCompletionOrchestrationService {
     fn core_service(&self) -> core::ReturnCompletionOrchestrationService {
         core::ReturnCompletionOrchestrationService::new(
             self.db.clone(),
-            self.events.clone(),
+            self.return_restock_port.clone(),
             self.order_read_port.clone(),
             self.order_post_order_command_port.clone(),
             self.payment_admin_read_port.clone(),

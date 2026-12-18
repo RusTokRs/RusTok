@@ -1,7 +1,6 @@
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
 use rustok_core::generate_id;
-use rustok_inventory::return_restock::in_process_return_restock_port;
 use rustok_inventory_ports::InventoryReturnRestockPort;
 use rustok_order::dto::{
     CompleteOrderReturnInput, CreateOrderChangeInput, OrderChangeResponse, OrderReturnResponse,
@@ -88,13 +87,12 @@ pub struct ReturnCompletionOrchestrationService {
 impl ReturnCompletionOrchestrationService {
     pub fn new(
         db: DatabaseConnection,
-        events: rustok_core::events::TransactionalEventBus,
+        return_restock_port: std::sync::Arc<dyn InventoryReturnRestockPort>,
         order_read_port: std::sync::Arc<dyn OrderReadPort>,
         order_post_order_command_port: std::sync::Arc<dyn OrderPostOrderCommandPort>,
         payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
         payment_admin_refund_command_port: std::sync::Arc<dyn PaymentAdminRefundCommandPort>,
     ) -> Self {
-        let return_restock_port = in_process_return_restock_port(db.clone(), events);
         Self {
             db,
             return_restock_port,

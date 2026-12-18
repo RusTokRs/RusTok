@@ -233,6 +233,12 @@ quantity correlation. `PreparedReturnRestock` is an immutable in-memory plan pro
 not a receipt or another owner model. Completed-return parent/item facts must still match
 before the existing native Inventory command runs.
 
+The core return executor accepts only `InventoryReturnRestockPort`. The durable
+facade binds embedded Inventory once and passes that same port to both normal
+execution and recovery. The embedded provider remains mandatory because return
+restock and native shipment share an allocation ledger; this does not enable
+remote Inventory.
+
 The operator wire shape remains absent/null, `"all"`, or an array of exactly
 `{return_item_id, quantity}`. Stock selections/required returned-item facts are bounded to 1024; IDs must be
 non-nil and distinct, quantities positive i32 and within the returned/saved Order amount.
