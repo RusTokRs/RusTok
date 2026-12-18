@@ -572,6 +572,7 @@ async fn run_product_search_catalog_evidence(
         PgSearchEngine, SearchAttributeFilter, SearchAudienceDocumentScope, SearchEngine,
         SearchModule, SearchNativeProjectionScopes, SearchQuery, SearchRankingProfile,
     };
+    use rustok_search::pg_engine::NamedProductSearchError;
     use sea_orm::{AccessMode, IsolationLevel, TransactionTrait};
     use serde_json::Value;
     use std::{collections::BTreeMap, sync::Arc};
@@ -1732,6 +1733,57 @@ async fn run_product_search_catalog_evidence(
     let complete = |terms: &str, offset, limit| {
         complete_with(terms, offset, limit, NamedProductCommerceFilter::default())
     };
+    use rustok_distribution::product_search::{ProductSearchPilotQuery, search_pilot_product_catalog};
+    let pilot_scope = rustok_search::product_channel_projection::ProductChannelProjectionScope {
+        tenant_id: TENANT_ID,
+        channel_id: CHANNEL_B_ID,
+        channel_slug: "beta".into(),
+        locale: "en".into(),
+    };
+    let pilot_request = rustok_api::RequestContext {
+        tenant_id: TENANT_ID,
+        user_id: None,
+        channel_id: Some(CHANNEL_B_ID),
+        channel_slug: Some("beta".into()),
+        channel_resolution_source: None,
+        locale: "en".into(),
+        correlation_id: "named-search-pilot".into(),
+    };
+    let pilot = |enabled: bool, request: rustok_api::RequestContext, text: &str, offset| {
+        let scope = enabled.then_some(&pilot_scope);
+        let engine = &engine;
+        let axis_catalog = axis_catalog.clone();
+        let module_read = module_read.clone();
+        let input = ProductSearchPilotQuery {
+            text: text.into(),
+            offset,
+            limit: 1,
+            axis_pairs: vec![],
+            facet_axes: vec![color],
+            in_stock_only: false,
+            base_price: None,
+        };
+        async move {
+            search_pilot_product_catalog(engine, axis_catalog, module_read, scope, &request, input).await
+        }
+    };
+    let denied = |result| matches!(result,
+        Err(NamedProductSearchError::Other(rustok_core::Error::Forbidden(_))));
+    assert!(denied(pilot(false, pilot_request.clone(), "specialneedle", 0).await));
+    for rejected in [
+        rustok_api::RequestContext { tenant_id: Uuid::new_v4(), ..pilot_request.clone() },
+        rustok_api::RequestContext { channel_id: Some(CHANNEL_A_ID), ..pilot_request.clone() },
+        rustok_api::RequestContext { channel_slug: Some("former-beta".into()), ..pilot_request.clone() },
+        rustok_api::RequestContext { channel_slug: None, ..pilot_request.clone() },
+        rustok_api::RequestContext { locale: "fr".into(), ..pilot_request.clone() },
+    ] {
+        assert!(denied(pilot(true, rejected, "specialneedle", 0).await));
+    }
+    let rehearsal = pilot(true, pilot_request.clone(), "specialneedle", 0).await?;
+    assert_eq!((rehearsal.total, rehearsal.items[0].id), (1, late));
+    assert_eq!(axis_buckets(&rehearsal, color), BTreeSet::from([(red, 1)]));
+    assert_eq!(pilot(true, pilot_request.clone(), "not-in-the-catalog", 0).await?.total, 0);
+
     let unique = complete("specialneedle", 0, 1).await?;
     assert_eq!(unique.total, 1);
     assert_eq!(unique.items[0].id, late);
@@ -1765,7 +1817,7 @@ async fn run_product_search_catalog_evidence(
         )).await?;
         assert_eq!(change.rows_affected(), 1);
         assert!(matches!(complete("not-in-the-catalog", 0, 1).await,
-            Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+            Err(NamedProductSearchError::ProjectionNotCurrent)));
         assert_eq!(rustok_distribution::product_search::reindex_named_product_search_batch(
             &database.work, axis_catalog.clone(), module_read.clone(),
             context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID, &[late],
@@ -1781,7 +1833,11 @@ async fn run_product_search_catalog_evidence(
         [TENANT_ID.into(), CHANNEL_B_ID.into(), late.into()],
     )).await?;
     assert!(matches!(complete("specialneedle", 0, 1).await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
+    assert!(matches!(
+        pilot(true, pilot_request.clone(), "specialneedle", 0).await,
+        Err(NamedProductSearchError::ProjectionNotCurrent)
+    ));
     assert_eq!(rustok_distribution::product_search::reindex_named_product_search_batch(
         &database.work, axis_catalog.clone(), module_read.clone(),
         context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID, &[late],
@@ -1879,7 +1935,7 @@ async fn run_product_search_catalog_evidence(
         [beta_stock.into()],
     )).await?;
     assert!(matches!(affordable(true).await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
     assert_eq!(rustok_distribution::product_search::reindex_named_product_search_batch(
         &database.work, axis_catalog.clone(), module_read.clone(),
         context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID, &[late],
@@ -1917,7 +1973,7 @@ async fn run_product_search_catalog_evidence(
         [late_sku.into(), CHANNEL_B_ID.into()],
     )).await?;
     assert!(matches!(base_exact("USD", 400).await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
     assert_eq!(rustok_distribution::product_search::reindex_named_product_search_batch(
         &database.work, axis_catalog.clone(), module_read.clone(),
         context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID, &[late],
@@ -1938,7 +1994,7 @@ async fn run_product_search_catalog_evidence(
         [TENANT_ID.into(), member.into(), category.into()],
     )).await?;
     assert!(matches!(complete("boundary", 0, 1).await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
     assert_eq!(rustok_distribution::product_search::reindex_named_product_search_batch(
         &database.work, axis_catalog.clone(), module_read.clone(),
         context(TENANT_ID).with_channel("beta"), CHANNEL_B_ID, &[member],
@@ -1983,7 +2039,7 @@ async fn run_product_search_catalog_evidence(
                (gen_random_uuid(), '{late_finish}', 'en', 'Gloss');
     "#)).await?;
     assert!(matches!(category_search().await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
     let refresh_finish = |ids: &[Uuid]| {
         let catalog = axis_catalog.clone();
         let channel = module_read.clone();
@@ -2021,7 +2077,7 @@ async fn run_product_search_catalog_evidence(
         [member_finish.into()],
     )).await?;
     assert!(matches!(category_search().await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
     assert_eq!(refresh_finish(&[member]).await?.present, 1);
     assert_eq!(read_finishes().await?, BTreeMap::from([(member, "Satin".to_owned()), (late, "Gloss".to_owned())]));
     // Two Products in the same owner batch now share one category form
@@ -2053,7 +2109,7 @@ async fn run_product_search_catalog_evidence(
         [finish.into()],
     )).await?;
     assert!(matches!(category_search().await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
     assert_eq!(refresh_finish(&[member, companion, late]).await?.present, 3);
     let relabeled = category_search().await?;
     assert_eq!((relabeled.total, relabeled.items.len()), (3, 3));
@@ -2072,7 +2128,7 @@ async fn run_product_search_catalog_evidence(
         [TENANT_ID.into(), category.into(), finish.into()],
     )).await?;
     assert!(matches!(category_search().await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
     assert_eq!(refresh_finish(&[member, companion, late]).await?.present, 3);
     let suppressed = category_search().await?;
     assert_eq!((suppressed.total, suppressed.items.len()), (3, 3));
@@ -2088,7 +2144,7 @@ async fn run_product_search_catalog_evidence(
         [late.into()],
     )).await?;
     assert!(matches!(complete("boundary", 0, 1).await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
     database.writer.execute_unprepared(&format!(r#"
         DELETE FROM products WHERE tenant_id = '{TENANT_ID}'
           AND id BETWEEN '00000000-0000-0000-0000-000000000600'
@@ -2134,7 +2190,7 @@ async fn run_product_search_catalog_evidence(
     ));
     set_visibility(serde_json::json!({"channel_visibility":{"allowed_channel_slugs":["alpha","beta"]}})).await?;
     assert!(matches!(complete("specialneedle", 0, 1).await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
     assert_eq!(refresh_finish(&[granted]).await?.present, 1);
     let first = complete("specialneedle", 0, 1).await?;
     let second = complete("specialneedle", 1, 1).await?;
@@ -2151,8 +2207,14 @@ async fn run_product_search_catalog_evidence(
     database.writer.execute_unprepared(&format!(
         "UPDATE products SET metadata = '{{}}'::jsonb WHERE {other_channel_range}",
     )).await?;
-    assert!(matches!(complete("specialneedle", 0, 1).await,
-        Err(rustok_core::Error::External(message)) if message.contains("complete scope exceeds the read budget")));
+    for (terms, offset) in [("specialneedle", 0), ("not-in-the-catalog", 50)] {
+        assert!(matches!(complete(terms, offset, 1).await,
+            Err(NamedProductSearchError::ProductBudgetExceeded)));
+    }
+    assert!(matches!(
+        pilot(true, pilot_request, "not-in-the-catalog", 50).await,
+        Err(NamedProductSearchError::ProductBudgetExceeded)
+    ));
     // Extend the already-visible 513 Products to exactly 1,024. The default
     // still refuses; the explicit internal budget must verify all 11 batches.
     let extended_range = other_channel_range.replace("000000001393", "000000001905");
@@ -2209,7 +2271,7 @@ async fn run_product_search_catalog_evidence(
         [TENANT_ID.into(), CHANNEL_B_ID.into(), last_extended.into()],
     )).await?;
     assert!(matches!(extended(0, 1, NamedProductCommerceFilter::default()).await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
 
     let beyond_extended = Uuid::from_u128(0x1905);
     database.writer.execute_unprepared(&format!(r#"
@@ -2220,7 +2282,7 @@ async fn run_product_search_catalog_evidence(
                 'specialneedle', '{beyond_extended}');
     "#)).await?;
     assert!(matches!(extended(0, 1, NamedProductCommerceFilter::default()).await,
-        Err(rustok_core::Error::External(message)) if message.contains("complete scope exceeds the read budget")));
+        Err(NamedProductSearchError::ProductBudgetExceeded)));
     database.writer.execute_unprepared(&format!("DELETE FROM products WHERE {extended_range}")).await?;
     assert_eq!(rebuild_named("beta", "en").await?.present, 19);
     let failed_rebuild = rustok_search::product_channel_projection::rebuild_product_channel_scope(
@@ -2590,7 +2652,7 @@ async fn run_product_search_catalog_evidence(
                 },
                 candidates: NamedProductSearchCandidates::Cohort(vec![PRODUCT_A_ID]),
                 axis_pairs: pairs,
-                facet_axes: vec![color],
+                facet_axes: vec![color, size],
             },
             NamedProductCommerceFilter {
                 in_stock_only,
@@ -2716,7 +2778,7 @@ async fn run_product_search_catalog_evidence(
         [sale.id.into()],
     )).await?;
     assert!(matches!(quoted(Some(sale.id), 1, 0, 1900, true, vec![], 0).await,
-        Err(rustok_core::Error::External(message)) if message.contains("Named Product Pricing quote failed")));
+        Err(NamedProductSearchError::Other(rustok_core::Error::External(message))) if message.contains("Named Product Pricing quote failed")));
 
     // The accepted quote context and the source row's scope are distinct.
     // Seed contextual rows not authored by the current admin price commands.
@@ -2819,7 +2881,7 @@ async fn run_product_search_catalog_evidence(
     ] {
         assert!(matches!(
             contextual(Some(id), "USD", None, 1, 0, 1900, true, vec![], 0).await,
-            Err(rustok_core::Error::External(message)) if message.ends_with(expected)
+            Err(NamedProductSearchError::Other(rustok_core::Error::External(message))) if message.ends_with(expected)
         ));
         assert_eq!(ordinary_quote(id).await.expect_err("invalid quote region").code, expected);
     }
@@ -2934,7 +2996,7 @@ async fn run_product_search_catalog_evidence(
     let (_, delivered, retries, scheduled) = outbox("product.published", lifecycle_actor).await?;
     assert_eq!((delivered, retries, scheduled), (false, 0, false));
     assert!(matches!(ranked(vec![], 1900, false, 0, "USD").await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
 
     let (receiver, target) = start_delivery()?;
     let relay = make_relay(target.clone());
@@ -3000,7 +3062,7 @@ async fn run_product_search_catalog_evidence(
     assert_eq!(revisions().await?, unchanged);
     assert!(stock_copy("en").await? && stock_copy("fr").await?);
     assert!(matches!(ranked(vec![(color, red)], 1900, true, 0, "USD").await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
 
     let (receiver, target) = start_delivery()?;
     let relay = make_relay(target.clone());
@@ -3077,7 +3139,7 @@ async fn run_product_search_catalog_evidence(
         assert_eq!(stored_price(locale).await?, Decimal::from(19));
     }
     assert!(matches!(ranked(vec![(color, red)], 1900, true, 0, "USD").await,
-        Err(rustok_core::Error::External(message)) if message.contains("current rebuild or refresh")));
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
 
     let (receiver, target) = start_delivery()?;
     let relay = make_relay(target.clone());
@@ -3109,11 +3171,80 @@ async fn run_product_search_catalog_evidence(
     assert_eq!(revisions().await?, unchanged);
     assert_eq!(beta_en_count().await?, 0);
     receiver.stop().await?;
+    drop(relay);
+    drop(target);
+
+    // Exercise a real SKU axis replacement and its owner revision guard.
+    // Both prices and stock remain on their original SKU.
+    let sku_terms = |locale: &'static str| async move {
+        let document: Value = stored(CHANNEL_A_ID, locale).await?
+            .ok_or("missing enrolled variant copy")?.try_get("", "document")?;
+        let values = document["payload"]["attribute_values"].as_array().ok_or("missing SKU terms")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(terms(values, VARIANT_A_ID))
+    };
+    let ranked_size = |option| ranked(vec![(color, red), (size, option)], 1900, true, 0, "USD");
+    let input_for_size = |revision: i64, option_id| rustok_product::dto::UpdateVariantInput {
+        expected_revision: Some(revision.to_string()),
+        axis_values: Some(vec![
+            rustok_product_ports::VariantAxisValueInput { attribute_id: color, option_id: red },
+            rustok_product_ports::VariantAxisValueInput { attribute_id: size, option_id },
+        ]),
+        ..Default::default()
+    };
+    let small_terms = BTreeSet::from([option_key(color, red)?, option_key(size, small)?]);
+    let large_terms = BTreeSet::from([option_key(color, red)?, option_key(size, large)?]);
+    assert_eq!(ranked_size(small).await?.total, 1);
+    let actor = Uuid::new_v4();
+    lifecycle.update_variant(TENANT_ID, actor, VARIANT_A_ID, input_for_size(unchanged.1, large)).await?;
+    let (moved, delivered, ..) = outbox("variant.updated", actor).await?;
+    assert!(!delivered);
+    assert!(matches!(moved.event, DomainEvent::VariantUpdated {
+        product_id: PRODUCT_A_ID, variant_id: VARIANT_A_ID,
+    }));
+    let next = revisions().await?;
+    assert!(next.1 > unchanged.1);
+    assert!(lifecycle.update_variant(
+        TENANT_ID, Uuid::new_v4(), VARIANT_A_ID, input_for_size(unchanged.1, small),
+    ).await.is_err());
+    assert_eq!(revisions().await?, next);
+    for locale in ["en", "fr"] {
+        assert_eq!(sku_terms(locale).await?, small_terms);
+    }
+    assert!(matches!(ranked_size(large).await,
+        Err(NamedProductSearchError::ProjectionNotCurrent)));
+
+    let (receiver, target) = start_delivery()?;
+    let relay = make_relay(target.clone());
+    assert!(relay.process_pending_once(Some(100)).await? > 0);
+    assert!(outbox("variant.updated", actor).await?.1);
+    for locale in ["en", "fr"] {
+        assert_eq!(sku_terms(locale).await?, large_terms);
+    }
+    let old = ranked_size(small).await?;
+    assert_eq!(old.total, 0);
+    assert_eq!(axis_buckets(&old, size), BTreeSet::from([(large, 1)]));
+    let new = ranked_size(large).await?;
+    assert_eq!((new.total, new.items[0].id), (1, PRODUCT_A_ID));
+
+    let restore_actor = Uuid::new_v4();
+    lifecycle.update_variant(TENANT_ID, restore_actor, VARIANT_A_ID, input_for_size(next.1, small)).await?;
+    assert!(relay.process_pending_once(Some(100)).await? > 0);
+    assert!(outbox("variant.updated", restore_actor).await?.1);
+    target.publish(moved).await?;
+    for locale in ["en", "fr"] {
+        assert_eq!(sku_terms(locale).await?, small_terms);
+    }
+    assert_eq!(ranked_size(large).await?.total, 0);
+    let restored = ranked_size(small).await?;
+    assert_eq!((restored.total, restored.items[0].id), (1, PRODUCT_A_ID));
+    assert_eq!(axis_buckets(&restored, size), BTreeSet::from([(small, 1)]));
+    assert_eq!(beta_en_count().await?, 0);
+    receiver.stop().await?;
 
     channel_owner.bind_module(CHANNEL_A_ID, binding("commerce", false, None)).await?;
     assert!(stored(CHANNEL_A_ID, "en").await?.is_some());
     assert!(matches!(ranked(vec![], 1900, false, 0, "USD").await,
-        Err(rustok_core::Error::Validation(message)) if message.contains("channel is not admitted")));
+        Err(NamedProductSearchError::Other(rustok_core::Error::Validation(message))) if message.contains("channel is not admitted")));
     Ok(())
 }
 

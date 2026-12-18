@@ -112,8 +112,9 @@ test("fetchStorefrontSearch constructs correct GraphQL variables and returns pay
   assert.equal(payload.facets[0].name, "category");
 });
 
-test("fetchStorefrontSearch propagates GraphQL errors (anti-swallowing)", async () => {
+test("fetchStorefrontSearch rejects GraphQL errors even with partial results", async () => {
   const mockFailingGraphql = async () => ({
+    data: { storefrontSearch: { total: 1, items: [], facets: [] } },
     errors: [{ message: "Search index unreachable" }],
   });
 

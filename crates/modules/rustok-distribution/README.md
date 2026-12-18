@@ -1,5 +1,18 @@
 # rustok-distribution
 
+## Internal Product Search pilot
+
+`product_search::search_pilot_product_catalog` (with `mod-product`) rehearses
+the embedded catalog-only operation for one deployment-selected scope.
+Without a supplied scope it is off. It uses the host's trusted
+`RequestContext` and requires the exact tenant, Channel UUID, current slug
+and effective locale; the live owner checks still run inside the ranked
+snapshot. The query input is not a scope selector. The pilot uses the default
+complete limit (512 Products, 4,096 SKUs), a five-second deadline, and no
+fallback to another corpus or budget. It accepts channel base-price and stock
+filters, not price-list selection. This is not an installed route or an
+audience-policy decision; its raw Search result is internal only.
+
 ## Purpose
 
 `rustok-distribution` assembles the module registry selected by a RusToK

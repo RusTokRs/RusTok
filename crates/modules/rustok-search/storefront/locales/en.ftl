@@ -1,6 +1,7 @@
 search-badge = search
 search-error-loadPresets = Failed to load presets
-search-error-loadResults = Failed to load storefront search results
+search-error-loadResults = Search is temporarily unavailable
+search-error-tryAgain = Try again in a moment.
 search-error-loadSuggestions = Failed to load search suggestions
 search-features-engineBody = Storefront uses the public published-only search surface backed by PostgreSQL FTS.
 search-features-engineTitle = Engine

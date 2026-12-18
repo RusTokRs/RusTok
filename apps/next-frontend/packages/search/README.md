@@ -13,3 +13,7 @@ The initial result loads when the route query or request scope changes. Form
 submission, preset selection, and suggestion selection submit one request each.
 Only the newest result request can update the displayed snapshot.
 
+A new request clears the previous results snapshot. When an exact response
+cannot be loaded, the results panel shows a localized unavailable alert
+without previous or partial counts, facets or items. Only a successful
+zero-match response renders the no-results state.

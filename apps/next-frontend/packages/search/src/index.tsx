@@ -11,6 +11,7 @@
 'use client';
 
 import React from 'react';
+import { useTranslations } from '@rustok/next-fluent/client';
 import Link from '@/shared/locale/shopper-navigation';
 import {
   fetchStorefrontSearch,
@@ -27,13 +28,20 @@ import {
 
 export * from './api';
 
+type ResultsState =
+  | { kind: 'idle' }
+  | { kind: 'loading' }
+  | { kind: 'unavailable' }
+  | { kind: 'ready'; payload: SearchPreviewPayload };
+
 export function SearchStorefrontPage(
   props: SearchStorefrontPageProps
 ): React.JSX.Element {
   const [query, setQuery] = React.useState(props.initialQuery ?? '');
   const deferredQuery = React.useDeferredValue(query);
-  const [results, setResults] =
-    React.useState<SearchPreviewPayload | null>(null);
+  const t = useTranslations('Search');
+  const [resultsState, setResultsState] = React.useState<ResultsState>({ kind: 'idle' });
+  const results = resultsState.kind === 'ready' ? resultsState.payload : null;
   const [suggestions, setSuggestions] = React.useState<SearchSuggestion[]>([]);
   const [presets, setPresets] = React.useState<SearchFilterPreset[]>([]);
   const [selectedPreset, setSelectedPreset] = React.useState('');
@@ -48,11 +56,9 @@ export function SearchStorefrontPage(
       sortAttributeCode: props.initialFilters?.sortAttributeCode ?? '',
       sortDesc: props.initialFilters?.sortDesc ?? false
     });
-  const [searchError, setSearchError] = React.useState<string | null>(null);
   const [suggestionsError, setSuggestionsError] =
     React.useState<string | null>(null);
   const [presetsError, setPresetsError] = React.useState<string | null>(null);
-  const [isLoadingResults, startResultsTransition] = React.useTransition();
   const [isLoadingSuggestions, startSuggestionsTransition] =
     React.useTransition();
   const [isLoadingPresets, startPresetsTransition] = React.useTransition();
@@ -72,11 +78,11 @@ export function SearchStorefrontPage(
       const request = ++resultRequest.current;
       const trimmed = nextQuery.trim();
       if (!trimmed) {
-        setResults(null);
-        setSearchError(null);
+        setResultsState({ kind: 'idle' });
         return;
       }
 
+      setResultsState({ kind: 'loading' });
       try {
         const payload = await fetchStorefrontSearch(
           trimmed,
@@ -85,22 +91,13 @@ export function SearchStorefrontPage(
           requestScope
         );
         if (request !== resultRequest.current) return;
-        startResultsTransition(() => {
-          setResults(payload);
-          setSearchError(null);
-        });
-      } catch (error) {
+        setResultsState({ kind: 'ready', payload });
+      } catch {
         if (request !== resultRequest.current) return;
-        startResultsTransition(() => {
-          setSearchError(
-            error instanceof Error
-              ? error.message
-              : 'Failed to load storefront search'
-          );
-        });
+        setResultsState({ kind: 'unavailable' });
       }
     },
-    [requestScope, startResultsTransition]
+    [requestScope]
   );
 
   const loadInitialResults = React.useEffectEvent((value: string) => {
@@ -381,19 +378,23 @@ export function SearchStorefrontPage(
         </div>
       </form>
 
-      <div className='mt-6 rounded-[1.25rem] border border-zinc-200 p-5 dark:border-zinc-800'>
+      <div className='mt-6 rounded-[1.25rem] border border-zinc-200 p-5 dark:border-zinc-800'
+        aria-busy={resultsState.kind === 'loading'}>
         <div className='flex flex-wrap justify-between gap-3'>
           <strong>Results</strong>
-          <span className='text-xs text-zinc-500'>
-            {isLoadingResults
-              ? 'loading…'
-              : results
-                ? `${results.total} hits via ${results.engine} (${results.rankingProfile})`
-                : 'idle'}
-          </span>
+          {results ? (
+            <span className='text-xs text-zinc-500'>
+              {`${results.total} hits via ${results.engine} (${results.rankingProfile})`}
+            </span>
+          ) : null}
         </div>
-        {searchError ? (
-          <p className='mt-3 text-red-700 dark:text-red-400'>{searchError}</p>
+        {resultsState.kind === 'unavailable' ? (
+          <div role='alert' className='mt-3 text-red-700 dark:text-red-400'>
+            <p className='font-semibold'>{t('unavailableTitle')}</p>
+            <p>{t('unavailableBody')}</p>
+          </div>
+        ) : resultsState.kind === 'loading' ? (
+          <p role='status' className='mt-3 text-zinc-500'>{t('loading')}</p>
         ) : !results ? (
           <p className='mt-3 text-zinc-500'>
             Submit a query to preview the live storefront search contract in
@@ -405,6 +406,7 @@ export function SearchStorefrontPage(
               {results.total} results in {results.tookMs} ms
               {results.presetKey ? ` • preset ${results.presetKey}` : ''}
             </div>
+            {results.total === 0 ? <p>{t('noResults')}</p> : null}
             {results.facets.length ? (
               <div className='flex flex-wrap gap-2'>
                 {results.facets.flatMap((facet) =>

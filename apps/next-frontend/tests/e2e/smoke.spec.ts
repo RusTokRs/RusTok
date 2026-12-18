@@ -23,7 +23,7 @@ test('the French storefront route renders the bundled French catalog', async ({ 
   })).toBeVisible();
 });
 
-test('storefront search keeps one request per submit and discards stale results', async ({ page }) => {
+test('storefront search discards stale results and distinguishes unavailable from empty', async ({ page }) => {
   test.skip(
     !process.env.RUSTOK_NEXT_FRONTEND_E2E_URL &&
     !process.env.NEXT_PUBLIC_TENANT_SLUG &&
@@ -41,12 +41,18 @@ test('storefront search keeps one request per submit and discards stale results'
       searches.push(search);
       if (searches.length > 20) return route.abort();
       if (search === 'slow') await slowResult;
-      return route.fulfill({ json: { data: { storefrontSearch: {
-        total: 1, queryLogId: null, presetKey: null, tookMs: 1,
-        engine: 'postgres', rankingProfile: 'balanced', facets: [],
-        items: [{ id: search, entityType: 'product', sourceModule: 'product', title: `Result for ${search}`,
+      const empty = search === 'empty';
+      const response = { data: { storefrontSearch: {
+        total: empty ? 0 : 1, queryLogId: null, presetKey: null, tookMs: 1,
+        engine: 'postgres', rankingProfile: 'balanced',
+        facets: empty ? [] : [{ name: 'style', buckets: [{ value: 'shown', label: 'Prior facet', count: 1 }] }],
+        items: empty ? [] : [{ id: search, entityType: 'product', sourceModule: 'product', title: `Result for ${search}`,
           snippet: null, score: 1, locale: 'en', url: null, payload: '{}' }]
-      } } } });
+      } } };
+      return route.fulfill({ json: search === 'over-budget' ? {
+        ...response,
+        errors: [{ message: 'Internal search detail', extensions: { code: 'SEARCH_BUDGET_EXCEEDED' } }],
+      } : response });
     }
     if (query.includes('query StorefrontSearchSuggestions(')) {
       return route.fulfill({ json: { data: { storefrontSearchSuggestions: [] } } });
@@ -81,7 +87,23 @@ test('storefront search keeps one request per submit and discards stale results'
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     }));
     await expect(page.getByText('Result for latest', { exact: true })).toBeVisible();
-    expect(searches.slice(initialSearches)).toEqual(['slow', 'latest']);
+    await expect(page.getByText('Prior facet (1)', { exact: true })).toBeVisible();
+    await field.fill('over-budget');
+    await submit.click();
+    const unavailable = page.getByRole('alert').filter({ hasText: 'Search is temporarily unavailable' });
+    await expect(unavailable).toBeVisible();
+    await expect(page.getByText('Result for latest', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Result for over-budget', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Prior facet (1)', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('1 hits via', { exact: false })).toHaveCount(0);
+    await expect(page.getByText('Internal search detail', { exact: false })).toHaveCount(0);
+    await expect(page.getByText('No results', { exact: true })).toHaveCount(0);
+
+    await field.fill('empty');
+    await submit.click();
+    await expect(page.getByText('No results', { exact: true })).toBeVisible();
+    await expect(unavailable).toHaveCount(0);
+    expect(searches.slice(initialSearches)).toEqual(['slow', 'latest', 'over-budget', 'empty']);
   } finally {
     releaseSlow();
   }

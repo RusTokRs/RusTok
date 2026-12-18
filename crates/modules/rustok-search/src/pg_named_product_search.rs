@@ -21,6 +21,52 @@ pub const MAX_NAMED_PRODUCT_SEARCH_CANDIDATES: usize = 512;
 const MAX_EXTENDED_NAMED_PRODUCT_SEARCH_CANDIDATES: usize = 1024;
 pub const MAX_NAMED_PRODUCT_SEARCH_VARIANTS: usize = 4096;
 
+/// Why the internal exact query did not produce a complete result. Transport
+/// adapters must not translate these failures into empty pages or facets.
+#[derive(Debug)]
+pub enum NamedProductSearchError {
+    ProductBudgetExceeded,
+    SkuBudgetExceeded,
+    DeadlineExceeded,
+    ProjectionNotCurrent,
+    Other(Error),
+}
+
+impl From<Error> for NamedProductSearchError {
+    fn from(error: Error) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl std::fmt::Display for NamedProductSearchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ProductBudgetExceeded => {
+                f.write_str("Named Product Search complete scope exceeds the read budget")
+            }
+            Self::SkuBudgetExceeded => {
+                f.write_str("Named Product Search exceeds the SKU read budget")
+            }
+            Self::DeadlineExceeded => f.write_str("Named Product Search read deadline exceeded"),
+            Self::ProjectionNotCurrent => {
+                f.write_str("Named Product Search projection needs a current rebuild or refresh")
+            }
+            Self::Other(error) => std::fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl std::error::Error for NamedProductSearchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Other(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+type NamedResult<T> = std::result::Result<T, NamedProductSearchError>;
+
 pub struct NamedProductSearchInput {
     pub query: SearchQuery,
     pub candidates: NamedProductSearchCandidates,
@@ -56,14 +102,14 @@ impl PgSearchEngine {
         mut input: NamedProductSearchInput,
         mut page: P,
         mut admit: F,
-    ) -> Result<SearchResult>
+    ) -> NamedResult<SearchResult>
     where
         P: for<'tx> FnMut(&'tx DatabaseTransaction, Option<Uuid>) -> ProductChannelPageFuture<'tx>,
         F: for<'tx> FnMut(
             &'tx DatabaseTransaction,
             &'tx ProductAxisReadScope,
         ) -> Pin<
-            Box<dyn Future<Output = Result<NamedProductSearchAdmission>> + Send + 'tx>,
+            Box<dyn Future<Output = NamedResult<NamedProductSearchAdmission>> + Send + 'tx>,
         >,
     {
         validate_scope(&self.db, scope)?;
@@ -76,19 +122,17 @@ impl PgSearchEngine {
             || input.facet_axes.len() > MAX_PRODUCT_AXIS_FACETS
             || input.facet_axes.iter().any(Uuid::is_nil)
         {
-            return Err(Error::Validation(
-                "Invalid named Product ranked query".into(),
-            ));
+            return Err(Error::Validation("Invalid named Product ranked query".into()).into());
         }
         if let NamedProductSearchCandidates::Cohort(products) = &mut input.candidates {
             if products.len() > MAX_PRODUCT_CHANNEL_REFRESH_BATCH
                 || products.iter().any(Uuid::is_nil)
             {
-                return Err(Error::Validation("Invalid named Product cohort".into()));
+                return Err(Error::Validation("Invalid named Product cohort".into()).into());
             }
             products.sort_unstable();
             if products.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err(Error::Validation("Repeated named Product identity".into()));
+                return Err(Error::Validation("Repeated named Product identity".into()).into());
             }
         }
         let started_at = std::time::Instant::now();
@@ -165,9 +209,7 @@ impl PgSearchEngine {
                 .map(|entry| entry.variants.len())
                 .sum::<usize>();
             if variants > MAX_NAMED_PRODUCT_SEARCH_VARIANTS {
-                return Err(Error::External(
-                    "Named Product Search exceeds the SKU read budget".into(),
-                ));
+                return Err(NamedProductSearchError::SkuBudgetExceeded);
             }
             ensure_current(&tx, scope, documents, profile.then_some(&mut copy_profile)).await?;
             if let Some(started) = freshness_started {
@@ -315,7 +357,7 @@ async fn complete_owner_candidates<P>(
     tx: &DatabaseTransaction,
     page: &mut P,
     candidate_limit: usize,
-) -> Result<Vec<Uuid>>
+) -> NamedResult<Vec<Uuid>>
 where
     P: for<'tx> FnMut(&'tx DatabaseTransaction, Option<Uuid>) -> ProductChannelPageFuture<'tx>,
 {
@@ -331,21 +373,19 @@ where
             || ids.windows(2).any(|pair| pair[0] >= pair[1])
             || after.is_some_and(|cursor| cursor >= ids[0])
         {
-            return Err(Error::External(
-                "Named Product Search owner page did not advance".into(),
-            ));
+            return Err(
+                Error::External("Named Product Search owner page did not advance".into()).into(),
+            );
         }
         if products.len() + ids.len() > candidate_limit {
-            return Err(Error::External(
-                "Named Product Search complete scope exceeds the read budget".into(),
-            ));
+            return Err(NamedProductSearchError::ProductBudgetExceeded);
         }
         products.extend(ids);
     }
 }
 
-fn stale_named_products() -> Error {
-    Error::External("Named Product Search projection needs a current rebuild or refresh".into())
+fn stale_named_products() -> NamedProductSearchError {
+    NamedProductSearchError::ProjectionNotCurrent
 }
 
 #[derive(Default)]
@@ -377,7 +417,7 @@ async fn ensure_current(
     scope: &ProductChannelProjectionScope,
     mut docs: BTreeMap<Uuid, SearchProjectionDocument>,
     mut profile: Option<&mut CopyVerificationProfile>,
-) -> Result<()> {
+) -> NamedResult<()> {
     let fetch_started = profile.is_some().then(std::time::Instant::now);
     let ids: Vec<_> = docs.keys().copied().collect();
     let rows = tx

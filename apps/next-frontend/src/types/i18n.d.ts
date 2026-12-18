@@ -1164,6 +1164,14 @@ export type AppMessageKey =
   | 'richText.strike'
   | 'richText-undo'
   | 'richText.undo'
+  | 'Search-loading'
+  | 'Search.loading'
+  | 'Search-noResults'
+  | 'Search.noResults'
+  | 'Search-unavailableBody'
+  | 'Search.unavailableBody'
+  | 'Search-unavailableTitle'
+  | 'Search.unavailableTitle'
   | 'SectionIndex-languages'
   | 'SectionIndex.languages'
   | 'Storefront-alertDescription'
@@ -2372,6 +2380,14 @@ export interface AppMessageArgs {
   'richText.strike'?: Record<string, never>;
   'richText-undo'?: Record<string, never>;
   'richText.undo'?: Record<string, never>;
+  'Search-loading'?: Record<string, never>;
+  'Search.loading'?: Record<string, never>;
+  'Search-noResults'?: Record<string, never>;
+  'Search.noResults'?: Record<string, never>;
+  'Search-unavailableBody'?: Record<string, never>;
+  'Search.unavailableBody'?: Record<string, never>;
+  'Search-unavailableTitle'?: Record<string, never>;
+  'Search.unavailableTitle'?: Record<string, never>;
   'SectionIndex-languages'?: Record<string, never>;
   'SectionIndex.languages'?: Record<string, never>;
   'Storefront-alertDescription'?: Record<string, never>;
@@ -3581,6 +3597,14 @@ export interface AppMessages {
   'richText.strike': Record<string, never>;
   'richText-undo': Record<string, never>;
   'richText.undo': Record<string, never>;
+  'Search-loading': Record<string, never>;
+  'Search.loading': Record<string, never>;
+  'Search-noResults': Record<string, never>;
+  'Search.noResults': Record<string, never>;
+  'Search-unavailableBody': Record<string, never>;
+  'Search.unavailableBody': Record<string, never>;
+  'Search-unavailableTitle': Record<string, never>;
+  'Search.unavailableTitle': Record<string, never>;
   'SectionIndex-languages': Record<string, never>;
   'SectionIndex.languages': Record<string, never>;
   'Storefront-alertDescription': Record<string, never>;

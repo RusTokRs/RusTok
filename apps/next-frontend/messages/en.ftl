@@ -656,3 +656,8 @@ Forum-loadingHistoricalQuote = Loading historical quote…
 Forum-historicalQuoteUnavailable = Historical quote unavailable
 
 SectionIndex-languages = Available languages
+
+Search-unavailableTitle = Search is temporarily unavailable
+Search-unavailableBody = Try again in a moment.
+Search-loading = Searching…
+Search-noResults = No results

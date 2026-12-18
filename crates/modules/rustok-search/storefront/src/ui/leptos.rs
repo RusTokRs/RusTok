@@ -89,10 +89,15 @@ pub fn SearchView(
             "Storefront search reads `?q=` from the generic module route and runs the public PostgreSQL FTS pipeline.",
         ),
     );
-    let load_results_error = t(
+    let unavailable_title = t(
         locale.as_deref(),
         "search.error.loadResults",
-        "Failed to load storefront search results",
+        "Search is temporarily unavailable",
+    );
+    let unavailable_body = t(
+        locale.as_deref(),
+        "search.error.tryAgain",
+        "Try again in a moment.",
     );
     let route_filters = core::parse_search_route_filters(core::SearchRouteFilterQuery {
         channel_id: read_route_query_value(&route_context, "channel_id"),
@@ -147,7 +152,9 @@ pub fn SearchView(
                         request.filters,
                     )
                     .await
-                    .map(Some),
+                    .map(Some)
+                    // Do not serialize internal transport errors into the hydrated resource.
+                    .map_err(|_| ()),
                     None => Ok(None),
                 }
             }
@@ -285,7 +292,8 @@ pub fn SearchView(
                         let query = query_for_view.clone();
                         let preset_key = preset_for_view.clone();
                         let empty_results = empty_results.clone();
-                        let load_results_error = load_results_error.clone();
+                        let unavailable_title = unavailable_title.clone();
+                        let unavailable_body = unavailable_body.clone();
                         Suspend::new(async move {
                             match results.await {
                                 Ok(Some(payload)) => view! {
@@ -294,9 +302,10 @@ pub fn SearchView(
                                 Ok(None) => view! {
                                     <EmptyState state=empty_results.clone() />
                                 }.into_any(),
-                                Err(err) => view! {
-                                    <div class="rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-                                        {core::error_with_context(load_results_error.as_str(), &err.to_string())}
+                                Err(()) => view! {
+                                    <div role="alert" class="rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                                        <p class="font-semibold">{unavailable_title}</p>
+                                        <p>{unavailable_body}</p>
                                     </div>
                                 }.into_any(),
                             }

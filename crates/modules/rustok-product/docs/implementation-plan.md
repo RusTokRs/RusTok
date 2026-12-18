@@ -2780,6 +2780,22 @@ unscoped USD 25 price and Product/SKU revisions do not change; the deleted
 Beta corpus stays empty. These are local Outbox and exact ranked-read
 checks, not mounted storefront or external broker evidence.
 
+### Ranked Search: durable SKU axis replacement
+
+The PostgreSQL regression changes the stocked red SKU from Small to Large
+through the Product owner command with its current Variant revision.
+A write using the former revision is rejected. While the receiver is stopped,
+both locale copies retain Small and exact ranked Search rejects their stale
+coverage. A recreated local relay and listener acknowledge the pending
+`variant.updated` row and replace the terms in both copies. The red/Small
+filter then has no matches and the size facet offers Large; red/Large
+finds the same priced and stocked SKU.
+
+Changing the SKU back to Small and replaying the original move preserves
+the current terms, result and facet. The deleted Beta scope stays empty.
+This verifies local Outbox delivery for Variant axis updates, not schema-wide
+reconfiguration, external broker recovery, or public serving.
+
 ### Ranked Search: Channel owner lifecycle deliveries
 
 The opt-in Search listener consumes sealed SalesChannel refresh notifications.

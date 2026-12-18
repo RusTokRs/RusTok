@@ -660,3 +660,8 @@ Forum-loadingHistoricalQuote = Загрузка исторической цит�
 Forum-historicalQuoteUnavailable = Историческая цитата недоступна
 
 SectionIndex-languages = Доступные языки
+
+Search-unavailableTitle = Поиск временно недоступен
+Search-unavailableBody = Попробуйте ещё раз чуть позже.
+Search-loading = Идёт поиск…
+Search-noResults = Ничего не найдено

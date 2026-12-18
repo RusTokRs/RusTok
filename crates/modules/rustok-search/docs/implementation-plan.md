@@ -1256,3 +1256,75 @@ passed through the local PostgreSQL Outbox and recreated Search listener.
 During a receiver outage, ranked reads excluded withdrawn Products and
 refused missing republished copies. Acknowledged delivery and replay of the
 older stored withdrawal converged to the current two-locale corpus.
+
+#### Preserve exact-search failure at the storefront boundary
+
+The private named query now returns distinct typed failures for Product
+scope overflow, SKU overflow, deadline expiry and stale/missing copies.
+The embedded Distribution path preserves those failures instead of encoding
+them in external-error strings. An invalid request, denial, owner error or
+database failure remains separate from the four cases; an exact zero-match
+query still returns a successful result with zero hits.
+
+The planned Next and Leptos adapters must render an unavailable state, not
+a no-results state, when an exact response cannot be produced. Neither
+overflow, timeout nor stale-copy failure may return partial hits, counts or
+facets, switch to the ordinary corpus, or retry at the larger internal cap.
+A budget failure is not reduced by a smaller result page or different text:
+the budget covers the full authorized Channel/locale candidate set. A
+larger public catalog needs a separately proven complete serving path.
+No public route, client contract or limit is changed here.
+
+Local PostgreSQL verifies that 513 visible Products refuse the default
+scope even for a no-match query and a later page; a 513-Product tenant
+with only 19 visible in the requested Channel can still return an exact
+result. The trusted extended scope succeeds at 1,024 and refuses at
+1,025. A missing last copy returns the separate stale-projection failure.
+
+The existing storefront results panels now render a localized unavailable
+alert for rejected result requests. Next clears the previous snapshot on
+submission and keeps only the newest response; neither partial GraphQL data
+nor old counts/facets survive failure. Leptos renders the alert without
+putting transport diagnostics in the serialized result resource. A successful
+zero-match response stays distinct in both clients.
+
+The mounted Next route passed Chromium against a local fixture: a delayed
+older response could not replace the latest request, a budget-error response
+carrying partial data rendered no hits, counts or facets, and a later
+successful zero-match response rendered the empty state. The Leptos package
+passed its 21 local tests. A separate local SSR host rendered the real
+`SearchView` through its selected GraphQL transport at
+`/{locale}/modules/search`. Chromium with JavaScript disabled verified the
+normal result, a GraphQL budget error carrying partial data, and a successful
+zero-match response in English and Russian. The error rendered a localized
+alert without items, facets, or raw diagnostics in the document. The English
+case exercised a normal GET form submission on that route.
+
+This exercises the mounted Leptos UI with a fixture, not the full
+`apps/storefront` native server composition or a live catalog query. Neither
+browser check connects the private named query to the public GraphQL or
+native route.
+
+#### Rehearse one explicit embedded Product scope
+
+Distribution has an internal, catalog-only entry for a single host-selected
+tenant/Channel/locale scope. Missing opt-in at the composition boundary
+means disabled. The request uses the existing host Channel authority and
+must match the selected tenant, Channel UUID, slug and effective locale.
+The operation does not accept those selectors, a trusted cohort, a larger
+budget, or a selected price list from its input. Inside the exact read the
+live Channel/Commerce and Product checks still apply. The pilot uses the
+ordinary complete bound, a five-second deadline and the same typed errors;
+it does not retry on the ordinary Search corpus.
+
+This is not a GraphQL or native storefront binding. Before exposing a
+catalog-only entry, both transports must share the storefront audience
+policy, return only approved result fields, and preserve failure without
+partial results. Ordinary mixed-source Search must remain separate.
+
+The PostgreSQL catalog regression exercised this internal entry: off by
+default, mismatch of tenant, Channel ID, slug or locale, incomplete Channel
+context, one matching Product and its axis facet, exact zero matches, a
+missing copy, and budget refusal at 513 visible Products even on a later
+page for text with no matches. The projection-writer verifier and all 17
+Search UI boundary fixtures also passed.

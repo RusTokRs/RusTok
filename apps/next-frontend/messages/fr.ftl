@@ -650,3 +650,8 @@ Forum-loadingHistoricalQuote = Chargement de la citation historique…
 Forum-historicalQuoteUnavailable = Citation historique indisponible
 
 SectionIndex-languages = Langues disponibles
+
+Search-unavailableTitle = La recherche est temporairement indisponible
+Search-unavailableBody = Réessayez dans un instant.
+Search-loading = Recherche en cours…
+Search-noResults = Aucun résultat

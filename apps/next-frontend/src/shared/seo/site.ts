@@ -1,4 +1,4 @@
-import { defaultLocale, locales } from "../../i18n";
+import { defaultLocale, locales } from "../../i18n-config";
 
 const FALLBACK_SITE_URL = "http://localhost:3000";
 

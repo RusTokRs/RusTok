@@ -1,6 +1,7 @@
 search-badge = search
 search-error-loadPresets = Не удалось загрузить пресеты
-search-error-loadResults = Не удалось загрузить storefront-результаты поиска
+search-error-loadResults = Поиск временно недоступен
+search-error-tryAgain = Попробуйте ещё раз чуть позже.
 search-error-loadSuggestions = Не удалось загрузить поисковые подсказки
 search-features-engineBody = Storefront использует публичную published-only search surface на базе PostgreSQL FTS.
 search-features-engineTitle = Движок

@@ -320,7 +320,8 @@ impl PgSearchEngine {
 mod named_product;
 pub use named_product::{
     MAX_NAMED_PRODUCT_SEARCH_CANDIDATES, MAX_NAMED_PRODUCT_SEARCH_VARIANTS,
-    NamedProductSearchAdmission, NamedProductSearchCandidates, NamedProductSearchInput,
+    NamedProductSearchAdmission, NamedProductSearchCandidates, NamedProductSearchError,
+    NamedProductSearchInput,
 };
 
 #[async_trait]

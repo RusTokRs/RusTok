@@ -18,7 +18,7 @@ use rustok_product::{CatalogService, ProductSearchVariantCommerceFacts};
 use rustok_product_ports::{ProductVariantAxisSelection, VariantAxisValueInput};
 use rustok_search::{
     SearchResult,
-    pg_engine::{MAX_NAMED_PRODUCT_SEARCH_VARIANTS, NamedProductSearchAdmission, NamedProductSearchInput, PgSearchEngine},
+    pg_engine::{MAX_NAMED_PRODUCT_SEARCH_VARIANTS, NamedProductSearchAdmission, NamedProductSearchError, NamedProductSearchInput, PgSearchEngine},
 };
 use rustok_search::product_channel_projection::{
     NamedProductSearchEventListener, ProductChannelDocumentFuture, ProductChannelPageFuture,
@@ -30,6 +30,14 @@ use rustok_search::product_channel_projection::{
 };
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
+
+mod pilot;
+pub use pilot::{ProductSearchPilotQuery, search_pilot_product_catalog};
+mod storefront;
+pub use storefront::{
+    StorefrontProductSearchItem, StorefrontProductSearchPage, StorefrontProductSearchUnavailable,
+    search_storefront_product_pilot,
+};
 
 type ChannelPort = Arc<dyn ChannelPublicModuleTransactionReadPort>;
 
@@ -214,7 +222,7 @@ pub async fn search_named_product_catalog(
     channel_id: Uuid,
     input: NamedProductSearchInput,
     mut commerce: NamedProductCommerceFilter,
-) -> Result<SearchResult> {
+) -> std::result::Result<SearchResult, NamedProductSearchError> {
     let scope = scope_from(&context, channel_id)?;
     commerce.validate()?;
     let selection = ProductVariantAxisSelection::try_from(input.axis_pairs.iter()
@@ -247,7 +255,7 @@ pub async fn search_named_product_catalog(
             if axes.products.values().map(|entry| entry.variants.len()).sum::<usize>()
                 > MAX_NAMED_PRODUCT_SEARCH_VARIANTS
             {
-                return Err(Error::External("Named Product Search exceeds the SKU read budget".into()));
+                return Err(NamedProductSearchError::SkuBudgetExceeded);
             }
             let profile_enabled = tracing::enabled!(target: "rustok_search::named_product_profile", tracing::Level::DEBUG);
             let quote_started = profile_enabled.then(std::time::Instant::now);
@@ -305,7 +313,7 @@ pub async fn search_named_product_catalog(
                     "Named Product Search owner batch");
             }
             if !copies.keys().eq(axes.products.keys()) {
-                return Err(invalid());
+                return Err(invalid().into());
             }
             for (id, copy) in copies {
                 let witness = axes.products.get(&id).ok_or_else(invalid)?;
@@ -313,7 +321,7 @@ pub async fn search_named_product_catalog(
                     let facts = copy.variant_commerce();
                     let ids: BTreeSet<_> = facts.iter().map(|sku| sku.variant_id).collect();
                     if facts.len() != ids.len() || !ids.iter().eq(witness.variants.keys()) {
-                        return Err(invalid());
+                        return Err(invalid().into());
                     }
                     let mut matching = BTreeSet::new();
                     for sku in facts {
@@ -330,7 +338,7 @@ pub async fn search_named_product_catalog(
     });
     tokio::time::timeout(Duration::from_millis(deadline.min(30_000)), read)
         .await
-        .map_err(|_| Error::External("Named Product Search read deadline exceeded".into()))?
+        .map_err(|_| NamedProductSearchError::DeadlineExceeded)?
 }
 
 #[derive(Clone, Copy)]
