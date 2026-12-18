@@ -412,9 +412,13 @@ export async function fetchBlogRssPosts(
   return posts;
 }
 
+export interface BlogEditorialPost extends Omit<BlogPostSummary, "authorProfile"> {
+  authorProfile?: Pick<BlogPostAuthorProfile, "displayName"> | null;
+}
+
 export interface BlogEditorialFeed {
-  featured: BlogPostSummary | null;
-  latest: BlogPostSummary[];
+  featured: BlogEditorialPost | null;
+  latest: BlogEditorialPost[];
 }
 
 export async function fetchBlogEditorialFeed(
@@ -438,6 +442,7 @@ export async function fetchBlogEditorialFeed(
       }
       fragment EditorialPost on GqlPostListItem {
         id title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt effectiveLocale
+        authorProfile { displayName }
       }
     `,
     variables: { locale, featuredPinnedOnly, featuredSlug, includeLatest, latestCategoryId },

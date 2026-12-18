@@ -1,7 +1,7 @@
 import { getTranslations } from "@rustok/next-fluent/server";
 import Image from "next/image";
 import Link from "@/shared/locale/shopper-navigation";
-import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogPostSummary, BlogTagDirectoryEntry } from "../api/posts";
+import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogEditorialPost, BlogTagDirectoryEntry } from "../api/posts";
 import { blogFeedHref } from "../utils/feed";
 import { formatBlogPublicationDate } from "../utils/publication-date";
 import { blogCategoryArchiveHref, blogEditorialCategoryHref, blogLayoutHref } from "../utils/layout";
@@ -85,9 +85,10 @@ export async function BlogEditorialRss({ locale }: { locale: string }) {
 }
 
 function EditorialCard({ post, locale, indexHref, featured = false }: {
-  post: BlogPostSummary; locale: string; indexHref: string; featured?: boolean;
+  post: BlogEditorialPost; locale: string; indexHref: string; featured?: boolean;
 }) {
   const href = post.slug ? `/${locale}/blog/${encodeURIComponent(post.slug)}` : null;
+  const author = post.authorProfile?.displayName.trim();
   const publishedDate = formatBlogPublicationDate(post.publishedAt, locale);
   return (
     <article className={featured && post.featuredImageUrl
@@ -111,10 +112,11 @@ function EditorialCard({ post, locale, indexHref, featured = false }: {
         <h3 className={featured ? "text-3xl font-bold tracking-tight" : "text-lg font-semibold"}>
           {href ? <Link href={href} className="hover:underline">{post.title}</Link> : post.title}
         </h3>
-        {publishedDate && (
-          <time dateTime={publishedDate.dateTime} lang={locale} className="block text-xs text-muted-foreground">
-            {publishedDate.label}
-          </time>
+        {(author || publishedDate) && (
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {author && <span className="font-medium text-foreground">{author}</span>}
+            {publishedDate && <time dateTime={publishedDate.dateTime} lang={locale}>{publishedDate.label}</time>}
+          </div>
         )}
         {post.excerpt && <p className="line-clamp-3 text-sm leading-relaxed text-muted-foreground">{post.excerpt}</p>}
       </div>

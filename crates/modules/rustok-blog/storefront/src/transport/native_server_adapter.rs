@@ -353,9 +353,22 @@ pub(super) async fn read_editorial_feed(
         )
         .await
         .map_err(public_blog_error)?;
+    let reader = host.shared_get::<Arc<dyn rustok_profiles_ports::ProfileSummaryReader>>();
+    let authors = rustok_blog::read_public_editorial_authors(
+        reader.as_deref(),
+        tenant.id,
+        feed.featured.iter().chain(&feed.latest).map(|post| post.author_id),
+        locale,
+        &tenant.default_locale,
+    )
+    .await;
+    let map_card = |post: rustok_blog::PostSummary| {
+        let profile = authors.get(&post.author_id).cloned().map(map_author_profile);
+        map_editorial_post(post, profile)
+    };
     Ok(crate::core::editorial::EditorialPage {
-        featured: feed.featured.map(map_editorial_post),
-        latest: feed.latest.into_iter().map(map_editorial_post).collect(),
+        featured: feed.featured.map(&map_card),
+        latest: feed.latest.into_iter().map(map_card).collect(),
     })
 }
 
@@ -663,19 +676,19 @@ async fn load_author_profiles(
 
     summaries
         .into_iter()
-        .map(|(id, profile)| {
-            (
-                id,
-                BlogPostAuthorProfile {
-                    user_id: profile.user_id.to_string(),
-                    handle: profile.handle,
-                    display_name: profile.display_name,
-                    tags: profile.tags,
-                    avatar_media_id: profile.avatar_media_id.map(|id| id.to_string()),
-                },
-            )
-        })
+        .map(|(id, profile)| (id, map_author_profile(profile)))
         .collect()
+}
+
+#[cfg(feature = "ssr")]
+fn map_author_profile(profile: rustok_profiles_ports::ProfileSummary) -> BlogPostAuthorProfile {
+    BlogPostAuthorProfile {
+        user_id: profile.user_id.to_string(),
+        handle: profile.handle,
+        display_name: profile.display_name,
+        tags: profile.tags,
+        avatar_media_id: profile.avatar_media_id.map(|id| id.to_string()),
+    }
 }
 
 #[cfg(feature = "ssr")]
@@ -856,9 +869,12 @@ fn map_comment_list_item(comment: rustok_blog::CommentListItem) -> BlogCommentLi
 }
 
 #[cfg(feature = "ssr")]
-fn map_editorial_post(post: rustok_blog::PostSummary) -> BlogPostListItem {
+fn map_editorial_post(
+    post: rustok_blog::PostSummary,
+    author_profile: Option<BlogPostAuthorProfile>,
+) -> BlogPostListItem {
     let published_at = post.published_at.as_ref().map(|instant| instant.to_rfc3339());
-    let mut item = map_post_list_item(post, None);
+    let mut item = map_post_list_item(post, author_profile);
     item.published_at = published_at;
     item
 }

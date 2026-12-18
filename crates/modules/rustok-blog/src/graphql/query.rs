@@ -560,9 +560,21 @@ impl BlogQuery {
             )
             .await
             .map_err(crate::error::public::to_graphql_error)?;
+        let authors = crate::read_public_editorial_authors(
+            runtime.profile_summary_reader().map(|reader| reader.as_ref()),
+            tenant_id,
+            feed.featured.iter().chain(&feed.latest).map(|post| post.author_id),
+            &locale,
+            &tenant.default_locale,
+        )
+        .await;
+        let map_card = |post: crate::PostSummary| {
+            let profile = authors.get(&post.author_id).cloned().map(Into::into);
+            map_post_list_item(post, profile)
+        };
         Ok(GqlPublicEditorialFeed {
-            featured: feed.featured.map(Into::into),
-            latest: feed.latest.into_iter().map(Into::into).collect(),
+            featured: feed.featured.map(&map_card),
+            latest: feed.latest.into_iter().map(map_card).collect(),
         })
     }
 

@@ -462,7 +462,9 @@ does not fall back to all posts. When the public feed confirms the selected
 category has an article on the current channel, **All articles in this category**
 opens its standard archive. The category labels on editorial cards also open
 the matching archive for each article. The cards show the first publication
-date in the page language, using the UTC calendar day. The embedded and
+date in the page language, using the UTC calendar day, and author names from
+public profiles. Private or unavailable profiles do not hide the article.
+The embedded and
 standalone search forms still
 search the whole Blog. From an article, **Back to all articles** opens the
 archive on the locale's configured Blog index. Article URLs stay unchanged.

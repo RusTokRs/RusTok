@@ -296,6 +296,8 @@ fn EditorialCard(
     let category_href = post.category_id.as_deref()
         .filter(|id| !id.is_empty())
         .map(|id| core::editorial::category_href(&index_href, id));
+    let author = post.author_profile.map(|profile| profile.display_name)
+        .filter(|name| !name.trim().is_empty());
     let publication_date = post.published_at.and_then(|date_time| {
         core::editorial::format_publication_date(&date_time, &locale)
             .map(|label| (date_time, label))
@@ -326,8 +328,13 @@ fn EditorialCard(
                         None => post.title.into_any(),
                     }}
                 </h3>
-                {publication_date.map(|(date_time, label)| view! {
-                    <time datetime=date_time lang=locale class="block text-xs text-muted-foreground">{label}</time>
+                {(author.is_some() || publication_date.is_some()).then(|| view! {
+                    <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        {author.map(|name| view! { <span class="font-medium text-foreground">{name}</span> })}
+                        {publication_date.map(|(date_time, label)| view! {
+                            <time datetime=date_time lang=locale>{label}</time>
+                        })}
+                    </div>
                 })}
                 {post.excerpt.map(|excerpt| view! {
                     <p class="line-clamp-3 text-sm leading-relaxed text-muted-foreground">{excerpt}</p>
