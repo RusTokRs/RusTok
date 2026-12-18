@@ -1640,7 +1640,15 @@ fn rest_router(
     auth: AuthContext,
     fulfillment_port: Arc<dyn FulfillmentReadPort>,
 ) -> Router {
-    rustok_commerce::controllers::axum_router(&host_runtime(db, fulfillment_port))
+    rest_router_with_host(&host_runtime(db, fulfillment_port), tenant, auth)
+}
+
+fn rest_router_with_host(
+    host: &HostRuntimeContext,
+    tenant: TenantContext,
+    auth: AuthContext,
+) -> Router {
+    rustok_commerce::controllers::axum_router(host)
         .expect("commerce HTTP runtime should compose")
         .layer(Extension(AuthContextExtension(auth)))
         .layer(Extension(TenantContextExtension(tenant)))
@@ -2040,8 +2048,42 @@ async fn admin_rest_fulfillment_list_preserves_typed_errors_and_request_context(
     }
 }
 
+#[derive(Default)]
+struct RejectReturnRefund(Mutex<Vec<(PortContext, rustok_payment::CreateAdminRefundRequest)>>);
+
+#[async_trait]
+impl rustok_payment::PaymentAdminRefundCommandPort for RejectReturnRefund {
+    async fn create_refund(
+        &self,
+        context: PortContext,
+        request: rustok_payment::CreateAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        self.0.lock().unwrap().push((context, request));
+        Err(PortError::conflict(
+            "payment.refund_reserved_reconciliation_required",
+            OWNER_SENTINEL,
+        ))
+    }
+
+    async fn complete_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CompleteAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("return decision must not complete the Payment refund directly")
+    }
+
+    async fn cancel_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CancelAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("return decision must not cancel the Payment refund")
+    }
+}
+
 #[tokio::test]
-async fn return_refund_stops_on_unavailable_or_incomplete_selected_shipment_history() {
+async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_legacy_refund() {
     use rustok_payment::{
         PaymentService,
         dto::{AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput},
@@ -2139,6 +2181,23 @@ async fn return_refund_stops_on_unavailable_or_incomplete_selected_shipment_hist
                 OWNER_SENTINEL,
             ))
         });
+        let rest_request = || {
+            Request::builder()
+                        .method("POST")
+                        .uri(format!("/admin/orders/{order_id}/returns/decision"))
+                        .header("Content-Type", "application/json")
+                        .header("X-Tenant-ID", tenant_id.to_string())
+                        .header("Idempotency-Key", "return-selected-shipment-owner")
+                        .body(Body::from(json!({
+                            "return_request": {"metadata": {}, "items": [{"line_item_id": line, "quantity": 1, "metadata": {}}]},
+                            "decision": {
+                                "action": "refund",
+                                "metadata": {},
+                                "refund": {"payment_collection_id": collection_id, "metadata": {}},
+                            },
+                        }).to_string()))
+                        .unwrap()
+        };
         if use_graphql {
             let response = graphql_schema(
                 &db, tenant.clone(), request_context(tenant_id), auth.clone(), port.clone(),
@@ -2159,23 +2218,7 @@ async fn return_refund_stops_on_unavailable_or_incomplete_selected_shipment_hist
             assert!(!response.errors[0].message.contains(OWNER_SENTINEL));
         } else {
             let response = rest_router(&db, tenant.clone(), auth.clone(), port.clone())
-                .oneshot(
-                    Request::builder()
-                        .method("POST")
-                        .uri(format!("/admin/orders/{order_id}/returns/decision"))
-                        .header("Content-Type", "application/json")
-                        .header("X-Tenant-ID", tenant_id.to_string())
-                        .header("Idempotency-Key", "return-selected-shipment-owner")
-                        .body(Body::from(json!({
-                            "return_request": {"metadata": {}, "items": [{"line_item_id": line, "quantity": 1, "metadata": {}}]},
-                            "decision": {
-                                "action": "refund",
-                                "metadata": {},
-                                "refund": {"payment_collection_id": collection_id, "metadata": {}},
-                            },
-                        }).to_string()))
-                        .unwrap(),
-                )
+                .oneshot(rest_request())
                 .await
                 .unwrap();
             let status = response.status();
@@ -2220,6 +2263,106 @@ async fn return_refund_stops_on_unavailable_or_incomplete_selected_shipment_hist
             .unwrap();
         assert_eq!(total, 1);
         assert_eq!(returns[0].status, "pending");
+
+        if !use_graphql {
+            let return_id = returns[0].id;
+            let selected = Arc::new(RejectReturnRefund::default());
+            let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+                .with_shared_value(rustok_payment::PaymentAdminRefundCommandRuntime::new(
+                    selected.clone(),
+                ));
+            let response = rest_router_with_host(&host, tenant.clone(), auth.clone())
+                .oneshot(rest_request())
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(
+                status,
+                StatusCode::CONFLICT,
+                "{}",
+                String::from_utf8_lossy(&body)
+            );
+            let payload: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                payload["code"],
+                "commerce_admin_refund_reconciliation_required"
+            );
+            assert!(!String::from_utf8_lossy(&body).contains(OWNER_SENTINEL));
+            {
+                let calls = selected.0.lock().unwrap();
+                assert_eq!(calls.len(), 1);
+                let (context, request) = &calls[0];
+                assert_eq!(context.tenant_id, tenant_id.to_string());
+                assert_eq!(context.actor.id, actor.to_string());
+                assert_eq!(
+                    request.creation_key,
+                    format!("order_return:{return_id}:refund")
+                );
+                assert_eq!(
+                    context.idempotency_key.as_deref(),
+                    Some(request.creation_key.as_str())
+                );
+                assert_eq!(request.collection_id, collection_id);
+                assert_eq!(request.input.metadata["order_return_id"], json!(return_id));
+            }
+            assert!(
+                payments
+                    .get_collection(tenant_id, collection_id)
+                    .await
+                    .unwrap()
+                    .refunds
+                    .is_empty()
+            );
+            assert_eq!(
+                orders
+                    .get_return(tenant_id, return_id)
+                    .await
+                    .unwrap()
+                    .status,
+                "pending"
+            );
+
+            let legacy = rustok_commerce::PaymentOrchestrationService::new(db.clone())
+                .create_refund(
+                    tenant_id,
+                    collection_id,
+                    rustok_payment::dto::CreateRefundInput {
+                        amount: order.total_amount,
+                        reason: None,
+                        metadata: json!({"order_return_id": return_id}),
+                    },
+                )
+                .await
+                .unwrap();
+            let response = rest_router(
+                &db,
+                tenant.clone(),
+                auth.clone(),
+                rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+            )
+            .oneshot(rest_request())
+            .await
+            .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(
+                status,
+                StatusCode::CREATED,
+                "{}",
+                String::from_utf8_lossy(&body)
+            );
+            let payload: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(payload["order_return"]["id"], json!(return_id));
+            assert_eq!(payload["order_return"]["status"], "completed");
+            assert_eq!(payload["refund"]["id"], json!(legacy.id));
+            let after = payments
+                .get_collection(tenant_id, collection_id)
+                .await
+                .unwrap();
+            assert_eq!(after.refunds.len(), 1);
+            assert_eq!(after.refunds[0].id, legacy.id);
+        }
     }
 }
 

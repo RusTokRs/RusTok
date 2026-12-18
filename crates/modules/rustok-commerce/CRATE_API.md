@@ -250,7 +250,11 @@ REST and GraphQL refund decisions read shipments through the selected
 pages, foreign projections and mismatched child identities fail without a local
 read fallback. A rejected decision can leave an existing draft return; it does
 not move money or complete that return. Legacy orders with a verified empty
-shipment history retain their previous treatment.
+shipment history retain their previous treatment. The refund command also uses the
+host-selected `PaymentAdminRefundCommandPort`; the existing
+`order_return:{return_id}:refund` key is preserved. Commerce only completes the
+return when the command reply matches the tenant, collection, return, amount,
+and currency.
 
 ## Fulfillment local recovery
 

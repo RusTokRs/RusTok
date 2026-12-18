@@ -736,11 +736,11 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> crate::ReturnDecisionOwnerOrchestrationService {
-    let service = match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+    match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => crate::ReturnDecisionOwnerOrchestrationService::new(
-            db,
             runtime.order_post_order_command_runtime().command_port(),
             runtime.payment_read_runtime().admin_read_port(),
+            runtime.payment_command_runtime().refund_command_port(),
             runtime.fulfillment_lifecycle_read_runtime().fulfillment_read_port(),
         )
         .with_order_read_port(runtime.order_read_runtime().order_read_port()),
@@ -749,15 +749,14 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
                 OrderPostOrderCommandRuntime::in_process(db.clone(), event_bus.clone());
             let payment_runtime = CommercePaymentReadRuntime::in_process(db.clone());
             crate::ReturnDecisionOwnerOrchestrationService::new(
-                db.clone(),
                 order_runtime.command_port(),
                 payment_runtime.admin_read_port(),
+                payment_command_runtime_from_context(ctx, db.clone()).refund_command_port(),
                 rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
             )
             .with_order_read_port(in_process_order_read_port(db, event_bus))
         }
-    };
-    service.with_payment_provider_registry(payment_provider_registry_from_context(ctx))
+    }
 }
 
 pub(crate) fn order_change_orchestration_from_context(

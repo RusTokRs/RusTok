@@ -253,7 +253,7 @@ fn map_payment_read_error(
     HttpError::new(status, code, message).with_retryable(error.retryable)
 }
 
-fn map_payment_command_error(
+pub(super) fn map_payment_command_error(
     tenant_id: Uuid,
     actor_id: Uuid,
     collection_id: Uuid,
