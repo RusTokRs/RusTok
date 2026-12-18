@@ -27,3 +27,20 @@ provider contract. It applies to single and swept admin compensation and staged
 storefront recovery. No schema change or connector is required. Superseded
 source-review evidence for the former snapshot/release adapters is historical;
 the mounted compensation integration tests exercise the current contract.
+
+### PostgreSQL regression
+
+The opt-in mounted HTTP test uses PostgreSQL with Cart, Payment, Order, and
+Outbox migrations and fixture tables for the Commerce journals. It interrupts
+compensation after the test Payment provider records cancellation, retries after
+the lease expires, and forces a Cart write failure. The checkout remains
+retryable with the guest Cart locked and no closed-admission event. The sweep
+then releases Cart and publishes exactly one closed-admission event, without a
+second Payment cancellation or weakening the buyer's guest-token requirement.
+The fixture uses a digital order and does not exercise stock release.
+
+```bash
+RUSTOK_COMMERCE_TEST_POSTGRES_URL='<disposable PostgreSQL URL>' \
+  cargo test --locked -p rustok-commerce --test fulfillment_read_port_failure_contract \
+  postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_cart_settlement -- --ignored
+```

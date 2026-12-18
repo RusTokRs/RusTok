@@ -126,9 +126,39 @@ enum CartFixture {
 async fn build_fixture(cart_fixture: CartFixture) -> CompensationFixture {
     let db = setup_test_db().await;
     support::ensure_commerce_schema_with_outbox(&db).await;
+    build_fixture_on_db(db, cart_fixture).await
+}
+
+async fn build_fixture_on_db(
+    db: DatabaseConnection,
+    cart_fixture: CartFixture,
+) -> CompensationFixture {
     let tenant = Uuid::new_v4();
     let actor = Uuid::new_v4();
-    seed_tenant(&db, tenant).await;
+    if db.get_database_backend() == DatabaseBackend::Postgres {
+        let mut active = rustok_tenant::entities::tenant::ActiveModel::new(
+            "Checkout recovery",
+            &format!("checkout-recovery-{tenant}"),
+        );
+        active.id = Set(tenant);
+        active.default_locale = Set("ru-RU".into());
+        active.insert(&db).await.unwrap();
+        let now = chrono::Utc::now().fixed_offset();
+        rustok_tenant::entities::tenant_module::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(tenant),
+            module_slug: Set("commerce".into()),
+            enabled: Set(Some(true)),
+            settings: Set(json!({})),
+            created_at: Set(now),
+            updated_at: Set(now),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+    } else {
+        seed_tenant(&db, tenant).await;
+    }
     let events = support::outbox_event_bus(&db);
     let order_owner = OrderService::new(db.clone(), events.clone());
     let id = Uuid::new_v4();
@@ -855,12 +885,111 @@ impl CheckoutOrderCompensationPort for PauseBeforeOrder {
 
 #[tokio::test]
 async fn mounted_checkout_compensation_recovers_customer_cart_after_interruption() {
-    assert_interrupted_compensation(CartFixture::Customer).await;
+    assert_interrupted_compensation(build_fixture(CartFixture::Customer).await).await;
 }
 
 #[tokio::test]
 async fn mounted_checkout_compensation_recovers_guest_cart_through_sweep_after_interruption() {
-    assert_interrupted_compensation(CartFixture::Guest).await;
+    assert_interrupted_compensation(build_fixture(CartFixture::Guest).await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL via RUSTOK_COMMERCE_TEST_POSTGRES_URL"]
+async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_cart_settlement() {
+    use sea_orm::{ConnectOptions, Database, Schema};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+    let url = std::env::var("RUSTOK_COMMERCE_TEST_POSTGRES_URL").expect("PostgreSQL test URL");
+    let admin = Database::connect(url.clone()).await.unwrap();
+    assert_eq!(admin.get_database_backend(), DatabaseBackend::Postgres);
+    let schema_name = format!("guest_checkout_compensation_{}", Uuid::new_v4().simple());
+    admin
+        .execute_unprepared(&format!("CREATE SCHEMA {schema_name}"))
+        .await
+        .unwrap();
+
+    let mut options = ConnectOptions::new(url);
+    options
+        .max_connections(4)
+        .set_schema_search_path(&schema_name);
+    let result = tokio::spawn(async move {
+        let db = Database::connect(options).await.unwrap();
+        let manager = SchemaManager::new(&db);
+        let schema = Schema::new(DatabaseBackend::Postgres);
+        rustok_outbox::SysEventsMigration
+            .up(&manager)
+            .await
+            .unwrap();
+        for migration in rustok_cart::migrations::migrations()
+            .into_iter()
+            .chain(rustok_order::migrations::migrations())
+            .chain(rustok_payment::migrations::migrations())
+            .chain(
+                rustok_commerce::migrations::migrations()
+                    .into_iter()
+                    .filter(|migration| {
+                        migration.name() == "m20260316_000005_create_order_field_definitions"
+                    }),
+            )
+        {
+            migration
+                .up(&manager)
+                .await
+                .unwrap_or_else(|error| panic!("{}: {error}", migration.name()));
+        }
+        // Install the mounted route's tenant fixtures and three journal tables
+        // from their owner entities, like the SQLite host fixture. The digital
+        // order has no stock reservations; physical inventory triggers are out of scope.
+        for table in [
+            schema.create_table_from_entity(rustok_tenant::entities::tenant::Entity),
+            schema.create_table_from_entity(rustok_tenant::entities::tenant_module::Entity),
+            schema.create_table_from_entity(checkout_operation::Entity),
+            schema.create_table_from_entity(rustok_commerce::entities::checkout_order_plan::Entity),
+            schema.create_table_from_entity(
+                rustok_commerce::entities::checkout_inventory_reservation::Entity,
+            ),
+        ] {
+            manager.create_table(table).await.unwrap();
+        }
+        let fixture = build_fixture_on_db(db, CartFixture::Guest).await;
+        assert_interrupted_compensation(fixture).await;
+    })
+    .await;
+    admin
+        .execute_unprepared(&format!("DROP SCHEMA {schema_name} CASCADE"))
+        .await
+        .unwrap();
+    result.unwrap();
+}
+
+async fn closed_admission_count(fixture: &CompensationFixture) -> usize {
+    use rustok_events::{
+        CHECKOUT_OPERATION_ADMISSION_CHANGED_EVENT_TYPE, CheckoutOperationEvent,
+        ContractEventEnvelope, ContractEventPayload,
+    };
+
+    rustok_outbox::SysEvents::find()
+        .all(&fixture.db)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| {
+            event.tenant_id == Some(fixture.operation.tenant_id)
+                && event.event_type == CHECKOUT_OPERATION_ADMISSION_CHANGED_EVENT_TYPE
+        })
+        .filter(|row| {
+            let envelope = serde_json::from_value::<ContractEventEnvelope>(row.payload.clone())
+                .expect("checkout admission event should have a typed payload");
+            matches!(
+                envelope.into_payload().expect("stored admission event must validate"),
+                ContractEventPayload::CheckoutOperation(CheckoutOperationEvent::AdmissionChanged {
+                    operation_id,
+                    ref admission,
+                    ..
+                }) if operation_id == fixture.operation.id && admission == "closed"
+            )
+        })
+        .count()
 }
 
 async fn assert_guest_token_still_required(fixture: &CompensationFixture) {
@@ -907,13 +1036,12 @@ async fn assert_guest_token_still_required(fixture: &CompensationFixture) {
     assert_eq!(allowed.metadata, json!({}));
 }
 
-async fn assert_interrupted_compensation(cart_fixture: CartFixture) {
+async fn assert_interrupted_compensation(fixture: CompensationFixture) {
     use rustok_cart::entities::cart;
     use rustok_payment::{
         InProcessCheckoutPaymentCompensationPort, PaymentProviderOperationJournal,
     };
 
-    let fixture = build_fixture(cart_fixture).await;
     assert_guest_token_still_required(&fixture).await;
     seed_committed_provider_authorization(&fixture).await;
     let tenant = fixture.operation.tenant_id;
@@ -998,14 +1126,27 @@ async fn assert_interrupted_compensation(cart_fixture: CartFixture) {
     .update(&fixture.db)
     .await
     .unwrap();
+    assert_eq!(closed_admission_count(&fixture).await, 0);
     let attempts_before_success = if fixture.guest_token.is_some() {
+        let failure_trigger = match fixture.db.get_database_backend() {
+            DatabaseBackend::Postgres => {
+                "CREATE FUNCTION reject_guest_cart_settlement() RETURNS trigger LANGUAGE plpgsql AS $$
+                     BEGIN RAISE EXCEPTION 'simulated Cart settlement failure'; END;
+                 $$;
+                 CREATE TRIGGER fail_guest_cart_settlement AFTER UPDATE OF status ON carts
+                 FOR EACH ROW WHEN (OLD.status = 'checking_out' AND NEW.status = 'active')
+                 EXECUTE FUNCTION reject_guest_cart_settlement();"
+            }
+            DatabaseBackend::Sqlite => {
+                "CREATE TRIGGER fail_guest_cart_settlement AFTER UPDATE OF status ON carts
+                 WHEN OLD.status = 'checking_out' AND NEW.status = 'active'
+                 BEGIN SELECT RAISE(ABORT, 'simulated Cart settlement failure'); END;"
+            }
+            backend => panic!("unexpected test backend {backend:?}"),
+        };
         fixture
             .db
-            .execute_unprepared(
-                "CREATE TRIGGER fail_guest_cart_settlement AFTER UPDATE OF status ON carts
-             WHEN OLD.status = 'checking_out' AND NEW.status = 'active'
-             BEGIN SELECT RAISE(ABORT, 'simulated Cart settlement failure'); END;",
-            )
+            .execute_unprepared(failure_trigger)
             .await
             .unwrap();
         let (status, body) =
@@ -1014,16 +1155,39 @@ async fn assert_interrupted_compensation(cart_fixture: CartFixture) {
         assert_eq!(body["code"], "checkout_compensation_pending");
         let retained = fixture.operation().await;
         assert_eq!(retained.status, "compensation_required");
+        assert_eq!(
+            retained.last_error_message.as_deref(),
+            Some(
+                "checkout compensation boundary `release_cart` failed with `cart.checkout_compensation_storage` (retryable=true): Checkout cart settlement was not accepted"
+            )
+        );
+        assert!(
+            !body
+                .to_string()
+                .contains("simulated Cart settlement failure")
+        );
+        assert_eq!(
+            OrderService::new(fixture.db.clone(), events.clone())
+                .get_order(tenant, order_id)
+                .await
+                .unwrap()
+                .status,
+            "cancelled"
+        );
         assert!(retained.completed_at.is_none());
+        assert_eq!(retained.execution_admission, "settling");
+        assert_eq!(retained.admission_epoch, claimed.admission_epoch);
         assert_eq!(read_cart().await.status, "checking_out");
+        assert_eq!(closed_admission_count(&fixture).await, 0);
         // Payment was already committed, whereas Cart and Commerce settlement
         // rolled back together. The sweep can now finish the same operation.
         assert_eq!(provider.0.lock().unwrap().len(), 1);
-        fixture
-            .db
-            .execute_unprepared("DROP TRIGGER fail_guest_cart_settlement")
-            .await
-            .unwrap();
+        let drop_trigger = if fixture.db.get_database_backend() == DatabaseBackend::Postgres {
+            "DROP TRIGGER fail_guest_cart_settlement ON carts"
+        } else {
+            "DROP TRIGGER fail_guest_cart_settlement"
+        };
+        fixture.db.execute_unprepared(drop_trigger).await.unwrap();
         retained.attempt_count
     } else {
         claimed.attempt_count
@@ -1049,6 +1213,9 @@ async fn assert_interrupted_compensation(cart_fixture: CartFixture) {
     assert_eq!(completed.status, "compensated");
     assert_eq!(completed.attempt_count, attempts_before_success + 1);
     assert!(completed.lease_owner.is_none());
+    assert_eq!(completed.execution_admission, "closed");
+    assert_eq!(completed.admission_epoch, claimed.admission_epoch + 1);
+    assert_eq!(closed_admission_count(&fixture).await, 1);
 
     let orders = OrderService::new(fixture.db.clone(), events);
     let order = orders.get_order(tenant, order_id).await.unwrap();
@@ -1062,6 +1229,7 @@ async fn assert_interrupted_compensation(cart_fixture: CartFixture) {
     assert_eq!(body["status"], "compensated");
     assert_eq!(fixture.operation().await, completed);
     assert_eq!(read_cart().await, released_cart);
+    assert_eq!(closed_admission_count(&fixture).await, 1);
     let replayed_order = orders.get_order(tenant, order_id).await.unwrap();
     assert_eq!(replayed_order.updated_at, order.updated_at);
     assert_eq!(
