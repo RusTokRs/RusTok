@@ -1124,30 +1124,11 @@ async fn assert_operator_retry_after_exhaustion(fixture: CompensationFixture) {
             ),
         );
     let operator_retry = |key: &'static str| {
-        let app = fixture.router(&host).layer(Extension(ResolvedRequestLocale {
-            requested_locale: Some("ru-RU".into()),
-            effective_locale: "ru-RU".into(),
-        }));
+        let app = fixture.router(&host);
         async move {
-            let response = app
-                .oneshot(
-                    Request::builder()
-                        .method("POST")
-                        .uri(format!("/admin/checkout-operations/{id}/actions"))
-                        .header("content-type", "application/json")
-                        .header("Idempotency-Key", key)
-                        .body(Body::from(
-                            json!({"action": "retry_compensation", "reason": "Owner binding rechecked"})
-                                .to_string(),
-                        ))
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            let status = response.status();
-            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-            assert_eq!(status, StatusCode::CREATED, "{}", String::from_utf8_lossy(&bytes));
-            serde_json::from_slice::<Value>(&bytes).unwrap()
+            let (status, body) = operator_retry_request(app, id, key, "Owner binding rechecked", None).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            body
         }
     };
     assert!(matches!(
@@ -1217,6 +1198,150 @@ async fn assert_operator_retry_after_exhaustion(fixture: CompensationFixture) {
             .get_cart(tenant, finished.cart_id).await.unwrap().status,
         "active"
     );
+}
+
+async fn operator_retry_request(
+    app: Router,
+    id: Uuid,
+    key: &str,
+    reason: &str,
+    evidence_ref: Option<&str>,
+) -> (StatusCode, Value) {
+    let response = app
+        .layer(Extension(ResolvedRequestLocale {
+            requested_locale: Some("ru-RU".into()),
+            effective_locale: "ru-RU".into(),
+        }))
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/admin/checkout-operations/{id}/actions"))
+                .header("content-type", "application/json")
+                .header("Idempotency-Key", key)
+                .body(Body::from(
+                    json!({
+                        "action": "retry_compensation",
+                        "reason": reason,
+                        "evidence_ref": evidence_ref,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+async fn assert_concurrent_operator_retry_replays(fixture: CompensationFixture) {
+    use rustok_commerce::entities::checkout_reconciliation_action as action;
+    use rustok_commerce::services::{CheckoutOperationJournal, MAX_CHECKOUT_COMPENSATION_ATTEMPTS};
+    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter, TransactionTrait};
+
+    let db = &fixture.db;
+    let id = fixture.operation.id;
+    let tenant = fixture.operation.tenant_id;
+    checkout_operation::ActiveModel {
+        id: Set(id),
+        attempt_count: Set(MAX_CHECKOUT_COMPENSATION_ATTEMPTS),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .unwrap();
+    CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(db))
+        .park_exhausted_compensation(tenant, id, "provider unavailable")
+        .await
+        .unwrap();
+
+    let gate = db.begin().await.unwrap();
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid FROM checkout_operations WHERE id = $1 FOR UPDATE",
+            [id.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "pid")
+        .unwrap();
+    let blocked = Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        r#"WITH RECURSIVE waiters(pid) AS (
+            SELECT $1::int
+            UNION
+            SELECT a.pid FROM pg_stat_activity a JOIN waiters w
+                ON w.pid = ANY(pg_blocking_pids(a.pid))
+            WHERE a.wait_event_type = 'Lock' AND a.query LIKE 'UPDATE "checkout_operations"%'
+        )
+        SELECT count(*) AS count FROM waiters WHERE pid <> $1"#,
+        [gate_pid.into()],
+    );
+    let start_retry = || {
+        let app = fixture.router(&fixture.host);
+        tokio::spawn(async move {
+            operator_retry_request(app, id, "concurrent-retry", "Operator checked the owner", None).await
+        })
+    };
+    let first = start_retry();
+    let second = start_retry();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let count: i64 = db.query_one_raw(blocked.clone()).await.unwrap().unwrap()
+                .try_get("", "count").unwrap();
+            if count == 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("both identical HTTP requests reached the checkout write");
+    gate.commit().await.unwrap();
+
+    let (first_status, first_body) = first.await.unwrap();
+    let (second_status, second_body) = second.await.unwrap();
+    assert_eq!(first_status, StatusCode::CREATED, "{first_body}");
+    assert_eq!(second_status, StatusCode::CREATED, "{second_body}");
+    assert_eq!(first_body, second_body);
+    let (status, body) = operator_retry_request(
+        fixture.router(&fixture.host),
+        id,
+        "concurrent-retry",
+        // The original reason followed by the legacy marker `none` hashes
+        // to the same bytes as this different split of reason and evidence.
+        "Operator checked the ow",
+        Some("nernone"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "checkout_reconciliation_idempotency_conflict");
+    let operation = fixture.operation().await;
+    assert_eq!(operation.status, "compensation_required");
+    assert_eq!(operation.attempt_count, MAX_CHECKOUT_COMPENSATION_ATTEMPTS);
+    assert_eq!(
+        action::Entity::find()
+            .filter(action::Column::TenantId.eq(tenant))
+            .filter(action::Column::CheckoutOperationId.eq(id))
+            .count(db)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        rustok_outbox::SysEvents::find()
+            .filter(rustok_outbox::entity::Column::TenantId.eq(tenant))
+            .filter(rustok_outbox::entity::Column::EventType.eq("checkout.operation.reconciled"))
+            .count(db)
+            .await
+            .unwrap(),
+        1
+    );
+    fixture.assert_order_pending().await;
+    assert_eq!(closed_admission_count(&fixture).await, 0);
 }
 
 #[tokio::test]
@@ -1337,7 +1462,8 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         assert_superseded_attempt_cannot_cancel_order(db.clone(), false).await;
         assert_superseded_attempt_cannot_cancel_order(db.clone(), true).await;
         assert_sweep_reclaim_by_same_admin(build_fixture_on_db(db.clone(), CartFixture::Guest).await).await;
-        assert_operator_retry_after_exhaustion(build_fixture_on_db(db, CartFixture::Guest).await).await;
+        assert_operator_retry_after_exhaustion(build_fixture_on_db(db.clone(), CartFixture::Guest).await).await;
+        assert_concurrent_operator_retry_replays(build_fixture_on_db(db, CartFixture::Guest).await).await;
     })
     .await;
     admin

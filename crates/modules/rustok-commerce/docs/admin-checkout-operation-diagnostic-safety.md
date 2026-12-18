@@ -81,7 +81,9 @@ reports those parks in the new `exhausted` field and reports a failed park with 
 An audited `retry_compensation` action grants one new claim after the automatic limit without
 resetting the attempt counter. The claim consumes the authorization even if its worker later
 stops; the next sweep parks an expired or failed over-limit claim unless an operator makes a
-new decision. Replaying the old action does not grant another claim.
+new decision. An identical request with the same key returns the recorded decision, even
+when submitted concurrently. A different request with that key is rejected; neither
+case grants another claim or publishes another event.
 Two bounded-cardinality Prometheus counters, `rustok_checkout_reconciliation_parked_total{reason}` and
 `rustok_checkout_reconciliation_actions_total{action,result}`, count parks and operator actions; alert
 rules are documented in `DECISIONS/2026-10-07-checkout-operation-invariants-owned-by-rust.md`

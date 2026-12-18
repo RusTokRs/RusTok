@@ -251,18 +251,8 @@ impl CheckoutReconciliationService {
         validate_request(&mut request)?;
         let request_hash = fingerprint(&request);
 
-        if let Some(existing) = self
-            .find_action(
-                request.tenant_id,
-                request.operation_id,
-                request.idempotency_key.as_str(),
-            )
-            .await?
-        {
-            return Ok(ActionOutcome {
-                record: replay(existing, request_hash.as_str())?,
-                replayed: true,
-            });
+        if let Some(outcome) = self.replay_action(&request, &request_hash).await? {
+            return Ok(outcome);
         }
 
         let operation = self
@@ -270,6 +260,13 @@ impl CheckoutReconciliationService {
             .get(request.tenant_id, request.operation_id)
             .await?;
         if operation.status != CheckoutOperationStatus::ReconciliationRequired.as_str() {
+            // A concurrent retry can commit between the first log read and
+            // our read of the checkout status.
+            if request.action == CheckoutReconciliationAction::RetryCompensation
+                && let Some(outcome) = self.replay_action(&request, &request_hash).await?
+            {
+                return Ok(outcome);
+            }
             return Err(CheckoutReconciliationError::Conflict(format!(
                 "checkout operation {} is `{}`; only `{}` operations accept reconciliation actions",
                 operation.id,
@@ -287,31 +284,22 @@ impl CheckoutReconciliationService {
                 replayed: false,
             }),
             Err(error) => {
-                // A concurrent request holding the same idempotency key can win
-                // the race after this one already moved money: the payment owner
-                // deduplicates refunds by creation key, so both requests share
-                // one refund, while this request cannot close an operation the
-                // winner already closed. When the winner's row is visible this is
-                // a replay, not a failure; otherwise the error is real and
-                // reaches the operator with the refund id, which is what makes
-                // the leftover money attestable.
-                if matches!(
-                    &error,
-                    CheckoutReconciliationError::CloseAfterMoneyMoved { .. }
-                ) {
-                    if let Some(existing) = self
-                        .find_action(
-                            request.tenant_id,
-                            request.operation_id,
-                            request.idempotency_key.as_str(),
-                        )
-                        .await?
-                    {
-                        return Ok(ActionOutcome {
-                            record: replay(existing, request_hash.as_str())?,
-                            replayed: true,
-                        });
-                    }
+                // The money-effect path already allowed replay of a winner's
+                // durable receipt. For a manual retry, re-read only after a
+                // lost state transition or an action uniqueness conflict.
+                // Never rerun the command or assume success without the receipt.
+                let retry_race = request.action == CheckoutReconciliationAction::RetryCompensation
+                    && match &error {
+                        CheckoutReconciliationError::Operation(CheckoutOperationError::Conflict(_)) => true,
+                        CheckoutReconciliationError::Operation(CheckoutOperationError::Database(source)) => {
+                            matches!(source.sql_err(), Some(sea_orm::SqlErr::UniqueConstraintViolation(_)))
+                        }
+                        _ => false,
+                    };
+                if (retry_race || matches!(&error, CheckoutReconciliationError::CloseAfterMoneyMoved { .. }))
+                    && let Some(outcome) = self.replay_action(&request, &request_hash).await?
+                {
+                    return Ok(outcome);
                 }
                 Err(error)
             }
@@ -445,6 +433,33 @@ impl CheckoutReconciliationService {
             .all(&self.db)
             .await
             .map_err(Into::into)
+    }
+
+    async fn replay_action(
+        &self,
+        request: &CheckoutReconciliationActionRequest,
+        request_hash: &str,
+    ) -> CheckoutReconciliationResult<Option<ActionOutcome>> {
+        self.find_action(
+            request.tenant_id,
+            request.operation_id,
+            request.idempotency_key.as_str(),
+        )
+        .await?
+        .map(|record| {
+            // Compare the saved text fields as well. The existing hash
+            // concatenates them, so it cannot distinguish every field split.
+            if request.action == CheckoutReconciliationAction::RetryCompensation
+                && (record.reason != request.reason || record.evidence_ref != request.evidence_ref)
+            {
+                return Err(replay_conflict(&record));
+            }
+            Ok(ActionOutcome {
+                record: replay(record, request_hash)?,
+                replayed: true,
+            })
+        })
+        .transpose()
     }
 
     async fn find_action(
@@ -913,12 +928,16 @@ fn replay(
     request_hash: &str,
 ) -> CheckoutReconciliationResult<checkout_reconciliation_action::Model> {
     if existing.request_hash != request_hash {
-        return Err(CheckoutReconciliationError::JournalConflict(format!(
-            "idempotency key `{}` was already used for a different reconciliation action",
-            existing.idempotency_key
-        )));
+        return Err(replay_conflict(&existing));
     }
     Ok(existing)
+}
+
+fn replay_conflict(existing: &checkout_reconciliation_action::Model) -> CheckoutReconciliationError {
+    CheckoutReconciliationError::JournalConflict(format!(
+        "idempotency key `{}` was already used for a different reconciliation action",
+        existing.idempotency_key
+    ))
 }
 
 fn refund_creation_key(idempotency_key: &str) -> String {
