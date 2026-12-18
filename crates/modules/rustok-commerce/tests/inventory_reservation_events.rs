@@ -79,6 +79,7 @@ fn release(
     request: &InventoryIdentityReservationRequest,
 ) -> InventoryIdentityReservationReleaseRequest {
     InventoryIdentityReservationReleaseRequest {
+        variant_id: request.variant_id,
         reservation_id: request.reservation_id,
         external_id: request.external_id.clone(),
     }

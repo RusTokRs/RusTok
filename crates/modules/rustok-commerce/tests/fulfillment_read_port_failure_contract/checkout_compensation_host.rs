@@ -1037,6 +1037,13 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         )
         .await;
         assert_early_guest_stock_compensation(db.clone(), stock::StockPhase::NeverStarted).await;
+        assert_early_guest_stock_compensation(db.clone(), stock::StockPhase::MismatchedVariant)
+            .await;
+        assert_early_guest_stock_compensation(
+            db.clone(),
+            stock::StockPhase::MismatchedConfirmedVariant,
+        )
+        .await;
     })
     .await;
     admin
@@ -1123,10 +1130,10 @@ async fn assert_early_guest_stock_compensation(db: DatabaseConnection, phase: st
             .await
             .unwrap()
             .status,
-        if phase == stock::StockPhase::NeverStarted {
-            "checking_out"
-        } else {
+        if phase == stock::StockPhase::CommitWithoutCheckpoint {
             "active"
+        } else {
+            "checking_out"
         }
     );
 }

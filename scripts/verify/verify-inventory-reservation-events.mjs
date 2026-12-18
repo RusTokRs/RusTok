@@ -223,10 +223,24 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
       method,
       name === "reserve_inventory_by_identity"
         ? "find_variant_info_for_reservation( &txn, tenant_id, request.variant_id,"
-        : "load_tenant_variant(&context, owner_operation, &txn, tenant_id, item.variant_id)",
+        : "load_tenant_variant(&context, owner_operation, &txn, tenant_id, request.variant_id)",
       "ReservationEventPlan::prepare",
       "identity movement requires Product ownership proof",
     );
+    if (name === "release_inventory_by_identity") {
+      before(
+        method,
+        "load_inventory_item_for_update(&context, owner_operation, &txn, request.variant_id)",
+        ".filter(reservation_item::Column::InventoryItemId.eq(item.id))",
+        "release resolves and locks the expected Inventory item first",
+      );
+      before(
+        method,
+        ".filter(reservation_item::Column::InventoryItemId.eq(item.id))",
+        "ReservationEventPlan::prepare",
+        "release scopes its identity to that item before stock movement",
+      );
+    }
     const movement = method.slice(method.indexOf("let event_plan"));
     before(
       movement,

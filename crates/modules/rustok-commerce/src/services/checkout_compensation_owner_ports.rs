@@ -418,21 +418,24 @@ impl CheckoutCompensationService {
                 .release_inventory_by_identity(
                     inventory_context.clone(),
                     InventoryIdentityReservationReleaseRequest {
+                        variant_id: reservation.variant_id,
                         reservation_id: reservation.reservation_id,
                         external_id: reservation.external_id.clone(),
                     },
                 )
                 .await
                 .map_err(|error| {
-                    if planned
-                        && error.kind == PortErrorKind::NotFound
-                        && error.code == "inventory.reservation_not_found"
+                    if error.kind == PortErrorKind::NotFound
+                        && matches!(
+                            error.code.as_str(),
+                            "inventory.reservation_not_found" | "inventory.variant_not_found"
+                        )
                         && !error.retryable
                     {
-                        // A missing row is only an observation. This port cannot
-                        // fence a late reserve, so it cannot prove the intent closed.
+                        // Absence in this scope cannot settle a known hold or
+                        // fence a late reserve against a planned identity.
                         CheckoutCompensationError::ManualReconciliation(
-                            "planned inventory reservation could not be verified at its owner"
+                            "checkout inventory reservation could not be verified in its expected scope"
                                 .into(),
                         )
                     } else {

@@ -390,6 +390,7 @@ impl CheckoutCompensationService {
                                 self.port_deadline,
                             ),
                             InventoryIdentityReservationReleaseRequest {
+                                variant_id: reservation.variant_id,
                                 reservation_id: reservation.reservation_id,
                                 external_id: reservation.external_id.clone(),
                             },

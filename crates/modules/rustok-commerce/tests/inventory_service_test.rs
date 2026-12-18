@@ -147,6 +147,7 @@ async fn inventory_reservation_port_executes_checkout_reservation_lifecycle_agai
         .release_inventory_by_identity(
             inventory_port_context(tenant_id, "inventory-port-release", true),
             InventoryIdentityReservationReleaseRequest {
+                variant_id,
                 reservation_id,
                 external_id,
             },

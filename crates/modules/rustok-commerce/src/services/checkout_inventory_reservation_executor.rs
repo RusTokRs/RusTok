@@ -333,6 +333,7 @@ impl CheckoutInventoryReservationExecutor {
                         .release_inventory_by_identity(
                             port_context.clone(),
                             InventoryIdentityReservationReleaseRequest {
+                                variant_id: reservation.variant_id,
                                 reservation_id: reservation.reservation_id,
                                 external_id: reservation.external_id.clone(),
                             },

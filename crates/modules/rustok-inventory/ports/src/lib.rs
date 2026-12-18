@@ -38,7 +38,7 @@ pub trait InventoryReservationPort: Send + Sync {
 ///
 /// `reservation_id` and `external_id` together identify one logical reservation. Repeating the
 /// same reserve request returns the existing reservation. Reusing either identity for another
-/// variant, quantity, line item or location fails closed. Release only affects the exact row.
+/// variant, quantity, line item or location fails closed. Release only affects the exact row within the requested tenant and variant.
 /// Initial allocation honors the effective `PortContext.channel` visibility of stock locations.
 /// A matching replay returns its original allocation, not a new eligibility proof or a second
 /// allocation. In particular, release/replay never relocates stock after visibility changes.
@@ -104,6 +104,8 @@ pub struct InventoryIdentityReservationRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InventoryIdentityReservationReleaseRequest {
+    /// Variant expected by the caller; checked before the owner mutates stock.
+    pub variant_id: Uuid,
     pub reservation_id: Uuid,
     pub external_id: String,
 }

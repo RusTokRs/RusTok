@@ -8,7 +8,7 @@ use rustok_commerce_foundation::entities::{
 use rustok_commerce_foundation::error::CommerceError;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
@@ -544,6 +544,7 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             target: "rustok_inventory::ports",
             operation = owner_operation,
             reservation_id_non_nil = !request.reservation_id.is_nil(),
+            variant_id_non_nil = !request.variant_id.is_nil(),
             external_id_length = request.external_id.chars().count(),
             "release_inventory_by_identity port request received"
         );
@@ -551,23 +552,36 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         context.require_write_semantics()?;
         let tenant_id = parse_port_tenant_id(&context, owner_operation)?;
         validate_non_nil_uuid(request.reservation_id, "reservation_id")?;
+        validate_non_nil_uuid(request.variant_id, "variant_id")?;
         request.external_id = normalize_external_id(request.external_id)?;
 
         let txn =
             self.db.begin().await.map_err(|error| {
                 storage_unavailable_with_context(&context, owner_operation, error)
             })?;
-        let observed = reservation_item::Entity::find_by_id(request.reservation_id)
+        // Resolve the caller's scope before looking at the reservation. Lock the
+        // same Inventory item reserve uses; an ID belonging to another item can
+        // neither disclose its external identity nor mutate its stock.
+        let variant =
+            load_tenant_variant(&context, owner_operation, &txn, tenant_id, request.variant_id)
+                .await?;
+        let not_found = || {
+            PortError::not_found(
+                "inventory.reservation_not_found",
+                "inventory reservation was not found",
+            )
+        };
+        let item =
+            load_inventory_item_for_update(&context, owner_operation, &txn, request.variant_id)
+                .await?
+                .ok_or_else(not_found)?;
+        let reservation = reservation_item::Entity::find_by_id(request.reservation_id)
+            .filter(reservation_item::Column::InventoryItemId.eq(item.id))
             .one(&txn)
             .await
             .map_err(|error| storage_unavailable_with_context(&context, owner_operation, error))?
-            .ok_or_else(|| {
-                PortError::not_found(
-                    "inventory.reservation_not_found",
-                    "inventory reservation was not found",
-                )
-            })?;
-        if observed.external_id.as_deref() != Some(request.external_id.as_str()) {
+            .ok_or_else(not_found)?;
+        if reservation.external_id.as_deref() != Some(request.external_id.as_str()) {
             txn.rollback().await.map_err(|error| {
                 storage_unavailable_with_context(&context, owner_operation, error)
             })?;
@@ -576,43 +590,6 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
                 "reservation id is bound to another external identity",
             ));
         }
-        let item = load_inventory_item_by_id_for_update(
-            &context,
-            owner_operation,
-            &txn,
-            observed.inventory_item_id,
-        )
-        .await?
-        .ok_or_else(|| {
-            PortError::invariant_violation(
-                "inventory.reservation_item_missing",
-                "reservation inventory item is missing",
-            )
-        })?;
-        let reservation = reservation_item::Entity::find_by_id(request.reservation_id)
-            .one(&txn)
-            .await
-            .map_err(|error| storage_unavailable_with_context(&context, owner_operation, error))?
-            .ok_or_else(|| {
-                PortError::not_found(
-                    "inventory.reservation_not_found",
-                    "inventory reservation was not found",
-                )
-            })?;
-        if reservation.inventory_item_id != item.id
-            || reservation.external_id.as_deref() != Some(request.external_id.as_str())
-        {
-            txn.rollback().await.map_err(|error| {
-                storage_unavailable_with_context(&context, owner_operation, error)
-            })?;
-            return Err(PortError::conflict(
-                "inventory.reservation_identity_conflict",
-                "reservation identity changed while acquiring the owner lock",
-            ));
-        }
-        let variant =
-            load_tenant_variant(&context, owner_operation, &txn, tenant_id, item.variant_id)
-                .await?;
         let allows_backorder = variant.allows_backorder();
 
         if reservation.deleted_at.is_some() || reservation.quantity == 0 {
@@ -845,29 +822,6 @@ where
         .one(conn)
         .await
         .map_err(|error| storage_unavailable_with_context(context, owner_operation, error))
-}
-
-async fn load_inventory_item_by_id_for_update<C>(
-    context: &PortContext,
-    owner_operation: &'static str,
-    conn: &C,
-    inventory_item_id: Uuid,
-) -> Result<Option<inventory_item::Model>, PortError>
-where
-    C: ConnectionTrait,
-{
-    let query = || inventory_item::Entity::find_by_id(inventory_item_id);
-    match conn.get_database_backend() {
-        DbBackend::Sqlite => query()
-            .one(conn)
-            .await
-            .map_err(|error| storage_unavailable_with_context(context, owner_operation, error)),
-        _ => query()
-            .lock_exclusive()
-            .one(conn)
-            .await
-            .map_err(|error| storage_unavailable_with_context(context, owner_operation, error)),
-    }
 }
 
 async fn find_reservation_by_external_id<C>(

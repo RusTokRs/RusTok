@@ -7,7 +7,7 @@ use rustok_inventory::entities::{
 };
 use rustok_inventory_ports::InventoryIdentityReservationRequest;
 use rustok_product::entities::{product, product_variant};
-use sea_orm::Schema;
+use sea_orm::{ColumnTrait, QueryFilter, Schema};
 use sea_orm_migration::SchemaManager;
 
 use super::*;
@@ -21,6 +21,8 @@ pub(super) enum StockPhase {
     Confirmed,
     CommitWithoutCheckpoint,
     NeverStarted,
+    MismatchedVariant,
+    MismatchedConfirmedVariant,
 }
 
 pub(super) async fn prepare_schema(manager: &SchemaManager<'_>) {
@@ -63,6 +65,12 @@ pub(super) struct StockFixture {
     pub product: Uuid,
     pub variant: Uuid,
     level: Uuid,
+}
+
+impl StockPhase {
+    fn checkpointed(self) -> bool {
+        matches!(self, Self::Confirmed | Self::MismatchedConfirmedVariant)
+    }
 }
 
 impl StockFixture {
@@ -199,13 +207,35 @@ impl StockFixture {
                 )
                 .await
                 .unwrap();
-            if phase == StockPhase::Confirmed {
+            if phase.checkpointed() {
                 let recorded = journal
                     .mark_reserved(tenant, plan.reservation_id, receipt.location_id)
                     .await
                     .unwrap();
                 assert!(recorded.order_line_item_id.is_none());
             }
+        }
+        if matches!(
+            phase,
+            StockPhase::MismatchedVariant | StockPhase::MismatchedConfirmedVariant
+        ) {
+            // Simulate a stale/mismatched journal pointing at another real SKU.
+            // Keep the original owner UUID and external ID to exercise the guard.
+            use rustok_commerce::entities::checkout_inventory_reservation as row;
+            let other_sku = Self::seed(db, tenant).await;
+            assert_eq!(
+                row::Entity::update_many()
+                    .col_expr(
+                        row::Column::VariantId,
+                        sea_orm::sea_query::Expr::value(other_sku.variant)
+                    )
+                    .filter(row::Column::ReservationId.eq(plan.reservation_id))
+                    .exec(db)
+                    .await
+                    .unwrap()
+                    .rows_affected,
+                1
+            );
         }
         let other_id = Uuid::new_v4();
         let other_external_id = format!("unrelated-stock-hold:{other_id}");
@@ -299,7 +329,7 @@ impl StockRecoveryProof {
             .unwrap();
         let expected_status = if journal_released {
             "released"
-        } else if self.phase == StockPhase::Confirmed {
+        } else if self.phase.checkpointed() {
             "reserved"
         } else {
             "planned"

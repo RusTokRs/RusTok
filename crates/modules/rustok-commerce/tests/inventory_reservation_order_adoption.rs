@@ -284,6 +284,7 @@ async fn released_binding_refuses_the_entire_adoption_without_reallocating() {
         .release_inventory_by_identity(
             stock.context(),
             InventoryIdentityReservationReleaseRequest {
+                variant_id: released.variant_id,
                 reservation_id: released.reservation_id,
                 external_id: released.external_id.clone(),
             },
@@ -365,6 +366,7 @@ async fn original_release_identity_still_releases_only_its_allocation_after_adop
         .release_inventory_by_identity(
             stock.context(),
             InventoryIdentityReservationReleaseRequest {
+                variant_id: first.variant_id,
                 reservation_id: first.reservation_id,
                 external_id: first.external_id.clone(),
             },

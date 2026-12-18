@@ -32,7 +32,9 @@ the mounted compensation integration tests exercise the current contract.
 
 A planned reservation carries the stable Inventory identity, but its status
 does not prove that the Inventory transaction failed to commit. Compensation
-asks the selected owner to release that exact identity. A verified receipt
+asks the selected owner to release that exact identity on the expected variant.
+Inventory validates this scope before any stock change; a match on a different
+variant does not authorize release. A verified receipt
 recovers the original location and records the release, including a replay
 whose released quantity is zero. It never reserves again.
 
@@ -55,7 +57,9 @@ The PostgreSQL fixture also reserves real stock on a physical Cart line through
 the Inventory owner, before adoption by Order. Inventory releases the recorded
 checkout reservation before the failed Cart settlement; the retry preserves
 that committed release without touching an unrelated hold on the same SKU or
-publishing a second Inventory change. The SQLite version keeps the digital-order
+publishing a second Inventory change. When the journal points to a different
+SKU, the owner does not release the original hold, and Cart stays locked for
+reconciliation. The SQLite version keeps the digital-order
 fixture; this test does not cover release of stock already adopted by Order.
 
 ```bash
