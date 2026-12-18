@@ -386,6 +386,31 @@ fn requested_locale(locale: Option<String>, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
+/// Read the bounded owner projection; the editor does not need category settings.
+#[cfg(feature = "ssr")]
+pub async fn load_page_builder_category_options(
+    locale: String,
+) -> Result<Vec<BlogCategoryOption>, ServerFnError> {
+    let context = native_context().await?;
+    if !context.tenant.is_active
+        || !rustok_api::has_effective_permission(
+            &context.auth.permissions,
+            &rustok_api::Permission::BLOG_CATEGORIES_READ,
+        )
+    {
+        return Err(ServerFnError::new("Blog category options are unavailable"));
+    }
+    let locale = requested_locale(Some(locale), context.tenant.default_locale.as_str());
+    context.category_service()
+        .public_directory(context.tenant.id, &locale, false)
+        .await
+        .map(|rows| rows.into_iter().map(|row| BlogCategoryOption {
+            id: row.id.to_string(),
+            name: row.name,
+        }).collect())
+        .map_err(public_blog_error)
+}
+
 #[server(prefix = "/api/fn", endpoint = "blog/admin/categories", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
 async fn blog_admin_categories_native(
     locale: Option<String>,

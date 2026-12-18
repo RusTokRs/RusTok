@@ -95,7 +95,7 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
     assert!(!slugs.contains(&"draft".to_string()));
 
     let editorial = post_service
-        .public_editorial_feed(tenant_id, "fr", Some("en"), Some("web"), crate::PublicFeaturedSelection::Automatic, true)
+        .public_editorial_feed(tenant_id, "fr", Some("en"), Some("web"), crate::PublicFeaturedSelection::Automatic, crate::PublicLatestSelection::All)
         .await
         .unwrap();
     let mut editorial_slugs = editorial
@@ -114,7 +114,7 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
     for slug in ["mobile-only", "draft", "does-not-exist", "/blog/global"] {
         let selection = crate::PublicFeaturedSelection::ArticleSlug(slug);
         let feed = post_service
-            .public_editorial_feed(tenant_id, "fr", Some("en"), Some("web"), selection, true)
+            .public_editorial_feed(tenant_id, "fr", Some("en"), Some("web"), selection, crate::PublicLatestSelection::All)
             .await
             .unwrap();
         assert!(feed.featured.is_none(), "must not substitute an article for {slug}");
@@ -353,7 +353,7 @@ async fn editorial_latest_is_chronological_and_excludes_only_the_displayed_featu
     }
     let read = |featured_selection| {
         service.public_editorial_feed(
-            tenant_id, "en", Some("en"), Some("web"), featured_selection, true,
+            tenant_id, "en", Some("en"), Some("web"), featured_selection, crate::PublicLatestSelection::All,
         )
     };
     let ids = |latest: &[PostSummary]| latest.iter().map(|post| post.id).collect::<Vec<_>>();

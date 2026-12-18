@@ -42,8 +42,10 @@ mod rollback_control;
 mod shop_catalog_settings;
 #[cfg(not(target_arch = "wasm32"))]
 mod blog_editorial_settings;
+#[cfg(not(target_arch = "wasm32"))]
 pub use blog_editorial_settings::{
-    BlogArticleDirectory, BlogArticleDirectoryFuture, BlogArticleOption,
+    BlogArticleDirectory, BlogArticleDirectoryFuture, BlogArticleOption, BlogCategoryDirectory,
+    BlogCategoryDirectoryFuture, BlogCategoryOption,
 };
 mod standalone_metadata;
 mod starter_admin;

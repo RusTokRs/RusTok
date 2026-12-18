@@ -532,6 +532,7 @@ impl BlogQuery {
         featured_pinned_only: Option<bool>,
         featured_slug: Option<String>,
         include_latest: bool,
+        latest_category_id: Option<String>,
     ) -> Result<GqlPublicEditorialFeed> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let tenant = ctx.data::<TenantContext>()?;
@@ -555,7 +556,7 @@ impl BlogQuery {
                 Some(tenant.default_locale.as_str()),
                 public_channel_slug(ctx).as_deref(),
                 crate::PublicFeaturedSelection::from_settings(featured_pinned_only, featured_slug.as_deref()),
-                include_latest,
+                crate::PublicLatestSelection::from_settings(include_latest, latest_category_id.as_deref()),
             )
             .await
             .map_err(crate::error::public::to_graphql_error)?;

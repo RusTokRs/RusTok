@@ -16,6 +16,7 @@ pub fn BlogEditorialContent(
     rss: Option<&'static str>,
     tags: Option<&'static str>,
     latest_limit: Option<usize>,
+    latest_category_id: Option<String>,
     root_categories_only: bool,
     featured_pinned_only: bool,
     featured_slug: Option<String>,
@@ -54,6 +55,9 @@ pub fn BlogEditorialContent(
                 let index_href = index_href.clone();
                 let article_base = article_base.clone();
                 let featured_slug = featured_slug.clone();
+                let latest_selection = rustok_blog::PublicLatestSelection::from_settings(
+                    latest.is_some(), latest_category_id.as_deref(),
+                );
                 Suspend::new(async move {
                     let (mut page, unavailable) = if featured.is_some() || latest.is_some() {
                         match transport::fetch_editorial_feed(
@@ -61,7 +65,7 @@ pub fn BlogEditorialContent(
                             rustok_blog::PublicFeaturedSelection::from_settings(
                                 featured.map(|_| featured_pinned_only), featured_slug.as_deref(),
                             ),
-                            latest.is_some(),
+                            latest_selection,
                         ).await {
                             Ok(page) => (page, false),
                             Err(_) => (EditorialPage::default(), true),

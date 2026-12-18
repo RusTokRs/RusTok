@@ -53,7 +53,7 @@ pub use dto::{
     CategoryListResponse, CategoryResponse, CommentListItem, CommentResponse, CreateCategoryInput,
     CreateCommentInput, CreatePostInput, CreateTagInput, ListCategoriesFilter, ListCommentsFilter,
     ListTagsFilter, ModerateCommentInput, ModerateCommentStatus, PostListQuery, PostListResponse,
-    PostResponse, PostSortField, PostSortOrder, PostSummary, PublicEditorialFeed, PublicFeaturedSelection, PublicPostPage,
+    PostResponse, PostSortField, PostSortOrder, PostSummary, PublicEditorialFeed, PublicFeaturedSelection, PublicLatestSelection, PublicPostPage,
     PublicPostsPageQuery,
     PublishedPostCursor, TagListItem, TagResponse, UpdateCategoryInput, UpdateCommentInput,
     UpdatePostInput, UpdateTagInput,

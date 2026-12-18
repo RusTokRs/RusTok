@@ -454,7 +454,11 @@ When no feature is available in manual or pinned-only mode, the block shows an
 empty message and does not reserve a card from **Latest articles**.
 Set the size of **Latest articles** in the inspector: Automatic or a maximum of
 1–5 articles. Automatic keeps the existing six-post feed behavior, with one
-article reserved when a featured story is shown. In **Blog categories
+article reserved when a featured story is shown. To show articles assigned to
+one category (not its subcategories), choose a category and apply it in the
+same inspector. Clearing the filter restores all categories. The saved category
+does not change **Editor’s pick** or the archive, and an unavailable reference
+does not fall back to all posts. In **Blog categories
 settings**, choose **All levels** (the default for existing pages) or
 **Top-level only**. Publish the page to apply the inspector settings. The
 category depth does not affect the archive or its filters.

@@ -284,6 +284,30 @@ impl<'a> PublicFeaturedSelection<'a> {
     }
 }
 
+/// The recent-story slot may be absent or restricted to an exact Blog category.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PublicLatestSelection {
+    Omit,
+    All,
+    Category(Uuid),
+}
+
+impl PublicLatestSelection {
+    pub fn from_settings(include_latest: bool, category_id: Option<&str>) -> Self {
+        if !include_latest {
+            return Self::Omit;
+        }
+        let Some(raw) = category_id.map(str::trim).filter(|id| !id.is_empty()) else {
+            return Self::All;
+        };
+        // A damaged explicit setting must not widen the feed to all categories.
+        Uuid::parse_str(raw)
+            .ok()
+            .filter(|id| !id.is_nil() && id.to_string() == raw)
+            .map_or(Self::Omit, Self::Category)
+    }
+}
+
 /// A bounded editorial homepage, separate from the paginated public archive.
 #[derive(Debug, Default)]
 pub struct PublicEditorialFeed {

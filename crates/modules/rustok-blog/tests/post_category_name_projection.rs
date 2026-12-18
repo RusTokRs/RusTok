@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rustok_blog::{
     BlogModule, CategoryService, CreateCategoryInput, CreatePostInput, PostListQuery, PostService,
-    PublicPostsPageQuery,
+    PublicFeaturedSelection, PublicLatestSelection, PublicPostsPageQuery,
 };
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
@@ -159,4 +159,38 @@ async fn post_category_name_projects_across_detail_and_list_paths() {
         public.items[0].category_name.as_deref(),
         Some("Nachrichten")
     );
+
+    let latest = post_service
+        .public_editorial_feed(
+            tenant_id,
+            "fr",
+            Some("de"),
+            None,
+            PublicFeaturedSelection::Omit,
+            PublicLatestSelection::Category(category_id),
+        )
+        .await
+        .expect("editorial latest is filtered by the canonical category");
+    assert_eq!(latest.latest.len(), 1);
+    assert_eq!(latest.latest[0].id, post_id);
+    assert_eq!(latest.latest[0].category_name.as_deref(), Some("Nachrichten"));
+
+    // Filtering does not change the independent featured selection, and the
+    // featured post is never repeated even when it matches the category.
+    let selection = PublicFeaturedSelection::ArticleSlug("kategorie-im-post");
+    for raw in [category_id.to_string(), Uuid::new_v4().to_string(), "invalid".into()] {
+        let feed = post_service
+            .public_editorial_feed(
+                tenant_id,
+                "fr",
+                Some("de"),
+                None,
+                selection,
+                PublicLatestSelection::from_settings(true, Some(&raw)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(feed.featured.unwrap().id, post_id);
+        assert!(feed.latest.is_empty());
+    }
 }

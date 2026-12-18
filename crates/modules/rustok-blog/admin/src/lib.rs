@@ -27,7 +27,7 @@ pub use transport::{
     validate_blog_page_builder_widget_properties,
 };
 #[cfg(feature = "ssr")]
-pub use transport::load_page_builder_published_articles;
+pub use transport::{load_page_builder_category_options, load_page_builder_published_articles};
 pub use ui::BlogAdmin;
 
 /// A minimal published article choice for the Page Builder host.

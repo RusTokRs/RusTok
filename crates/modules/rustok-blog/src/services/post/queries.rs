@@ -475,7 +475,7 @@ impl PostService {
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
         featured_selection: crate::PublicFeaturedSelection<'_>,
-        include_latest: bool,
+        latest_selection: crate::PublicLatestSelection,
     ) -> BlogResult<crate::PublicEditorialFeed> {
         if tenant_id.is_nil() {
             return Err(BlogError::validation("Tenant ID must not be nil"));
@@ -512,10 +512,18 @@ impl PostService {
         } else {
             None
         };
-        let latest = if include_latest {
+        use crate::PublicLatestSelection;
+        let latest_query = match latest_selection {
+            PublicLatestSelection::Omit => None,
+            PublicLatestSelection::All => Some(base),
+            PublicLatestSelection::Category(id) => {
+                Some(base.filter(blog_post::Column::CategoryId.eq(id)))
+            }
+        };
+        let latest = if let Some(latest_query) = latest_query {
             let (select, limit) = match featured.as_ref() {
-                Some(post) => (base.filter(blog_post::Column::Id.ne(post.id)), 5),
-                None => (base, 6),
+                Some(post) => (latest_query.filter(blog_post::Column::Id.ne(post.id)), 5),
+                None => (latest_query, 6),
             };
             let rows = order_published_post_scan(select).limit(limit).all(&self.db).await?;
             self.summarize_posts(tenant_id, rows, locale, fallback_locale, true, channel_slug)

@@ -336,7 +336,7 @@ pub(super) async fn read_tag_directory(
 pub(super) async fn read_editorial_feed(
     locale: &str,
     featured_selection: rustok_blog::PublicFeaturedSelection<'_>,
-    include_latest: bool,
+    latest_selection: rustok_blog::PublicLatestSelection,
 ) -> Result<crate::core::editorial::EditorialPage, ServerFnError> {
     let (host, tenant, request) = editorial_scope().await?;
     let event_bus = host.shared_get::<rustok_core::events::TransactionalEventBus>().ok_or_else(public_internal_error)?;
@@ -349,7 +349,7 @@ pub(super) async fn read_editorial_feed(
             Some(tenant.default_locale.as_str()),
             normalize_channel_slug(request.channel_slug.as_deref()).as_deref(),
             featured_selection,
-            include_latest,
+            latest_selection,
         )
         .await
         .map_err(public_blog_error)?;
