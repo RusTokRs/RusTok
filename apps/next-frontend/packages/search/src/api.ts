@@ -8,6 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import type { SearchSourceModule } from "./scope.ts";
 import type { storefrontGraphql } from '@/shared/lib/graphql';
 
 export type StorefrontGraphqlExecutor = typeof storefrontGraphql;
@@ -96,6 +97,7 @@ export type SearchStorefrontPageProps = {
   graphqlUrl?: string;
   locale?: string;
   initialQuery?: string;
+  sourceModule?: SearchSourceModule;
   initialFilters?: Partial<SearchCatalogFilters>;
   categoryOptions?: SearchCatalogFilterOption[];
   attributeOptions?: SearchCatalogFilterOption[];
@@ -183,6 +185,7 @@ export async function fetchStorefrontSearch(
         query,
         locale: props.locale || undefined,
         presetKey: presetKey || undefined,
+        ...(props.sourceModule ? { sourceModules: [props.sourceModule] } : {}),
         channelId: filters.channelId.trim() || undefined,
         categoryIds: categoryIds.length ? categoryIds : undefined,
         attributeFilters: filters.attributeCode.trim()

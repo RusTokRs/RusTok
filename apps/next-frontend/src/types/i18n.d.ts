@@ -1224,6 +1224,18 @@ export type AppMessageKey =
   | 'Search.siteDescription'
   | 'Search-siteTitle'
   | 'Search.siteTitle'
+  | 'Search-scopeAll'
+  | 'Search.scopeAll'
+  | 'Search-scopeBlog'
+  | 'Search.scopeBlog'
+  | 'Search-scopeForum'
+  | 'Search.scopeForum'
+  | 'Search-scopeLabel'
+  | 'Search.scopeLabel'
+  | 'Search-scopeProducts'
+  | 'Search.scopeProducts'
+  | 'Search-scopeUnavailable'
+  | 'Search.scopeUnavailable'
   | 'Search-unavailableTitle'
   | 'Search.unavailableTitle'
   | 'SectionIndex-languages'
@@ -2494,6 +2506,18 @@ export interface AppMessageArgs {
   'Search.siteDescription'?: Record<string, never>;
   'Search-siteTitle'?: Record<string, never>;
   'Search.siteTitle'?: Record<string, never>;
+  'Search-scopeAll'?: Record<string, never>;
+  'Search.scopeAll'?: Record<string, never>;
+  'Search-scopeBlog'?: Record<string, never>;
+  'Search.scopeBlog'?: Record<string, never>;
+  'Search-scopeForum'?: Record<string, never>;
+  'Search.scopeForum'?: Record<string, never>;
+  'Search-scopeLabel'?: Record<string, never>;
+  'Search.scopeLabel'?: Record<string, never>;
+  'Search-scopeProducts'?: Record<string, never>;
+  'Search.scopeProducts'?: Record<string, never>;
+  'Search-scopeUnavailable'?: Record<string, never>;
+  'Search.scopeUnavailable'?: Record<string, never>;
   'Search-unavailableTitle'?: Record<string, never>;
   'Search.unavailableTitle'?: Record<string, never>;
   'SectionIndex-languages'?: Record<string, never>;
@@ -3765,6 +3789,18 @@ export interface AppMessages {
   'Search.siteDescription': Record<string, never>;
   'Search-siteTitle': Record<string, never>;
   'Search.siteTitle': Record<string, never>;
+  'Search-scopeAll': Record<string, never>;
+  'Search.scopeAll': Record<string, never>;
+  'Search-scopeBlog': Record<string, never>;
+  'Search.scopeBlog': Record<string, never>;
+  'Search-scopeForum': Record<string, never>;
+  'Search.scopeForum': Record<string, never>;
+  'Search-scopeLabel': Record<string, never>;
+  'Search.scopeLabel': Record<string, never>;
+  'Search-scopeProducts': Record<string, never>;
+  'Search.scopeProducts': Record<string, never>;
+  'Search-scopeUnavailable': Record<string, never>;
+  'Search.scopeUnavailable': Record<string, never>;
   'Search-unavailableTitle': Record<string, never>;
   'Search.unavailableTitle': Record<string, never>;
   'SectionIndex-languages': Record<string, never>;

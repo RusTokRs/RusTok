@@ -10,6 +10,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { parseSearchSource, visibleSearchSources } from "./scope.ts";
 
 import {
   parseCsv,
@@ -110,6 +111,28 @@ test("fetchStorefrontSearch constructs correct GraphQL variables and returns pay
   assert.equal(payload.total, 1);
   assert.equal(payload.items[0].title, "Winter Boots");
   assert.equal(payload.facets[0].name, "category");
+});
+
+test("only supported areas are offered and a scoped request passes the source to Search", async () => {
+  assert.deepEqual(visibleSearchSources(["blog", "search", "forum"]), ["blog", "forum"]);
+  assert.equal(parseSearchSource(""), undefined);
+  assert.equal(parseSearchSource(undefined), undefined);
+  assert.equal(parseSearchSource("blog"), "blog");
+  assert.equal(parseSearchSource("internal"), null);
+  assert.equal(parseSearchSource(["blog", "forum"]), null);
+  const requests = [];
+  const graphql = async ({ variables }) => {
+    requests.push(variables.input);
+    return { data: { storefrontSearch: { total: 0, items: [], facets: [] } } };
+  };
+  const filters = {
+    channelId: "", categoryIds: "", attributeCode: "", attributeValues: "",
+    attributeMin: "", attributeMax: "", sortAttributeCode: "", sortDesc: false,
+  };
+  await fetchStorefrontSearch("canvas", null, filters, { graphql, sourceModule: "blog" });
+  await fetchStorefrontSearch("canvas", null, filters, { graphql });
+  assert.deepEqual(requests[0].sourceModules, ["blog"]);
+  assert.equal(Object.hasOwn(requests[1], "sourceModules"), false);
 });
 
 test("fetchStorefrontSearch rejects GraphQL errors even with partial results", async () => {

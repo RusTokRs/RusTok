@@ -661,6 +661,12 @@ Forum-historicalQuoteUnavailable = Историческая цитата нед�
 
 SectionIndex-languages = Доступные языки
 
+Search-scopeLabel = Область поиска
+Search-scopeAll = По всему сайту
+Search-scopeProducts = Товары
+Search-scopeBlog = Блог
+Search-scopeForum = Форум
+Search-scopeUnavailable = Эта область поиска недоступна. Выберите другую в шапке.
 Search-siteTitle = Поиск по сайту
 Search-headerPlaceholder = Найти товары, статьи и обсуждения
 Search-headerSubmit = Найти

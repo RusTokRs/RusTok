@@ -651,6 +651,12 @@ Forum-historicalQuoteUnavailable = Citation historique indisponible
 
 SectionIndex-languages = Langues disponibles
 
+Search-scopeLabel = Périmètre de recherche
+Search-scopeAll = Tout le site
+Search-scopeProducts = Produits
+Search-scopeBlog = Blog
+Search-scopeForum = Forum
+Search-scopeUnavailable = Ce périmètre de recherche est indisponible. Choisissez-en un autre dans l’en-tête.
 Search-siteTitle = Rechercher sur le site
 Search-headerPlaceholder = Trouver des produits, des articles et des discussions
 Search-headerSubmit = Trouver

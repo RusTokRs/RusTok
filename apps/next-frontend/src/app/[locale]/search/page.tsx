@@ -16,6 +16,7 @@ import { buildRequestSeoMetadata } from '@/shared/seo/request-site.server';
 import { resolveSeoPageContextForRoute } from '@/shared/seo/runtime';
 import { fetchCatalogSearchOptions } from '@rustok/product-frontend';
 import { parseProductCatalogRoute, type SearchCatalogFilterOption } from '@rustok/search-frontend/src/api';
+import { parseSearchSource, SEARCH_SOURCE_PARAM } from '@rustok/search-frontend/src/scope';
 import { SearchRouteClient } from '@/features/search/components/search-route-client';
 
 interface SearchPageProps {
@@ -58,6 +59,7 @@ export default async function SearchRoutePage({
   const query = await searchParams;
   const tenantSlug = getStorefrontTenantSlug();
   const catalog = parseProductCatalogRoute(query);
+  const sourceModule = catalog ? undefined : parseSearchSource(query[SEARCH_SOURCE_PARAM]);
   const t = await getTranslations('Search');
 
   const initialQuery =
@@ -70,7 +72,7 @@ export default async function SearchRoutePage({
   let categoryOptions: SearchCatalogFilterOption[] = [];
   let attributeOptions: SearchCatalogFilterOption[] = [];
 
-  if (!catalog) {
+  if (!catalog && (sourceModule === undefined || sourceModule === 'product')) {
     try {
       const opts = await fetchCatalogSearchOptions(
         storefrontGraphql,
@@ -105,6 +107,7 @@ export default async function SearchRoutePage({
           locale={locale}
           initialQuery={initialQuery}
           catalog={catalog}
+          sourceModule={sourceModule}
           categoryOptions={categoryOptions}
           attributeOptions={attributeOptions}
         />

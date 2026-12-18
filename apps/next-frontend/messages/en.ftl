@@ -657,6 +657,12 @@ Forum-historicalQuoteUnavailable = Historical quote unavailable
 
 SectionIndex-languages = Available languages
 
+Search-scopeLabel = Search scope
+Search-scopeAll = Entire site
+Search-scopeProducts = Products
+Search-scopeBlog = Blog
+Search-scopeForum = Forum
+Search-scopeUnavailable = This search scope is unavailable. Choose another scope in the header.
 Search-siteTitle = Search the site
 Search-headerPlaceholder = Find products, articles and discussions
 Search-headerSubmit = Find

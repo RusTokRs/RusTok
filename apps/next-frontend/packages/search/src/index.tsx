@@ -13,6 +13,7 @@
 import React from 'react';
 import { useTranslations } from '@rustok/next-fluent/client';
 import Link from '@/shared/locale/shopper-navigation';
+import { SEARCH_SOURCE_LABELS } from "./scope";
 import {
   fetchStorefrontSearch,
   fetchStorefrontFilterPresets,
@@ -63,10 +64,10 @@ export function SearchStorefrontPage(
   const [isLoadingSuggestions, startSuggestionsTransition] =
     React.useTransition();
   const [isLoadingPresets, startPresetsTransition] = React.useTransition();
-  const { graphql, token, tenantSlug, graphqlUrl, locale, initialQuery } = props;
+  const { graphql, token, tenantSlug, graphqlUrl, locale, initialQuery, sourceModule } = props;
   const requestScope = React.useMemo(
-    () => ({ graphql, token, tenantSlug, graphqlUrl, locale }),
-    [graphql, token, tenantSlug, graphqlUrl, locale]
+    () => ({ graphql, token, tenantSlug, graphqlUrl, locale, sourceModule }),
+    [graphql, token, tenantSlug, graphqlUrl, locale, sourceModule]
   );
   const resultRequest = React.useRef(0);
 
@@ -111,6 +112,7 @@ export function SearchStorefrontPage(
   }, [initialQuery, requestScope]);
 
   React.useEffect(() => {
+    if (sourceModule) return;
     let active = true;
     void fetchStorefrontFilterPresets(requestScope).then(
       (payload) => {
@@ -130,11 +132,12 @@ export function SearchStorefrontPage(
       }
     );
     return () => { active = false; };
-  }, [requestScope, startPresetsTransition]);
+  }, [requestScope, sourceModule, startPresetsTransition]);
 
   React.useEffect(() => {
     const trimmed = deferredQuery.trim();
-    if (trimmed.length < 2) {
+    // The generic suggestions endpoint does not accept a source filter.
+    if (sourceModule || trimmed.length < 2) {
       startSuggestionsTransition(() => {
         setSuggestions([]);
         setSuggestionsError(null);
@@ -163,7 +166,7 @@ export function SearchStorefrontPage(
       }
     );
     return () => { active = false; };
-  }, [deferredQuery, requestScope, startSuggestionsTransition]);
+  }, [deferredQuery, requestScope, sourceModule, startSuggestionsTransition]);
 
   return (
     <section className='rounded-[1.75rem] border border-zinc-300 p-7 dark:border-zinc-700'>
@@ -178,6 +181,11 @@ export function SearchStorefrontPage(
         autocomplete contract as the Leptos storefront module.
       </p>
 
+      {sourceModule && (
+        <p className='mt-3 text-sm font-medium'>
+          {t('scopeLabel')}: {t(SEARCH_SOURCE_LABELS[sourceModule])}
+        </p>
+      )}
       <form
         className='mt-6 grid gap-3'
         onSubmit={(event) => {
@@ -200,7 +208,7 @@ export function SearchStorefrontPage(
           </button>
         </div>
 
-        <div className='rounded-[1.25rem] border border-zinc-200 p-4 dark:border-zinc-800'>
+        {!sourceModule && <div className='rounded-[1.25rem] border border-zinc-200 p-4 dark:border-zinc-800'>
           <div className='flex justify-between gap-3'>
             <strong>Filter presets</strong>
             <span className='text-xs text-zinc-500'>
@@ -242,9 +250,9 @@ export function SearchStorefrontPage(
               })}
             </div>
           )}
-        </div>
+        </div>}
 
-        <details className='rounded-xl border border-zinc-200 p-4 dark:border-zinc-800'>
+        {(!sourceModule || sourceModule === 'product') && <details className='rounded-xl border border-zinc-200 p-4 dark:border-zinc-800'>
           <summary className='cursor-pointer font-semibold'>
             Catalog filters and sorting
           </summary>
@@ -330,9 +338,9 @@ export function SearchStorefrontPage(
               Descending order
             </label>
           </div>
-        </details>
+        </details>}
 
-        <div className='rounded-[1.25rem] border border-zinc-200 p-4 dark:border-zinc-800'>
+        {!sourceModule && <div className='rounded-[1.25rem] border border-zinc-200 p-4 dark:border-zinc-800'>
           <div className='flex justify-between gap-3'>
             <strong>Suggestions</strong>
             <span className='text-xs text-zinc-500'>
@@ -376,7 +384,7 @@ export function SearchStorefrontPage(
               ))}
             </div>
           )}
-        </div>
+        </div>}
       </form>
 
       <div className='mt-6 rounded-[1.25rem] border border-zinc-200 p-5 dark:border-zinc-800'
