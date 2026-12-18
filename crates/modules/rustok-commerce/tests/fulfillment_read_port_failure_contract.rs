@@ -39,6 +39,9 @@ use uuid::Uuid;
 #[path = "support/mod.rs"]
 mod support;
 
+#[path = "fulfillment_read_port_failure_contract/checkout_compensation_host.rs"]
+mod checkout_compensation_host;
+
 type CommerceSchema = Schema<CommerceQuery, CommerceMutation, EmptySubscription>;
 
 const OWNER_SENTINEL: &str = "secret owner connector detail must not escape";

@@ -6,7 +6,7 @@ use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 use rustok_fulfillment::ShippingOptionReadPort;
-use rustok_order::{OrderReadPort, ReadOrderProjectionRequest};
+use rustok_order::{CheckoutOrderCompensationPort, OrderReadPort, ReadOrderProjectionRequest};
 use rustok_payment::{
     ListRefundsByOrderRequest, PaymentCartReadPort, PaymentCartReadRuntime,
     PaymentCollectionCreateOrReuseRequest, PaymentCollectionPort, PaymentCollectionResponse,
@@ -31,6 +31,7 @@ pub struct StorefrontCheckoutRuntime {
     pricing_read_port: Option<Arc<dyn PricingReadPort>>,
     region_read_port: Option<Arc<dyn RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
+    order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
     stored_channel_admission: Option<Arc<dyn StoredChannelAdmissionPort>>,
     event_bus: TransactionalEventBus,
@@ -62,6 +63,7 @@ impl StorefrontCheckoutRuntime {
             pricing_read_port: None,
             region_read_port: None,
             checkout_inventory: None,
+            order_compensation_port: None,
             payment_collection_port: None,
             stored_channel_admission: Some(
                 rustok_channel::in_process_stored_channel_admission_port(db.clone()),
@@ -167,6 +169,23 @@ impl StorefrontCheckoutRuntime {
 
     pub(crate) fn selected_checkout_inventory(&self) -> Option<&rustok_inventory::InventoryCheckoutRuntime> {
         self.checkout_inventory.as_ref()
+    }
+
+    /// Checkout recovery uses the host-selected Order command, not a local write adapter.
+    pub fn with_host_order_compensation_port(self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.with_order_compensation_port(host.shared_get::<Arc<dyn CheckoutOrderCompensationPort>>())
+    }
+
+    pub(crate) fn with_order_compensation_port(
+        mut self,
+        port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
+    ) -> Self {
+        self.order_compensation_port = port;
+        self
+    }
+
+    pub(crate) fn selected_order_compensation_port(&self) -> Option<Arc<dyn CheckoutOrderCompensationPort>> {
+        self.order_compensation_port.clone()
     }
 
     pub(crate) fn selected_region_read_port(&self) -> Option<Arc<dyn RegionReadPort>> {

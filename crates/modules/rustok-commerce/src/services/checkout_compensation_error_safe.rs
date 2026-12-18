@@ -3,10 +3,7 @@ use std::sync::Arc;
 use rustok_cart::CartCheckoutPort as CanonicalCartCheckoutPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort as CanonicalInventoryReservationIdentityPort;
-use rustok_order::{
-    CheckoutOrderCompensationPort as CanonicalCheckoutOrderCompensationPort,
-    CheckoutOrderIdentityPort,
-};
+use rustok_order::CheckoutOrderCompensationPort as CanonicalCheckoutOrderCompensationPort;
 use rustok_payment::{
     CheckoutPaymentCompensationPort as CanonicalCheckoutPaymentCompensationPort,
     PaymentProviderRegistry,
@@ -511,7 +508,7 @@ mod rustok_order_shim {
 
     pub use ::rustok_order::{
         CheckoutOrderCompensationRequest, CheckoutOrderCompensationSnapshot,
-        CheckoutOrderIdentityPort, OrderStatusKind,
+        OrderStatusKind,
     };
 
     #[async_trait]
@@ -541,48 +538,6 @@ mod rustok_order_shim {
                 .await
                 .map_err(|error| sanitize(&error_context, facts, error))
         }
-    }
-
-    pub struct InProcessCheckoutOrderCompensationPort {
-        inner: Arc<dyn CheckoutOrderCompensationPort>,
-    }
-
-    impl InProcessCheckoutOrderCompensationPort {
-        pub fn with_identity_port(
-            db: sea_orm::DatabaseConnection,
-            event_bus: rustok_core::events::TransactionalEventBus,
-            identity_port: Arc<dyn CheckoutOrderIdentityPort>,
-        ) -> Self {
-            Self {
-                inner: wrap_checkout_order_compensation_port(Arc::new(
-                    ::rustok_order::InProcessCheckoutOrderCompensationPort::with_identity_port(
-                        db,
-                        event_bus,
-                        identity_port,
-                    ),
-                )),
-            }
-        }
-    }
-
-    #[async_trait]
-    impl CheckoutOrderCompensationPort for InProcessCheckoutOrderCompensationPort {
-        async fn compensate_checkout_order(
-            &self,
-            context: PortContext,
-            request: CheckoutOrderCompensationRequest,
-        ) -> Result<Option<CheckoutOrderCompensationSnapshot>, PortError> {
-            self.inner.compensate_checkout_order(context, request).await
-        }
-    }
-
-    pub fn in_process_checkout_order_compensation_port(
-        db: sea_orm::DatabaseConnection,
-        event_bus: rustok_core::events::TransactionalEventBus,
-    ) -> Arc<dyn CheckoutOrderCompensationPort> {
-        wrap_checkout_order_compensation_port(
-            ::rustok_order::in_process_checkout_order_compensation_port(db, event_bus),
-        )
     }
 
     pub(crate) fn wrap_checkout_order_compensation_port(
@@ -765,6 +720,7 @@ impl CheckoutCompensationService {
         event_bus: TransactionalEventBus,
         reservation_port: Arc<dyn CanonicalInventoryReservationIdentityPort>,
         cart_port: Arc<dyn CanonicalCartCheckoutPort>,
+        order_compensation_port: Option<Arc<dyn CanonicalCheckoutOrderCompensationPort>>,
     ) -> Self {
         Self {
             inner: legacy::CheckoutCompensationService::new(
@@ -772,6 +728,7 @@ impl CheckoutCompensationService {
                 event_bus,
                 rustok_inventory_shim::wrap_inventory_reservation_identity_port(reservation_port),
                 rustok_cart_shim::wrap_cart_checkout_port(cart_port),
+                order_compensation_port.map(rustok_order_shim::wrap_checkout_order_compensation_port),
             ),
         }
     }
@@ -783,24 +740,6 @@ impl CheckoutCompensationService {
         self.inner = self
             .inner
             .with_payment_provider_registry(payment_provider_registry);
-        self
-    }
-
-    pub fn with_order_identity_port(
-        mut self,
-        order_identity_port: Arc<dyn CheckoutOrderIdentityPort>,
-    ) -> Self {
-        self.inner = self.inner.with_order_identity_port(order_identity_port);
-        self
-    }
-
-    pub fn with_order_compensation_port(
-        mut self,
-        order_compensation_port: Arc<dyn CanonicalCheckoutOrderCompensationPort>,
-    ) -> Self {
-        self.inner = self.inner.with_order_compensation_port(
-            rustok_order_shim::wrap_checkout_order_compensation_port(order_compensation_port),
-        );
         self
     }
 

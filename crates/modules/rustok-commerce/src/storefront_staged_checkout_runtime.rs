@@ -335,6 +335,7 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         event_bus,
         reservation_port,
         cart_binding.recovery_port,
+        runtime.selected_order_compensation_port(),
     )
     .with_payment_provider_registry(payment_provider_registry);
 

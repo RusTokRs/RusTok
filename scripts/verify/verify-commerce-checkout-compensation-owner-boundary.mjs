@@ -18,7 +18,7 @@ const retained = read('crates/modules/rustok-commerce/src/services/checkout_comp
 const mounted = `${facade}\n${retained}`;
 const order = read('crates/modules/rustok-order/src/checkout_compensation.rs');
 const payment = read('crates/modules/rustok-payment/src/checkout_compensation.rs');
-const inventory = read('crates/modules/rustok-inventory/src/ports.rs');
+const inventory = read('crates/modules/rustok-inventory/ports/src/lib.rs');
 const cart = read('crates/modules/rustok-cart/src/ports.rs');
 
 requireText(
@@ -111,7 +111,7 @@ for (const marker of [
 
 for (const marker of [
   'self.compensate_payment(tenant_id, actor_id, operation)',
-  'self.compensate_order(tenant_id, actor_id, operation)',
+  'self.compensate_order(order_port, tenant_id, actor_id, operation)',
   'self.release_remaining_reservations(tenant_id, operation)',
   'self.release_cart(tenant_id, operation)',
   'let message = compensation.to_string();',

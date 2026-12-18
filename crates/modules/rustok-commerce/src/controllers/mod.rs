@@ -27,6 +27,7 @@ pub struct CommerceHttpRuntime {
     pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
     region_read_port: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
+    order_compensation_port: Option<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
     channel_public_module_read_port:
         Option<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>,
     stored_channel_admission:
@@ -149,6 +150,10 @@ impl CommerceHttpRuntime {
                 db.clone(),
                 event_bus.clone(),
             )),
+            order_compensation_port: Some(rustok_order::in_process_checkout_order_compensation_port(
+                db.clone(),
+                event_bus.clone(),
+            )),
             pricing_read_port: Some(rustok_pricing::in_process_pricing_read_port(
                 db.clone(),
                 event_bus.clone(),
@@ -204,6 +209,12 @@ impl CommerceHttpRuntime {
                 crate::OrderShipmentProjector::new(self.db.clone(), self.event_bus.clone()),
             );
         self
+    }
+
+    fn selected_order_compensation_port(
+        &self,
+    ) -> Option<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>> {
+        self.order_compensation_port.clone()
     }
 
     fn checkout_inventory(&self) -> rustok_web::HttpResult<&rustok_inventory::InventoryCheckoutRuntime> {
@@ -505,6 +516,8 @@ impl CommerceHttpRuntime {
             db: runtime.db_clone(),
             cart_storefront_port,
             checkout_inventory: runtime.shared_get::<rustok_inventory::InventoryCheckoutRuntime>(),
+            order_compensation_port: runtime
+                .shared_get::<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>(),
             region_read_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>(),
             pricing_read_port: runtime

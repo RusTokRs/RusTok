@@ -2,18 +2,30 @@
 
 Status: **source-reviewed / unvalidated**
 
+## Host selection
+
+The server composes one `Arc<dyn CheckoutOrderCompensationPort>` and preserves any
+host-selected implementation. REST and GraphQL checkout recovery, the native
+Order storefront, and the admin compensation command and sweep take that same
+selection. The default embedded implementation is installed in server composition,
+not created as a fallback by compensation.
+
+Missing Order admission does not take a compensation lease or call Payment, Cart or
+Inventory. A completed compensation can still replay from its journal without Order.
+A selected rejection keeps its owner outcome and does not trigger a local retry;
+the pre-existing Payment-before-Order sequence for admitted compensation is unchanged.
+
 ## Scope
 
 The mounted `checkout_compensation_error_safe.rs` facade adapts payment, order,
 inventory, and cart owner ports while retaining
-`checkout_compensation_owner_ports.rs` unchanged as private business logic.
+`checkout_compensation_owner_ports.rs` as private business logic.
 
 This document records the order side of the combined four-owner facade.
 
 ## Order boundary policy
 
-The facade wraps the default in-process order factory, the identity-aware
-constructor, and custom `CheckoutOrderCompensationPort` injection. It delegates
+The facade wraps the injected `CheckoutOrderCompensationPort`. It delegates
 the original context and request and preserves the successful snapshot,
 `PortError.kind`, exact owner `code`, and `retryable`.
 
@@ -28,9 +40,9 @@ are suppressed for payment, order, inventory, and cart.
 
 ## Preserved behavior
 
-Order identity selection, cancellation checks, successful snapshot validation,
-compensation ordering, journal control flow, and public builder signatures remain
-unchanged. The retained compensation source is private and unchanged.
+The Order provider still validates its checkout identity and lifecycle. Commerce checks
+the returned Order ID and cancelled status. The existing compensation steps and journal
+transitions are unchanged once the selected Order capability is admitted.
 
 ## Remaining work
 

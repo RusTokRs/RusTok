@@ -58,6 +58,7 @@ impl CheckoutCompensationSweepService {
         event_bus: TransactionalEventBus,
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
         cart_port: Arc<dyn CartCheckoutPort>,
+        order_compensation_port: Arc<dyn rustok_order::CheckoutOrderCompensationPort>,
     ) -> Self {
         Self {
             compensation: CheckoutCompensationService::new(
@@ -65,6 +66,7 @@ impl CheckoutCompensationSweepService {
                 event_bus.clone(),
                 reservation_port,
                 cart_port,
+                Some(order_compensation_port),
             ),
             journal: CheckoutOperationJournal::new(db.clone(), event_bus),
             db,

@@ -327,6 +327,28 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
+    #[cfg(all(feature = "mod-commerce", feature = "mod-order"))]
+    let host = {
+        use rustok_order::CheckoutOrderCompensationPort;
+        use std::sync::Arc;
+
+        let port = host
+            .shared_get::<Arc<dyn CheckoutOrderCompensationPort>>()
+            .or_else(|| server.shared_get::<Arc<dyn CheckoutOrderCompensationPort>>())
+            .or_else(|| {
+                host.shared_get::<rustok_core::events::TransactionalEventBus>()
+                    .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())
+                    .map(|events| rustok_order::in_process_checkout_order_compensation_port(server.db_clone(), events))
+            });
+        match port {
+            Some(port) => {
+                server.shared_insert(port.clone());
+                host.with_shared_value(port)
+            }
+            None => host,
+        }
+    };
+
     #[cfg(feature = "commerce-marketplace-financial")]
     let host = {
         let runtime = server

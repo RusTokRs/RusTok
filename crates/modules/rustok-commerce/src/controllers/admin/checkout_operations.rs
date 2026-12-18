@@ -393,6 +393,7 @@ pub async fn compensate_checkout_operation(
         runtime.event_bus(),
         runtime.checkout_inventory()?.reservation_port(),
         in_process_cart_checkout_port(runtime.db_clone()),
+        runtime.selected_order_compensation_port(),
     )
     .with_payment_provider_registry(runtime.payment_provider_registry());
     let operation = service
@@ -685,11 +686,18 @@ pub async fn sweep_checkout_compensations(
             ..Default::default()
         },
     );
+    let order_port = runtime.selected_order_compensation_port().ok_or_else(|| {
+        HttpError::service_unavailable(
+            "checkout_order_compensation_unavailable",
+            "Checkout Order compensation is temporarily unavailable",
+        )
+    })?;
     let report = crate::CheckoutCompensationSweepService::new(
         runtime.db_clone(),
         runtime.event_bus(),
         runtime.checkout_inventory()?.reservation_port(),
         in_process_cart_checkout_port(runtime.db_clone()),
+        order_port,
     )
     .with_payment_provider_registry(runtime.payment_provider_registry())
     .run(
@@ -1104,6 +1112,16 @@ fn map_compensation_error(
                 "conflict",
             ),
             "rustok_commerce.checkout_compensation",
+        ),
+        CheckoutCompensationError::Boundary { code, .. }
+            if code == "checkout.order_compensation_provider_missing" => (
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "checkout_order_compensation_unavailable",
+                "Checkout Order compensation is temporarily unavailable",
+                "missing_order_owner",
+            ),
+            "rustok_order.checkout_compensation",
         ),
         CheckoutCompensationError::Boundary {
             stage,
