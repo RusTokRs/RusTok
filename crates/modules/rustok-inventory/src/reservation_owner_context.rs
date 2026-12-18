@@ -6,12 +6,11 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use rustok_inventory_ports::{
-    InventoryIdentityReservationAdoptionRequest,
-    InventoryIdentityReservationAdoptionSnapshot,
-    InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRetirement,
-    InventoryIdentityReservationReleaseSnapshot, InventoryIdentityReservationRequest,
-    InventoryIdentityReservationSnapshot, InventoryReservationIdentityPort,
-    MAX_RESERVATION_ADOPTION_ITEMS,
+    InventoryIdentityReservationAdoptionRequest, InventoryIdentityReservationAdoptionSnapshot,
+    InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationReleaseSnapshot,
+    InventoryIdentityReservationRequest, InventoryIdentityReservationRetirement,
+    InventoryIdentityReservationRetirementRequest, InventoryIdentityReservationSnapshot,
+    InventoryReservationIdentityPort, MAX_RESERVATION_ADOPTION_ITEMS,
 };
 
 const INVENTORY_OWNER: &str = "rustok_inventory";
@@ -112,18 +111,30 @@ impl InventoryReservationIdentityDiagnostic {
     }
 
     fn release(request: &InventoryIdentityReservationReleaseRequest) -> Self {
+        let mut facts = Self::identity(
+            request.reservation_id,
+            request.variant_id,
+            &request.external_id,
+        );
+        facts.quantity_present = true;
+        facts.quantity_nonzero = request.expected_quantity != 0;
+        facts.quantity_negative = request.expected_quantity < 0;
+        facts
+    }
+
+    fn identity(reservation_id: uuid::Uuid, variant_id: uuid::Uuid, external_id: &str) -> Self {
         Self {
             binding_count: 1,
             reservation_id_present: true,
-            reservation_id_non_nil: !request.reservation_id.is_nil(),
+            reservation_id_non_nil: !reservation_id.is_nil(),
             variant_id_present: true,
-            variant_id_non_nil: !request.variant_id.is_nil(),
+            variant_id_non_nil: !variant_id.is_nil(),
             quantity_present: false,
             quantity_nonzero: false,
             quantity_negative: false,
             line_item_id_present: false,
             line_item_id_non_nil: false,
-            external_id_length: request.external_id.chars().count(),
+            external_id_length: external_id.chars().count(),
         }
     }
 }
@@ -210,12 +221,16 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
     async fn retire_unallocated_inventory_by_identity(
         &self,
         context: PortContext,
-        request: InventoryIdentityReservationReleaseRequest,
+        request: InventoryIdentityReservationRetirementRequest,
     ) -> Result<InventoryIdentityReservationRetirement, PortError> {
         const OPERATION: &str = "retire_unallocated_inventory_by_identity";
         require_inventory_reservation_write_admission(&context, OPERATION)?;
         parse_inventory_reservation_tenant_id(&context, OPERATION)?;
-        let facts = InventoryReservationIdentityDiagnostic::release(&request);
+        let facts = InventoryReservationIdentityDiagnostic::identity(
+            request.reservation_id,
+            request.variant_id,
+            &request.external_id,
+        );
         let original_context = context.clone();
         self.inner.retire_unallocated_inventory_by_identity(context, request)
             .await

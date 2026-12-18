@@ -533,5 +533,9 @@ the exact reservation plan without changing the physical allocation status or
 inventing location, Order line, or stock-release facts. Cart remains locked if
 this write fails. The owner retirement is replayable on the next compensation
 attempt. If allocation already won, Commerce releases the exact existing
-allocation instead. Missing owner proof, identity conflict, and inconsistent
-ledgers never authorize Cart settlement.
+allocation instead. The release request carries the journaled quantity and any
+known original location. The owner validates them under the same stock lock
+before moving stock and records the released amount with the terminal receipt.
+Zero newly released units only confirms a matching exact replay, never a
+historical terminal row lacking proof. Missing owner proof, identity conflict,
+and inconsistent ledgers never authorize Cart settlement.

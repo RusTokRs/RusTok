@@ -50,6 +50,8 @@ pub trait InventoryReservationIdentityPort: Send + Sync {
         request: InventoryIdentityReservationRequest,
     ) -> Result<InventoryIdentityReservationSnapshot, PortError>;
 
+    /// Releases only the exact original allocation. An exact replay reports
+    /// zero newly released units only when the owner has a matching receipt.
     async fn release_inventory_by_identity(
         &self,
         context: PortContext,
@@ -62,7 +64,7 @@ pub trait InventoryReservationIdentityPort: Send + Sync {
     async fn retire_unallocated_inventory_by_identity(
         &self,
         context: PortContext,
-        request: InventoryIdentityReservationReleaseRequest,
+        request: InventoryIdentityReservationRetirementRequest,
     ) -> Result<InventoryIdentityReservationRetirement, PortError>;
 
     /// Atomically rebinds existing checkout allocations to their immutable Order lines.
@@ -114,6 +116,17 @@ pub struct InventoryIdentityReservationRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InventoryIdentityReservationReleaseRequest {
     /// Variant expected by the caller; checked before the owner mutates stock.
+    pub variant_id: Uuid,
+    pub reservation_id: Uuid,
+    pub external_id: String,
+    /// Original allocated quantity, not a partial release amount.
+    pub expected_quantity: i32,
+    /// Exact location when the caller already has an allocation receipt.
+    pub expected_location_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InventoryIdentityReservationRetirementRequest {
     pub variant_id: Uuid,
     pub reservation_id: Uuid,
     pub external_id: String,

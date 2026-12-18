@@ -8,21 +8,19 @@ use rustok_commerce_foundation::entities::{
 };
 use rustok_commerce_foundation::error::CommerceError;
 use rustok_core::events::TransactionalEventBus;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
-    sea_query::{Expr, ExprTrait},
-};
 use rustok_inventory_ports::{
     InventoryAvailabilityRequest, InventoryAvailabilitySnapshot,
-    InventoryIdentityReservationAdoptionRequest,
-    InventoryIdentityReservationAdoptionSnapshot,
-    InventoryIdentityReservationReleaseRequest,
-    InventoryIdentityReservationReleaseSnapshot, InventoryIdentityReservationRequest,
-    InventoryIdentityReservationRetirement, InventoryIdentityReservationSnapshot, InventoryReservationIdentityPort,
-    InventoryReservationPort, InventoryReservationReleaseRequest,
-    InventoryReservationReleaseSnapshot, InventoryReservationRequest,
-    InventoryReservationSnapshot,
+    InventoryIdentityReservationAdoptionRequest, InventoryIdentityReservationAdoptionSnapshot,
+    InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationReleaseSnapshot,
+    InventoryIdentityReservationRequest, InventoryIdentityReservationRetirement,
+    InventoryIdentityReservationRetirementRequest, InventoryIdentityReservationSnapshot,
+    InventoryReservationIdentityPort, InventoryReservationPort, InventoryReservationReleaseRequest,
+    InventoryReservationReleaseSnapshot, InventoryReservationRequest, InventoryReservationSnapshot,
+};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, TransactionTrait,
+    sea_query::{Expr, ExprTrait},
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -557,7 +555,7 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
     async fn retire_unallocated_inventory_by_identity(
         &self,
         context: PortContext,
-        mut request: InventoryIdentityReservationReleaseRequest,
+        mut request: InventoryIdentityReservationRetirementRequest,
     ) -> Result<InventoryIdentityReservationRetirement, PortError> {
         use InventoryIdentityReservationRetirement::{AllocationExists, RetiredUnallocated};
         let owner_operation = "retire_unallocated_inventory_by_identity";
@@ -638,6 +636,15 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         validate_non_nil_uuid(request.reservation_id, "reservation_id")?;
         validate_non_nil_uuid(request.variant_id, "variant_id")?;
         request.external_id = normalize_external_id(request.external_id)?;
+        if request.expected_quantity <= 0 {
+            return Err(PortError::validation(
+                "inventory.release_quantity_invalid",
+                "expected release quantity must be positive",
+            ));
+        }
+        if let Some(location_id) = request.expected_location_id {
+            validate_non_nil_uuid(location_id, "expected_location_id")?;
+        }
 
         let txn =
             self.db.begin().await.map_err(|error| {
@@ -676,7 +683,35 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         }
         let allows_backorder = variant.allows_backorder();
 
+        let allocation_mismatch = || {
+            PortError::conflict(
+                "inventory.release_allocation_mismatch",
+                "reservation does not match the expected allocation or release receipt",
+            )
+        };
+        if reservation.location_id.is_nil()
+            || request
+                .expected_location_id
+                .is_some_and(|location| location != reservation.location_id)
+        {
+            return Err(allocation_mismatch());
+        }
         if reservation.deleted_at.is_some() || reservation.quantity == 0 {
+            if reservation.deleted_at.is_none()
+                || reservation.quantity != 0
+                || reservation
+                    .metadata
+                    .get("inventory_disposition")
+                    .and_then(Value::as_str)
+                    != Some("released")
+                || reservation
+                    .metadata
+                    .get("identity_release_quantity")
+                    .and_then(Value::as_i64)
+                    != Some(i64::from(request.expected_quantity))
+            {
+                return Err(allocation_mismatch());
+            }
             let available_quantity =
                 available_quantity(&context, owner_operation, &txn, item.id).await?;
             txn.commit().await.map_err(|error| {
@@ -702,6 +737,12 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
                 "reservation quantity is inconsistent; reconcile the original identity",
             ));
         }
+        if reservation.quantity != request.expected_quantity
+            || crate::reservation_adoption::has_terminal_disposition(&reservation.metadata)
+        {
+            return Err(allocation_mismatch());
+        }
+        let mut metadata = reservation.metadata.as_object().cloned().ok_or_else(allocation_mismatch)?;
         let event_plan = ReservationEventPlan::prepare(&txn, &context, owner_operation, &variant)
             .await
             .map_err(|error| inventory_error_to_port_error(&context, owner_operation, error))?;
@@ -731,18 +772,13 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             ));
         }
 
-        let mut metadata = reservation.metadata.clone();
-        if let Value::Object(object) = &mut metadata {
-            object.insert("inventory_disposition".to_string(), Value::from("released"));
-            object.insert(
-                "released_at".to_string(),
-                Value::from(Utc::now().to_rfc3339()),
-            );
-        }
+        metadata.insert("inventory_disposition".into(), Value::from("released"));
+        metadata.insert("identity_release_quantity".into(), Value::from(released_quantity));
+        metadata.insert("released_at".into(), Value::from(Utc::now().to_rfc3339()));
         let now = Utc::now();
         let updated = reservation_item::Entity::update_many()
             .col_expr(reservation_item::Column::Quantity, Expr::value(0))
-            .col_expr(reservation_item::Column::Metadata, Expr::value(metadata))
+            .col_expr(reservation_item::Column::Metadata, Expr::value(Value::Object(metadata)))
             .col_expr(reservation_item::Column::UpdatedAt, Expr::value(now))
             .col_expr(reservation_item::Column::DeletedAt, Expr::value(now))
             .filter(reservation_item::Column::Id.eq(reservation.id))
@@ -1028,6 +1064,7 @@ fn reservation_metadata(
         Value::Object(object) => object,
         _ => serde_json::Map::new(),
     };
+    object.remove("identity_release_quantity");
     object.insert("source".to_string(), Value::from("inventory_identity_port"));
     object.insert(
         "reservation_id".to_string(),

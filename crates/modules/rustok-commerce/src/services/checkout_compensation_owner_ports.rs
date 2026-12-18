@@ -3,7 +3,8 @@ use std::{sync::Arc, time::Duration};
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind};
 use rustok_cart::{CartService, CartStatus};
 use rustok_inventory::{
-    InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRetirement, InventoryReservationIdentityPort,
+    InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRetirement,
+    InventoryIdentityReservationRetirementRequest, InventoryReservationIdentityPort,
 };
 use rustok_order::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest, OrderStatusKind,
@@ -417,17 +418,19 @@ impl CheckoutCompensationService {
             // never allocate again or substitute a different reservation.
             let inventory_context =
                 inventory_context(tenant_id, operation, &reservation, self.port_deadline);
-            let request = InventoryIdentityReservationReleaseRequest {
-                variant_id: reservation.variant_id,
-                reservation_id: reservation.reservation_id,
-                external_id: reservation.external_id.clone(),
-            };
             if planned {
-                let retirement_context = inventory_context.clone().with_idempotency_key(
-                    format!("checkout-retire:{}", reservation.reservation_id),
-                );
-                match self.reservation_port
-                    .retire_unallocated_inventory_by_identity(retirement_context.clone(), request.clone())
+                let request = InventoryIdentityReservationRetirementRequest {
+                    variant_id: reservation.variant_id,
+                    reservation_id: reservation.reservation_id,
+                    external_id: reservation.external_id.clone(),
+                };
+                let retirement_context = inventory_context.clone().with_idempotency_key(format!(
+                    "checkout-retire:{}",
+                    reservation.reservation_id
+                ));
+                match self
+                    .reservation_port
+                    .retire_unallocated_inventory_by_identity(retirement_context.clone(), request)
                     .await
                     .map_err(|error| inventory_settlement_error(
                         &retirement_context, INVENTORY_RETIREMENT_OPERATION, "retire_inventory", error,
@@ -444,7 +447,16 @@ impl CheckoutCompensationService {
             }
             let released = self
                 .reservation_port
-                .release_inventory_by_identity(inventory_context.clone(), request)
+                .release_inventory_by_identity(
+                    inventory_context.clone(),
+                    InventoryIdentityReservationReleaseRequest {
+                        variant_id: reservation.variant_id,
+                        reservation_id: reservation.reservation_id,
+                        external_id: reservation.external_id.clone(),
+                        expected_quantity: reservation.quantity,
+                        expected_location_id: reservation.location_id,
+                    },
+                )
                 .await
                 .map_err(|error| inventory_settlement_error(
                     &inventory_context, INVENTORY_COMPENSATION_OPERATION, "release_inventory", error,
@@ -457,15 +469,18 @@ impl CheckoutCompensationService {
                     "inventory release response does not match checkout reservation".into(),
                 ));
             }
+            if released.location_id.is_nil()
+                || reservation
+                    .location_id
+                    .is_some_and(|location| released.location_id != location)
+                || (released.released_quantity != 0
+                    && released.released_quantity != reservation.quantity)
+            {
+                return Err(CheckoutCompensationError::ManualReconciliation(
+                    "inventory release could not verify the original allocation".into(),
+                ));
+            }
             if planned {
-                if released.location_id.is_nil()
-                    || (released.released_quantity != 0
-                        && released.released_quantity != reservation.quantity)
-                {
-                    return Err(CheckoutCompensationError::ManualReconciliation(
-                        "inventory release could not verify the original allocation".into(),
-                    ));
-                }
                 // Record the original allocation before the terminal disposition.
                 // If this write or the next fails, the same owner identity can be
                 // released again without changing counters (quantity zero replay).
@@ -609,12 +624,21 @@ fn inventory_settlement_error(
     stage: &'static str,
     error: PortError,
 ) -> CheckoutCompensationError {
-    if !error.retryable && matches!(
-        (&error.kind, error.code.as_str()),
-        (PortErrorKind::NotFound, "inventory.reservation_not_found" | "inventory.variant_not_found")
-            | (PortErrorKind::Conflict, "inventory.reservation_identity_conflict")
-            | (PortErrorKind::InvariantViolation, "inventory.bound_reservation_missing" | "inventory.retired_identity_has_allocation")
-    ) {
+    if !error.retryable
+        && matches!(
+            (&error.kind, error.code.as_str()),
+            (
+                PortErrorKind::NotFound,
+                "inventory.reservation_not_found" | "inventory.variant_not_found"
+            ) | (
+                PortErrorKind::Conflict,
+                "inventory.reservation_identity_conflict" | "inventory.release_allocation_mismatch"
+            ) | (
+                PortErrorKind::InvariantViolation,
+                "inventory.bound_reservation_missing" | "inventory.retired_identity_has_allocation"
+            )
+        )
+    {
         return CheckoutCompensationError::ManualReconciliation(
             "checkout inventory reservation could not be verified in its expected scope".into(),
         );

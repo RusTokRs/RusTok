@@ -205,6 +205,8 @@ async fn matching_replay_and_release_keep_original_location_after_visibility_ret
         variant_id: command.variant_id,
         reservation_id: command.reservation_id,
         external_id: command.external_id,
+        expected_quantity: command.quantity,
+        expected_location_id: None,
     };
     assert_eq!(
         port.release_inventory_by_identity(context.clone(), release.clone())
@@ -316,6 +318,8 @@ async fn changed_policy_refuses_new_backorders_without_invalidating_existing_ide
                 variant_id: command.variant_id,
                 reservation_id: command.reservation_id,
                 external_id: command.external_id,
+                expected_quantity: command.quantity,
+                expected_location_id: None,
             },
         )
         .await

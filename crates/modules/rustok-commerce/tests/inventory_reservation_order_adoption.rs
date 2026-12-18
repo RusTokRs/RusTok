@@ -287,6 +287,8 @@ async fn released_binding_refuses_the_entire_adoption_without_reallocating() {
                 variant_id: released.variant_id,
                 reservation_id: released.reservation_id,
                 external_id: released.external_id.clone(),
+                expected_quantity: released.quantity,
+                expected_location_id: Some(released.location_id),
             },
         )
         .await
@@ -369,6 +371,8 @@ async fn original_release_identity_still_releases_only_its_allocation_after_adop
                 variant_id: first.variant_id,
                 reservation_id: first.reservation_id,
                 external_id: first.external_id.clone(),
+                expected_quantity: first.quantity,
+                expected_location_id: Some(first.location_id),
             },
         )
         .await

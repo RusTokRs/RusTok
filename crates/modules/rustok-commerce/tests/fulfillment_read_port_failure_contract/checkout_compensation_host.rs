@@ -1072,6 +1072,12 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
             stock::StockPhase::MismatchedConfirmedVariant,
         )
         .await;
+        for phase in [
+            stock::StockPhase::MismatchedQuantity,
+            stock::StockPhase::MismatchedConfirmedLocation,
+        ] {
+            assert_early_guest_stock_compensation(db.clone(), phase).await;
+        }
     })
     .await;
     admin

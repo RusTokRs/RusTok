@@ -82,6 +82,8 @@ fn release(
         variant_id: request.variant_id,
         reservation_id: request.reservation_id,
         external_id: request.external_id.clone(),
+        expected_quantity: request.quantity,
+        expected_location_id: None,
     }
 }
 
@@ -200,6 +202,85 @@ async fn identity_release_uses_current_releasing_actor_and_exact_replays_emit_no
         .await
         .unwrap();
     assert_eq!(saved(&f, &request).await, terminal);
+    assert_eq!(facts(&f).await.len(), 2);
+}
+
+#[tokio::test]
+async fn identity_release_refuses_changed_allocation_and_unproven_replay() {
+    let f = fixture().await;
+    let request = request(&f);
+    let port = in_process_inventory_reservation_identity_port(
+        f.db.clone(),
+        support::outbox_event_bus(&f.db),
+    );
+    let context = context(&f, f.actor);
+    let allocation = port
+        .reserve_inventory_by_identity(context.clone(), request.clone())
+        .await
+        .unwrap();
+    let exact = InventoryIdentityReservationReleaseRequest {
+        expected_location_id: Some(allocation.location_id),
+        ..release(&request)
+    };
+    let wrong_amount = InventoryIdentityReservationReleaseRequest {
+        expected_quantity: request.quantity + 1,
+        ..exact.clone()
+    };
+    let wrong_location = InventoryIdentityReservationReleaseRequest {
+        expected_location_id: Some(Uuid::new_v4()),
+        ..exact.clone()
+    };
+    let active = saved(&f, &request).await;
+    let active_level = level(&f).await;
+    for selector in [wrong_amount.clone(), wrong_location.clone()] {
+        let error = port
+            .release_inventory_by_identity(context.clone(), selector)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "inventory.release_allocation_mismatch");
+    }
+    assert_eq!(saved(&f, &request).await, active);
+    assert_eq!(level(&f).await, active_level);
+    assert_eq!(facts(&f).await.len(), 1);
+
+    let receipt = port
+        .release_inventory_by_identity(context.clone(), exact.clone())
+        .await
+        .unwrap();
+    assert_eq!(receipt.released_quantity, request.quantity);
+    let terminal_level = level(&f).await;
+    for selector in [wrong_amount, wrong_location] {
+        let error = port
+            .release_inventory_by_identity(context.clone(), selector)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "inventory.release_allocation_mismatch");
+    }
+    assert_eq!(
+        port.release_inventory_by_identity(context.clone(), exact.clone())
+            .await
+            .unwrap()
+            .released_quantity,
+        0
+    );
+
+    // A terminal row alone does not prove what this operation released.
+    let mut historical = saved(&f, &request).await;
+    historical
+        .metadata
+        .as_object_mut()
+        .unwrap()
+        .remove("identity_release_quantity");
+    let mut patch: entities::reservation_item::ActiveModel = historical.clone().into();
+    patch.metadata = Set(historical.metadata.clone());
+    patch.update(&f.db).await.unwrap();
+    let error = port
+        .release_inventory_by_identity(context, exact)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "inventory.release_allocation_mismatch");
+    assert_eq!(saved(&f, &request).await, historical);
+    assert_eq!(level(&f).await, terminal_level);
     assert_eq!(facts(&f).await.len(), 2);
 }
 

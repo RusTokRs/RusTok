@@ -6,8 +6,8 @@ use rustok_inventory::entities::{
     inventory_item, inventory_level, reservation_item, stock_location,
 };
 use rustok_inventory_ports::{
-    InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRequest,
-    InventoryIdentityReservationRetirement, InventoryIdentityReservationSnapshot,
+    InventoryIdentityReservationRequest, InventoryIdentityReservationRetirement,
+    InventoryIdentityReservationRetirementRequest, InventoryIdentityReservationSnapshot,
     InventoryReservationIdentityPort,
 };
 use rustok_product::entities::{product, product_variant};
@@ -28,6 +28,8 @@ pub(super) enum StockPhase {
     BeforePlanning,
     MismatchedVariant,
     MismatchedConfirmedVariant,
+    MismatchedQuantity,
+    MismatchedConfirmedLocation,
 }
 
 pub(super) async fn prepare_schema(manager: &SchemaManager<'_>) {
@@ -75,7 +77,10 @@ pub(super) struct StockFixture {
 
 impl StockPhase {
     fn checkpointed(self) -> bool {
-        matches!(self, Self::Confirmed | Self::MismatchedConfirmedVariant)
+        matches!(
+            self,
+            Self::Confirmed | Self::MismatchedConfirmedVariant | Self::MismatchedConfirmedLocation
+        )
     }
 }
 
@@ -234,6 +239,22 @@ impl StockFixture {
                     .rows_affected,
                 1
             );
+        }
+        if matches!(
+            phase,
+            StockPhase::MismatchedQuantity | StockPhase::MismatchedConfirmedLocation
+        ) {
+            use rustok_commerce::entities::checkout_inventory_reservation as row;
+            let mut mismatch = row::ActiveModel {
+                reservation_id: Set(plan.reservation_id),
+                ..Default::default()
+            };
+            if phase == StockPhase::MismatchedQuantity {
+                mismatch.quantity = Set(CHECKOUT_QUANTITY + 1);
+            } else {
+                mismatch.location_id = Set(Some(Uuid::new_v4()));
+            }
+            mismatch.update(db).await.unwrap();
         }
         let other_id = Uuid::new_v4();
         let other_external_id = format!("unrelated-stock-hold:{other_id}");
@@ -461,7 +482,7 @@ pub(super) async fn prove_retirement_arbitration(db: &DatabaseConnection) {
             line_item_id: None,
             metadata: json!({}),
         };
-        let retirement = InventoryIdentityReservationReleaseRequest {
+        let retirement = InventoryIdentityReservationRetirementRequest {
             reservation_id: reserve.reservation_id,
             external_id: reserve.external_id.clone(),
             variant_id: stock.variant,

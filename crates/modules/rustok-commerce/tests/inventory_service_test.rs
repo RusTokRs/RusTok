@@ -150,6 +150,8 @@ async fn inventory_reservation_port_executes_checkout_reservation_lifecycle_agai
                 variant_id,
                 reservation_id,
                 external_id,
+                expected_quantity: 3,
+                expected_location_id: Some(reservation.location_id),
             },
         )
         .await
@@ -924,7 +926,10 @@ mod reservation_events;
 
 #[tokio::test]
 async fn identity_retirement_is_semantic_and_tenant_scoped_on_sqlite() {
-    use rustok_inventory_ports::InventoryIdentityReservationRetirement::RetiredUnallocated;
+    use rustok_inventory_ports::{
+        InventoryIdentityReservationRetirement::RetiredUnallocated,
+        InventoryIdentityReservationRetirementRequest,
+    };
     let (db, service, catalog) = setup().await;
     let tenant = Uuid::new_v4();
     let (_, variant_id) = create_test_product(&catalog, tenant).await;
@@ -933,7 +938,7 @@ async fn identity_retirement_is_semantic_and_tenant_scoped_on_sqlite() {
     let port = rustok_inventory::in_process_inventory_reservation_identity_port(
         db.clone(), support::outbox_event_bus(&db),
     );
-    let retire = InventoryIdentityReservationReleaseRequest {
+    let retire = InventoryIdentityReservationRetirementRequest {
         reservation_id: Uuid::new_v4(),
         external_id: "never-allocated".into(),
         variant_id,
@@ -946,7 +951,7 @@ async fn identity_retirement_is_semantic_and_tenant_scoped_on_sqlite() {
     ).await.unwrap(), RetiredUnallocated);
     assert_eq!(port.retire_unallocated_inventory_by_identity(
         inventory_port_context(tenant, "wrong-variant", true),
-        InventoryIdentityReservationReleaseRequest { variant_id: wrong_variant, ..retire.clone() },
+        InventoryIdentityReservationRetirementRequest { variant_id: wrong_variant, ..retire.clone() },
     ).await.unwrap_err().code, "inventory.reservation_identity_conflict");
     assert_eq!(port.reserve_inventory_by_identity(
         inventory_port_context(tenant, "late", true),

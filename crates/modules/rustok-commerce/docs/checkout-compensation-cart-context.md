@@ -44,8 +44,12 @@ If the owner certifies that the identity is retired, Commerce checkpoints
 remains `planned`; there is no location, Order line, or stock-release receipt.
 The checkpoint is terminal and prevents a later allocation checkpoint. If the
 owner says allocation already occurred, Commerce instead releases that exact
-identity at its original location. A verified release replay may report zero
-units. No compensation path reserves or relocates stock.
+identity at its original location. Inventory checks the journal's expected
+quantity and any previously recorded location before changing stock. Only a
+matching durable release receipt can replay with zero newly released units.
+An older terminal row without this proof stays locked for manual reconciliation;
+the original quantity must not be inferred from a zero balance. No compensation
+path reserves or relocates stock.
 
 Cart is settled only after the Commerce checkpoint succeeds. If writing it
 fails after Inventory commits, the next attempt replays retirement or release

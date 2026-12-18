@@ -342,6 +342,8 @@ impl CheckoutInventoryReservationExecutor {
                                 variant_id: reservation.variant_id,
                                 reservation_id: reservation.reservation_id,
                                 external_id: reservation.external_id.clone(),
+                                expected_quantity: reservation.quantity,
+                                expected_location_id: reservation.location_id,
                             },
                         )
                         .await;
