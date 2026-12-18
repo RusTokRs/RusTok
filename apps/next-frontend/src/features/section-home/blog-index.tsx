@@ -24,8 +24,11 @@ import {
   fetchBlogCategories,
   fetchBlogTags,
   BlogListingView,
+  BlogEditorialSection,
   type BlogPostSummary,
   parseSearchPage,
+  parseBlogListingLayout,
+  blogLayoutHref,
 } from "@rustok/blog-frontend";
 
 import { sectionIndexHref, type SectionQuery } from "./routes";
@@ -64,7 +67,7 @@ export async function blogIndexMetadata(locale: string, segment: string, routes:
 
 export async function renderBlogIndex(locale: string, segment: string, query: SectionQuery, languageLinks?: React.ReactNode) {
   const indexHref = sectionIndexHref(locale, segment);
-  const isRu = locale === "ru";
+  const layout = parseBlogListingLayout(query.layout);
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();
 
@@ -118,14 +121,22 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       nextCursor = listed.nextCursor;
   }
 
-  const filteredPosts = posts;
+  const hasSidebar = layout !== "grid";
+  const recentPosts = !hasSidebar || !tenantId
+    ? []
+    : !searchQuery && !selectedTag && !selectedCategory && !currentCursor
+      ? posts.slice(0, 4)
+      : await fetchPublishedPosts(storefrontGraphql, tenantId, tenantSlug, null, 4, undefined, undefined, locale)
+          .then(({ items }) => items, () => null);
+
   const searchPageHref = (page: number) => {
-    const params = new URLSearchParams();
-    if (searchQuery) params.set("q", searchQuery);
-    if (selectedCategory) params.set("category", selectedCategory);
-    if (selectedTag) params.set("tag", selectedTag);
-    if (page > 1) params.set("page", String(page));
-    return params.size ? indexHref + "?" + params : indexHref;
+    return blogLayoutHref(indexHref, {
+      q: searchQuery,
+      category: selectedCategory,
+      tag: selectedTag,
+      page: page > 1 ? page : undefined,
+      layout: layout === "grid" ? undefined : layout,
+    });
   };
 
   // Load categories directly from taxonomy/blog GraphQL
@@ -164,25 +175,22 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
     allCategories = Array.from(categoriesMap.entries()).map(([id, name]) => ({ id, name }));
   }
 
-  const isBaseView = !["q", "search", "tag", "category", "after", "page"]
+  const isBaseView = !["q", "search", "tag", "category", "after", "page", "view", "layout"]
     .some((key) => Object.hasOwn(query, key));
 
-  return (
+  const archive = (
     <BlogListingView
       locale={locale}
       indexHref={indexHref}
-      languageLinks={languageLinks}
-      sectionHome={isBaseView ? (
-        <Suspense fallback={null}>
-          <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug} />
-        </Suspense>
-      ) : undefined}
+      languageLinks={isBaseView ? undefined : languageLinks}
       searchQuery={searchQuery}
       selectedCategory={selectedCategory}
       selectedTag={selectedTag}
       allCategories={allCategories}
       allTags={allTags}
-      posts={filteredPosts}
+      posts={posts}
+      layout={layout}
+      recentPosts={recentPosts}
       searchTotal={searchTotal}
       searchPage={searchPage}
       pageSize={pageSize}
@@ -190,5 +198,29 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       nextCursor={nextCursor}
       searchPageHref={searchPageHref}
     />
+  );
+  if (!isBaseView) return archive;
+  return (
+    <>
+      {languageLinks && <div className="mx-auto max-w-7xl px-4 pt-4">{languageLinks}</div>}
+      <Suspense fallback={null}>
+        <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
+        fallback={archive} unavailable={archive}
+        blogEditorial={(slots) => {
+          const shared = {
+            locale, indexHref, posts,
+            showFeatured: slots.includes("featured-v1"),
+            showCategories: slots.includes("categories-v1"),
+            showLatest: slots.includes("latest-v1"),
+          };
+          return {
+            ...(shared.showFeatured && { "featured-v1": <BlogEditorialSection {...shared} section="featured" /> }),
+            ...(shared.showCategories && { "categories-v1": <BlogEditorialSection {...shared} section="categories" /> }),
+            ...(shared.showLatest && { "latest-v1": <BlogEditorialSection {...shared} section="latest" /> }),
+          };
+        }}
+        />
+      </Suspense>
+    </>
   );
 }

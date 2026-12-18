@@ -1,88 +1,49 @@
 use async_graphql::{Context, ErrorExtensions, Object, Result};
-use rustok_api::{Permission, graphql::require_module_enabled};
-use rustok_payment::error::PaymentError;
+use rustok_api::{Permission, PortError, PortErrorKind, graphql::require_module_enabled};
+use rustok_payment::RetryRefundProviderRequest;
 use uuid::Uuid;
 
-use crate::PaymentOrchestrationError;
-use crate::graphql_runtime::refund_reconciliation_from_context;
+use crate::graphql_runtime::CommerceGraphqlRuntimeData;
 
-use super::super::{
-    MODULE_SLUG, current_tenant_scope, require_commerce_permission, types::GqlRefund,
-};
+use super::super::{MODULE_SLUG, require_commerce_permission, types::GqlRefund};
+use super::provider_operations::payment_refund_transition_context;
 
-fn public_reconciliation_graphql_error(
-    message: &'static str,
-    code: &'static str,
-    retryable: bool,
-) -> async_graphql::Error {
-    async_graphql::Error::new(message).extend_with(|_, extensions| {
-        extensions.set("code", code);
-        extensions.set("retryable", retryable);
-    })
-}
-
-fn payment_error_envelope(error: &PaymentError) -> (&'static str, &'static str, bool) {
-    match error {
-        PaymentError::Validation(_) => (
-            "Payment reconciliation request is invalid",
-            "PAYMENT_RECONCILIATION_REQUEST_INVALID",
-            false,
-        ),
-        PaymentError::PaymentCollectionNotFound(_)
-        | PaymentError::PaymentNotFound(_)
-        | PaymentError::RefundNotFound(_) => (
-            "Payment resource was not found",
-            "PAYMENT_RESOURCE_NOT_FOUND",
-            false,
-        ),
-        PaymentError::InvalidTransition { .. } | PaymentError::ProviderRejected { .. } => (
-            "Payment reconciliation conflicts with the current state",
-            "PAYMENT_RECONCILIATION_STATE_CONFLICT",
-            false,
-        ),
-        PaymentError::ProviderUnavailable { .. } | PaymentError::Database(_) => (
-            "Payment reconciliation is temporarily unavailable",
-            "PAYMENT_RECONCILIATION_TEMPORARILY_UNAVAILABLE",
-            true,
-        ),
-        PaymentError::ProviderInvalidResponse { .. }
-        | PaymentError::ProviderOutcomeUnknown { .. } => (
-            "Payment operation requires reconciliation",
-            "PAYMENT_RECONCILIATION_REQUIRED",
-            false,
-        ),
-        PaymentError::ProviderConfiguration { .. } => (
+fn reconciliation_graphql_error(error: PortError) -> async_graphql::Error {
+    let (message, code) = match (error.code.as_str(), &error.kind) {
+        ("payment.provider_not_configured", _) => (
             "Payment reconciliation is not configured",
             "PAYMENT_CONFIGURATION_ERROR",
-            false,
         ),
-    }
-}
-
-fn reconciliation_graphql_error(
-    tenant_id: Uuid,
-    refund_id: Uuid,
-    operation: &'static str,
-    error: PaymentOrchestrationError,
-) -> async_graphql::Error {
-    tracing::error!(
-        error = ?error,
-        tenant_id = %tenant_id,
-        refund_id = %refund_id,
-        operation,
-        "commerce GraphQL refund reconciliation failed"
-    );
-
-    let (message, code, retryable) = match &error {
-        PaymentOrchestrationError::Provider(source)
-        | PaymentOrchestrationError::Payment(source) => payment_error_envelope(source),
-        PaymentOrchestrationError::ProviderAfterRefundReservation { .. } => (
+        (
+            "payment.refund_reserved_reconciliation_required" | "payment.provider_outcome_unknown",
+            _,
+        )
+        | (_, PortErrorKind::InvariantViolation) => (
             "Payment operation requires reconciliation",
             "PAYMENT_RECONCILIATION_REQUIRED",
-            false,
+        ),
+        ("payment.provider_operation_in_progress", _) | (_, PortErrorKind::Conflict) => (
+            "Payment reconciliation conflicts with the current state",
+            "PAYMENT_RECONCILIATION_STATE_CONFLICT",
+        ),
+        (_, PortErrorKind::Validation) => (
+            "Payment reconciliation request is invalid",
+            "PAYMENT_RECONCILIATION_REQUEST_INVALID",
+        ),
+        (_, PortErrorKind::NotFound) => (
+            "Payment resource was not found",
+            "PAYMENT_RESOURCE_NOT_FOUND",
+        ),
+        (_, PortErrorKind::Forbidden) => ("Payment reconciliation is forbidden", "FORBIDDEN"),
+        (_, PortErrorKind::Unavailable | PortErrorKind::Timeout) => (
+            "Payment reconciliation is temporarily unavailable",
+            "PAYMENT_RECONCILIATION_TEMPORARILY_UNAVAILABLE",
         ),
     };
-    public_reconciliation_graphql_error(message, code, retryable)
+    async_graphql::Error::new(message).extend_with(|_, extensions| {
+        extensions.set("code", code);
+        extensions.set("retryable", error.retryable);
+    })
 }
 
 #[derive(Default)]
@@ -104,16 +65,30 @@ impl CommerceReconciliationMutation {
             &[Permission::PAYMENTS_UPDATE],
             "Permission denied: payments:update required",
         )?;
-        let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "retry_refund_provider")?;
-
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let refund = refund_reconciliation_from_context(ctx, db.clone())
-            .retry_refund_provider(tenant_id, refund_id)
-            .await
-            .map_err(|error| {
-                reconciliation_graphql_error(tenant_id, refund_id, "retry_refund_provider", error)
+        let context =
+            payment_refund_transition_context(ctx, tenant_id, refund_id, "retry_refund_provider")?;
+        let runtime = ctx
+            .data_opt::<CommerceGraphqlRuntimeData>()
+            .ok_or_else(|| {
+                reconciliation_graphql_error(PortError::unavailable(
+                    "payment.refund_provider_retry_unavailable",
+                    "Payment admin runtime is unavailable",
+                ))
             })?;
-
+        let refund = runtime
+            .payment_command_runtime()
+            .refund_command_port()
+            .retry_refund_provider(context, RetryRefundProviderRequest { refund_id })
+            .await
+            .map_err(reconciliation_graphql_error)?;
+        if refund.id != refund_id || refund.tenant_id != tenant_id {
+            return Err(reconciliation_graphql_error(PortError::new(
+                PortErrorKind::InvariantViolation,
+                "payment.refund_provider_retry_scope_mismatch",
+                "Payment returned a refund outside the requested scope",
+                false,
+            )));
+        }
         Ok(refund.into())
     }
 }

@@ -670,3 +670,14 @@ Search-catalogTotal = Products found
 Search-catalogOptions = Product options
 Search-catalogPrevious = Previous page
 Search-catalogNext = Next page
+
+Blog-layout-label = Blog layout
+Blog-layout-grid = Grid
+Blog-layout-compact = Small thumbnails
+Blog-layout-sidebar-left = Left sidebar
+Blog-layout-sidebar-right = Right sidebar
+Blog-layout-article = Article
+Blog-layout-feature = Featured image
+Blog-layout-sidebar = Article with sidebar
+Blog-layout-recent = Recent articles
+Blog-layout-recentUnavailable = Recent articles are temporarily unavailable.

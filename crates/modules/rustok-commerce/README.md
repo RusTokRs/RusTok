@@ -129,6 +129,14 @@ unrun regressions, not SQL/runtime certification or completion of Product step 8
 - Expose admin/manual post-order fulfillment creation over REST and GraphQL with typed `items[]`, seller-aware delivery-group consistency checks, and remaining-quantity validation against order line items.
 - Expose partial item-level `ship` / `deliver` adjustments over admin REST and GraphQL, with per-item shipped/delivered counters and a language-agnostic metadata-based audit trail.
 - Expose explicit admin `reopen` / `reship` fulfillment recovery operations over REST and GraphQL, so post-order delivery corrections do not rely on implicit status rewrites.
+- Read the admin fulfillment reconciliation queue through the host-selected Fulfillment
+  read port. A refusal from that owner never falls back to the embedded journal.
+- Route both admin confirmations of unknown fulfillment provider outcomes to the selected
+  Fulfillment command. Confirmation does not retry the provider or project Order status.
+- Send the existing stale-operation quarantine request to the selected Fulfillment owner;
+  the owner decides which operations are stale and updates only its own journal.
+- Route GraphQL `retryRefundProvider` to the host-selected Payment admin refund command.
+  Commerce does not open the refund journal or retry through an embedded fallback.
 - Expose admin return decision-tree transport over REST (`POST /admin/orders/{id}/returns/decision`) and GraphQL (`createOrderReturnDecision`) on top of `PostOrderOrchestrationService`, so `return_only` / `refund` / `exchange` orchestration stays service-owned.
 - Keep the module-owned admin UI as an aggregate operator workspace for shipping profiles, cart promotions, and post-order order-change actions; exchange/claim apply/cancel actions call `orderChanges` / `applyOrderChange` / `cancelOrderChange` instead of embedding domain rules.
 - Own the typed `shipping_profiles` registry and validate product/shipping-option references against active shipping profiles before write-path mutations are accepted.

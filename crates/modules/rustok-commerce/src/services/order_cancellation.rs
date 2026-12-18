@@ -625,9 +625,8 @@ impl OrchestratedOrderAdminCommandPort {
     pub fn new(
         inner: OrderAdminCommandRuntime,
         orchestrator: OrderCancellationOrchestrator,
+        shipment_projector: OrderShipmentProjector,
     ) -> Self {
-        let shipment_projector =
-            OrderShipmentProjector::new(orchestrator.db.clone(), orchestrator.event_bus.clone());
         Self {
             inner,
             orchestrator,
@@ -691,10 +690,12 @@ impl OrderAdminCommandPort for OrchestratedOrderAdminCommandPort {
 pub fn orchestrated_order_admin_command_runtime(
     inner: OrderAdminCommandRuntime,
     orchestrator: OrderCancellationOrchestrator,
+    shipment_projector: OrderShipmentProjector,
 ) -> OrderAdminCommandRuntime {
     OrderAdminCommandRuntime::new(Arc::new(OrchestratedOrderAdminCommandPort::new(
         inner,
         orchestrator,
+        shipment_projector,
     )))
 }
 

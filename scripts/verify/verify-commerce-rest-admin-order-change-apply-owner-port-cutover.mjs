@@ -58,19 +58,19 @@ const orchestrationMapper = between(
 const refundContext = between(
   orchestration,
   'fn with_exchange_refund_context(',
-  '/// Explicit compatibility seam for the still-open Payment half of exchange application.',
+  'fn exchange_refund_scope_unverified()',
   'exchange refund metadata helper',
 );
 const compatRefund = between(
   orchestration,
-  'async fn create_exchange_difference_refund_compat(',
-  '/// Routes order-change application through the correct post-order workflow.',
-  'exchange Payment compatibility helper',
+  '    async fn create_exchange_difference_refund(',
+  '\n    }\n}',
+  'exchange Payment owner helper',
 );
 const ownerMethod = between(
   orchestration,
   'pub async fn apply_order_change_with_owner_ports(',
-  '\n    }\n}',
+  '    async fn create_exchange_difference_refund(',
   'mounted owner-port orchestration method',
 );
 
@@ -99,6 +99,7 @@ for (const [value, label] of [
   ['headers: HeaderMap,', 'caller idempotency header'],
   ['require_idempotency_key(&headers)', 'caller idempotency admission'],
   ['OrderChangeOrchestrationService::from_order_ports(', 'host-composed orchestration'],
+  ['.bind_refund_to_order_receipt()', 'bind REST refund terms before calling Payment'],
   ['runtime.order_read_port()', 'host-selected Order read'],
   ['runtime.order_post_order_command_port()', 'host-selected Order command'],
   ['.apply_order_change_with_owner_ports(', 'REST owner-port entrypoint'],
@@ -130,7 +131,7 @@ for (const [value, label] of [
   ['OrderChangeOrchestrationError::OrderRead', 'read error preservation'],
   ['OrderChangeOrchestrationError::OrderCommand', 'command error preservation'],
   ['with_order_change_apply_action(metadata, "exchange")', 'exchange apply-action preservation'],
-  ['create_exchange_difference_refund_compat(', 'explicit Payment compatibility seam'],
+  ['create_exchange_difference_refund(', 'selected Payment owner boundary'],
   ['with_order_change_apply_action(metadata, "claim")', 'claim apply-action preservation'],
 ]) requireText(orchestration, value, label);
 for (const value of [
@@ -148,18 +149,18 @@ if (mountedApplyCommands.length < 3) {
 }
 
 for (const [value, label] of [
-  ['PaymentService::new(db.clone())', 'remaining Payment collection compatibility'],
+  ['.list_payment_collection_projections(', 'selected Payment collection owner'],
   ['status: Some("captured".to_string())', 'captured collection semantics'],
-  ['order_id: Some(order_id)', 'order collection filter'],
-  ['PaymentOrchestrationService::new(db.clone())', 'remaining Payment provider compatibility'],
+  ['order_id: Some(change.order_id)', 'order collection filter'],
+  ['.refund_commands', 'selected Payment refund owner'],
   ['.create_refund(', 'difference refund creation'],
-  ['Some("exchange_difference".to_string())', 'default difference-refund reason'],
+  ['Some("exchange_difference".into())', 'default difference-refund reason'],
 ]) requireText(compatRefund, value, label);
 for (const [value, label] of [
   ['"order_change_id".to_string()', 'durable refund workflow identity'],
   ['Value::String("exchange".to_string())', 'refund apply-action identity'],
 ]) requireText(refundContext, value, label);
-for (const value of ['OrderService::new(', '.apply_order_change(']) {
+for (const value of ['OrderService::new(', '.apply_order_change(', 'PaymentService::new(', 'PaymentOrchestrationService::new(']) {
   forbidText(compatRefund, value, 'Payment compatibility helper must not own Order transition');
 }
 
@@ -169,7 +170,7 @@ for (const [value, label] of [
   ['context.require_policy(PortCallPolicy::write())?', 'default write admission'],
   ['"order.post_order_apply_change_unavailable"', 'default fail-closed capability'],
   ['request: ApplyOrderChangeRequest', 'in-process apply request'],
-  ['.apply_order_change(', 'owner-local concrete execution'],
+  ['.apply_order_change_with_effect(', 'owner-local receipt binding'],
   ['request.change_id,', 'owner-local change identity forwarding'],
 ]) requireText(ownerCommand, value, label);
 requireText(ownerLib, 'ApplyOrderChangeRequest', 'Order owner request export');
@@ -235,7 +236,7 @@ forbidText(
 requireText(
   plan,
   '- [ ] Move remaining mounted Commerce REST/GraphQL construction of Product, Order,\n  Payment, and Fulfillment concrete services behind host-composed owner ports.',
-  'broad ecommerce topology P0 remains open for Payment compatibility',
+  'broad ecommerce topology P0 remains open',
 );
 
 
@@ -247,5 +248,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  '✔ mounted REST/GraphQL order-change apply uses host-selected Order owner ports for exchange, claim, and default transitions; Payment difference-refund compatibility remains explicit',
+  '✔ mounted REST/GraphQL order-change apply uses host-selected Order owner ports for exchange, claim, and default transitions; difference refunds use selected Payment ports',
 );

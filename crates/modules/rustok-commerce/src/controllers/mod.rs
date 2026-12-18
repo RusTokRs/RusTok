@@ -45,6 +45,7 @@ pub struct CommerceHttpRuntime {
     fulfillment_admin_create_command_runtime:
         rustok_fulfillment::FulfillmentAdminCreateCommandRuntime,
     order_read_runtime: crate::graphql_runtime::CommerceOrderReadRuntime,
+    shipment_projector: crate::OrderShipmentProjector,
     order_admin_command_runtime: rustok_order::OrderAdminCommandRuntime,
     order_post_order_command_runtime: rustok_order::OrderPostOrderCommandRuntime,
     payment_order_read_runtime: rustok_payment::PaymentOrderReadRuntime,
@@ -73,6 +74,13 @@ impl CommerceHttpRuntime {
             db.clone(),
             event_bus.clone(),
         );
+        let owner_order_commands =
+            rustok_order::OrderAdminCommandRuntime::in_process(db.clone(), event_bus.clone());
+        let shipment_projector = crate::OrderShipmentProjector::new(
+            order_read_runtime.order_read_port(),
+            owner_order_commands.command_port(),
+            fulfillment_lifecycle_read_runtime.fulfillment_read_port(),
+        );
         let fulfillment_admin_command_runtime = crate::projecting_fulfillment_admin_command_runtime(
             crate::fulfillment_admin_command_runtime(
                 db.clone(),
@@ -80,7 +88,7 @@ impl CommerceHttpRuntime {
                 fulfillment_provider_registry.clone(),
                 order_read_runtime.order_read_port(),
             ),
-            crate::OrderShipmentProjector::new(db.clone(), event_bus.clone()),
+            shipment_projector.clone(),
         );
         let fulfillment_admin_create_command_runtime =
             rustok_fulfillment::FulfillmentAdminCreateCommandRuntime::in_process(
@@ -110,7 +118,7 @@ impl CommerceHttpRuntime {
                 payment_provider_registry.clone(),
             );
         let order_admin_command_runtime = crate::orchestrated_order_admin_command_runtime(
-            rustok_order::OrderAdminCommandRuntime::in_process(db.clone(), event_bus.clone()),
+            owner_order_commands,
             crate::OrderCancellationOrchestrator::new(
                 db.clone(),
                 event_bus.clone(),
@@ -120,6 +128,7 @@ impl CommerceHttpRuntime {
                 payment_admin_collection_command_runtime.command_port(),
                 payment_admin_refund_command_runtime.command_port(),
             ),
+            shipment_projector.clone(),
         );
         let product_pricing =
             rustok_pricing::in_process_product_pricing_port(db.clone(), event_bus.clone());
@@ -184,6 +193,7 @@ impl CommerceHttpRuntime {
             fulfillment_admin_command_runtime,
             fulfillment_admin_create_command_runtime,
             order_read_runtime,
+            shipment_projector,
             order_admin_command_runtime,
             order_post_order_command_runtime,
             payment_order_read_runtime,
@@ -215,7 +225,7 @@ impl CommerceHttpRuntime {
                     self.fulfillment_provider_registry.clone(),
                     port,
                 ),
-                crate::OrderShipmentProjector::new(self.db.clone(), self.event_bus.clone()),
+                self.shipment_projector.clone(),
             );
         self
     }
@@ -255,10 +265,6 @@ impl CommerceHttpRuntime {
 
     fn payment_provider_registry(&self) -> PaymentProviderRegistry {
         self.payment_provider_registry.clone()
-    }
-
-    fn fulfillment_provider_registry(&self) -> FulfillmentProviderRegistry {
-        self.fulfillment_provider_registry.clone()
     }
 
     fn cart_storefront_port(&self) -> std::sync::Arc<dyn CartStorefrontPort> {
@@ -445,10 +451,20 @@ impl CommerceHttpRuntime {
                     order_read_runtime.order_read_port(),
                 )
             });
+        let owner_order_commands = runtime
+            .shared_get::<rustok_order::OrderAdminCommandRuntime>()
+            .ok_or(CommerceControllerError::MissingHostDependency(
+                "OrderAdminCommandRuntime",
+            ))?;
+        let shipment_projector = crate::OrderShipmentProjector::new(
+            order_read_runtime.order_read_port(),
+            owner_order_commands.command_port(),
+            fulfillment_lifecycle_read_runtime.fulfillment_read_port(),
+        );
         // Order shipment status follows fulfillment truth.
         let fulfillment_admin_command_runtime = crate::projecting_fulfillment_admin_command_runtime(
             fulfillment_admin_command_runtime,
-            crate::OrderShipmentProjector::new(runtime.db_clone(), event_bus.clone()),
+            shipment_projector.clone(),
         );
         let fulfillment_admin_create_command_runtime = runtime
             .shared_get::<rustok_fulfillment::FulfillmentAdminCreateCommandRuntime>()
@@ -458,11 +474,6 @@ impl CommerceHttpRuntime {
                     fulfillment_provider_registry.clone(),
                 )
             });
-        let order_admin_command_runtime = runtime
-            .shared_get::<rustok_order::OrderAdminCommandRuntime>()
-            .ok_or(CommerceControllerError::MissingHostDependency(
-                "OrderAdminCommandRuntime",
-            ))?;
         // Admin cancellation must unwind fulfillments and payments, not only flip the status.
 
         let order_post_order_command_runtime = runtime
@@ -501,7 +512,7 @@ impl CommerceHttpRuntime {
                 "PaymentAdminRefundCommandRuntime",
             ))?;
         let order_admin_command_runtime = crate::orchestrated_order_admin_command_runtime(
-            order_admin_command_runtime,
+            owner_order_commands,
             crate::OrderCancellationOrchestrator::new(
                 runtime.db_clone(),
                 event_bus.clone(),
@@ -511,6 +522,7 @@ impl CommerceHttpRuntime {
                 payment_admin_collection_command_runtime.command_port(),
                 payment_admin_refund_command_runtime.command_port(),
             ),
+            shipment_projector.clone(),
         );
         let product_catalog_read_runtime = runtime
             .shared_get::<rustok_product::ProductCatalogReadRuntime>()
@@ -551,6 +563,7 @@ impl CommerceHttpRuntime {
             fulfillment_admin_command_runtime,
             fulfillment_admin_create_command_runtime,
             order_read_runtime,
+            shipment_projector,
             order_admin_command_runtime,
             order_post_order_command_runtime,
             payment_order_read_runtime,

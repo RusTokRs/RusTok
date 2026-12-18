@@ -471,6 +471,12 @@ pub async fn dispatch_pages_browser_intent_with_store(
         )?;
     }
 
+    if crate::contribution_browser_intent::pages_intent_uses_blog_editorial(&envelope) {
+        crate::contributions::install_pages_blog_editorial_blocks(
+            &mut controller, Some(&snapshot.default_locale),
+        )?;
+    }
+
     // Narrow the server-side controller to the caller's editor
     // capabilities. The controller is created with the full presentation,
     // so without this every intent routed through its state machine —

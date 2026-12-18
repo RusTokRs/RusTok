@@ -16,6 +16,7 @@ export interface BlogPostAuthorProfile {
 
 export interface BlogPostSummary {
   id: string;
+  effectiveLocale?: string;
   title: string;
   slug: string | null;
   excerpt: string | null;
@@ -148,6 +149,7 @@ type PostsQueryResponse = {
   posts: {
     items: Array<{
       id: string;
+      effectiveLocale: string;
       title: string;
       slug: string | null;
       excerpt: string | null;
@@ -167,7 +169,7 @@ const PUBLISHED_POSTS_QUERY = `
   query PublishedPosts($tenantId: UUID!, $filter: PublicPostsFilter) {
     posts: publicBlogPosts(tenantId: $tenantId, filter: $filter) {
       items {
-        id title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt
+        id title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt effectiveLocale
         authorProfile {
           userId handle displayName tags avatarMediaId
         }

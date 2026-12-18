@@ -12,6 +12,30 @@ remaining evidence. This owner documentation and accepted ADRs define the contra
 executable wiring defines the currently implemented behavior.
 
 
+## Martfury-inspired public layouts
+
+Both web storefronts use one Blog owner and its existing published-post,
+Search, taxonomy and Comments reads. The list uses grid by default; the
+`layout` selector accepts `compact`, `sidebar-left` and `sidebar-right`.
+Articles support `article` and `feature`; the default `sidebar` provides
+discovery next to the existing article content. These are presentation
+variants, not new content types or alternate canonical article URLs.
+
+Changing presentation preserves the current filter/page within the same
+list or discussion. Changing a list filter clears its old page selector.
+The sidebar shows up to four entries from the unfiltered public Blog
+feed (which honors pinned articles), independent of Search result order.
+A sidebar read failure has its own unavailable state and does not make the
+article or listing unavailable. Plain Blog pagination remains owner-keyset
+based; Search pagination still uses bounded offsets.
+
+This does not seed or copy Martfury content, introduce guest comment
+submission, or duplicate Newsletter functionality in Blog. Comments remain
+authenticated and moderated. The cross-post recent-comments widget
+requires a public scoped projection from the Comments owner and is not part
+of this change. See the [storefront package](../storefront/README.md) for
+the Leptos/GraphQL transport relationship.
+
 ## Purpose
 
 - publish the canonical Blog runtime contract for posts, Blog Category owner

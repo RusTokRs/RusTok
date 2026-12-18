@@ -13,6 +13,9 @@
   Native refund summaries use the host-selected Order read for customer ownership and
   the selected Payment order-read port for the bounded refund list.
 - Own refund record storage and basic refund lifecycle for the default manual flow.
+  The admin refund command resumes a journaled provider refund using the stored request and
+  provider key. It claims the journal before sending, reuses recorded success without
+  contacting the provider, and does not retry an unknown outcome.
 - Own tenant-scoped provider-operation journals; operation reads and lifecycle mutations require the canonical tenant identity, and collection/refund ownership is enforced before journaling.
 - Prepare a stable payment boundary for checkout orchestration.
 - Keep payment state transitions isolated from the ecommerce umbrella.

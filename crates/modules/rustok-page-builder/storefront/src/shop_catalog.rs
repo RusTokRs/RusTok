@@ -1,11 +1,11 @@
 //! Parse the browser-facing, published Shop fragment before starting owner reads.
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
-use markup5ever_rcdom::{Handle, NodeData, RcDom};
+use markup5ever_rcdom::{NodeData, RcDom};
 use rustok_page_builder::shop_catalog_slot::{
     SHOP_CATALOG_CATEGORY_ATTRIBUTE, SHOP_CATALOG_SLOT_ATTRIBUTE, parse_shop_catalog_category,
 };
 
-use crate::{ShopCatalogRequest, ShopCatalogSlot};
+use crate::{ShopCatalogRequest, ShopCatalogSlot, published_slot::empty_slot};
 
 /// Match the bridge's first eligible actual elements in DOM order. Return at
 /// most one category directory source and one product source, and never use
@@ -96,23 +96,6 @@ pub fn discover_shop_catalog_sources(html: &str) -> Vec<ShopCatalogRequest> {
     }
     sources.extend(arrivals);
     sources
-}
-
-fn empty_slot(node: &Handle) -> bool {
-    node.children
-        .borrow()
-        .iter()
-        .all(|child| match &child.data {
-            NodeData::Element { .. } => false,
-            NodeData::Text { contents } => contents.borrow().chars().all(|character| {
-                // Exactly ECMAScript String.trim whitespace, including BOM and
-                // excluding NEL, so malformed and empty nodes agree in the bridge.
-                matches!(character, '\u{0009}'..='\u{000d}' | ' ' | '\u{00a0}' | '\u{1680}'
-                | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}'
-                | '\u{205f}' | '\u{3000}' | '\u{feff}')
-            }),
-            _ => true,
-        })
 }
 
 #[cfg(test)]

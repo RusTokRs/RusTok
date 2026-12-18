@@ -74,6 +74,26 @@ export type AppMessageKey =
   | 'Blog.latest.subtitle'
   | 'Blog-latest-title'
   | 'Blog.latest.title'
+  | 'Blog-layout-article'
+  | 'Blog.layout.article'
+  | 'Blog-layout-compact'
+  | 'Blog.layout.compact'
+  | 'Blog-layout-feature'
+  | 'Blog.layout.feature'
+  | 'Blog-layout-grid'
+  | 'Blog.layout.grid'
+  | 'Blog-layout-label'
+  | 'Blog.layout.label'
+  | 'Blog-layout-recent'
+  | 'Blog.layout.recent'
+  | 'Blog-layout-recentUnavailable'
+  | 'Blog.layout.recentUnavailable'
+  | 'Blog-layout-sidebar'
+  | 'Blog.layout.sidebar'
+  | 'Blog-layout-sidebar-left'
+  | 'Blog.layout.sidebar.left'
+  | 'Blog-layout-sidebar-right'
+  | 'Blog.layout.sidebar.right'
   | 'Blog-listing-activeFilters'
   | 'Blog.listing.activeFilters'
   | 'Blog-listing-allCategories'
@@ -1306,6 +1326,26 @@ export interface AppMessageArgs {
   'Blog.latest.subtitle'?: Record<string, never>;
   'Blog-latest-title'?: Record<string, never>;
   'Blog.latest.title'?: Record<string, never>;
+  'Blog-layout-article'?: Record<string, never>;
+  'Blog.layout.article'?: Record<string, never>;
+  'Blog-layout-compact'?: Record<string, never>;
+  'Blog.layout.compact'?: Record<string, never>;
+  'Blog-layout-feature'?: Record<string, never>;
+  'Blog.layout.feature'?: Record<string, never>;
+  'Blog-layout-grid'?: Record<string, never>;
+  'Blog.layout.grid'?: Record<string, never>;
+  'Blog-layout-label'?: Record<string, never>;
+  'Blog.layout.label'?: Record<string, never>;
+  'Blog-layout-recent'?: Record<string, never>;
+  'Blog.layout.recent'?: Record<string, never>;
+  'Blog-layout-recentUnavailable'?: Record<string, never>;
+  'Blog.layout.recentUnavailable'?: Record<string, never>;
+  'Blog-layout-sidebar'?: Record<string, never>;
+  'Blog.layout.sidebar'?: Record<string, never>;
+  'Blog-layout-sidebar-left'?: Record<string, never>;
+  'Blog.layout.sidebar.left'?: Record<string, never>;
+  'Blog-layout-sidebar-right'?: Record<string, never>;
+  'Blog.layout.sidebar.right'?: Record<string, never>;
   'Blog-listing-activeFilters'?: Record<string, never>;
   'Blog.listing.activeFilters'?: Record<string, never>;
   'Blog-listing-allCategories'?: Record<string, never>;
@@ -2539,6 +2579,26 @@ export interface AppMessages {
   'Blog.latest.subtitle': Record<string, never>;
   'Blog-latest-title': Record<string, never>;
   'Blog.latest.title': Record<string, never>;
+  'Blog-layout-article': Record<string, never>;
+  'Blog.layout.article': Record<string, never>;
+  'Blog-layout-compact': Record<string, never>;
+  'Blog.layout.compact': Record<string, never>;
+  'Blog-layout-feature': Record<string, never>;
+  'Blog.layout.feature': Record<string, never>;
+  'Blog-layout-grid': Record<string, never>;
+  'Blog.layout.grid': Record<string, never>;
+  'Blog-layout-label': Record<string, never>;
+  'Blog.layout.label': Record<string, never>;
+  'Blog-layout-recent': Record<string, never>;
+  'Blog.layout.recent': Record<string, never>;
+  'Blog-layout-recentUnavailable': Record<string, never>;
+  'Blog.layout.recentUnavailable': Record<string, never>;
+  'Blog-layout-sidebar': Record<string, never>;
+  'Blog.layout.sidebar': Record<string, never>;
+  'Blog-layout-sidebar-left': Record<string, never>;
+  'Blog.layout.sidebar.left': Record<string, never>;
+  'Blog-layout-sidebar-right': Record<string, never>;
+  'Blog.layout.sidebar.right': Record<string, never>;
   'Blog-listing-activeFilters': Record<string, never>;
   'Blog.listing.activeFilters': Record<string, never>;
   'Blog-listing-allCategories': Record<string, never>;

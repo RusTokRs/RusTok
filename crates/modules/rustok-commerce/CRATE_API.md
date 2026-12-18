@@ -261,6 +261,38 @@ identity or completing the Order return. Resuming a saved refund rechecks its
 original collection, order, and amount; a mismatched owner reply is sent to
 reconciliation, not accepted as a successful payment effect.
 
+Mounted exchange application uses the selected Payment read and refund command
+ports; it requires Payment update permission for a positive difference refund.
+The saved `order_change:{change_id}:difference_refund` key is unchanged. Order
+application is still a distinct step: a Payment refusal does not undo it, and
+a retry with the same Order command identity reuses the existing refund.
+GraphQL derives that identity from tenant, actor, change, and canonical input,
+including refund terms. A changed retry cannot reuse the Order receipt. When
+more than one captured collection exists, Commerce refuses to choose a new
+payment on retry. REST keeps the caller's key and binds the refund terms to
+the Order receipt, even before Payment writes a refund. An in-flight REST
+exchange with an older receipt lacking this binding fails closed on retry;
+reconcile its applied Order and Payment result rather than using a fresh key.
+
+## Order shipment projection
+
+Automatic shipment status updates and the guard on manual Order transitions
+read the same selected Fulfillment owner in REST and GraphQL. A refusal or an
+incomplete, foreign or duplicate projection is not treated as an empty shipment
+history. A projection failure after a successful shipment leaves the Fulfillment
+result committed and does not advance the Order from unverified facts.
+Projection reads and writes the Order through the selected Order ports, using
+the raw command port to avoid re-entering the manual shipment guard. It does
+not substitute an embedded Order if the selected owner refuses.
+
+## Fulfillment carrier-label recovery
+
+The REST label retry delegates to the host-selected Fulfillment create command
+port. The owner validates the saved operation and reuses its carrier key.
+A retained result is persisted without contacting the carrier again; an unknown
+result still requires reconciliation. Paid-order workers use the same owner
+command against the embedded journal they already enumerate.
+
 ## Fulfillment local recovery
 
 Local shipment persistence recovery takes the same host-selected

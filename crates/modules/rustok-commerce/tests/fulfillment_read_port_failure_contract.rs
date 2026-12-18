@@ -49,7 +49,9 @@ const OWNER_SENTINEL: &str = "secret owner connector detail must not escape";
 #[derive(Clone)]
 struct ScriptedFulfillmentReadPort {
     read_error: Option<PortError>,
+    reconciliation_items: Vec<rustok_fulfillment::FulfillmentReconciliationOperation>,
     list_total: u64,
+    list_items: Vec<FulfillmentResponse>,
     calls: Arc<Mutex<Vec<RecordedCall>>>,
 }
 
@@ -63,7 +65,9 @@ impl ScriptedFulfillmentReadPort {
     fn failing(error: PortError) -> Self {
         Self {
             read_error: Some(error),
+            reconciliation_items: vec![],
             list_total: 0,
+            list_items: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -71,7 +75,9 @@ impl ScriptedFulfillmentReadPort {
     fn recording() -> Self {
         Self {
             read_error: None,
+            reconciliation_items: vec![],
             list_total: 0,
+            list_items: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -93,6 +99,19 @@ impl ScriptedFulfillmentReadPort {
 
 #[async_trait]
 impl FulfillmentReadPort for ScriptedFulfillmentReadPort {
+    async fn list_reconciliation_operations(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment::ListFulfillmentReconciliationRequest,
+    ) -> Result<Vec<rustok_fulfillment::FulfillmentReconciliationOperation>, PortError> {
+        assert_eq!(request.limit, 1);
+        self.record("list_reconciliation_operations", context);
+        match &self.read_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(self.reconciliation_items.clone()),
+        }
+    }
+
     async fn read_fulfillment_projection(
         &self,
         context: PortContext,
@@ -114,7 +133,7 @@ impl FulfillmentReadPort for ScriptedFulfillmentReadPort {
         match self.read_error.clone() {
             Some(error) => Err(error),
             None => Ok(FulfillmentProjectionPage {
-                items: Vec::new(),
+                items: self.list_items.clone(),
                 total: self.list_total,
             }),
         }
@@ -288,7 +307,23 @@ fn graphql_schema(
     auth: AuthContext,
     fulfillment_port: Arc<dyn FulfillmentReadPort>,
 ) -> CommerceSchema {
-    let runtime_inputs = GraphqlRuntimeInputs::new(host_runtime(db, fulfillment_port));
+    graphql_schema_with_host(
+        db,
+        tenant,
+        request_context,
+        auth,
+        host_runtime(db, fulfillment_port),
+    )
+}
+
+fn graphql_schema_with_host(
+    db: &DatabaseConnection,
+    tenant: TenantContext,
+    request_context: RequestContext,
+    auth: AuthContext,
+    host: HostRuntimeContext,
+) -> CommerceSchema {
+    let runtime_inputs = GraphqlRuntimeInputs::new(host);
     let runtime_data = rustok_commerce::graphql_runtime::attach_schema_data(&runtime_inputs)
         .expect("commerce GraphQL runtime data should compose");
 
@@ -2489,6 +2524,634 @@ async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_leg
     }
 }
 
+struct InterruptFirstExchangeRefund {
+    before_commit: bool,
+    inner: Arc<dyn rustok_payment::PaymentAdminRefundCommandPort>,
+    calls: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl rustok_payment::PaymentAdminRefundCommandPort for InterruptFirstExchangeRefund {
+    async fn create_refund(
+        &self,
+        context: PortContext,
+        request: rustok_payment::CreateAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        let first = {
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(request.creation_key.clone());
+            calls.len() == 1
+        };
+        if first && self.before_commit {
+            return Err(PortError::unavailable(
+                "test.payment_unavailable",
+                OWNER_SENTINEL,
+            ));
+        }
+        let refund = self.inner.create_refund(context, request).await?;
+        if first {
+            return Err(PortError::unavailable("test.reply_lost", OWNER_SENTINEL));
+        }
+        Ok(refund)
+    }
+
+    async fn complete_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CompleteAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("applying an exchange must not complete a refund")
+    }
+
+    async fn cancel_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CancelAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("applying an exchange must not cancel a refund")
+    }
+}
+
+async fn capture_exchange_test_payment(
+    payments: &rustok_payment::PaymentService,
+    tenant_id: Uuid,
+    order_id: Uuid,
+    amount: Decimal,
+) -> Uuid {
+    use rustok_payment::dto::{
+        AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput,
+    };
+
+    let collection = payments
+        .create_collection(
+            tenant_id,
+            CreatePaymentCollectionInput {
+                cart_id: None,
+                order_id: Some(order_id),
+                customer_id: None,
+                currency_code: "usd".into(),
+                amount,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    payments
+        .authorize_collection(
+            tenant_id,
+            collection.id,
+            AuthorizePaymentInput {
+                provider_id: Some("manual".into()),
+                provider_payment_id: Some(collection.id.to_string()),
+                amount: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    payments
+        .capture_collection(
+            tenant_id,
+            collection.id,
+            CapturePaymentInput {
+                amount: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    collection.id
+}
+
+async fn create_exchange_test_order(
+    orders: &OrderService,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+) -> (
+    rustok_order::OrderResponse,
+    rustok_order::OrderChangeResponse,
+) {
+    let order = orders
+        .create_order(
+            tenant_id,
+            actor_id,
+            CreateOrderInput {
+                customer_id: None,
+                currency_code: "usd".into(),
+                shipping_total: Decimal::ZERO,
+                line_items: vec![CreateOrderLineItemInput {
+                    product_id: None,
+                    variant_id: None,
+                    fulfillment_requirement: OrderLineFulfillmentRequirement::Physical,
+                    shipping_profile_slug: Some("default".into()),
+                    seller_id: None,
+                    sku: None,
+                    title: "Exchange line".into(),
+                    quantity: 1,
+                    unit_price: Decimal::new(1200, 2),
+                    metadata: json!({}),
+                }],
+                adjustments: vec![],
+                tax_lines: vec![],
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let change = orders
+        .create_order_change(
+            tenant_id,
+            actor_id,
+            order.id,
+            "create-exchange-for-retry",
+            rustok_order::CreateOrderChangeInput {
+                change_type: "exchange".into(),
+                description: None,
+                preview: json!({}),
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    (order, change)
+}
+
+#[tokio::test]
+async fn graphql_exchange_retry_recovers_lost_refund_reply_without_switching_payment() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let mut auth = auth_context(tenant_id, actor_id);
+    auth.permissions
+        .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
+    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let (order, change) = create_exchange_test_order(&orders, tenant_id, actor_id).await;
+    let payments = rustok_payment::PaymentService::new(db.clone());
+    let collection =
+        capture_exchange_test_payment(&payments, tenant_id, order.id, order.total_amount).await;
+    let registry = PaymentProviderRegistry::with_manual_provider();
+    let port = Arc::new(InterruptFirstExchangeRefund {
+        before_commit: false,
+        inner: rustok_payment::PaymentAdminRefundCommandRuntime::in_process(
+            db.clone(),
+            registry.clone(),
+        )
+        .command_port(),
+        calls: Mutex::new(vec![]),
+    });
+    let commands = CommercePaymentCommandRuntime::new(
+        rustok_payment::PaymentCollectionRuntime::in_process(db.clone()),
+        rustok_payment::PaymentAdminCollectionCommandRuntime::in_process(
+            db.clone(),
+            registry,
+            rustok_commerce::checkout_execution_admission_port(db.clone()),
+        ),
+        rustok_payment::PaymentAdminRefundCommandRuntime::new(port.clone()),
+    );
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(commands);
+    let schema = graphql_schema_with_host(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id),
+        auth,
+        host,
+    );
+    let request = |amount: &str, metadata: &str| {
+        let metadata = serde_json::to_string(metadata).unwrap();
+        GraphqlRequest::new(format!(
+            r#"mutation {{
+                applyOrderChange(tenantId: "{tenant_id}", id: "{change_id}", input: {{
+                    metadata: {metadata}, differenceRefund: {{ amount: "{amount}" }}
+                }}) {{ id status }}
+            }}"#,
+            change_id = change.id,
+        ))
+    };
+    let first = schema.execute(request("3.50", r#"{"b":2,"a":1}"#)).await;
+    assert_eq!(first.errors.len(), 1);
+    assert!(!first.errors[0].message.contains(OWNER_SENTINEL));
+    assert_eq!(
+        orders
+            .get_order_change(tenant_id, change.id)
+            .await
+            .unwrap()
+            .status,
+        "applied"
+    );
+    let refunds = payments
+        .get_collection(tenant_id, collection)
+        .await
+        .unwrap()
+        .refunds;
+    assert_eq!(refunds.len(), 1);
+    let saved_refund = refunds[0].id;
+
+    let modified = schema.execute(request("4.00", r#"{"a":1,"b":2}"#)).await;
+    assert_eq!(modified.errors.len(), 1);
+    assert_eq!(port.calls.lock().unwrap().len(), 1);
+
+    let replay = schema.execute(request("3.5", r#"{"a":1,"b":2}"#)).await;
+    assert!(replay.errors.is_empty(), "{:?}", replay.errors);
+    assert_eq!(
+        replay.data.into_json().unwrap()["applyOrderChange"]["status"],
+        "applied"
+    );
+    let expected_key = format!("order_change:{}:difference_refund", change.id);
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        vec![expected_key.clone(), expected_key]
+    );
+    let refunds = payments
+        .get_collection(tenant_id, collection)
+        .await
+        .unwrap()
+        .refunds;
+    assert_eq!(refunds.len(), 1);
+    assert_eq!(refunds[0].id, saved_refund);
+
+    let second =
+        capture_exchange_test_payment(&payments, tenant_id, order.id, order.total_amount).await;
+    let ambiguous = schema.execute(request("3.50", r#"{"a":1,"b":2}"#)).await;
+    assert_eq!(ambiguous.errors.len(), 1);
+    assert_eq!(port.calls.lock().unwrap().len(), 2);
+    assert!(
+        payments
+            .get_collection(tenant_id, second)
+            .await
+            .unwrap()
+            .refunds
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn rest_exchange_retry_cannot_change_refund_before_payment_reserves_it() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let mut auth = auth_context(tenant_id, actor_id);
+    auth.permissions
+        .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
+    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let (order, change) = create_exchange_test_order(&orders, tenant_id, actor_id).await;
+    let payments = rustok_payment::PaymentService::new(db.clone());
+    let collection =
+        capture_exchange_test_payment(&payments, tenant_id, order.id, order.total_amount).await;
+    let port = Arc::new(InterruptFirstExchangeRefund {
+        before_commit: true,
+        inner: rustok_payment::PaymentAdminRefundCommandRuntime::in_process(
+            db.clone(),
+            PaymentProviderRegistry::with_manual_provider(),
+        )
+        .command_port(),
+        calls: Mutex::new(vec![]),
+    });
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(rustok_payment::PaymentAdminRefundCommandRuntime::new(
+            port.clone(),
+        ));
+    let router = rest_router_with_host(&host, tenant_context(tenant_id), auth);
+    let request = |amount: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/admin/order-changes/{}/apply", change.id))
+            .header("Content-Type", "application/json")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .header("Idempotency-Key", "rest-exchange-refund-terms")
+            .body(Body::from(
+                json!({
+                    "difference_refund": {"amount": amount, "metadata": {}}
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    let first = router.clone().oneshot(request("3.50")).await.unwrap();
+    assert_eq!(first.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        orders
+            .get_order_change(tenant_id, change.id)
+            .await
+            .unwrap()
+            .status,
+        "applied"
+    );
+    assert!(
+        payments
+            .get_collection(tenant_id, collection)
+            .await
+            .unwrap()
+            .refunds
+            .is_empty()
+    );
+
+    let modified = router.clone().oneshot(request("4.00")).await.unwrap();
+    assert_eq!(modified.status(), StatusCode::CONFLICT);
+    assert_eq!(port.calls.lock().unwrap().len(), 1);
+    assert!(
+        payments
+            .get_collection(tenant_id, collection)
+            .await
+            .unwrap()
+            .refunds
+            .is_empty()
+    );
+
+    let replay = router.clone().oneshot(request("3.5")).await.unwrap();
+    let status = replay.status();
+    let body = to_bytes(replay.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let result: Value = serde_json::from_slice(&body).unwrap();
+    let refund_id = result["refund"]["id"].clone();
+    let replay = router.oneshot(request("3.50")).await.unwrap();
+    assert_eq!(replay.status(), StatusCode::OK);
+    let result: Value =
+        serde_json::from_slice(&to_bytes(replay.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(result["refund"]["id"], refund_id);
+    let refunds = payments
+        .get_collection(tenant_id, collection)
+        .await
+        .unwrap()
+        .refunds;
+    assert_eq!(refunds.len(), 1);
+    assert_eq!(refunds[0].amount, Decimal::new(350, 2));
+}
+
+#[derive(Default)]
+struct RefuseLabelRecovery(Mutex<Vec<(PortContext, Uuid)>>);
+
+#[async_trait]
+impl rustok_fulfillment::FulfillmentAdminCreateCommandPort for RefuseLabelRecovery {
+    async fn create_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::CreateAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("label recovery must not create a fulfillment")
+    }
+
+    async fn retry_create_label(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment::RetryCreateLabelRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        self.0.lock().unwrap().push((context, request.operation_id));
+        Err(PortError::unavailable(
+            "fulfillment.owner_offline",
+            OWNER_SENTINEL,
+        ))
+    }
+}
+
+#[tokio::test]
+async fn rest_label_retry_keeps_selected_owner_and_operator_context() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let operator = Uuid::new_v4();
+    let operation_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let mut auth = auth_context(tenant_id, operator);
+    auth.permissions.push(Permission::FULFILLMENTS_MANAGE);
+    let owner = Arc::new(RefuseLabelRecovery::default());
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(
+            rustok_fulfillment::FulfillmentAdminCreateCommandRuntime::new(owner.clone()),
+        );
+    let response = rest_router_with_host(&host, tenant_context(tenant_id), auth)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/admin/fulfillment-provider-operations/{operation_id}/retry-create-label"
+                ))
+                .header("X-Tenant-ID", tenant_id.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(!String::from_utf8_lossy(&body).contains(OWNER_SENTINEL));
+    let calls = owner.0.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let (context, received_operation) = &calls[0];
+    assert_eq!(*received_operation, operation_id);
+    assert_eq!(context.tenant_id, tenant_id.to_string());
+    assert_eq!(context.actor.id, operator.to_string());
+    assert_eq!(context.deadline_ms, Some(30_000));
+    assert!(context.idempotency_key.is_none());
+}
+
+#[derive(Default)]
+struct RefuseOrderShipment(Mutex<Vec<(PortContext, rustok_order::ShipOrderRequest)>>);
+
+#[async_trait]
+impl rustok_order::OrderAdminCommandPort for RefuseOrderShipment {
+    async fn mark_paid(
+        &self,
+        _: PortContext,
+        _: rustok_order::MarkOrderPaidRequest,
+    ) -> Result<rustok_order::OrderResponse, PortError> {
+        panic!("shipment projection must not mark the order paid")
+    }
+
+    async fn ship(
+        &self,
+        context: PortContext,
+        request: rustok_order::ShipOrderRequest,
+    ) -> Result<rustok_order::OrderResponse, PortError> {
+        self.0.lock().unwrap().push((context, request));
+        Err(PortError::unavailable(
+            "order.owner_offline",
+            OWNER_SENTINEL,
+        ))
+    }
+
+    async fn deliver(
+        &self,
+        _: PortContext,
+        _: rustok_order::DeliverOrderRequest,
+    ) -> Result<rustok_order::OrderResponse, PortError> {
+        panic!("shipment projection must not deliver after a refused shipment")
+    }
+
+    async fn cancel(
+        &self,
+        _: PortContext,
+        _: rustok_order::CancelOrderRequest,
+    ) -> Result<rustok_order::OrderResponse, PortError> {
+        panic!("shipment projection must not cancel the order")
+    }
+}
+
+#[tokio::test]
+async fn shipment_status_uses_selected_fulfillment_truth_and_refuses_incomplete_history() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let mut auth = auth_context(tenant_id, actor);
+    auth.permissions.push(Permission::ORDERS_UPDATE);
+    let events = mock_transactional_event_bus();
+    let orders = OrderService::new(db.clone(), events.clone());
+    let (order, _) = create_exchange_test_order(&orders, tenant_id, actor).await;
+    let order_id = order.id;
+    orders
+        .confirm_order(tenant_id, actor, order_id)
+        .await
+        .unwrap();
+    orders
+        .mark_paid(
+            tenant_id,
+            actor,
+            order_id,
+            "test-payment".into(),
+            "manual".into(),
+        )
+        .await
+        .unwrap();
+
+    let unavailable = Arc::new(ScriptedFulfillmentReadPort::failing(
+        PortError::unavailable("fulfillment.owner_unavailable", OWNER_SENTINEL),
+    ));
+    let response = rest_router(
+        &db,
+        tenant_context(tenant_id),
+        auth.clone(),
+        unavailable.clone(),
+    )
+    .oneshot(
+        Request::builder()
+            .method("POST")
+            .uri(format!("/admin/orders/{order_id}/ship"))
+            .header("Content-Type", "application/json")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .header("Idempotency-Key", "selected-shipment-truth")
+            .body(Body::from(
+                json!({"tracking_number": "manual-track", "carrier": "manual"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let calls = unavailable.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].context.actor.id, actor.to_string());
+    assert!(calls[0].context.idempotency_key.is_none());
+
+    let partial = Arc::new(ScriptedFulfillmentReadPort {
+        list_total: 1,
+        ..ScriptedFulfillmentReadPort::recording()
+    });
+    let response = graphql_schema(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id),
+        auth,
+        partial.clone(),
+    )
+    .execute(GraphqlRequest::new(format!(
+        r#"mutation {{
+            shipOrder(
+                tenantId: "{tenant_id}", userId: "{actor}", id: "{order_id}",
+                input: {{ trackingNumber: "manual-track", carrier: "manual" }}
+            ) {{ status }}
+        }}"#,
+    )))
+    .await;
+    assert_eq!(response.errors.len(), 1);
+    assert_eq!(partial.calls().len(), 1);
+    assert_eq!(
+        orders.get_order(tenant_id, order_id).await.unwrap().status,
+        "paid"
+    );
+
+    let now = chrono::Utc::now();
+    let fulfillment_id = Uuid::new_v4();
+    let selected = Arc::new(ScriptedFulfillmentReadPort {
+        list_total: 1,
+        list_items: vec![FulfillmentResponse {
+            id: fulfillment_id,
+            tenant_id,
+            order_id,
+            shipping_option_id: None,
+            customer_id: None,
+            status: "shipped".into(),
+            carrier: Some("selected-carrier".into()),
+            tracking_number: Some("selected-track".into()),
+            delivered_note: None,
+            cancellation_reason: None,
+            items: vec![rustok_fulfillment::FulfillmentItemResponse {
+                id: Uuid::new_v4(),
+                fulfillment_id,
+                order_line_item_id: order.line_items[0].id,
+                quantity: 1,
+                shipped_quantity: 1,
+                delivered_quantity: 0,
+                metadata: json!({}),
+                created_at: now,
+                updated_at: now,
+            }],
+            metadata: json!({}),
+            created_at: now,
+            updated_at: now,
+            shipped_at: Some(now),
+            delivered_at: None,
+            cancelled_at: None,
+        }],
+        ..ScriptedFulfillmentReadPort::recording()
+    });
+    let order_reads = rustok_order::in_process_order_read_port(db.clone(), events.clone());
+    let refusing = Arc::new(RefuseOrderShipment::default());
+    let error = rustok_commerce::OrderShipmentProjector::new(
+        order_reads.clone(),
+        refusing.clone(),
+        selected.clone(),
+    )
+    .project(tenant_id, actor, order_id)
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, "order.owner_offline");
+    assert_eq!(
+        orders.get_order(tenant_id, order_id).await.unwrap().status,
+        "paid"
+    );
+    {
+        let calls = refusing.0.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0.actor.id, actor.to_string());
+        assert_eq!(
+            calls[0].0.idempotency_key.as_deref(),
+            Some(format!("commerce-order-shipment:{order_id}:ship").as_str()),
+        );
+        assert_eq!(calls[0].1.order_id, order_id);
+        assert_eq!(calls[0].1.tracking_number, "selected-track");
+    }
+    let truth = rustok_commerce::OrderShipmentProjector::new(
+        order_reads,
+        rustok_order::in_process_order_admin_command_port(db, events),
+        selected.clone(),
+    )
+    .project(tenant_id, actor, order_id)
+    .await
+    .unwrap();
+    assert_eq!(truth, rustok_commerce::ShipmentTruth::Shipped);
+    assert_eq!(
+        orders.get_order(tenant_id, order_id).await.unwrap().status,
+        "shipped"
+    );
+    assert_eq!(selected.calls().len(), 2);
+}
+
 #[derive(Default)]
 struct StorefrontListProbe(
     Mutex<
@@ -2625,4 +3288,708 @@ async fn storefront_filtered_list_uses_one_host_binding_and_fails_closed_without
             Some(if index == 2 { "stall" } else { "50%" })
         );
     }
+}
+
+#[derive(Default)]
+struct RefundRetryOwnerProbe(Mutex<Vec<(PortContext, Uuid)>>);
+
+#[async_trait]
+impl rustok_payment::PaymentAdminRefundCommandPort for RefundRetryOwnerProbe {
+    async fn create_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CreateAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("retry must not create a refund")
+    }
+
+    async fn complete_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CompleteAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("retry must not complete a refund")
+    }
+
+    async fn cancel_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CancelAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("retry must not cancel a refund")
+    }
+
+    async fn retry_refund_provider(
+        &self,
+        context: PortContext,
+        input: rustok_payment::RetryRefundProviderRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        self.0.lock().unwrap().push((context, input.refund_id));
+        Err(PortError::unavailable("payment.offline", OWNER_SENTINEL))
+    }
+}
+
+#[tokio::test]
+async fn retry_refund_provider_uses_selected_payment_and_only_resumes_safe_journal_states() {
+    use rustok_payment::{
+        BeginProviderOperation, PROVIDER_OPERATION_COMMITTED, PROVIDER_OPERATION_ERROR,
+        PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PaymentAdminCollectionCommandRuntime,
+        PaymentAdminRefundCommandRuntime, PaymentCollectionRuntime,
+        PaymentProviderOperationJournal, PaymentRefundCreationService, PaymentService,
+        dto::{
+            AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput,
+            CreateRefundInput,
+        },
+        providers::PaymentProviderOperationRequest,
+    };
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    enable_module(&db, tenant_id, "commerce").await;
+    let payment = PaymentService::new(db.clone());
+    let collection = payment
+        .create_collection(
+            tenant_id,
+            CreatePaymentCollectionInput {
+                cart_id: Some(Uuid::new_v4()),
+                order_id: None,
+                customer_id: None,
+                currency_code: "usd".into(),
+                amount: Decimal::new(30, 0),
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    payment
+        .authorize_collection(
+            tenant_id,
+            collection.id,
+            AuthorizePaymentInput {
+                provider_id: Some("manual".into()),
+                provider_payment_id: None,
+                amount: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    payment
+        .capture_collection(
+            tenant_id,
+            collection.id,
+            CapturePaymentInput {
+                amount: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+
+    let refunds = PaymentRefundCreationService::new(db.clone());
+    let journal = PaymentProviderOperationJournal::new(db.clone());
+    let seed = |name: &'static str| {
+        let refunds = &refunds;
+        let journal = &journal;
+        async move {
+            let refund = refunds
+                .create_or_replay(
+                    tenant_id,
+                    collection.id,
+                    name,
+                    CreateRefundInput {
+                        amount: Decimal::new(5, 0),
+                        reason: None,
+                        metadata: json!({}),
+                    },
+                )
+                .await
+                .unwrap();
+            let key = format!("payment_refund:{}", refund.id);
+            let row = journal
+                .begin(BeginProviderOperation {
+                    tenant_id,
+                    payment_collection_id: collection.id,
+                    refund_id: Some(refund.id),
+                    operation: "refund".into(),
+                    provider_id: "manual".into(),
+                    idempotency_key: key.clone(),
+                    request_payload: serde_json::to_value(PaymentProviderOperationRequest {
+                        tenant_id,
+                        collection_id: collection.id,
+                        amount: refund.amount,
+                        currency_code: refund.currency_code,
+                        idempotency_key: Some(key),
+                        metadata: json!({"original": name}),
+                    })
+                    .unwrap(),
+                })
+                .await
+                .unwrap();
+            assert!(
+                journal
+                    .claim_execution(tenant_id, row.id)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            (refund.id, row)
+        }
+    };
+    let (retry_id, retry) = seed("provider-error").await;
+    journal
+        .mark_provider_error(tenant_id, retry.id, "safe fixture error")
+        .await
+        .unwrap();
+    let (unknown_id, unknown) = seed("provider-unknown").await;
+    journal
+        .mark_reconciliation_required(tenant_id, unknown.id, "unknown fixture")
+        .await
+        .unwrap();
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()));
+    let probe = Arc::new(RefundRetryOwnerProbe::default());
+    let alternative = host
+        .clone()
+        .with_shared_value(CommercePaymentCommandRuntime::new(
+            PaymentCollectionRuntime::in_process(db.clone()),
+            PaymentAdminCollectionCommandRuntime::in_process(
+                db.clone(),
+                PaymentProviderRegistry::with_manual_provider(),
+                rustok_commerce::checkout_execution_admission_port(db.clone()),
+            ),
+            PaymentAdminRefundCommandRuntime::new(probe.clone()),
+        ));
+    let schema = |host, allowed| {
+        let runtime =
+            rustok_commerce::graphql_runtime::attach_schema_data(&GraphqlRuntimeInputs::new(host))
+                .unwrap();
+        let mut auth = auth_context(tenant_id, user_id);
+        if allowed {
+            auth.permissions.push(Permission::PAYMENTS_UPDATE);
+        }
+        Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(db.clone())
+        .data(tenant_context(tenant_id))
+        .data(request_context(tenant_id))
+        .data(auth)
+        .data(runtime)
+        .finish()
+    };
+    let query = |tenant, refund| {
+        format!(
+            r#"mutation {{ retryRefundProvider(tenantId: "{tenant}", refundId: "{refund}") {{ id status }} }}"#
+        )
+    };
+    let retry_query = query(tenant_id, retry_id);
+    let denied = schema(alternative.clone(), false)
+        .execute(retry_query.as_str())
+        .await;
+    assert!(!denied.errors.is_empty(), "{denied:?}");
+    let selected = schema(alternative, true);
+    assert!(
+        !selected
+            .execute(query(Uuid::new_v4(), retry_id))
+            .await
+            .errors
+            .is_empty()
+    );
+    let response = response_json(&selected.execute(retry_query.as_str()).await);
+    assert_eq!(
+        response["errors"][0]["extensions"]["code"],
+        "PAYMENT_RECONCILIATION_TEMPORARILY_UNAVAILABLE"
+    );
+    assert!(!response.to_string().contains(OWNER_SENTINEL));
+    {
+        let calls = probe.0.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1, retry_id);
+        assert_eq!(calls[0].0.tenant_id, tenant_id.to_string());
+        assert_eq!(calls[0].0.actor.id, user_id.to_string());
+    }
+    assert_eq!(
+        journal.get(tenant_id, retry.id).await.unwrap().status,
+        PROVIDER_OPERATION_ERROR
+    );
+
+    let embedded = schema(host, true);
+    let response = response_json(&embedded.execute(query(tenant_id, unknown_id)).await);
+    assert_eq!(
+        response["errors"][0]["extensions"]["code"],
+        "PAYMENT_RECONCILIATION_REQUIRED"
+    );
+    assert_eq!(
+        journal.get(tenant_id, unknown.id).await.unwrap().status,
+        PROVIDER_OPERATION_RECONCILIATION_REQUIRED
+    );
+    let first = embedded.execute(retry_query.as_str()).await;
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    assert_eq!(
+        response_json(&first)["data"]["retryRefundProvider"]["id"],
+        retry_id.to_string()
+    );
+    let committed = journal.get(tenant_id, retry.id).await.unwrap();
+    assert_eq!(committed.status, PROVIDER_OPERATION_COMMITTED);
+    assert_eq!(committed.request_payload, retry.request_payload);
+    let replay = embedded.execute(retry_query.as_str()).await;
+    assert!(replay.errors.is_empty(), "{:?}", replay.errors);
+    assert_eq!(journal.get(tenant_id, retry.id).await.unwrap(), committed);
+}
+
+#[tokio::test]
+async fn reconciliation_queue_uses_selected_fulfillment_and_rejects_unscoped_results() {
+    use rustok_fulfillment::{
+        BeginProviderOperation, CreateFulfillmentInput, FulfillmentProviderOperationJournal,
+        FulfillmentReconciliationOperation, FulfillmentService, in_process_fulfillment_read_port,
+    };
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let (order, _) = create_exchange_test_order(&orders, tenant_id, user_id).await;
+    let fulfillment = FulfillmentService::new(db.clone())
+        .create_fulfillment(
+            tenant_id,
+            CreateFulfillmentInput {
+                order_id: order.id,
+                shipping_option_id: None,
+                customer_id: None,
+                carrier: None,
+                tracking_number: None,
+                items: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let journal = FulfillmentProviderOperationJournal::new(db.clone());
+    let local = journal
+        .begin(BeginProviderOperation {
+            tenant_id,
+            fulfillment_id: fulfillment.id,
+            operation: "ship".into(),
+            provider_id: "manual".into(),
+            idempotency_key: "local-journal-key".into(),
+            request_payload: json!({"test": "local-journal-request"}),
+        })
+        .await
+        .unwrap();
+    assert!(
+        journal
+            .claim_execution(tenant_id, local.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    verify_quarantine_routing(&db, tenant_id, user_id, local.id).await;
+
+    let request = || {
+        Request::builder()
+            .uri("/admin/fulfillment-provider-operations/reconciliation?limit=0")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let denied = auth_context(tenant_id, user_id);
+    let mut allowed = denied.clone();
+    allowed.permissions.push(Permission::FULFILLMENTS_MANAGE);
+    let native = rest_router(
+        &db,
+        tenant_context(tenant_id),
+        allowed.clone(),
+        in_process_fulfillment_read_port(db.clone()),
+    )
+    .oneshot(request())
+    .await
+    .unwrap();
+    assert_eq!(native.status(), StatusCode::OK);
+    let native = to_bytes(native.into_body(), usize::MAX).await.unwrap();
+    assert!(!String::from_utf8_lossy(&native).contains("local-journal-"));
+    let native: Value = serde_json::from_slice(&native).unwrap();
+    assert_eq!(native[0]["id"], local.id.to_string());
+    assert_eq!(native[0]["error_present"], true);
+    assert!(native[0].get("tenant_id").is_none());
+
+    let now = chrono::Utc::now().fixed_offset();
+    let row = FulfillmentReconciliationOperation {
+        id: Uuid::new_v4(),
+        tenant_id,
+        fulfillment_id: Uuid::new_v4(),
+        operation: "ship".into(),
+        provider_id: "selected-carrier".into(),
+        status: "reconciliation_required".into(),
+        provider_reference: None,
+        provider_result_present: false,
+        error_present: true,
+        created_at: now,
+        updated_at: now,
+        provider_completed_at: None,
+        committed_at: None,
+    };
+    let selected = Arc::new(ScriptedFulfillmentReadPort {
+        reconciliation_items: vec![row.clone()],
+        ..ScriptedFulfillmentReadPort::recording()
+    });
+    let forbidden = rest_router(&db, tenant_context(tenant_id), denied, selected.clone())
+        .oneshot(request())
+        .await
+        .unwrap();
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    assert!(selected.calls().is_empty());
+    let response = rest_router(
+        &db,
+        tenant_context(tenant_id),
+        allowed.clone(),
+        selected.clone(),
+    )
+    .oneshot(request())
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let payload: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(payload[0]["id"], row.id.to_string());
+    let calls = selected.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].context.tenant_id, tenant_id.to_string());
+    assert_eq!(calls[0].context.actor.id, user_id.to_string());
+    assert_eq!(
+        calls[0].context.claims,
+        vec![Permission::FULFILLMENTS_MANAGE.to_string()]
+    );
+    assert!(calls[0].context.idempotency_key.is_none());
+
+    let foreign = Arc::new(ScriptedFulfillmentReadPort {
+        reconciliation_items: vec![FulfillmentReconciliationOperation {
+            tenant_id: Uuid::new_v4(),
+            ..row
+        }],
+        ..ScriptedFulfillmentReadPort::recording()
+    });
+    let response = rest_router(&db, tenant_context(tenant_id), allowed.clone(), foreign)
+        .oneshot(request())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let refusing = Arc::new(ScriptedFulfillmentReadPort::failing(
+        PortError::unavailable("fulfillment.owner_offline", OWNER_SENTINEL),
+    ));
+    let response = rest_router(&db, tenant_context(tenant_id), allowed, refusing)
+        .oneshot(request())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let payload = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(!String::from_utf8_lossy(&payload).contains(OWNER_SENTINEL));
+    verify_resolution_routing(&db, tenant_id, user_id, local.id, &fulfillment).await;
+}
+
+#[derive(Default)]
+struct RefuseFulfillmentResolution(
+    Mutex<
+        Vec<(
+            PortContext,
+            rustok_fulfillment::ResolveFulfillmentProviderOperationRequest,
+        )>,
+    >,
+    Mutex<
+        Vec<(
+            PortContext,
+            rustok_fulfillment::QuarantineStaleFulfillmentOperationsRequest,
+        )>,
+    >,
+);
+
+#[async_trait]
+impl rustok_fulfillment::FulfillmentAdminCommandPort for RefuseFulfillmentResolution {
+    async fn ship_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::ShipAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("confirmation cannot ship")
+    }
+    async fn deliver_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::DeliverAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("confirmation cannot deliver")
+    }
+    async fn reopen_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::ReopenAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("confirmation cannot reopen")
+    }
+    async fn reship_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::ReshipAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("confirmation cannot reship")
+    }
+    async fn cancel_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::CancelAdminFulfillmentRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        panic!("confirmation cannot cancel")
+    }
+    async fn quarantine_stale_provider_operations(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment::QuarantineStaleFulfillmentOperationsRequest,
+    ) -> Result<u64, PortError> {
+        self.1.lock().unwrap().push((context, request));
+        Err(PortError::unavailable(
+            "fulfillment.owner_offline",
+            OWNER_SENTINEL,
+        ))
+    }
+
+    async fn resolve_provider_operation(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment::ResolveFulfillmentProviderOperationRequest,
+    ) -> Result<rustok_fulfillment::FulfillmentReconciliationOperation, PortError> {
+        self.0.lock().unwrap().push((context, request));
+        Err(PortError::unavailable(
+            "fulfillment.owner_offline",
+            OWNER_SENTINEL,
+        ))
+    }
+}
+
+async fn verify_quarantine_routing(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    operation_id: Uuid,
+) {
+    use rustok_fulfillment::{
+        FulfillmentAdminCommandRuntime, FulfillmentProviderOperationJournal,
+        entities::provider_operation::ActiveModel,
+    };
+    use sea_orm::{ActiveModelTrait, Set};
+
+    let denied = auth_context(tenant_id, user_id);
+    let mut allowed = denied.clone();
+    allowed.permissions.push(Permission::FULFILLMENTS_MANAGE);
+    let refused = Arc::new(RefuseFulfillmentResolution::default());
+    let native = host_runtime(db, Arc::new(ScriptedFulfillmentReadPort::recording()));
+    let selected = native
+        .clone()
+        .with_shared_value(FulfillmentAdminCommandRuntime::new(refused.clone()));
+    let post = || {
+        Request::builder()
+            .method("POST")
+            .uri("/admin/fulfillment-provider-operations/quarantine-stale")
+            .header("Content-Type", "application/json")
+            .header("X-Correlation-ID", "operator-quarantine")
+            .body(Body::from(
+                json!({"stale_after_seconds": 0, "limit": 0}).to_string(),
+            ))
+            .unwrap()
+    };
+    let journal = FulfillmentProviderOperationJournal::new(db.clone());
+    let executing = journal.get(tenant_id, operation_id).await.unwrap();
+    assert_eq!(executing.status, "executing");
+    let response = rest_router_with_host(&selected, tenant_context(tenant_id), denied)
+        .oneshot(post())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(refused.1.lock().unwrap().is_empty());
+
+    let native_router =
+        || rest_router_with_host(&native, tenant_context(tenant_id), allowed.clone());
+    let count = |response: axum::response::Response| async move {
+        assert_eq!(response.status(), StatusCode::OK);
+        let payload = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice::<Value>(&payload).unwrap()["quarantined"].clone()
+    };
+    assert_eq!(
+        count(native_router().oneshot(post()).await.unwrap()).await,
+        0
+    );
+    assert_eq!(
+        journal.get(tenant_id, operation_id).await.unwrap(),
+        executing
+    );
+
+    // Age only the fixture row, without sleeping or contacting a provider.
+    let mut stale: ActiveModel = executing.into();
+    stale.updated_at = Set((chrono::Utc::now() - chrono::Duration::minutes(5)).fixed_offset());
+    let stale = stale.update(db).await.unwrap();
+    let response = rest_router_with_host(&selected, tenant_context(tenant_id), allowed.clone())
+        .oneshot(post())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(journal.get(tenant_id, operation_id).await.unwrap(), stale);
+    {
+        let calls = refused.1.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0.actor.id, user_id.to_string());
+        assert_eq!(calls[0].0.tenant_id, tenant_id.to_string());
+        assert_eq!(calls[0].0.correlation_id, "operator-quarantine");
+        assert_eq!(calls[0].1.limit, 1);
+        assert_eq!(calls[0].1.stale_after_seconds, 60);
+    }
+    assert_eq!(
+        count(native_router().oneshot(post()).await.unwrap()).await,
+        1
+    );
+    let quarantined = journal.get(tenant_id, operation_id).await.unwrap();
+    assert_eq!(quarantined.status, "reconciliation_required");
+    assert_eq!(quarantined.idempotency_key, stale.idempotency_key);
+    assert_eq!(quarantined.request_payload, stale.request_payload);
+    assert!(
+        journal
+            .claim_execution(tenant_id, operation_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        count(native_router().oneshot(post()).await.unwrap()).await,
+        0
+    );
+}
+
+async fn verify_resolution_routing(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    operation_id: Uuid,
+    fulfillment: &FulfillmentResponse,
+) {
+    use rustok_fulfillment::{
+        FulfillmentAdminCommandRuntime, FulfillmentProviderOperationJournal,
+        FulfillmentProviderResolution, FulfillmentService,
+    };
+    let permission = Permission::FULFILLMENTS_MANAGE;
+    let denied = auth_context(tenant_id, user_id);
+    let mut allowed = denied.clone();
+    allowed.permissions.push(permission);
+    let refuse = Arc::new(RefuseFulfillmentResolution::default());
+    let host = host_runtime(db, Arc::new(ScriptedFulfillmentReadPort::recording()));
+    let selected = host
+        .clone()
+        .with_shared_value(FulfillmentAdminCommandRuntime::new(refuse.clone()));
+    let failed = json!({ "reason": "operator verified no provider effect" });
+    let succeeded = json!({ "provider_result": {
+        "provider_id": "manual", "external_reference": "provider-receipt",
+        "tracking_number": "test-tracking", "metadata": {},
+    }});
+    let post = |action: &str, body: &Value| {
+        Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/admin/fulfillment-provider-operations/{operation_id}/{action}"
+            ))
+            .header("Content-Type", "application/json")
+            .header("X-Correlation-ID", "operator-request")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let response = rest_router_with_host(&selected, tenant_context(tenant_id), denied)
+        .oneshot(post("resolve-failed", &failed))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let journal = FulfillmentProviderOperationJournal::new(db.clone());
+    let unknown = journal.get(tenant_id, operation_id).await.unwrap();
+
+    for (action, body) in [
+        ("resolve-failed", &failed),
+        ("resolve-succeeded", &succeeded),
+    ] {
+        let response = rest_router_with_host(&selected, tenant_context(tenant_id), allowed.clone())
+            .oneshot(post(action, body))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let payload = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(!String::from_utf8_lossy(&payload).contains(OWNER_SENTINEL));
+        assert_eq!(journal.get(tenant_id, operation_id).await.unwrap(), unknown);
+    }
+    {
+        let calls = refuse.0.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        for (context, request) in calls.iter() {
+            assert_eq!(context.tenant_id, tenant_id.to_string());
+            assert_eq!(context.actor.id, user_id.to_string());
+            assert_eq!(context.correlation_id, "operator-request");
+            assert_eq!(context.claims, vec![permission.to_string()]);
+            assert_eq!(request.operation_id, operation_id);
+        }
+        assert!(
+            matches!(&calls[0].1.resolution, FulfillmentProviderResolution::Failed { reason } if reason == "operator verified no provider effect")
+        );
+        assert!(
+            matches!(&calls[1].1.resolution, FulfillmentProviderResolution::Succeeded { provider_result } if provider_result.external_reference.as_deref() == Some("provider-receipt"))
+        );
+    }
+
+    let native = || rest_router_with_host(&host, tenant_context(tenant_id), allowed.clone());
+    let response = native()
+        .oneshot(post("resolve-failed", &failed))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let requeued = journal.get(tenant_id, operation_id).await.unwrap();
+    assert_eq!(requeued.status, "pending");
+    assert_eq!(requeued.idempotency_key, unknown.idempotency_key);
+    assert_eq!(requeued.request_payload, unknown.request_payload);
+    assert!(
+        journal
+            .claim_execution(tenant_id, operation_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    journal
+        .mark_reconciliation_required(tenant_id, operation_id, "second unknown fixture")
+        .await
+        .unwrap();
+    let response = native()
+        .oneshot(post("resolve-succeeded", &succeeded))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(response["status"], "provider_succeeded");
+    assert_eq!(response["provider_result_present"], true);
+    assert!(response.get("provider_result").is_none());
+    let recorded = journal.get(tenant_id, operation_id).await.unwrap();
+    let response = native()
+        .oneshot(post("resolve-failed", &failed))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        journal.get(tenant_id, operation_id).await.unwrap(),
+        recorded
+    );
+    assert!(recorded.committed_at.is_none());
+    assert_eq!(
+        FulfillmentService::new(db.clone())
+            .get_fulfillment(tenant_id, fulfillment.id)
+            .await
+            .unwrap()
+            .status,
+        fulfillment.status
+    );
 }

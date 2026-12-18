@@ -1,0 +1,159 @@
+//! Blog-owned content for the editorial sections hosted by a published Pages layout.
+use super::*;
+use crate::core::editorial::EditorialPage;
+use rustok_ui_leptos::{Button, ButtonVariant, Input, Size};
+
+/// The host supplies only admitted slot identities and the canonical Blog index.
+/// The document cannot choose tenant, channel, credentials or a data endpoint.
+#[component]
+pub fn BlogEditorialContent(
+    locale: String,
+    index_href: String,
+    featured: Option<&'static str>,
+    categories: Option<&'static str>,
+    latest: Option<&'static str>,
+) -> impl IntoView {
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
+    view! {
+        <Suspense fallback=|| ()>
+            {move || {
+                let locale = locale.clone();
+                let index_href = index_href.clone();
+                let article_base = article_base.clone();
+                Suspend::new(async move {
+                    let route = core::build_storefront_route_state(None, None);
+                    let request = core::build_storefront_fetch_request(&route, Some(locale.clone()));
+                    let result = transport::fetch_blog(request, 1).await;
+                    let unavailable = result.is_err();
+                    let page = result.map(|data| EditorialPage::from_posts(data.posts.items, featured.is_some())).unwrap_or_default();
+                    let message = if unavailable {
+                        t(Some(&locale), "blog.editorial.unavailable", "Blog articles are temporarily unavailable.")
+                    } else {
+                        t(Some(&locale), "blog.editorial.empty", "No articles have been published here yet.")
+                    };
+                    let featured_view = featured.map(|slot| {
+                        let content = page.featured.map(|post| view! {
+                            <EditorialCard post article_base=article_base.clone() featured=true />
+                        }.into_any()).unwrap_or_else(|| view! {
+                            <p class="text-sm text-muted-foreground">{message.clone()}</p>
+                        }.into_any());
+                        view! {
+                            <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
+                                {content}
+                                {(latest.is_none() && categories.is_none()).then(|| view! {
+                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                })}
+                            </div>
+                        }
+                    });
+                    let categories_view = categories.map(|slot| {
+                        let empty = page.categories.is_empty();
+                        let items = page.categories.into_iter().map(|(id, name)| {
+                            let href = core::editorial::category_href(&index_href, &id);
+                            view! {
+                                <li><a class="block rounded-xl border border-border bg-card px-4 py-3 font-medium hover:bg-muted" href=href>{name}</a></li>
+                            }
+                        }).collect_view();
+                        view! {
+                            <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
+                                {if empty {
+                                    view! { <p class="text-sm text-muted-foreground">{message.clone()}</p> }.into_any()
+                                } else {
+                                    view! { <ul class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{items}</ul> }.into_any()
+                                }}
+                                {latest.is_none().then(|| view! {
+                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                })}
+                            </div>
+                        }
+                    });
+                    let latest_view = latest.map(|slot| {
+                        let empty = page.latest.is_empty();
+                        let posts = page.latest.into_iter().map(|post| view! {
+                            <EditorialCard post article_base=article_base.clone() />
+                        }).collect_view();
+                        view! {
+                            <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
+                                <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                {if empty {
+                                    view! { <p class="text-sm text-muted-foreground">{message}</p> }.into_any()
+                                } else {
+                                    view! { <div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{posts}</div> }.into_any()
+                                }}
+                            </div>
+                        }
+                    });
+                    view! { {featured_view}{categories_view}{latest_view} }
+                })
+            }}
+        </Suspense>
+    }
+}
+
+#[component]
+fn EditorialSearch(locale: String, index_href: String) -> impl IntoView {
+    let label = t(
+        Some(&locale),
+        "blog.search.placeholder",
+        "Search articles and tags...",
+    );
+    let search_label = t(Some(&locale), "blog.editorial.search", "Search");
+    let archive_label = t(Some(&locale), "blog.layout.back", "Back to all articles");
+    let value = RwSignal::new(String::new());
+    view! {
+        <div class="my-4 flex flex-wrap items-center justify-between gap-3">
+            <form method="GET" action=index_href.clone() class="flex items-center gap-2">
+                <input type="hidden" name="view" value="archive" />
+                <label>
+                    <span class="sr-only">{label.clone()}</span>
+                    <Input r#type="search" name="q" value=value.read_only() set_value=value.write_only() placeholder=label />
+                </label>
+                <Button r#type="submit" variant=ButtonVariant::Outline size=Size::Sm>
+                    {search_label}
+                </Button>
+            </form>
+            <a class="text-sm font-medium text-primary hover:underline" href=core::editorial::archive_href(&index_href)>
+                {archive_label}
+            </a>
+        </div>
+    }
+}
+
+#[component]
+fn EditorialCard(
+    post: BlogPostListItem,
+    article_base: String,
+    #[prop(optional)] featured: bool,
+) -> impl IntoView {
+    let has_cover = featured && post.featured_image_url.is_some();
+    let href = post
+        .slug
+        .as_deref()
+        .map(|slug| core::module_href(&article_base, &core::percent_encode(slug)));
+    view! {
+        <article class=if has_cover {
+            "overflow-hidden rounded-3xl border border-border bg-card md:grid md:grid-cols-2"
+        } else {
+            "overflow-hidden rounded-2xl border border-border bg-card"
+        }>
+            {post.featured_image_url.map(|url| view! {
+                <img src=url alt="" loading="lazy" class="aspect-video h-full w-full object-cover" />
+            })}
+            <div class=if featured { "space-y-3 p-6 md:p-10" } else { "space-y-2 p-4" } lang=post.effective_locale>
+                {post.category_name.map(|name| view! {
+                    <p class="text-xs font-semibold uppercase tracking-wide text-primary">{name}</p>
+                })}
+                <h3 class=if featured { "text-3xl font-bold tracking-tight" } else { "text-lg font-semibold" }>
+                    {match href {
+                        Some(href) => view! { <a class="hover:underline" href=href>{post.title}</a> }.into_any(),
+                        None => post.title.into_any(),
+                    }}
+                </h3>
+                {post.excerpt.map(|excerpt| view! {
+                    <p class="line-clamp-3 text-sm leading-relaxed text-muted-foreground">{excerpt}</p>
+                })}
+            </div>
+        </article>
+    }
+}

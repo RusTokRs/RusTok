@@ -77,6 +77,10 @@ pub struct CreateOrderChangeRequest {
 pub struct ApplyOrderChangeRequest {
     pub change_id: Uuid,
     pub input: ApplyOrderChangeInput,
+    /// Optional SHA-256 digest of the caller's dependent effect. Implementations
+    /// must bind it to the command receipt, not persist it as Order metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect_fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,12 +205,13 @@ impl OrderPostOrderCommandPort for InProcessOrderPostOrderCommandPort {
             "apply order change entered"
         );
         self.inner
-            .apply_order_change(
+            .apply_order_change_with_effect(
                 tenant_id,
                 actor_id,
                 request.change_id,
                 idempotency_key,
                 request.input,
+                request.effect_fingerprint,
             )
             .await
             .map_err(|error| map_order_error(&context, OPERATION, request.change_id, error))

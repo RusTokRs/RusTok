@@ -373,7 +373,7 @@ fn payment_refund_create_context(
     )
 }
 
-fn payment_refund_transition_context(
+pub(super) fn payment_refund_transition_context(
     ctx: &Context<'_>,
     tenant_id: Uuid,
     refund_id: Uuid,

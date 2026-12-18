@@ -1,0 +1,41 @@
+/*
+ * Copyright (c) 2026 RusTokRs.
+ *
+ * This file is part of RusTok.
+ * Licensed under the Business Source License 1.1 with RusTok Additional Use Grant.
+ * See the LICENSE file in the project root for full license terms.
+ *
+ * You may not remove or alter this copyright notice or license header.
+ */
+
+export const BLOG_LISTING_LAYOUTS = ['grid', 'compact', 'sidebar-left', 'sidebar-right'] as const;
+export const BLOG_ARTICLE_LAYOUTS = ['article', 'feature', 'sidebar'] as const;
+export type BlogListingLayout = (typeof BLOG_LISTING_LAYOUTS)[number];
+export type BlogArticleLayout = (typeof BLOG_ARTICLE_LAYOUTS)[number];
+
+export function parseBlogListingLayout(value: unknown): BlogListingLayout {
+  switch (value) {
+    case 'compact':
+    case 'sidebar-left':
+    case 'sidebar-right':
+      return value;
+    default:
+      return 'grid';
+  }
+}
+
+export function parseBlogArticleLayout(value: unknown): BlogArticleLayout {
+  return value === 'article' || value === 'feature' ? value : 'sidebar';
+}
+
+export function blogLayoutHref(
+  base: string,
+  state: Record<string, string | number | null | undefined>,
+): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(state)) {
+    if (value != null && value !== '') params.set(key, String(value));
+  }
+  const query = params.toString();
+  return query ? base + '?' + query : base;
+}

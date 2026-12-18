@@ -674,3 +674,14 @@ Search-catalogTotal = Найдено товаров
 Search-catalogOptions = Варианты товара
 Search-catalogPrevious = Предыдущая страница
 Search-catalogNext = Следующая страница
+
+Blog-layout-label = Вид блога
+Blog-layout-grid = Сетка
+Blog-layout-compact = Маленькие миниатюры
+Blog-layout-sidebar-left = Панель слева
+Blog-layout-sidebar-right = Панель справа
+Blog-layout-article = Статья
+Blog-layout-feature = Широкая обложка
+Blog-layout-sidebar = Статья с панелью
+Blog-layout-recent = Недавние статьи
+Blog-layout-recentUnavailable = Недавние статьи временно недоступны.

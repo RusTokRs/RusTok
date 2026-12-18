@@ -68,6 +68,19 @@ fn main() {
             ]),
         "Pages Shop catalog blocks must declare overall, categories and new products in order"
     );
+    let blog_editorial = normalized
+        .role("blog_editorial_blocks")
+        .unwrap_or_else(|| panic!("contribution_manifest must declare role='blog_editorial_blocks'"));
+    assert!(
+        blog_editorial.surface == "admin"
+            && blog_editorial.provider == normalized.owner_provider
+            && blog_editorial.blocks.iter().map(String::as_str).eq([
+                "rustok.pages.blog_featured",
+                "rustok.pages.blog_categories",
+                "rustok.pages.blog_latest",
+            ]),
+        "Pages Editorial Blog blocks must declare featured, categories and latest in order"
+    );
     if landing.surface != "admin" || metadata.surface != "admin" {
         panic!(
             "Pages landing_blocks and metadata contribution roles must remain on the admin surface"
@@ -160,6 +173,8 @@ fn main() {
     );
     push_str_const(&mut generated, "PAGES_SHOP_CATALOG_CONTRIBUTION_ID", &shop_catalog.id);
     push_str_slice_const(&mut generated, "PAGES_SHOP_CATALOG_BLOCK_IDS", &shop_catalog.blocks);
+    push_str_const(&mut generated, "PAGES_BLOG_EDITORIAL_CONTRIBUTION_ID", &blog_editorial.id);
+    push_str_slice_const(&mut generated, "PAGES_BLOG_EDITORIAL_BLOCK_IDS", &blog_editorial.blocks);
     push_str_slice_const(&mut generated, "PAGES_LANDING_BLOCK_IDS", &landing.blocks);
     generated.push_str(&format!(
         "pub const GENERATED_PAGES_CONTRIBUTION_MANIFEST_JSON: &str = {manifest_json:?};\n"

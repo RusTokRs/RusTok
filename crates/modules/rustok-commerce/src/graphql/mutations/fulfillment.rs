@@ -15,6 +15,7 @@ use rustok_order::{
     ShipOrderRequest as OwnerShipOrderRequest,
 };
 use rustok_payment::error::PaymentError;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::graphql_runtime::{
@@ -427,6 +428,13 @@ fn order_change_graphql_error(
             command_context,
             source,
         ),
+        OrderChangeOrchestrationError::Payment(source) => super::provider_operations::payment_provider_graphql_error(
+            tenant_id,
+            resource_id,
+            "exchange_difference_refund",
+            command_context,
+            source,
+        ),
         OrderChangeOrchestrationError::PostOrder(source) => {
             post_order_graphql_error(tenant_id, resource_id, "apply_order_change", source)
         }
@@ -512,6 +520,34 @@ fn order_post_order_command_context(
             Some(channel) => context.with_channel(channel),
             None => context,
         },
+    )
+}
+
+/// Bind a GraphQL retry to this actor and the full order/refund input. The Order
+/// owner still checks the change transition and stored command receipt.
+fn order_change_apply_key(
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    change_id: Uuid,
+    metadata: &serde_json::Value,
+    difference: Option<&crate::ExchangeDifferenceRefundInput>,
+) -> String {
+    let mut payload = serde_json::json!({
+        "tenant_id": tenant_id,
+        "actor_id": actor_id,
+        "change_id": change_id,
+        "metadata": metadata,
+        "difference_refund": difference.map(|input| serde_json::json!({
+            "amount": input.amount.normalize().to_string(),
+            "reason": input.reason,
+            "metadata": input.metadata,
+        })),
+    });
+    payload.sort_all_objects();
+    let digest = Sha256::digest(payload.to_string().as_bytes());
+    format!(
+        "commerce-graphql:apply-order-change:{}",
+        hex::encode(digest)
     )
 }
 
@@ -775,7 +811,7 @@ impl CommerceFulfillmentMutation {
         input: ApplyOrderChangeInputObject,
     ) -> Result<GqlOrderChange> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_commerce_permission(
+        let auth = require_commerce_permission(
             ctx,
             &[Permission::ORDERS_UPDATE],
             "Permission denied: orders:update required",
@@ -798,13 +834,24 @@ impl CommerceFulfillmentMutation {
         let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let read_context = order_change_read_context(ctx, tenant_id, id)?;
         let command_context =
-            order_post_order_command_context(ctx, tenant_id, id, "apply_order_change")?;
+            order_post_order_command_context(ctx, tenant_id, id, "apply_order_change")?
+                .with_idempotency_key(order_change_apply_key(
+                    tenant_id,
+                    auth.user_id,
+                    id,
+                    &metadata,
+                    difference_refund.as_ref(),
+                ));
         let result = order_change_orchestration_from_context(ctx, db.clone(), event_bus.clone())
             .apply_order_change_with_owner_ports(
                 tenant_id,
                 id,
                 read_context.clone(),
                 command_context.clone(),
+                rustok_api::has_effective_permission(
+                    &auth.permissions,
+                    &Permission::PAYMENTS_UPDATE,
+                ),
                 difference_refund,
                 metadata,
             )

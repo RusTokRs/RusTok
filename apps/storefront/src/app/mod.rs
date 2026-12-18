@@ -170,7 +170,11 @@ pub fn StorefrontRouteNotFound(locale: String) -> impl IntoView {
 #[derive(Clone)]
 pub(crate) struct StorefrontSectionDecoration(
     pub std::sync::Arc<
-        dyn Fn(Option<ChildrenFn>, Option<rustok_pages_storefront::ShopCatalogSlotRenderer>) -> AnyView
+        dyn Fn(
+            Option<ChildrenFn>,
+            Option<rustok_pages_storefront::ShopCatalogSlotRenderer>,
+            Option<rustok_pages_storefront::BlogEditorialSlotRenderer>,
+        ) -> AnyView
             + Send
             + Sync,
     >,
@@ -217,7 +221,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                                     Some((request, body))
                                 }).collect()
                             });
-                        (render.0)(Some(fallback), Some(shop_slot))
+                        (render.0)(Some(fallback), Some(shop_slot), None)
                     }
                     None => fallback(),
                 });
@@ -237,8 +241,38 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
         };
         return view! { <StorefrontLayout locale body /> }.into_any();
     }
+    #[cfg(all(feature = "ssr", feature = "ui-blog"))]
+    if route_segment == "blog"
+        && let Some(render) = section_owner.as_ref()
+        && let StorefrontPageLookup::Found(page) = page_for_route_segment("blog", Some(&enabled_modules))
+    {
+        let render_archive = page.render;
+        let fallback: ChildrenFn = std::sync::Arc::new(move || render_archive().into_any());
+        let routes = use_context::<crate::SectionDocumentLinks>();
+        let index_href = routes.map(|links| links.canonical).unwrap_or_else(|| {
+            use_context::<rustok_ui_core::UiRouteContext>()
+                .unwrap_or_default()
+                .module_route_base("blog")
+        });
+        let slot_locale = locale.clone();
+        let slot: rustok_pages_storefront::BlogEditorialSlotRenderer = std::sync::Arc::new(move |slots| {
+            use rustok_pages_storefront::BlogEditorialSlot;
+            let marker = |kind: BlogEditorialSlot| slots.contains(&kind).then_some(kind.marker());
+            view! {
+                <rustok_blog_storefront::BlogEditorialContent
+                    locale=slot_locale.clone() index_href=index_href.clone()
+                    featured=marker(BlogEditorialSlot::Featured)
+                    categories=marker(BlogEditorialSlot::Categories)
+                    latest=marker(BlogEditorialSlot::Latest)
+                />
+            }.into_any()
+        });
+        let content = (render.0)(Some(fallback), None, Some(slot));
+        let body = view! { <main class="container-app px-4 py-10">{content}</main> }.into_any();
+        return view! { <StorefrontLayout locale body /> }.into_any();
+    }
     #[cfg(feature = "ssr")]
-    let decoration = section_owner.map(|render| (render.0)(None, None));
+    let decoration = section_owner.map(|render| (render.0)(None, None, None));
     #[cfg(not(feature = "ssr"))]
     let decoration: Option<AnyView> = None;
     let body = match page_for_route_segment(route_segment.as_str(), Some(&enabled_modules)) {

@@ -64,32 +64,55 @@ pub fn pages_admin_contribution_policy() -> ContributionAssemblyPolicy {
     }
 }
 
+/// Effective module admission for authoring public section blocks. This does
+/// not authorize edits: the canvas and browser dispatcher separately enforce
+/// the caller's Pages capability and draft ownership.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PagesSectionBlockAdmission {
+    pub shop_catalog: bool,
+    pub blog_editorial: bool,
+}
+
+impl PagesSectionBlockAdmission {
+    pub fn from_enabled_modules<'a>(modules: impl IntoIterator<Item = &'a str>) -> Self {
+        let (mut commerce, mut product, mut blog) = (false, false, false);
+        for slug in modules {
+            commerce |= slug == "commerce";
+            product |= slug == "product";
+            blog |= slug == "blog";
+        }
+        Self {
+            shop_catalog: commerce && product,
+            blog_editorial: blog,
+        }
+    }
+}
+
 pub fn build_pages_admin_contribution_registry(
     policy: &ContributionAssemblyPolicy,
 ) -> ContributionAssemblyResult {
-    build_pages_admin_contribution_registry_with_shop_catalog(policy, false)
+    build_pages_admin_contribution_registry_with_sections(
+        policy,
+        PagesSectionBlockAdmission::default(),
+    )
 }
 
-pub(crate) fn build_pages_admin_contribution_registry_with_shop_catalog(
+pub(crate) fn build_pages_admin_contribution_registry_with_sections(
     policy: &ContributionAssemblyPolicy,
-    shop_catalog: bool,
+    admission: PagesSectionBlockAdmission,
 ) -> ContributionAssemblyResult {
     let mut manifest = pages_contribution_manifest();
-    if !shop_catalog {
-        manifest.admin.retain(|row| row.id != PAGES_SHOP_CATALOG_CONTRIBUTION_ID);
-    }
+    manifest.admin.retain(|row| match row.id.as_str() {
+        PAGES_SHOP_CATALOG_CONTRIBUTION_ID => admission.shop_catalog,
+        PAGES_BLOG_EDITORIAL_CONTRIBUTION_ID => admission.blog_editorial,
+        _ => true,
+    });
     build_admin_contribution_registry_from_manifests([manifest], policy)
 }
 
-/// The marker can only mount on an admitted Shop. The editor and its browser
-/// intent endpoint use the same projection to decide whether to offer it.
+/// The marker can only mount on an admitted Shop.
 pub fn pages_shop_catalog_modules_enabled<'a>(modules: impl IntoIterator<Item = &'a str>) -> bool {
-    let (mut commerce, mut product) = (false, false);
-    for slug in modules {
-        commerce |= slug == "commerce";
-        product |= slug == "product";
-    }
-    commerce && product
+    PagesSectionBlockAdmission::from_enabled_modules(modules).shop_catalog
 }
 
 pub(crate) fn install_pages_shop_catalog_blocks(
@@ -119,6 +142,52 @@ pub(crate) fn install_pages_shop_catalog_blocks(
                 }
             } else {
                 registries.blocks.register(block).map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn install_pages_blog_editorial_blocks(
+    controller: &mut AdminCanvasController,
+    locale: Option<&str>,
+) -> Result<(), AdminCanvasError> {
+    use rustok_page_builder::blog_editorial_slot::BlogEditorialSlot;
+
+    controller.install_contribution_registries(|registries| {
+        for (slot, id) in BlogEditorialSlot::ALL
+            .into_iter()
+            .zip(PAGES_BLOG_EDITORIAL_BLOCK_IDS)
+        {
+            let message = match slot {
+                BlogEditorialSlot::Featured => "pages-builder-blog-editorial-featured",
+                BlogEditorialSlot::Categories => "pages-builder-blog-editorial-categories",
+                BlogEditorialSlot::Latest => "pages-builder-blog-editorial-latest",
+            };
+            let label = crate::i18n::t(locale, message, slot.default_title());
+            let block = fly::BlockDefinition {
+                id: (*id).to_string(),
+                label: label.clone(),
+                category: crate::i18n::t(
+                    locale,
+                    "pages-builder-blog-editorial-group",
+                    "Editorial Blog",
+                ),
+                component: slot.section(None, &label),
+            };
+            if let Some(existing) = registries.blocks.get(id) {
+                // A restored draft may have been written in another editor locale.
+                // Compare the canonical structure while retaining the installed label.
+                if existing.component != slot.section(None, &existing.label) {
+                    return Err(
+                        "Pages Editorial Blog block conflicts with the active registry".to_string(),
+                    );
+                }
+            } else {
+                registries
+                    .blocks
+                    .register(block)
+                    .map_err(|error| error.to_string())?;
             }
         }
         Ok(())
@@ -168,7 +237,10 @@ mod tests {
         let policy = pages_admin_contribution_policy();
         assert!(build_pages_admin_contribution_registry(&policy)
             .registry.get(PAGES_SHOP_CATALOG_CONTRIBUTION_ID).is_none());
-        assert!(build_pages_admin_contribution_registry_with_shop_catalog(&policy, true)
+        assert!(build_pages_admin_contribution_registry_with_sections(
+            &policy,
+            PagesSectionBlockAdmission { shop_catalog: true, ..Default::default() },
+        )
             .registry.get(PAGES_SHOP_CATALOG_CONTRIBUTION_ID).is_some());
 
         let mut controller = AdminCanvasController::new("home", "rev-1", serde_json::json!({
@@ -190,6 +262,78 @@ mod tests {
         });
         assert_eq!(markers, ShopCatalogSlot::PALETTE.into_iter()
             .map(|slot| slot.marker().to_owned()).collect::<std::collections::BTreeSet<_>>());
+    }
+
+    #[test]
+    fn editorial_palette_is_independent_of_shop_and_inserts_authored_sections() {
+        use rustok_page_builder::blog_editorial_slot::{
+            BLOG_EDITORIAL_ATTRIBUTE, BlogEditorialSlot,
+        };
+        let policy = pages_admin_contribution_policy();
+        let admission = PagesSectionBlockAdmission::from_enabled_modules(["pages", "blog"]);
+        assert!(admission.blog_editorial);
+        assert!(!admission.shop_catalog);
+        let result = build_pages_admin_contribution_registry_with_sections(&policy, admission);
+        assert!(result.is_valid());
+        assert!(
+            result
+                .registry
+                .get(PAGES_BLOG_EDITORIAL_CONTRIBUTION_ID)
+                .is_some()
+        );
+        assert!(
+            result
+                .registry
+                .get(PAGES_SHOP_CATALOG_CONTRIBUTION_ID)
+                .is_none()
+        );
+        assert!(
+            build_pages_admin_contribution_registry(&policy)
+                .registry
+                .get(PAGES_BLOG_EDITORIAL_CONTRIBUTION_ID)
+                .is_none()
+        );
+
+        let mut controller = AdminCanvasController::new(
+            "home",
+            "rev-1",
+            serde_json::json!({
+                "pages": [{ "id": "home", "component": { "id": "root", "type": "wrapper" } }],
+            }),
+        )
+        .unwrap();
+        install_pages_blog_editorial_blocks(&mut controller, Some("en")).unwrap();
+        install_pages_blog_editorial_blocks(&mut controller, Some("ru")).unwrap();
+        for (slot, id) in BlogEditorialSlot::ALL
+            .into_iter()
+            .zip(PAGES_BLOG_EDITORIAL_BLOCK_IDS)
+        {
+            let block = controller.palette_block(id).unwrap();
+            assert_eq!(block.component, slot.section(None, slot.default_title()));
+            let insert = controller.insert_palette_block_intent(id).unwrap();
+            controller.dispatch(insert).unwrap();
+        }
+        let mut markers = BTreeSet::new();
+        controller
+            .editor()
+            .document()
+            .project()
+            .visit_components(|component, _, _| {
+                if let Some(marker) = component
+                    .attributes
+                    .get(BLOG_EDITORIAL_ATTRIBUTE)
+                    .and_then(serde_json::Value::as_str)
+                {
+                    markers.insert(marker.to_owned());
+                }
+            });
+        assert_eq!(
+            markers,
+            BlogEditorialSlot::ALL
+                .into_iter()
+                .map(|slot| slot.marker().to_owned())
+                .collect::<BTreeSet<_>>()
+        );
     }
 
     #[test]

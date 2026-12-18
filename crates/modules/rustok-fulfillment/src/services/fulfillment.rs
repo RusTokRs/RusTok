@@ -2618,7 +2618,7 @@ fn merge_fulfillment_metadata(
     strip_fulfillment_identity_metadata(merged)
 }
 
-fn strip_fulfillment_metadata(value: serde_json::Value) -> FulfillmentResult<serde_json::Value> {
+pub(crate) fn strip_fulfillment_metadata(value: serde_json::Value) -> FulfillmentResult<serde_json::Value> {
     let value = match value {
         Value::Object(_) => value,
         _ => {

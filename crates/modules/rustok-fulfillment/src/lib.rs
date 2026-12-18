@@ -50,8 +50,9 @@ mod contract_tests;
 #[cfg(feature = "server")]
 pub use admin_command::{
     CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, FulfillmentAdminCommandPort,
-    FulfillmentAdminCommandRuntime, InProcessFulfillmentAdminCommandPort,
-    ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest,
+    FulfillmentAdminCommandRuntime, FulfillmentProviderResolution, InProcessFulfillmentAdminCommandPort,
+    QuarantineStaleFulfillmentOperationsRequest, ReopenAdminFulfillmentRequest,
+    ReshipAdminFulfillmentRequest, ResolveFulfillmentProviderOperationRequest,
     RetryLocalFulfillmentPersistenceRequest, ShipAdminFulfillmentRequest,
     in_process_fulfillment_admin_command_port,
 };
@@ -59,7 +60,7 @@ pub use admin_command::{
 pub use admin_create_command::{
     CreateAdminFulfillmentRequest, FulfillmentAdminCreateCommandPort,
     FulfillmentAdminCreateCommandRuntime, InProcessFulfillmentAdminCreateCommandPort,
-    in_process_fulfillment_admin_create_command_port,
+    RetryCreateLabelRequest, in_process_fulfillment_admin_create_command_port,
 };
 #[cfg(feature = "server")]
 pub use checkout_execution::{
@@ -87,7 +88,8 @@ pub use entities::shipping_option as shipping_option_entity;
 #[cfg(feature = "server")]
 pub use fulfillment_read::{
     FindLatestFulfillmentByOrderProjectionRequest, FulfillmentProjectionPage, FulfillmentReadPort,
-    InProcessFulfillmentReadPort, ListFulfillmentProjectionsRequest,
+    FulfillmentReconciliationOperation, InProcessFulfillmentReadPort, ListFulfillmentProjectionsRequest,
+    ListFulfillmentReconciliationRequest,
     ReadFulfillmentProjectionRequest, in_process_fulfillment_read_port,
 };
 #[cfg(feature = "server")]

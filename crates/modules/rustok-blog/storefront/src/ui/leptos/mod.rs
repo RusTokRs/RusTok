@@ -1,4 +1,9 @@
+#[cfg(feature = "ssr")]
+mod editorial;
+#[cfg(feature = "ssr")]
+pub use editorial::BlogEditorialContent;
 mod draft_preview;
+mod layout_navigation;
 mod published_posts_list;
 mod selected_post_card;
 mod showcase;
@@ -28,6 +33,8 @@ pub fn BlogView() -> impl IntoView {
     let search_page_query = use_route_query_value("page");
     let tag_query = use_route_query_value("tag");
     let category_query = use_route_query_value("category");
+    let layout_query = use_route_query_value(core::LAYOUT_QUERY_KEY);
+    let requested_slug_query = use_route_query_value(core::SELECTED_POST_QUERY_KEY);
     let shell_view = core::build_storefront_shell_view_model(selected_locale.as_deref());
     let badge = shell_view.badge;
     let title = shell_view.title;
@@ -47,15 +54,22 @@ pub fn BlogView() -> impl IntoView {
                 &route_state,
                 selected_locale_for_fetch.clone(),
             );
-            core::prepare_blog_page_request(
+            let layout = core::BlogLayout::from_query(
+                layout_query.get().as_deref(),
+                requested_slug_query
+                    .get()
+                    .is_some_and(|slug| !slug.trim().is_empty()),
+            );
+            let request = core::prepare_blog_page_request(
                 fetch_request,
                 comments_pagination::comments_page_from_query(comments_page_query.get()),
                 posts_cursor_query.get(),
                 search_query.get(),
                 search_page_query.get(),
-            )
+            );
+            (request, layout)
         },
-        transport::fetch_blog_page,
+        |(request, layout)| async move { transport::fetch_blog_page(request, layout).await },
     );
 
     view! {
@@ -90,8 +104,8 @@ pub fn BlogView() -> impl IntoView {
                         );
                         Suspend::new(async move {
                             match posts_resource.await {
-                                Ok((data, search_total, search_page)) => view! {
-                                    <BlogShowcase data comments_page search_total search_page />
+                                Ok((data, search_total, search_page, recent_posts)) => view! {
+                                    <BlogShowcase data comments_page search_total search_page recent_posts />
                                 }
                                 .into_any(),
                                 Err(err) => view! {

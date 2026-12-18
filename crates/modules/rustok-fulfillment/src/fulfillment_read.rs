@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    FulfillmentError, FulfillmentResponse, FulfillmentResult, FulfillmentService,
-    ListFulfillmentsInput,
+    FulfillmentError, FulfillmentProviderOperationRecovery, FulfillmentResponse, FulfillmentResult,
+    FulfillmentService, ListFulfillmentsInput, ProviderOperationSnapshot,
 };
 
 const FULFILLMENT_OWNER: &str = "rustok_fulfillment";
@@ -38,6 +38,19 @@ pub trait FulfillmentReadPort: Send + Sync {
         context: PortContext,
         request: FindLatestFulfillmentByOrderProjectionRequest,
     ) -> Result<Option<FulfillmentResponse>, PortError>;
+
+    /// Oldest unresolved provider operations for the context tenant, without journal payloads.
+    async fn list_reconciliation_operations(
+        &self,
+        context: PortContext,
+        _request: ListFulfillmentReconciliationRequest,
+    ) -> Result<Vec<FulfillmentReconciliationOperation>, PortError> {
+        context.require_policy(PortCallPolicy::read())?;
+        Err(PortError::unavailable(
+            "fulfillment.reconciliation_read_unavailable",
+            "selected Fulfillment owner does not expose the recovery queue",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +76,57 @@ pub struct FulfillmentProjectionPage {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FindLatestFulfillmentByOrderProjectionRequest {
     pub order_id: Uuid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ListFulfillmentReconciliationRequest {
+    pub limit: u64,
+}
+
+impl ListFulfillmentReconciliationRequest {
+    pub fn new(limit: u64) -> Self {
+        Self {
+            limit: limit.clamp(1, 500),
+        }
+    }
+}
+
+/// Admin list projection. Provider request/result, raw errors and replay keys are private.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FulfillmentReconciliationOperation {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub fulfillment_id: Uuid,
+    pub operation: String,
+    pub provider_id: String,
+    pub status: String,
+    pub provider_reference: Option<String>,
+    pub provider_result_present: bool,
+    pub error_present: bool,
+    pub created_at: chrono::DateTime<chrono::FixedOffset>,
+    pub updated_at: chrono::DateTime<chrono::FixedOffset>,
+    pub provider_completed_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub committed_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+}
+
+impl From<ProviderOperationSnapshot> for FulfillmentReconciliationOperation {
+    fn from(operation: ProviderOperationSnapshot) -> Self {
+        Self {
+            id: operation.id,
+            tenant_id: operation.tenant_id,
+            fulfillment_id: operation.fulfillment_id,
+            operation: operation.operation,
+            provider_id: operation.provider_id,
+            status: operation.status,
+            provider_reference: operation.provider_reference,
+            provider_result_present: operation.provider_result.is_some(),
+            error_present: operation.error_message.is_some(),
+            created_at: operation.created_at,
+            updated_at: operation.updated_at,
+            provider_completed_at: operation.provider_completed_at,
+            committed_at: operation.committed_at,
+        }
+    }
 }
 
 pub struct InProcessFulfillmentReadPort {
@@ -127,6 +191,35 @@ struct FulfillmentLifecycleReadRequestFacts {
 
 #[async_trait]
 impl FulfillmentReadPort for InProcessFulfillmentReadPort {
+    async fn list_reconciliation_operations(
+        &self,
+        context: PortContext,
+        request: ListFulfillmentReconciliationRequest,
+    ) -> Result<Vec<FulfillmentReconciliationOperation>, PortError> {
+        const OPERATION: &str = "list_reconciliation_operations";
+        context.require_policy(PortCallPolicy::read())?;
+        let permission = rustok_api::Permission::FULFILLMENTS_MANAGE.to_string();
+        if !context.claims.contains(&permission) {
+            return Err(PortError::forbidden(
+                "fulfillment.reconciliation_read_forbidden",
+                "fulfillments:manage is required to read provider recovery operations",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context, OPERATION)?;
+        let recovery = FulfillmentProviderOperationRecovery::new(self.inner.database().clone());
+        let rows = execute_fulfillment_read(
+            &context,
+            OPERATION,
+            None,
+            None,
+            None,
+            None,
+            recovery.list_reconciliation_required_snapshots(tenant_id, request.limit),
+        )
+        .await?;
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
+
     async fn read_fulfillment_projection(
         &self,
         context: PortContext,

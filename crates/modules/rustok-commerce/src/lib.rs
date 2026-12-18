@@ -141,7 +141,7 @@ pub use services::{
     PaymentOrchestrationResult, PaymentOrchestrationService, PlanCheckoutInventoryReservation,
     PostOrderOrchestrationError, PostOrderOrchestrationService, ReconciliationResolution,
     RecoveringStagedCheckoutError, RecoveringStagedCheckoutResult, RecoveringStagedCheckoutService,
-    RefundReconciliationService, ReturnClaimDecisionInput, ReturnCompletionOperationCheckpoint,
+    ReturnClaimDecisionInput, ReturnCompletionOperationCheckpoint,
     ReturnCompletionOperationError, ReturnCompletionOperationJournal,
     ReturnCompletionOperationResult, ReturnCompletionOperationStage,
     ReturnCompletionOperationStatus, ReturnCompletionOrchestrationService, ReturnDecisionInput,

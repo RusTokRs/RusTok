@@ -31,12 +31,30 @@ pub trait FulfillmentAdminCreateCommandPort: Send + Sync {
         context: PortContext,
         request: CreateAdminFulfillmentRequest,
     ) -> Result<FulfillmentResponse, PortError>;
+
+    /// Resume one existing label operation; its owner journal supplies the original key.
+    async fn retry_create_label(
+        &self,
+        context: PortContext,
+        _request: RetryCreateLabelRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        context.require_read_semantics()?;
+        Err(PortError::unavailable(
+            "fulfillment.create_label_recovery_unavailable",
+            "Fulfillment label recovery is not available",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateAdminFulfillmentRequest {
     pub input: CreateFulfillmentInput,
     pub provider_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetryCreateLabelRequest {
+    pub operation_id: Uuid,
 }
 
 pub struct InProcessFulfillmentAdminCreateCommandPort {
@@ -379,9 +397,134 @@ impl FulfillmentAdminCreateCommandPort for InProcessFulfillmentAdminCreateComman
                 other => map_fulfillment_error(&context, OPERATION, other),
             })
     }
+
+    async fn retry_create_label(
+        &self,
+        context: PortContext,
+        request: RetryCreateLabelRequest,
+    ) -> Result<FulfillmentResponse, PortError> {
+        const OPERATION: &str = "retry_create_label";
+        context.require_read_semantics()?;
+        let started = std::time::Instant::now();
+        let tenant_id = parse_tenant_id(&context, OPERATION)?;
+        if request.operation_id.is_nil() {
+            return Err(PortError::validation(
+                "fulfillment.operation_id_nil",
+                "provider operation id must not be nil",
+            ));
+        }
+        let operation = self
+            .operation_journal
+            .get(tenant_id, request.operation_id)
+            .await
+            .map_err(|error| map_fulfillment_error(&context, OPERATION, error))?;
+        if operation.operation != "create_label"
+            || operation.tenant_id != tenant_id
+            || operation.id != request.operation_id
+            || operation.fulfillment_id.is_nil()
+        {
+            return Err(label_recovery_unverified());
+        }
+        if context
+            .idempotency_key
+            .as_deref()
+            .is_some_and(|key| key != operation.idempotency_key)
+        {
+            return Err(label_recovery_unverified());
+        }
+        let context = context.with_idempotency_key(operation.idempotency_key.clone());
+        context.require_write_semantics()?;
+        match operation.status.as_str() {
+            PROVIDER_OPERATION_COMMITTED => {}
+            PROVIDER_OPERATION_SUCCEEDED | PROVIDER_OPERATION_RECONCILIATION_REQUIRED => {
+                let result = deserialize_create_label_result(&context, OPERATION, &operation)?;
+                self.commit_create_label_provider_result(&context, OPERATION, &operation, &result)
+                    .await?;
+            }
+            crate::PROVIDER_OPERATION_PENDING | crate::PROVIDER_OPERATION_ERROR => {
+                // Verify the immutable journal input before claiming execution.
+                let request = self
+                    .saved_create_label_request(&context, OPERATION, &operation)
+                    .await?;
+                let context = crate::shipment_stock::remaining_stock_context(&context, started)?;
+                let provider_id = operation.provider_id.clone();
+                self.execute_create_label(
+                    &context,
+                    OPERATION,
+                    &provider_id,
+                    operation.clone(),
+                    request,
+                )
+                .await?;
+            }
+            _ => {
+                return Err(PortError::conflict(
+                    "fulfillment.reconciliation_required",
+                    "create-label operation cannot be retried from its current state",
+                ));
+            }
+        }
+        self.service
+            .get_fulfillment(tenant_id, operation.fulfillment_id)
+            .await
+            .map_err(|error| map_fulfillment_error(&context, OPERATION, error))
+    }
 }
 
 impl InProcessFulfillmentAdminCreateCommandPort {
+    async fn saved_create_label_request(
+        &self,
+        context: &PortContext,
+        owner_operation: &'static str,
+        operation: &provider_operation::Model,
+    ) -> Result<FulfillmentProviderOperationRequest, PortError> {
+        if operation.request_payload.get("input").is_none() {
+            // Checkout persists the carrier request itself.
+            let request: FulfillmentProviderOperationRequest =
+                serde_json::from_value(operation.request_payload.clone())
+                    .map_err(|_| label_recovery_unverified())?;
+            if request.tenant_id != operation.tenant_id
+                || request.fulfillment_id != operation.fulfillment_id
+                || request.idempotency_key.as_deref().map(str::trim)
+                    != Some(operation.idempotency_key.as_str())
+            {
+                return Err(label_recovery_unverified());
+            }
+            return Ok(request);
+        }
+        // The manual create command persists its typed create input instead.
+        // Rebuild the carrier request from that immutable input, not mutable metadata.
+        let saved: CreateAdminFulfillmentRequest =
+            serde_json::from_value(operation.request_payload.clone())
+                .map_err(|_| label_recovery_unverified())?;
+        let fulfillment = self
+            .service
+            .get_fulfillment(operation.tenant_id, operation.fulfillment_id)
+            .await
+            .map_err(|error| map_fulfillment_error(context, owner_operation, error))?;
+        if saved.provider_id.trim() != operation.provider_id
+            || saved.input.order_id != fulfillment.order_id
+            || saved.input.shipping_option_id != fulfillment.shipping_option_id
+            || saved.input.customer_id != fulfillment.customer_id
+        {
+            return Err(label_recovery_unverified());
+        }
+        let metadata =
+            crate::services::fulfillment::strip_fulfillment_metadata(saved.input.metadata)
+                .map_err(|_| label_recovery_unverified())?;
+        Ok(FulfillmentProviderOperationRequest {
+            tenant_id: operation.tenant_id,
+            fulfillment_id: operation.fulfillment_id,
+            idempotency_key: Some(operation.idempotency_key.clone()),
+            metadata: merge_metadata(
+                metadata,
+                serde_json::json!({
+                    "commerce_orchestration": { "operation": "create_label" }
+                }),
+            ),
+        })
+    }
+
     async fn execute_create_label(
         &self,
         context: &PortContext,
@@ -655,6 +798,13 @@ impl InProcessFulfillmentAdminCreateCommandPort {
     }
 }
 
+fn label_recovery_unverified() -> PortError {
+    PortError::conflict(
+        "fulfillment.reconciliation_required",
+        "create-label recovery could not verify the saved operation identity",
+    )
+}
+
 fn deserialize_create_label_result(
     _context: &PortContext,
     owner_operation: &'static str,
@@ -666,18 +816,23 @@ fn deserialize_create_label_result(
             "create-label provider result is not available for safe replay",
         )
     })?;
-    serde_json::from_value(value).map_err(|_| {
-        tracing::error!(
-            boundary = ADMIN_CREATE_BOUNDARY,
-            owner_operation,
-            provider_operation_id_non_nil = !operation.id.is_nil(),
-            "fulfillment create-label journal contains invalid provider result"
-        );
-        PortError::conflict(
-            "fulfillment.reconciliation_required",
-            "create-label provider result is invalid and requires reconciliation",
-        )
-    })
+    let result: FulfillmentProviderOperationResult =
+        serde_json::from_value(value).map_err(|_| {
+            tracing::error!(
+                boundary = ADMIN_CREATE_BOUNDARY,
+                owner_operation,
+                provider_operation_id_non_nil = !operation.id.is_nil(),
+                "fulfillment create-label journal contains invalid provider result"
+            );
+            PortError::conflict(
+                "fulfillment.reconciliation_required",
+                "create-label provider result is invalid and requires reconciliation",
+            )
+        })?;
+    if result.provider_id != operation.provider_id {
+        return Err(label_recovery_unverified());
+    }
+    Ok(result)
 }
 
 fn ensure_create_label_request_unchanged(
@@ -817,6 +972,30 @@ mod tests {
             updated_at: now,
             provider_completed_at: None,
             committed_at: None,
+        }
+    }
+
+    #[test]
+    fn saved_create_label_result_must_match_the_journal_provider() {
+        let mut operation = provider_operation(serde_json::json!({}));
+        let context = PortContext::new(
+            operation.tenant_id.to_string(),
+            rustok_api::PortActor::service("fixture"),
+            "und",
+            "retry-fixture",
+        );
+        assert!(deserialize_create_label_result(&context, "retry", &operation).is_err());
+        for provider_id in ["other-provider", "manual"] {
+            operation.provider_result = Some(serde_json::json!({
+                "provider_id": provider_id,
+                "external_reference": "label-1",
+                "tracking_number": "track-1",
+                "metadata": {}
+            }));
+            assert_eq!(
+                deserialize_create_label_result(&context, "retry", &operation).is_ok(),
+                provider_id == "manual",
+            );
         }
     }
 

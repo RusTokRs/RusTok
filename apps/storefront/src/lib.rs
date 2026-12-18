@@ -808,10 +808,10 @@ async fn render_module_page_with_modules(
             if let Some(section) = section_home {
                 let layout_locale = locale.clone();
                 provide_context(crate::app::StorefrontSectionDecoration(
-                    std::sync::Arc::new(move |fallback, shop_slot| {
+                    std::sync::Arc::new(move |fallback, shop_slot, blog_slot| {
                         view! {
                             <rustok_pages_storefront::PublishedStorefrontSectionHome
-                                locale=layout_locale.clone() section fallback shop_slot
+                                locale=layout_locale.clone() section fallback shop_slot blog_slot
                             />
                         }.into_any()
                     }),

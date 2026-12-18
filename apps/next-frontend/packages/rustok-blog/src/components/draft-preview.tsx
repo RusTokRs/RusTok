@@ -22,7 +22,7 @@ import {
   fetchPostByPreviewToken,
   type BlogPreviewPostDetail,
 } from '../api/posts';
-import { AuthorMiniBadge } from './author-card';
+import { AuthorMiniBadge } from './author-mini-badge';
 import { calculateReadingTime, formatReadingTime } from '../utils/reading-time';
 
 /**

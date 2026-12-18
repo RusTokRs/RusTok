@@ -370,7 +370,8 @@ requireMarkers('pagesContributionBrowser', [
   'pub enum PagesBrowserIntentAccessError',
   'Capability(#[from] BrowserCapabilityAccessError)',
   'Pages(#[from] PagesBrowserIntentError)',
-  'validate_browser_palette_access(&envelope, &pages_palette_block_access())',
+  'validate_browser_palette_access(&envelope, &palette_block_access(admission))',
+  'editorial_insert_and_drop_require_blog_admission_and_edit_capability',
   'validate_browser_capability_access(&envelope, capabilities)',
   'pages_preflight_preserves_typed_capability_denial',
 ], 'Pages SSR browser preflight');

@@ -130,6 +130,20 @@ unsaved canvas edits, live runtime data, and remote media are not shown.
 It never saves the assignment or publishes; use **Save layout assignment**
 separately. The preview does not lock the page or catalog for a future save.
 
+## Editorial Blog homepage blocks
+
+In the Fly editor, the **Editorial Blog** palette offers **Editor’s pick**,
+**Explore categories** and **Latest articles** when Blog is effectively enabled.
+Insert or drag any of them onto an existing page; each adds an editable heading
+and the same inert storefront slot as the **Editorial Blog** starter. The
+authenticated intent rechecks module admission and normal edit permission.
+The blocks do not read drafts or query Blog in the canvas. On a published
+**Blog** homepage assignment, both storefronts fill them with public Blog
+data. Publication and the Blog homepage assignment are still separate actions.
+
+The Next.js admin Pages list opens this same Fly editor through **Open in
+builder**; it does not host a second palette.
+
 ## Shop homepage catalog blocks
 
 The Page Builder Commerce palette offers **Categories**, **New arrivals**, and

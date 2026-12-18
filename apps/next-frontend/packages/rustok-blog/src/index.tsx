@@ -22,6 +22,7 @@ export {
 } from "./api/posts";
 export { BlogSection } from "./components/blog-section";
 export { BlogListingView, type BlogListingViewProps } from "./components/blog-listing";
+export { BlogEditorialSection } from "./components/editorial-sections";
 export { BlogPostDetailView, type BlogPostDetailViewProps } from "./components/blog-detail";
 export { PostCard } from "./components/post-card";
 export { BlogCommentComposer } from "./components/blog-comment-composer";
@@ -29,7 +30,8 @@ export { ThreadedCommentsList } from "./components/threaded-comments";
 export { BlogCommentsSection } from "./components/blog-comments-section";
 export { ReactionBar } from "./components/reaction-bar";
 export { BlogTableOfContents, TableOfContents } from "./components/blog-toc";
-export { AuthorMiniBadge, AuthorBioCard } from "./components/author-card";
+export { AuthorMiniBadge } from "./components/author-mini-badge";
+export { AuthorBioCard } from "./components/author-card";
 export { CommentsPagination } from "./components/comments-pagination";
 export { parseCommentsPage } from "./utils/comments-pagination";
 export { parseSearchPage } from "./utils/search";
@@ -55,3 +57,5 @@ registerStorefrontModule({
     />
   ),
 });
+
+export { blogLayoutHref, parseBlogListingLayout, parseBlogArticleLayout, type BlogListingLayout } from "./utils/layout";

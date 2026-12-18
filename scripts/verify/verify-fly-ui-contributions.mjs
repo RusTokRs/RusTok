@@ -287,7 +287,8 @@ requireMarkers('pagesContributionBrowser', [
   'pub async fn dispatch_pages_browser_intent_with_store(',
   'pub async fn dispatch_pages_browser_intent_with_store_and_capabilities(',
   'fn preflight_pages_intent(',
-  'validate_browser_palette_access(&envelope, &pages_palette_block_access())',
+  'validate_browser_palette_access(&envelope, &palette_block_access(admission))',
+  'editorial_insert_and_drop_require_blog_admission_and_edit_capability',
   'validate_browser_capability_access(&envelope, capabilities)',
   'pages_preflight_allows_primitives_and_declared_templates',
   'pages_preflight_rejects_uncontributed_namespaced_templates',
@@ -301,7 +302,7 @@ requireMarkers('pagesLib', [
 rejectMarker('pagesLib', 'pub use browser_intent::{\n    dispatch_pages_browser_intent',
   'Pages must not export the private browser dispatcher without contribution preflight');
 requireMarkers('pagesComposition', [
-  'build_pages_admin_contribution_registry(', 'pages_admin_contribution_policy()',
+  'build_pages_admin_contribution_registry_with_sections(', 'pages_admin_contribution_policy()',
   '.with_contribution_assembly(contribution_assembly)',
 ], 'Pages generated contribution composition');
 rejectMarker('pagesComposition', 'fn pages_contribution_policy()',

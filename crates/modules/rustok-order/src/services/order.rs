@@ -2238,6 +2238,26 @@ impl OrderService {
         idempotency_key: impl Into<String>,
         input: ApplyOrderChangeInput,
     ) -> OrderResult<OrderChangeResponse> {
+        self.apply_order_change_with_effect(
+            tenant_id,
+            actor_id,
+            change_id,
+            idempotency_key,
+            input,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn apply_order_change_with_effect(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        change_id: Uuid,
+        idempotency_key: impl Into<String>,
+        input: ApplyOrderChangeInput,
+        effect_fingerprint: Option<String>,
+    ) -> OrderResult<OrderChangeResponse> {
         if tenant_id.is_nil() || actor_id.is_nil() || change_id.is_nil() {
             return Err(OrderError::Validation(
                 "tenant_id, actor_id, and change_id must be valid non-nil UUIDs".to_string(),
@@ -2249,11 +2269,17 @@ impl OrderService {
             .map_err(|error| OrderError::Validation(error.to_string()))?;
         let metadata = normalize_json_object(input.metadata, "metadata")?;
         let key = normalize_idempotency_key(idempotency_key)?;
-        let hash = command_request_hash(
-            "apply_order_change",
-            actor_id,
-            &serde_json::json!({"change_id": change_id, "metadata": metadata}),
-        )?;
+        let mut receipt_input = serde_json::json!({"change_id": change_id, "metadata": metadata});
+        if let Some(fingerprint) = effect_fingerprint {
+            if fingerprint.len() != 64 || !fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(OrderError::Validation(
+                    "invalid order change effect fingerprint".into(),
+                ));
+            }
+            receipt_input["effect_fingerprint"] = Value::String(fingerprint);
+        }
+        let hash = command_request_hash("apply_order_change", actor_id, &receipt_input)?;
 
         match admit_command(
             &self.db,

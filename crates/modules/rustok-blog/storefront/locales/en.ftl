@@ -88,3 +88,19 @@ blog-reactions-invalid = Reactions are unavailable for this article.
 
 blog-comments-composer-submitError = The comment could not be confirmed. Retry the same comment.
 blog-comments-composer-journalFull = Too many unconfirmed comments. Retry an earlier submission before sending a new one.
+
+blog-layout-label = Blog layout
+blog-layout-grid = Grid
+blog-layout-compact = Small thumbnails
+blog-layout-sidebar-left = Left sidebar
+blog-layout-sidebar-right = Right sidebar
+blog-layout-article = Article
+blog-layout-feature = Featured image
+blog-layout-sidebar = Article with sidebar
+blog-layout-recent = Recent articles
+blog-layout-recentUnavailable = Recent articles are temporarily unavailable.
+blog-layout-back = Back to all articles
+
+blog-editorial-empty = No articles have been published here yet.
+blog-editorial-unavailable = Blog articles are temporarily unavailable.
+blog-editorial-search = Search

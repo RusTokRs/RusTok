@@ -558,6 +558,7 @@ const verifyProviderSpiEvidence = ({
     const durableFulfillmentSource = [
       readText(root, 'crates/modules/rustok-commerce/src/services/paid_order_create_label.rs'),
       readText(root, 'crates/modules/rustok-commerce/src/services/fulfillment_create_label_recovery.rs'),
+      readText(root, 'crates/modules/rustok-fulfillment/src/admin_create_command.rs'),
       readText(root, 'crates/modules/rustok-commerce/src/services/paid_order_create_label_sweep.rs'),
       readText(root, 'crates/modules/rustok-commerce/src/services/journaled_create_label_provider.rs'),
     ].join('\n');
@@ -571,9 +572,10 @@ const verifyProviderSpiEvidence = ({
         'FulfillmentCreateLabelRecoveryService',
         '.execute_create_label(',
         'FulfillmentProviderOperationRequest',
-        '.claim_execution_snapshot(',
-        '.mark_provider_succeeded_snapshot(',
-        'commit_provider_result',
+        '.retry_create_label(',
+        '.claim_execution(',
+        '.mark_provider_succeeded(',
+        'commit_create_label_provider_result',
       ],
       (marker) => `commerce fulfillment orchestration lacks durable post-payment marker ${marker}`,
     );

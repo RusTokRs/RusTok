@@ -93,3 +93,19 @@ blog-reactions-invalid = Реакции для этой статьи недос�
 
 blog-comments-composer-submitError = Не удалось подтвердить отправку комментария. Повторите отправку того же комментария.
 blog-comments-composer-journalFull = Слишком много неподтверждённых комментариев. Повторите одну из предыдущих отправок перед созданием новой.
+
+blog-layout-label = Вид блога
+blog-layout-grid = Сетка
+blog-layout-compact = Маленькие миниатюры
+blog-layout-sidebar-left = Панель слева
+blog-layout-sidebar-right = Панель справа
+blog-layout-article = Статья
+blog-layout-feature = Широкая обложка
+blog-layout-sidebar = Статья с панелью
+blog-layout-recent = Недавние статьи
+blog-layout-recentUnavailable = Недавние статьи временно недоступны.
+blog-layout-back = Ко всем статьям
+
+blog-editorial-empty = Здесь пока нет опубликованных статей.
+blog-editorial-unavailable = Статьи блога временно недоступны.
+blog-editorial-search = Найти

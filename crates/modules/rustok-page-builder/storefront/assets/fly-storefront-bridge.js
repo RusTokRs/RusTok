@@ -100,6 +100,31 @@
     }
   }
 
+  function placeBlogEditorial(script) {
+    if (!script || !script.nonce || !script.matches("script[data-fly-storefront-bridge='true']")) return;
+    var host = script.parentElement;
+    if (!host?.matches("[data-rustok-page-builder-storefront='true'][data-page-builder-body='artifact'][data-rustok-published-blog='true']")) return;
+    var modules = enabledModules();
+    if (!modules.has("pages") || !modules.has("blog")) return;
+    var bodies = host.querySelectorAll(":scope > [data-fly-page-body='true']");
+    var stagingNodes = host.querySelectorAll(":scope > div[data-rustok-blog-editorial-staging='true'][hidden]");
+    if (bodies.length !== 1 || stagingNodes.length !== 1) return;
+    var body = bodies[0];
+    var staging = stagingNodes[0];
+    ["featured-v1", "categories-v1", "latest-v1"].forEach(function (kind) {
+      var sources = staging.querySelectorAll(":scope > div[data-rustok-blog-editorial-source='" + kind + "']");
+      if (sources.length !== 1) return;
+      var slots = body.querySelectorAll("div[data-rustok-blog-editorial='" + kind + "']");
+      for (var i = 0; i < slots.length; i++) {
+        var slot = slots[i];
+        if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host ||
+            slot.namespaceURI !== "http://www.w3.org/1999/xhtml" || slot.children.length || slot.textContent.trim()) continue;
+        slot.appendChild(sources[0]);
+        break;
+      }
+    });
+  }
+
   function cartAvailable(modules) {
     // The Leptos host's Cart UI is composed only when both owners are enabled.
     return modules.has("cart") && modules.has("commerce");
@@ -150,6 +175,7 @@
     }
   }
   placeShopCatalog(document.currentScript);
+  placeBlogEditorial(document.currentScript);
   syncCounters();
   syncCommerceActions();
   if (state.installed) return;

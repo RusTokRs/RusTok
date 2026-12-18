@@ -632,7 +632,7 @@ pub(crate) fn fulfillment_command_runtime_from_context(
     // the projection is skipped and the manual order commands stay the fallback.
     match ctx.data_opt::<rustok_core::events::TransactionalEventBus>() {
         Some(event_bus) => runtime
-            .with_shipment_projection(crate::OrderShipmentProjector::new(db, event_bus.clone())),
+            .with_shipment_projection(order_shipment_projector_from_context(ctx, &db, event_bus)),
         None => runtime,
     }
 }
@@ -646,19 +646,57 @@ pub(crate) fn shipping_option_admin_command_runtime_from_context(
         .unwrap_or_else(|| ShippingOptionAdminCommandRuntime::in_process(db))
 }
 
+fn shipment_projection_fulfillment_read_port(
+    ctx: &Context<'_>,
+    db: &DatabaseConnection,
+) -> Arc<dyn rustok_fulfillment::FulfillmentReadPort> {
+    ctx.data_opt::<CommerceGraphqlRuntimeData>()
+        .map(|runtime| {
+            runtime
+                .fulfillment_lifecycle_read_runtime()
+                .fulfillment_read_port()
+        })
+        .or_else(|| {
+            ctx.data_opt::<CommerceFulfillmentLifecycleReadRuntime>()
+                .map(|runtime| runtime.fulfillment_read_port())
+        })
+        .unwrap_or_else(|| rustok_fulfillment::in_process_fulfillment_read_port(db.clone()))
+}
+
+fn raw_order_admin_runtime_from_context(
+    ctx: &Context<'_>,
+    db: &DatabaseConnection,
+    event_bus: &rustok_core::events::TransactionalEventBus,
+) -> OrderAdminCommandRuntime {
+    ctx.data_opt::<CommerceGraphqlRuntimeData>()
+        .map(CommerceGraphqlRuntimeData::order_admin_command_runtime)
+        .or_else(|| ctx.data_opt::<OrderAdminCommandRuntime>().cloned())
+        .unwrap_or_else(|| OrderAdminCommandRuntime::in_process(db.clone(), event_bus.clone()))
+}
+
+fn order_shipment_projector_from_context(
+    ctx: &Context<'_>,
+    db: &DatabaseConnection,
+    event_bus: &rustok_core::events::TransactionalEventBus,
+) -> crate::OrderShipmentProjector {
+    let order_reads = ctx
+        .data_opt::<CommerceGraphqlRuntimeData>()
+        .map(CommerceGraphqlRuntimeData::order_read_runtime)
+        .or_else(|| ctx.data_opt::<CommerceOrderReadRuntime>().cloned())
+        .unwrap_or_else(|| CommerceOrderReadRuntime::in_process(db.clone(), event_bus.clone()));
+    crate::OrderShipmentProjector::new(
+        order_reads.order_read_port(),
+        raw_order_admin_runtime_from_context(ctx, db, event_bus).command_port(),
+        shipment_projection_fulfillment_read_port(ctx, db),
+    )
+}
+
 pub(crate) fn order_admin_command_runtime_from_context(
     ctx: &Context<'_>,
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> OrderAdminCommandRuntime {
-    let reads = ctx
-        .data_opt::<CommerceGraphqlRuntimeData>()
-        .map(|runtime| runtime.fulfillment_lifecycle_read_runtime().fulfillment_read_port())
-        .or_else(|| {
-            ctx.data_opt::<CommerceFulfillmentLifecycleReadRuntime>()
-                .map(|runtime| runtime.fulfillment_read_port())
-        })
-        .unwrap_or_else(|| rustok_fulfillment::in_process_fulfillment_read_port(db.clone()));
+    let reads = shipment_projection_fulfillment_read_port(ctx, &db);
     let commands =
         fulfillment_command_runtime_from_context(ctx, db.clone()).lifecycle_command_port();
     let payment_reads = ctx.data_opt::<CommerceGraphqlRuntimeData>()
@@ -675,10 +713,9 @@ pub(crate) fn order_admin_command_runtime_from_context(
         payment_commands.refund_command_port(),
     );
     crate::orchestrated_order_admin_command_runtime(
-        ctx.data_opt::<CommerceGraphqlRuntimeData>()
-            .map(CommerceGraphqlRuntimeData::order_admin_command_runtime)
-            .unwrap_or_else(|| OrderAdminCommandRuntime::in_process(db, event_bus)),
+        raw_order_admin_runtime_from_context(ctx, &db, &event_bus),
         cancellation_orchestrator,
+        order_shipment_projector_from_context(ctx, &db, &event_bus),
     )
 }
 
@@ -707,14 +744,6 @@ pub(crate) fn manual_fulfillment_owner_orchestration_from_context(
             runtime.fulfillment_command_runtime().create_command_port(),
         )
     })
-}
-
-pub(crate) fn refund_reconciliation_from_context(
-    ctx: &Context<'_>,
-    db: DatabaseConnection,
-) -> crate::RefundReconciliationService {
-    crate::RefundReconciliationService::new(db)
-        .with_provider_registry(payment_provider_registry_from_context(ctx))
 }
 
 pub(crate) fn fulfillment_orchestration_from_context(
@@ -764,16 +793,24 @@ pub(crate) fn order_change_orchestration_from_context(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> crate::OrderChangeOrchestrationService {
-    let service = match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+    match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => crate::OrderChangeOrchestrationService::from_order_ports(
             db,
             event_bus,
             runtime.order_read_runtime().order_read_port(),
             runtime.order_post_order_command_runtime().command_port(),
+            runtime.payment_read_runtime().admin_read_port(),
+            runtime.payment_command_runtime().refund_command_port(),
         ),
-        None => crate::OrderChangeOrchestrationService::new(db, event_bus),
-    };
-    service.with_payment_provider_registry(payment_provider_registry_from_context(ctx))
+        None => crate::OrderChangeOrchestrationService::from_order_ports(
+            db.clone(),
+            event_bus.clone(),
+            in_process_order_read_port(db.clone(), event_bus.clone()),
+            rustok_order::in_process_order_post_order_command_port(db.clone(), event_bus),
+            CommercePaymentReadRuntime::in_process(db.clone()).admin_read_port(),
+            payment_command_runtime_from_context(ctx, db).refund_command_port(),
+        ),
+    }
 }
 
 pub(crate) fn return_completion_orchestration_from_context(

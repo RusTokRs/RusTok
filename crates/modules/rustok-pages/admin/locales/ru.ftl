@@ -427,3 +427,9 @@ pages-builder-shop-new-products-category-unavailable = Категории кат
 pages-builder-shop-new-products-category-empty = В каталоге нет структурных категорий.
 pages-builder-shop-new-products-category-apply = Применить категорию
 pages-builder-shop-new-products-category-reset = Сбросить фильтр по категории
+
+pages-builder-blog-editorial-featured = Выбор редакции
+pages-builder-blog-editorial-categories = Рубрики блога
+pages-builder-blog-editorial-latest = Свежие статьи
+pages-builder-blog-editorial-install-error = Не удалось загрузить редакционные блоки блога. Перезагрузите редактор.
+pages-builder-blog-editorial-group = Редакционный блог

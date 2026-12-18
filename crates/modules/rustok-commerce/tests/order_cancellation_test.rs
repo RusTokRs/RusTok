@@ -190,14 +190,25 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
     let order_commands = rustok_order::OrderAdminCommandRuntime::new(
         rustok_order::in_process_order_admin_command_port(db.clone(), events.clone()),
     );
+    let projector = |commands: &rustok_order::OrderAdminCommandRuntime| {
+        rustok_commerce::OrderShipmentProjector::new(
+            rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
+            commands.command_port(),
+            rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+        )
+    };
     let runtime = rustok_commerce::orchestrated_order_admin_command_runtime(
-        order_commands,
+        order_commands.clone(),
         embedded_orchestrator(&db),
+        projector(&order_commands),
     );
 
     let error = runtime
         .command_port()
-        .cancel(context(tenant_id, actor_id, "custom-order"), request(order.id))
+        .cancel(
+            context(tenant_id, actor_id, "custom-order"),
+            request(order.id),
+        )
         .await
         .unwrap_err();
     assert_eq!(error.code, "order_cancellation.embedded_order_required");
@@ -218,16 +229,21 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
         "authorized"
     );
 
+    let embedded = rustok_order::OrderAdminCommandRuntime::in_process(
+        db.clone(),
+        mock_transactional_event_bus(),
+    );
     let embedded = rustok_commerce::orchestrated_order_admin_command_runtime(
-        rustok_order::OrderAdminCommandRuntime::in_process(
-            db.clone(),
-            mock_transactional_event_bus(),
-        ),
+        embedded.clone(),
         embedded_orchestrator(&db),
+        projector(&embedded),
     );
     let cancelled = embedded
         .command_port()
-        .cancel(context(tenant_id, actor_id, "embedded-order"), request(order.id))
+        .cancel(
+            context(tenant_id, actor_id, "embedded-order"),
+            request(order.id),
+        )
         .await
         .unwrap();
     assert_eq!(cancelled.status, "cancelled");

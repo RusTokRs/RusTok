@@ -82,7 +82,8 @@ pub use admin_read::{
 pub use admin_refund_command::{
     CancelAdminRefundRequest, CompleteAdminRefundRequest, CreateAdminRefundRequest,
     InProcessPaymentAdminRefundCommandPort, PaymentAdminRefundCommandPort,
-    PaymentAdminRefundCommandRuntime, in_process_payment_admin_refund_command_port,
+    PaymentAdminRefundCommandRuntime, RetryRefundProviderRequest,
+    in_process_payment_admin_refund_command_port,
 };
 #[cfg(feature = "runtime")]
 pub use cart_read::{

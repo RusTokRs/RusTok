@@ -10,7 +10,8 @@ Leptos storefront UI package for the `rustok-blog` module.
 ## Responsibilities
 
 - Exposes the blog storefront root view used by `apps/storefront`.
-- Keeps blog-specific storefront UI inside the module package.
+- Keeps blog-specific storefront UI inside the module package, including the
+  [four listing layouts and three article layouts](../docs/README.md#martfury-inspired-public-layouts).
 - Participates in the manifest-driven UI composition path through `rustok-module.toml`.
 - Serves native RSS 2.0 through the Blog-owned feed projection, mounted as `/blog/feed.xml` and `/{locale}/blog/feed.xml` by the Leptos storefront host; deploys with `NEXT_PUBLIC_STOREFRONT_URL` or `NEXT_PUBLIC_SITE_URL` configured for absolute, trustworthy public links.
 - Owns dual-path read access for published posts and selected `?slug=` rendering.
@@ -30,6 +31,14 @@ Leptos storefront UI package for the `rustok-blog` module.
 - Both write transports require authenticated `comments:create`, exact tenant scope, an enabled Blog channel, and a published post visible in the current channel before calling the Comments port.
 - Native SSR transport receives DB and `TransactionalEventBus` through `HostRuntimeContext`; this package does not depend on host-framework runtime context.
 - The native `blog/storefront-data` endpoint treats the middleware-resolved `TenantContext` as authoritative; only when that context is absent may a tenant fallback be supplied, and that fallback must exactly match the configured host tenant.
+
+## Editorial homepage
+
+The [Editorial Blog starter](../../rustok-pages/README.md#editorial-blog-starter)
+composes the Blog overview from Page Builder sections. This package supplies
+only the published Blog cards and topic links for admitted slots. Page order
+and copy stay on the Pages artifact; search and filters go to the archive.
+Without an assigned editorial layout, the normal Blog list is still available.
 
 ## Entry Points
 

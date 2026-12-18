@@ -4,6 +4,12 @@ Next.js storefront package for RusToK Blog articles, rich editorial reading expe
 
 ## Features
 
+- **Public layouts:** Grid, small thumbnails, left and right sidebars for the list;
+  standard, featured cover, and sidebar articles. Visual variants use the
+  `layout` query parameter; canonical content routes and comment authority
+  are unchanged. The sidebars read the same unfiltered published Blog feed
+  through the existing storefront GraphQL transport.
+
 - **Storefront Slot Registration:** Automatically registers the `blog-latest-posts` widget into the `home:afterHero` slot via `@/modules/registry`.
 - **Editorial Post View:** Renders rich text articles via `@rustok/richtext` with reading time estimation (`calculateReadingTime`), table of contents (`BlogTableOfContents`), and reading progress bars (`ReadingProgressBar`).
 - **Threaded Commenting:** Full hierarchical comment rendering (`ThreadedCommentsList`) with deep tree traversal, cycle resilience, orphan promotion, and rich text comment composition (`BlogCommentComposer`).
