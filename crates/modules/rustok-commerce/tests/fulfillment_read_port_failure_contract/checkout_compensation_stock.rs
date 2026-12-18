@@ -383,6 +383,17 @@ impl StockRecoveryProof {
         order_line_item_id
     }
 
+    pub(super) async fn corrupt_journal_quantity(&self, fixture: &CompensationFixture) {
+        rustok_commerce::entities::checkout_inventory_reservation::ActiveModel {
+            reservation_id: Set(self.reservation),
+            quantity: Set(CHECKOUT_QUANTITY + 1),
+            ..Default::default()
+        }
+        .update(&fixture.db)
+        .await
+        .unwrap();
+    }
+
     pub(super) async fn assert_adopted_stock_untouched(
         &self,
         fixture: &CompensationFixture,

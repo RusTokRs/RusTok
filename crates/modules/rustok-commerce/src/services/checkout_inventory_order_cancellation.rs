@@ -1,7 +1,7 @@
 //! Commerce journal integration for embedded Inventory release on Order cancellation.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -12,6 +12,7 @@ use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::reservation_cancellation::{
     release_adopted_checkout_in_tx, require_no_active_order_line_reservations,
+    verify_checkout_adoptions_in_tx,
 };
 use rustok_inventory_ports::{
     InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
@@ -24,7 +25,7 @@ use rustok_order::{
     services::cancellation::{LocalOrderCancellationEffect, OrderCancellationScope},
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
 };
 use serde_json::Value;
@@ -355,28 +356,35 @@ impl CompensatingCheckoutInventoryEffect {
         let rows = journal::Entity::find()
             .filter(journal::Column::TenantId.eq(order.tenant_id))
             .filter(journal::Column::CheckoutOperationId.eq(operation_id))
-            .filter(journal::Column::OrderLineItemId.is_not_null())
+            .filter(
+                Condition::any()
+                    .add(journal::Column::OrderLineItemId.is_not_null())
+                    .add(
+                        journal::Column::Status
+                            .eq(CheckoutInventoryReservationStatus::Reserved.as_str()),
+                    ),
+            )
             .order_by_asc(journal::Column::ReservationId)
             .limit((MAX_RESERVATION_ADOPTION_ITEMS + 1) as u64)
             .all(txn)
             .await
             .map_err(storage)?;
         let line_ids = order.lines.iter().map(|line| line.id).collect::<Vec<_>>();
-        if rows.is_empty() {
-            // Pre-adoption stock is returned later through the Cart-line command. An
-            // unrecorded handoff must not be silently delegated back to the SQL trigger.
+        let checkout_order_proof = order.metadata.pointer("/checkout/operation_id");
+        if checkout_order_proof.is_some_and(|proof| {
+            !proof.as_str().is_some_and(|value| {
+                value.eq_ignore_ascii_case(&operation_id.hyphenated().to_string())
+            })
+        }) {
+            return Err(unverified());
+        }
+        if rows.is_empty() || checkout_order_proof.is_none() {
+            if rows.iter().any(|row| row.order_line_item_id.is_some()) {
+                return Err(unverified());
+            }
             return require_no_active_order_line_reservations(txn, context, &line_ids).await;
         }
-
         if rows.len() > MAX_RESERVATION_ADOPTION_ITEMS
-            || operation.order_id != Some(order.order_id)
-            || !order
-                .metadata
-                .pointer("/checkout/operation_id")
-                .and_then(Value::as_str)
-                .is_some_and(|proof| {
-                    proof.eq_ignore_ascii_case(&operation_id.hyphenated().to_string())
-                })
             || operation.snapshot_hash.as_deref().is_some_and(|hash| {
                 order
                     .metadata
@@ -387,20 +395,23 @@ impl CompensatingCheckoutInventoryEffect {
         {
             return Err(unverified());
         }
-        let adopted = rows
-            .iter()
-            .filter_map(|row| row.order_line_item_id)
-            .collect::<BTreeSet<_>>();
         let bindings = order_line_bindings_from(
             order.order_id,
             order
                 .lines
                 .iter()
-                .filter(|line| adopted.contains(&line.id))
                 .map(|line| (line.id, line.variant_id, line.quantity, &line.metadata)),
         )
         .map_err(|_| unverified())?;
-        let (rows, items) = validate_release_batch(rows, order.tenant_id, operation_id, &bindings)?;
+        let (rows, items) = recover_adoption_checkpoints_in_tx(
+            txn, context, &operation, order, rows, &bindings, started,
+        )
+        .await?;
+        if rows.is_empty() {
+            // Stock proven still Cart-bound is released by the existing Cart-line
+            // path after Order cancellation. There is no Order release to fence.
+            return require_no_active_order_line_reservations(txn, context, &line_ids).await;
+        }
         release_and_checkpoint_in_tx(
             txn,
             &self.events,
@@ -420,10 +431,17 @@ impl CompensatingCheckoutInventoryEffect {
                 checkout_operation::Column::InventoryCancelledAt,
                 sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()),
             )
+            .col_expr(
+                checkout_operation::Column::OrderId,
+                sea_orm::sea_query::Expr::value(order.order_id),
+            )
             .filter(checkout_operation::Column::Id.eq(operation_id))
             .filter(checkout_operation::Column::TenantId.eq(order.tenant_id))
             .filter(checkout_operation::Column::CartId.eq(request.cart_id))
-            .filter(checkout_operation::Column::OrderId.eq(order.order_id))
+            .filter(match operation.order_id {
+                Some(order_id) => checkout_operation::Column::OrderId.eq(order_id),
+                None => checkout_operation::Column::OrderId.is_null(),
+            })
             .filter(checkout_operation::Column::Status.eq("compensating"))
             .filter(checkout_operation::Column::ExecutionAdmission.eq("settling"))
             .filter(checkout_operation::Column::Stage.eq(operation.stage))
@@ -438,6 +456,117 @@ impl CompensatingCheckoutInventoryEffect {
         }
         Ok(())
     }
+}
+
+/// Repair only a positively verified, still-active Inventory handoff. The existing
+/// adoption guard requires that row remain active, so repair precedes release;
+/// both run under the same owner locks and commit with Order cancellation.
+async fn recover_adoption_checkpoints_in_tx(
+    txn: &DatabaseTransaction,
+    context: &PortContext,
+    operation: &checkout_operation::Model,
+    order: &OrderCancellationScope,
+    candidates: Vec<journal::Model>,
+    bindings: &[super::checkout_inventory_order_adoption::OrderLineBinding],
+    started: Instant,
+) -> Result<
+    (
+        Vec<journal::Model>,
+        Vec<InventoryIdentityReservationAdoptionItem>,
+    ),
+    PortError,
+> {
+    let mut expected = bindings
+        .iter()
+        .map(|part| (part.cart_line_item_id, part))
+        .collect::<BTreeMap<_, _>>();
+    let mut rows = Vec::new();
+    let mut items = Vec::new();
+    for row in candidates {
+        let Some(binding) = expected.remove(&row.cart_line_item_id) else {
+            return Err(unverified());
+        };
+        validate_mapping(&row, order.tenant_id, operation.id, binding).map_err(|_| unverified())?;
+        if row
+            .order_line_item_id
+            .is_some_and(|id| id != binding.order_line_item_id)
+            || row.released_at.is_some()
+            || row.consumed_at.is_some()
+            || row.retired_unallocated_at.is_some()
+        {
+            return Err(unverified());
+        }
+        items.push(InventoryIdentityReservationAdoptionItem {
+            reservation_id: row.reservation_id,
+            external_id: row.external_id.clone(),
+            variant_id: row.variant_id,
+            quantity: row.quantity,
+            location_id: row
+                .location_id
+                .filter(|id| !id.is_nil())
+                .ok_or_else(unverified)?,
+            cart_line_item_id: row.cart_line_item_id,
+            order_line_item_id: binding.order_line_item_id,
+        });
+        rows.push(row);
+    }
+    let budget = remaining_release_budget(context, started)?;
+    let request = InventoryIdentityReservationAdoptionRequest {
+        checkout_operation_id: operation.id,
+        cart_id: operation.cart_id,
+        order_id: order.order_id,
+        items,
+    };
+    let pairs = request.items.clone();
+    let verified =
+        verify_checkout_adoptions_in_tx(txn, &context.clone().with_deadline(budget), request)
+            .await?;
+
+    let mut adopted_rows = Vec::new();
+    let mut adopted_items = Vec::new();
+    for (mut row, item) in rows.into_iter().zip(pairs) {
+        remaining_release_budget(context, started)?;
+        if !verified.contains(&row.reservation_id) {
+            if row.order_line_item_id.is_some() {
+                return Err(unverified());
+            }
+            continue;
+        }
+        if row.order_line_item_id.is_none() {
+            let write = journal::Entity::update_many()
+                .set(journal::ActiveModel {
+                    order_line_item_id: Set(Some(item.order_line_item_id)),
+                    updated_at: Set(Utc::now().fixed_offset()),
+                    ..Default::default()
+                })
+                .filter(journal::Column::ReservationId.eq(row.reservation_id))
+                .filter(journal::Column::TenantId.eq(order.tenant_id))
+                .filter(journal::Column::CheckoutOperationId.eq(operation.id))
+                .filter(journal::Column::CartLineItemId.eq(row.cart_line_item_id))
+                .filter(journal::Column::VariantId.eq(row.variant_id))
+                .filter(journal::Column::ExternalId.eq(&row.external_id))
+                .filter(journal::Column::Quantity.eq(row.quantity))
+                .filter(journal::Column::LocationId.eq(row.location_id))
+                .filter(
+                    journal::Column::Status
+                        .eq(CheckoutInventoryReservationStatus::Reserved.as_str()),
+                )
+                .filter(journal::Column::OrderLineItemId.is_null())
+                .filter(journal::Column::RetiredUnallocatedAt.is_null())
+                .filter(journal::Column::ReleasedAt.is_null())
+                .filter(journal::Column::ConsumedAt.is_null())
+                .exec(txn)
+                .await
+                .map_err(storage)?;
+            if write.rows_affected != 1 {
+                return Err(unverified());
+            }
+            row.order_line_item_id = Some(item.order_line_item_id);
+        }
+        adopted_rows.push(row);
+        adopted_items.push(item);
+    }
+    Ok((adopted_rows, adopted_items))
 }
 
 fn compensation_lease_changed() -> PortError {
@@ -502,17 +631,7 @@ async fn release_and_checkpoint_in_tx(
     started: Instant,
 ) -> Result<(), PortError> {
     context.require_policy(PortCallPolicy::write())?;
-    let remaining = || {
-        Duration::from_millis(context.deadline_ms.unwrap_or_default().min(30_000))
-            .checked_sub(started.elapsed())
-            .filter(|duration| duration.as_millis() > 0)
-            .ok_or_else(|| {
-                PortError::timeout(
-                    "checkout.cancellation_inventory_deadline",
-                    "checkout reservation release exceeded its admitted transaction budget",
-                )
-            })
-    };
+    let remaining = || remaining_release_budget(context, started);
     let tenant_id = order.tenant_id;
     let operation_id = operation.id;
     let budget = remaining()?;
@@ -587,6 +706,21 @@ async fn release_and_checkpoint_in_tx(
         }
     }
     remaining().map(|_| ())
+}
+
+fn remaining_release_budget(
+    context: &PortContext,
+    started: Instant,
+) -> Result<Duration, PortError> {
+    Duration::from_millis(context.deadline_ms.unwrap_or_default().min(30_000))
+        .checked_sub(started.elapsed())
+        .filter(|duration| duration.as_millis() > 0)
+        .ok_or_else(|| {
+            PortError::timeout(
+                "checkout.cancellation_inventory_deadline",
+                "checkout reservation release exceeded its admitted transaction budget",
+            )
+        })
 }
 
 async fn read_release_batch(

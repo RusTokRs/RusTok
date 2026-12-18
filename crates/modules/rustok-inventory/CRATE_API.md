@@ -676,3 +676,12 @@ Actual code now registers the source/listener and generic bounded worker; runtim
 is still absent. Initial enqueue is not readiness. Crash/yield resumes retain original identity;
 page failures currently park and require pending original-job recovery, never replacement/reset.
 No historical delivery is inferred, and live cutover/operator-client recovery remains gated.
+
+
+`reservation_cancellation::verify_checkout_adoptions_in_tx` reports the subset
+of an exact checkout reservation batch already attached to their intended Order
+lines. It verifies the saved tenant, SKU, quantity, location, identity and
+Cart/Order provenance under Inventory's item locks in the caller's Order
+transaction. A valid still-Cart-bound reservation is not a handoff. A missing,
+terminal or contradictory owner row is an error. This operation inspects and
+locks but never releases stock or emits an event.

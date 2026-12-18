@@ -95,8 +95,11 @@ settles the guest Cart once and leaves another hold on the same SKU untouched.
 The default embedded Commerce provider on PostgreSQL and SQLite uses Order's
 local cancellation contract for recorded adoptions. Inventory releases only
 verified Order-line reservations, records the change once, and Commerce writes
-the exact journal dispositions. An unrecorded adoption requires reconciliation
-without cancelling Order or reopening Cart. Unadopted Cart-line holds continue
+the exact journal dispositions. If the adoption checkpoint was lost, the
+Inventory owner verifies the same reservation, quantity, saved location and
+Order-line provenance under its item lock. A verified handoff is checkpointed
+before release, in the Order transaction; contradictory evidence still requires
+manual reconciliation without reopening Cart. Unadopted Cart-line holds continue
 through the separate Cart-bound release path after Order cancellation.
 
 Apply `m20261218_000003_fence_compensating_inventory_cancellation` before running

@@ -1057,8 +1057,17 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         ] {
             manager.create_table(table).await.unwrap();
         }
-        apply_checkout_retirement_migration(&db).await;
         stock::prepare_schema(&manager).await;
+        // The fixture starts from the entity shape. Reinstall the real adoption
+        // guard on PostgreSQL before recovering any missing journal binding.
+        db.execute_unprepared("ALTER TABLE checkout_inventory_reservations DROP COLUMN order_line_item_id")
+            .await
+            .unwrap();
+        rustok_commerce::migrations::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == "m20260713_000012_adopt_checkout_inventory_into_order_lines")
+            .unwrap().up(&manager).await.unwrap();
+        apply_checkout_retirement_migration(&db).await;
         stock::prove_retirement_arbitration(&db).await;
         assert_late_planner_cannot_race_compensation(db.clone()).await;
         let fixture = build_fixture_on_db(
@@ -1090,9 +1099,11 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
             assert_adopted_stock_requires_order_disposition(db.clone(), checkpoint).await;
         }
         install_checkout_cancellation_fence(&db).await;
-        assert_order_cancellation_releases_adopted_stock(db.clone(), false).await;
-        assert_order_cancellation_releases_adopted_stock(db.clone(), true).await;
-        assert_typed_cancellation_refuses_uncheckpointed_adoption(db).await;
+        assert_order_cancellation_releases_adopted_stock(db.clone(), false, true).await;
+        assert_order_cancellation_releases_adopted_stock(db.clone(), true, true).await;
+        assert_order_cancellation_releases_adopted_stock(db.clone(), true, false).await;
+        assert_typed_cancellation_refuses_conflicting_adoption(db.clone()).await;
+        assert_typed_order_cancellation_preserves_cart_bound_release(db).await;
     })
     .await;
     admin
@@ -1120,7 +1131,7 @@ impl CheckoutOrderCompensationPort for CancellationWithoutInventoryDisposition {
 
 async fn assert_adopted_stock_requires_order_disposition(db: DatabaseConnection, checkpoint: bool) {
     let fixture =
-        build_fixture_on_db(db, CartFixture::GuestWithStock(stock::StockPhase::Confirmed)).await;
+        build_fixture_on_db(db, CartFixture::GuestWithStock(stock::StockPhase::ConfirmedForAdoption)).await;
     let stock = fixture.stock.as_ref().unwrap();
     let order_line_item_id = stock.adopt(&fixture, checkpoint).await;
     let host = fixture
@@ -1200,10 +1211,15 @@ async fn sqlite_mounted_order_cancellation_releases_adopted_stock_through_invent
     let db = setup_test_db().await;
     support::ensure_commerce_schema_with_outbox(&db).await;
     install_checkout_cancellation_fence(&db).await;
-    assert_order_cancellation_releases_adopted_stock(db, true).await;
+    assert_order_cancellation_releases_adopted_stock(db.clone(), true, true).await;
+    assert_order_cancellation_releases_adopted_stock(db, true, false).await;
 }
 
-async fn assert_order_cancellation_releases_adopted_stock(db: DatabaseConnection, typed: bool) {
+async fn assert_order_cancellation_releases_adopted_stock(
+    db: DatabaseConnection,
+    typed: bool,
+    checkpoint: bool,
+) {
     use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
     let fixture = build_fixture_on_db(
         db,
@@ -1213,7 +1229,19 @@ async fn assert_order_cancellation_releases_adopted_stock(db: DatabaseConnection
     let tenant_id = fixture.operation.tenant_id;
     let order_id = fixture.operation.order_id.unwrap();
     let stock = fixture.stock.as_ref().unwrap();
-    let order_line_item_id = stock.adopt(&fixture, true).await;
+    let order_line_item_id = stock.adopt(&fixture, checkpoint).await;
+    if !checkpoint {
+        // Order's durable identity exists, but neither Commerce checkpoint did commit.
+        checkout_operation::ActiveModel {
+            id: Set(fixture.operation.id),
+            stage: Set("inventory_reserved".into()),
+            order_id: Set(None),
+            ..Default::default()
+        }
+        .update(&fixture.db)
+        .await
+        .unwrap();
+    }
     let events = support::outbox_event_bus(&fixture.db);
     let orders = OrderService::new(fixture.db.clone(), events.clone());
     let order_port = if typed {
@@ -1276,12 +1304,13 @@ async fn assert_order_cancellation_releases_adopted_stock(db: DatabaseConnection
         retained.last_error_message
     );
     assert!(retained.inventory_cancelled_at.is_none());
+    assert_eq!(retained.order_id, checkpoint.then_some(order_id));
     fixture.assert_order_pending().await;
     assert_eq!(cart_status().await, "checking_out");
     assert_eq!(closed_admission_count(&fixture).await, 0);
     assert_eq!(cancellation_events().await, 0);
     stock
-        .assert_adopted_stock_untouched(&fixture, order_line_item_id, true)
+        .assert_adopted_stock_untouched(&fixture, order_line_item_id, checkpoint)
         .await;
     let drop_trigger = if fixture.db.get_database_backend() == DatabaseBackend::Postgres {
         "DROP TRIGGER fail_adopted_order_cancellation ON orders; DROP FUNCTION reject_adopted_order_cancellation();"
@@ -1302,6 +1331,7 @@ async fn assert_order_cancellation_releases_adopted_stock(db: DatabaseConnection
         );
         assert_eq!(operation.status, "compensated");
         assert_eq!(operation.inventory_cancelled_at.is_some(), typed);
+        assert_eq!(operation.order_id, Some(order_id));
         if replay {
             assert_eq!(operation.inventory_cancelled_at, saved_marker);
         }
@@ -1319,7 +1349,39 @@ async fn assert_order_cancellation_releases_adopted_stock(db: DatabaseConnection
     }
 }
 
-async fn assert_typed_cancellation_refuses_uncheckpointed_adoption(db: DatabaseConnection) {
+async fn assert_typed_order_cancellation_preserves_cart_bound_release(db: DatabaseConnection) {
+    let fixture = build_fixture_on_db(
+        db,
+        CartFixture::GuestWithStock(stock::StockPhase::ConfirmedForAdoption),
+    )
+    .await;
+    let stock = fixture.stock.as_ref().unwrap();
+    let host = fixture
+        .host
+        .clone()
+        .with_shared_value(rustok_payment::in_process_checkout_payment_compensation_port(
+            fixture.db.clone(),
+        ))
+        .with_shared_value(
+            rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
+                fixture.db.clone(), support::outbox_event_bus(&fixture.db),
+            ),
+        );
+    let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{body}: {:?}",
+        fixture.operation().await.last_error_message
+    );
+    let operation = fixture.operation().await;
+    assert_eq!(operation.status, "compensated");
+    assert!(operation.inventory_cancelled_at.is_none());
+    assert_eq!(closed_admission_count(&fixture).await, 1);
+    stock.assert(&fixture, true).await;
+}
+
+async fn assert_typed_cancellation_refuses_conflicting_adoption(db: DatabaseConnection) {
     let fixture = build_fixture_on_db(
         db,
         CartFixture::GuestWithStock(stock::StockPhase::ConfirmedForAdoption),
@@ -1327,6 +1389,7 @@ async fn assert_typed_cancellation_refuses_uncheckpointed_adoption(db: DatabaseC
     .await;
     let stock = fixture.stock.as_ref().unwrap();
     let order_line = stock.adopt(&fixture, false).await;
+    stock.corrupt_journal_quantity(&fixture).await;
     let host = fixture
         .host
         .clone()
