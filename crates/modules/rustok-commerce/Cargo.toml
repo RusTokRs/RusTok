@@ -33,7 +33,7 @@ server = [
     "dep:rustok-commerce-foundation",
     "dep:rustok-cart",
     "dep:rustok-cart-ports",
-    "dep:rustok-customer",
+    "dep:rustok-customer-ports",
     "dep:rustok-product",
     "dep:rustok-product-relations",
     "dep:rustok-brand",
@@ -80,6 +80,7 @@ marketplace-financial = [
 workspace = true
 
 [dependencies]
+rustok-customer-ports = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 async-graphql = { workspace = true, features = ["decimal"], optional = true }
 rustok-core = { workspace = true, optional = true }
@@ -89,7 +90,6 @@ rustok-translation-targets = { workspace = true, optional = true }
 rustok-commerce-foundation = { workspace = true, optional = true }
 rustok-cart = { workspace = true, optional = true }
 rustok-cart-ports = { workspace = true, optional = true }
-rustok-customer = { workspace = true, optional = true }
 rustok-product = { workspace = true, optional = true }
 rustok-product-relations = { workspace = true, optional = true }
 rustok-brand = { workspace = true, optional = true }
@@ -132,6 +132,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-customer.workspace = true
 rustok-distribution = { workspace = true, features = ["mod-product"] }
 flex-ports.workspace = true
 rustok-outbox.workspace = true

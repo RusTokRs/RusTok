@@ -4,7 +4,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContext, TenantContext};
-use rustok_customer::dto::CustomerResponse;
+use rustok_customer_ports::CustomerResponse;
 use rustok_order::{
     CreateOrderReturnRequest, ListOrderChangeProjectionsRequest, ListOrderReturnProjectionsRequest,
     ReadOrderProjectionRequest,

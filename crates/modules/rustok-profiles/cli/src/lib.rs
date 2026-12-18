@@ -316,7 +316,7 @@ fn port_context(tenant_id: Uuid) -> PortContext {
     .with_deadline(Duration::from_secs(5))
 }
 
-fn display_name(item: &rustok_customer::CustomerProfileEnrichment) -> Option<String> {
+fn display_name(item: &rustok_customer_ports::CustomerProfileEnrichment) -> Option<String> {
     let first = item
         .first_name
         .as_deref()
@@ -374,7 +374,7 @@ fn command_failed(error: impl std::fmt::Display) -> CliCoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_customer::CustomerProfileEnrichment;
+    use rustok_customer_ports::CustomerProfileEnrichment;
     use serde_json::json;
 
     #[test]

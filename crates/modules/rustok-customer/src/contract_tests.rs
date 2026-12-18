@@ -4,13 +4,14 @@ use rustok_core::module::{HealthStatus, MigrationSource, ModuleKind, RusToKModul
 use sea_orm::DbErr;
 use uuid::Uuid;
 
-use crate::dto::{CustomerResponse, CustomerWithProfileResponse};
+use crate::dto::CustomerWithProfileResponse;
 use crate::error::CustomerError;
-use crate::ports::{
+use crate::{CustomerModule, CustomerService, InProcessCustomerReadPort};
+use rustok_customer_ports::CustomerResponse;
+use rustok_customer_ports::{
     CustomerListProjectionRequest, CustomerListProjectionResponse, CustomerProfileEnrichment,
     CustomerProfileEnrichmentRequest, CustomerProjectionRequest, CustomerUserProjectionRequest,
 };
-use crate::{CustomerModule, CustomerService, InProcessCustomerReadPort};
 
 #[test]
 fn crate_api_defines_minimal_contract_sections() {

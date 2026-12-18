@@ -2,7 +2,7 @@
 use rustok_api::{
     AuthContext, HostRuntimeContext, PortContext, PortError, PortErrorKind, RequestContext,
 };
-use rustok_customer::{CustomerReadPort, CustomerResponse, CustomerUserProjectionRequest};
+use rustok_customer_ports::{CustomerReadPort, CustomerResponse, CustomerUserProjectionRequest};
 use std::sync::Arc;
 use uuid::Uuid;
 

@@ -4,7 +4,7 @@ use rustok_api::{
 use rustok_cart::{CartStorefrontPort, CartStorefrontReadRequest};
 use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_core::events::TransactionalEventBus;
-use rustok_customer::CustomerReadPort;
+use rustok_customer_ports::CustomerReadPort;
 use rustok_fulfillment::ShippingOptionReadPort;
 use rustok_order::{CheckoutOrderCompensationPort, OrderReadPort, ReadOrderProjectionRequest};
 use rustok_payment::{

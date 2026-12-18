@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use rustok_customer_ports::CustomerResponse;
 use rustok_profiles_ports::{ProfileSummary, ProfileSummaryAudience, ProfileSummaryReader};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,21 +42,6 @@ pub struct ListCustomersInput {
     pub search: Option<String>,
     pub page: u64,
     pub per_page: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct CustomerResponse {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub user_id: Option<Uuid>,
-    pub email: String,
-    pub first_name: Option<String>,
-    pub last_name: Option<String>,
-    pub phone: Option<String>,
-    pub locale: Option<String>,
-    pub metadata: Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

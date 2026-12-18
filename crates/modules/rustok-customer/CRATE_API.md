@@ -1,12 +1,12 @@
 # rustok-customer / CRATE_API
 
 ## Public Modules
-- `dto`: Input and response transfer objects for customer operations (`CreateCustomerInput`, `UpdateCustomerInput`, `ListCustomersInput`, `CustomerResponse`, `CustomerWithProfileResponse`).
+- `dto`: Input and response transfer objects for customer operations (`CreateCustomerInput`, `UpdateCustomerInput`, `ListCustomersInput`, `CustomerWithProfileResponse`).
 - `entities`: SeaORM entity models for customer database storage (`Model`, `Entity`, `ActiveModel`).
 - `error`: Customer domain errors (`CustomerError`, `CustomerResult`).
 - `migrations`: SeaORM migration definitions for customer schemas (initial creation, identity enforcement, locale expansion).
 - `module`: Core `CustomerModule` definition and platform registration.
-- `ports`: Transport-neutral read projection traits and query requests (`CustomerReadPort`, `CustomerProjectionRequest`, `CustomerUserProjectionRequest`, `CustomerListProjectionRequest`, `CustomerListProjectionResponse`, `CustomerProfileEnrichmentRequest`, `CustomerProfileEnrichment`).
+- [`rustok-customer-ports`](ports/README.md): `CustomerResponse` and transport-neutral read projection traits and query requests (`CustomerReadPort`, `CustomerProjectionRequest`, `CustomerUserProjectionRequest`, `CustomerListProjectionRequest`, `CustomerListProjectionResponse`, `CustomerProfileEnrichmentRequest`, `CustomerProfileEnrichment`).
 - `services`: Domain business logic and mutation services (`CustomerService`, `InProcessCustomerReadPort`).
 
 ## Platform Capability Bindings

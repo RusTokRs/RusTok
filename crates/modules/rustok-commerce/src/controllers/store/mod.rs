@@ -19,7 +19,7 @@ use axum::http::StatusCode;
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContext};
 use rustok_cart::{CartStatus, CartStorefrontPort, CartStorefrontRepriceRequest};
-use rustok_customer::CustomerResponse;
+use rustok_customer_ports::CustomerResponse;
 
 #[cfg(test)]
 use rustok_pricing::PricingReadPort;

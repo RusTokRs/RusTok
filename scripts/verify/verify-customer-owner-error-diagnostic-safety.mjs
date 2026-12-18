@@ -57,7 +57,7 @@ function functionBody(source, functionName) {
 }
 
 for (const marker of [
-  'pub trait CustomerReadPort: Send + Sync',
+  'impl CustomerReadPort for crate::CustomerService',
   'async fn read_customer_projection(',
   'async fn read_customer_projection_by_user(',
   'async fn list_customer_projections(',

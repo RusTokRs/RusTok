@@ -371,7 +371,7 @@ pub(crate) fn product_catalog_command_runtime_for_current_graphql_scope(
 #[derive(Clone)]
 pub struct CommerceGraphqlRuntimeData {
     cart_storefront_port: Arc<dyn CartStorefrontPort>,
-    customer_read_port: Option<Arc<dyn rustok_customer::CustomerReadPort>>,
+    customer_read_port: Option<Arc<dyn rustok_customer_ports::CustomerReadPort>>,
     payment_provider_registry: PaymentProviderRegistry,
     fulfillment_provider_registry: FulfillmentProviderRegistry,
     #[cfg(feature = "marketplace-financial")]
@@ -505,7 +505,7 @@ pub fn attach_schema_data(
 
     Ok(CommerceGraphqlRuntimeData {
         cart_storefront_port,
-        customer_read_port: inputs.shared_get::<Arc<dyn rustok_customer::CustomerReadPort>>(),
+        customer_read_port: inputs.shared_get::<Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
         payment_provider_registry,
         fulfillment_provider_registry,
         #[cfg(feature = "marketplace-financial")]
@@ -600,7 +600,7 @@ pub(crate) async fn read_storefront_customer(
     context: rustok_api::PortContext,
     tenant_id: uuid::Uuid,
     auth: &AuthContext,
-) -> Result<rustok_customer::CustomerResponse, rustok_api::PortError> {
+) -> Result<rustok_customer_ports::CustomerResponse, rustok_api::PortError> {
     if ctx
         .data_opt::<rustok_api::TenantContext>()
         .is_some_and(|t| t.id != tenant_id)
@@ -625,12 +625,12 @@ pub(crate) async fn read_storefront_customer(
 
 pub(crate) fn selected_customer_read_port(
     ctx: &Context<'_>,
-) -> Option<Arc<dyn rustok_customer::CustomerReadPort>> {
+) -> Option<Arc<dyn rustok_customer_ports::CustomerReadPort>> {
     match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => runtime.customer_read_port.clone(),
         None => ctx
             .data_opt::<GraphqlRuntimeInputs>()
-            .and_then(|inputs| inputs.shared_get::<Arc<dyn rustok_customer::CustomerReadPort>>()),
+            .and_then(|inputs| inputs.shared_get::<Arc<dyn rustok_customer_ports::CustomerReadPort>>()),
     }
 }
 

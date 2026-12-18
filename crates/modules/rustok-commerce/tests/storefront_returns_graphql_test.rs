@@ -200,7 +200,7 @@ async fn create_customer_order(
     user_id: Uuid,
     email: &str,
 ) -> (
-    rustok_customer::dto::CustomerResponse,
+    rustok_customer_ports::CustomerResponse,
     rustok_order::dto::OrderResponse,
 ) {
     let customer = CustomerService::new(db.clone())

@@ -329,7 +329,7 @@ fn display_name(first_name: Option<&str>, last_name: Option<&str>, email: &str) 
 }
 
 #[cfg(feature = "ssr")]
-fn map_customer_list_item(value: rustok_customer::CustomerResponse) -> CustomerListItem {
+fn map_customer_list_item(value: rustok_customer_ports::CustomerResponse) -> CustomerListItem {
     CustomerListItem {
         id: value.id.to_string(),
         email: value.email.clone(),
@@ -347,7 +347,7 @@ fn map_customer_list_item(value: rustok_customer::CustomerResponse) -> CustomerL
 }
 
 #[cfg(feature = "ssr")]
-fn map_customer_record(value: rustok_customer::CustomerResponse) -> CustomerRecord {
+fn map_customer_record(value: rustok_customer_ports::CustomerResponse) -> CustomerRecord {
     let email = value.email.clone();
     CustomerRecord {
         id: value.id.to_string(),

@@ -1,6 +1,6 @@
 # Documentation `rustok-customer`
 
-`rustok-customer` is the default storefront-customer submodule of the `ecommerce` family.
+`rustok-customer` is the default storefront-customer submodule of the `ecommerce` family. Its read trait and DTOs live in [`rustok-customer-ports`](../ports/README.md); embedded host composition and storage stay in Customer.
 
 ## Purpose
 

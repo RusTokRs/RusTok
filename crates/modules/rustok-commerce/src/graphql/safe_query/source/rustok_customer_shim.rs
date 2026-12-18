@@ -1,6 +1,6 @@
 use ::async_graphql::Context;
 use ::rustok_api::{AuthContext, PortError, PortErrorKind};
-use ::rustok_customer::CustomerResponse;
+use ::rustok_customer_ports::CustomerResponse;
 use ::uuid::Uuid;
 
 use super::super::query_error_boundary::{BoundaryError, QueryGraphqlMessage};

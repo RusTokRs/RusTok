@@ -695,9 +695,10 @@ impl rustok_region::RegionReadPort for NativeRegionProbe {
             .lock()
             .unwrap()
             .push((context.tenant_id, request.selector));
-        self.projection.clone().map(Some).ok_or_else(|| {
-            PortError::unavailable("test.region_unavailable", OWNER_SENTINEL)
-        })
+        self.projection
+            .clone()
+            .map(Some)
+            .ok_or_else(|| PortError::unavailable("test.region_unavailable", OWNER_SENTINEL))
     }
 
     async fn list_regions_for_tenant(
@@ -807,7 +808,10 @@ async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
         assert!(!error.to_string().contains(OWNER_SENTINEL));
         assert_eq!(
             *probe.calls.lock().unwrap(),
-            [(tenant_id.to_string(), RegionReadSelector::CountryCode("DE".into()))],
+            [(
+                tenant_id.to_string(),
+                RegionReadSelector::CountryCode("DE".into())
+            )],
         );
     }
     assert_eq!(
@@ -1518,18 +1522,24 @@ async fn native_refund_summary_uses_selected_owners_only_after_order_admission()
     assert!(probe.calls.lock().unwrap().is_empty());
 
     let mismatched = Arc::new(StorefrontCustomerOwner {
-        reply: Ok(rustok_customer::CustomerResponse {
+        reply: Ok(rustok_customer_ports::CustomerResponse {
             user_id: Some(stranger),
             ..customer.clone()
         }),
         calls: Mutex::default(),
     });
-    let invalid_host = host.clone()
-        .with_shared_value::<Arc<dyn rustok_customer::CustomerReadPort>>(mismatched.clone());
+    let invalid_host = host
+        .clone()
+        .with_shared_value::<Arc<dyn rustok_customer_ports::CustomerReadPort>>(mismatched.clone());
     let denied = read_storefront_order_refunds(
         &runtime.clone().with_host_customer_read_port(&invalid_host),
-        &tenant, &request, auth(owner), order.id,
-    ).await.expect_err("another user cannot supply the buyer identity");
+        &tenant,
+        &request,
+        auth(owner),
+        order.id,
+    )
+    .await
+    .expect_err("another user cannot supply the buyer identity");
     assert!(!denied.retryable());
     assert!(probe.calls.lock().unwrap().is_empty());
     {
@@ -4029,25 +4039,25 @@ async fn verify_resolution_routing(
 }
 
 struct StorefrontCustomerOwner {
-    reply: Result<rustok_customer::CustomerResponse, PortError>,
+    reply: Result<rustok_customer_ports::CustomerResponse, PortError>,
     calls: Mutex<Vec<(PortContext, Uuid)>>,
 }
 
 #[async_trait]
-impl rustok_customer::CustomerReadPort for StorefrontCustomerOwner {
+impl rustok_customer_ports::CustomerReadPort for StorefrontCustomerOwner {
     async fn read_customer_projection(
         &self,
         _: PortContext,
-        _: rustok_customer::CustomerProjectionRequest,
-    ) -> Result<rustok_customer::CustomerResponse, PortError> {
+        _: rustok_customer_ports::CustomerProjectionRequest,
+    ) -> Result<rustok_customer_ports::CustomerResponse, PortError> {
         panic!("storefront identity must use the authenticated user")
     }
 
     async fn read_customer_projection_by_user(
         &self,
         context: PortContext,
-        request: rustok_customer::CustomerUserProjectionRequest,
-    ) -> Result<rustok_customer::CustomerResponse, PortError> {
+        request: rustok_customer_ports::CustomerUserProjectionRequest,
+    ) -> Result<rustok_customer_ports::CustomerResponse, PortError> {
         self.calls.lock().unwrap().push((context, request.user_id));
         self.reply.clone()
     }
@@ -4055,23 +4065,24 @@ impl rustok_customer::CustomerReadPort for StorefrontCustomerOwner {
     async fn list_customer_projections(
         &self,
         _: PortContext,
-        _: rustok_customer::CustomerListProjectionRequest,
-    ) -> Result<rustok_customer::CustomerListProjectionResponse, PortError> {
+        _: rustok_customer_ports::CustomerListProjectionRequest,
+    ) -> Result<rustok_customer_ports::CustomerListProjectionResponse, PortError> {
         panic!("storefront identity must not list customers")
     }
 
     async fn list_profile_enrichment(
         &self,
         _: PortContext,
-        _: rustok_customer::CustomerProfileEnrichmentRequest,
-    ) -> Result<Vec<rustok_customer::CustomerProfileEnrichment>, PortError> {
+        _: rustok_customer_ports::CustomerProfileEnrichmentRequest,
+    ) -> Result<Vec<rustok_customer_ports::CustomerProfileEnrichment>, PortError> {
         panic!("storefront identity does not require profile enrichment")
     }
 }
 
 #[tokio::test]
 async fn storefront_rest_uses_selected_customer_for_identity_and_does_not_fall_back() {
-    use rustok_customer::{CustomerReadPort, CustomerService, dto::CreateCustomerInput};
+    use rustok_customer::{CustomerService, dto::CreateCustomerInput};
+    use rustok_customer_ports::CustomerReadPort;
 
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
@@ -4115,7 +4126,7 @@ async fn storefront_rest_uses_selected_customer_for_identity_and_does_not_fall_b
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let selected_id = Uuid::new_v4();
-    let response_for = |tenant_id, user_id| rustok_customer::CustomerResponse {
+    let response_for = |tenant_id, user_id| rustok_customer_ports::CustomerResponse {
         id: selected_id,
         tenant_id,
         user_id: Some(user_id),
@@ -4187,7 +4198,8 @@ async fn storefront_rest_uses_selected_customer_for_identity_and_does_not_fall_b
 
 #[tokio::test]
 async fn graphql_storefront_customer_lookup_fails_closed_before_cart_access_or_creation() {
-    use rustok_customer::{CustomerReadPort, CustomerService, dto::CreateCustomerInput};
+    use rustok_customer::{CustomerService, dto::CreateCustomerInput};
+    use rustok_customer_ports::CustomerReadPort;
 
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
@@ -4253,7 +4265,7 @@ async fn graphql_storefront_customer_lookup_fails_closed_before_cart_access_or_c
 
     let selected_id = Uuid::new_v4();
     let selected = Arc::new(StorefrontCustomerOwner {
-        reply: Ok(rustok_customer::CustomerResponse {
+        reply: Ok(rustok_customer_ports::CustomerResponse {
             id: selected_id,
             email: "selected@example.test".into(),
             ..local.clone()
@@ -4283,11 +4295,11 @@ async fn graphql_storefront_customer_lookup_fails_closed_before_cart_access_or_c
     let create =
         r#"mutation { createStorefrontCart(input: { currencyCode: "EUR" }) { cart { id } } }"#;
     for reply in [
-        Ok(rustok_customer::CustomerResponse {
+        Ok(rustok_customer_ports::CustomerResponse {
             tenant_id: Uuid::new_v4(),
             ..local.clone()
         }),
-        Ok(rustok_customer::CustomerResponse {
+        Ok(rustok_customer_ports::CustomerResponse {
             user_id: Some(Uuid::new_v4()),
             ..local.clone()
         }),
@@ -4321,7 +4333,7 @@ async fn graphql_storefront_customer_lookup_fails_closed_before_cart_access_or_c
 #[tokio::test]
 async fn native_cart_customer_lookup_only_allows_guest_or_confirmed_missing_identity() {
     use rustok_commerce::resolve_host_storefront_customer_id;
-    use rustok_customer::{CustomerReadPort, CustomerResponse};
+    use rustok_customer_ports::{CustomerReadPort, CustomerResponse};
 
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();

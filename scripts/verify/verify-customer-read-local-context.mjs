@@ -60,10 +60,10 @@ function functionBody(source, functionName) {
 }
 
 for (const [source, marker, label] of [
-  [lib, 'pub mod ports;', 'legacy customer ports module'],
+  [lib, 'mod ports;', 'embedded provider implementation'],
+  [ports, 'use rustok_customer_ports::{', 'public read contract import'],
   [lib, 'mod read_context;', 'private wrapper module'],
   [lib, 'pub use read_context::{InProcessCustomerReadPort, in_process_customer_read_port};', 'canonical exports'],
-  [ports, 'pub fn in_process_customer_read_port(db: DatabaseConnection)', 'compatibility factory'],
   [wrapper, 'pub struct InProcessCustomerReadPort', 'canonical wrapper type'],
   [wrapper, 'inner: CustomerService', 'owner implementation delegation'],
   [wrapper, 'Arc::new(InProcessCustomerReadPort::new(db))', 'canonical construction'],

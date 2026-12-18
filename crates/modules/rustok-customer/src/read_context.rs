@@ -6,13 +6,13 @@ use rustok_api::{PortContext, PortError, PortErrorKind};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::dto::CustomerResponse;
-use crate::ports::{
+use crate::services::CustomerService;
+use rustok_customer_ports::CustomerResponse;
+use rustok_customer_ports::{
     CustomerListProjectionRequest, CustomerListProjectionResponse, CustomerProfileEnrichment,
     CustomerProfileEnrichmentRequest, CustomerProjectionRequest, CustomerReadPort,
     CustomerUserProjectionRequest,
 };
-use crate::services::CustomerService;
 
 const CUSTOMER_OWNER: &str = "rustok_customer";
 const CUSTOMER_READ_BOUNDARY: &str = "customer_read_port";

@@ -11,11 +11,12 @@ use validator::Validate;
 
 use rustok_api::normalize_locale_tag;
 use rustok_core::generate_id;
+use rustok_customer_ports::{CustomerProfileEnrichment, CustomerResponse};
 use rustok_profiles_ports::ProfileSummary;
 
 use crate::dto::{
-    CreateCustomerInput, CustomerResponse, CustomerWithProfileResponse, ListCustomersInput,
-    ProfileEnrichment, UpdateCustomerInput,
+    CreateCustomerInput, CustomerWithProfileResponse, ListCustomersInput, ProfileEnrichment,
+    UpdateCustomerInput,
 };
 use crate::entities;
 use crate::error::{CustomerError, CustomerResult};
@@ -132,7 +133,7 @@ impl CustomerService {
         &self,
         tenant_id: Uuid,
         user_ids: &[Uuid],
-    ) -> CustomerResult<Vec<crate::CustomerProfileEnrichment>> {
+    ) -> CustomerResult<Vec<CustomerProfileEnrichment>> {
         if tenant_id.is_nil() || user_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -159,7 +160,7 @@ impl CustomerService {
                     .filter_map(|customer| {
                         customer
                             .user_id
-                            .map(|user_id| crate::CustomerProfileEnrichment {
+                            .map(|user_id| CustomerProfileEnrichment {
                                 user_id,
                                 first_name: customer.first_name,
                                 last_name: customer.last_name,

@@ -15,7 +15,7 @@ pub mod migrations;
 #[cfg(feature = "server")]
 pub mod module;
 #[cfg(feature = "server")]
-pub mod ports;
+mod ports;
 #[cfg(feature = "server")]
 mod read_context;
 #[cfg(feature = "server")]
@@ -27,8 +27,7 @@ mod contract_tests;
 
 #[cfg(feature = "server")]
 pub use dto::{
-    CreateCustomerInput, CustomerResponse, CustomerWithProfileResponse, ListCustomersInput,
-    UpdateCustomerInput,
+    CreateCustomerInput, CustomerWithProfileResponse, ListCustomersInput, UpdateCustomerInput,
 };
 #[cfg(feature = "server")]
 pub use entities::customer as customer_entity;
@@ -36,12 +35,6 @@ pub use entities::customer as customer_entity;
 pub use error::{CustomerError, CustomerResult};
 #[cfg(feature = "server")]
 pub use module::CustomerModule;
-#[cfg(feature = "server")]
-pub use ports::{
-    CustomerListProjectionRequest, CustomerListProjectionResponse, CustomerProfileEnrichment,
-    CustomerProfileEnrichmentRequest, CustomerProjectionRequest, CustomerReadPort,
-    CustomerUserProjectionRequest,
-};
 #[cfg(feature = "server")]
 pub use read_context::{InProcessCustomerReadPort, in_process_customer_read_port};
 #[cfg(feature = "server")]
