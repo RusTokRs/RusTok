@@ -587,15 +587,19 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
 }
 
 #[tokio::test]
-async fn completed_checkout_release_rolls_back_inventory_when_journal_refuses() {
+async fn completed_checkout_cancellation_rolls_back_journal_inventory_and_order() {
     use rustok_commerce::{
         dto::StoreContextResponse,
         entities::{checkout_inventory_reservation as journal, checkout_operation},
         services::{
             CheckoutOrderPlanJournal, CheckoutOrderPlanPayload,
-            checkout_inventory_order_cancellation::release_completed_checkout_inventory_in_tx,
+            checkout_inventory_order_cancellation::{
+                CompletedCheckoutCancellationEffect, CompletedCheckoutCancellationError,
+                release_completed_checkout_inventory_in_tx,
+            },
         },
     };
+    use rustok_order::services::cancellation::{OrderCancellationLine, OrderCancellationScope};
     use rustok_order::{
         CreateOrderInput, CreateOrderLineItemInput, OrderLineFulfillmentRequirement, OrderService,
     };
@@ -740,12 +744,27 @@ async fn completed_checkout_release_rolls_back_inventory_when_journal_refuses() 
     let event_count = count_events().await.unwrap();
 
     let txn = stock.db.begin().await.unwrap();
-    let mut incomplete = order.clone();
-    incomplete.line_items.pop().unwrap();
-    let error =
-        release_completed_checkout_inventory_in_tx(&txn, &events, &stock.context(), &incomplete)
-            .await
-            .unwrap_err();
+    let mut context = stock.context();
+    context.actor = PortActor::user(actor_id.to_string());
+    let effect = CompletedCheckoutCancellationEffect {
+        context: &context,
+        events: &events,
+    };
+    let incomplete = OrderCancellationScope {
+        order_id: order.id,
+        tenant_id: order.tenant_id,
+        actor_id,
+        metadata: order.metadata.clone(),
+        lines: vec![OrderCancellationLine {
+            id: order.line_items[0].id,
+            variant_id: order.line_items[0].variant_id,
+            quantity: order.line_items[0].quantity,
+            metadata: order.line_items[0].metadata.clone(),
+        }],
+    };
+    let error = release_completed_checkout_inventory_in_tx(&txn, &events, &context, &incomplete)
+        .await
+        .unwrap_err();
     assert_eq!(error.code, "checkout.cancellation_inventory_unverified");
     txn.rollback().await.unwrap();
 
@@ -753,30 +772,65 @@ async fn completed_checkout_release_rolls_back_inventory_when_journal_refuses() 
         "CREATE TRIGGER refuse_released_journal BEFORE UPDATE ON checkout_inventory_reservations
          WHEN NEW.status = 'released' BEGIN SELECT RAISE(ABORT, 'journal write fixture'); END"
     ).await.unwrap();
-    let txn = stock.db.begin().await.unwrap();
-    let error = release_completed_checkout_inventory_in_tx(&txn, &events, &stock.context(), &order)
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error.code,
-        "checkout.cancellation_inventory_journal_unavailable"
+    let cancel = || {
+        orders.cancel_order_with_local_effect(stock.tenant_id, actor_id, order.id, None, &effect)
+    };
+    let error = cancel().await.unwrap_err();
+    assert!(
+        matches!(error, CompletedCheckoutCancellationError::Inventory(error)
+        if error.code == "checkout.cancellation_inventory_journal_unavailable")
     );
-    txn.rollback().await.unwrap();
     assert_eq!(stock.rows().await, saved);
     assert_eq!(stock.levels().await, levels);
     assert_eq!(journal_rows().await.unwrap(), mappings);
     assert_eq!(count_events().await.unwrap(), event_count);
+    assert_eq!(
+        orders
+            .get_order(stock.tenant_id, order.id)
+            .await
+            .unwrap()
+            .status,
+        order.status
+    );
 
     stock
         .db
         .execute_unprepared("DROP TRIGGER refuse_released_journal")
         .await
         .unwrap();
-    let txn = stock.db.begin().await.unwrap();
-    release_completed_checkout_inventory_in_tx(&txn, &events, &stock.context(), &order)
+    stock.db.execute_unprepared(
+        "CREATE TRIGGER refuse_cancel_event BEFORE INSERT ON sys_events
+         WHEN NEW.event_type = 'order.cancelled' BEGIN SELECT RAISE(ABORT, 'order event fixture'); END"
+    ).await.unwrap();
+    let error = cancel().await.unwrap_err();
+    assert!(matches!(
+        error,
+        CompletedCheckoutCancellationError::Order(_)
+    ));
+    assert_eq!(stock.rows().await, saved);
+    assert_eq!(stock.levels().await, levels);
+    assert_eq!(journal_rows().await.unwrap(), mappings);
+    assert_eq!(count_events().await.unwrap(), event_count);
+    assert_eq!(
+        orders
+            .get_order(stock.tenant_id, order.id)
+            .await
+            .unwrap()
+            .status,
+        order.status
+    );
+
+    stock
+        .db
+        .execute_unprepared("DROP TRIGGER refuse_cancel_event")
         .await
         .unwrap();
-    txn.commit().await.unwrap();
+    assert_eq!(cancel().await.unwrap().status, "cancelled");
+    assert!(matches!(
+        cancel().await,
+        Err(CompletedCheckoutCancellationError::Order(rustok_order::OrderError::InvalidTransition { from, .. }))
+            if from == "cancelled"
+    ));
     assert!(
         stock
             .rows()

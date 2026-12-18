@@ -149,4 +149,13 @@ journal mapping against the Order owner's locked snapshot. It releases through I
 then conditionally marks precisely those journal entries released; this matches the lock order
 of shipment. A journal write refusal after stock mutation must roll back the stock, reservation
 fact and journal together. The bridge covers completed checkout only, is not installed in the
-Order command yet, and does not change either status trigger.
+mounted Order command, and does not change either status trigger.
+
+Order provides an embedded `LocalOrderCancellationEffect` boundary. Its input is a bounded
+snapshot of saved Order/line facts read while the Order lock is held. It is invoked only for
+an admitted status transition, before writing the status or any Order event. The Commerce
+adapter proves the current actor, then releases Inventory and updates its own journal on that
+transaction. Standalone cancellation and failed-checkout compensation still use the ordinary
+Order method. To mount this adapter, the migration must remove the existing release writer
+for exactly the admitted completed-checkout cohort, leaving legacy and incomplete checkout
+cancellation unchanged. Mixing writers without the matching migration is not supported.

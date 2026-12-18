@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
@@ -13,10 +14,14 @@ use rustok_inventory_ports::{
     InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
     MAX_RESERVATION_ADOPTION_ITEMS,
 };
-use rustok_order::OrderResponse;
+use rustok_order::{
+    OrderError,
+    services::cancellation::{LocalOrderCancellationEffect, OrderCancellationScope},
+};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
+use thiserror::Error;
 use uuid::Uuid;
 
 use crate::entities::{
@@ -25,9 +30,38 @@ use crate::entities::{
 
 use super::{
     CheckoutInventoryReservationStatus, CheckoutOperationStage, CheckoutOperationStatus,
-    checkout_inventory_order_adoption::{order_line_bindings, validate_mapping},
+    checkout_inventory_order_adoption::{order_line_bindings_from, validate_mapping},
     checkout_order_plan::read_bound_model,
 };
+
+/// Local composition for the future completed-checkout trigger replacement.
+pub struct CompletedCheckoutCancellationEffect<'a> {
+    pub context: &'a PortContext,
+    pub events: &'a TransactionalEventBus,
+}
+
+#[derive(Debug, Error)]
+pub enum CompletedCheckoutCancellationError {
+    #[error(transparent)]
+    Order(#[from] OrderError),
+    #[error("checkout Inventory release refused: {0:?}")]
+    Inventory(#[from] PortError),
+}
+
+#[async_trait]
+impl LocalOrderCancellationEffect for CompletedCheckoutCancellationEffect<'_> {
+    type Error = CompletedCheckoutCancellationError;
+
+    async fn apply(
+        &self,
+        txn: &DatabaseTransaction,
+        scope: &OrderCancellationScope,
+    ) -> Result<(), Self::Error> {
+        release_completed_checkout_inventory_in_tx(txn, self.events, self.context, scope)
+            .await
+            .map_err(Self::Error::from)
+    }
+}
 
 /// Prepare for replacing the checkout cancellation trigger, not for use beside it.
 ///
@@ -38,7 +72,7 @@ pub async fn release_completed_checkout_inventory_in_tx(
     txn: &DatabaseTransaction,
     events: &TransactionalEventBus,
     context: &PortContext,
-    order: &OrderResponse,
+    order: &OrderCancellationScope,
 ) -> Result<(), PortError> {
     let started = Instant::now();
     context.require_policy(PortCallPolicy::write())?;
@@ -57,6 +91,11 @@ pub async fn release_completed_checkout_inventory_in_tx(
         .ok()
         .filter(|id| !id.is_nil() && *id == order.tenant_id)
         .ok_or_else(unverified)?;
+    if order.actor_id.is_nil()
+        || Uuid::parse_str(context.actor.id.trim()).ok() != Some(order.actor_id)
+    {
+        return Err(unverified());
+    }
     let checkout = order.metadata.get("checkout").ok_or_else(unverified)?;
     let operation_id = checkout
         .get("operation_id")
@@ -64,19 +103,20 @@ pub async fn release_completed_checkout_inventory_in_tx(
         .and_then(|value| Uuid::parse_str(value).ok())
         .filter(|id| !id.is_nil())
         .ok_or_else(unverified)?;
-    if order.id.is_nil()
-        || order.line_items.len() > MAX_RESERVATION_ADOPTION_ITEMS
-        || order
-            .line_items
-            .iter()
-            .any(|line| line.order_id != order.id)
-    {
+    if order.order_id.is_nil() || order.lines.len() > MAX_RESERVATION_ADOPTION_ITEMS {
         return Err(unverified());
     }
-    let bindings = order_line_bindings(order).map_err(|_| unverified())?;
+    let bindings = order_line_bindings_from(
+        order.order_id,
+        order
+            .lines
+            .iter()
+            .map(|line| (line.id, line.variant_id, line.quantity, &line.metadata)),
+    )
+    .map_err(|_| unverified())?;
     let operation = checkout_operation::Entity::find_by_id(operation_id)
         .filter(checkout_operation::Column::TenantId.eq(tenant_id))
-        .filter(checkout_operation::Column::OrderId.eq(order.id))
+        .filter(checkout_operation::Column::OrderId.eq(order.order_id))
         .filter(checkout_operation::Column::Status.eq(CheckoutOperationStatus::Completed.as_str()))
         .filter(checkout_operation::Column::Stage.eq(CheckoutOperationStage::Completed.as_str()))
         .one(txn)
@@ -153,7 +193,7 @@ pub async fn release_completed_checkout_inventory_in_tx(
         InventoryIdentityReservationAdoptionRequest {
             checkout_operation_id: operation_id,
             cart_id: operation.cart_id,
-            order_id: order.id,
+            order_id: order.order_id,
             items,
         },
     )

@@ -92,3 +92,11 @@ UI wire DTOs and selected runtime composition remain unchanged.
 
 These are source changes and unrun regression definitions, not compilation, SQL/mounted,
 remote-provider, recovery or readiness certification. See the [read contract](docs/order-read-port.md#saved-binding-return-restock-continuation-2026-10-31).
+
+### Embedded cancellation effects
+
+`OrderService::cancel_order_with_local_effect` accepts a `LocalOrderCancellationEffect`.
+Order admits the transition and passes bounded, saved Order and line facts in the same
+locked transaction used for status and events. The embedded effect must not open a second
+transaction or perform remote I/O; failures abort the entire operation. Ordinary
+`cancel_order` remains unchanged for hosts using the existing cancellation path.

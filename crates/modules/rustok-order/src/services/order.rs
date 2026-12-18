@@ -21,6 +21,9 @@ use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition};
 use rustok_core::{generate_id, money};
 use rustok_events::DomainEvent;
 
+use super::cancellation::{
+    LocalOrderCancellationEffect, OrderCancellationLine, OrderCancellationScope,
+};
 use crate::command_receipts::{
     CommandReceiptAdmission, admit_command, command_request_hash, complete_command,
     normalize_idempotency_key, replay_command, rollback_command,
@@ -35,6 +38,7 @@ use crate::dto::{
 };
 use crate::entities;
 use crate::error::{OrderError, OrderResult};
+use crate::order_read::MAX_ORDER_LINE_INVENTORY_BINDINGS;
 
 const STATUS_PENDING: &str = "pending";
 const STATUS_CONFIRMED: &str = "confirmed";
@@ -959,6 +963,38 @@ impl OrderService {
         order_id: Uuid,
         reason: Option<String>,
     ) -> OrderResult<OrderResponse> {
+        self.cancel_order_inner(tenant_id, actor_id, order_id, reason, None)
+            .await
+    }
+
+    /// Run the embedded effect after Order accepts the transition and before writing status
+    /// and events. The host must install only one release writer for this cancellation path.
+    pub async fn cancel_order_with_local_effect<E>(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        order_id: Uuid,
+        reason: Option<String>,
+        effect: &dyn LocalOrderCancellationEffect<Error = E>,
+    ) -> Result<OrderResponse, E>
+    where
+        E: From<OrderError> + Send,
+    {
+        self.cancel_order_inner(tenant_id, actor_id, order_id, reason, Some(effect))
+            .await
+    }
+
+    async fn cancel_order_inner<E>(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        order_id: Uuid,
+        reason: Option<String>,
+        effect: Option<&dyn LocalOrderCancellationEffect<Error = E>>,
+    ) -> Result<OrderResponse, E>
+    where
+        E: From<OrderError> + Send,
+    {
         tracing::debug!(
             tenant_id = %tenant_id,
             actor_id = %actor_id,
@@ -968,7 +1004,8 @@ impl OrderService {
         if tenant_id.is_nil() || order_id.is_nil() {
             return Err(OrderError::Validation(
                 "tenant_id and order_id must be valid non-nil UUIDs".to_string(),
-            ));
+            )
+            .into());
         }
         let cancel_reason = trim_optional_text(reason);
         if let Some(ref r) = cancel_reason
@@ -976,19 +1013,58 @@ impl OrderService {
         {
             return Err(OrderError::Validation(
                 "cancellation reason must not exceed 500 characters".to_string(),
-            ));
+            )
+            .into());
         }
 
-        let txn = self.db.begin().await?;
+        let txn = self.db.begin().await.map_err(OrderError::from)?;
         let existing = find_order_for_update_in_tx(&txn, tenant_id, order_id).await?;
         let preferred_locale = Self::preferred_order_locale_from_metadata(&existing.metadata)
-            .unwrap_or(load_tenant_default_locale(&txn, tenant_id).await?);
+            .unwrap_or(
+                load_tenant_default_locale(&txn, tenant_id)
+                    .await
+                    .map_err(OrderError::from)?,
+            );
         if !can_cancel(&existing.status) {
-            txn.rollback().await?;
+            txn.rollback().await.map_err(OrderError::from)?;
             return Err(OrderError::InvalidTransition {
                 from: existing.status,
                 to: STATUS_CANCELLED.to_string(),
-            });
+            }
+            .into());
+        }
+
+        if let Some(effect) = effect {
+            // The parent Order is already locked (SQLite has the writer fence). No price,
+            // localization, or peer reads enter this embedded hook.
+            use entities::order_line_item as line;
+            let lines = line::Entity::find()
+                .filter(line::Column::OrderId.eq(order_id))
+                .select_only()
+                .column(line::Column::Id)
+                .column(line::Column::VariantId)
+                .column(line::Column::Quantity)
+                .column(line::Column::Metadata)
+                .order_by_asc(line::Column::Id)
+                .limit((MAX_ORDER_LINE_INVENTORY_BINDINGS + 1) as u64)
+                .into_model::<OrderCancellationLine>()
+                .all(&txn)
+                .await
+                .map_err(OrderError::from)?;
+            if lines.len() > MAX_ORDER_LINE_INVENTORY_BINDINGS {
+                return Err(OrderError::Validation(
+                    "order exceeds the embedded cancellation line limit".into(),
+                )
+                .into());
+            }
+            let scope = OrderCancellationScope {
+                order_id,
+                tenant_id,
+                actor_id,
+                metadata: existing.metadata.clone(),
+                lines,
+            };
+            effect.apply(&txn, &scope).await?;
         }
 
         let old_status = existing.status.clone();
@@ -998,7 +1074,7 @@ impl OrderService {
         active.cancellation_reason = Set(cancel_reason.clone());
         active.cancelled_at = Set(Some(now.into()));
         active.updated_at = Set(now.into());
-        active.update(&txn).await?;
+        active.update(&txn).await.map_err(OrderError::from)?;
 
         self.publish_status_changed(
             &txn,
@@ -1008,7 +1084,8 @@ impl OrderService {
             &old_status,
             STATUS_CANCELLED,
         )
-        .await?;
+        .await
+        .map_err(OrderError::from)?;
         self.event_bus
             .publish_in_tx(
                 &txn,
@@ -1019,11 +1096,13 @@ impl OrderService {
                     reason: cancel_reason,
                 },
             )
-            .await?;
+            .await
+            .map_err(OrderError::from)?;
 
-        txn.commit().await?;
+        txn.commit().await.map_err(OrderError::from)?;
         self.get_order_with_locale_fallback(tenant_id, order_id, preferred_locale.as_str(), None)
             .await
+            .map_err(E::from)
     }
 
     async fn transition_order<F>(
