@@ -81,7 +81,7 @@ pub use analytics::{OrderStatsSnapshot, load_order_stats_snapshot};
 #[cfg(feature = "server")]
 pub use checkout_compensation::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
-    CheckoutOrderCompensationSnapshot,
+    CheckoutOrderCompensationSnapshot, LocalCheckoutOrderCompensationEffect,
 };
 #[cfg(feature = "server")]
 pub use checkout_compensation_local_context::{

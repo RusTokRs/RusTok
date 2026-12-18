@@ -604,6 +604,11 @@ fn order_context(
     )
     .with_causation_id(operation.id.to_string())
     .with_idempotency_key(format!("checkout:{}:compensation:order", operation.id))
+    .with_claim(
+        super::super::checkout_inventory_order_cancellation::compensation_attempt_claim(
+            operation.attempt_count,
+        ),
+    )
     .with_deadline(deadline)
 }
 

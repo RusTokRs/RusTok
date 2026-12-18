@@ -120,7 +120,7 @@ fn postgres_trigger(fenced: bool) -> String {
 
 // SQLite uses separate stock and journal triggers. Preserve their previous bodies and add
 // the same owner checkpoint predicate to both. Confirmation/shipping triggers are unchanged.
-fn sqlite_triggers(fenced: bool) -> String {
+pub(super) fn sqlite_triggers(fenced: bool) -> String {
     let fence = if fenced {
         r#"
          AND NOT EXISTS (
@@ -136,6 +136,10 @@ fn sqlite_triggers(fenced: bool) -> String {
     } else {
         ""
     };
+    sqlite_triggers_with_fence(fence)
+}
+
+pub(super) fn sqlite_triggers_with_fence(fence: &str) -> String {
     format!(
         r#"
         DROP TRIGGER order_inventory_release_on_cancel;

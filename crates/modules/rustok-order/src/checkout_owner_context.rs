@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
-    CheckoutOrderCompensationSnapshot, CheckoutOrderIdentityPort,
-    CheckoutOrderPaymentSettlementPort, OrderResponse, SettleCheckoutOrderPaymentRequest,
+    CheckoutOrderCompensationSnapshot, CheckoutOrderIdentityPort, CheckoutOrderPaymentSettlementPort,
+    LocalCheckoutOrderCompensationEffect, OrderResponse, SettleCheckoutOrderPaymentRequest,
     checkout_compensation, checkout_payment_settlement,
 };
 
@@ -68,6 +68,20 @@ impl InProcessCheckoutOrderCompensationPort {
                     db,
                     event_bus,
                     identity_port,
+                ),
+            ),
+        }
+    }
+
+    pub(crate) fn with_local_effect(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        effect: Arc<dyn LocalCheckoutOrderCompensationEffect>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(
+                checkout_compensation::InProcessCheckoutOrderCompensationPort::with_local_effect(
+                    db, event_bus, effect,
                 ),
             ),
         }

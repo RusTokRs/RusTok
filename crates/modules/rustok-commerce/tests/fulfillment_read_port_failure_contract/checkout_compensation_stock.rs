@@ -383,6 +383,17 @@ impl StockRecoveryProof {
         order_line_item_id
     }
 
+    pub(super) async fn corrupt_journal_quantity(&self, fixture: &CompensationFixture) {
+        rustok_commerce::entities::checkout_inventory_reservation::ActiveModel {
+            reservation_id: Set(self.reservation),
+            quantity: Set(CHECKOUT_QUANTITY + 1),
+            ..Default::default()
+        }
+        .update(&fixture.db)
+        .await
+        .unwrap();
+    }
+
     pub(super) async fn assert_adopted_stock_untouched(
         &self,
         fixture: &CompensationFixture,
@@ -466,12 +477,13 @@ impl StockRecoveryProof {
         self.assert_state(fixture, true, false, true).await;
     }
 
-    pub(super) async fn assert_order_trigger_release(
+    pub(super) async fn assert_order_release(
         &self,
         fixture: &CompensationFixture,
         order_line_item_id: Uuid,
+        typed: bool,
     ) {
-        self.assert_state(fixture, true, true, false).await;
+        self.assert_state(fixture, true, true, typed).await;
         let owner_row = reservation_item::Entity::find_by_id(self.reservation)
             .one(&fixture.db)
             .await

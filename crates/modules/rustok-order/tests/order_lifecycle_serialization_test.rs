@@ -285,6 +285,174 @@ async fn checkout_compensation_only_cancels_unpaid_orders_and_replays_once() {
     );
 }
 
+#[derive(Default)]
+struct RecordingCompensationEffect {
+    calls: std::sync::atomic::AtomicUsize,
+    refuse: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl rustok_order::LocalCheckoutOrderCompensationEffect for RecordingCompensationEffect {
+    async fn apply(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        context: &PortContext,
+        request: &CheckoutOrderCompensationRequest,
+        scope: &rustok_order::services::cancellation::OrderCancellationScope,
+    ) -> Result<(), rustok_api::PortError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(scope.tenant_id.to_string(), context.tenant_id);
+        assert_eq!(scope.actor_id.to_string(), context.actor.id);
+        assert_eq!(Some(scope.order_id), request.expected_order_id);
+        assert_eq!(scope.lines.len(), 1);
+        assert_eq!(scope.lines[0].quantity, 1);
+        txn.execute_raw(Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            if txn.get_database_backend() == DbBackend::Postgres {
+                "INSERT INTO checkout_effect_probe (operation_id) VALUES ($1)"
+            } else {
+                "INSERT INTO checkout_effect_probe (operation_id) VALUES (?)"
+            },
+            [request.checkout_operation_id.to_string().into()],
+        ))
+        .await
+        .map_err(|_| rustok_api::PortError::unavailable("effect.storage", "effect write failed"))?;
+        if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(rustok_api::PortError::conflict(
+                "effect.refused",
+                "effect refused",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn embedded_checkout_effect_rolls_back_with_order_and_never_runs_on_replay_or_paid_order() {
+    use rustok_order::{CheckoutOrderCompensationPort, InProcessCheckoutOrderCompensationPort};
+    use std::sync::atomic::Ordering;
+
+    let (db, _) = setup().await;
+    let transport = Arc::new(MockEventTransport::new());
+    let events = TransactionalEventBus::new(transport.clone());
+    let service = OrderService::new(db.clone(), events.clone());
+    let effect = Arc::new(RecordingCompensationEffect::default());
+    let port = InProcessCheckoutOrderCompensationPort::with_local_effect(
+        db.clone(),
+        events,
+        effect.clone(),
+    );
+    db.execute_unprepared("CREATE TABLE checkout_effect_probe (operation_id TEXT PRIMARY KEY)")
+        .await
+        .unwrap();
+    let marker_count = || async {
+        db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM checkout_effect_probe",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<i64>("", "count")
+        .unwrap()
+    };
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let (context, request) = checkout_order(&service, tenant, actor).await;
+    let id = request.expected_order_id.unwrap();
+
+    let mut foreign_cart = request.clone();
+    foreign_cart.cart_id = Uuid::new_v4();
+    assert_eq!(
+        port.compensate_checkout_order(context.clone(), foreign_cart)
+            .await
+            .unwrap_err()
+            .code,
+        "order.checkout_compensation_identity_conflict"
+    );
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 0);
+
+    transport.clear();
+    effect.refuse.store(true, Ordering::SeqCst);
+    assert_eq!(
+        port.compensate_checkout_order(context.clone(), request.clone())
+            .await
+            .unwrap_err()
+            .code,
+        "effect.refused"
+    );
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(marker_count().await, 0);
+    assert_eq!(transport.event_count(), 0);
+    assert_eq!(
+        service.get_order(tenant, id).await.unwrap().status,
+        "pending"
+    );
+    effect.refuse.store(false, Ordering::SeqCst);
+
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_checkout_effect_order AFTER UPDATE OF status ON orders
+         WHEN NEW.status = 'cancelled'
+         BEGIN SELECT RAISE(ABORT, 'simulated order failure'); END;",
+    )
+    .await
+    .unwrap();
+    transport.clear();
+    assert_eq!(
+        port.compensate_checkout_order(context.clone(), request.clone())
+            .await
+            .unwrap_err()
+            .code,
+        "order.database_unavailable"
+    );
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(marker_count().await, 0);
+    assert_eq!(transport.event_count(), 0);
+    assert_eq!(
+        service.get_order(tenant, id).await.unwrap().status,
+        "pending"
+    );
+
+    db.execute_unprepared("DROP TRIGGER reject_checkout_effect_order")
+        .await
+        .unwrap();
+    let cancelled = port
+        .compensate_checkout_order(context.clone(), request.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    assert_eq!(marker_count().await, 1);
+    let published = transport.event_count();
+    assert!(published > 0);
+    assert_eq!(
+        port.compensate_checkout_order(context, request)
+            .await
+            .unwrap(),
+        Some(cancelled)
+    );
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 3);
+    assert_eq!(transport.event_count(), published);
+
+    let (context, request) = checkout_order(&service, tenant, actor).await;
+    let id = request.expected_order_id.unwrap();
+    service.confirm_order(tenant, actor, id).await.unwrap();
+    service
+        .mark_paid(tenant, actor, id, "pay-effect".into(), "manual".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        port.compensate_checkout_order(context, request)
+            .await
+            .unwrap_err()
+            .code,
+        "order.checkout_compensation_manual_reconciliation"
+    );
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 3);
+    assert_eq!(marker_count().await, 1);
+    assert_eq!(service.get_order(tenant, id).await.unwrap().status, "paid");
+}
+
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database"]
 async fn postgres_checkout_compensation_cannot_cancel_after_payment_commits_under_order_lock() {
@@ -306,7 +474,13 @@ async fn postgres_checkout_compensation_cannot_cancel_after_payment_commits_unde
     let transport = Arc::new(MockEventTransport::new());
     let events = TransactionalEventBus::new(transport.clone());
     let service = OrderService::new(db.clone(), events.clone());
-    let port = in_process_checkout_order_compensation_port(db.clone(), events);
+    use rustok_order::{CheckoutOrderCompensationPort, InProcessCheckoutOrderCompensationPort};
+    let effect = Arc::new(RecordingCompensationEffect::default());
+    let port = Arc::new(InProcessCheckoutOrderCompensationPort::with_local_effect(
+        db.clone(),
+        events,
+        effect.clone(),
+    ));
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     let (context, request) = checkout_order(&service, tenant_id, actor_id).await;
@@ -345,8 +519,12 @@ async fn postgres_checkout_compensation_cannot_cancel_after_payment_commits_unde
         .unwrap();
     transport.clear();
 
-    let pending =
-        tokio::spawn(async move { port.compensate_checkout_order(context, request).await });
+    let racing_port = port.clone();
+    let pending = tokio::spawn(async move {
+        racing_port
+            .compensate_checkout_order(context, request)
+            .await
+    });
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let blocked: bool = db
@@ -385,6 +563,37 @@ async fn postgres_checkout_compensation_cannot_cancel_after_payment_commits_unde
     assert_eq!(order.payment_id.as_deref(), Some("concurrent-pay"));
     assert!(order.cancelled_at.is_none());
     assert_eq!(transport.event_count(), 0);
+    assert_eq!(effect.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    db.execute_unprepared("CREATE TABLE checkout_effect_probe (operation_id TEXT PRIMARY KEY)")
+        .await
+        .unwrap();
+    let (context, request) = checkout_order(&service, tenant_id, actor_id).await;
+    let cancelled = port
+        .compensate_checkout_order(context.clone(), request.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    assert_eq!(
+        port.compensate_checkout_order(context, request.clone())
+            .await
+            .unwrap(),
+        Some(cancelled)
+    );
+    assert_eq!(effect.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let marker = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT operation_id FROM checkout_effect_probe",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        marker.try_get::<String>("", "operation_id").unwrap(),
+        request.checkout_operation_id.to_string()
+    );
 
     db.close().await.unwrap();
     admin

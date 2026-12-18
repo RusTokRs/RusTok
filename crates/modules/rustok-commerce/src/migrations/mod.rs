@@ -48,6 +48,7 @@ mod m20261021_000001_drop_fulfillment_shipping_stock_trigger;
 
 mod m20261218_000001_scope_checkout_inventory_cancellation_triggers;
 mod m20261218_000002_checkout_inventory_retirement_checkpoint;
+mod m20261218_000003_fence_compensating_inventory_cancellation;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -139,6 +140,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         m20261218_000001_scope_checkout_inventory_cancellation_triggers::Migration,
     ));
     migrations.push(Box::new(m20261218_000002_checkout_inventory_retirement_checkpoint::Migration));
+    migrations.push(Box::new(m20261218_000003_fence_compensating_inventory_cancellation::Migration));
     migrations
 }
 
@@ -360,6 +362,13 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         vec![
             "m20260713_000012_adopt_checkout_inventory_into_order_lines",
             "m20261218_000031_create_inventory_reservation_identities",
+        ],
+    ));
+    dependencies.push(MigrationDependencyDescriptor::new(
+        "m20261218_000003_fence_compensating_inventory_cancellation",
+        vec![
+            "m20261218_000001_scope_checkout_inventory_cancellation_triggers",
+            "m20261218_000002_checkout_inventory_retirement_checkpoint",
         ],
     ));
     dependencies

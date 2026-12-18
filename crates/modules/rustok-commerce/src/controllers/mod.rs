@@ -152,7 +152,7 @@ impl CommerceHttpRuntime {
                 db.clone(),
                 event_bus.clone(),
             )),
-            order_compensation_port: Some(rustok_order::in_process_checkout_order_compensation_port(
+            order_compensation_port: Some(crate::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
                 db.clone(),
                 event_bus.clone(),
             )),

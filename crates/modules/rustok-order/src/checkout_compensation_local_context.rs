@@ -7,7 +7,8 @@ use sea_orm::DatabaseConnection;
 
 use crate::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
-    CheckoutOrderCompensationSnapshot, CheckoutOrderIdentityPort, checkout_owner_context_impl,
+    CheckoutOrderCompensationSnapshot, CheckoutOrderIdentityPort, LocalCheckoutOrderCompensationEffect,
+    checkout_owner_context_impl,
 };
 
 const ORDER_COMPENSATION_OWNER: &str = "rustok_order.checkout_compensation";
@@ -71,6 +72,22 @@ impl InProcessCheckoutOrderCompensationPort {
                     db,
                     event_bus,
                     identity_port,
+                ),
+            ),
+        }
+    }
+
+    /// Bind a host-owned effect to the normal local compensation port.
+    /// The host must fence any trigger that would repeat the same writes.
+    pub fn with_local_effect(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        effect: Arc<dyn LocalCheckoutOrderCompensationEffect>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(
+                checkout_owner_context_impl::InProcessCheckoutOrderCompensationPort::with_local_effect(
+                    db, event_bus, effect,
                 ),
             ),
         }

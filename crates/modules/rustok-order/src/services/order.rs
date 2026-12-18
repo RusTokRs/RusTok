@@ -1008,6 +1008,28 @@ impl OrderService {
         .await
     }
 
+    pub(crate) async fn cancel_order_for_checkout_compensation_with_local_effect<E>(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        order_id: Uuid,
+        reason: Option<String>,
+        effect: &dyn LocalOrderCancellationEffect<Error = E>,
+    ) -> Result<OrderResponse, E>
+    where
+        E: From<OrderError> + Send,
+    {
+        self.cancel_order_inner(
+            tenant_id,
+            actor_id,
+            order_id,
+            reason,
+            OrderCancellationAdmission::CheckoutCompensation,
+            Some(effect),
+        )
+        .await
+    }
+
     /// Run the embedded effect after Order accepts the transition and before writing status
     /// and events. The host must install only one release writer for this cancellation path.
     pub async fn cancel_order_with_local_effect<E>(

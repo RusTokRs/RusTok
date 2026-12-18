@@ -650,6 +650,7 @@ async fn mounted_checkout_cancellation(completed: bool) {
         "m20260713_000005_reserve_inventory_on_order_confirmation",
         "m20260713_000013_cutover_checkout_inventory_lifecycle",
         "m20261218_000001_scope_checkout_inventory_cancellation_triggers",
+        "m20261218_000003_fence_compensating_inventory_cancellation",
     ] {
         rustok_commerce::migrations::migrations()
             .into_iter()

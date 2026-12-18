@@ -181,6 +181,79 @@ pub async fn release_adopted_checkout_in_tx(
     check_budget()
 }
 
+/// Verify the actual line assignment of exact checkout reservations. The Order
+/// cancellation lock must already be held. Inventory locks the same items as
+/// adoption, and keeps them locked until the caller's transaction finishes.
+pub async fn verify_checkout_adoptions_in_tx(
+    txn: &DatabaseTransaction,
+    context: &PortContext,
+    mut adoption: InventoryIdentityReservationAdoptionRequest,
+) -> Result<BTreeSet<Uuid>, PortError> {
+    let started = Instant::now();
+    context.require_policy(PortCallPolicy::write())?;
+    let tenant_id = parse_port_tenant_id(context, OPERATION)?;
+    validate_request(&mut adoption)?;
+    if !matches!(
+        txn.get_database_backend(),
+        DbBackend::Postgres | DbBackend::Sqlite
+    ) {
+        return Err(binding_unverified());
+    }
+    let budget = Duration::from_millis(std::cmp::min(context.deadline_ms.unwrap_or_default(), 30_000));
+    let check_budget = || {
+        if started.elapsed() >= budget {
+            Err(PortError::timeout(
+                "inventory.cancellation_deadline_expired",
+                "reservation cancellation exceeded its admitted transaction budget",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    check_budget()?;
+    let variants = adoption
+        .items
+        .iter()
+        .map(|part| part.variant_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    load_tenant_variants(context, OPERATION, txn, tenant_id, &variants).await?;
+    let mut items = BTreeMap::new();
+    for variant in variants {
+        check_budget()?;
+        let item = load_inventory_item_for_update(context, OPERATION, txn, variant)
+            .await?
+            .ok_or_else(binding_unverified)?;
+        items.insert(variant, item);
+    }
+    let mut verified = BTreeSet::new();
+    for part in &adoption.items {
+        check_budget()?;
+        let item = &items[&part.variant_id];
+        let query = reservation_item::Entity::find_by_id(part.reservation_id)
+            .filter(reservation_item::Column::InventoryItemId.eq(item.id));
+        let query = if txn.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        let reservation = query
+            .one(txn)
+            .await
+            .map_err(|cause| storage_unavailable_with_context(context, OPERATION, cause))?
+            .ok_or_else(binding_unverified)?;
+        // An active Cart-line binding is not evidence of Order adoption. Refuse
+        // mismatched, consumed, or otherwise ambiguous rows in either state.
+        validate_saved_reservation(&adoption, part, &reservation, item)?;
+        if reservation.line_item_id == Some(part.order_line_item_id) {
+            verified.insert(part.reservation_id);
+        }
+    }
+    check_budget()?;
+    Ok(verified)
+}
+
 /// Fail closed if the order still has an allocation not covered by the saved checkout batch.
 /// The caller holds the Order lock and passes its complete set of persisted line identities.
 pub async fn require_no_active_order_line_reservations(

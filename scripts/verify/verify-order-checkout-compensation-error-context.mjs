@@ -202,7 +202,7 @@ for (const marker of [
 requireCount(source, "log_context_parse_rejection(", 3, "two parse sites plus helper");
 requireCount(source, "log_order_owner_warning(", 7, "six warning sites plus helper");
 requireCount(source, "log_order_owner_error(", 4, "three technical sites plus helper");
-requireCount(source, "manual_reconciliation(", 4, "three routes plus helper");
+requireCount(source, "manual_reconciliation(", 5, "four routes plus helper");
 requireCount(source, "log_compensation_transition_conflict(", 2, "one site plus helper");
 
 for (const forbidden of [
@@ -227,7 +227,9 @@ for (const marker of [
   "return if request.expected_order_id.is_none()",
   "validate_identity(&context, tenant_id, &request, &identity)?;",
   ".get_order(tenant_id, identity.order_id)",
-  ".cancel_order_for_checkout_compensation(tenant_id, actor_id, order.id, reason)",
+  ".cancel_order_for_checkout_compensation(tenant_id, actor_id, order_id, reason)",
+  ".cancel_order_for_checkout_compensation_with_local_effect(",
+  "identity.source_cart_id != Some(request.cart_id)",
   "if current.status_kind() == OrderStatusKind::Cancelled",
   "state @ (OrderStatusKind::Paid",
 ]) requireText(source, marker, `${paths.source}: preserved compensation flow`);
