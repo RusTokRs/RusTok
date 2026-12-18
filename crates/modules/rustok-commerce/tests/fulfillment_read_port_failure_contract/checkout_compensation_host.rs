@@ -1092,6 +1092,134 @@ async fn assert_sweep_reclaim_by_same_admin(fixture: CompensationFixture) {
 }
 
 #[tokio::test]
+async fn sqlite_operator_retry_allows_one_claim_after_sweep_exhaustion() {
+    assert_operator_retry_after_exhaustion(build_fixture(CartFixture::Guest).await).await;
+}
+
+async fn assert_operator_retry_after_exhaustion(fixture: CompensationFixture) {
+    use rustok_commerce::services::{
+        CheckoutOperationError, CheckoutOperationJournal, MAX_CHECKOUT_COMPENSATION_ATTEMPTS,
+    };
+    use sea_orm_migration::SchemaManager;
+
+    let db = &fixture.db;
+    let tenant = fixture.operation.tenant_id;
+    let id = fixture.operation.id;
+    rustok_commerce::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261007_000011_create_checkout_reconciliation_actions")
+        .unwrap()
+        .up(&SchemaManager::new(db))
+        .await
+        .unwrap();
+    let events = support::outbox_event_bus(db);
+    let journal = CheckoutOperationJournal::new(db.clone(), events.clone());
+    let host = fixture
+        .host
+        .clone()
+        .with_shared_value(rustok_payment::in_process_checkout_payment_compensation_port(db.clone()))
+        .with_shared_value(
+            rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
+                db.clone(), events,
+            ),
+        );
+    let operator_retry = |key: &'static str| {
+        let app = fixture.router(&host).layer(Extension(ResolvedRequestLocale {
+            requested_locale: Some("ru-RU".into()),
+            effective_locale: "ru-RU".into(),
+        }));
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/admin/checkout-operations/{id}/actions"))
+                        .header("content-type", "application/json")
+                        .header("Idempotency-Key", key)
+                        .body(Body::from(
+                            json!({"action": "retry_compensation", "reason": "Owner binding rechecked"})
+                                .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(status, StatusCode::CREATED, "{}", String::from_utf8_lossy(&bytes));
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        }
+    };
+    assert!(matches!(
+        journal.park_exhausted_compensation(tenant, id, "obsolete sweep snapshot").await,
+        Err(CheckoutOperationError::Conflict(_))
+    ));
+    checkout_operation::ActiveModel {
+        id: Set(id),
+        attempt_count: Set(MAX_CHECKOUT_COMPENSATION_ATTEMPTS),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .unwrap();
+    let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = compensate_request(fixture.router(&host), SWEEP).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["exhausted"], 1, "{body}");
+
+    let decision = operator_retry("rearm-exhausted-1").await;
+    assert_eq!(decision["result_status"], "compensation_required");
+    assert_eq!(fixture.operation().await.attempt_count, MAX_CHECKOUT_COMPENSATION_ATTEMPTS);
+    assert!(matches!(
+        journal.park_exhausted_compensation(tenant, id, "obsolete sweep snapshot").await,
+        Err(CheckoutOperationError::Conflict(_))
+    ));
+    let gate = Arc::new(PauseBeforeOrder::default());
+    let paused = fixture.router(&host.clone().with_shared_value::<Arc<dyn CheckoutOrderCompensationPort>>(gate.clone()));
+    let interrupted = tokio::spawn(async move { compensate_request(paused, SWEEP).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), gate.0.notified())
+        .await
+        .expect("sweep must use the authorized extra claim");
+    assert_eq!(fixture.operation().await.attempt_count, MAX_CHECKOUT_COMPENSATION_ATTEMPTS + 1);
+    interrupted.abort();
+    assert!(interrupted.await.unwrap_err().is_cancelled());
+    checkout_operation::ActiveModel {
+        id: Set(id),
+        lease_expires_at: Set(Some(
+            (chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset(),
+        )),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .unwrap();
+    let (status, body) = compensate_request(fixture.router(&host), SWEEP).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["exhausted"], 1, "{body}");
+    let parked = fixture.operation().await;
+    assert_eq!(parked.status, "reconciliation_required");
+    assert_eq!(operator_retry("rearm-exhausted-1").await["id"], decision["id"]);
+    assert_eq!(fixture.operation().await, parked);
+    assert_eq!(closed_admission_count(&fixture).await, 0);
+
+    let second_decision = operator_retry("rearm-exhausted-2").await;
+    assert_ne!(second_decision["id"], decision["id"]);
+    let (status, body) = compensate_request(fixture.router(&host), SWEEP).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["compensated"], 1, "{body}");
+    let finished = fixture.operation().await;
+    assert_eq!(finished.status, "compensated");
+    assert_eq!(finished.attempt_count, MAX_CHECKOUT_COMPENSATION_ATTEMPTS + 2);
+    assert_eq!(closed_admission_count(&fixture).await, 1);
+    assert_eq!(
+        rustok_cart::services::CartService::new(db.clone())
+            .get_cart(tenant, finished.cart_id).await.unwrap().status,
+        "active"
+    );
+}
+
+#[tokio::test]
 async fn mounted_checkout_compensation_recovers_customer_cart_after_interruption() {
     assert_interrupted_compensation(build_fixture(CartFixture::Customer).await).await;
 }
@@ -1208,7 +1336,8 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         assert_typed_order_cancellation_closes_cart_bound_stock(db.clone()).await;
         assert_superseded_attempt_cannot_cancel_order(db.clone(), false).await;
         assert_superseded_attempt_cannot_cancel_order(db.clone(), true).await;
-        assert_sweep_reclaim_by_same_admin(build_fixture_on_db(db, CartFixture::Guest).await).await;
+        assert_sweep_reclaim_by_same_admin(build_fixture_on_db(db.clone(), CartFixture::Guest).await).await;
+        assert_operator_retry_after_exhaustion(build_fixture_on_db(db, CartFixture::Guest).await).await;
     })
     .await;
     admin

@@ -67,6 +67,22 @@ pub const CHECKOUT_RECONCILIATION_RESOLVED_CODE: &str = "checkout.reconciliation
 pub const CHECKOUT_COMPENSATION_ATTEMPTS_EXHAUSTED_CODE: &str =
     "checkout.compensation_attempts_exhausted";
 
+/// Only an explicitly reopened operation gets an extra claim past the cap.
+pub(super) fn compensation_attempts_exhausted(operation: &checkout_operation::Model) -> bool {
+    operation.attempt_count == i32::MAX
+        || (operation.attempt_count >= MAX_CHECKOUT_COMPENSATION_ATTEMPTS
+            && !(operation.status == CheckoutOperationStatus::CompensationRequired.as_str()
+                && operation.last_error_code.as_deref()
+                    == Some(CHECKOUT_RECONCILIATION_RETRY_REQUESTED_CODE)))
+}
+
+fn pending_operator_compensation_retry() -> Condition {
+    Condition::all()
+        .add(checkout_operation::Column::Status.eq(CheckoutOperationStatus::CompensationRequired.as_str()))
+        .add(checkout_operation::Column::LastErrorCode.is_not_null())
+        .add(checkout_operation::Column::LastErrorCode.eq(CHECKOUT_RECONCILIATION_RETRY_REQUESTED_CODE))
+}
+
 // The bounded park labels (`PARK_REASON_*`) are imported from
 // `rustok-events`: the metric label and the published `checkout.operation.parked`
 // payload share one vocabulary, so a new reason cannot reach one without the other.
@@ -1321,6 +1337,12 @@ impl CheckoutOperationJournal {
             .filter(checkout_operation::Column::TenantId.eq(tenant_id))
             .filter(checkout_operation::Column::Id.eq(id))
             .filter(claimable)
+            .filter(checkout_operation::Column::AttemptCount.lt(i32::MAX))
+            .filter(
+                Condition::any()
+                    .add(checkout_operation::Column::AttemptCount.lt(MAX_CHECKOUT_COMPENSATION_ATTEMPTS))
+                    .add(pending_operator_compensation_retry()),
+            )
             .exec(&self.db)
             .await?;
         if update.rows_affected == 0 {
@@ -1455,6 +1477,12 @@ impl CheckoutOperationJournal {
             .filter(checkout_operation::Column::TenantId.eq(tenant_id))
             .filter(checkout_operation::Column::Id.eq(id))
             .filter(parkable)
+            .filter(checkout_operation::Column::AttemptCount.gte(MAX_CHECKOUT_COMPENSATION_ATTEMPTS))
+            .filter(
+                Condition::any()
+                    .add(pending_operator_compensation_retry().not())
+                    .add(checkout_operation::Column::AttemptCount.eq(i32::MAX)),
+            )
             .exec(&txn)
             .await?;
         if result.rows_affected == 0 {
@@ -1670,6 +1698,8 @@ impl CheckoutOperationJournal {
     /// (provider outage over, supporting document attached, wrong operation
     /// parked) can re-arm automation without touching the money. The operation
     /// loses `completed_at` again because it is no longer in a settled state.
+    /// The decision grants one claim at the automatic limit without resetting
+    /// the monotone attempt counter. A claimed or failed retry cannot reuse it.
     pub async fn request_compensation_retry(
         &self,
         tenant_id: Uuid,
