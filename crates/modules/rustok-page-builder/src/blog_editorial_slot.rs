@@ -1,12 +1,53 @@
 //! Inert presentation slots for the published Blog section homepage.
 
 pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
+pub const BLOG_STORY_BYLINE_ATTRIBUTE: &str = "data-rustok-blog-story-byline";
 
 pub const BLOG_LATEST_CATEGORY_ATTRIBUTE: &str = "data-rustok-blog-latest-category";
 pub const BLOG_LATEST_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-latest-limit";
 
 pub const BLOG_FEATURED_SLUG_ATTRIBUTE: &str = "data-rustok-blog-featured-slug";
 pub const BLOG_FEATURED_SOURCE_ATTRIBUTE: &str = "data-rustok-blog-featured-source";
+
+/// Presentation only: neither the article corpus nor its publication date changes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlogStoryByline {
+    #[default]
+    Both,
+    Author,
+    Date,
+    Hidden,
+}
+
+impl BlogStoryByline {
+    pub const ALL: [Self; 4] = [Self::Both, Self::Author, Self::Date, Self::Hidden];
+
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::Both => "both",
+            Self::Author => "author",
+            Self::Date => "date",
+            Self::Hidden => "hidden",
+        }
+    }
+
+    pub fn from_attribute(value: Option<&str>) -> Self {
+        match value {
+            Some("author") => Self::Author,
+            Some("date") => Self::Date,
+            Some("hidden") => Self::Hidden,
+            _ => Self::Both,
+        }
+    }
+
+    pub const fn show_author(self) -> bool {
+        matches!(self, Self::Both | Self::Author)
+    }
+
+    pub const fn show_date(self) -> bool {
+        matches!(self, Self::Both | Self::Date)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum BlogFeaturedSource {

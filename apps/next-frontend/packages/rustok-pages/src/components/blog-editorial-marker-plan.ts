@@ -1,11 +1,11 @@
 import { defaultTreeAdapter, html, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import {
-  BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, isBlogEditorialSlot,
-  readBlogLatestLimit, type BlogEditorialPlan, type BlogEditorialSlot,
+  BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, isBlogEditorialSlot,
+  readBlogLatestLimit, readBlogStoryByline, type BlogEditorialPlan, type BlogEditorialSlot,
 } from "./blog-editorial-slots.ts";
 
 export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
-  if (!markup.toLowerCase().includes(BLOG_EDITORIAL_ATTRIBUTE)) return { slots: [], latestLimit: null, latestCategoryId: null, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredSlug: null };
+  if (!markup.toLowerCase().includes(BLOG_EDITORIAL_ATTRIBUTE)) return { slots: [], latestLimit: null, latestCategoryId: null, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredSlug: null, storyBylines: {} };
   const context = defaultTreeAdapter.createElement("div", html.NS.HTML, []);
   const fragment = parseFragment(context, markup, { scriptingEnabled: true });
   const slots = new Set<BlogEditorialSlot>();
@@ -14,6 +14,7 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
   let rootCategoriesOnly = false;
   let featuredPinnedOnly = false;
   let featuredSlug: string | null = null;
+  const storyBylines: BlogEditorialPlan["storyBylines"] = {};
   const pending: DefaultTreeAdapterTypes.ChildNode[] = [...fragment.childNodes].reverse();
   while (pending.length) {
     const node = pending.pop();
@@ -26,6 +27,10 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
         node.childNodes.every((child) => defaultTreeAdapter.isCommentNode(child) ||
           (defaultTreeAdapter.isTextNode(child) && !child.value.trim()))) {
       slots.add(marker);
+      if (marker === "featured-v1" || marker === "latest-v1") {
+        const byline = readBlogStoryByline(attr(BLOG_STORY_BYLINE_ATTRIBUTE));
+        if (byline !== "both") storyBylines[marker] = byline;
+      }
       if (marker === "featured-v1") {
         featuredPinnedOnly = attr(BLOG_FEATURED_SOURCE_ATTRIBUTE) === "pinned";
         featuredSlug = attr(BLOG_FEATURED_SLUG_ATTRIBUTE)?.trim() || null;
@@ -38,5 +43,5 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
     }
     for (let i = node.childNodes.length - 1; i >= 0; i--) pending.push(node.childNodes[i]);
   }
-  return { slots: [...slots], latestLimit, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredSlug };
+  return { slots: [...slots], latestLimit, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredSlug, storyBylines };
 }

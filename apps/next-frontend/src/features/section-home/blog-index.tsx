@@ -269,11 +269,18 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       <Suspense fallback={null}>
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
           fallback={archive} unavailable={archive}
-          blogEditorial={({ slots, latestLimit, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredSlug }) => {
+          blogEditorial={({ slots, latestLimit, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredSlug, storyBylines }) => {
             const showFeatured = slots.includes("featured-v1");
             const showCategories = slots.includes("categories-v1");
             const showLatest = slots.includes("latest-v1");
             const showSearch = slots.includes("search-v1");
+            const bylineProps = (slot: "featured-v1" | "latest-v1") => {
+              const mode = storyBylines[slot] ?? "both";
+              return {
+                showAuthor: mode === "both" || mode === "author",
+                showPublicationDate: mode === "both" || mode === "date",
+              };
+            };
             // Keep the embedded search on existing pages unless a dedicated slot was placed.
             const shared = {
               tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly, featuredPinnedOnly, featuredSlug,
@@ -281,11 +288,11 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
             };
             return {
               ...(showFeatured && { "featured-v1": <BlogEditorialSlotData {...shared}
-                section="featured" showEmbeddedSearch={!showSearch && !showLatest && !showCategories} /> }),
+                section="featured" {...bylineProps("featured-v1")} showEmbeddedSearch={!showSearch && !showLatest && !showCategories} /> }),
               ...(showCategories && { "categories-v1": <BlogEditorialSlotData {...shared}
                 section="categories" showEmbeddedSearch={!showSearch && !showLatest} /> }),
               ...(showLatest && { "latest-v1": <BlogEditorialSlotData {...shared}
-                section="latest" showEmbeddedSearch={!showSearch} /> }),
+                section="latest" {...bylineProps("latest-v1")} showEmbeddedSearch={!showSearch} /> }),
               ...(showSearch && { "search-v1": <BlogEditorialSearch indexHref={indexHref} locale={locale} /> }),
               ...(slots.includes("rss-v1") && { "rss-v1": <BlogEditorialRss locale={locale} /> }),
               ...(slots.includes("tags-v1") && {

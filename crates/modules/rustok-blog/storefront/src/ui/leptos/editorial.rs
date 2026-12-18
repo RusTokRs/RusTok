@@ -1,6 +1,6 @@
 //! Blog-owned content for the editorial sections hosted by a published Pages layout.
 use super::*;
-use crate::core::editorial::EditorialPage;
+use crate::core::editorial::{EditorialByline, EditorialPage};
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Size};
 
 /// The host supplies only admitted slot identities and the canonical Blog index.
@@ -20,6 +20,8 @@ pub fn BlogEditorialContent(
     root_categories_only: bool,
     featured_pinned_only: bool,
     featured_slug: Option<String>,
+    featured_byline: EditorialByline,
+    latest_byline: EditorialByline,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
@@ -94,7 +96,7 @@ pub fn BlogEditorialContent(
                             message.clone()
                         };
                         let content = page.featured.map(|post| view! {
-                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() featured=true />
+                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() byline=featured_byline featured=true />
                         }.into_any()).unwrap_or_else(|| view! {
                             <p class="text-sm text-muted-foreground">{featured_empty}</p>
                         }.into_any());
@@ -110,7 +112,7 @@ pub fn BlogEditorialContent(
                     let latest_view = latest.map(|slot| {
                         let empty = page.latest.is_empty();
                         let posts = page.latest.into_iter().map(|post| view! {
-                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() />
+                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() byline=latest_byline />
                         }).collect_view();
                         view! {
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
@@ -286,6 +288,7 @@ fn EditorialCard(
     locale: String,
     article_base: String,
     index_href: String,
+    byline: EditorialByline,
     #[prop(optional)] featured: bool,
 ) -> impl IntoView {
     let has_cover = featured && post.featured_image_url.is_some();
@@ -296,9 +299,11 @@ fn EditorialCard(
     let category_href = post.category_id.as_deref()
         .filter(|id| !id.is_empty())
         .map(|id| core::editorial::category_href(&index_href, id));
-    let author = post.author_profile.map(|profile| profile.display_name)
+    let author = post.author_profile
+        .filter(|_| byline.show_author)
+        .map(|profile| profile.display_name)
         .filter(|name| !name.trim().is_empty());
-    let publication_date = post.published_at.and_then(|date_time| {
+    let publication_date = post.published_at.filter(|_| byline.show_date).and_then(|date_time| {
         core::editorial::format_publication_date(&date_time, &locale)
             .map(|label| (date_time, label))
     });

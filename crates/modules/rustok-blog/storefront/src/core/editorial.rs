@@ -10,6 +10,12 @@ pub fn format_publication_date(value: &str, locale: &str) -> Option<String> {
         .ok()
 }
 
+#[derive(Clone, Copy)]
+pub struct EditorialByline {
+    pub show_author: bool,
+    pub show_date: bool,
+}
+
 #[derive(Default)]
 pub struct EditorialPage {
     pub featured: Option<BlogPostListItem>,
