@@ -324,6 +324,11 @@ impl CheckoutInventoryReservationExecutor {
                 }
                 status if status == CheckoutInventoryReservationStatus::Planned.as_str() => {}
                 status if status == CheckoutInventoryReservationStatus::Reserved.as_str() => {
+                    if reservation.order_line_item_id.is_some() {
+                        return Err(CheckoutInventoryExecutionError::Snapshot(
+                            "adopted checkout stock requires its Order cancellation disposition".into(),
+                        ));
+                    }
                     let port_context = inventory_port_context(InventoryPortContextInput {
                         tenant_id,
                         actor: actor.clone(),
@@ -344,6 +349,7 @@ impl CheckoutInventoryReservationExecutor {
                                 external_id: reservation.external_id.clone(),
                                 expected_quantity: reservation.quantity,
                                 expected_location_id: reservation.location_id,
+                                expected_line_item_id: Some(reservation.cart_line_item_id),
                             },
                         )
                         .await;

@@ -1078,6 +1078,9 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         ] {
             assert_early_guest_stock_compensation(db.clone(), phase).await;
         }
+        for checkpoint in [true, false] {
+            assert_adopted_stock_requires_order_disposition(db.clone(), checkpoint).await;
+        }
     })
     .await;
     admin
@@ -1085,6 +1088,56 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         .await
         .unwrap();
     result.unwrap();
+}
+
+struct CancellationWithoutInventoryDisposition;
+
+#[async_trait]
+impl CheckoutOrderCompensationPort for CancellationWithoutInventoryDisposition {
+    async fn compensate_checkout_order(
+        &self,
+        _context: PortContext,
+        request: CheckoutOrderCompensationRequest,
+    ) -> Result<Option<CheckoutOrderCompensationSnapshot>, PortError> {
+        Ok(Some(CheckoutOrderCompensationSnapshot {
+            order_id: request.expected_order_id.expect("fixture knows the Order"),
+            status: "cancelled".into(),
+        }))
+    }
+}
+
+async fn assert_adopted_stock_requires_order_disposition(db: DatabaseConnection, checkpoint: bool) {
+    let fixture =
+        build_fixture_on_db(db, CartFixture::GuestWithStock(stock::StockPhase::Confirmed)).await;
+    let stock = fixture.stock.as_ref().unwrap();
+    let order_line_item_id = stock.adopt(&fixture, checkpoint).await;
+    let host = fixture
+        .host
+        .clone()
+        .with_shared_value(rustok_payment::in_process_checkout_payment_compensation_port(
+            fixture.db.clone(),
+        ))
+        .with_shared_value::<Arc<dyn CheckoutOrderCompensationPort>>(Arc::new(
+            CancellationWithoutInventoryDisposition,
+        ));
+    let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "checkout_reconciliation_required", "{body}");
+    let operation = fixture.operation().await;
+    assert_eq!(operation.status, "reconciliation_required");
+    assert_eq!(closed_admission_count(&fixture).await, 0);
+    assert_eq!(
+        rustok_cart::services::CartService::new(fixture.db.clone())
+            .get_cart(operation.tenant_id, operation.cart_id)
+            .await
+            .unwrap()
+            .status,
+        "checking_out"
+    );
+    fixture.assert_order_pending().await;
+    stock
+        .assert_adopted_stock_untouched(&fixture, order_line_item_id, checkpoint)
+        .await;
 }
 
 async fn apply_checkout_retirement_migration(db: &DatabaseConnection) {

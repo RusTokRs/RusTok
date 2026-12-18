@@ -45,7 +45,11 @@ remains `planned`; there is no location, Order line, or stock-release receipt.
 The checkpoint is terminal and prevents a later allocation checkpoint. If the
 owner says allocation already occurred, Commerce instead releases that exact
 identity at its original location. Inventory checks the journal's expected
-quantity and any previously recorded location before changing stock. Only a
+quantity, any previously recorded location, and the original Cart line before
+changing stock. Once attached to an Order line, the reservation requires the
+Order cancellation disposition; a cancelled Order response alone does not
+authorize a Cart-side release. This also protects an adoption that Inventory
+committed before Commerce saved the Order-line checkpoint. Only a
 matching durable release receipt can replay with zero newly released units.
 An older terminal row without this proof stays locked for manual reconciliation;
 the original quantity must not be inferred from a zero balance. No compensation

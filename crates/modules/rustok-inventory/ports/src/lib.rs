@@ -123,6 +123,8 @@ pub struct InventoryIdentityReservationReleaseRequest {
     pub expected_quantity: i32,
     /// Exact location when the caller already has an allocation receipt.
     pub expected_location_id: Option<Uuid>,
+    /// Exact current line when release is authorized only before a handoff.
+    pub expected_line_item_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

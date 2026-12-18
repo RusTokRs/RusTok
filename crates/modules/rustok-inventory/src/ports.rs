@@ -645,6 +645,9 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         if let Some(location_id) = request.expected_location_id {
             validate_non_nil_uuid(location_id, "expected_location_id")?;
         }
+        if let Some(line_item_id) = request.expected_line_item_id {
+            validate_non_nil_uuid(line_item_id, "expected_line_item_id")?;
+        }
 
         let txn =
             self.db.begin().await.map_err(|error| {
@@ -689,6 +692,15 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
                 "reservation does not match the expected allocation or release receipt",
             )
         };
+        if request
+            .expected_line_item_id
+            .is_some_and(|line| reservation.line_item_id != Some(line))
+        {
+            return Err(PortError::conflict(
+                "inventory.release_line_binding_mismatch",
+                "reservation is no longer bound to the expected line",
+            ));
+        }
         if reservation.location_id.is_nil()
             || request
                 .expected_location_id

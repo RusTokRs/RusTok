@@ -1,4 +1,4 @@
-//! Real, pre-adoption stock for the mounted PostgreSQL compensation regression.
+//! Real Inventory and Order-line bindings for the mounted PostgreSQL compensation regressions.
 use rustok_commerce::services::{
     CheckoutInventoryReservationJournal, PlanCheckoutInventoryReservation,
 };
@@ -6,6 +6,7 @@ use rustok_inventory::entities::{
     inventory_item, inventory_level, reservation_item, stock_location,
 };
 use rustok_inventory_ports::{
+    InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
     InventoryIdentityReservationRequest, InventoryIdentityReservationRetirement,
     InventoryIdentityReservationRetirementRequest, InventoryIdentityReservationSnapshot,
     InventoryReservationIdentityPort,
@@ -318,6 +319,88 @@ pub(super) struct StockRecoveryProof {
 }
 
 impl StockRecoveryProof {
+    pub(super) async fn adopt(&self, fixture: &CompensationFixture, checkpoint: bool) -> Uuid {
+        use rustok_commerce::entities::checkout_inventory_reservation as journal;
+        let db = &fixture.db;
+        let tenant_id = fixture.operation.tenant_id;
+        let order_id = fixture.operation.order_id.unwrap();
+        let order = OrderService::new(db.clone(), support::outbox_event_bus(db))
+            .get_order(tenant_id, order_id)
+            .await
+            .unwrap();
+        let item = journal::Entity::find_by_id(self.reservation)
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap();
+        let order_line_item_id = order.line_items[0].id;
+        let context = PortContext::new(
+            tenant_id.to_string(),
+            rustok_api::PortActor::user(fixture.actor.to_string()),
+            "en",
+            "checkout-adopted-stock-compensation-test",
+        )
+        .with_idempotency_key(format!("test-adopt:{}", item.reservation_id))
+        .with_deadline(std::time::Duration::from_secs(5));
+        rustok_inventory::in_process_inventory_reservation_identity_port(
+            db.clone(),
+            support::outbox_event_bus(db),
+        )
+        .adopt_inventory_by_identity(
+            context,
+            InventoryIdentityReservationAdoptionRequest {
+                checkout_operation_id: item.checkout_operation_id,
+                cart_id: fixture.operation.cart_id,
+                order_id,
+                items: vec![InventoryIdentityReservationAdoptionItem {
+                    reservation_id: item.reservation_id,
+                    external_id: item.external_id,
+                    variant_id: item.variant_id,
+                    quantity: item.quantity,
+                    location_id: item.location_id.unwrap(),
+                    cart_line_item_id: item.cart_line_item_id,
+                    order_line_item_id,
+                }],
+            },
+        )
+        .await
+        .unwrap();
+        if checkpoint {
+            journal::ActiveModel {
+                reservation_id: Set(item.reservation_id),
+                order_line_item_id: Set(Some(order_line_item_id)),
+                ..Default::default()
+            }
+            .update(db)
+            .await
+            .unwrap();
+        }
+        order_line_item_id
+    }
+
+    pub(super) async fn assert_adopted_stock_untouched(
+        &self,
+        fixture: &CompensationFixture,
+        order_line_item_id: Uuid,
+        checkpoint: bool,
+    ) {
+        self.assert(fixture, false).await;
+        let owner_row = reservation_item::Entity::find_by_id(self.reservation)
+            .one(&fixture.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(owner_row.line_item_id, Some(order_line_item_id));
+        let saved = CheckoutInventoryReservationJournal::new(fixture.db.clone())
+            .get(fixture.operation.tenant_id, self.reservation)
+            .await
+            .unwrap();
+        assert_eq!(
+            saved.order_line_item_id,
+            checkpoint.then_some(order_line_item_id)
+        );
+    }
+
     pub(super) async fn assert(&self, fixture: &CompensationFixture, released: bool) {
         self.assert_state(fixture, released, released).await;
     }

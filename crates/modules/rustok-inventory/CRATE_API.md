@@ -59,9 +59,10 @@ commit together or not at all. No-op retries do not republish. This is not a pub
   optional line_item_id and metadata. Location is selected by the owner, not supplied by a client.
 - `InventoryReservationReleaseRequest`: variant_id, quantity, optional order_id and line_item_id.
 - `InventoryIdentityReservationReleaseRequest`: reservation_id, external_id, variant_id,
-  positive expected_quantity, optional expected_location_id. Under its item lock the owner
-  compares the original allocation before any stock change. The expected location verifies
-  a prior receipt; it never selects a new location. A matching replay returns zero newly
+  positive expected_quantity, optional expected_location_id and expected_line_item_id.
+  Under its item lock the owner compares the original allocation before any stock change.
+  The expected line prevents a stale Cart release after adoption by an Order.
+  The expected location verifies a prior receipt; it never selects a new location. A matching replay returns zero newly
   released units from the durable release receipt. A terminal row with no exact release
   proof requires reconciliation, not another stock write.
 - `InventoryIdentityReservationRetirementRequest`: reservation_id, external_id, variant_id.

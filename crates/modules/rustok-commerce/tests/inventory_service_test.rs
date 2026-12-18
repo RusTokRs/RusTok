@@ -152,6 +152,7 @@ async fn inventory_reservation_port_executes_checkout_reservation_lifecycle_agai
                 external_id,
                 expected_quantity: 3,
                 expected_location_id: Some(reservation.location_id),
+                expected_line_item_id: None,
             },
         )
         .await

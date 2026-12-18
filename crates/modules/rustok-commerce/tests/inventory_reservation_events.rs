@@ -84,6 +84,7 @@ fn release(
         external_id: request.external_id.clone(),
         expected_quantity: request.quantity,
         expected_location_id: None,
+        expected_line_item_id: request.line_item_id,
     }
 }
 

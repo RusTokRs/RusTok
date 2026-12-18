@@ -395,6 +395,7 @@ impl CheckoutCompensationService {
                                 external_id: reservation.external_id.clone(),
                                 expected_quantity: reservation.quantity,
                                 expected_location_id: reservation.location_id,
+                                expected_line_item_id: Some(reservation.cart_line_item_id),
                             },
                         )
                         .await

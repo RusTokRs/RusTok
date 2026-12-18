@@ -119,6 +119,8 @@ impl InventoryReservationIdentityDiagnostic {
         facts.quantity_present = true;
         facts.quantity_nonzero = request.expected_quantity != 0;
         facts.quantity_negative = request.expected_quantity < 0;
+        facts.line_item_id_present = request.expected_line_item_id.is_some();
+        facts.line_item_id_non_nil = request.expected_line_item_id.is_some_and(|id| !id.is_nil());
         facts
     }
 

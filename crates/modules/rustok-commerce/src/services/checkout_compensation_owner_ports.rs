@@ -252,9 +252,9 @@ impl CheckoutCompensationService {
         self.compensate_order(order_port, tenant_id, actor_id, operation)
             .await?;
 
-        // Order cancellation releases adopted reservation rows through the
-        // checkout lifecycle trigger. Any still-reserved rows are pre-adoption
-        // identities and must be released directly.
+        // Order cancellation owns the disposition of adopted reservations.
+        // Release pre-adoption identities only after Inventory independently
+        // verifies that they are still bound to their original Cart lines.
         self.release_remaining_reservations(tenant_id, operation)
             .await?;
         Ok(())
@@ -413,6 +413,11 @@ impl CheckoutCompensationService {
                     )));
                 }
             };
+            if reservation.order_line_item_id.is_some() {
+                return Err(CheckoutCompensationError::ManualReconciliation(
+                    "adopted checkout stock lacks its Order cancellation disposition".into(),
+                ));
+            }
             // The owner may have committed after Commerce planned the identity
             // but before it persisted the receipt. Release the same identity,
             // never allocate again or substitute a different reservation.
@@ -455,6 +460,7 @@ impl CheckoutCompensationService {
                         external_id: reservation.external_id.clone(),
                         expected_quantity: reservation.quantity,
                         expected_location_id: reservation.location_id,
+                        expected_line_item_id: Some(reservation.cart_line_item_id),
                     },
                 )
                 .await
@@ -632,7 +638,9 @@ fn inventory_settlement_error(
                 "inventory.reservation_not_found" | "inventory.variant_not_found"
             ) | (
                 PortErrorKind::Conflict,
-                "inventory.reservation_identity_conflict" | "inventory.release_allocation_mismatch"
+                "inventory.reservation_identity_conflict"
+                    | "inventory.release_allocation_mismatch"
+                    | "inventory.release_line_binding_mismatch"
             ) | (
                 PortErrorKind::InvariantViolation,
                 "inventory.bound_reservation_missing" | "inventory.retired_identity_has_allocation"
