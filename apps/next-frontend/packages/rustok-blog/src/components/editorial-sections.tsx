@@ -1,21 +1,21 @@
 import { getTranslations } from "@rustok/next-fluent/server";
 import Image from "next/image";
 import Link from "@/shared/locale/shopper-navigation";
-import type { BlogCategoryDirectoryEntry, BlogPostSummary } from "../api/posts";
+import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogPostSummary } from "../api/posts";
 import { blogLayoutHref } from "../utils/layout";
 
 interface EditorialProps {
   locale: string;
   indexHref: string;
-  posts: BlogPostSummary[] | null;
+  feed: BlogEditorialFeed | null;
   directory: BlogCategoryDirectoryEntry[] | null;
   latestLimit: number | null;
-  showFeatured: boolean;
-  showLatest: boolean;
-  showCategories: boolean;
+  featuredPinnedOnly: boolean;
+  featuredSlug: string | null;
+  showEmbeddedSearch: boolean;
 }
 
-async function EditorialSearch({ locale, indexHref }: Pick<EditorialProps, "locale" | "indexHref">) {
+export async function BlogEditorialSearch({ locale, indexHref }: Pick<EditorialProps, "locale" | "indexHref">) {
   const t = await getTranslations("Blog");
   return (
     <div className="my-4 flex flex-wrap items-center justify-between gap-3">
@@ -54,14 +54,18 @@ function EditorialCard({ post, locale, featured = false }: { post: BlogPostSumma
 }
 
 export async function BlogEditorialSection({
-  locale, indexHref, posts, directory, latestLimit, showFeatured, showCategories, showLatest, section,
+  locale, indexHref, feed, directory, latestLimit, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
-  const feed = posts?.slice(0, 6) ?? [];
-  const empty = <p className="text-sm text-muted-foreground">{t(posts === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
-  const search = <EditorialSearch indexHref={indexHref} locale={locale} />;
+  const empty = <p className="text-sm text-muted-foreground">{t(feed === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
+  const search = showEmbeddedSearch ? <BlogEditorialSearch indexHref={indexHref} locale={locale} /> : null;
   if (section === "featured") {
-    return <>{feed[0] ? <EditorialCard post={feed[0]} locale={locale} featured /> : empty}{!showLatest && !showCategories && search}</>;
+    const featured = feed?.featured;
+    const featuredEmpty = feed !== null && (featuredSlug || featuredPinnedOnly)
+      ? <p className="text-sm text-muted-foreground">{featuredSlug
+        ? t("editorial.manualUnavailable") : t("editorial.noPinned")}</p>
+      : empty;
+    return <>{featured ? <EditorialCard post={featured} locale={locale} featured /> : featuredEmpty}{search}</>;
   }
   if (section === "categories") {
     return <>
@@ -79,11 +83,11 @@ export async function BlogEditorialSection({
           ))}
         </ul>
       )}
-      {!showLatest && search}
+      {search}
     </>;
   }
-  const unfeatured = showFeatured ? feed.slice(1) : feed;
-  const recent = latestLimit === null ? unfeatured : unfeatured.slice(0, latestLimit);
+  const latest = feed?.latest ?? [];
+  const recent = latestLimit === null ? latest : latest.slice(0, latestLimit);
   return <>
     {search}
     {recent.length > 0 ? <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">

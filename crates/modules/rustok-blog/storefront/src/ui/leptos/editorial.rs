@@ -12,48 +12,74 @@ pub fn BlogEditorialContent(
     featured: Option<&'static str>,
     categories: Option<&'static str>,
     latest: Option<&'static str>,
+    search: Option<&'static str>,
     latest_limit: Option<usize>,
+    root_categories_only: bool,
+    featured_pinned_only: bool,
+    featured_slug: Option<String>,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
+    let search_view = search.map(|slot| view! {
+        <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
+            <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+        </div>
+    });
+    // Old pages still place the form in Latest, Categories, or Featured, in that order.
+    let embedded_search = if search.is_none() { latest.or(categories).or(featured) } else { None };
     let directory_locale = locale.clone();
     let directory_index = index_href.clone();
     let directory = categories.map(|slot| view! {
-        <EditorialDirectory marker=slot locale=directory_locale index_href=directory_index show_search=latest.is_none() />
+        <EditorialDirectory marker=slot locale=directory_locale index_href=directory_index
+            show_search=embedded_search == Some(slot) root_only=root_categories_only />
     });
     view! {
+        {search_view}
         {directory}
         <Suspense fallback=|| ()>
             {move || {
                 let locale = locale.clone();
                 let index_href = index_href.clone();
                 let article_base = article_base.clone();
+                let featured_slug = featured_slug.clone();
                 Suspend::new(async move {
-                    let (page, unavailable) = if featured.is_some() || latest.is_some() {
-                        let route = core::build_storefront_route_state(None, None);
-                        let request = core::build_storefront_fetch_request(&route, Some(locale.clone()));
-                        match transport::fetch_blog(request, 1).await {
-                            Ok(data) => (EditorialPage::from_posts(data.posts.items, featured.is_some(), latest_limit), false),
+                    let (mut page, unavailable) = if featured.is_some() || latest.is_some() {
+                        match transport::fetch_editorial_feed(
+                            &locale,
+                            rustok_blog::PublicFeaturedSelection::from_settings(
+                                featured.map(|_| featured_pinned_only), featured_slug.as_deref(),
+                            ),
+                            latest.is_some(),
+                        ).await {
+                            Ok(page) => (page, false),
                             Err(_) => (EditorialPage::default(), true),
                         }
                     } else {
                         (EditorialPage::default(), false)
                     };
+                    page.limit_latest(latest_limit);
                     let message = if unavailable {
                         t(Some(&locale), "blog.editorial.unavailable", "Blog articles are temporarily unavailable.")
                     } else {
                         t(Some(&locale), "blog.editorial.empty", "No articles have been published here yet.")
                     };
                     let featured_view = featured.map(|slot| {
+                        let featured_empty = if featured_slug.is_some() && !unavailable {
+                            t(Some(&locale), "blog.editorial.manualUnavailable", "The selected article is not available here.")
+                        } else if featured_pinned_only && !unavailable {
+                            t(Some(&locale), "blog.editorial.noPinned", "No pinned articles yet.")
+                        } else {
+                            message.clone()
+                        };
                         let content = page.featured.map(|post| view! {
                             <EditorialCard post article_base=article_base.clone() featured=true />
                         }.into_any()).unwrap_or_else(|| view! {
-                            <p class="text-sm text-muted-foreground">{message.clone()}</p>
+                            <p class="text-sm text-muted-foreground">{featured_empty}</p>
                         }.into_any());
                         view! {
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
                                 {content}
-                                {(latest.is_none() && categories.is_none()).then(|| view! {
+                                {(embedded_search == Some(slot)).then(|| view! {
                                     <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
                                 })}
                             </div>
@@ -66,7 +92,9 @@ pub fn BlogEditorialContent(
                         }).collect_view();
                         view! {
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
-                                <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                {(embedded_search == Some(slot)).then(|| view! {
+                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                })}
                                 {if empty {
                                     view! { <p class="text-sm text-muted-foreground">{message}</p> }.into_any()
                                 } else {
@@ -88,6 +116,7 @@ fn EditorialDirectory(
     locale: String,
     index_href: String,
     show_search: bool,
+    root_only: bool,
 ) -> impl IntoView {
     view! {
         <Suspense fallback=|| ()>
@@ -95,7 +124,7 @@ fn EditorialDirectory(
                 let locale = locale.clone();
                 let index_href = index_href.clone();
                 Suspend::new(async move {
-                    let content = match transport::fetch_category_directory(&locale).await {
+                    let content = match transport::fetch_category_directory(&locale, root_only).await {
                         Ok(entries) if !entries.is_empty() => {
                             let items = entries.into_iter().map(|entry| {
                                 let href = core::editorial::category_href(&index_href, &entry.id.to_string());

@@ -140,6 +140,9 @@ unrun regressions, not SQL/runtime certification or completion of Product step 8
   its ID for Cart or Order access. Unavailability cannot be treated as a guest.
 - GraphQL storefront queries and commands consume the same host-selected Customer read
   port and identity checks as REST. Embedded schemas supply a Customer owner explicitly.
+- Native checkout payment, shipping selection, refund reads, and staged completion use
+  the same selected Customer port and scoped identity check. A guest can still check out
+  without a Customer provider. A signed-in caller cannot fall back to embedded storage.
 - Route GraphQL `retryRefundProvider` to the host-selected Payment admin refund command.
   Commerce does not open the refund journal or retry through an embedded fallback.
 - Expose admin return decision-tree transport over REST (`POST /admin/orders/{id}/returns/decision`) and GraphQL (`createOrderReturnDecision`) on top of `PostOrderOrchestrationService`, so `return_only` / `refund` / `exchange` orchestration stays service-owned.

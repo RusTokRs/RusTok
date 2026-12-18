@@ -657,6 +657,10 @@ Forum-historicalQuoteUnavailable = Historical quote unavailable
 
 SectionIndex-languages = Available languages
 
+Search-siteTitle = Search the site
+Search-headerPlaceholder = Find products, articles and discussions
+Search-headerSubmit = Find
+Search-siteDescription = Search products and published content across the site.
 Search-unavailableTitle = Search is temporarily unavailable
 Search-unavailableBody = Try again in a moment.
 Search-loading = Searching…
@@ -684,4 +688,6 @@ Blog-layout-recentUnavailable = Recent articles are temporarily unavailable.
 
 Blog-editorial-categoriesEmpty = No blog categories yet.
 Blog-editorial-categoriesUnavailable = Blog categories are temporarily unavailable.
+Blog-editorial-manualUnavailable = The selected article is not available here.
+Blog-editorial-noPinned = No pinned articles yet.
 Blog-editorial-unavailable = Blog articles are temporarily unavailable.

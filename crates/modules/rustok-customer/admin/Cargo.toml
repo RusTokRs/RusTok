@@ -25,10 +25,12 @@ ssr = [
   "rustok-api/server",
   "dep:rustok-core",
   "dep:rustok-customer",
+  "dep:rustok-customer-ports",
   "dep:rustok-profiles-ports",
 ]
 
 [dependencies]
+rustok-customer-ports = { workspace = true, optional = true }
 rustok-ui-core.workspace = true
 rustok-grid.workspace = true
 rustok-grid-leptos = { workspace = true, default-features = false }

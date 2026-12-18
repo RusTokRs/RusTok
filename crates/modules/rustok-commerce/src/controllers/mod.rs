@@ -18,13 +18,14 @@ use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_payment::providers::PaymentProviderRegistry;
 use sea_orm::DatabaseConnection;
 
+#[cfg(test)]
 use crate::services::checkout_execution_admission_port;
 
 #[derive(Clone)]
 pub struct CommerceHttpRuntime {
     db: DatabaseConnection,
     cart_storefront_port: std::sync::Arc<dyn CartStorefrontPort>,
-    customer_read_port: Option<std::sync::Arc<dyn rustok_customer::CustomerReadPort>>,
+    customer_read_port: Option<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>,
     pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
     region_read_port: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
@@ -62,6 +63,7 @@ pub struct CommerceHttpRuntime {
 }
 
 impl CommerceHttpRuntime {
+    #[cfg(test)]
     pub fn in_process(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         let payment_provider_registry = PaymentProviderRegistry::with_manual_provider();
         let fulfillment_provider_registry = FulfillmentProviderRegistry::with_manual_provider();
@@ -545,7 +547,7 @@ impl CommerceHttpRuntime {
         Ok(Self {
             db: runtime.db_clone(),
             cart_storefront_port,
-            customer_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_customer::CustomerReadPort>>(),
+            customer_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
             checkout_inventory: runtime.shared_get::<rustok_inventory::InventoryCheckoutRuntime>(),
             order_compensation_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>(),

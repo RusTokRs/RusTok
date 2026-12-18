@@ -19,6 +19,7 @@ server = [
     "migrations",
     "dep:chrono",
     "dep:rustok-api",
+    "dep:rustok-customer-ports",
     "dep:rustok-profiles-ports",
     "dep:serde",
     "dep:serde_json",
@@ -30,6 +31,7 @@ server = [
 ]
 
 [dependencies]
+rustok-customer-ports = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }

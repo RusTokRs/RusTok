@@ -83,15 +83,16 @@ fn cart_input_error(
 }
 
 fn customer_error(
-    error: rustok_customer::CustomerError,
+    error: rustok_api::PortError,
     tenant_id: Uuid,
     user_id: Uuid,
     owner_operation: &'static str,
     request_context: Option<&rustok_api::RequestContext>,
 ) -> ServerFnError {
-    let error_type = std::any::type_name_of_val(&error);
     tracing::error!(
-        error_type,
+        owner_error_kind = ?error.kind,
+        owner_error_code_length = error.code.len(),
+        owner_retryable = error.retryable,
         owner = "rustok_customer",
         owner_operation,
         consumer = CART_STOREFRONT_NATIVE_OWNER,
@@ -122,30 +123,23 @@ fn customer_error(
 }
 
 pub(super) async fn resolve_storefront_customer_id(
-    db: sea_orm::DatabaseConnection,
+    host: &rustok_api::HostRuntimeContext,
     tenant_id: Uuid,
-    auth: Option<rustok_api::AuthContext>,
-    request_context: Option<&rustok_api::RequestContext>,
+    auth: Option<&rustok_api::AuthContext>,
+    request_context: &rustok_api::RequestContext,
     owner_operation: &'static str,
 ) -> Result<Option<Uuid>, ServerFnError> {
-    let Some(auth) = auth else {
-        return Ok(None);
-    };
-
-    match rustok_customer::CustomerService::new(db)
-        .get_customer_by_user(tenant_id, auth.user_id)
+    rustok_commerce::resolve_host_storefront_customer_id(host, tenant_id, request_context, auth)
         .await
-    {
-        Ok(customer) => Ok(Some(customer.id)),
-        Err(rustok_customer::CustomerError::CustomerByUserNotFound(_)) => Ok(None),
-        Err(error) => Err(customer_error(
-            error,
-            tenant_id,
-            auth.user_id,
-            owner_operation,
-            request_context,
-        )),
-    }
+        .map_err(|error| {
+            customer_error(
+                error,
+                tenant_id,
+                auth.map_or_else(Uuid::nil, |actor| actor.user_id),
+                owner_operation,
+                Some(request_context),
+            )
+        })
 }
 
 // The guarded owner already verifies guest capability before sanitizing the response.

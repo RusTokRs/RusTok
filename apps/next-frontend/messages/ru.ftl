@@ -661,6 +661,10 @@ Forum-historicalQuoteUnavailable = Историческая цитата нед�
 
 SectionIndex-languages = Доступные языки
 
+Search-siteTitle = Поиск по сайту
+Search-headerPlaceholder = Найти товары, статьи и обсуждения
+Search-headerSubmit = Найти
+Search-siteDescription = Ищите товары и опубликованные материалы по всему сайту.
 Search-unavailableTitle = Поиск временно недоступен
 Search-unavailableBody = Попробуйте ещё раз чуть позже.
 Search-loading = Идёт поиск…
@@ -688,4 +692,6 @@ Blog-layout-recentUnavailable = Недавние статьи временно �
 
 Blog-editorial-categoriesEmpty = Рубрик пока нет.
 Blog-editorial-categoriesUnavailable = Рубрики блога временно недоступны.
+Blog-editorial-manualUnavailable = Выбранная статья здесь недоступна.
+Blog-editorial-noPinned = Закреплённых статей пока нет.
 Blog-editorial-unavailable = Статьи блога временно недоступны.

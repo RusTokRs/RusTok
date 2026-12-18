@@ -19,7 +19,7 @@ use axum::http::StatusCode;
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContext};
 use rustok_cart::{CartStatus, CartStorefrontPort, CartStorefrontRepriceRequest};
-use rustok_customer::CustomerResponse;
+use rustok_customer_ports::CustomerResponse;
 
 #[cfg(test)]
 use rustok_pricing::PricingReadPort;
@@ -314,17 +314,7 @@ pub(crate) fn storefront_customer_port_context(
     request: &RequestContext,
     auth: &rustok_api::AuthContext,
 ) -> PortContext {
-    let context = PortContext::new(
-        tenant_id.to_string(),
-        auth.port_actor(),
-        &request.locale,
-        &request.correlation_id,
-    )
-    .with_deadline(std::time::Duration::from_secs(2));
-    match request.channel_slug.as_deref() {
-        Some(channel) => context.with_channel(channel),
-        None => context,
-    }
+    crate::storefront_customer::authenticated_customer_context(tenant_id, request, auth)
 }
 
 pub(crate) fn storefront_cart_port_context(

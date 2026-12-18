@@ -70,6 +70,8 @@ mod storefront_channel;
 #[cfg(feature = "server")]
 mod storefront_customer;
 #[cfg(feature = "server")]
+pub use storefront_customer::resolve_host_storefront_customer_id;
+#[cfg(feature = "server")]
 pub use storefront_channel::{admit_storefront_buyer_request, admit_storefront_cart_request};
 #[cfg(feature = "server")]
 pub mod storefront_shop_routes;

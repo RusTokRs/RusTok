@@ -9,6 +9,7 @@
  */
 
 import type { Metadata } from 'next';
+import { getTranslations } from '@rustok/next-fluent/server';
 import { storefrontGraphql } from '@/shared/lib/graphql.server';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
 import { buildRequestSeoMetadata } from '@/shared/seo/request-site.server';
@@ -24,10 +25,11 @@ interface SearchPageProps {
 
 export async function generateMetadata({
   params,
-}: {
-  params: Promise<{ locale: string }>;
-}): Promise<Metadata> {
+  searchParams,
+}: SearchPageProps): Promise<Metadata> {
   const { locale } = await params;
+  const catalog = parseProductCatalogRoute(await searchParams);
+  const t = await getTranslations('Search');
   const isRu = locale === 'ru';
   const path = '/search';
   const seoResolution = await resolveSeoPageContextForRoute({
@@ -37,10 +39,11 @@ export async function generateMetadata({
 
   return buildRequestSeoMetadata({
     locale,
-    title: isRu ? 'Поиск по каталогу | RusToK' : 'Catalog Search | RusToK',
-    description: isRu
-      ? 'Мгновенный поиск товаров, категорий и предложений с фасетной фильтрацией'
-      : 'Instant catalog search for products, categories, and offers with faceted filtering',
+    title: catalog ? (isRu ? 'Поиск по каталогу | RusToK' : 'Catalog Search | RusToK') : `${t('siteTitle')} | RusToK`,
+    description: catalog
+      ? (isRu ? 'Мгновенный поиск товаров, категорий и предложений с фасетной фильтрацией'
+        : 'Instant catalog search for products, categories, and offers with faceted filtering')
+      : t('siteDescription'),
     path,
     context: seoResolution.context,
     noindex: true,
@@ -55,6 +58,7 @@ export default async function SearchRoutePage({
   const query = await searchParams;
   const tenantSlug = getStorefrontTenantSlug();
   const catalog = parseProductCatalogRoute(query);
+  const t = await getTranslations('Search');
 
   const initialQuery =
     typeof query.q === 'string'
@@ -86,12 +90,13 @@ export default async function SearchRoutePage({
       <div className='mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 space-y-8'>
         <div className='space-y-2 border-b border-border pb-6'>
           <h1 className='text-3xl font-bold tracking-tight text-foreground sm:text-4xl'>
-            {locale === 'ru' ? 'Поиск по каталогу' : 'Catalog Search'}
+            {catalog ? t('catalogTitle') : t('siteTitle')}
           </h1>
           <p className='text-sm text-muted-foreground max-w-2xl'>
-            {locale === 'ru'
+            {catalog ? (locale === 'ru'
               ? 'Мгновенный поиск товаров, подсказки на лету, фасетная фильтрация и ранжирование.'
-              : 'Instant search across inventory, typeahead suggestions, faceted filters, and ranking.'}
+              : 'Instant search across inventory, typeahead suggestions, faceted filters, and ranking.')
+              : t('siteDescription')}
           </p>
         </div>
 

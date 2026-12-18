@@ -94,6 +94,29 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
     assert!(!slugs.contains(&"mobile-only".to_string()));
     assert!(!slugs.contains(&"draft".to_string()));
 
+    let editorial = post_service
+        .public_editorial_feed(tenant_id, "fr", Some("en"), Some("web"), crate::PublicFeaturedSelection::Automatic, true)
+        .await
+        .unwrap();
+    let mut editorial_slugs = editorial
+        .featured
+        .into_iter()
+        .chain(editorial.latest)
+        .map(|item| item.slug)
+        .collect::<Vec<_>>();
+    editorial_slugs.sort();
+    assert_eq!(editorial_slugs, ["global", "web-visible"]);
+
+    for slug in ["mobile-only", "draft", "does-not-exist", "/blog/global"] {
+        let selection = crate::PublicFeaturedSelection::ArticleSlug(slug);
+        let feed = post_service
+            .public_editorial_feed(tenant_id, "fr", Some("en"), Some("web"), selection, true)
+            .await
+            .unwrap();
+        assert!(feed.featured.is_none(), "must not substitute an article for {slug}");
+        assert_eq!(feed.latest.len(), 2);
+    }
+
     let context = PortContext::new(
         tenant_id.to_string(),
         PortActor::service("storefront"),
@@ -277,6 +300,83 @@ async fn public_visible_keyset_keeps_pinned_post_via_cursor_rank() {
         actual, expected,
         "every published post must be reached once"
     );
+}
+
+#[tokio::test]
+async fn editorial_latest_is_chronological_and_excludes_only_the_displayed_feature() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let service = PostService::new(db.clone(), event_bus);
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    seed_channel(&db, tenant_id, "web").await;
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+
+    let mut posts = Vec::new();
+    for day in 1..=8 {
+        let id = service
+            .create_post(
+                tenant_id,
+                admin.clone(),
+                CreatePostInput {
+                    command_id: Uuid::new_v4(),
+                    locale: "en".into(),
+                    title: format!("Article {day}"),
+                    content: crate::richtext::article_document_from_plain_text("Body"),
+                    excerpt: None,
+                    slug: Some(format!("article-{day}")),
+                    publish: true,
+                    tags: vec![],
+                    category_id: None,
+                    featured_image_url: None,
+                    seo_title: None,
+                    seo_description: None,
+                    channel_slugs: None,
+                    metadata: None,
+                    scheduled_at: None,
+                },
+            )
+            .await
+            .unwrap();
+        let row = blog_post::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        let mut row: blog_post::ActiveModel = row.into();
+        row.published_at = sea_orm::Set(Some(
+            chrono::DateTime::parse_from_rfc3339(&format!("2025-01-{day:02}T12:00:00Z")).unwrap(),
+        ));
+        row.update(&db).await.unwrap();
+        posts.push(id);
+    }
+    let read = |featured_selection| {
+        service.public_editorial_feed(
+            tenant_id, "en", Some("en"), Some("web"), featured_selection, true,
+        )
+    };
+    let ids = |latest: &[PostSummary]| latest.iter().map(|post| post.id).collect::<Vec<_>>();
+    let no_pin = read(crate::PublicFeaturedSelection::Pinned).await.unwrap();
+    assert!(no_pin.featured.is_none());
+    assert_eq!(ids(&no_pin.latest), posts[2..8].iter().rev().copied().collect::<Vec<_>>());
+
+    service.pin_post(tenant_id, posts[0], admin.clone()).await.unwrap();
+    let old_pinned = read(crate::PublicFeaturedSelection::Pinned).await.unwrap();
+    assert_eq!(old_pinned.featured.unwrap().id, posts[0]);
+    assert_eq!(ids(&old_pinned.latest), posts[3..8].iter().rev().copied().collect::<Vec<_>>());
+
+    let recent_only = read(crate::PublicFeaturedSelection::Omit).await.unwrap();
+    assert!(recent_only.featured.is_none());
+    assert_eq!(ids(&recent_only.latest), ids(&no_pin.latest));
+
+    let manual = read(crate::PublicFeaturedSelection::from_settings(Some(true), Some("article-7")))
+        .await
+        .unwrap();
+    assert_eq!(manual.featured.unwrap().id, posts[6]);
+    assert_eq!(ids(&manual.latest), [posts[7], posts[5], posts[4], posts[3], posts[2]]);
+
+    service.unpin_post(tenant_id, posts[0], admin.clone()).await.unwrap();
+    service.pin_post(tenant_id, posts[7], admin).await.unwrap();
+    let newest_pinned = read(crate::PublicFeaturedSelection::Automatic).await.unwrap();
+    assert_eq!(newest_pinned.featured.unwrap().id, posts[7]);
+    assert_eq!(ids(&newest_pinned.latest), posts[2..7].iter().rev().copied().collect::<Vec<_>>());
 }
 
 #[tokio::test]

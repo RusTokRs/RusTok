@@ -4,7 +4,7 @@ use rustok_api::{
 use rustok_cart::{CartStorefrontPort, CartStorefrontReadRequest};
 use rustok_channel_ports::StoredChannelAdmissionPort;
 use rustok_core::events::TransactionalEventBus;
-use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
+use rustok_customer_ports::CustomerReadPort;
 use rustok_fulfillment::ShippingOptionReadPort;
 use rustok_order::{CheckoutOrderCompensationPort, OrderReadPort, ReadOrderProjectionRequest};
 use rustok_payment::{
@@ -25,6 +25,7 @@ use uuid::Uuid;
 pub struct StorefrontCheckoutRuntime {
     db: DatabaseConnection,
     cart_storefront_port: Option<Arc<dyn CartStorefrontPort>>,
+    customer_read_port: Option<Arc<dyn CustomerReadPort>>,
     payment_cart_read_port: Option<Arc<dyn PaymentCartReadPort>>,
     payment_order_read_port: Option<Arc<dyn PaymentOrderReadPort>>,
     order_read_port: Option<Arc<dyn OrderReadPort>>,
@@ -58,6 +59,7 @@ impl StorefrontCheckoutRuntime {
             rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
         Self {
             cart_storefront_port: None,
+            customer_read_port: None,
             payment_cart_read_port: None,
             payment_order_read_port: None,
             order_read_port: None,
@@ -105,6 +107,20 @@ impl StorefrontCheckoutRuntime {
                 "Storefront Cart provider is unavailable",
             ))
         })
+    }
+
+    /// Authenticated checkout uses the Customer binding chosen by the host.
+    pub fn with_host_customer_read_port(self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.with_customer_read_port(host.shared_get::<Arc<dyn CustomerReadPort>>())
+    }
+
+    pub(crate) fn with_customer_read_port(mut self, port: Option<Arc<dyn CustomerReadPort>>) -> Self {
+        self.customer_read_port = port;
+        self
+    }
+
+    pub(crate) fn customer_read_port(&self) -> Option<&dyn CustomerReadPort> {
+        self.customer_read_port.as_deref()
     }
 
     /// Payment collection and refund reads use the same host-owned ports as REST and GraphQL.
@@ -361,7 +377,7 @@ pub async fn read_storefront_payment_collection(
     )
     .await?;
     let storefront_customer_id =
-        resolve_storefront_customer_id(runtime.db_clone(), tenant.id, auth.0.clone()).await?;
+        resolve_storefront_customer_id(runtime, tenant.id, request_context, auth.0.as_ref()).await?;
     ensure_storefront_cart_access(&cart, storefront_customer_id)?;
 
     read_reusable_payment_collection(payment, &cart, request_context, auth.0.as_ref()).await
@@ -395,15 +411,11 @@ pub async fn read_storefront_order_refunds(
         Some(channel) => actor_context.with_channel(channel),
         None => actor_context,
     };
-    let customer = in_process_customer_read_port(runtime.db_clone())
-        .read_customer_projection_by_user(
-            context.clone(),
-            CustomerUserProjectionRequest {
-                user_id: auth.user_id,
-            },
-        )
-        .await
-        .map_err(port_runtime_error)?;
+    let customer = crate::storefront_customer::read_authenticated_customer(
+        runtime.customer_read_port(), context.clone(), tenant.id, &auth,
+    )
+    .await
+    .map_err(port_runtime_error)?;
     let order = match order_read_port
         .read_order_projection(
             context.clone(),
@@ -498,7 +510,7 @@ pub async fn create_storefront_payment_collection(
     .await?;
     let auth_context = auth.0.clone();
     let storefront_customer_id =
-        resolve_storefront_customer_id(runtime.db_clone(), tenant.id, auth.0).await?;
+        resolve_storefront_customer_id(runtime, tenant.id, request_context, auth.0.as_ref()).await?;
     ensure_storefront_cart_access(&cart, storefront_customer_id)?;
     let mut pricing_context = storefront_cart_storefront_port_context(
         tenant.id,
@@ -643,7 +655,7 @@ pub async fn select_storefront_shipping_option(
     )
     .await?;
     let storefront_customer_id =
-        resolve_storefront_customer_id(runtime.db_clone(), tenant.id, auth.0).await?;
+        resolve_storefront_customer_id(runtime, tenant.id, request, auth.0.as_ref()).await?;
     ensure_storefront_cart_access(&cart, storefront_customer_id)?;
     let country_changed = command.delivery_country.is_some();
     let (region_id, country_code, locale_code, supplied_rates) =
@@ -762,37 +774,22 @@ pub async fn select_storefront_shipping_option(
 }
 
 async fn resolve_storefront_customer_id(
-    db: sea_orm::DatabaseConnection,
+    runtime: &StorefrontCheckoutRuntime,
     tenant_id: Uuid,
-    auth: Option<rustok_api::AuthContext>,
+    request: &RequestContext,
+    auth: Option<&AuthContext>,
 ) -> Result<Option<Uuid>, StorefrontCheckoutRuntimeError> {
     let Some(auth) = auth else {
         return Ok(None);
     };
-
-    match in_process_customer_read_port(db)
-        .read_customer_projection_by_user(
-            storefront_customer_port_context(tenant_id, auth.user_id),
-            CustomerUserProjectionRequest {
-                user_id: auth.user_id,
-            },
-        )
-        .await
-    {
+    let context = crate::storefront_customer::authenticated_customer_context(tenant_id, request, auth);
+    match crate::storefront_customer::read_authenticated_customer(
+        runtime.customer_read_port(), context, tenant_id, auth,
+    ).await {
         Ok(customer) => Ok(Some(customer.id)),
-        Err(error) if error.code == "customer.customer_by_user_not_found" => Ok(None),
-        Err(error) => Err(runtime_error(error.message)),
+        Err(error) if crate::storefront_customer::customer_identity_missing(&error) => Ok(None),
+        Err(error) => Err(port_runtime_error(error)),
     }
-}
-
-fn storefront_customer_port_context(tenant_id: Uuid, user_id: Uuid) -> PortContext {
-    PortContext::new(
-        tenant_id.to_string(),
-        PortActor::user(user_id.to_string()),
-        "en",
-        format!("storefront-customer:{user_id}"),
-    )
-    .with_deadline(std::time::Duration::from_secs(2))
 }
 
 fn ensure_payment_request_scope(

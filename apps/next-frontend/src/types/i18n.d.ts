@@ -74,7 +74,11 @@ export type AppMessageKey =
   | 'Blog.editorial.categoriesEmpty'
   | 'Blog-editorial-categoriesUnavailable'
   | 'Blog.editorial.categoriesUnavailable'
+  | 'Blog-editorial-manualUnavailable'
+  | 'Blog-editorial-noPinned'
   | 'Blog-editorial-unavailable'
+  | 'Blog.editorial.manualUnavailable'
+  | 'Blog.editorial.noPinned'
   | 'Blog.editorial.unavailable'
   | 'Blog-latest-subtitle'
   | 'Blog.latest.subtitle'
@@ -1212,6 +1216,14 @@ export type AppMessageKey =
   | 'Search.noResults'
   | 'Search-unavailableBody'
   | 'Search.unavailableBody'
+  | 'Search-headerPlaceholder'
+  | 'Search.headerPlaceholder'
+  | 'Search-headerSubmit'
+  | 'Search.headerSubmit'
+  | 'Search-siteDescription'
+  | 'Search.siteDescription'
+  | 'Search-siteTitle'
+  | 'Search.siteTitle'
   | 'Search-unavailableTitle'
   | 'Search.unavailableTitle'
   | 'SectionIndex-languages'
@@ -1332,7 +1344,11 @@ export interface AppMessageArgs {
   'Blog.editorial.categoriesEmpty'?: Record<string, never>;
   'Blog-editorial-categoriesUnavailable'?: Record<string, never>;
   'Blog.editorial.categoriesUnavailable'?: Record<string, never>;
+  'Blog-editorial-manualUnavailable'?: Record<string, never>;
+  'Blog-editorial-noPinned'?: Record<string, never>;
   'Blog-editorial-unavailable'?: Record<string, never>;
+  'Blog.editorial.manualUnavailable'?: Record<string, never>;
+  'Blog.editorial.noPinned'?: Record<string, never>;
   'Blog.editorial.unavailable'?: Record<string, never>;
   'Blog-latest-subtitle'?: Record<string, never>;
   'Blog.latest.subtitle'?: Record<string, never>;
@@ -2470,6 +2486,14 @@ export interface AppMessageArgs {
   'Search.noResults'?: Record<string, never>;
   'Search-unavailableBody'?: Record<string, never>;
   'Search.unavailableBody'?: Record<string, never>;
+  'Search-headerPlaceholder'?: Record<string, never>;
+  'Search.headerPlaceholder'?: Record<string, never>;
+  'Search-headerSubmit'?: Record<string, never>;
+  'Search.headerSubmit'?: Record<string, never>;
+  'Search-siteDescription'?: Record<string, never>;
+  'Search.siteDescription'?: Record<string, never>;
+  'Search-siteTitle'?: Record<string, never>;
+  'Search.siteTitle'?: Record<string, never>;
   'Search-unavailableTitle'?: Record<string, never>;
   'Search.unavailableTitle'?: Record<string, never>;
   'SectionIndex-languages'?: Record<string, never>;
@@ -2591,7 +2615,11 @@ export interface AppMessages {
   'Blog.editorial.categoriesEmpty': Record<string, never>;
   'Blog-editorial-categoriesUnavailable': Record<string, never>;
   'Blog.editorial.categoriesUnavailable': Record<string, never>;
+  'Blog-editorial-manualUnavailable': Record<string, never>;
+  'Blog-editorial-noPinned': Record<string, never>;
   'Blog-editorial-unavailable': Record<string, never>;
+  'Blog.editorial.manualUnavailable': Record<string, never>;
+  'Blog.editorial.noPinned': Record<string, never>;
   'Blog.editorial.unavailable': Record<string, never>;
   'Blog-latest-subtitle': Record<string, never>;
   'Blog.latest.subtitle': Record<string, never>;
@@ -3729,6 +3757,14 @@ export interface AppMessages {
   'Search.noResults': Record<string, never>;
   'Search-unavailableBody': Record<string, never>;
   'Search.unavailableBody': Record<string, never>;
+  'Search-headerPlaceholder': Record<string, never>;
+  'Search.headerPlaceholder': Record<string, never>;
+  'Search-headerSubmit': Record<string, never>;
+  'Search.headerSubmit': Record<string, never>;
+  'Search-siteDescription': Record<string, never>;
+  'Search.siteDescription': Record<string, never>;
+  'Search-siteTitle': Record<string, never>;
+  'Search.siteTitle': Record<string, never>;
   'Search-unavailableTitle': Record<string, never>;
   'Search.unavailableTitle': Record<string, never>;
   'SectionIndex-languages': Record<string, never>;

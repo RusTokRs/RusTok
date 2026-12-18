@@ -10,7 +10,7 @@
 - Keep customer identity separate from admin/runtime users while allowing tenant-scoped optional linkage by `user_id`.
 - Expose an optional service-level `customer -> user -> profile` bridge without collapsing the two domains.
 - Prepare a stable customer boundary for later checkout and payment flows.
-- Publish `CustomerReadPort` as the transport-neutral read-projection provider for commerce checkout and order customer snapshots.
+- Publish `CustomerReadPort` through [`rustok-customer-ports`](ports/README.md) as the transport-neutral read-projection provider for commerce checkout and order customer snapshots.
 - Publish a module-owned Leptos admin UI package in `admin/` for tenant-scoped customer operations.
 
 ## Interactions
@@ -27,7 +27,8 @@
 
 - `CustomerModule`
 - `CustomerService`
-- `CustomerReadPort`
+- `rustok_customer_ports::CustomerReadPort`
+- `rustok_customer::in_process_customer_read_port` (embedded host composition)
 - `rustok-customer-admin`
 - `dto::*`
 - `entities::*`

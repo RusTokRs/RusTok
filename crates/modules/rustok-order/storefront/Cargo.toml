@@ -18,7 +18,6 @@ hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]
 ssr = [
     "leptos/ssr",
     "rustok-auth-ui/ssr",
-    "dep:rustok-customer",
     "dep:rustok-order",
     "dep:leptos_axum",
     "dep:rustok-commerce",
@@ -39,7 +38,6 @@ leptos_axum = { workspace = true, optional = true }
 rustok-api.workspace = true
 rustok-commerce = { workspace = true, optional = true, features = ["server"] }
 rustok-core = { workspace = true, optional = true }
-rustok-customer = { workspace = true, optional = true, features = ["server"] }
 rustok-order = { workspace = true, optional = true, features = ["server"] }
 rustok-payment = { workspace = true, optional = true }
 rustok-product = { workspace = true, optional = true }

@@ -137,7 +137,7 @@ for (const marker of [
 ]) requireText(safeSource, marker, `${paths.safeSource}: mounted customer shim`);
 
 for (const marker of [
-  'use ::rustok_customer::CustomerResponse;',
+  'use ::rustok_customer_ports::CustomerResponse;',
   'crate::graphql_runtime::storefront_customer_context(ctx, tenant_id, auth)',
   'crate::graphql_runtime::read_storefront_customer(ctx, context, tenant_id, auth)',
   '.map_err(Into::into)',
@@ -210,9 +210,10 @@ for (const marker of [
 
 const graphqlRuntime = read('crates/modules/rustok-commerce/src/graphql_runtime.rs');
 const identity = read('crates/modules/rustok-commerce/src/storefront_customer.rs');
-const selectedIdentity = functionBody(graphqlRuntime, 'read_storefront_customer');
+const selectedIdentity = functionBody(graphqlRuntime, 'selected_customer_read_port');
+requireText(functionBody(graphqlRuntime, 'read_storefront_customer'), 'selected_customer_read_port(ctx)', 'GraphQL identity uses the selected binding');
 requireText(selectedIdentity, 'Some(runtime) => runtime.customer_read_port.clone()', 'mounted Customer owner is authoritative');
-requireText(selectedIdentity, 'inputs.shared_get::<Arc<dyn rustok_customer::CustomerReadPort>>()', 'detached Customer supplied explicitly');
+requireText(selectedIdentity, 'inputs.shared_get::<Arc<dyn rustok_customer_ports::CustomerReadPort>>()', 'detached Customer supplied explicitly');
 forbidText(selectedIdentity, 'in_process_customer_read_port', 'no local Customer fallback');
 for (const marker of ['customer.tenant_id != tenant_id', 'customer.user_id != Some(auth.user_id)', 'customer.id.is_nil()']) {
   requireText(identity, marker, 'shared identity projection scope');

@@ -203,10 +203,15 @@ async fn public_directory_includes_all_tenant_categories_without_posts_or_settin
     )
     .await;
 
-    let directory = service.public_directory(tenant_id, "ar").await.unwrap();
+    let directory = service.public_directory(tenant_id, "ar", false).await.unwrap();
     assert_eq!(
         directory.iter().map(|entry| entry.id).collect::<Vec<_>>(),
         expected
+    );
+    let roots = service.public_directory(tenant_id, "ar", true).await.unwrap();
+    assert_eq!(
+        roots.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+        expected.into_iter().filter(|id| *id != child).collect::<Vec<_>>(),
     );
     assert_eq!(directory[1].name, "Child");
     assert!(directory.iter().all(|entry| entry.effective_locale == "en"));

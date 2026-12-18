@@ -45,7 +45,7 @@
   so when the post is outside what loaded. The topic page therefore lives at the owner's canonical
   prefix `src/app/[locale]/forum/t/[...slug]`: the owner publishes that path in search documents, SEO
   targets and canonical redirects, so mounting it under `modules/` instead 404s every such link.
-- Composes search storefront controls through host-owned `src/features/search`: product-owned catalog metadata is loaded via `packages/rustok-product` and passed to the search package as safe option props with the route locale.
+- Composes search storefront controls through host-owned `src/features/search`: product-owned catalog metadata is loaded via `packages/rustok-product` and passed to the search package as safe option props with the route locale. The locale layout exposes a site-wide header search only when Search is enabled. Its native GET submits `q` to the general search route, not the product catalog or a Page Builder blog block. Existing catalog links retain their explicit `scope=catalog`.
 - `packages/rustok-pages` (`@rustok/pages-frontend`) renders published Page Builder landings directly with scoped CSS and sanitized HTML. `FlyActionBridge` confines host actions to the landing, requests Cart controls only when enabled and navigates purchases to the Product buyer instead of calling `addItem` without a quote. Refreshed enabled-module props take effect before child components commit; a new authoritative prop also resets local overrides even when its values are unchanged. The [package contract](packages/rustok-pages/README.md#shared-purchase-handoff) describes the shared Next/Leptos payload. The Pages route is `src/app/[locale]/pages/[slug]/page.tsx`.
 
 ## Fly browser checks

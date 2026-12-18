@@ -26,6 +26,8 @@ export function verifyCustomerFbaNoCompile() {
   const runtimeSmoke = readJson(runtimeSmokePath);
   const libSource = read('crates/modules/rustok-customer/src/lib.rs');
   const portSource = read('crates/modules/rustok-customer/src/ports.rs');
+  const publicPortSource = read('crates/modules/rustok-customer/ports/src/lib.rs');
+  const publicPortCargo = read('crates/modules/rustok-customer/ports/Cargo.toml');
   const wrapperSource = read('crates/modules/rustok-customer/src/read_context.rs');
   const cargo = read('crates/modules/rustok-customer/Cargo.toml');
   const manifest = read('crates/modules/rustok-customer/rustok-module.toml');
@@ -35,7 +37,8 @@ export function verifyCustomerFbaNoCompile() {
   const centralRegistry = read('docs/modules/registry.md');
   const commerceCustomerConsumers = [
     'crates/modules/rustok-commerce/src/graphql/mutations/helpers.rs',
-    'crates/modules/rustok-commerce/src/graphql/query.rs',
+    'crates/modules/rustok-commerce/src/controllers/mod.rs',
+    'crates/modules/rustok-commerce/src/storefront_customer.rs',
     'crates/modules/rustok-commerce/src/controllers/store/mod.rs',
     'crates/modules/rustok-commerce/src/controllers/store/orders.rs',
     'crates/modules/rustok-commerce/src/storefront_checkout_runtime.rs',
@@ -56,11 +59,12 @@ export function verifyCustomerFbaNoCompile() {
   if (identities.length !== 1 || identities[0][1] !== currentEcommerceContractId('customer') ||
       /^[ \t]*contract_version\s*=/m.test(provider)) fail('customer manifest contract identity drift');
   if (!centralRegistry.includes('| `customer` |') || !centralRegistry.includes(registryPath)) fail('central readiness board must reference customer FBA registry');
-  if (!portSource.includes('trait CustomerReadPort')) fail('CustomerReadPort trait missing');
+  if (!publicPortSource.includes('trait CustomerReadPort') || portSource.includes('trait CustomerReadPort')) fail('CustomerReadPort must be declared only in rustok-customer-ports');
+  if (/^\s*(rustok-customer|rustok-core|sea-orm)[.\s=]/m.test(publicPortCargo)) fail('Customer ports package must not depend on an engine or storage');
   if (!portSource.includes('require_customer_read_policy(&context, owner_operation)?;')) fail('CustomerReadPort operations must use the shared read-policy helper');
   if (!/context\s*\.require_policy\(PortCallPolicy::read\(\)\)/.test(portSource)) fail('CustomerReadPort helper must enforce read policy');
-  if (!libSource.includes('pub mod ports;') || !libSource.includes('mod read_context;')) fail('customer crate must retain ports and compose the root context wrapper');
-  if (!libSource.includes('pub use ports::{') || !libSource.includes('CustomerReadPort,')) fail('customer crate must export read contracts from ports');
+  if (!libSource.includes('mod ports;') || libSource.includes('pub mod ports;') || !libSource.includes('mod read_context;')) fail('customer crate must keep provider implementation internal and compose the root context wrapper');
+  if (!portSource.includes('use rustok_customer_ports::{')) fail('embedded Customer must implement the public read contract');
   if (!libSource.includes('pub use read_context::{InProcessCustomerReadPort, in_process_customer_read_port};')) fail('customer root factory must use the context wrapper');
   if (!wrapperSource.includes('impl CustomerReadPort for InProcessCustomerReadPort')) fail('customer root wrapper must implement CustomerReadPort');
   if (!wrapperSource.includes('CustomerReadPort::read_customer_projection(&self.inner, context, request).await')) fail('customer wrapper must delegate customer-id reads');
@@ -69,7 +73,7 @@ export function verifyCustomerFbaNoCompile() {
   if (!wrapperSource.includes('CustomerReadPort::list_profile_enrichment(&self.inner, context, request).await')) fail('customer wrapper must delegate profile enrichment reads');
 
   for (const operation of ['read_customer_projection', 'read_customer_projection_by_user', 'list_customer_projections', 'list_profile_enrichment']) {
-    if (!portSource.includes(`${operation}(`)) fail(`CustomerReadPort missing ${operation}`);
+    if (!publicPortSource.includes(`${operation}(`) || !portSource.includes(`${operation}(`)) fail(`CustomerReadPort missing ${operation}`);
     if (!registry.ports?.[0]?.operations?.includes(operation)) fail(`registry missing ${operation}`);
     if (!staticEvidence.cases?.some((entry) => entry.operation === operation)) fail(`static evidence missing ${operation}`);
     if (!runtimeSmoke.covered_operations?.includes(operation)) fail(`runtime smoke missing ${operation}`);

@@ -2669,8 +2669,8 @@ impl From<crate::controllers::admin::AdminOrderDetailResponse> for GqlAdminOrder
     }
 }
 
-impl From<rustok_customer::dto::CustomerResponse> for GqlCustomer {
-    fn from(value: rustok_customer::dto::CustomerResponse) -> Self {
+impl From<rustok_customer_ports::CustomerResponse> for GqlCustomer {
+    fn from(value: rustok_customer_ports::CustomerResponse) -> Self {
         Self {
             id: value.id,
             tenant_id: value.tenant_id,

@@ -11,7 +11,7 @@ The canonical root `InProcessCustomerReadPort` retains actionable diagnostics fo
 - `list_customer_projections`;
 - `list_profile_enrichment`.
 
-The module-path factory under `rustok_customer::ports` remains an explicit compatibility path. Root construction continues through `in_process_customer_read_port` and the canonical wrapper.
+The embedded host constructs the provider through `in_process_customer_read_port`; consumers use `rustok-customer-ports`.
 
 ## Bounded context shape
 
@@ -55,7 +55,7 @@ The same delegated `PortError` is returned unchanged.
 This source slice does not change:
 
 - the `CustomerReadPort` trait or request/response DTOs;
-- root or compatibility factory names;
+- the root factory name;
 - owner read-policy admission and deadline semantics;
 - tenant parsing, list validation, tenant isolation, or profile enrichment;
 - `CustomerService` queries and DTO construction;
@@ -70,6 +70,6 @@ This source slice does not change:
 - `crates/modules/rustok-customer/contracts/evidence/customer-read-diagnostic-safety-source.json`;
 - `crates/modules/rustok-customer/contracts/evidence/customer-read-diagnostic-safety-source-review.json`.
 
-Direct compatibility-path callers, customer write adapters, consumer-side transport mappers, profile transports, and runtime/remote evidence remain separate work. The broader ecommerce correlation-safe mapper cleanup remains open.
+Customer write adapters, consumer-side transport mappers, profile transports, and runtime/remote evidence remain separate work. The broader ecommerce correlation-safe mapper cleanup remains open.
 
 No test, Node verifier, Cargo command, formatter, workflow, CI, or mounted runtime target was executed for this source slice.

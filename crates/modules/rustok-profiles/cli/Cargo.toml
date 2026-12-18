@@ -18,6 +18,7 @@ rustok-auth.workspace = true
 rustok-cli-core.workspace = true
 rustok-core.workspace = true
 rustok-customer.workspace = true
+rustok-customer-ports.workspace = true
 rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-publisher"] }
 rustok-profiles = { workspace = true, features = ["server"] }
 rustok-runtime.workspace = true

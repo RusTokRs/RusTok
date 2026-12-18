@@ -202,12 +202,13 @@ impl CategoryService {
         Ok((items, total))
     }
 
-    /// Complete, bounded navigation projection for the admitted public Blog storefront.
+    /// Bounded public navigation in taxonomy order, optionally restricted to roots.
     /// Transports own tenant/channel admission before calling the public category owner.
     pub async fn public_directory(
         &self,
         tenant_id: Uuid,
         locale: &str,
+        root_only: bool,
     ) -> BlogResult<Vec<BlogCategoryDirectoryEntry>> {
         if tenant_id.is_nil() {
             return Err(BlogError::validation("Tenant ID must not be nil"));
@@ -225,6 +226,7 @@ impl CategoryService {
             .await
             .map(|rows| {
                 rows.into_iter()
+                    .filter(|(_, copy)| !root_only || copy.parent_id.is_none())
                     .map(|(category, copy)| BlogCategoryDirectoryEntry {
                         id: category.id,
                         name: copy.name,

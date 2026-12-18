@@ -40,7 +40,8 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-customer"))]
     let host = {
-        use rustok_customer::{CustomerReadPort, in_process_customer_read_port};
+        use rustok_customer::in_process_customer_read_port;
+        use rustok_customer_ports::CustomerReadPort;
         use std::sync::Arc;
 
         let port = host

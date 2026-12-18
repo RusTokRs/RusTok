@@ -124,7 +124,7 @@ mod marketplace_financial;
             rustok_cart::dto::CartResponse,
             rustok_cart::dto::CartLineItemResponse,
             rustok_region::dto::RegionResponse,
-            rustok_customer::dto::CustomerResponse,
+            rustok_customer_ports::CustomerResponse,
             rustok_fulfillment::dto::ShippingOptionResponse,
             rustok_payment::dto::PaymentCollectionResponse,
             rustok_payment::dto::PaymentResponse,

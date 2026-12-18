@@ -465,6 +465,67 @@ impl PostService {
         Ok(PublicPostPage { items, next_cursor })
     }
 
+    /// Public homepage cards. The feature uses an explicit public slug or the
+    /// owner's pinned-first rank; the recent window is ordered before LIMIT by the
+    /// original publication timestamp and ID. No archive cursor is involved.
+    pub async fn public_editorial_feed(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        channel_slug: Option<&str>,
+        featured_selection: crate::PublicFeaturedSelection<'_>,
+        include_latest: bool,
+    ) -> BlogResult<crate::PublicEditorialFeed> {
+        if tenant_id.is_nil() {
+            return Err(BlogError::validation("Tenant ID must not be nil"));
+        }
+        let locale = normalize_locale(locale)?;
+        let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        if !self.channel_is_public_visible(tenant_id, channel_slug).await? {
+            return Ok(crate::PublicEditorialFeed::default());
+        }
+        let base = apply_public_post_channel_filter(published_listing(tenant_id), tenant_id, channel_slug);
+        use crate::PublicFeaturedSelection;
+        let feature_query = match featured_selection {
+            PublicFeaturedSelection::Omit => None,
+            PublicFeaturedSelection::Automatic => Some(order_public_post_list(base.clone())),
+            PublicFeaturedSelection::Pinned => Some(order_public_post_list(
+                base.clone().filter(blog_post::Column::IsPinned.eq(true)),
+            )),
+            PublicFeaturedSelection::ArticleSlug(slug) => {
+                // Manual references are exact, canonical post slugs, not hrefs.
+                // An invalid or unavailable selection never falls back to another story.
+                (!slug.is_empty() && slug.len() <= 255 && normalize_slug(slug) == slug)
+                    .then(|| base.clone().filter(blog_post::Column::Slug.eq(slug)))
+            }
+        };
+        let featured = if let Some(select) = feature_query {
+            let rows = select.limit(1).all(&self.db).await?;
+            self.summarize_posts(
+                tenant_id, rows, locale.clone(), fallback_locale.clone(), true, channel_slug,
+            )
+            .await?
+            .into_iter()
+            .next()
+            .filter(|post| featured_selection != PublicFeaturedSelection::Pinned || post.is_pinned)
+        } else {
+            None
+        };
+        let latest = if include_latest {
+            let (select, limit) = match featured.as_ref() {
+                Some(post) => (base.filter(blog_post::Column::Id.ne(post.id)), 5),
+                None => (base, 6),
+            };
+            let rows = order_published_post_scan(select).limit(limit).all(&self.db).await?;
+            self.summarize_posts(tenant_id, rows, locale, fallback_locale, true, channel_slug)
+                .await?
+        } else {
+            Vec::new()
+        };
+        Ok(crate::PublicEditorialFeed { featured, latest })
+    }
+
     /// Newest public posts for a tenant-wide audience. Channel-targeted posts
     /// are ineligible because the consumer has no channel context. Unlike the
     /// storefront list, a digest ignores the mutable pin order.

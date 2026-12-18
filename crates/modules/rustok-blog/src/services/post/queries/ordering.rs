@@ -4,7 +4,7 @@ use crate::dto::PublishedPostCursor;
 use crate::entities::blog_post;
 use crate::error::{BlogError, BlogResult};
 
-/// The one ordering of every public Blog post list:
+/// Pinned-first ordering of the public archive and the featured card:
 /// `is_pinned DESC, pinned_at DESC NULLS LAST, published_at DESC, id DESC`.
 ///
 /// It is expressed as a column order with explicit NULL placement, not as an
@@ -79,8 +79,8 @@ pub(crate) fn public_post_after_condition(after: &PublishedPostCursor) -> Condit
     )
 }
 
-/// Ordering of the published corpus for **projections** (Search ingestion,
-/// bulk scans): `published_at DESC, id DESC`.
+/// Chronological publication ordering for projections and recent-post reads:
+/// `published_at DESC, id DESC`.
 ///
 /// Deliberately not [`order_public_post_list`]: that ordering leads with
 /// `is_pinned`/`pinned_at`, which are *mutable presentation state* — `pin_post`

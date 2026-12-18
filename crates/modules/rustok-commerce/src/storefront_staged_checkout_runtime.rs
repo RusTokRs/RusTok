@@ -3,7 +3,6 @@ use rustok_api::{
     RequestContext, TenantContext,
 };
 use rustok_cart::{UpdateCartContextInput, admit_in_process_storefront_checkout_cart};
-use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 use rustok_payment::providers::PaymentProviderRegistry;
 use std::{sync::Arc, time::Duration};
 use thiserror::Error;
@@ -242,7 +241,7 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
     if checkout_input.region_id.is_none() {
         checkout_input.region_id = cart.region_id;
     }
-    let customer_id = resolve_customer_id(runtime, tenant_id, auth.as_ref()).await?;
+    let customer_id = resolve_customer_id(runtime, tenant_id, request_context, auth.as_ref()).await?;
     if cart.customer_id.is_some() && cart.customer_id != customer_id {
         if auth.is_none() {
             return Err(StorefrontStagedCheckoutRuntimeError::AuthenticationRequired);
@@ -347,29 +346,18 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
 async fn resolve_customer_id(
     runtime: &StorefrontCheckoutRuntime,
     tenant_id: Uuid,
+    request: &RequestContext,
     auth: Option<&AuthContext>,
 ) -> Result<Option<Uuid>, StorefrontStagedCheckoutRuntimeError> {
     let Some(auth) = auth else {
         return Ok(None);
     };
-    let context = PortContext::new(
-        tenant_id.to_string(),
-        PortActor::user(auth.user_id.to_string()),
-        rustok_api::PLATFORM_FALLBACK_LOCALE,
-        format!("storefront-checkout:customer:{}", auth.user_id),
-    )
-    .with_deadline(Duration::from_secs(2));
-    match in_process_customer_read_port(runtime.db_clone())
-        .read_customer_projection_by_user(
-            context.clone(),
-            CustomerUserProjectionRequest {
-                user_id: auth.user_id,
-            },
-        )
-        .await
-    {
+    let context = crate::storefront_customer::authenticated_customer_context(tenant_id, request, auth);
+    match crate::storefront_customer::read_authenticated_customer(
+        runtime.customer_read_port(), context.clone(), tenant_id, auth,
+    ).await {
         Ok(customer) => Ok(Some(customer.id)),
-        Err(error) if error.code == "customer.customer_by_user_not_found" => Ok(None),
+        Err(error) if crate::storefront_customer::customer_identity_missing(&error) => Ok(None),
         Err(error) => Err(map_owner_port_error(
             &context,
             STOREFRONT_STAGED_CHECKOUT_CUSTOMER_OWNER,

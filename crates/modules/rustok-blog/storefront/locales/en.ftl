@@ -102,6 +102,8 @@ blog-layout-recentUnavailable = Recent articles are temporarily unavailable.
 blog-layout-back = Back to all articles
 
 blog-editorial-empty = No articles have been published here yet.
+blog-editorial-manualUnavailable = The selected article is not available here.
+blog-editorial-noPinned = No pinned articles yet.
 blog-editorial-unavailable = Blog articles are temporarily unavailable.
 blog-editorial-search = Search
 

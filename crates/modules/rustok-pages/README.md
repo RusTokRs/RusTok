@@ -431,14 +431,34 @@ sections link there. Installations without Channels use the Blog module’s
 To add the same sections to an existing page, open the **Editorial Blog**
 category in the Fly block palette. It is available when Blog is enabled for
 the tenant. Both insertion and drag-and-drop create complete editable sections.
+Add **Search the blog** to position the search form and archive link independently.
+If this block is present, the other editorial sections do not repeat the form.
+Pages without it keep the existing embedded form. Search results stay on the
+standard Blog archive, and a search-only page does not request articles or categories.
+Set **Editor’s pick** to **Automatic** or **Pinned only**. Automatic uses the
+first published article in the Blog feed; pinned only shows it only if Blog
+marks it as pinned. To choose a specific published article, save its slug (the
+last segment of its article URL) in the same panel. The manual selection
+overrides both modes without changing pin state or the archive. Clear the
+field and save to restore the chosen mode. If the selected article is not
+public on the current channel, it is not replaced with another article.
+When no feature is available in manual or pinned-only mode, the block shows an
+empty message and does not reserve a card from **Latest articles**.
 Set the size of **Latest articles** in the inspector: Automatic or a maximum of
 1–5 articles. Automatic keeps the existing six-post feed behavior, with one
-article reserved when a featured story is shown.
+article reserved when a featured story is shown. In **Blog categories
+settings**, choose **All levels** (the default for existing pages) or
+**Top-level only**. Publish the page to apply the inspector settings. The
+category depth does not affect the archive or its filters.
 
-The starter stores no Blog posts or category snapshots. Its story slots use
-the first page of published Blog content and honor Blog’s pinned-first ranking.
-The category slot reads the complete, tenant-scoped public Blog directory in
-taxonomy order, including categories with no posts. Category reads are
+The starter stores no Blog posts or category snapshots. **Editor’s pick** uses
+the public Blog ranking. **Latest articles** is ordered by first publication date
+(newest first) regardless of pins. If **Editor’s pick** is present, its story is
+not repeated in **Latest articles**. The standard archive keeps its pinned-first
+order and existing pagination.
+The category slot reads the tenant-scoped public Blog directory in taxonomy
+order, including categories with no posts, optionally restricted to root
+categories. Category reads are
 independent of the story slots. Sections are independently removable. If the
 same slot occurs more than once, only the first valid empty slot is rendered.
 The existing admin Blog widget preview remains a separate authenticated path;

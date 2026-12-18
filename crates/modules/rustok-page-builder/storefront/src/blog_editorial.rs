@@ -2,7 +2,9 @@
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_EDITORIAL_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
+    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE,
+    BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BlogCategoryDepth,
+    BlogFeaturedSource,
 };
 
 pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogLatestLimit};
@@ -11,6 +13,9 @@ pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogLatest
 pub struct BlogEditorialPlan {
     pub slots: Vec<BlogEditorialSlot>,
     pub latest_limit: BlogLatestLimit,
+    pub category_depth: BlogCategoryDepth,
+    pub featured_source: BlogFeaturedSource,
+    pub featured_slug: Option<String>,
 }
 
 pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
@@ -58,9 +63,25 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                 && super::published_slot::empty_slot(&node)
             {
                 plan.slots.push(slot);
-                if slot == BlogEditorialSlot::Latest {
-                    plan.latest_limit =
-                        BlogLatestLimit::from_attribute(attr(BLOG_LATEST_LIMIT_ATTRIBUTE));
+                match slot {
+                    BlogEditorialSlot::Latest => {
+                        plan.latest_limit =
+                            BlogLatestLimit::from_attribute(attr(BLOG_LATEST_LIMIT_ATTRIBUTE));
+                    }
+                    BlogEditorialSlot::Categories => {
+                        plan.category_depth =
+                            BlogCategoryDepth::from_attribute(attr(BLOG_CATEGORY_DEPTH_ATTRIBUTE));
+                    }
+                    BlogEditorialSlot::Featured => {
+                        plan.featured_source = BlogFeaturedSource::from_attribute(attr(
+                            BLOG_FEATURED_SOURCE_ATTRIBUTE,
+                        ));
+                        plan.featured_slug = attr(BLOG_FEATURED_SLUG_ATTRIBUTE)
+                            .map(str::trim)
+                            .filter(|slug| !slug.is_empty())
+                            .map(str::to_owned);
+                    }
+                    BlogEditorialSlot::Search => {}
                 }
             }
         }
@@ -89,9 +110,63 @@ mod tests {
             BlogEditorialPlan {
                 slots: vec![BlogEditorialSlot::Categories, BlogEditorialSlot::Featured],
                 latest_limit: BlogLatestLimit::Auto,
+                category_depth: BlogCategoryDepth::All,
+                featured_source: BlogFeaturedSource::Auto,
+                featured_slug: None,
             }
         );
     }
+    #[test]
+    fn a_search_only_artifact_needs_one_real_empty_slot() {
+        let plan = discover_blog_editorial_slots(
+            r#"
+            <template><div data-rustok-blog-editorial="search-v1"></div></template>
+            <section data-rustok-page-builder-storefront>
+              <div data-rustok-blog-editorial="search-v1"></div>
+            </section>
+            <div data-rustok-blog-editorial="search-v1">static content</div>
+            <div data-rustok-blog-editorial="search-v1"></div>
+            <div data-rustok-blog-editorial="search-v1"></div>
+        "#,
+        );
+        assert_eq!(plan.slots, [BlogEditorialSlot::Search]);
+    }
+
+    #[test]
+    fn first_live_featured_slot_owns_the_source() {
+        let plan = discover_blog_editorial_slots(
+            r#"
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="auto">not empty</div>
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="pinned" data-rustok-blog-featured-slug=" chosen-article "></div>
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="auto" data-rustok-blog-featured-slug="ignore-duplicate"></div>
+        "#,
+        );
+        assert_eq!(plan.featured_source, BlogFeaturedSource::Pinned);
+        assert_eq!(plan.featured_slug.as_deref(), Some("chosen-article"));
+        let plan = discover_blog_editorial_slots(
+            r#"<div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="unknown"></div>"#,
+        );
+        assert_eq!(plan.featured_source, BlogFeaturedSource::Auto);
+        assert_eq!(plan.featured_slug, None);
+    }
+
+    #[test]
+    fn first_live_category_slot_owns_the_depth() {
+        let plan = discover_blog_editorial_slots(
+            r#"
+            <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="all">not empty</div>
+            <div data-rustok-blog-editorial="latest-v1" data-rustok-blog-category-depth="all"></div>
+            <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="roots"></div>
+            <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="all"></div>
+        "#,
+        );
+        assert_eq!(plan.category_depth, BlogCategoryDepth::Roots);
+        let plan = discover_blog_editorial_slots(
+            r#"<div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="invalid"></div>"#,
+        );
+        assert_eq!(plan.category_depth, BlogCategoryDepth::All);
+    }
+
     #[test]
     fn first_live_latest_slot_owns_the_limit_with_safe_defaults() {
         let plan = discover_blog_editorial_slots(

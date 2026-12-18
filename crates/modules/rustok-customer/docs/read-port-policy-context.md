@@ -42,7 +42,7 @@ Canonical root construction separately uses `InProcessCustomerReadPort` to retai
 
 The wrapper classifies only exact stable `operation + code + message` outcomes and returns the same delegated `PortError` unchanged. Its contract is documented in [`read-local-context.md`](./read-local-context.md).
 
-Policy rejection occurs before owner delegation. Covered local outcomes occur after the unchanged persistent implementation returns. Direct callers of the compatibility factory under `rustok_customer::ports` do not pass through the root wrapper, but they still use the bounded owner policy helper.
+Policy rejection occurs before owner delegation. Covered local outcomes occur after the unchanged persistent implementation returns.
 
 ## Preserved contracts
 
@@ -65,6 +65,6 @@ The source contract is guarded by:
 - `crates/modules/rustok-customer/contracts/evidence/customer-read-diagnostic-safety-source.json`;
 - `crates/modules/rustok-customer/contracts/evidence/customer-read-diagnostic-safety-source-review.json`.
 
-Direct compatibility callers, consumer-side transport mappings, customer writes, profile transports, compile/runtime traces, restart behavior, and remote-profile execution remain open. The wider ecommerce correlation-safe mapper cleanup also remains open.
+Consumer-side transport mappings, customer writes, profile transports, compile/runtime traces, restart behavior, and remote-profile execution remain open. The wider ecommerce correlation-safe mapper cleanup also remains open.
 
 No test, Node verifier, Cargo command, formatter, workflow, CI, or mounted runtime target was executed for this source slice.

@@ -178,6 +178,7 @@ async fn persist_delivery_context(
             shipping_option_read_runtime.shipping_option_read_port(),
         )
         .with_host_stored_channel_admission(Some(&runtime_ctx))
+        .with_host_customer_read_port(&runtime_ctx)
         .with_host_cart_storefront_port(&runtime_ctx)
         .with_host_pricing_read_port(&runtime_ctx);
     let tenant = leptos_axum::extract::<rustok_api::TenantContext>()

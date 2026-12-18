@@ -5,10 +5,10 @@ use rustok_customer::dto::{
     CreateCustomerInput, ListCustomersInput, ProfileEnrichment, UpdateCustomerInput,
 };
 use rustok_customer::error::CustomerError;
-use rustok_customer::ports::{
+use rustok_customer::services::CustomerService;
+use rustok_customer_ports::{
     CustomerListProjectionRequest, CustomerProjectionRequest, CustomerReadPort,
 };
-use rustok_customer::services::CustomerService;
 use rustok_outbox::SysEventsMigration;
 use rustok_profiles::ProfilePresentationService;
 use rustok_profiles::dto::{ProfileVisibility, UpsertProfileInput};

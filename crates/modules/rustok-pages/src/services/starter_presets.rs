@@ -768,13 +768,14 @@ mod tests {
             .unwrap();
         let html = &artifact.pages[0].body_html;
         let mut previous = 0;
-        for slot in BlogEditorialSlot::ALL {
+        for slot in [BlogEditorialSlot::Featured, BlogEditorialSlot::Categories, BlogEditorialSlot::Latest] {
             let marker = format!(r#"{BLOG_EDITORIAL_ATTRIBUTE}="{}""#, slot.marker());
             assert_eq!(html.matches(&marker).count(), 1, "{html}");
             let current = html.find(&marker).unwrap();
             assert!(current > previous, "{html}");
             previous = current;
         }
+        assert!(!html.contains(BlogEditorialSlot::Search.marker()));
         assert!(!html.contains("data-rustok-blog-editorial-source"));
     }
 

@@ -11,6 +11,7 @@ const root = configuredRoot
 const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8');
 
 const controller = read('crates/modules/rustok-commerce/src/controllers/store/orders.rs');
+const nativeOrder = read('crates/modules/rustok-order/storefront/src/transport/native_server_adapter/server_functions.rs');
 const orderCommand = read('crates/modules/rustok-order/src/post_order_command.rs');
 const paymentOrderRead = read('crates/modules/rustok-payment/src/order_read.rs');
 const webErrors = read('crates/libs/rustok-web/src/lib.rs');
@@ -142,6 +143,22 @@ for (const value of [
 
 if (!/PaginationMeta::new\(\s*params\.pagination\.page,\s*params\.pagination\.limit\(\),\s*page\.total,?\s*\)/.test(controller)) {
   failures.push('owner pagination metadata: missing selected owner total');
+}
+
+const nativeAdmission = between(
+  nativeOrder, 'async fn admitted_order_reads(', 'fn order_read_error(', 'native Order buyer admission',
+);
+requireText(nativeAdmission, 'auth.is_human_user_principal()', 'native private Order reads require a human user');
+requireText(nativeAdmission, 'rustok_commerce::resolve_host_storefront_customer_id(', 'native Order uses the selected Customer');
+requireText(nativeAdmission, '.await\n    .map_err(order_read_error)?\n    .ok_or_else(unavailable)?', 'native Order requires a resolved Customer before reading orders');
+forbidText(nativeAdmission, 'in_process_customer_read_port(', 'native Order cannot fall back to embedded Customer');
+for (const [start, end, call] of [
+  ['async fn storefront_order_fetch_native(', '#[server(', '.read_order_projection('],
+  ['async fn storefront_orders_fetch_native(', 'async fn admitted_order_reads(', '.list_order_projections('],
+]) {
+  const route = between(nativeOrder, start, end, start);
+  const admitted = route.indexOf('admitted_order_reads().await?');
+  if (admitted < 0 || admitted >= route.indexOf(call)) failures.push(`${start}: Customer admission must precede Order read`);
 }
 
 const commandMapper = between(

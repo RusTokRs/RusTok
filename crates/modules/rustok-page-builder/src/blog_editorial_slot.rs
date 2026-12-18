@@ -4,6 +4,65 @@ pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
 
 pub const BLOG_LATEST_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-latest-limit";
 
+pub const BLOG_FEATURED_SLUG_ATTRIBUTE: &str = "data-rustok-blog-featured-slug";
+pub const BLOG_FEATURED_SOURCE_ATTRIBUTE: &str = "data-rustok-blog-featured-source";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlogFeaturedSource {
+    #[default]
+    Auto,
+    Pinned,
+}
+
+impl BlogFeaturedSource {
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Pinned => "pinned",
+        }
+    }
+
+    pub fn from_attribute(value: Option<&str>) -> Self {
+        match value {
+            Some("pinned") => Self::Pinned,
+            _ => Self::Auto,
+        }
+    }
+
+    pub const fn pinned_only(self) -> bool {
+        matches!(self, Self::Pinned)
+    }
+}
+
+pub const BLOG_CATEGORY_DEPTH_ATTRIBUTE: &str = "data-rustok-blog-category-depth";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlogCategoryDepth {
+    #[default]
+    All,
+    Roots,
+}
+
+impl BlogCategoryDepth {
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Roots => "roots",
+        }
+    }
+
+    pub fn from_attribute(value: Option<&str>) -> Self {
+        match value {
+            Some("roots") => Self::Roots,
+            _ => Self::All,
+        }
+    }
+
+    pub const fn root_only(self) -> bool {
+        matches!(self, Self::Roots)
+    }
+}
+
 /// Bounded by the editorial feed (six published posts with one reserved
 /// when a featured slot is present). Existing and unknown settings are Auto.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -61,16 +120,18 @@ pub enum BlogEditorialSlot {
     Featured,
     Categories,
     Latest,
+    Search,
 }
 
 impl BlogEditorialSlot {
-    pub const ALL: [Self; 3] = [Self::Featured, Self::Categories, Self::Latest];
+    pub const ALL: [Self; 4] = [Self::Featured, Self::Categories, Self::Latest, Self::Search];
 
     pub const fn marker(self) -> &'static str {
         match self {
             Self::Featured => "featured-v1",
             Self::Categories => "categories-v1",
             Self::Latest => "latest-v1",
+            Self::Search => "search-v1",
         }
     }
 
@@ -83,6 +144,7 @@ impl BlogEditorialSlot {
             Self::Featured => "Editor’s pick",
             Self::Categories => "Explore categories",
             Self::Latest => "Latest articles",
+            Self::Search => "Search the blog",
         }
     }
 

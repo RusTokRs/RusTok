@@ -1,4 +1,4 @@
-//! Pure presentation of the first six live, published Blog posts.
+//! Presentation options and links for the owner-selected public Blog feed.
 
 use crate::model::BlogPostListItem;
 
@@ -9,20 +9,9 @@ pub struct EditorialPage {
 }
 
 impl EditorialPage {
-    pub fn from_posts(
-        mut posts: Vec<BlogPostListItem>,
-        show_featured: bool,
-        latest_limit: Option<usize>,
-    ) -> Self {
-        posts.truncate(6);
-        // The Blog owner already ranks pinned publications before the rest.
-        let featured = (show_featured && !posts.is_empty()).then(|| posts.remove(0));
+    pub fn limit_latest(&mut self, latest_limit: Option<usize>) {
         if let Some(limit) = latest_limit {
-            posts.truncate(limit);
-        }
-        Self {
-            featured,
-            latest: posts,
+            self.latest.truncate(limit);
         }
     }
 }
@@ -62,20 +51,23 @@ mod tests {
     }
 
     #[test]
-    fn count_applies_only_to_recent_cards_after_reserving_featured() {
-        let page = EditorialPage::from_posts(posts(), true, Some(3));
+    fn count_applies_only_to_recent_cards_after_owner_selection() {
+        let mut latest = posts();
+        let featured = latest.remove(0);
+        let mut page = EditorialPage {
+            featured: Some(featured),
+            latest,
+        };
+        page.limit_latest(None);
+        assert_eq!(page.latest.len(), 5);
+        page.limit_latest(Some(3));
         assert_eq!(page.featured.map(|post| post.id).as_deref(), Some("1"));
         assert_eq!(
             page.latest
                 .iter()
                 .map(|post| post.id.as_str())
                 .collect::<Vec<_>>(),
-            ["2", "3", "4"]
+            ["2", "3", "4"],
         );
-
-        let automatic = EditorialPage::from_posts(posts(), true, None);
-        assert_eq!(automatic.latest.len(), 5);
-        let unfeatured = EditorialPage::from_posts(posts(), false, None);
-        assert_eq!(unfeatured.latest.len(), 6);
     }
 }

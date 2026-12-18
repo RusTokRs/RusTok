@@ -148,7 +148,6 @@ async fn admitted_order_reads() -> Result<(
 ), ServerFnError> {
     use rustok_api::{AuthContext, HostRuntimeContext, PortContext, RequestContext, TenantContext};
     use rustok_commerce::graphql_runtime::CommerceOrderReadRuntime;
-    use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 
     let unavailable = || ServerFnError::new("Storefront order service unavailable");
     let runtime = use_context::<HostRuntimeContext>().ok_or_else(unavailable)?;
@@ -162,26 +161,27 @@ async fn admitted_order_reads() -> Result<(
     }
     rustok_commerce::admit_storefront_buyer_request(runtime.db(), Some(&runtime), tenant.id, &request)
         .await.map_err(order_read_error)?;
+    let customer_id = rustok_commerce::resolve_host_storefront_customer_id(
+        &runtime,
+        tenant.id,
+        &request,
+        Some(&auth),
+    )
+    .await
+    .map_err(order_read_error)?
+    .ok_or_else(unavailable)?;
     let reads = runtime.shared_get::<CommerceOrderReadRuntime>()
         .ok_or_else(unavailable)?.order_read_port();
     let mut context = PortContext::new(
         tenant.id.to_string(),
         auth.port_actor(),
         request.locale.as_str(),
-        format!("storefront-order:{}", Uuid::new_v4()),
+        request.correlation_id.clone(),
     ).with_deadline(std::time::Duration::from_secs(2));
     if let Some(channel) = request.channel_slug.as_deref() {
         context = context.with_channel(channel);
     }
-    let customer = in_process_customer_read_port(runtime.db_clone())
-        .read_customer_projection_by_user(
-            context.clone(),
-            CustomerUserProjectionRequest { user_id: auth.user_id },
-        ).await.map_err(order_read_error)?;
-    if customer.id.is_nil() {
-        return Err(unavailable());
-    }
-    Ok((reads, context, tenant, customer.id))
+    Ok((reads, context, tenant, customer_id))
 }
 
 #[cfg(feature = "ssr")]
@@ -286,6 +286,7 @@ async fn storefront_order_complete_checkout_native(
             })?;
         let runtime = StorefrontCheckoutRuntime::new(runtime_ctx.db_clone(), event_bus)
             .with_product_catalog_read_runtime(product_catalog_read_runtime.clone())
+            .with_host_customer_read_port(&runtime_ctx)
             .with_host_pricing_read_port(&runtime_ctx)
             .with_host_region_read_port(&runtime_ctx)
             .with_host_checkout_inventory(&runtime_ctx)

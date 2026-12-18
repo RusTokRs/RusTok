@@ -120,7 +120,7 @@ pages-inline-edit-assets = ["pages-inline-edit", "rustok-pages/inline-edit-asset
 # resolvers additionally check is_enabled(tenant_id) at runtime.
 mod-tax       = ["dep:rustok-tax", "rustok-distribution/mod-tax"]
 mod-cart      = ["dep:rustok-cart", "mod-tax", "mod-region", "mod-fulfillment", "rustok-distribution/mod-cart"]
-mod-customer  = ["dep:rustok-customer", "rustok-distribution/mod-customer", "rustok-migrations/customer-schema"]
+mod-customer  = ["dep:rustok-customer", "dep:rustok-customer-ports", "rustok-distribution/mod-customer", "rustok-migrations/customer-schema"]
 mod-product   = ["dep:rustok-product", "dep:rustok-product-ports", "mod-taxonomy", "rustok-distribution/mod-product", "checkout-schema"]
 mod-product_relations = ["dep:rustok-product-relations", "mod-product", "rustok-distribution/mod-product_relations", "product-relations-schema"]
 mod-brand = ["dep:rustok-brand", "mod-product", "rustok-distribution/mod-brand"]
@@ -188,6 +188,7 @@ mod-digital_key = ["dep:rustok-digital-key", "rustok-distribution/mod-digital_ke
 mod-digiseller_connector = ["mod-digital_key", "dep:rustok-digiseller-connector", "rustok-distribution/mod-digiseller_connector"]
 
 [dependencies]
+rustok-customer-ports = { workspace = true, optional = true }
 libc.workspace = true
 rustok-core = { workspace = true, features = ["redis-cache", "server"] }
 rustok-modules.workspace = true

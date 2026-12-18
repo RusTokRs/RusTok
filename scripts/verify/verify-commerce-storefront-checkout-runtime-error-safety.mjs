@@ -39,6 +39,16 @@ const requireText = (source, value, label) => {
 const forbidText = (source, value, label) => {
   if (source.includes(value)) failures.push(`${label}: forbidden ${value}`);
 };
+const orderNative = read("crates/modules/rustok-order/storefront/src/transport/native_server_adapter/server_functions.rs");
+const staged = read("crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs");
+for (const source of [orderNative, paymentNative, fulfillmentNative]) {
+  requireText(source, ".with_host_customer_read_port(&runtime_ctx)", "native entry point binds selected Customer");
+}
+for (const source of [legacy, staged]) {
+  requireText(source, "crate::storefront_customer::read_authenticated_customer(", "checked Customer identity");
+  forbidText(source, "in_process_customer_read_port(", "no embedded Customer fallback");
+}
+
 const countText = (source, value) => source.split(value).length - 1;
 
 for (const marker of [
@@ -170,6 +180,8 @@ for (const marker of [
 }
 
 for (const forbidden of [
+  "fn runtime_error(error: impl std::fmt::Debug) -> StorefrontCheckoutRuntimeError",
+  'StorefrontCheckoutRuntimeError::new(format!("{error:?}"))',
   "message: String",
   'format!("{error:?}")',
   'format!("{_error:?}")',
@@ -188,8 +200,6 @@ for (const forbidden of [
 for (const marker of [
   "pub struct StorefrontCheckoutRuntimeError {",
   "message: String",
-  "fn runtime_error(error: impl std::fmt::Debug) -> StorefrontCheckoutRuntimeError",
-  'StorefrontCheckoutRuntimeError::new(format!("{error:?}"))',
 ]) {
   requireText(
     legacy,

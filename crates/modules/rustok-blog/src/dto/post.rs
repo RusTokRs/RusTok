@@ -261,6 +261,36 @@ mod tests {
     }
 }
 
+/// Selection policy for the public Blog homepage feature.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum PublicFeaturedSelection<'a> {
+    Omit,
+    Automatic,
+    Pinned,
+    ArticleSlug(&'a str),
+}
+
+impl<'a> PublicFeaturedSelection<'a> {
+    /// A manual article overrides the ranking setting, not the public visibility gate.
+    pub fn from_settings(pinned_only: Option<bool>, slug: Option<&'a str>) -> Self {
+        if let Some(slug) = slug.map(str::trim).filter(|slug| !slug.is_empty()) {
+            return Self::ArticleSlug(slug);
+        }
+        match pinned_only {
+            Some(true) => Self::Pinned,
+            Some(false) => Self::Automatic,
+            None => Self::Omit,
+        }
+    }
+}
+
+/// A bounded editorial homepage, separate from the paginated public archive.
+#[derive(Debug, Default)]
+pub struct PublicEditorialFeed {
+    pub featured: Option<PostSummary>,
+    pub latest: Vec<PostSummary>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostSummary {
     pub id: Uuid,

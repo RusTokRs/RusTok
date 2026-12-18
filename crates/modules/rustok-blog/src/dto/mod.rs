@@ -26,7 +26,7 @@ pub use comment::{
 pub use post::{
     AdminPostCursor, ArchivePostInput, BulkOperationFailure, BulkOperationResult, CreatePostInput,
     PostListQuery, PostListResponse, PostResponse, PostSortField, PostSortOrder, PostStatusCounts,
-    PostSummary, PublicPostPage, PublicPostsPageQuery, PublishedPostCursor, PublishedPostScanPage,
+    PostSummary, PublicEditorialFeed, PublicFeaturedSelection, PublicPostPage, PublicPostsPageQuery, PublishedPostCursor, PublishedPostScanPage,
     PublishedSeoPost, UpdatePostCommand, UpdatePostInput,
 };
 pub use tag::{CreateTagInput, ListTagsFilter, TagListItem, TagResponse, UpdateTagInput};

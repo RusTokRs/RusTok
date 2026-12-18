@@ -382,6 +382,43 @@ export async function createBlogComment(
   return response.data.createBlogComment;
 }
 
+export interface BlogEditorialFeed {
+  featured: BlogPostSummary | null;
+  latest: BlogPostSummary[];
+}
+
+export async function fetchBlogEditorialFeed(
+  graphql: BlogGraphqlExecutor,
+  tenantSlug: string,
+  locale: string,
+  featuredPinnedOnly: boolean | null,
+  featuredSlug: string | null,
+  includeLatest: boolean,
+): Promise<BlogEditorialFeed> {
+  const response = await graphql<{
+    storefrontBlogEditorialFeed: BlogEditorialFeed;
+  }, { locale: string; featuredPinnedOnly: boolean | null; featuredSlug: string | null; includeLatest: boolean }>({
+    query: `
+      query BlogStorefrontEditorialFeed($locale: String!, $featuredPinnedOnly: Boolean, $featuredSlug: String, $includeLatest: Boolean!) {
+        storefrontBlogEditorialFeed(locale: $locale, featuredPinnedOnly: $featuredPinnedOnly, featuredSlug: $featuredSlug, includeLatest: $includeLatest) {
+          featured { ...EditorialPost }
+          latest { ...EditorialPost }
+        }
+      }
+      fragment EditorialPost on GqlPostListItem {
+        id title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt effectiveLocale
+      }
+    `,
+    variables: { locale, featuredPinnedOnly, featuredSlug, includeLatest },
+    tenant: tenantSlug,
+  });
+  const feed = response.data?.storefrontBlogEditorialFeed;
+  if (response.errors?.length || !feed || !Array.isArray(feed.latest)) {
+    throw new Error(response.errors?.[0]?.message ?? "Blog editorial feed is unavailable");
+  }
+  return feed;
+}
+
 export interface BlogCategoryDirectoryEntry {
   id: string;
   name: string;
@@ -393,11 +430,17 @@ export async function fetchBlogCategoryDirectory(
   graphql: BlogGraphqlExecutor,
   tenantSlug: string,
   locale: string,
+  rootOnly = false,
 ): Promise<BlogCategoryDirectoryEntry[]> {
   const response = await graphql<{
     storefrontBlogCategoryDirectory: BlogCategoryDirectoryEntry[];
   }, { locale: string }>({
-    query: `
+    // The default request remains compatible with deployments predating the optional filter.
+    query: rootOnly ? `
+      query BlogStorefrontRootCategories($locale: String!) {
+        storefrontBlogCategoryDirectory(locale: $locale, rootOnly: true) { id name effectiveLocale }
+      }
+    ` : `
       query BlogStorefrontCategoryDirectory($locale: String!) {
         storefrontBlogCategoryDirectory(locale: $locale) { id name effectiveLocale }
       }
