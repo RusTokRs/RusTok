@@ -122,15 +122,17 @@ pub enum BlogEditorialSlot {
     Latest,
     Search,
     Rss,
+    Tags,
 }
 
 impl BlogEditorialSlot {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Featured,
         Self::Categories,
         Self::Latest,
         Self::Search,
         Self::Rss,
+        Self::Tags,
     ];
 
     pub const fn marker(self) -> &'static str {
@@ -140,6 +142,7 @@ impl BlogEditorialSlot {
             Self::Latest => "latest-v1",
             Self::Search => "search-v1",
             Self::Rss => "rss-v1",
+            Self::Tags => "tags-v1",
         }
     }
 
@@ -154,6 +157,7 @@ impl BlogEditorialSlot {
             Self::Latest => "Latest articles",
             Self::Search => "Search the blog",
             Self::Rss => "Subscribe via RSS",
+            Self::Tags => "Blog tags",
         }
     }
 

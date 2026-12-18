@@ -7,6 +7,13 @@ pub async fn fetch_category_directory(
 }
 
 #[cfg(feature = "ssr")]
+pub(crate) async fn fetch_tag_directory(
+    locale: &str,
+) -> Result<Vec<rustok_blog::BlogTagDirectoryEntry>, leptos::prelude::ServerFnError> {
+    native_server_adapter::read_tag_directory(locale).await
+}
+
+#[cfg(feature = "ssr")]
 pub(crate) async fn fetch_editorial_feed(
     locale: &str,
     featured_selection: rustok_blog::PublicFeaturedSelection<'_>,

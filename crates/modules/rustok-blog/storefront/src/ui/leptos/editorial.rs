@@ -14,6 +14,7 @@ pub fn BlogEditorialContent(
     latest: Option<&'static str>,
     search: Option<&'static str>,
     rss: Option<&'static str>,
+    tags: Option<&'static str>,
     latest_limit: Option<usize>,
     root_categories_only: bool,
     featured_pinned_only: bool,
@@ -31,6 +32,9 @@ pub fn BlogEditorialContent(
             <EditorialRss locale=locale.clone() />
         </div>
     });
+    let tags_view = tags.map(|slot| view! {
+        <EditorialTags marker=slot locale=locale.clone() index_href=index_href.clone() />
+    });
     // Old pages still place the form in Latest, Categories, or Featured, in that order.
     let embedded_search = if search.is_none() { latest.or(categories).or(featured) } else { None };
     let directory_locale = locale.clone();
@@ -42,6 +46,7 @@ pub fn BlogEditorialContent(
     view! {
         {search_view}
         {rss_view}
+        {tags_view}
         {directory}
         <Suspense fallback=|| ()>
             {move || {
@@ -158,6 +163,46 @@ fn EditorialDirectory(
                             })}
                         </div>
                     }
+                })
+            }}
+        </Suspense>
+    }
+}
+
+#[component]
+fn EditorialTags(marker: &'static str, locale: String, index_href: String) -> impl IntoView {
+    view! {
+        <Suspense fallback=|| ()>
+            {move || {
+                let locale = locale.clone();
+                let index_href = index_href.clone();
+                Suspend::new(async move {
+                    let content = match transport::fetch_tag_directory(&locale).await {
+                        Ok(tags) if !tags.is_empty() => {
+                            let links = tags.into_iter().map(|tag| {
+                                let href = core::editorial::tag_href(&index_href, &tag.slug);
+                                view! {
+                                    <li lang=tag.effective_locale>
+                                        <a href=href class="inline-flex rounded-full border border-border bg-card px-3 py-1.5 text-sm hover:bg-muted">
+                                            {tag.name}
+                                        </a>
+                                    </li>
+                                }
+                            }).collect_view();
+                            view! { <ul class="flex flex-wrap gap-2">{links}</ul> }.into_any()
+                        }
+                        Ok(_) => view! {
+                            <p class="text-sm text-muted-foreground">
+                                {t(Some(&locale), "blog.editorial.tagsEmpty", "No tags on published articles yet.")}
+                            </p>
+                        }.into_any(),
+                        Err(_) => view! {
+                            <p class="text-sm text-muted-foreground">
+                                {t(Some(&locale), "blog.editorial.tagsUnavailable", "Blog tags are temporarily unavailable.")}
+                            </p>
+                        }.into_any(),
+                    };
+                    view! { <div data-rustok-blog-editorial-source=marker lang=locale>{content}</div> }
                 })
             }}
         </Suspense>

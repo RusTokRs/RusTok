@@ -28,6 +28,8 @@ import {
   BlogListingView,
   BlogEditorialSearch,
   BlogEditorialRss,
+  BlogEditorialTags,
+  fetchBlogTagDirectory,
   blogFeedHref,
   BlogEditorialSection,
   type BlogPostSummary,
@@ -82,6 +84,15 @@ const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: s
   if (!tenantSlug) return null;
   return fetchBlogCategoryDirectory(storefrontGraphql, tenantSlug, locale, rootOnly).catch(() => null);
 });
+
+async function BlogEditorialTagData({ tenantSlug, locale, indexHref }: {
+  tenantSlug: string | null; locale: string; indexHref: string;
+}) {
+  const tags = tenantSlug
+    ? await fetchBlogTagDirectory(storefrontGraphql, tenantSlug, locale).catch(() => null)
+    : null;
+  return <BlogEditorialTags tags={tags} indexHref={indexHref} />;
+}
 
 async function BlogEditorialSlotData({
   tenantSlug, rootCategoriesOnly, showFeatured, showLatest, ...input
@@ -277,6 +288,9 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
                 section="latest" showEmbeddedSearch={!showSearch} /> }),
               ...(showSearch && { "search-v1": <BlogEditorialSearch indexHref={indexHref} locale={locale} /> }),
               ...(slots.includes("rss-v1") && { "rss-v1": <BlogEditorialRss locale={locale} /> }),
+              ...(slots.includes("tags-v1") && {
+                "tags-v1": <BlogEditorialTagData tenantSlug={tenantSlug} locale={locale} indexHref={indexHref} />,
+              }),
             };
           }}
         />

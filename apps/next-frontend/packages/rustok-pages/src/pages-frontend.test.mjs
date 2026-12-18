@@ -605,3 +605,13 @@ test("editorial RSS does not depend on a feed or directory slot", () => {
   `), { slots: ["rss-v1"], latestLimit: null, rootCategoriesOnly: false,
     featuredPinnedOnly: false, featuredSlug: null });
 });
+
+test("editorial tags are admitted as a standalone empty slot", () => {
+  assert.deepEqual(readBlogEditorialPlan(`
+    <template><div data-rustok-blog-editorial="tags-v1"></div></template>
+    <div data-rustok-blog-editorial="tags-v1">authored text</div>
+    <div data-rustok-blog-editorial="tags-v1"></div>
+    <div data-rustok-blog-editorial="tags-v1"></div>
+  `), { slots: ["tags-v1"], latestLimit: null, rootCategoriesOnly: false,
+    featuredPinnedOnly: false, featuredSlug: null });
+});

@@ -590,6 +590,39 @@ impl BlogQuery {
             .map_err(crate::error::public::to_graphql_error)
     }
 
+    /// A bounded public navigation projection for the current storefront channel.
+    async fn storefront_blog_tag_directory(
+        &self,
+        ctx: &Context<'_>,
+        locale: Option<String>,
+    ) -> Result<Vec<GqlBlogTagDirectoryEntry>> {
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let tenant_id = query_tenant_id(ctx, tenant, None)?;
+        if !tenant.is_active {
+            return Err(crate::error::public::to_graphql_error(BlogError::forbidden(
+                "Blog tenant is not active",
+            )));
+        }
+        let runtime = BlogGraphqlRuntimeData::attached(ctx);
+        require_channel_binding(
+            runtime.channel_availability(), tenant_id, ctx.data_opt::<RequestContext>(),
+        )
+        .await?;
+        let service = runtime.post_service(
+            ctx.data::<DatabaseConnection>()?.clone(),
+            ctx.data::<TransactionalEventBus>()?.clone(),
+        );
+        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        service
+            .public_tag_directory(
+                tenant_id, &locale, Some(tenant.default_locale.as_str()), public_channel_slug(ctx).as_deref(),
+            )
+            .await
+            .map(|rows| rows.into_iter().map(Into::into).collect())
+            .map_err(crate::error::public::to_graphql_error)
+    }
+
     async fn blog_tags(
         &self,
         ctx: &Context<'_>,

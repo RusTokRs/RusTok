@@ -1,6 +1,6 @@
 use rustok_api::PLATFORM_FALLBACK_LOCALE;
 use rustok_core::PermissionScope;
-use sea_orm::PaginatorTrait;
+use sea_orm::{PaginatorTrait, QueryTrait, sea_query::{Expr, Func}};
 
 mod filters;
 mod ordering;
@@ -524,6 +524,71 @@ impl PostService {
             Vec::new()
         };
         Ok(crate::PublicEditorialFeed { featured, latest })
+    }
+
+    /// Popular editorial tags are counted from visible public articles, not
+    /// from the tenant-wide usage projection (which can include drafts).
+    pub async fn public_tag_directory(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        channel_slug: Option<&str>,
+    ) -> BlogResult<Vec<crate::BlogTagDirectoryEntry>> {
+        const DIRECTORY_LIMIT: u64 = 12;
+        if tenant_id.is_nil() {
+            return Err(BlogError::validation("Tenant ID must not be nil"));
+        }
+        enforce_scope(&SecurityContext::public_read(), Resource::Tags, Action::List)?;
+        let locale = normalize_locale(locale)?;
+        let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        if !self.taxonomy_port.is_available() {
+            return Err(BlogError::TaxonomyUnavailable);
+        }
+        if !self.channel_is_public_visible(tenant_id, channel_slug).await? {
+            return Ok(Vec::new());
+        }
+
+        let public_posts =
+            apply_public_post_channel_filter(published_listing(tenant_id), tenant_id, channel_slug)
+                .select_only()
+                .column(blog_post::Column::Id)
+                .into_query();
+        let ids = blog_post_tag::Entity::find()
+            .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+            .filter(blog_post_tag::Column::PostId.in_subquery(public_posts))
+            .select_only()
+            .column(blog_post_tag::Column::TagId)
+            .group_by(blog_post_tag::Column::TagId)
+            .order_by_desc(Func::count(Expr::col(blog_post_tag::Column::PostId)))
+            .order_by_asc(blog_post_tag::Column::TagId)
+            .limit(DIRECTORY_LIMIT)
+            .into_tuple::<Uuid>()
+            .all(&self.db)
+            .await
+            .map_err(BlogError::from)?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let terms = self.taxonomy_port
+            .load_tags_by_ids((&self.db).into(), tenant_id, &ids, &locale, fallback_locale.as_deref())
+            .await?;
+        ids.into_iter()
+            .filter_map(|id| {
+                let term = terms.get(&id)?;
+                if term.scope_type == "module" && term.scope_value.as_deref() != Some("blog") {
+                    return None;
+                }
+                Some(crate::services::tag::tag_effective_locale(term).map(|effective_locale| {
+                    crate::BlogTagDirectoryEntry {
+                        id,
+                        name: term.name.clone(),
+                        slug: term.slug.clone(),
+                        effective_locale,
+                    }
+                }))
+            })
+            .collect()
     }
 
     /// The newest 25 public posts for RSS, independent of pin state and archive cursors.

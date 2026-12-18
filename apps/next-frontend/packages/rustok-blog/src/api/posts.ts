@@ -540,6 +540,36 @@ export async function fetchBlogCategories(
   }
 }
 
+export interface BlogTagDirectoryEntry {
+  id: string;
+  name: string;
+  slug: string;
+  effectiveLocale: string;
+}
+
+export async function fetchBlogTagDirectory(
+  graphql: BlogGraphqlExecutor,
+  tenantSlug: string,
+  locale: string,
+): Promise<BlogTagDirectoryEntry[]> {
+  const response = await graphql<{
+    storefrontBlogTagDirectory: BlogTagDirectoryEntry[];
+  }, { locale: string }>({
+    query: `
+      query BlogStorefrontTagDirectory($locale: String!) {
+        storefrontBlogTagDirectory(locale: $locale) { id name slug effectiveLocale }
+      }
+    `,
+    variables: { locale },
+    tenant: tenantSlug,
+  });
+  const directory = response.data?.storefrontBlogTagDirectory;
+  if (response.errors?.length || !Array.isArray(directory)) {
+    throw new Error(response.errors?.[0]?.message ?? "Blog tag directory is unavailable");
+  }
+  return directory;
+}
+
 /** Public taxonomy tags are not limited to the current post page. */
 export async function fetchBlogTags(
   graphql: BlogGraphqlExecutor,

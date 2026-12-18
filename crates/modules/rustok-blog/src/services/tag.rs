@@ -454,7 +454,7 @@ fn normalize_locale(locale: &str) -> BlogResult<String> {
 /// The Taxonomy provider states the locale of the copy it returned. A snapshot without
 /// it cannot be presented as a localized tag, so it is rejected as a broken projection
 /// instead of being given an assumed locale.
-fn tag_effective_locale(term: &BlogTaxonomyTagSnapshot) -> BlogResult<String> {
+pub(super) fn tag_effective_locale(term: &BlogTaxonomyTagSnapshot) -> BlogResult<String> {
     if term.effective_locale.trim().is_empty() {
         return Err(BlogError::invariant(format!(
             "Taxonomy tag {} was returned without an effective locale",

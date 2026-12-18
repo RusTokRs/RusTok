@@ -81,7 +81,9 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                             .filter(|slug| !slug.is_empty())
                             .map(str::to_owned);
                     }
-                    BlogEditorialSlot::Search | BlogEditorialSlot::Rss => {}
+                    BlogEditorialSlot::Search
+                    | BlogEditorialSlot::Rss
+                    | BlogEditorialSlot::Tags => {}
                 }
             }
         }
@@ -130,6 +132,19 @@ mod tests {
         "#,
         );
         assert_eq!(plan.slots, [BlogEditorialSlot::Search]);
+    }
+
+    #[test]
+    fn tags_can_be_published_without_any_other_editorial_slot() {
+        let plan = discover_blog_editorial_slots(
+            r#"
+            <template><div data-rustok-blog-editorial="tags-v1"></div></template>
+            <div data-rustok-blog-editorial="tags-v1">authored text</div>
+            <div data-rustok-blog-editorial="tags-v1"></div>
+            <div data-rustok-blog-editorial="tags-v1"></div>
+        "#,
+        );
+        assert_eq!(plan.slots, [BlogEditorialSlot::Tags]);
     }
 
     #[test]

@@ -437,6 +437,9 @@ Pages without it keep the existing embedded form. Search results stay on the
 standard Blog archive, and a search-only page does not request articles or categories.
 Add **Subscribe via RSS** to link the locale’s public Blog feed from any position
 on the homepage. It neither requests articles on page load nor requires an account.
+Add **Blog tags** for up to 12 tags ranked by the number of public articles in the
+current channel. Selecting a tag opens the local Blog archive filtered by that tag.
+The block reads its own directory, independent of the article and category sections.
 Set **Editor’s pick** to **Automatic** or **Pinned only**. Automatic uses the
 first published article in the Blog feed; pinned only shows it only if Blog
 marks it as pinned. To choose a specific published article, save its slug (the

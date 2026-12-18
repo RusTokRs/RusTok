@@ -31,7 +31,7 @@ fn blog_slot_settings(
         BlogEditorialSlot::Latest => BLOG_LATEST_LIMIT_ATTRIBUTE,
         BlogEditorialSlot::Categories => BLOG_CATEGORY_DEPTH_ATTRIBUTE,
         BlogEditorialSlot::Featured => BLOG_FEATURED_SOURCE_ATTRIBUTE,
-        BlogEditorialSlot::Search | BlogEditorialSlot::Rss => return ().into_any(),
+        BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => return ().into_any(),
     };
     let document = controller.editor().document();
     let blocks = controller
@@ -63,7 +63,7 @@ fn blog_slot_settings(
                 BlogEditorialSlot::Latest => BlogLatestLimit::from_attribute(raw).marker(),
                 BlogEditorialSlot::Categories => BlogCategoryDepth::from_attribute(raw).marker(),
                 BlogEditorialSlot::Featured => BlogFeaturedSource::from_attribute(raw).marker(),
-                BlogEditorialSlot::Search | BlogEditorialSlot::Rss => return None,
+                BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => return None,
             };
             let manual_slug = (slot == BlogEditorialSlot::Featured).then(|| {
                 component
@@ -180,7 +180,7 @@ fn blog_slot_settings(
                 ),
             ],
         ),
-        BlogEditorialSlot::Search | BlogEditorialSlot::Rss => return ().into_any(),
+        BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => return ().into_any(),
     };
     let slug_label = t(locale, "pages-builder-blog-featured-slug", "Article slug");
     let slug_help = t(

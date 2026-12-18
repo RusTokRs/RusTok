@@ -1,7 +1,7 @@
 import { getTranslations } from "@rustok/next-fluent/server";
 import Image from "next/image";
 import Link from "@/shared/locale/shopper-navigation";
-import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogPostSummary } from "../api/posts";
+import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogPostSummary, BlogTagDirectoryEntry } from "../api/posts";
 import { blogFeedHref } from "../utils/feed";
 import { blogLayoutHref } from "../utils/layout";
 
@@ -30,6 +30,29 @@ export async function BlogEditorialSearch({ locale, indexHref }: Pick<EditorialP
         {t("article.back")}
       </Link>
     </div>
+  );
+}
+
+export async function BlogEditorialTags({ indexHref, tags }: {
+  indexHref: string; tags: BlogTagDirectoryEntry[] | null;
+}) {
+  const t = await getTranslations("Blog");
+  if (!tags?.length) {
+    return <p className="text-sm text-muted-foreground">
+      {tags === null ? t("editorial.tagsUnavailable") : t("editorial.tagsEmpty")}
+    </p>;
+  }
+  return (
+    <ul className="flex flex-wrap gap-2">
+      {tags.map(({ id, name, slug, effectiveLocale }) => (
+        <li key={id} lang={effectiveLocale}>
+          <Link href={blogLayoutHref(indexHref, { view: "archive", tag: slug })}
+            className="inline-flex rounded-full border border-border bg-card px-3 py-1.5 text-sm hover:bg-muted">
+            {name}
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }
 

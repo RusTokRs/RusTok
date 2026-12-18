@@ -29,4 +29,4 @@ pub use post::{
     PostSummary, PublicEditorialFeed, PublicFeaturedSelection, PublicPostPage, PublicPostsPageQuery, PublishedPostCursor, PublishedPostScanPage,
     PublishedSeoPost, UpdatePostCommand, UpdatePostInput,
 };
-pub use tag::{CreateTagInput, ListTagsFilter, TagListItem, TagResponse, UpdateTagInput};
+pub use tag::{BlogTagDirectoryEntry, CreateTagInput, ListTagsFilter, TagListItem, TagResponse, UpdateTagInput};

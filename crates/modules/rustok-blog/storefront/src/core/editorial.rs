@@ -27,9 +27,22 @@ pub fn category_href(index: &str, id: &str) -> String {
     )
 }
 
+pub fn tag_href(index: &str, slug: &str) -> String {
+    format!("{index}?view=archive&tag={}", super::percent_encode(slug))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tag_filter_preserves_the_localized_archive_and_encodes_the_slug() {
+        assert_eq!(
+            tag_href("/ru/stati", "rust-2026"),
+            "/ru/stati?view=archive&tag=rust-2026",
+        );
+        assert_eq!(tag_href("/blog", "a&b"), "/blog?view=archive&tag=a%26b");
+    }
 
     fn posts() -> Vec<BlogPostListItem> {
         (1..=6)

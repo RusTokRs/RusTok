@@ -690,5 +690,7 @@ Blog-editorial-categoriesEmpty = Aucune rubrique pour le moment.
 Blog-editorial-categoriesUnavailable = Les rubriques du blog sont temporairement indisponibles.
 Blog-editorial-unavailable = Les articles du blog sont temporairement indisponibles.
 
+Blog-editorial-tagsEmpty = Aucun mot-clé sur les articles publiés.
+Blog-editorial-tagsUnavailable = Les mots-clés du blog sont temporairement indisponibles.
 Blog-editorial-rssHelp = Ajoutez l’adresse du flux à votre lecteur RSS pour recevoir les nouveaux articles.
 Blog-editorial-rssOpen = Ouvrir le flux RSS
