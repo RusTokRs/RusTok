@@ -21,6 +21,16 @@ No match returns no collection. More than one match requires manual reconciliati
 before any provider or collection mutation; creation time is not proof of ownership.
 A journaled ID still requires an exact ownership check and never falls back to discovery.
 
+The opt-in Payment regression uses the real PostgreSQL migrations in an isolated test schema.
+It covers missing, unique, and ambiguous matches, isolation by tenant/cart/checkout, and
+exact-pointer replay. Use a disposable PostgreSQL database; this test does not call a live
+payment provider.
+
+```bash
+RUSTOK_PAYMENT_TEST_POSTGRES_URL='<disposable PostgreSQL URL>' \
+  cargo test --locked -p rustok-payment --test checkout_compensation_postgres -- --ignored
+```
+
 ## Public wrapper
 
 The wrapper retains its established contract:
