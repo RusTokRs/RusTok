@@ -1,0 +1,281 @@
+//! Real, pre-adoption stock for the mounted PostgreSQL compensation regression.
+use rustok_commerce::services::{
+    CheckoutInventoryReservationJournal, PlanCheckoutInventoryReservation,
+};
+use rustok_inventory::entities::{
+    inventory_item, inventory_level, reservation_item, stock_location,
+};
+use rustok_inventory_ports::InventoryIdentityReservationRequest;
+use rustok_product::entities::{product, product_variant};
+use sea_orm::Schema;
+use sea_orm_migration::SchemaManager;
+
+use super::*;
+
+const STOCKED: i32 = 20;
+pub(super) const CHECKOUT_QUANTITY: i32 = 3;
+const OTHER_QUANTITY: i32 = 2;
+
+pub(super) async fn prepare_schema(manager: &SchemaManager<'_>) {
+    let schema = Schema::new(DatabaseBackend::Postgres);
+    manager
+        .create_type(
+            schema
+                .create_enum_from_active_enum::<product::ProductStatus>()
+                .expect("PostgreSQL Product status enum"),
+        )
+        .await
+        .unwrap();
+    for table in [
+        schema.create_table_from_entity(product::Entity),
+        schema.create_table_from_entity(product_variant::Entity),
+    ] {
+        manager.create_table(table).await.unwrap();
+    }
+    for migration in rustok_inventory::migrations::migrations()
+        .into_iter()
+        .filter(|migration| {
+            matches!(
+                migration.name(),
+                "m20250130_000016_create_commerce_inventory"
+                    | "m20260411_000001_add_stock_location_translations"
+                    | "m20260713_000017_enforce_reservation_identity"
+                    | "m20260713_000018_enforce_inventory_state_invariants"
+                    | "m20261101_000027_create_inventory_source_history"
+            )
+        })
+    {
+        migration
+            .up(manager)
+            .await
+            .unwrap_or_else(|error| panic!("{}: {error}", migration.name()));
+    }
+}
+
+pub(super) struct StockFixture {
+    pub product: Uuid,
+    pub variant: Uuid,
+    level: Uuid,
+}
+
+impl StockFixture {
+    pub(super) async fn seed(db: &DatabaseConnection, tenant: Uuid) -> Self {
+        let now = chrono::Utc::now().fixed_offset();
+        let product_id = Uuid::new_v4();
+        let variant_id = Uuid::new_v4();
+        let location_id = Uuid::new_v4();
+        let item_id = Uuid::new_v4();
+        let level_id = Uuid::new_v4();
+        product::ActiveModel {
+            id: Set(product_id),
+            tenant_id: Set(tenant),
+            status: Set(product::ProductStatus::Active),
+            metadata: Set(json!({})),
+            revision: Set(1),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+        product_variant::ActiveModel {
+            id: Set(variant_id),
+            product_id: Set(product_id),
+            tenant_id: Set(tenant),
+            inventory_policy: Set("deny".into()),
+            inventory_management: Set("rustok".into()),
+            inventory_quantity: Set(STOCKED),
+            position: Set(0),
+            index_revision: Set(0),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+        stock_location::ActiveModel {
+            id: Set(location_id),
+            tenant_id: Set(tenant),
+            metadata: Set(json!({})),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+        inventory_item::ActiveModel {
+            id: Set(item_id),
+            variant_id: Set(variant_id),
+            requires_shipping: Set(true),
+            metadata: Set(json!({})),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+        inventory_level::ActiveModel {
+            id: Set(level_id),
+            inventory_item_id: Set(item_id),
+            location_id: Set(location_id),
+            stocked_quantity: Set(STOCKED),
+            reserved_quantity: Set(0),
+            incoming_quantity: Set(0),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+        Self {
+            product: product_id,
+            variant: variant_id,
+            level: level_id,
+        }
+    }
+
+    pub(super) async fn reserve(
+        self,
+        fixture: &CompensationFixture,
+        line: Uuid,
+    ) -> StockRecoveryProof {
+        let db = &fixture.db;
+        let tenant = fixture.operation.tenant_id;
+        let operation = fixture.operation.id;
+        let journal = CheckoutInventoryReservationJournal::new(db.clone());
+        let plan = journal
+            .plan(PlanCheckoutInventoryReservation {
+                tenant_id: tenant,
+                checkout_operation_id: operation,
+                cart_line_item_id: line,
+                variant_id: self.variant,
+                quantity: CHECKOUT_QUANTITY,
+            })
+            .await
+            .unwrap();
+        let port = rustok_inventory::in_process_inventory_reservation_identity_port(
+            db.clone(),
+            support::outbox_event_bus(db),
+        );
+        let context = |key: &str| {
+            PortContext::new(
+                tenant.to_string(),
+                rustok_api::PortActor::user(fixture.actor.to_string()),
+                "en",
+                "checkout-stock-compensation-test",
+            )
+            .with_idempotency_key(key)
+            .with_deadline(std::time::Duration::from_secs(5))
+        };
+        let receipt = port
+            .reserve_inventory_by_identity(
+                context(&plan.external_id).with_causation_id(operation.to_string()),
+                InventoryIdentityReservationRequest {
+                    reservation_id: plan.reservation_id,
+                    external_id: plan.external_id.clone(),
+                    variant_id: self.variant,
+                    quantity: CHECKOUT_QUANTITY,
+                    line_item_id: Some(line),
+                    metadata: json!({
+                        "source": "checkout_operation",
+                        "checkout_operation_id": operation,
+                        "cart_id": fixture.operation.cart_id,
+                        "cart_line_item_id": line,
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+        let recorded = journal
+            .mark_reserved(tenant, plan.reservation_id, receipt.location_id)
+            .await
+            .unwrap();
+        assert!(recorded.order_line_item_id.is_none());
+        let other_id = Uuid::new_v4();
+        let other_external_id = format!("unrelated-stock-hold:{other_id}");
+        port.reserve_inventory_by_identity(
+            context(&other_external_id),
+            InventoryIdentityReservationRequest {
+                reservation_id: other_id,
+                external_id: other_external_id.clone(),
+                variant_id: self.variant,
+                quantity: OTHER_QUANTITY,
+                line_item_id: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+        let other = reservation_item::Entity::find_by_id(other_id)
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap();
+        StockRecoveryProof {
+            level: self.level,
+            reservation: plan.reservation_id,
+            other,
+        }
+    }
+}
+
+pub(super) struct StockRecoveryProof {
+    level: Uuid,
+    reservation: Uuid,
+    other: reservation_item::Model,
+}
+
+impl StockRecoveryProof {
+    pub(super) async fn assert(&self, fixture: &CompensationFixture, released: bool) {
+        let db = &fixture.db;
+        let level = inventory_level::Entity::find_by_id(self.level)
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(level.stocked_quantity, STOCKED);
+        assert_eq!(
+            level.reserved_quantity,
+            OTHER_QUANTITY + if released { 0 } else { CHECKOUT_QUANTITY }
+        );
+        let actual = reservation_item::Entity::find_by_id(self.reservation)
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            actual.quantity,
+            if released { 0 } else { CHECKOUT_QUANTITY }
+        );
+        assert_eq!(actual.deleted_at.is_some(), released);
+        assert_eq!(
+            reservation_item::Entity::find_by_id(self.other.id)
+                .one(db)
+                .await
+                .unwrap()
+                .unwrap(),
+            self.other,
+        );
+        let saved = CheckoutInventoryReservationJournal::new(db.clone())
+            .get(fixture.operation.tenant_id, self.reservation)
+            .await
+            .unwrap();
+        assert_eq!(saved.status, if released { "released" } else { "reserved" });
+        assert_eq!(saved.released_at.is_some(), released);
+        let event_count = rustok_outbox::SysEvents::find()
+            .all(db)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|row| {
+                row.tenant_id == Some(fixture.operation.tenant_id)
+                    && row.event_type == rustok_events::INVENTORY_RESERVATION_CHANGED_EVENT_TYPE
+            })
+            .count();
+        assert_eq!(event_count, if released { 3 } else { 2 });
+    }
+}

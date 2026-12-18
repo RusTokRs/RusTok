@@ -37,7 +37,12 @@ the lease expires, and forces a Cart write failure. The checkout remains
 retryable with the guest Cart locked and no closed-admission event. The sweep
 then releases Cart and publishes exactly one closed-admission event, without a
 second Payment cancellation or weakening the buyer's guest-token requirement.
-The fixture uses a digital order and does not exercise stock release.
+The PostgreSQL fixture also reserves real stock on a physical Cart line through
+the Inventory owner, before adoption by Order. Inventory releases the recorded
+checkout reservation before the failed Cart settlement; the retry preserves
+that committed release without touching an unrelated hold on the same SKU or
+publishing a second Inventory change. The SQLite version keeps the digital-order
+fixture; this test does not cover release of stock already adopted by Order.
 
 ```bash
 RUSTOK_COMMERCE_TEST_POSTGRES_URL='<disposable PostgreSQL URL>' \

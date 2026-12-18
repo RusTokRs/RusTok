@@ -16,6 +16,9 @@ use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
 use super::*;
 
+#[path = "checkout_compensation_stock.rs"]
+mod stock;
+
 #[derive(Default)]
 struct RejectSelectedOrder(Mutex<Vec<(PortContext, CheckoutOrderCompensationRequest)>>);
 
@@ -61,6 +64,7 @@ struct CompensationFixture {
     actor: Uuid,
     single: String,
     guest_token: Option<String>,
+    stock: Option<stock::StockRecoveryProof>,
 }
 
 impl CompensationFixture {
@@ -121,6 +125,7 @@ enum CartFixture {
     Absent,
     Customer,
     Guest,
+    GuestWithStock,
 }
 
 async fn build_fixture(cart_fixture: CartFixture) -> CompensationFixture {
@@ -162,6 +167,11 @@ async fn build_fixture_on_db(
     let events = support::outbox_event_bus(&db);
     let order_owner = OrderService::new(db.clone(), events.clone());
     let id = Uuid::new_v4();
+    let stock = if matches!(cart_fixture, CartFixture::GuestWithStock) {
+        Some(stock::StockFixture::seed(&db, tenant).await)
+    } else {
+        None
+    };
     let customer_id = if matches!(cart_fixture, CartFixture::Customer) {
         let customer = rustok_customer::CustomerService::new(db.clone())
             .create_customer(
@@ -182,7 +192,7 @@ async fn build_fixture_on_db(
     } else {
         None
     };
-    let (cart, guest_token) = if !matches!(cart_fixture, CartFixture::Absent) {
+    let (cart, guest_token, stock_line) = if !matches!(cart_fixture, CartFixture::Absent) {
         let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(customer_id, json!({}));
         let carts = rustok_cart::services::CartService::new(db.clone());
         let cart = carts
@@ -201,13 +211,37 @@ async fn build_fixture_on_db(
             )
             .await
             .unwrap();
+        let stock_line = if let Some(stock) = &stock {
+            let added = carts
+                .add_line_item(
+                    tenant,
+                    cart.id,
+                    rustok_cart::dto::AddCartLineItemInput {
+                        product_id: Some(stock.product),
+                        variant_id: Some(stock.variant),
+                        fulfillment_requirement:
+                            rustok_cart::CartLineFulfillmentRequirement::Physical,
+                        shipping_profile_slug: Some("default".into()),
+                        sku: None,
+                        title: "Stock compensation test".into(),
+                        quantity: stock::CHECKOUT_QUANTITY,
+                        unit_price: Decimal::ONE,
+                        metadata: json!({}),
+                    },
+                )
+                .await
+                .unwrap();
+            Some(added.line_items[0].id)
+        } else {
+            None
+        };
         assert_eq!(
             carts.begin_checkout(tenant, cart.id).await.unwrap().status,
             "checking_out"
         );
-        (cart.id, token)
+        (cart.id, token, stock_line)
     } else {
-        (Uuid::new_v4(), None)
+        (Uuid::new_v4(), None, None)
     };
     let order = order_owner
         .create_order(
@@ -218,14 +252,22 @@ async fn build_fixture_on_db(
                 currency_code: "USD".into(),
                 shipping_total: Decimal::ZERO,
                 line_items: vec![CreateOrderLineItemInput {
-                    product_id: None,
-                    variant_id: None,
-                    fulfillment_requirement: OrderLineFulfillmentRequirement::Digital,
-                    shipping_profile_slug: None,
+                    product_id: stock.as_ref().map(|stock| stock.product),
+                    variant_id: stock.as_ref().map(|stock| stock.variant),
+                    fulfillment_requirement: if stock.is_some() {
+                        OrderLineFulfillmentRequirement::Physical
+                    } else {
+                        OrderLineFulfillmentRequirement::Digital
+                    },
+                    shipping_profile_slug: stock.as_ref().map(|_| "default".into()),
                     seller_id: None,
                     sku: None,
                     title: "Compensation test".into(),
-                    quantity: 1,
+                    quantity: if stock.is_some() {
+                        stock::CHECKOUT_QUANTITY
+                    } else {
+                        1
+                    },
                     unit_price: Decimal::ONE,
                     metadata: json!({}),
                 }],
@@ -258,7 +300,7 @@ async fn build_fixture_on_db(
                 order_id: Some(order.id),
                 customer_id,
                 currency_code: "USD".into(),
-                amount: Decimal::ONE,
+                amount: Decimal::from(if stock.is_some() { stock::CHECKOUT_QUANTITY } else { 1 }),
                 metadata: json!({ "checkout": { "operation_id": id, "order_plan_hash": "saved-plan-hash" } }),
             },
         )
@@ -272,7 +314,12 @@ async fn build_fixture_on_db(
         idempotency_key: Set("checkout-undo".into()),
         request_hash: Set("b".repeat(64)),
         status: Set("compensation_required".into()),
-        stage: Set("payment_ready".into()),
+        stage: Set(if stock.is_some() {
+            "cart_locked"
+        } else {
+            "payment_ready"
+        }
+        .into()),
         execution_admission: Set("settling".into()),
         admission_epoch: Set(1),
         order_id: Set(Some(order.id)),
@@ -291,14 +338,27 @@ async fn build_fixture_on_db(
             db.clone(),
             events,
         ));
-    CompensationFixture {
+    let mut fixture = CompensationFixture {
         db,
         host,
         operation,
         actor,
         single: format!("/admin/checkout-operations/{id}/compensate"),
         guest_token,
+        stock: None,
+    };
+    if let (Some(seed), Some(line)) = (stock, stock_line) {
+        fixture.stock = Some(seed.reserve(&fixture, line).await);
+        fixture.operation = checkout_operation::ActiveModel {
+            id: Set(id),
+            stage: Set("payment_ready".into()),
+            ..Default::default()
+        }
+        .update(&fixture.db)
+        .await
+        .unwrap();
     }
+    fixture
 }
 
 async fn assert_owner_missing(
@@ -938,8 +998,8 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
                 .unwrap_or_else(|error| panic!("{}: {error}", migration.name()));
         }
         // Install the mounted route's tenant fixtures and three journal tables
-        // from their owner entities, like the SQLite host fixture. The digital
-        // order has no stock reservations; physical inventory triggers are out of scope.
+        // from their owner entities, like the SQLite host fixture. Stock is
+        // still reserved for the Cart line, not adopted by the Order.
         for table in [
             schema.create_table_from_entity(rustok_tenant::entities::tenant::Entity),
             schema.create_table_from_entity(rustok_tenant::entities::tenant_module::Entity),
@@ -951,7 +1011,8 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         ] {
             manager.create_table(table).await.unwrap();
         }
-        let fixture = build_fixture_on_db(db, CartFixture::Guest).await;
+        stock::prepare_schema(&manager).await;
+        let fixture = build_fixture_on_db(db, CartFixture::GuestWithStock).await;
         assert_interrupted_compensation(fixture).await;
     })
     .await;
@@ -1095,6 +1156,9 @@ async fn assert_interrupted_compensation(fixture: CompensationFixture) {
             .unwrap()
     };
     assert_eq!(read_cart().await.status, "checking_out");
+    if let Some(stock) = &fixture.stock {
+        stock.assert(&fixture, false).await;
+    }
     let claimed = fixture.operation().await;
     assert_eq!(claimed.status, "compensating");
     assert!(claimed.lease_owner.is_some());
@@ -1179,6 +1243,9 @@ async fn assert_interrupted_compensation(fixture: CompensationFixture) {
         assert_eq!(retained.admission_epoch, claimed.admission_epoch);
         assert_eq!(read_cart().await.status, "checking_out");
         assert_eq!(closed_admission_count(&fixture).await, 0);
+        if let Some(stock) = &fixture.stock {
+            stock.assert(&fixture, true).await;
+        }
         // Payment was already committed, whereas Cart and Commerce settlement
         // rolled back together. The sweep can now finish the same operation.
         assert_eq!(provider.0.lock().unwrap().len(), 1);
@@ -1230,6 +1297,9 @@ async fn assert_interrupted_compensation(fixture: CompensationFixture) {
     assert_eq!(fixture.operation().await, completed);
     assert_eq!(read_cart().await, released_cart);
     assert_eq!(closed_admission_count(&fixture).await, 1);
+    if let Some(stock) = &fixture.stock {
+        stock.assert(&fixture, true).await;
+    }
     let replayed_order = orders.get_order(tenant, order_id).await.unwrap();
     assert_eq!(replayed_order.updated_at, order.updated_at);
     assert_eq!(
