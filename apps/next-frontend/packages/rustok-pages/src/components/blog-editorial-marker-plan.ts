@@ -1,6 +1,6 @@
 import { defaultTreeAdapter, html, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import {
-  BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, isBlogEditorialSlot,
+  BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, isBlogEditorialSlot,
   readBlogLatestLimit, readBlogStoryByline, type BlogEditorialPlan, type BlogEditorialSlot, type BlogStorySlot,
 } from "./blog-editorial-slots.ts";
 
@@ -13,6 +13,7 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
   let latestList = false;
   let latestCategoryId: string | null = null;
   let rootCategoriesOnly = false;
+  let categoryLimit: BlogEditorialPlan["categoryLimit"];
   let featuredPinnedOnly = false;
   let featuredWide = false;
   let featuredSlug: string | null = null;
@@ -45,11 +46,19 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
         latestList = attr(BLOG_LATEST_LAYOUT_ATTRIBUTE) === "list";
         latestCategoryId = attr(BLOG_LATEST_CATEGORY_ATTRIBUTE)?.trim() || null;
       }
-      if (marker === "categories-v1") rootCategoriesOnly = attr(BLOG_CATEGORY_DEPTH_ATTRIBUTE) === "roots";
+      if (marker === "categories-v1") {
+        rootCategoriesOnly = attr(BLOG_CATEGORY_DEPTH_ATTRIBUTE) === "roots";
+        switch (attr(BLOG_CATEGORY_LIMIT_ATTRIBUTE)) {
+          case "3": categoryLimit = 3; break;
+          case "6": categoryLimit = 6; break;
+          case "9": categoryLimit = 9; break;
+        }
+      }
     }
     for (let i = node.childNodes.length - 1; i >= 0; i--) pending.push(node.childNodes[i]);
   }
   return { slots: [...slots], latestLimit, latestList, latestCategoryId, rootCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines,
     ...(hiddenExcerpts.length ? { hiddenExcerpts } : {}),
+    ...(categoryLimit === undefined ? {} : { categoryLimit }),
   };
 }

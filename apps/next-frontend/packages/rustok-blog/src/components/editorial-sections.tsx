@@ -11,6 +11,7 @@ interface EditorialProps {
   indexHref: string;
   feed: BlogEditorialFeed | null;
   directory: BlogCategoryDirectoryEntry[] | null;
+  categoryLimit?: 3 | 6 | 9 | undefined;
   latestLimit: number | null;
   latestList?: boolean;
   latestCategoryId: string | null;
@@ -139,7 +140,7 @@ function EditorialCard({ post, locale, indexHref, featured = false, wide = false
 }
 
 export async function BlogEditorialSection({
-  locale, indexHref, feed, directory, latestLimit, latestCategoryId, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
+  locale, indexHref, feed, directory, categoryLimit, latestLimit, latestCategoryId, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
   showAuthor = true, showPublicationDate = true, showExcerpt = true, latestList = false, featuredWide = false,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
@@ -160,6 +161,7 @@ export async function BlogEditorialSection({
       showAuthor={showAuthor} showPublicationDate={showPublicationDate} showExcerpt={showExcerpt} featured /> : featuredEmpty}{search}</>;
   }
   if (section === "categories") {
+    const categories = categoryLimit === undefined ? directory : directory?.slice(0, categoryLimit);
     return <>
       {directory === null ? (
         <p className="text-sm text-muted-foreground">{t("editorial.categoriesUnavailable")}</p>
@@ -167,7 +169,7 @@ export async function BlogEditorialSection({
         <p className="text-sm text-muted-foreground">{t("editorial.categoriesEmpty")}</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {directory.map(({ id, name, effectiveLocale }) => (
+          {categories?.map(({ id, name, effectiveLocale }) => (
             <li key={id} lang={effectiveLocale}>
               <Link href={blogCategoryArchiveHref(indexHref, id)}
                 className="block rounded-xl border border-border bg-card px-4 py-3 font-medium hover:bg-muted">{name}</Link>

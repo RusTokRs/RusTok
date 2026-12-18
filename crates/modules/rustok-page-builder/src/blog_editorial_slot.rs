@@ -161,6 +161,48 @@ impl BlogFeaturedSource {
 }
 
 pub const BLOG_CATEGORY_DEPTH_ATTRIBUTE: &str = "data-rustok-blog-category-depth";
+pub const BLOG_CATEGORY_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-category-limit";
+
+/// A presentation limit applied after the Blog owner resolves category depth.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlogCategoryLimit {
+    #[default]
+    All,
+    Three,
+    Six,
+    Nine,
+}
+
+impl BlogCategoryLimit {
+    pub const ALL: [Self; 4] = [Self::All, Self::Three, Self::Six, Self::Nine];
+
+    pub fn from_attribute(value: Option<&str>) -> Self {
+        match value {
+            Some("3") => Self::Three,
+            Some("6") => Self::Six,
+            Some("9") => Self::Nine,
+            _ => Self::All,
+        }
+    }
+
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Three => "3",
+            Self::Six => "6",
+            Self::Nine => "9",
+        }
+    }
+
+    pub const fn count(self) -> Option<usize> {
+        match self {
+            Self::All => None,
+            Self::Three => Some(3),
+            Self::Six => Some(6),
+            Self::Nine => Some(9),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum BlogCategoryDepth {

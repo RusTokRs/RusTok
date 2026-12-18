@@ -481,8 +481,9 @@ Archive links retain the archive when readers clear filters, return to the
 first page, or select the default layout again.
 In **Blog categories
 settings**, choose **All levels** (the default for existing pages) or
-**Top-level only**. Publish the page to apply the inspector settings. The
-category depth does not affect the archive or its filters.
+**Top-level only**. **Number of categories** can show all eligible categories
+(the default) or the first 3, 6, or 9 in taxonomy order after the depth setting.
+Publish the page to apply these settings. Neither changes the archive or its filters.
 
 The starter stores no Blog posts or category snapshots. **Editor’s pick** uses
 the public Blog ranking. **Latest articles** is ordered by first publication date

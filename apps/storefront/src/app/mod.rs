@@ -271,6 +271,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                     latest_list=plan.latest_layout.is_list()
                     latest_category_id=plan.latest_category_id
                     root_categories_only=plan.category_depth.root_only()
+                    category_limit=plan.category_limit.count()
                     featured_pinned_only=plan.featured_source.pinned_only()
                     featured_slug=plan.featured_slug
                     featured_wide=plan.featured_layout.is_wide()

@@ -564,12 +564,12 @@ test("only the first live latest articles slot selects the count, category and l
   }
 });
 
-test("only the first live category slot selects the directory depth", () => {
+test("only the first live category slot selects the directory depth and limit", () => {
   assert.deepEqual(readBlogEditorialPlan(`
     <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="all">not a live slot</div>
-    <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="roots"></div>
+    <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="roots" data-rustok-blog-category-limit="6"></div>
     <div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="all"></div>
-  `), { slots: ["categories-v1"], latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: true, featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
+  `), { slots: ["categories-v1"], latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: true, categoryLimit: 6, featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
   assert.deepEqual(readBlogEditorialPlan(
     '<div data-rustok-blog-editorial="categories-v1" data-rustok-blog-category-depth="invalid"></div>',
   ), { slots: ["categories-v1"], latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false, featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });

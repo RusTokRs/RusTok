@@ -8,6 +8,7 @@ export const BLOG_FEATURED_LAYOUT_ATTRIBUTE = "data-rustok-blog-featured-layout"
 export const BLOG_FEATURED_SLUG_ATTRIBUTE = "data-rustok-blog-featured-slug";
 export const BLOG_FEATURED_SOURCE_ATTRIBUTE = "data-rustok-blog-featured-source";
 export const BLOG_CATEGORY_DEPTH_ATTRIBUTE = "data-rustok-blog-category-depth";
+export const BLOG_CATEGORY_LIMIT_ATTRIBUTE = "data-rustok-blog-category-limit";
 export const BLOG_LATEST_CATEGORY_ATTRIBUTE = "data-rustok-blog-latest-category";
 export const BLOG_LATEST_LIMIT_ATTRIBUTE = "data-rustok-blog-latest-limit";
 export const BLOG_LATEST_LAYOUT_ATTRIBUTE = "data-rustok-blog-latest-layout";
@@ -31,6 +32,7 @@ export interface BlogEditorialPlan {
   latestList: boolean;
   latestCategoryId: string | null;
   rootCategoriesOnly: boolean;
+  categoryLimit?: 3 | 6 | 9;
   featuredPinnedOnly: boolean;
   featuredWide: boolean;
   featuredSlug: string | null;
