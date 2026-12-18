@@ -476,7 +476,9 @@ impl OrderChangeOrchestrationService {
                 read_context,
                 ListPaymentCollectionProjectionsRequest {
                     page: 1,
-                    per_page: 1,
+                    // Read up to two rows as well as the total: the owner can
+                    // count and fetch in separate snapshots.
+                    per_page: 2,
                     status: Some("captured".to_string()),
                     order_id: Some(change.order_id),
                     cart_id: None,
@@ -485,6 +487,14 @@ impl OrderChangeOrchestrationService {
             )
             .await
             .map_err(OrderChangeOrchestrationError::Payment)?;
+        // The refund creation key is scoped to its collection at Payment. A
+        // retry must not switch to a newer capture and create a second refund.
+        if page.total > 1 || page.items.len() as u64 != page.total {
+            return Err(OrderChangeOrchestrationError::Payment(PortError::conflict(
+                "payment.exchange_refund_collection_ambiguous",
+                "Exchange refund requires exactly one captured payment collection",
+            )));
+        }
         let collection = page.items.into_iter().next().ok_or_else(|| {
             PostOrderOrchestrationError::Validation(format!(
                 "order {} has no captured payment collection",

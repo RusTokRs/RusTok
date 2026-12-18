@@ -266,6 +266,10 @@ ports; it requires Payment update permission for a positive difference refund.
 The saved `order_change:{change_id}:difference_refund` key is unchanged. Order
 application is still a distinct step: a Payment refusal does not undo it, and
 a retry with the same Order command identity reuses the existing refund.
+GraphQL derives that identity from tenant, actor, change, and canonical input,
+including refund terms. A changed retry cannot reuse the Order receipt. When
+more than one captured collection exists, Commerce refuses to choose a new
+payment on retry.
 
 ## Fulfillment local recovery
 

@@ -66,6 +66,8 @@ for (const [value, label] of [
   ['order_post_order_command_context(ctx, tenant_id, id, "apply_order_change")?', 'Order command context'],
   ['order_change_orchestration_from_context(ctx, db.clone(), event_bus.clone())', 'runtime orchestration factory'],
   ['.apply_order_change_with_owner_ports(', 'shared owner orchestration entrypoint'],
+  ['.with_idempotency_key(order_change_apply_key(', 'stable exchange command identity'],
+  ['difference_refund.as_ref()', 'refund terms bind the replay key'],
   ['read_context.clone()', 'read context forwarding'],
   ['command_context.clone()', 'command context forwarding'],
 ]) requireText(applyMutation, value, label);
@@ -111,6 +113,8 @@ for (const [value, label] of [
   ['status: Some("captured".to_string())', 'captured collection semantics'],
   ['order_id: Some(change.order_id)', 'order collection filter'],
   ['.create_refund(', 'difference refund execution'],
+  ['per_page: 2', 'observe a second captured payment even if the count was stale'],
+  ['page.total > 1', 'refuse to select a different captured collection on replay'],
 ]) requireText(paymentCompat, value, label);
 for (const value of ['OrderService::new(', '.apply_order_change(', 'PaymentService::new(', 'PaymentOrchestrationService::new(']) {
   forbidText(paymentCompat, value, 'Payment compatibility seam must not re-enter Order');

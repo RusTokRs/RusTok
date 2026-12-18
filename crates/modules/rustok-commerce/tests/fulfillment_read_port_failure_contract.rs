@@ -288,7 +288,23 @@ fn graphql_schema(
     auth: AuthContext,
     fulfillment_port: Arc<dyn FulfillmentReadPort>,
 ) -> CommerceSchema {
-    let runtime_inputs = GraphqlRuntimeInputs::new(host_runtime(db, fulfillment_port));
+    graphql_schema_with_host(
+        db,
+        tenant,
+        request_context,
+        auth,
+        host_runtime(db, fulfillment_port),
+    )
+}
+
+fn graphql_schema_with_host(
+    db: &DatabaseConnection,
+    tenant: TenantContext,
+    request_context: RequestContext,
+    auth: AuthContext,
+    host: HostRuntimeContext,
+) -> CommerceSchema {
+    let runtime_inputs = GraphqlRuntimeInputs::new(host);
     let runtime_data = rustok_commerce::graphql_runtime::attach_schema_data(&runtime_inputs)
         .expect("commerce GraphQL runtime data should compose");
 
@@ -2487,6 +2503,249 @@ async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_leg
             assert_eq!(after.refunds[0].id, legacy.id);
         }
     }
+}
+
+struct LoseFirstExchangeRefundReply {
+    inner: Arc<dyn rustok_payment::PaymentAdminRefundCommandPort>,
+    calls: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl rustok_payment::PaymentAdminRefundCommandPort for LoseFirstExchangeRefundReply {
+    async fn create_refund(
+        &self,
+        context: PortContext,
+        request: rustok_payment::CreateAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        let first = {
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(request.creation_key.clone());
+            calls.len() == 1
+        };
+        let refund = self.inner.create_refund(context, request).await?;
+        if first {
+            return Err(PortError::unavailable("test.reply_lost", OWNER_SENTINEL));
+        }
+        Ok(refund)
+    }
+
+    async fn complete_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CompleteAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("applying an exchange must not complete a refund")
+    }
+
+    async fn cancel_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CancelAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("applying an exchange must not cancel a refund")
+    }
+}
+
+async fn capture_exchange_test_payment(
+    payments: &rustok_payment::PaymentService,
+    tenant_id: Uuid,
+    order_id: Uuid,
+    amount: Decimal,
+) -> Uuid {
+    use rustok_payment::dto::{
+        AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput,
+    };
+
+    let collection = payments
+        .create_collection(
+            tenant_id,
+            CreatePaymentCollectionInput {
+                cart_id: None,
+                order_id: Some(order_id),
+                customer_id: None,
+                currency_code: "usd".into(),
+                amount,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    payments
+        .authorize_collection(
+            tenant_id,
+            collection.id,
+            AuthorizePaymentInput {
+                provider_id: Some("manual".into()),
+                provider_payment_id: Some(collection.id.to_string()),
+                amount: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    payments
+        .capture_collection(
+            tenant_id,
+            collection.id,
+            CapturePaymentInput {
+                amount: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    collection.id
+}
+
+#[tokio::test]
+async fn graphql_exchange_retry_recovers_lost_refund_reply_without_switching_payment() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let mut auth = auth_context(tenant_id, actor_id);
+    auth.permissions
+        .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
+    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order = orders
+        .create_order(
+            tenant_id,
+            actor_id,
+            CreateOrderInput {
+                customer_id: None,
+                currency_code: "usd".into(),
+                shipping_total: Decimal::ZERO,
+                line_items: vec![CreateOrderLineItemInput {
+                    product_id: None,
+                    variant_id: None,
+                    fulfillment_requirement: OrderLineFulfillmentRequirement::Physical,
+                    shipping_profile_slug: Some("default".into()),
+                    seller_id: None,
+                    sku: None,
+                    title: "Exchange line".into(),
+                    quantity: 1,
+                    unit_price: Decimal::new(1200, 2),
+                    metadata: json!({}),
+                }],
+                adjustments: vec![],
+                tax_lines: vec![],
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let change = orders
+        .create_order_change(
+            tenant_id,
+            actor_id,
+            order.id,
+            "create-exchange-for-retry",
+            rustok_order::CreateOrderChangeInput {
+                change_type: "exchange".into(),
+                description: None,
+                preview: json!({}),
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let payments = rustok_payment::PaymentService::new(db.clone());
+    let collection =
+        capture_exchange_test_payment(&payments, tenant_id, order.id, order.total_amount).await;
+    let registry = PaymentProviderRegistry::with_manual_provider();
+    let port = Arc::new(LoseFirstExchangeRefundReply {
+        inner: rustok_payment::PaymentAdminRefundCommandRuntime::in_process(
+            db.clone(),
+            registry.clone(),
+        )
+        .command_port(),
+        calls: Mutex::new(vec![]),
+    });
+    let commands = CommercePaymentCommandRuntime::new(
+        rustok_payment::PaymentCollectionRuntime::in_process(db.clone()),
+        rustok_payment::PaymentAdminCollectionCommandRuntime::in_process(
+            db.clone(),
+            registry,
+            rustok_commerce::checkout_execution_admission_port(db.clone()),
+        ),
+        rustok_payment::PaymentAdminRefundCommandRuntime::new(port.clone()),
+    );
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(commands);
+    let schema = graphql_schema_with_host(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id),
+        auth,
+        host,
+    );
+    let request = |amount: &str, metadata: &str| {
+        let metadata = serde_json::to_string(metadata).unwrap();
+        GraphqlRequest::new(format!(
+            r#"mutation {{
+                applyOrderChange(tenantId: "{tenant_id}", id: "{change_id}", input: {{
+                    metadata: {metadata}, differenceRefund: {{ amount: "{amount}" }}
+                }}) {{ id status }}
+            }}"#,
+            change_id = change.id,
+        ))
+    };
+    let first = schema.execute(request("3.50", r#"{"b":2,"a":1}"#)).await;
+    assert_eq!(first.errors.len(), 1);
+    assert!(!first.errors[0].message.contains(OWNER_SENTINEL));
+    assert_eq!(
+        orders
+            .get_order_change(tenant_id, change.id)
+            .await
+            .unwrap()
+            .status,
+        "applied"
+    );
+    let refunds = payments
+        .get_collection(tenant_id, collection)
+        .await
+        .unwrap()
+        .refunds;
+    assert_eq!(refunds.len(), 1);
+    let saved_refund = refunds[0].id;
+
+    let modified = schema.execute(request("4.00", r#"{"a":1,"b":2}"#)).await;
+    assert_eq!(modified.errors.len(), 1);
+    assert_eq!(port.calls.lock().unwrap().len(), 1);
+
+    let replay = schema.execute(request("3.5", r#"{"a":1,"b":2}"#)).await;
+    assert!(replay.errors.is_empty(), "{:?}", replay.errors);
+    assert_eq!(
+        replay.data.into_json().unwrap()["applyOrderChange"]["status"],
+        "applied"
+    );
+    let expected_key = format!("order_change:{}:difference_refund", change.id);
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        vec![expected_key.clone(), expected_key]
+    );
+    let refunds = payments
+        .get_collection(tenant_id, collection)
+        .await
+        .unwrap()
+        .refunds;
+    assert_eq!(refunds.len(), 1);
+    assert_eq!(refunds[0].id, saved_refund);
+
+    let second =
+        capture_exchange_test_payment(&payments, tenant_id, order.id, order.total_amount).await;
+    let ambiguous = schema.execute(request("3.50", r#"{"a":1,"b":2}"#)).await;
+    assert_eq!(ambiguous.errors.len(), 1);
+    assert_eq!(port.calls.lock().unwrap().len(), 2);
+    assert!(
+        payments
+            .get_collection(tenant_id, second)
+            .await
+            .unwrap()
+            .refunds
+            .is_empty()
+    );
 }
 
 #[derive(Default)]
