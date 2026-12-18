@@ -22,3 +22,12 @@ or returns the wrong user.
 cargo test --locked -p rustok-server --no-default-features \
   --features mod-commerce --test commerce_customer_provider_runtime
 ```
+
+The Commerce checkout regression removes the Customer table from a disposable
+fixture and selects an external buyer reader. It completes checkout with the
+manual payment fixture, then checks the order and payment buyer IDs and the
+same-key replay. It does not call a live payment provider or carrier.
+
+```sh
+cargo test --locked -p rustok-commerce --lib store_checkout_keeps_external_customer_on_order_and_replay
+```
