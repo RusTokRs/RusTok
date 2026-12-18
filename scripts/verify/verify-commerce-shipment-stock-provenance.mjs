@@ -403,6 +403,12 @@ export function verifyCommerceShipmentStockProvenance({
     "no embedded selected O fallback",
   );
   require(sources.adapter, "scope.items.is_empty()", "native adapter refuses missing typed shipment facts");
+  require(sources.adapter, "inventory: InventoryShipmentRuntime::in_process(db, events)", "single embedded Inventory binding");
+  require(sources.adapter, "inventory: self.inventory.clone()", "preparation and movement use the same Inventory binding");
+  require(sources.adapter, ".apply_in_tx(txn, &context, &self.batch, self.action)", "movement uses Fulfillment's existing transaction");
+  const ownerMovement = body(sources.inventory, "apply_in_tx");
+  require(ownerMovement, "Application::Move(&self.events)", "Inventory movement uses the bound publisher");
+  forbid(ownerMovement, /\.(?:begin|commit)\(/, "Inventory does not open or commit a separate movement transaction");
   require(sources.inventory, "assert_no_returned_stock(", "returned-goods restoration/reconsumption exclusion");
   const restock = body(sources.returns, "restock_returned_items");
   before(
@@ -420,9 +426,9 @@ export function verifyCommerceShipmentStockProvenance({
   );
   require(sources.registry, "m20261101_000025_create_shipment_stock_proofs::Migration", "canonical migration registration");
   require(sources.support, "m20261101_000025_create_shipment_stock_proofs", "canonical fixture schema");
-  require(sources.adoptionParent, "support::ensure_inventory_events_schema(&db).await", "adoption target installs the Inventory Events fixture");
+  require(sources.adoptionParent, "support::ensure_commerce_schema_with_outbox(&db).await", "adoption target installs the Inventory Events fixture");
   require(
-    body(sources.support, "ensure_inventory_events_schema"),
+    body(sources.support, "ensure_commerce_schema_with_outbox"),
     "ensure_commerce_schema(db).await",
     "adoption fixture also installs the shared Commerce schema",
   );

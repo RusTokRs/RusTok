@@ -311,28 +311,33 @@ async fn partially_shipped_reservation_is_not_restored_by_an_adoption_replay() {
         .await
         .unwrap();
     let txn = stock.db.begin().await.unwrap();
-    rustok_inventory::shipment_stock::consume_shipped_reservation(
-        &txn,
-        &support::outbox_event_bus(&stock.db),
-        &stock
-            .context()
-            .with_idempotency_key("native-shipment-before-adoption-replay"),
-        &rustok_inventory_ports::ShipmentStockBatch {
-            order_id: stock.request.order_id,
-            fulfillment_id: Uuid::new_v4(),
-            lines: vec![rustok_inventory_ports::ShipmentStockLine {
-                fulfillment_item_id: Uuid::new_v4(),
-                order_line_item_id: stock.request.items[0].order_line_item_id,
-                variant_id: Some(stock.request.items[0].variant_id),
-                fulfillment_quantity: stock.request.items[0].quantity,
-                shipped_quantity: 0,
-                delivered_quantity: 0,
-                quantity: 1,
-            }],
-        },
-    )
-    .await
-    .unwrap();
+    let runtime = rustok_inventory::shipment_stock::InventoryShipmentRuntime::in_process(
+        stock.db.clone(),
+        support::outbox_event_bus(&stock.db),
+    );
+    runtime
+        .apply_in_tx(
+            &txn,
+            &stock
+                .context()
+                .with_idempotency_key("native-shipment-before-adoption-replay"),
+            &rustok_inventory_ports::ShipmentStockBatch {
+                order_id: stock.request.order_id,
+                fulfillment_id: Uuid::new_v4(),
+                lines: vec![rustok_inventory_ports::ShipmentStockLine {
+                    fulfillment_item_id: Uuid::new_v4(),
+                    order_line_item_id: stock.request.items[0].order_line_item_id,
+                    variant_id: Some(stock.request.items[0].variant_id),
+                    fulfillment_quantity: stock.request.items[0].quantity,
+                    shipped_quantity: 0,
+                    delivered_quantity: 0,
+                    quantity: 1,
+                }],
+            },
+            rustok_inventory_ports::ShipmentStockAction::Ship,
+        )
+        .await
+        .unwrap();
     txn.commit().await.unwrap();
     let before_rows = stock.rows().await;
     let before_levels = stock.levels().await;

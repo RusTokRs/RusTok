@@ -143,8 +143,9 @@ absent reservation as untracked.
 
 The native shipment protocol accepts canonical context and bounded saved nullable-Variant
 batches from `rustok-inventory-ports`. Commerce uses `InventoryShipmentPreparationPort` with the
-embedded Inventory owner to probe immutable proof keys in a rolled-back transaction. Actual movement,
-`inventory_shipment_stock_proofs` and F progress/checkpoint use the caller's single transaction.
+same embedded `InventoryShipmentRuntime` that performs movement. Preparation probes immutable
+proof keys in a rolled-back transaction. Movement, proof, Events and Fulfillment progress/checkpoint
+use the caller's single transaction.
 It preserves the original allocation/location, checked cumulative shipped/outstanding restored
 units and terminal facts. Missing/ambiguous history, changed identity, archived location and
 insufficient unreserved restored units refuse, without relocation or historical backfill.

@@ -201,15 +201,16 @@ port or an independent journal interpreter. Import the preparation contract from
 - `ShipmentStockBatch { order_id, fulfillment_id, lines }` and `ShipmentStockLine` with F-item/
   Order-line, explicit nullable saved Variant, planned/shipped/delivered and movement quantities;
 - `ShipmentStockAction::{Ship, Restore, Reconsume}` and `MAX_SHIPMENT_STOCK_ITEMS = 1024`;
-- `InventoryShipmentPreparationPort::validate(&PortContext, &batch, action)`. Commerce binds it
-  through `shipment_stock::in_process_shipment_preparation_port(db)`; the short transaction
-  always rolls back, including tentative global proof-key probes, without changing reservations
-  or physical stock.
+- `InventoryShipmentPreparationPort::validate(&PortContext, &batch, action)` runs a short
+  transaction which always rolls back, including tentative global proof-key probes, without
+  changing reservations or physical stock.
 
-The embedded `consume_shipped_reservation`, `restore_unshipped_stock` and
-`reconsume_restored_stock` take the caller's `DatabaseTransaction`, transactional Events
-publisher, context and batch. They never commit the transaction and require rollback on any
-error. There is no remote or separately selectable mutation port.
+Commerce binds preparation and movement together through
+`shipment_stock::InventoryShipmentRuntime::in_process(db, events)`. Its
+`apply_in_tx(txn, context, batch, action)` method handles ship, restore and reconsume in
+Fulfillment's transaction on that same database, revalidating the batch before movement.
+Inventory owns stock, provenance and Events; Fulfillment commits or rolls them back with its
+progress. There is no remote or separately selectable mutation port.
 
 Canonical write admission requires a positive deadline and immutable idempotency identity,
 with a 30-second ceiling. Elapsed awaited lock/read time is rechecked before proof/stock writes,

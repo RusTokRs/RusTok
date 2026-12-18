@@ -8,6 +8,7 @@ use crate::stock_events::{StockEventPlan, StockLevelChange};
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
+use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::{
     InventoryShipmentPreparationPort, MAX_SHIPMENT_STOCK_ITEMS, ShipmentStockAction,
     ShipmentStockBatch, ShipmentStockLine,
@@ -17,10 +18,7 @@ use sea_orm::{
     DbBackend, DbErr, EntityTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
     sea_query::OnConflict,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 pub(crate) mod proof;
@@ -28,19 +26,44 @@ mod scope;
 
 const OPERATION: &str = "shipment_stock";
 
-/// Bind preparation to the same embedded Inventory database as the stock writer.
-pub fn in_process_shipment_preparation_port(
+/// One embedded Inventory binding for shipment preparation and movement.
+#[derive(Clone)]
+pub struct InventoryShipmentRuntime {
     db: DatabaseConnection,
-) -> Arc<dyn InventoryShipmentPreparationPort> {
-    Arc::new(InProcessShipmentPreparationPort { db })
+    events: TransactionalEventBus,
 }
 
-struct InProcessShipmentPreparationPort {
-    db: DatabaseConnection,
+impl InventoryShipmentRuntime {
+    pub fn in_process(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
+        Self { db, events }
+    }
+
+    /// Apply physical stock, provenance and Events in Fulfillment's transaction on the
+    /// same database used for preparation. No peer I/O or commit occurs here. The caller
+    /// must roll back on any error, including an error after this method succeeds.
+    pub async fn apply_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        context: &PortContext,
+        batch: &ShipmentStockBatch,
+        action: ShipmentStockAction,
+    ) -> Result<(), PortError> {
+        let started = std::time::Instant::now();
+        let bounded = admitted_context(context)?;
+        apply(
+            txn,
+            &bounded,
+            batch,
+            action,
+            Application::Move(&self.events),
+            started,
+        )
+        .await
+    }
 }
 
 #[async_trait]
-impl InventoryShipmentPreparationPort for InProcessShipmentPreparationPort {
+impl InventoryShipmentPreparationPort for InventoryShipmentRuntime {
     async fn validate(
         &self,
         context: &PortContext,
@@ -81,7 +104,7 @@ async fn validate_shipment_stock_preparation(
 
 enum Application<'a> {
     Prepare,
-    Move(&'a rustok_core::events::TransactionalEventBus),
+    Move(&'a TransactionalEventBus),
 }
 
 fn admitted_context(context: &PortContext) -> Result<PortContext, PortError> {
@@ -100,61 +123,6 @@ fn admitted_context(context: &PortContext) -> Result<PortContext, PortError> {
             .min(30_000),
     );
     Ok(bounded)
-}
-
-pub async fn consume_shipped_reservation(
-    txn: &DatabaseTransaction,
-    events: &rustok_core::events::TransactionalEventBus,
-    context: &PortContext,
-    batch: &ShipmentStockBatch,
-) -> Result<(), PortError> {
-    let started = std::time::Instant::now();
-    let bounded = admitted_context(context)?;
-    apply(
-        txn,
-        &bounded,
-        batch,
-        ShipmentStockAction::Ship,
-        Application::Move(events),
-        started,
-    )
-    .await
-}
-pub async fn restore_unshipped_stock(
-    txn: &DatabaseTransaction,
-    events: &rustok_core::events::TransactionalEventBus,
-    context: &PortContext,
-    batch: &ShipmentStockBatch,
-) -> Result<(), PortError> {
-    let started = std::time::Instant::now();
-    let bounded = admitted_context(context)?;
-    apply(
-        txn,
-        &bounded,
-        batch,
-        ShipmentStockAction::Restore,
-        Application::Move(events),
-        started,
-    )
-    .await
-}
-pub async fn reconsume_restored_stock(
-    txn: &DatabaseTransaction,
-    events: &rustok_core::events::TransactionalEventBus,
-    context: &PortContext,
-    batch: &ShipmentStockBatch,
-) -> Result<(), PortError> {
-    let started = std::time::Instant::now();
-    let bounded = admitted_context(context)?;
-    apply(
-        txn,
-        &bounded,
-        batch,
-        ShipmentStockAction::Reconsume,
-        Application::Move(events),
-        started,
-    )
-    .await
 }
 
 /// Every error requires the consumer to drop/roll back its transaction; never commit a partial batch.

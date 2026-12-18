@@ -2,14 +2,14 @@
 use std::time::Duration;
 
 use rustok_api::PortError;
-use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::{
     entities::{inventory_item, inventory_level, reservation_item, stock_location},
     return_restock::{in_process_return_restock_port, ledger},
-    shipment_stock::{consume_shipped_reservation, restore_unshipped_stock},
+    shipment_stock::InventoryShipmentRuntime,
 };
 use rustok_inventory_ports::{
-    ReturnRestockLine, ReturnRestockOutcome, ShipmentStockBatch, ShipmentStockLine,
+    InventoryShipmentPreparationPort, ReturnRestockLine, ReturnRestockOutcome, ShipmentStockAction,
+    ShipmentStockBatch, ShipmentStockLine,
 };
 use sea_orm::{
     ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
@@ -93,7 +93,7 @@ struct Stock {
 }
 
 impl Stock {
-    async fn shipped(db: &DatabaseConnection, events: &TransactionalEventBus) -> Self {
+    async fn shipped(db: &DatabaseConnection, runtime: &InventoryShipmentRuntime) -> Self {
         let [
             tenant,
             product,
@@ -146,8 +146,14 @@ impl Stock {
                 quantity: 3,
             }],
         };
+        let context = support::shipment_context(tenant);
+        runtime
+            .validate(&context, &restore, ShipmentStockAction::Ship)
+            .await
+            .expect("the preparation probe succeeds");
         let txn = db.begin().await.unwrap();
-        consume_shipped_reservation(&txn, events, &support::shipment_context(tenant), &restore)
+        runtime
+            .apply_in_tx(&txn, &context, &restore, ShipmentStockAction::Ship)
             .await
             .expect("native shipment consumes the allocation and creates the proof");
         txn.commit().await.unwrap();
@@ -271,16 +277,17 @@ fn restock_task(
 
 async fn restore(
     txn: &DatabaseTransaction,
-    events: &TransactionalEventBus,
+    runtime: &InventoryShipmentRuntime,
     stock: &Stock,
 ) -> Result<(), PortError> {
-    restore_unshipped_stock(
-        txn,
-        events,
-        &support::shipment_context(stock.tenant),
-        &stock.restore,
-    )
-    .await
+    runtime
+        .apply_in_tx(
+            txn,
+            &support::shipment_context(stock.tenant),
+            &stock.restore,
+            ShipmentStockAction::Restore,
+        )
+        .await
 }
 
 #[tokio::test]
@@ -297,14 +304,17 @@ async fn postgres_shipment_restoration_and_return_restock_serialize_in_both_orde
     let return_db = connect(&url, Some(&schema)).await;
     let control_db = connect(&url, Some(&schema)).await;
     setup(&shipment_db).await;
-    let events = support::outbox_event_bus(&shipment_db);
+    let runtime = InventoryShipmentRuntime::in_process(
+        shipment_db.clone(),
+        support::outbox_event_bus(&shipment_db),
+    );
     let shipment_pid = pid(&shipment_db).await;
     let return_pid = pid(&return_db).await;
 
-    let stock = Stock::shipped(&shipment_db, &events).await;
+    let stock = Stock::shipped(&shipment_db, &runtime).await;
     stock.assert_state(&control_db, 2, 0, false).await;
     let txn = shipment_db.begin().await.unwrap();
-    restore(&txn, &events, &stock)
+    restore(&txn, &runtime, &stock)
         .await
         .expect("restore two undelivered units");
     let returning = restock_task(return_db.clone(), stock.tenant, stock.returned);
@@ -318,7 +328,7 @@ async fn postgres_shipment_restoration_and_return_restock_serialize_in_both_orde
     assert_eq!(refusal.code, OVERLAP);
     stock.assert_state(&control_db, 4, 2, false).await;
 
-    let stock = Stock::shipped(&shipment_db, &events).await;
+    let stock = Stock::shipped(&shipment_db, &runtime).await;
     stock.assert_state(&control_db, 2, 0, false).await;
     let gate = control_db.begin().await.unwrap();
     // Hold the receipt lookup after return restock has acquired the shared Inventory item lock.
@@ -329,17 +339,19 @@ async fn postgres_shipment_restoration_and_return_restock_serialize_in_both_orde
     wait_for_lock(&observer, return_pid, pid(&gate).await).await;
     let restoring = {
         let db = shipment_db.clone();
+        let runtime = runtime.clone();
         let batch = stock.restore.clone();
         let tenant = stock.tenant;
         tokio::spawn(async move {
             let txn = db.begin().await.unwrap();
-            let result = restore_unshipped_stock(
-                &txn,
-                &support::outbox_event_bus(&db),
-                &support::shipment_context(tenant),
-                &batch,
-            )
-            .await;
+            let result = runtime
+                .apply_in_tx(
+                    &txn,
+                    &support::shipment_context(tenant),
+                    &batch,
+                    ShipmentStockAction::Restore,
+                )
+                .await;
             if result.is_err() {
                 txn.rollback().await.unwrap();
             } else {

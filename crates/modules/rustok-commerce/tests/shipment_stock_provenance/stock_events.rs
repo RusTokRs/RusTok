@@ -2,8 +2,10 @@
 use super::*;
 use rustok_api::PortActor;
 use rustok_events::{DomainEvent, EventEnvelope};
-use rustok_inventory::shipment_stock::in_process_shipment_preparation_port;
-use rustok_inventory_ports::{ShipmentStockAction, ShipmentStockBatch, ShipmentStockLine};
+use rustok_inventory::shipment_stock::InventoryShipmentRuntime;
+use rustok_inventory_ports::{
+    InventoryShipmentPreparationPort, ShipmentStockAction, ShipmentStockBatch, ShipmentStockLine,
+};
 use rustok_outbox::entity::{self as outbox, SysEventStatus};
 
 pub(super) async fn stock_events(f: &Fixture) -> Vec<EventEnvelope> {
@@ -139,7 +141,7 @@ async fn preparation_never_publishes_or_requires_outbox_storage() {
     let f = Fixture::new().await;
     let original = f.allocation().await;
     remove_outbox(&f).await;
-    let port = in_process_shipment_preparation_port(f.db.clone());
+    let port = InventoryShipmentRuntime::in_process(f.db.clone(), support::outbox_event_bus(&f.db));
     let batch = pending_batch(&f);
     let context = support::shipment_context(f.tenant);
     for _ in 0..2 {
