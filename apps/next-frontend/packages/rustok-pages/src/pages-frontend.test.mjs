@@ -582,3 +582,16 @@ test("only the first live featured slot selects the pinned-only mode", () => {
     <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="auto" data-rustok-blog-featured-slug="ignored"></div>
   `), { slots: ["featured-v1"], latestLimit: null, rootCategoriesOnly: false, featuredPinnedOnly: true, featuredSlug: "chosen-article" });
 });
+
+test("the editorial search block is admitted on its own and only once", () => {
+  assert.deepEqual(readBlogEditorialPlan(`
+    <template><div data-rustok-blog-editorial="search-v1"></div></template>
+    <div data-rustok-page-builder-storefront>
+      <div data-rustok-blog-editorial="search-v1"></div>
+    </div>
+    <div data-rustok-blog-editorial="search-v1">static content</div>
+    <div data-rustok-blog-editorial="search-v1"></div>
+    <div data-rustok-blog-editorial="search-v1"></div>
+  `), { slots: ["search-v1"], latestLimit: null, rootCategoriesOnly: false,
+    featuredPinnedOnly: false, featuredSlug: null });
+});

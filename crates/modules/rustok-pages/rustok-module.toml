@@ -139,6 +139,7 @@ blocks = [
   "rustok.pages.blog_featured",
   "rustok.pages.blog_categories",
   "rustok.pages.blog_latest",
+  "rustok.pages.blog_search",
 ]
 
 [fba.builder_consumer.contribution_manifest.admin.messages]

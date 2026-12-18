@@ -12,6 +12,7 @@ pub fn BlogEditorialContent(
     featured: Option<&'static str>,
     categories: Option<&'static str>,
     latest: Option<&'static str>,
+    search: Option<&'static str>,
     latest_limit: Option<usize>,
     root_categories_only: bool,
     featured_pinned_only: bool,
@@ -19,13 +20,21 @@ pub fn BlogEditorialContent(
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
+    let search_view = search.map(|slot| view! {
+        <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
+            <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+        </div>
+    });
+    // Old pages still place the form in Latest, Categories, or Featured, in that order.
+    let embedded_search = if search.is_none() { latest.or(categories).or(featured) } else { None };
     let directory_locale = locale.clone();
     let directory_index = index_href.clone();
     let directory = categories.map(|slot| view! {
         <EditorialDirectory marker=slot locale=directory_locale index_href=directory_index
-            show_search=latest.is_none() root_only=root_categories_only />
+            show_search=embedded_search == Some(slot) root_only=root_categories_only />
     });
     view! {
+        {search_view}
         {directory}
         <Suspense fallback=|| ()>
             {move || {
@@ -70,7 +79,7 @@ pub fn BlogEditorialContent(
                         view! {
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
                                 {content}
-                                {(latest.is_none() && categories.is_none()).then(|| view! {
+                                {(embedded_search == Some(slot)).then(|| view! {
                                     <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
                                 })}
                             </div>
@@ -83,7 +92,9 @@ pub fn BlogEditorialContent(
                         }).collect_view();
                         view! {
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
-                                <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                {(embedded_search == Some(slot)).then(|| view! {
+                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                })}
                                 {if empty {
                                     view! { <p class="text-sm text-muted-foreground">{message}</p> }.into_any()
                                 } else {

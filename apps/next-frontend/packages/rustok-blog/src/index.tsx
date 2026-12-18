@@ -25,7 +25,7 @@ export {
 } from "./api/posts";
 export { BlogSection } from "./components/blog-section";
 export { BlogListingView, type BlogListingViewProps } from "./components/blog-listing";
-export { BlogEditorialSection } from "./components/editorial-sections";
+export { BlogEditorialSearch, BlogEditorialSection } from "./components/editorial-sections";
 export { BlogPostDetailView, type BlogPostDetailViewProps } from "./components/blog-detail";
 export { PostCard } from "./components/post-card";
 export { BlogCommentComposer } from "./components/blog-comment-composer";

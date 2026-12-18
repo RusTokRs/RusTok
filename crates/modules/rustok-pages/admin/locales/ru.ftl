@@ -431,6 +431,7 @@ pages-builder-shop-new-products-category-reset = Сбросить фильтр �
 pages-builder-blog-editorial-featured = Выбор редакции
 pages-builder-blog-editorial-categories = Рубрики блога
 pages-builder-blog-editorial-latest = Свежие статьи
+pages-builder-blog-editorial-search = Поиск по блогу
 pages-builder-blog-editorial-install-error = Не удалось загрузить редакционные блоки блога. Перезагрузите редактор.
 pages-builder-blog-editorial-group = Редакционный блог
 

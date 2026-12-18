@@ -78,8 +78,9 @@ fn main() {
                 "rustok.pages.blog_featured",
                 "rustok.pages.blog_categories",
                 "rustok.pages.blog_latest",
+                "rustok.pages.blog_search",
             ]),
-        "Pages Editorial Blog blocks must declare featured, categories and latest in order"
+        "Pages Editorial Blog blocks must declare featured, categories, latest and search in order"
     );
     if landing.surface != "admin" || metadata.surface != "admin" {
         panic!(

@@ -26,6 +26,7 @@ import {
   fetchBlogEditorialFeed,
   fetchBlogTags,
   BlogListingView,
+  BlogEditorialSearch,
   BlogEditorialSection,
   type BlogPostSummary,
   parseSearchPage,
@@ -81,11 +82,12 @@ const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: s
 });
 
 async function BlogEditorialSlotData({
-  tenantSlug, rootCategoriesOnly, showFeatured, ...input
+  tenantSlug, rootCategoriesOnly, showFeatured, showLatest, ...input
 }: Omit<React.ComponentProps<typeof BlogEditorialSection>, "feed" | "directory"> & {
   tenantSlug: string | null;
   rootCategoriesOnly: boolean;
   showFeatured: boolean;
+  showLatest: boolean;
 }) {
   // Both story slots share the owner selection; the directory remains independent.
   if (input.section === "categories") {
@@ -94,7 +96,7 @@ async function BlogEditorialSlotData({
   }
   const feed = await loadEditorialFeed(
     tenantSlug, input.locale, showFeatured ? input.featuredPinnedOnly : null,
-    showFeatured ? input.featuredSlug : null, input.showLatest,
+    showFeatured ? input.featuredSlug : null, showLatest,
   );
   return <BlogEditorialSection {...input} feed={feed} directory={null} />;
 }
@@ -255,16 +257,23 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
           fallback={archive} unavailable={archive}
           blogEditorial={({ slots, latestLimit, rootCategoriesOnly, featuredPinnedOnly, featuredSlug }) => {
+            const showFeatured = slots.includes("featured-v1");
+            const showCategories = slots.includes("categories-v1");
+            const showLatest = slots.includes("latest-v1");
+            const showSearch = slots.includes("search-v1");
+            // Keep the embedded search on existing pages unless a dedicated slot was placed.
             const shared = {
               tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly, featuredPinnedOnly, featuredSlug,
-              showFeatured: slots.includes("featured-v1"),
-              showCategories: slots.includes("categories-v1"),
-              showLatest: slots.includes("latest-v1"),
+              showFeatured, showLatest,
             };
             return {
-              ...(shared.showFeatured && { "featured-v1": <BlogEditorialSlotData {...shared} section="featured" /> }),
-              ...(shared.showCategories && { "categories-v1": <BlogEditorialSlotData {...shared} section="categories" /> }),
-              ...(shared.showLatest && { "latest-v1": <BlogEditorialSlotData {...shared} section="latest" /> }),
+              ...(showFeatured && { "featured-v1": <BlogEditorialSlotData {...shared}
+                section="featured" showEmbeddedSearch={!showSearch && !showLatest && !showCategories} /> }),
+              ...(showCategories && { "categories-v1": <BlogEditorialSlotData {...shared}
+                section="categories" showEmbeddedSearch={!showSearch && !showLatest} /> }),
+              ...(showLatest && { "latest-v1": <BlogEditorialSlotData {...shared}
+                section="latest" showEmbeddedSearch={!showSearch} /> }),
+              ...(showSearch && { "search-v1": <BlogEditorialSearch indexHref={indexHref} locale={locale} /> }),
             };
           }}
         />

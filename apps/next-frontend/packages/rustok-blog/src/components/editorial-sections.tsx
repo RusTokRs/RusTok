@@ -12,11 +12,10 @@ interface EditorialProps {
   latestLimit: number | null;
   featuredPinnedOnly: boolean;
   featuredSlug: string | null;
-  showLatest: boolean;
-  showCategories: boolean;
+  showEmbeddedSearch: boolean;
 }
 
-async function EditorialSearch({ locale, indexHref }: Pick<EditorialProps, "locale" | "indexHref">) {
+export async function BlogEditorialSearch({ locale, indexHref }: Pick<EditorialProps, "locale" | "indexHref">) {
   const t = await getTranslations("Blog");
   return (
     <div className="my-4 flex flex-wrap items-center justify-between gap-3">
@@ -55,18 +54,18 @@ function EditorialCard({ post, locale, featured = false }: { post: BlogPostSumma
 }
 
 export async function BlogEditorialSection({
-  locale, indexHref, feed, directory, latestLimit, featuredPinnedOnly, featuredSlug, showCategories, showLatest, section,
+  locale, indexHref, feed, directory, latestLimit, featuredPinnedOnly, featuredSlug, showEmbeddedSearch, section,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
   const empty = <p className="text-sm text-muted-foreground">{t(feed === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
-  const search = <EditorialSearch indexHref={indexHref} locale={locale} />;
+  const search = showEmbeddedSearch ? <BlogEditorialSearch indexHref={indexHref} locale={locale} /> : null;
   if (section === "featured") {
     const featured = feed?.featured;
     const featuredEmpty = feed !== null && (featuredSlug || featuredPinnedOnly)
       ? <p className="text-sm text-muted-foreground">{featuredSlug
         ? t("editorial.manualUnavailable") : t("editorial.noPinned")}</p>
       : empty;
-    return <>{featured ? <EditorialCard post={featured} locale={locale} featured /> : featuredEmpty}{!showLatest && !showCategories && search}</>;
+    return <>{featured ? <EditorialCard post={featured} locale={locale} featured /> : featuredEmpty}{search}</>;
   }
   if (section === "categories") {
     return <>
@@ -84,7 +83,7 @@ export async function BlogEditorialSection({
           ))}
         </ul>
       )}
-      {!showLatest && search}
+      {search}
     </>;
   }
   const latest = feed?.latest ?? [];

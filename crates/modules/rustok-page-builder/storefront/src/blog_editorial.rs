@@ -81,6 +81,7 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                             .filter(|slug| !slug.is_empty())
                             .map(str::to_owned);
                     }
+                    BlogEditorialSlot::Search => {}
                 }
             }
         }
@@ -115,6 +116,22 @@ mod tests {
             }
         );
     }
+    #[test]
+    fn a_search_only_artifact_needs_one_real_empty_slot() {
+        let plan = discover_blog_editorial_slots(
+            r#"
+            <template><div data-rustok-blog-editorial="search-v1"></div></template>
+            <section data-rustok-page-builder-storefront>
+              <div data-rustok-blog-editorial="search-v1"></div>
+            </section>
+            <div data-rustok-blog-editorial="search-v1">static content</div>
+            <div data-rustok-blog-editorial="search-v1"></div>
+            <div data-rustok-blog-editorial="search-v1"></div>
+        "#,
+        );
+        assert_eq!(plan.slots, [BlogEditorialSlot::Search]);
+    }
+
     #[test]
     fn first_live_featured_slot_owns_the_source() {
         let plan = discover_blog_editorial_slots(
