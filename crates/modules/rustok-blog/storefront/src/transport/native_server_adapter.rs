@@ -809,6 +809,7 @@ fn map_post_list_item(
 ) -> BlogPostListItem {
     BlogPostListItem {
         id: post.id.to_string(),
+        is_pinned: Some(post.is_pinned),
         title: post.title,
         effective_locale: post.effective_locale,
         slug: Some(post.slug),

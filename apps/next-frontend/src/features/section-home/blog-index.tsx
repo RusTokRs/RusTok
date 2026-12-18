@@ -247,9 +247,9 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       <Suspense fallback={null}>
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
           fallback={archive} unavailable={archive}
-          blogEditorial={({ slots, latestLimit, rootCategoriesOnly }) => {
+          blogEditorial={({ slots, latestLimit, rootCategoriesOnly, featuredPinnedOnly }) => {
             const shared = {
-              tenantId, tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly,
+              tenantId, tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly, featuredPinnedOnly,
               showFeatured: slots.includes("featured-v1"),
               showCategories: slots.includes("categories-v1"),
               showLatest: slots.includes("latest-v1"),

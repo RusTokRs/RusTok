@@ -431,6 +431,10 @@ sections link there. Installations without Channels use the Blog module’s
 To add the same sections to an existing page, open the **Editorial Blog**
 category in the Fly block palette. It is available when Blog is enabled for
 the tenant. Both insertion and drag-and-drop create complete editable sections.
+Set **Editor’s pick** to **Automatic** or **Pinned only**. Automatic uses the
+first published article in the Blog feed; pinned only shows it only if Blog
+marks it as pinned. Without a pinned article, the block shows an empty message
+and does not reserve a card from **Latest articles**.
 Set the size of **Latest articles** in the inspector: Automatic or a maximum of
 1–5 articles. Automatic keeps the existing six-post feed behavior, with one
 article reserved when a featured story is shown. In **Blog categories

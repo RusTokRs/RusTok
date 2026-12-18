@@ -74,7 +74,9 @@ export type AppMessageKey =
   | 'Blog.editorial.categoriesEmpty'
   | 'Blog-editorial-categoriesUnavailable'
   | 'Blog.editorial.categoriesUnavailable'
+  | 'Blog-editorial-noPinned'
   | 'Blog-editorial-unavailable'
+  | 'Blog.editorial.noPinned'
   | 'Blog.editorial.unavailable'
   | 'Blog-latest-subtitle'
   | 'Blog.latest.subtitle'
@@ -1332,7 +1334,9 @@ export interface AppMessageArgs {
   'Blog.editorial.categoriesEmpty'?: Record<string, never>;
   'Blog-editorial-categoriesUnavailable'?: Record<string, never>;
   'Blog.editorial.categoriesUnavailable'?: Record<string, never>;
+  'Blog-editorial-noPinned'?: Record<string, never>;
   'Blog-editorial-unavailable'?: Record<string, never>;
+  'Blog.editorial.noPinned'?: Record<string, never>;
   'Blog.editorial.unavailable'?: Record<string, never>;
   'Blog-latest-subtitle'?: Record<string, never>;
   'Blog.latest.subtitle'?: Record<string, never>;
@@ -2591,7 +2595,9 @@ export interface AppMessages {
   'Blog.editorial.categoriesEmpty': Record<string, never>;
   'Blog-editorial-categoriesUnavailable': Record<string, never>;
   'Blog.editorial.categoriesUnavailable': Record<string, never>;
+  'Blog-editorial-noPinned': Record<string, never>;
   'Blog-editorial-unavailable': Record<string, never>;
+  'Blog.editorial.noPinned': Record<string, never>;
   'Blog.editorial.unavailable': Record<string, never>;
   'Blog-latest-subtitle': Record<string, never>;
   'Blog.latest.subtitle': Record<string, never>;

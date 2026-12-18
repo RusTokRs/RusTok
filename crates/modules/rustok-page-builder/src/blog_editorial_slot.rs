@@ -4,6 +4,35 @@ pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
 
 pub const BLOG_LATEST_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-latest-limit";
 
+pub const BLOG_FEATURED_SOURCE_ATTRIBUTE: &str = "data-rustok-blog-featured-source";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlogFeaturedSource {
+    #[default]
+    Auto,
+    Pinned,
+}
+
+impl BlogFeaturedSource {
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Pinned => "pinned",
+        }
+    }
+
+    pub fn from_attribute(value: Option<&str>) -> Self {
+        match value {
+            Some("pinned") => Self::Pinned,
+            _ => Self::Auto,
+        }
+    }
+
+    pub const fn pinned_only(self) -> bool {
+        matches!(self, Self::Pinned)
+    }
+}
+
 pub const BLOG_CATEGORY_DEPTH_ATTRIBUTE: &str = "data-rustok-blog-category-depth";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

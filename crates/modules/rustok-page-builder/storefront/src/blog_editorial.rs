@@ -2,8 +2,8 @@
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
-    BlogCategoryDepth,
+    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE,
+    BLOG_LATEST_LIMIT_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
 };
 
 pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogLatestLimit};
@@ -13,6 +13,7 @@ pub struct BlogEditorialPlan {
     pub slots: Vec<BlogEditorialSlot>,
     pub latest_limit: BlogLatestLimit,
     pub category_depth: BlogCategoryDepth,
+    pub featured_source: BlogFeaturedSource,
 }
 
 pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
@@ -69,7 +70,11 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                         plan.category_depth =
                             BlogCategoryDepth::from_attribute(attr(BLOG_CATEGORY_DEPTH_ATTRIBUTE));
                     }
-                    BlogEditorialSlot::Featured => {}
+                    BlogEditorialSlot::Featured => {
+                        plan.featured_source = BlogFeaturedSource::from_attribute(attr(
+                            BLOG_FEATURED_SOURCE_ATTRIBUTE,
+                        ));
+                    }
                 }
             }
         }
@@ -99,9 +104,26 @@ mod tests {
                 slots: vec![BlogEditorialSlot::Categories, BlogEditorialSlot::Featured],
                 latest_limit: BlogLatestLimit::Auto,
                 category_depth: BlogCategoryDepth::All,
+                featured_source: BlogFeaturedSource::Auto,
             }
         );
     }
+    #[test]
+    fn first_live_featured_slot_owns_the_source() {
+        let plan = discover_blog_editorial_slots(
+            r#"
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="auto">not empty</div>
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="pinned"></div>
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="auto"></div>
+        "#,
+        );
+        assert_eq!(plan.featured_source, BlogFeaturedSource::Pinned);
+        let plan = discover_blog_editorial_slots(
+            r#"<div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-source="unknown"></div>"#,
+        );
+        assert_eq!(plan.featured_source, BlogFeaturedSource::Auto);
+    }
+
     #[test]
     fn first_live_category_slot_owns_the_depth() {
         let plan = discover_blog_editorial_slots(

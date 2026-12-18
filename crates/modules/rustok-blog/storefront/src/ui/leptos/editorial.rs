@@ -14,6 +14,7 @@ pub fn BlogEditorialContent(
     latest: Option<&'static str>,
     latest_limit: Option<usize>,
     root_categories_only: bool,
+    featured_pinned_only: bool,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
@@ -35,7 +36,7 @@ pub fn BlogEditorialContent(
                         let route = core::build_storefront_route_state(None, None);
                         let request = core::build_storefront_fetch_request(&route, Some(locale.clone()));
                         match transport::fetch_blog(request, 1).await {
-                            Ok(data) => (EditorialPage::from_posts(data.posts.items, featured.is_some(), latest_limit), false),
+                            Ok(data) => (EditorialPage::from_posts(data.posts.items, featured.is_some(), featured_pinned_only, latest_limit), false),
                             Err(_) => (EditorialPage::default(), true),
                         }
                     } else {
@@ -47,10 +48,15 @@ pub fn BlogEditorialContent(
                         t(Some(&locale), "blog.editorial.empty", "No articles have been published here yet.")
                     };
                     let featured_view = featured.map(|slot| {
+                        let featured_empty = if featured_pinned_only && !unavailable {
+                            t(Some(&locale), "blog.editorial.noPinned", "No pinned articles yet.")
+                        } else {
+                            message.clone()
+                        };
                         let content = page.featured.map(|post| view! {
                             <EditorialCard post article_base=article_base.clone() featured=true />
                         }.into_any()).unwrap_or_else(|| view! {
-                            <p class="text-sm text-muted-foreground">{message.clone()}</p>
+                            <p class="text-sm text-muted-foreground">{featured_empty}</p>
                         }.into_any());
                         view! {
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>

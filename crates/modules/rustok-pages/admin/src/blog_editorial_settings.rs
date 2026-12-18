@@ -2,8 +2,9 @@
 use crate::i18n::t;
 use leptos::prelude::*;
 use rustok_page_builder::blog_editorial_slot::{
-    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
-    BlogCategoryDepth, BlogEditorialSlot, BlogLatestLimit,
+    BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE,
+    BLOG_LATEST_LIMIT_ATTRIBUTE, BlogCategoryDepth, BlogEditorialSlot, BlogFeaturedSource,
+    BlogLatestLimit,
 };
 use rustok_page_builder_admin::AdminCanvasController;
 use rustok_ui_leptos::{Button, ButtonVariant, Select, SelectOption, Size};
@@ -13,10 +14,11 @@ pub(crate) fn blog_editorial_settings(
     can_edit: bool,
     locale: Option<&str>,
 ) -> AnyView {
+    let featured = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Featured);
     let latest = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Latest);
     let categories =
         blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Categories);
-    view! { {latest}{categories} }.into_any()
+    view! { {featured}{latest}{categories} }.into_any()
 }
 
 fn blog_slot_settings(
@@ -28,7 +30,7 @@ fn blog_slot_settings(
     let attribute = match slot {
         BlogEditorialSlot::Latest => BLOG_LATEST_LIMIT_ATTRIBUTE,
         BlogEditorialSlot::Categories => BLOG_CATEGORY_DEPTH_ATTRIBUTE,
-        BlogEditorialSlot::Featured => return ().into_any(),
+        BlogEditorialSlot::Featured => BLOG_FEATURED_SOURCE_ATTRIBUTE,
     };
     let document = controller.editor().document();
     let blocks = controller
@@ -59,7 +61,7 @@ fn blog_slot_settings(
             let selected = match slot {
                 BlogEditorialSlot::Latest => BlogLatestLimit::from_attribute(raw).marker(),
                 BlogEditorialSlot::Categories => BlogCategoryDepth::from_attribute(raw).marker(),
-                BlogEditorialSlot::Featured => return None,
+                BlogEditorialSlot::Featured => BlogFeaturedSource::from_attribute(raw).marker(),
             };
             Some((item.id, selected, item.is_locked))
         })
@@ -140,7 +142,34 @@ fn blog_slot_settings(
                 ),
             ],
         ),
-        BlogEditorialSlot::Featured => return ().into_any(),
+        BlogEditorialSlot::Featured => (
+            t(
+                locale,
+                "pages-builder-blog-featured-settings",
+                "Editor’s pick settings",
+            ),
+            t(
+                locale,
+                "pages-builder-blog-featured-source",
+                "Article source",
+            ),
+            t(locale, "pages-builder-blog-featured-apply", "Apply source"),
+            t(
+                locale,
+                "pages-builder-blog-featured-help",
+                "Applies after publishing the Blog homepage. With pinned only, ordinary articles are not shown in this block.",
+            ),
+            vec![
+                SelectOption::new(
+                    BlogFeaturedSource::Auto.marker(),
+                    t(locale, "pages-builder-blog-featured-auto", "Automatic"),
+                ),
+                SelectOption::new(
+                    BlogFeaturedSource::Pinned.marker(),
+                    t(locale, "pages-builder-blog-featured-pinned", "Pinned only"),
+                ),
+            ],
+        ),
     };
     let options = StoredValue::new(options);
     view! {
@@ -179,7 +208,8 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn saves_latest_count_and_category_depth_without_changing_slot_markers() {
+    fn saves_editorial_settings_without_changing_slot_markers() {
+        let featured = BlogEditorialSlot::Featured.section(Some("featured"), "Featured");
         let latest = BlogEditorialSlot::Latest.section(Some("recent"), "Latest");
         let categories = BlogEditorialSlot::Categories.section(Some("categories"), "Categories");
         let mut controller = AdminCanvasController::new(
@@ -187,12 +217,24 @@ mod tests {
             "revision-1",
             json!({
                 "pages": [{ "id": "home", "component": {
-                    "id": "root", "type": "wrapper", "components": [latest, categories],
+                    "id": "root", "type": "wrapper", "components": [featured, latest, categories],
                 }}],
             }),
         )
         .unwrap();
         for (id, slot, attribute, value) in [
+            (
+                "featured-data",
+                BlogEditorialSlot::Featured,
+                BLOG_FEATURED_SOURCE_ATTRIBUTE,
+                BlogFeaturedSource::Pinned.marker(),
+            ),
+            (
+                "featured-data",
+                BlogEditorialSlot::Featured,
+                BLOG_FEATURED_SOURCE_ATTRIBUTE,
+                BlogFeaturedSource::Auto.marker(),
+            ),
             (
                 "recent-data",
                 BlogEditorialSlot::Latest,

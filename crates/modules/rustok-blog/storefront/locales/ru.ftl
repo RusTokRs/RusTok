@@ -107,6 +107,7 @@ blog-layout-recentUnavailable = Недавние статьи временно �
 blog-layout-back = Ко всем статьям
 
 blog-editorial-empty = Здесь пока нет опубликованных статей.
+blog-editorial-noPinned = Закреплённых статей пока нет.
 blog-editorial-unavailable = Статьи блога временно недоступны.
 blog-editorial-search = Найти
 

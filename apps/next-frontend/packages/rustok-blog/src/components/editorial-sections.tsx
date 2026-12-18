@@ -11,6 +11,7 @@ interface EditorialProps {
   directory: BlogCategoryDirectoryEntry[] | null;
   latestLimit: number | null;
   showFeatured: boolean;
+  featuredPinnedOnly: boolean;
   showLatest: boolean;
   showCategories: boolean;
 }
@@ -54,14 +55,20 @@ function EditorialCard({ post, locale, featured = false }: { post: BlogPostSumma
 }
 
 export async function BlogEditorialSection({
-  locale, indexHref, posts, directory, latestLimit, showFeatured, showCategories, showLatest, section,
+  locale, indexHref, posts, directory, latestLimit, showFeatured, featuredPinnedOnly, showCategories, showLatest, section,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
   const feed = posts?.slice(0, 6) ?? [];
+  // The live owner ranks pins before all other posts.
+  const first = feed[0];
+  const featured = showFeatured && first && (!featuredPinnedOnly || first.isPinned === true) ? first : null;
   const empty = <p className="text-sm text-muted-foreground">{t(posts === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
   const search = <EditorialSearch indexHref={indexHref} locale={locale} />;
   if (section === "featured") {
-    return <>{feed[0] ? <EditorialCard post={feed[0]} locale={locale} featured /> : empty}{!showLatest && !showCategories && search}</>;
+    const featuredEmpty = featuredPinnedOnly && posts !== null
+      ? <p className="text-sm text-muted-foreground">{t("editorial.noPinned")}</p>
+      : empty;
+    return <>{featured ? <EditorialCard post={featured} locale={locale} featured /> : featuredEmpty}{!showLatest && !showCategories && search}</>;
   }
   if (section === "categories") {
     return <>
@@ -82,7 +89,7 @@ export async function BlogEditorialSection({
       {!showLatest && search}
     </>;
   }
-  const unfeatured = showFeatured ? feed.slice(1) : feed;
+  const unfeatured = featured ? feed.slice(1) : feed;
   const recent = latestLimit === null ? unfeatured : unfeatured.slice(0, latestLimit);
   return <>
     {search}

@@ -266,6 +266,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                     latest=marker(BlogEditorialSlot::Latest)
                     latest_limit=plan.latest_limit.count()
                     root_categories_only=plan.category_depth.root_only()
+                    featured_pinned_only=plan.featured_source.pinned_only()
                 />
             }.into_any()
         });

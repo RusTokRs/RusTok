@@ -16,6 +16,8 @@ export interface BlogPostAuthorProfile {
 
 export interface BlogPostSummary {
   id: string;
+  /** Live Blog feed metadata; search and other projections need not supply it. */
+  isPinned?: boolean;
   effectiveLocale?: string;
   title: string;
   slug: string | null;
@@ -149,6 +151,7 @@ type PostsQueryResponse = {
   posts: {
     items: Array<{
       id: string;
+      isPinned: boolean;
       effectiveLocale: string;
       title: string;
       slug: string | null;
@@ -169,7 +172,7 @@ const PUBLISHED_POSTS_QUERY = `
   query PublishedPosts($tenantId: UUID!, $filter: PublicPostsFilter) {
     posts: publicBlogPosts(tenantId: $tenantId, filter: $filter) {
       items {
-        id title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt effectiveLocale
+        id isPinned title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt effectiveLocale
         authorProfile {
           userId handle displayName tags avatarMediaId
         }

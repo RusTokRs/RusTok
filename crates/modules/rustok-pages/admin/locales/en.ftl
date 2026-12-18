@@ -438,6 +438,12 @@ pages-builder-blog-editorial-latest = Latest articles
 pages-builder-blog-editorial-install-error = Could not load the Editorial Blog blocks. Reload the editor.
 pages-builder-blog-editorial-group = Editorial Blog
 
+pages-builder-blog-featured-settings = Editor’s pick settings
+pages-builder-blog-featured-source = Article source
+pages-builder-blog-featured-apply = Apply source
+pages-builder-blog-featured-help = Applies after publishing the Blog homepage. With pinned only, ordinary articles are not shown in this block.
+pages-builder-blog-featured-auto = Automatic
+pages-builder-blog-featured-pinned = Pinned only
 pages-builder-blog-latest-settings = Latest articles settings
 pages-builder-blog-latest-count = Maximum number of articles
 pages-builder-blog-latest-auto = Automatic

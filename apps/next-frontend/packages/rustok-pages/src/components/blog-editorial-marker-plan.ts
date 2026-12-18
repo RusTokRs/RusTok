@@ -1,16 +1,17 @@
 import { defaultTreeAdapter, html, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import {
-  BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, isBlogEditorialSlot,
+  BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, isBlogEditorialSlot,
   readBlogLatestLimit, type BlogEditorialPlan, type BlogEditorialSlot,
 } from "./blog-editorial-slots.ts";
 
 export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
-  if (!markup.toLowerCase().includes(BLOG_EDITORIAL_ATTRIBUTE)) return { slots: [], latestLimit: null, rootCategoriesOnly: false };
+  if (!markup.toLowerCase().includes(BLOG_EDITORIAL_ATTRIBUTE)) return { slots: [], latestLimit: null, rootCategoriesOnly: false, featuredPinnedOnly: false };
   const context = defaultTreeAdapter.createElement("div", html.NS.HTML, []);
   const fragment = parseFragment(context, markup, { scriptingEnabled: true });
   const slots = new Set<BlogEditorialSlot>();
   let latestLimit: number | null = null;
   let rootCategoriesOnly = false;
+  let featuredPinnedOnly = false;
   const pending: DefaultTreeAdapterTypes.ChildNode[] = [...fragment.childNodes].reverse();
   while (pending.length) {
     const node = pending.pop();
@@ -23,10 +24,11 @@ export function readBlogEditorialPlan(markup: string): BlogEditorialPlan {
         node.childNodes.every((child) => defaultTreeAdapter.isCommentNode(child) ||
           (defaultTreeAdapter.isTextNode(child) && !child.value.trim()))) {
       slots.add(marker);
+      if (marker === "featured-v1") featuredPinnedOnly = attr(BLOG_FEATURED_SOURCE_ATTRIBUTE) === "pinned";
       if (marker === "latest-v1") latestLimit = readBlogLatestLimit(attr(BLOG_LATEST_LIMIT_ATTRIBUTE));
       if (marker === "categories-v1") rootCategoriesOnly = attr(BLOG_CATEGORY_DEPTH_ATTRIBUTE) === "roots";
     }
     for (let i = node.childNodes.length - 1; i >= 0; i--) pending.push(node.childNodes[i]);
   }
-  return { slots: [...slots], latestLimit, rootCategoriesOnly };
+  return { slots: [...slots], latestLimit, rootCategoriesOnly, featuredPinnedOnly };
 }
