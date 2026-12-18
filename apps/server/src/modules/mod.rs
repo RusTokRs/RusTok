@@ -241,7 +241,6 @@ mod contract_tests {
                 &[
                     "tenant",
                     "cart",
-                    "customer",
                     "product",
                     "region",
                     "pricing",

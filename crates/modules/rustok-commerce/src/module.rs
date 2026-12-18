@@ -99,7 +99,6 @@ mod tests {
             &[
                 "tenant",
                 "cart",
-                "customer",
                 "product",
                 "region",
                 "pricing",

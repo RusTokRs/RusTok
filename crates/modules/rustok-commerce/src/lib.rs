@@ -21,7 +21,6 @@
 pub const RUNTIME_DEPENDENCIES: &[&str] = &[
     "tenant",
     "cart",
-    "customer",
     "product",
     "region",
     "pricing",

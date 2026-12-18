@@ -6,7 +6,7 @@
 
 ## Platform Capability Bindings
 
-- **Core Module Registration**: Exposes `CommerceModule` implementing `RusToKModule` (slug `"commerce"`, dependencies `["tenant", "cart", "customer", "product", "region", "pricing", "inventory", "order", "payment", "fulfillment"]`) and `MigrationSource`.
+- **Core Module Registration**: Exposes `CommerceModule` implementing `RusToKModule` (slug `"commerce"`, dependencies `["tenant", "cart", "product", "region", "pricing", "inventory", "order", "payment", "fulfillment"]`) and `MigrationSource`.
 - **Commerce Orchestration Services**:
   - `StoreContextService`: Resolves store locale, default region, and currency context across channel and tenant boundaries.
   - `ShippingProfileService`: Shipping methods, rates, delivery profiles, and zone mapping.
@@ -20,6 +20,7 @@
 
 ## Domain Collaborations
 
+- **`rustok-customer-ports`**: Buyer identity via the host-selected reader; embedded Customer is not a runtime module dependency.
 - **`rustok-cart`**: Active shopping carts, line items, and cart validation for checkout conversion.
 - **`rustok-product` & `rustok-pricing`**: Product/SKU identity and authoritative context/tier pricing. Tax remains a separate owner contract.
 - **`rustok-inventory`**: Identity reservations for staged checkout, public-channel availability, and fulfillment-owned shipment/return stock movement. Order placement alone is not a stock decrement.
