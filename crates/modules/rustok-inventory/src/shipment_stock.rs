@@ -5,52 +5,56 @@
 use crate::entities::{inventory_level, reservation_item};
 use crate::ports_impl::{parse_port_tenant_id, storage_unavailable_with_context};
 use crate::stock_events::{StockEventPlan, StockLevelChange};
+use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
+use rustok_inventory_ports::{
+    InventoryShipmentPreparationPort, MAX_SHIPMENT_STOCK_ITEMS, ShipmentStockAction,
+    ShipmentStockBatch, ShipmentStockLine,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
     DbBackend, DbErr, EntityTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
     sea_query::OnConflict,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use uuid::Uuid;
 
 pub(crate) mod proof;
 mod scope;
 
 const OPERATION: &str = "shipment_stock";
-pub const MAX_SHIPMENT_STOCK_ITEMS: usize = 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShipmentStockAction {
-    Ship,
-    Restore,
-    Reconsume,
+/// Bind preparation to the same embedded Inventory database as the stock writer.
+pub fn in_process_shipment_preparation_port(
+    db: DatabaseConnection,
+) -> Arc<dyn InventoryShipmentPreparationPort> {
+    Arc::new(InProcessShipmentPreparationPort { db })
 }
 
-/// Consumer-owned locked progress and the selected Order's saved nullable SKU, not fresh eligibility.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ShipmentStockLine {
-    pub fulfillment_item_id: Uuid,
-    pub order_line_item_id: Uuid,
-    pub variant_id: Option<Uuid>,
-    pub fulfillment_quantity: i32,
-    pub shipped_quantity: i32,
-    pub delivered_quantity: i32,
-    pub quantity: i32,
+struct InProcessShipmentPreparationPort {
+    db: DatabaseConnection,
 }
 
-#[derive(Clone, Debug)]
-pub struct ShipmentStockBatch {
-    pub order_id: Uuid,
-    pub fulfillment_id: Uuid,
-    pub lines: Vec<ShipmentStockLine>,
+#[async_trait]
+impl InventoryShipmentPreparationPort for InProcessShipmentPreparationPort {
+    async fn validate(
+        &self,
+        context: &PortContext,
+        batch: &ShipmentStockBatch,
+        action: ShipmentStockAction,
+    ) -> Result<(), PortError> {
+        validate_shipment_stock_preparation(&self.db, context, batch, action).await
+    }
 }
 
 /// Early physical/history refusal before carrier execution, in a short Inventory-owned
 /// transaction which is rolled back. No plan/receipt/stock is persisted. All checks repeat
 /// on Fulfillment's transaction, so this is not a stock-availability promise across a carrier.
-pub async fn validate_shipment_stock_preparation(
+async fn validate_shipment_stock_preparation(
     db: &DatabaseConnection,
     context: &PortContext,
     batch: &ShipmentStockBatch,

@@ -317,10 +317,10 @@ async fn partially_shipped_reservation_is_not_restored_by_an_adoption_replay() {
         &stock
             .context()
             .with_idempotency_key("native-shipment-before-adoption-replay"),
-        &rustok_inventory::shipment_stock::ShipmentStockBatch {
+        &rustok_inventory_ports::ShipmentStockBatch {
             order_id: stock.request.order_id,
             fulfillment_id: Uuid::new_v4(),
-            lines: vec![rustok_inventory::shipment_stock::ShipmentStockLine {
+            lines: vec![rustok_inventory_ports::ShipmentStockLine {
                 fulfillment_item_id: Uuid::new_v4(),
                 order_line_item_id: stock.request.items[0].order_line_item_id,
                 variant_id: Some(stock.request.items[0].variant_id),

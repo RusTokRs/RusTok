@@ -1,4 +1,4 @@
-//! Owner-defined availability and reservation contracts; no Inventory runtime or storage.
+//! Owner-defined Inventory contracts; no Inventory runtime or storage.
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
@@ -220,4 +220,48 @@ pub trait InventoryReturnRestockPort: Send + Sync {
         context: PortContext,
         lines: &[ReturnRestockLine],
     ) -> Result<ReturnRestockOutcome, PortError>;
+}
+
+/// Inventory's admission check before a shipment, cancellation or reopening may reach a carrier.
+///
+/// The caller supplies the saved Order binding and Fulfillment progress, not fresh eligibility.
+/// Success persists no stock, proof or receipt and does not reserve availability. The same
+/// Inventory owner must recheck the batch inside the subsequent embedded movement transaction.
+/// A successful check alone is not permission to apply stock effects through a different owner.
+#[async_trait]
+pub trait InventoryShipmentPreparationPort: Send + Sync {
+    async fn validate(
+        &self,
+        context: &PortContext,
+        batch: &ShipmentStockBatch,
+        action: ShipmentStockAction,
+    ) -> Result<(), PortError>;
+}
+
+pub const MAX_SHIPMENT_STOCK_ITEMS: usize = 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShipmentStockAction {
+    Ship,
+    Restore,
+    Reconsume,
+}
+
+/// Consumer-owned locked progress and the selected Order's saved nullable SKU, not fresh eligibility.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShipmentStockLine {
+    pub fulfillment_item_id: Uuid,
+    pub order_line_item_id: Uuid,
+    pub variant_id: Option<Uuid>,
+    pub fulfillment_quantity: i32,
+    pub shipped_quantity: i32,
+    pub delivered_quantity: i32,
+    pub quantity: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShipmentStockBatch {
+    pub order_id: Uuid,
+    pub fulfillment_id: Uuid,
+    pub lines: Vec<ShipmentStockLine>,
 }

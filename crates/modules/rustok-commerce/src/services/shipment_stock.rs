@@ -8,7 +8,11 @@ use rustok_fulfillment::{
     FulfillmentAdminCommandRuntime, FulfillmentService, PreparedShipmentStock, ShipmentStockAction,
     ShipmentStockError, ShipmentStockPort, ShipmentStockRequest, ShipmentStockScope,
 };
-use rustok_inventory::shipment_stock::{self as inventory, ShipmentStockBatch, ShipmentStockLine};
+use rustok_inventory::shipment_stock::{self as inventory, in_process_shipment_preparation_port};
+use rustok_inventory_ports::{
+    InventoryShipmentPreparationPort, ShipmentStockAction as InventoryShipmentAction,
+    ShipmentStockBatch, ShipmentStockLine,
+};
 use rustok_order::{OrderReadPort, ReadOrderLineInventoryBindingsRequest};
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use std::{
@@ -20,7 +24,7 @@ use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct InventoryShipmentStockPort {
-    db: DatabaseConnection,
+    preparation: Arc<dyn InventoryShipmentPreparationPort>,
     events: TransactionalEventBus,
     order_reads: Arc<dyn OrderReadPort>,
 }
@@ -29,7 +33,7 @@ struct InventoryShipmentPlan {
     events: TransactionalEventBus,
     context: PortContext,
     started: Instant,
-    action: inventory::ShipmentStockAction,
+    action: InventoryShipmentAction,
     batch: ShipmentStockBatch,
 }
 
@@ -159,9 +163,9 @@ impl ShipmentStockPort for InventoryShipmentStockPort {
             return Err(binding_unverified());
         }
         let action = match scope.action {
-            ShipmentStockAction::Ship => inventory::ShipmentStockAction::Ship,
-            ShipmentStockAction::Restore => inventory::ShipmentStockAction::Restore,
-            ShipmentStockAction::Reconsume => inventory::ShipmentStockAction::Reconsume,
+            ShipmentStockAction::Ship => InventoryShipmentAction::Ship,
+            ShipmentStockAction::Restore => InventoryShipmentAction::Restore,
+            ShipmentStockAction::Reconsume => InventoryShipmentAction::Reconsume,
         };
         let prepared = InventoryShipmentPlan {
             events: self.events.clone(),
@@ -176,14 +180,10 @@ impl ShipmentStockPort for InventoryShipmentStockPort {
         };
         // Known legacy-history/overlap refusals precede a fresh external effect. This is not
         // a stock-availability promise; native mutation repeats proof under deterministic locks.
-        inventory::validate_shipment_stock_preparation(
-            &self.db,
-            &prepared.remaining_context()?,
-            &prepared.batch,
-            action,
-        )
-        .await
-        .map_err(ShipmentStockError::Owner)?;
+        self.preparation
+            .validate(&prepared.remaining_context()?, &prepared.batch, action)
+            .await
+            .map_err(ShipmentStockError::Owner)?;
         Ok(Arc::new(prepared))
     }
 }
@@ -224,14 +224,14 @@ impl PreparedShipmentStock for InventoryShipmentPlan {
         }
         let context = self.remaining_context()?;
         match self.action {
-            inventory::ShipmentStockAction::Ship => {
+            InventoryShipmentAction::Ship => {
                 inventory::consume_shipped_reservation(txn, &self.events, &context, &self.batch)
                     .await
             }
-            inventory::ShipmentStockAction::Restore => {
+            InventoryShipmentAction::Restore => {
                 inventory::restore_unshipped_stock(txn, &self.events, &context, &self.batch).await
             }
-            inventory::ShipmentStockAction::Reconsume => {
+            InventoryShipmentAction::Reconsume => {
                 inventory::reconsume_restored_stock(txn, &self.events, &context, &self.batch).await
             }
         }
@@ -259,7 +259,7 @@ pub fn inventory_shipment_stock_port(
     order_reads: Arc<dyn OrderReadPort>,
 ) -> Arc<dyn ShipmentStockPort> {
     Arc::new(InventoryShipmentStockPort {
-        db,
+        preparation: in_process_shipment_preparation_port(db),
         events,
         order_reads,
     })

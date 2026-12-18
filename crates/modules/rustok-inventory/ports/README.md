@@ -9,6 +9,11 @@ database, or event transport is required to compile a consumer.
 allocations, with exact replay per return item. Commerce uses an embedded binding
 to the same stock ledger as shipment. The port does not enable external wiring.
 
+`InventoryShipmentPreparationPort` checks a saved Order/Fulfillment batch before a
+carrier operation. The embedded adapter rolls back its proof probe and persists
+no stock, receipt, or events. The port neither reserves stock nor replaces the
+subsequent embedded movement in Fulfillment's transaction.
+
 New reservation integrations must use `InventoryReservationIdentityPort`.
 The quantity-only commands are not idempotent and cannot operate on keyed checkout
 allocations. The package does not register an external provider or authorize moving
