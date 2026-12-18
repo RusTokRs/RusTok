@@ -36,7 +36,8 @@ status filter before presenting a response. CSR reads use captured Auth UI
 bearer and tenant credentials; native reads use the Auth-owned
 `AuthorizedBrowserClient` and the host-selected `CommerceOrderReadRuntime`.
 Native admission checks the human actor, tenant and storefront module/channel,
-resolves the Customer owner projection, and verifies the returned order's
+resolves the buyer through the host-selected Customer read port used by Cart,
+and verifies the returned order's
 tenant and customer before exposing it. No guest or alternate transport fallback
 is used for these private reads. The guest-capable checkout command is unchanged.
 These source changes require locked CSR/SSR/hydrate builds and mounted account
