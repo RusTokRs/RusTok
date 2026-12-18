@@ -81,7 +81,7 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                             .filter(|slug| !slug.is_empty())
                             .map(str::to_owned);
                     }
-                    BlogEditorialSlot::Search => {}
+                    BlogEditorialSlot::Search | BlogEditorialSlot::Rss => {}
                 }
             }
         }
@@ -130,6 +130,19 @@ mod tests {
         "#,
         );
         assert_eq!(plan.slots, [BlogEditorialSlot::Search]);
+    }
+
+    #[test]
+    fn rss_can_be_published_without_a_story_or_category_slot() {
+        let plan = discover_blog_editorial_slots(
+            r#"
+            <template><div data-rustok-blog-editorial="rss-v1"></div></template>
+            <div data-rustok-blog-editorial="rss-v1">not an empty slot</div>
+            <div data-rustok-blog-editorial="rss-v1"></div>
+            <div data-rustok-blog-editorial="rss-v1"></div>
+        "#,
+        );
+        assert_eq!(plan.slots, [BlogEditorialSlot::Rss]);
     }
 
     #[test]

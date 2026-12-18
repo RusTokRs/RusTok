@@ -27,6 +27,8 @@ import {
   fetchBlogTags,
   BlogListingView,
   BlogEditorialSearch,
+  BlogEditorialRss,
+  blogFeedHref,
   BlogEditorialSection,
   type BlogPostSummary,
   parseSearchPage,
@@ -62,7 +64,7 @@ export async function blogIndexMetadata(locale: string, segment: string, routes:
       canonical: sectionIndexHref(locale, segment),
       languages: Object.fromEntries(Array.from(routes, ([language, path]) => [language, sectionIndexHref(language, path)])),
       types: {
-        "application/rss+xml": `/${locale}/blog/feed.xml`,
+        "application/rss+xml": blogFeedHref(locale),
       },
     },
   };
@@ -274,6 +276,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
               ...(showLatest && { "latest-v1": <BlogEditorialSlotData {...shared}
                 section="latest" showEmbeddedSearch={!showSearch} /> }),
               ...(showSearch && { "search-v1": <BlogEditorialSearch indexHref={indexHref} locale={locale} /> }),
+              ...(slots.includes("rss-v1") && { "rss-v1": <BlogEditorialRss locale={locale} /> }),
             };
           }}
         />

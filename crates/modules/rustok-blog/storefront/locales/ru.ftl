@@ -108,6 +108,8 @@ blog-layout-back = Ко всем статьям
 
 blog-editorial-empty = Здесь пока нет опубликованных статей.
 blog-editorial-manualUnavailable = Выбранная статья здесь недоступна.
+blog-editorial-rssHelp = Добавьте адрес ленты в приложение для чтения RSS, чтобы получать новые статьи.
+blog-editorial-rssOpen = Открыть RSS-ленту
 blog-editorial-noPinned = Закреплённых статей пока нет.
 blog-editorial-unavailable = Статьи блога временно недоступны.
 blog-editorial-search = Найти

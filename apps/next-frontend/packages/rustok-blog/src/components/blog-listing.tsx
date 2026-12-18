@@ -15,6 +15,7 @@ import { BookOpen, Newspaper, Rss, Search } from 'lucide-react';
 import type { BlogPostSummary } from '../api/posts';
 import { PostCard } from './post-card';
 import { BlogPagination } from './blog-pagination';
+import { blogFeedHref } from '../utils/feed';
 import { canAdvanceSearchPage } from '../utils/search';
 import { BLOG_LISTING_LAYOUTS, blogLayoutHref, type BlogListingLayout } from '../utils/layout';
 import { LayoutNavigation } from './layout-navigation';
@@ -87,15 +88,17 @@ export async function BlogListingView({
             </p>
           </div>
 
-          <Link
-            href={`/${locale}/blog/feed.xml`}
+          <a
+            href={blogFeedHref(locale)}
             target="_blank"
+            rel="alternate noopener noreferrer"
+            type="application/rss+xml"
             className="inline-flex items-center gap-1.5 self-start sm:self-auto rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors shadow-sm"
             title={t('listing.feed')}
           >
             <Rss className="h-3.5 w-3.5 text-orange-500" />
             <span>RSS</span>
-          </Link>
+          </a>
         </div>
 
         {languageLinks}

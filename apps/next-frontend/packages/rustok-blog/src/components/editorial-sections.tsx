@@ -2,6 +2,7 @@ import { getTranslations } from "@rustok/next-fluent/server";
 import Image from "next/image";
 import Link from "@/shared/locale/shopper-navigation";
 import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogPostSummary } from "../api/posts";
+import { blogFeedHref } from "../utils/feed";
 import { blogLayoutHref } from "../utils/layout";
 
 interface EditorialProps {
@@ -28,6 +29,19 @@ export async function BlogEditorialSearch({ locale, indexHref }: Pick<EditorialP
       <Link href={blogLayoutHref(indexHref, { view: "archive" })} lang={locale} className="text-sm font-medium text-primary hover:underline">
         {t("article.back")}
       </Link>
+    </div>
+  );
+}
+
+export async function BlogEditorialRss({ locale }: { locale: string }) {
+  const t = await getTranslations("Blog");
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3">
+      <p className="text-sm text-muted-foreground">{t("editorial.rssHelp")}</p>
+      <a href={blogFeedHref(locale)} rel="alternate" type="application/rss+xml"
+        className="rounded-xl border border-border px-3 py-2 text-sm font-medium hover:bg-muted">
+        {t("editorial.rssOpen")}
+      </a>
     </div>
   );
 }

@@ -13,6 +13,7 @@ pub fn BlogEditorialContent(
     categories: Option<&'static str>,
     latest: Option<&'static str>,
     search: Option<&'static str>,
+    rss: Option<&'static str>,
     latest_limit: Option<usize>,
     root_categories_only: bool,
     featured_pinned_only: bool,
@@ -25,6 +26,11 @@ pub fn BlogEditorialContent(
             <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
         </div>
     });
+    let rss_view = rss.map(|slot| view! {
+        <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
+            <EditorialRss locale=locale.clone() />
+        </div>
+    });
     // Old pages still place the form in Latest, Categories, or Featured, in that order.
     let embedded_search = if search.is_none() { latest.or(categories).or(featured) } else { None };
     let directory_locale = locale.clone();
@@ -35,6 +41,7 @@ pub fn BlogEditorialContent(
     });
     view! {
         {search_view}
+        {rss_view}
         {directory}
         <Suspense fallback=|| ()>
             {move || {
@@ -154,6 +161,23 @@ fn EditorialDirectory(
                 })
             }}
         </Suspense>
+    }
+}
+
+#[component]
+fn EditorialRss(locale: String) -> impl IntoView {
+    let help = t(
+        Some(&locale),
+        "blog.editorial.rssHelp",
+        "Add the feed address to your RSS reader to receive new articles.",
+    );
+    let open = t(Some(&locale), "blog.editorial.rssOpen", "Open RSS feed");
+    view! {
+        <div class="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3">
+            <p class="text-sm text-muted-foreground">{help}</p>
+            <a href=core::feed_href(Some(&locale)) rel="alternate" type="application/rss+xml"
+                class="rounded-xl border border-border px-3 py-2 text-sm font-medium hover:bg-muted">{open}</a>
+        </div>
     }
 }
 

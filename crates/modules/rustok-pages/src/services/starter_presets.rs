@@ -776,6 +776,7 @@ mod tests {
             previous = current;
         }
         assert!(!html.contains(BlogEditorialSlot::Search.marker()));
+        assert!(!html.contains(BlogEditorialSlot::Rss.marker()));
         assert!(!html.contains("data-rustok-blog-editorial-source"));
     }
 

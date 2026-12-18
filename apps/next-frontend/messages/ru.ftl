@@ -699,5 +699,7 @@ Blog-layout-recentUnavailable = Недавние статьи временно �
 Blog-editorial-categoriesEmpty = Рубрик пока нет.
 Blog-editorial-categoriesUnavailable = Рубрики блога временно недоступны.
 Blog-editorial-manualUnavailable = Выбранная статья здесь недоступна.
+Blog-editorial-rssHelp = Добавьте адрес ленты в приложение для чтения RSS, чтобы получать новые статьи.
+Blog-editorial-rssOpen = Открыть RSS-ленту
 Blog-editorial-noPinned = Закреплённых статей пока нет.
 Blog-editorial-unavailable = Статьи блога временно недоступны.

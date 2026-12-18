@@ -436,6 +436,7 @@ pages-builder-blog-editorial-featured = Editor’s pick
 pages-builder-blog-editorial-categories = Explore categories
 pages-builder-blog-editorial-latest = Latest articles
 pages-builder-blog-editorial-search = Search the blog
+pages-builder-blog-editorial-rss = Subscribe via RSS
 pages-builder-blog-editorial-install-error = Could not load the Editorial Blog blocks. Reload the editor.
 pages-builder-blog-editorial-group = Editorial Blog
 

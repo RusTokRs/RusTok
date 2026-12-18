@@ -595,3 +595,13 @@ test("the editorial search block is admitted on its own and only once", () => {
   `), { slots: ["search-v1"], latestLimit: null, rootCategoriesOnly: false,
     featuredPinnedOnly: false, featuredSlug: null });
 });
+
+test("editorial RSS does not depend on a feed or directory slot", () => {
+  assert.deepEqual(readBlogEditorialPlan(`
+    <template><div data-rustok-blog-editorial="rss-v1"></div></template>
+    <div data-rustok-blog-editorial="rss-v1">not an empty slot</div>
+    <div data-rustok-blog-editorial="rss-v1"></div>
+    <div data-rustok-blog-editorial="rss-v1"></div>
+  `), { slots: ["rss-v1"], latestLimit: null, rootCategoriesOnly: false,
+    featuredPinnedOnly: false, featuredSlug: null });
+});
