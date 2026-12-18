@@ -4,7 +4,7 @@ import Link from "@/shared/locale/shopper-navigation";
 import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogEditorialPost, BlogTagDirectoryEntry } from "../api/posts";
 import { blogFeedHref } from "../utils/feed";
 import { formatBlogPublicationDate } from "../utils/publication-date";
-import { blogCategoryArchiveHref, blogEditorialCategoryHref, blogLayoutHref } from "../utils/layout";
+import { blogCategoryArchiveHref, blogEditorialCategoryHref, blogLayoutHref, blogSearchCategoryScope } from "../utils/layout";
 
 interface EditorialProps {
   locale: string;
@@ -35,21 +35,29 @@ async function BlogEditorialArchiveLink({ locale, href, category }: {
   );
 }
 
-export async function BlogEditorialSearch({ locale, indexHref, categoryArchive }: Pick<EditorialProps, "locale" | "indexHref"> & {
+export async function BlogEditorialSearch({
+  locale, indexHref, categoryArchive, searchCategoryId,
+}: Pick<EditorialProps, "locale" | "indexHref"> & {
   categoryArchive?: string | null;
+  searchCategoryId?: string | undefined;
 }) {
+  // A present but malformed setting must not fall back to the whole Blog.
+  const category = blogSearchCategoryScope(searchCategoryId);
+  if (category === null) return null;
+  const archive = category ? blogCategoryArchiveHref(indexHref, category) : categoryArchive;
   const t = await getTranslations("Blog");
   return (
     <div className="my-4 flex flex-wrap items-center justify-between gap-3">
       <form method="GET" action={indexHref} className="flex items-center gap-2">
         <input type="hidden" name="view" value="archive" />
+        {category && <input type="hidden" name="category" value={category} />}
         <input type="search" name="q" aria-label={t("listing.search")} placeholder={t("listing.search")}
           className="rounded-xl border border-border bg-card px-3 py-2 text-sm" />
         <button type="submit" aria-label={t("listing.search")} className="rounded-xl border border-border px-3 py-2 text-sm">→</button>
       </form>
       <BlogEditorialArchiveLink locale={locale}
-        href={categoryArchive ?? blogLayoutHref(indexHref, { view: "archive" })}
-        category={Boolean(categoryArchive)} />
+        href={archive ?? blogLayoutHref(indexHref, { view: "archive" })}
+        category={Boolean(archive)} />
     </div>
   );
 }

@@ -13,6 +13,7 @@ pub fn BlogEditorialContent(
     categories: Option<&'static str>,
     latest: Option<&'static str>,
     search: Option<&'static str>,
+    search_category_id: Option<String>,
     rss: Option<&'static str>,
     tags: Option<&'static str>,
     #[prop(default = 12)] tag_limit: usize,
@@ -32,10 +33,14 @@ pub fn BlogEditorialContent(
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
-    let search_view = search.map(|slot| view! {
-        <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
-            <EditorialSearch locale=locale.clone() index_href=index_href.clone() category_archive=None />
-        </div>
+    let search_view = search.map(|slot| {
+        let form = core::editorial::search_category_scope(search_category_id.as_deref())
+            .ok()
+            .map(|category| view! {
+                <EditorialSearch locale=locale.clone() index_href=index_href.clone()
+                    category_archive=None category=category />
+            });
+        view! { <div data-rustok-blog-editorial-source=slot lang=locale.clone()>{form}</div> }
     });
     let rss_view = rss.map(|slot| view! {
         <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
@@ -266,20 +271,29 @@ fn EditorialRss(locale: String) -> impl IntoView {
 }
 
 #[component]
-fn EditorialSearch(locale: String, index_href: String, category_archive: Option<String>) -> impl IntoView {
+fn EditorialSearch(
+    locale: String,
+    index_href: String,
+    category_archive: Option<String>,
+    #[prop(default = None)] category: Option<String>,
+) -> impl IntoView {
     let label = t(
         Some(&locale),
         "blog.search.placeholder",
         "Search articles and tags...",
     );
     let search_label = t(Some(&locale), "blog.editorial.search", "Search");
-    let scoped = category_archive.is_some();
-    let archive_href = category_archive.unwrap_or_else(|| core::editorial::archive_href(&index_href));
+    let scoped = category.is_some() || category_archive.is_some();
+    let archive_href = category.as_deref()
+        .map(|id| core::editorial::category_href(&index_href, id))
+        .or(category_archive)
+        .unwrap_or_else(|| core::editorial::archive_href(&index_href));
     let value = RwSignal::new(String::new());
     view! {
         <div class="my-4 flex flex-wrap items-center justify-between gap-3">
             <form method="GET" action=index_href.clone() class="flex items-center gap-2">
                 <input type="hidden" name="view" value="archive" />
+                {category.map(|id| view! { <input type="hidden" name="category" value=id /> })}
                 <label>
                     <span class="sr-only">{label.clone()}</span>
                     <Input r#type="search" name="q" value=value.read_only() set_value=value.write_only() placeholder=label />

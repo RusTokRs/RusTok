@@ -620,6 +620,20 @@ test("the editorial search block is admitted on its own and only once", () => {
     featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
 });
 
+test("only the first admitted search marker configures its category scope", () => {
+  const id = "00000000-0000-4000-8000-000000000003";
+  const plan = readBlogEditorialPlan(`
+    <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-search-category="wrong-slot"></div>
+    <section data-fly-page-body><div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category="nested"></div></section>
+    <div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category="static">Text</div>
+    <div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category=" ${id} "></div>
+    <div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category="duplicate"></div>
+  `);
+  assert.equal(plan.searchCategoryId, id);
+  assert.equal(plan.latestCategoryId, null);
+  assert.equal(readBlogEditorialPlan('<div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category=""></div>').searchCategoryId, "");
+});
+
 test("editorial RSS does not depend on a feed or directory slot", () => {
   assert.deepEqual(readBlogEditorialPlan(`
     <template><div data-rustok-blog-editorial="rss-v1"></div></template>

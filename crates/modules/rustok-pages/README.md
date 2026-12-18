@@ -434,7 +434,12 @@ the tenant. Both insertion and drag-and-drop create complete editable sections.
 Add **Search the blog** to position the search form and archive link independently.
 If this block is present, the other editorial sections do not repeat the form.
 Pages without it keep the existing embedded form. Search results stay on the
-standard Blog archive, and a search-only page does not request articles or categories.
+standard Blog archive, and a search-only page does not request articles or categories
+on load. In **Blog search settings**, choose a category to send both the search
+form and the archive link to that exact category. Clear the filter to restore
+whole-blog search. This setting takes effect on publication and does not affect
+site search or the embedded form. An invalid saved category ID does not render
+an unfiltered form.
 Add **Subscribe via RSS** to link the locale’s public Blog feed from any position
 on the homepage. It neither requests articles on page load nor requires an account.
 Add **Blog tags** for tags ranked by the number of public articles in the current

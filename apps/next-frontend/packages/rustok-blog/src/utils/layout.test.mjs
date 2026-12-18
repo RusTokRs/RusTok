@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { blogArchiveHref, blogCategoryArchiveHref, blogEditorialCategoryHref, blogLayoutHref, parseBlogArticleLayout, parseBlogListingLayout } from './layout.ts';
+import { blogArchiveHref, blogCategoryArchiveHref, blogEditorialCategoryHref, blogLayoutHref, blogSearchCategoryScope, parseBlogArticleLayout, parseBlogListingLayout } from './layout.ts';
 
 test('layout parsing accepts only layouts for the relevant page kind', () => {
   assert.equal(parseBlogListingLayout('compact'), 'compact');
@@ -39,6 +39,14 @@ test('category links on editorial cards preserve the localized archive', () => {
     blogCategoryArchiveHref('/ru/stati', '00000000-0000-4000-8000-000000000003'),
     '/ru/stati?view=archive&category=00000000-0000-4000-8000-000000000003',
   );
+});
+
+test('editorial search validates a configured UUID without broadening an invalid scope', () => {
+  assert.equal(blogSearchCategoryScope(undefined), undefined);
+  assert.equal(blogSearchCategoryScope("00000000-0000-4000-8000-0000000000AB"), "00000000-0000-4000-8000-0000000000ab");
+  for (const invalid of ["", "wrong", "000000000000400080000000000000ab"]) {
+    assert.equal(blogSearchCategoryScope(invalid), null);
+  }
 });
 
 test('editorial archive keeps only the confirmed category and the localized route', () => {

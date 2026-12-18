@@ -265,6 +265,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                     categories=marker(BlogEditorialSlot::Categories)
                     latest=marker(BlogEditorialSlot::Latest)
                     search=marker(BlogEditorialSlot::Search)
+                    search_category_id=plan.search_category_id
                     rss=marker(BlogEditorialSlot::Rss)
                     tags=marker(BlogEditorialSlot::Tags)
                     tag_limit=plan.tag_limit.count()

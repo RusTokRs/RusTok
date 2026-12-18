@@ -39,6 +39,19 @@ impl EditorialPage {
     }
 }
 
+/// A removed attribute is an unscoped form; malformed saved settings must not broaden it.
+pub fn search_category_scope(value: Option<&str>) -> Result<Option<String>, &'static str> {
+    let Some(value) = value else { return Ok(None) };
+    let category = uuid::Uuid::try_parse(value)
+        .map_err(|_| "Invalid search category")?
+        .hyphenated()
+        .to_string();
+    if !category.eq_ignore_ascii_case(value) {
+        return Err("Invalid search category");
+    }
+    Ok(Some(category))
+}
+
 pub fn archive_href(index: &str) -> String {
     format!("{index}?view=archive")
 }
@@ -79,6 +92,18 @@ mod tests {
         assert_eq!(format_publication_date(instant, "en-US").as_deref(), Some("Dec 17, 2026"));
         assert_eq!(format_publication_date(instant, "de-DE").as_deref(), Some("17.12.2026"));
         assert!(format_publication_date("unknown", "en-US").is_none());
+    }
+
+    #[test]
+    fn search_category_only_accepts_hyphenated_uuids() {
+        assert_eq!(search_category_scope(None), Ok(None));
+        assert_eq!(
+            search_category_scope(Some("00000000-0000-4000-8000-0000000000AB")),
+            Ok(Some("00000000-0000-4000-8000-0000000000ab".into())),
+        );
+        for value in ["", "not-a-category", "000000000000400080000000000000ab"] {
+            assert!(search_category_scope(Some(value)).is_err());
+        }
     }
 
     #[test]

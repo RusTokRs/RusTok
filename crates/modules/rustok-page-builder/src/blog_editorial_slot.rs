@@ -3,6 +3,7 @@
 pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
 pub const BLOG_STORY_BYLINE_ATTRIBUTE: &str = "data-rustok-blog-story-byline";
 pub const BLOG_STORY_EXCERPT_ATTRIBUTE: &str = "data-rustok-blog-story-excerpt";
+pub const BLOG_SEARCH_CATEGORY_ATTRIBUTE: &str = "data-rustok-blog-search-category";
 pub const BLOG_TAG_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-tag-limit";
 
 /// Display cap for the Blog owner's ranked public tag directory.

@@ -5,7 +5,7 @@ use rustok_page_builder::blog_editorial_slot::{
     BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
     BLOG_FEATURED_SLUG_ATTRIBUTE,
     BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE,
-    BLOG_LATEST_LIMIT_ATTRIBUTE,
+    BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_SEARCH_CATEGORY_ATTRIBUTE,
     BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, BLOG_TAG_LIMIT_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
     BlogCategoryContent, BlogCategoryLimit, BlogStoryExcerpt, BlogTagLimit,
 };
@@ -18,6 +18,7 @@ pub struct BlogEditorialPlan {
     pub latest_limit: BlogLatestLimit,
     pub latest_layout: BlogLatestLayout,
     pub latest_category_id: Option<String>,
+    pub search_category_id: Option<String>,
     pub category_depth: BlogCategoryDepth,
     pub category_limit: BlogCategoryLimit,
     pub category_content: BlogCategoryContent,
@@ -117,7 +118,11 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                     BlogEditorialSlot::Tags => {
                         plan.tag_limit = BlogTagLimit::from_attribute(attr(BLOG_TAG_LIMIT_ATTRIBUTE));
                     }
-                    BlogEditorialSlot::Search | BlogEditorialSlot::Rss => {}
+                    BlogEditorialSlot::Search => {
+                        plan.search_category_id =
+                            attr(BLOG_SEARCH_CATEGORY_ATTRIBUTE).map(|value| value.trim().to_owned());
+                    }
+                    BlogEditorialSlot::Rss => {}
                 }
             }
         }
@@ -148,6 +153,7 @@ mod tests {
                 latest_limit: BlogLatestLimit::Auto,
                 latest_layout: BlogLatestLayout::Grid,
                 latest_category_id: None,
+                search_category_id: None,
                 category_depth: BlogCategoryDepth::All,
                 category_limit: BlogCategoryLimit::All,
                 category_content: BlogCategoryContent::All,
@@ -163,6 +169,30 @@ mod tests {
         );
     }
     #[test]
+    fn search_category_uses_the_first_empty_search_marker_and_keeps_explicit_blank_values() {
+        let plan = discover_blog_editorial_slots(
+            r#"
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-search-category="wrong-slot"></div>
+            <section data-fly-page-body>
+                <div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category="nested"></div>
+            </section>
+            <div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category="static">Text</div>
+            <div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category=" 00000000-0000-4000-8000-000000000003 "></div>
+            <div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category="duplicate"></div>
+            "#,
+        );
+        assert_eq!(
+            plan.search_category_id.as_deref(),
+            Some("00000000-0000-4000-8000-000000000003"),
+        );
+
+        let plan = discover_blog_editorial_slots(
+            r#"<div data-rustok-blog-editorial="search-v1" data-rustok-blog-search-category=""></div>"#,
+        );
+        assert_eq!(plan.search_category_id.as_deref(), Some(""));
+    }
+
+    #[test]
     fn a_search_only_artifact_needs_one_real_empty_slot() {
         let plan = discover_blog_editorial_slots(
             r#"
@@ -176,6 +206,7 @@ mod tests {
         "#,
         );
         assert_eq!(plan.slots, [BlogEditorialSlot::Search]);
+        assert!(plan.search_category_id.is_none());
     }
 
     #[test]
