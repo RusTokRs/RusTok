@@ -21,7 +21,7 @@ import type {
 } from '../../api/types';
 
 interface AttributeOptionsDialogProps {
-  attribute: ProductAttributeSummary | null;
+  attribute: Pick<ProductAttributeSummary, 'id' | 'code' | 'label'> | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   retryScope: string;

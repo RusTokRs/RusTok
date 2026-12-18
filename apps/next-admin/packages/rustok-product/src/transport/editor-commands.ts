@@ -69,6 +69,9 @@ import {
   type SetVariantAxesInput
 } from '..';
 
+import { createProductAttributeOption } from '../api/attributes';
+import type { CreateProductAttributeOptionPayload } from '../api/types';
+
 export interface ProductSession extends ProductWriteScope {
   tenantSlug: string;
   expectedSessionId: string;
@@ -438,6 +441,16 @@ export function productEditorCommands(session: ProductSession, reload: () => voi
     return outcome;
   }
 
+  async function createSharedAxisOptionAction(
+    input: CreateProductAttributeOptionPayload,
+    scope: ProductWriteScope,
+    locale: string,
+    idempotencyKey: string
+  ) {
+    const opts = await getProductWriteAuthOpts(scope, idempotencyKey);
+    await createProductAttributeOption(opts, input, locale, idempotencyKey);
+  }
+
   async function fetchEffectiveFormAction(
     categoryId: string,
     locale: string
@@ -587,6 +600,7 @@ export function productEditorCommands(session: ProductSession, reload: () => voi
     updateImageAction,
     reorderImagesAction,
     fetchEffectiveFormAction,
+    createSharedAxisOptionAction,
     fetchProductAttributeValuesAction,
     addProductRelationAction,
     removeProductRelationAction,

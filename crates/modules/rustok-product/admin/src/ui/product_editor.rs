@@ -1674,6 +1674,9 @@ pub fn ProductEditorPage(
                             locale=combination_locale.get_value()
                             form=Signal::derive(move || effective_form_resource.get().and_then(Result::ok).flatten())
                             busy=is_busy axes=initial_axes variants=initial_variants on_add=add_initial_variant
+                            category=Signal::derive(move || primary_category_id.get())
+                            on_shared_option_saved=Callback::new(move |()| effective_form_resource.refetch())
+
                         />
                     })}
 

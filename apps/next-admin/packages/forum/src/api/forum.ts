@@ -351,6 +351,8 @@ export async function updateForumTopic(
 
 /** Load every owner-visible candidate for admin topic selectors. Never return a partial list. */
 const ADMIN_TOPIC_PAGE_SIZE = 100;
+const ADMIN_REPLY_PAGE_SIZE = 100;
+const ADMIN_REPLY_LOAD_LIMIT = 5000;
 const ADMIN_TOPIC_LOAD_LIMIT = 5_000;
 
 export async function listForumTopics(

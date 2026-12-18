@@ -8,6 +8,8 @@
 use crate::core::initial_catalog;
 use crate::model::{ProductEffectiveForm, VariantAxisDraft, VariantAxisValueDraft, VariantDraft};
 use leptos::prelude::*;
+use leptos::task::spawn_local;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_leptos::{Alert, AlertVariant, Button, Checkbox, Select, SelectOption};
 
 #[component]
@@ -18,6 +20,8 @@ pub(super) fn InitialVariantsSection(
     axes: RwSignal<Vec<VariantAxisDraft>>,
     variants: RwSignal<Vec<VariantDraft>>,
     on_add: Callback<Vec<VariantAxisValueDraft>>,
+    category: Signal<String>,
+    on_shared_option_saved: Callback<()>,
 ) -> impl IntoView {
     let (attribute, set_attribute) = signal(String::new());
     let pending = RwSignal::new(Vec::<VariantAxisValueDraft>::new());
@@ -85,6 +89,7 @@ pub(super) fn InitialVariantsSection(
                 let id = axis.attribute_id.clone();
                 let remove_id = id.clone();
                 let assignment_id = id.clone();
+                let shared_option_id = id.clone();
                 view! {
                     <fieldset class="space-y-2 rounded border p-3">
                         <legend>{id.clone()}</legend>
@@ -103,6 +108,14 @@ pub(super) fn InitialVariantsSection(
                                 None => view! { <Alert variant=AlertVariant::Destructive>"This axis is not in the selected category. Remove or replace the retained draft axis."</Alert> }.into_any(),
                             }
                         }}
+                        <SharedAxisOption
+                            attribute_id=shared_option_id
+                            locale=picker_locale.get_value().unwrap_or_default()
+                            form=form
+                            category=category
+                            busy=busy
+                            on_saved=on_shared_option_saved
+                        />
                         <AssignmentSelect axes=axes pending=pending attribute_id=assignment_id form=form busy=busy locale=picker_locale.get_value() />
                     </fieldset>
                 }
@@ -122,6 +135,147 @@ pub(super) fn InitialVariantsSection(
             }).collect_view()}
         </section>
         </fieldset>
+    }
+}
+
+/// A shared dictionary write is not part of the unsaved Product document.
+#[component]
+fn SharedAxisOption(
+    attribute_id: String,
+    locale: String,
+    form: Signal<Option<ProductEffectiveForm>>,
+    category: Signal<String>,
+    busy: ReadSignal<bool>,
+    on_saved: Callback<()>,
+) -> impl IntoView {
+    use crate::model::ProductAttributeOptionDraft;
+
+    let auth = use_auth();
+    let token = use_token();
+    let tenant = use_tenant();
+    let scope = Signal::derive(move || auth.client_scope());
+    let attribute = StoredValue::new(attribute_id);
+    let is_ru = locale == "ru";
+    let locale = StoredValue::new(locale);
+    let open = RwSignal::new(false);
+    let sending = RwSignal::new(false);
+    let label = RwSignal::new(String::new());
+    let code = RwSignal::new(String::new());
+    let message = RwSignal::new(None::<&'static str>);
+    let attempt = RwSignal::new(None::<(u64, String, String, ProductAttributeOptionDraft)>);
+    let available = move || {
+        let selected = category.get();
+        let attribute = attribute.get_value();
+        !selected.is_empty()
+            && scope.get().is_ready()
+            && form.get().is_some_and(|form| {
+                form.category_id == selected && form.attributes.iter().any(|row| {
+                    row.attribute_id == attribute && crate::core::is_eligible_axis(row)
+                })
+            })
+    };
+    let submit = move |_| {
+        if busy.get_untracked() || sending.get_untracked() || !available() {
+            return;
+        }
+        let stamp = scope.get_untracked();
+        let selected = category.get_untracked();
+        let request = if let Some(pending) = attempt.get_untracked() {
+            if pending.0 != stamp.generation || pending.1 != selected {
+                message.set(Some(if is_ru { "Контекст справочника изменился." } else { "The dictionary context changed." }));
+                return;
+            }
+            pending
+        } else {
+            let label = label.get_untracked().trim().to_owned();
+            let code = code.get_untracked().trim().to_owned();
+            if label.is_empty() || code.is_empty() {
+                message.set(Some(if is_ru { "Заполните название и код." } else { "Enter both a label and a code." }));
+                return;
+            }
+            (stamp.generation, selected, uuid::Uuid::new_v4().to_string(),
+                ProductAttributeOptionDraft { attribute_id: attribute.get_value(), label, code, position: 0 })
+        };
+        let tok = token.get_untracked();
+        let ten = tenant.get_untracked();
+        let loc = locale.get_value();
+        sending.set(true);
+        message.set(None);
+        spawn_local(async move {
+            let bootstrap = crate::catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await;
+            if sending.try_get_untracked().is_none() { return; }
+            if scope.try_get_untracked() != Some(stamp)
+                || category.try_get_untracked().as_ref() != Some(&request.1)
+            {
+                sending.set(false);
+                return;
+            }
+            let Ok(bootstrap) = bootstrap else {
+                sending.set(false);
+                message.set(Some(if is_ru { "Не удалось подтвердить сеанс." } else { "Could not verify the session." }));
+                return;
+            };
+            attempt.set(Some(request.clone()));
+            let result = crate::transport::create_editor_shared_axis_option(
+                tok, ten, bootstrap.current_tenant.id, loc, request.3, request.2,
+            ).await;
+            if sending.try_get_untracked().is_none() { return; }
+            sending.set(false);
+            if scope.try_get_untracked() != Some(stamp) { return; }
+            if matches!(result, Ok(true)) {
+                attempt.set(None);
+                open.set(false);
+                label.set(String::new());
+                code.set(String::new());
+                on_saved.run(());
+            } else {
+                message.set(Some(if is_ru {
+                    "Создание не подтверждено. Нужны права на справочник; повтор отправит тот же запрос."
+                } else {
+                    "Creation was not confirmed. Dictionary permission is required; retry sends the same request."
+                }));
+            }
+        });
+    };
+    view! {
+        <button type="button" disabled=move || busy.get() || !available() || open.get()
+            on:click=move |_| open.set(true)>
+            {if is_ru { "Добавить значение в справочник" } else { "Add shared value" }}
+        </button>
+        <Show when=move || open.get()>
+            <div class="space-y-2 rounded border p-3">
+                <p>{if is_ru {
+                    "Будет изменён общий справочник. Выбранные SKU и допустимые значения товара не изменятся."
+                } else {
+                    "This changes the shared dictionary, not the selected SKU values or allowed values of this product."
+                }}</p>
+                <label>
+                    <span>{if is_ru { "Название значения" } else { "Option label" }}</span>
+                    <input prop:value=move || label.get()
+                        disabled=move || sending.get() || attempt.get().is_some()
+                        on:input=move |ev| label.set(event_target_value(&ev))
+                        on:keydown=move |ev| if ev.key() == "Enter" { ev.prevent_default(); } />
+                </label>
+                <label>
+                    <span>{if is_ru { "Код значения" } else { "Option code" }}</span>
+                    <input prop:value=move || code.get()
+                        disabled=move || sending.get() || attempt.get().is_some()
+                        on:input=move |ev| code.set(event_target_value(&ev))
+                        on:keydown=move |ev| if ev.key() == "Enter" { ev.prevent_default(); } />
+                </label>
+                <button type="button" disabled=move || sending.get() || attempt.get().is_some()
+                    on:click=move |_| { open.set(false); message.set(None); }>
+                    {if is_ru { "Отмена" } else { "Cancel" }}
+                </button>
+                <button type="button" disabled=move || sending.get() || busy.get() || !available()
+                    on:click=submit>
+                    {move || if attempt.get().is_some() {
+                        if is_ru { "Повторить тот же запрос" } else { "Retry same request" }
+                    } else if is_ru { "Сохранить в справочник" } else { "Save to shared dictionary" }}
+                </button>
+                {move || message.get().map(|text| view! { <p role="alert">{text}</p> })}
+            </div>
+        </Show>
     }
 }
 

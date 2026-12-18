@@ -139,6 +139,7 @@ export function ProductEditorWorkspace({
     updateImageAction,
     reorderImagesAction,
     fetchEffectiveFormAction,
+    createSharedAxisOptionAction,
     fetchProductAttributeValuesAction,
     addProductRelationAction,
     removeProductRelationAction,
@@ -173,6 +174,7 @@ export function ProductEditorWorkspace({
           onSaveProduct={saveProductAction}
           onChangeStatus={changeProductStatusAction}
           fetchEffectiveForm={fetchEffectiveFormAction}
+          onCreateSharedAxisOption={createSharedAxisOptionAction}
           fetchAttributeValues={fetchProductAttributeValuesAction}
         />
       </PageContainer>

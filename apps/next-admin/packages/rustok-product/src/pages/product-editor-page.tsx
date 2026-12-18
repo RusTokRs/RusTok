@@ -189,6 +189,12 @@ export interface ProductEditorPageProps {
     orderedIds: string[]
   ) => Promise<void>;
   onSearchProducts?: (query: string) => Promise<ProductListItem[]>;
+  onCreateSharedAxisOption?: (
+    input: import('../api/types').CreateProductAttributeOptionPayload,
+    scope: ProductWriteScope,
+    locale: string,
+    idempotencyKey: string
+  ) => Promise<void>;
   fetchEffectiveForm?: (
     categoryId: string,
     locale: string
@@ -250,6 +256,7 @@ export function ProductEditorPage({
   onReorderRelations,
   onSearchProducts,
   fetchEffectiveForm,
+  onCreateSharedAxisOption,
   fetchAttributeValues,
   onCreateBundle,
   onUpdateBundle,
@@ -467,6 +474,7 @@ export function ProductEditorPage({
   const [effectiveForm, setEffectiveForm] =
     React.useState<ProductEffectiveForm | null>(initialEffectiveForm);
   const [isLoadingForm, setIsLoadingForm] = React.useState(false);
+  const [categoryFormRefresh, setCategoryFormRefresh] = React.useState(0);
 
   // Localized attribute drafts are independent per locale. Nonlocalized
   // values are shared so switching locale cannot fork a global field.
@@ -580,7 +588,7 @@ export function ProductEditorPage({
     return () => {
       cancelled = true;
     };
-  }, [selectedCategoryId, activeLocale, fetchEffectiveForm]);
+  }, [selectedCategoryId, activeLocale, fetchEffectiveForm, categoryFormRefresh]);
 
   // Attribute values are fetched for the selected locale independently of the
   // effective form. A late response for a previous locale must never replace
@@ -1749,6 +1757,12 @@ export function ProductEditorPage({
                 {isNew ? (
                   <InitialVariantsCard
                     form={effectiveForm}
+                    dictionaryScope={JSON.stringify([writeScope.tenantId, writeScope.actorId, activeLocale, selectedCategoryId])}
+                    onCreateSharedOption={onCreateSharedAxisOption && activeLocale && selectedCategoryId ? async (input, attemptKey) => {
+                      await onCreateSharedAxisOption(input, writeScope, activeLocale, attemptKey);
+                      // Refresh only schema metadata, not the Product or selected SKU draft.
+                      setCategoryFormRefresh((revision) => revision + 1);
+                    } : undefined}
                     axes={initialAxes}
                     variants={initialVariants}
                     onAxesChange={(axes) => {

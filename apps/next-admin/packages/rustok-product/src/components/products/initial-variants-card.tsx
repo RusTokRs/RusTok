@@ -25,9 +25,11 @@ import {
   SelectValue
 } from '@/shared/ui/shadcn/select';
 import type {
+  CreateProductAttributeOptionPayload,
   ProductEffectiveForm,
   VariantAxisDraftInput
 } from '../../api/types';
+import { AttributeOptionsDialog } from '../attributes/attribute-options-dialog';
 import { CombinationPicker } from './combination-picker';
 import { isEligibleAxis } from '../../schema-policy';
 import {
@@ -48,6 +50,8 @@ export function InitialVariantsCard({
   variants,
   onAxesChange,
   onVariantsChange,
+  onCreateSharedOption,
+  dictionaryScope,
   disabled
 }: {
   form: ProductEffectiveForm | null;
@@ -55,10 +59,17 @@ export function InitialVariantsCard({
   variants: InitialVariantDraft[];
   onAxesChange: (axes: VariantAxisDraftInput[]) => void;
   onVariantsChange: (variants: InitialVariantDraft[]) => void;
+  dictionaryScope?: string;
+  onCreateSharedOption?: (input: CreateProductAttributeOptionPayload, attemptKey: string) => Promise<void>;
   disabled: boolean;
 }) {
   const [error, setError] = React.useState<string | null>(null);
   const eligible = form?.attributes.filter(isEligibleAxis) ?? [];
+  const [dictionaryTarget, setDictionaryTarget] = React.useState<{
+    id: string;
+    code: string;
+    label: string;
+  } | null>(null);
   const combinationAxes = React.useCallback(
     () => initialCombinationAxes(axes, form),
     [axes, form]
@@ -89,6 +100,15 @@ export function InitialVariantsCard({
         </CardDescription>
       </CardHeader>
       <CardContent className='space-y-4'>
+        {onCreateSharedOption && dictionaryScope ? (
+          <AttributeOptionsDialog
+            attribute={dictionaryTarget}
+            open={dictionaryTarget !== null}
+            onOpenChange={(open) => { if (!open) setDictionaryTarget(null); }}
+            retryScope={dictionaryScope}
+            onCreateOption={onCreateSharedOption}
+          />
+        ) : null}
         {error ? (
           <p role='alert' className='text-destructive'>
             {error}
@@ -160,6 +180,19 @@ export function InitialVariantsCard({
               </label>
               {axis ? (
                 <div className='flex flex-wrap gap-3'>
+                  {onCreateSharedOption && dictionaryScope ? (
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      disabled={disabled}
+                      onClick={() => setDictionaryTarget({
+                        id: attribute.attributeId, code: attribute.code, label: attribute.label
+                      })}
+                    >
+                      Add shared value
+                    </Button>
+                  ) : null}
                   {attribute.options.map((option) => (
                     <label
                       key={option.id}

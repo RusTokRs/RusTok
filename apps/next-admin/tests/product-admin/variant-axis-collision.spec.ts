@@ -326,6 +326,36 @@ for (const host of ['next', 'leptos'] as const) {
             await expect(page.getByRole('button', { name: 'Remove draft SKU', exact: true })).toHaveCount(2);
           }
 
+          if (process.env.RUSTOK_PRODUCT_AXES_AUTHOR_OPTION === '1' &&
+              host === 'next' && locale === 'ru') {
+            await page.getByRole('group', { name: `${size} (allowed)` })
+              .getByRole('button', { name: 'Add shared value' }).click();
+            const dialog = page.getByRole('dialog');
+            await expect(dialog.getByText(/changes the shared dictionary/u)).toBeVisible();
+            await dialog.getByLabel('Option Label', { exact: false }).fill('Тестовый размер');
+            await dialog.getByLabel('Option Code', { exact: false }).fill('editor-shared-size');
+            await dialog.getByRole('button', { name: 'Add Option', exact: true }).click();
+            await expect(dialog).toHaveCount(0);
+            const created = page.getByRole('checkbox', { name: 'Тестовый размер', exact: true });
+            await expect(created).toBeVisible();
+            await expect(created).not.toBeChecked();
+            await expect(page.getByRole('group', { name: /^Selected SKU [12]$/u })).toHaveCount(2);
+          }
+
+          if (process.env.RUSTOK_PRODUCT_AXES_LEPTOS_AUTHOR_OPTION === '1' &&
+              host === 'leptos' && locale === 'ru') {
+            const axis = page.getByRole('group', { name: sizeId, exact: true });
+            await axis.getByRole('button', { name: 'Добавить значение в справочник', exact: true }).click();
+            await expect(axis.getByText(/Будет изменён общий справочник/u)).toBeVisible();
+            await axis.getByLabel('Название значения', { exact: true }).fill('Размер из Leptos');
+            await axis.getByLabel('Код значения', { exact: true }).fill('leptos-shared-size');
+            await axis.getByRole('button', { name: 'Сохранить в справочник', exact: true }).click();
+            const created = axis.getByRole('checkbox', { name: 'Размер из Leptos', exact: true });
+            await expect(created).toBeVisible();
+            await expect(created).not.toBeChecked();
+            await expect(page.getByRole('button', { name: 'Remove draft SKU', exact: true })).toHaveCount(2);
+          }
+
           await expect(title).toHaveValue(draftTitle);
           await page.getByRole('button', {
             name: host === 'next' ? 'Create Product' : copy.saveDraft,

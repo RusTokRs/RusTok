@@ -398,6 +398,31 @@ pub(crate) async fn create_product_attribute_option(
     .await
 }
 
+/// Editor dispatch takes the exact caller key and selects one transport before
+/// sending; a lost response is not a reason to switch transports.
+pub(crate) async fn create_editor_shared_axis_option(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    tenant_id: String,
+    locale: String,
+    draft: ProductAttributeOptionDraft,
+    key: String,
+) -> Result<bool, ApiError> {
+    #[cfg(any(feature = "ssr", feature = "hydrate"))]
+    {
+        let _ = (token, tenant_slug);
+        native_server_adapter::create_product_attribute_option(tenant_id, locale, draft, key)
+            .await
+            .map_err(map_native_server_error)
+    }
+    #[cfg(not(any(feature = "ssr", feature = "hydrate")))]
+    {
+        let _ = tenant_id;
+        graphql_adapter::create_product_attribute_option(token, tenant_slug, locale, draft, key)
+            .await
+    }
+}
+
 pub(crate) async fn create_catalog_category(
     token: Option<String>,
     tenant_slug: Option<String>,
