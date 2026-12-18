@@ -630,12 +630,12 @@ test("editorial RSS does not depend on a feed or directory slot", () => {
     featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
 });
 
-test("editorial tags are admitted as a standalone empty slot", () => {
+test("the first empty editorial tags slot owns its display limit", () => {
   assert.deepEqual(readBlogEditorialPlan(`
     <template><div data-rustok-blog-editorial="tags-v1"></div></template>
-    <div data-rustok-blog-editorial="tags-v1">authored text</div>
-    <div data-rustok-blog-editorial="tags-v1"></div>
-    <div data-rustok-blog-editorial="tags-v1"></div>
-  `), { slots: ["tags-v1"], latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false,
+    <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="4">authored text</div>
+    <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="8"></div>
+    <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="4"></div>
+  `), { slots: ["tags-v1"], tagLimit: 8, latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false,
     featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
 });

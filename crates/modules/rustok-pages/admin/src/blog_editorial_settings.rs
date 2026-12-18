@@ -5,8 +5,8 @@ use rustok_page_builder::blog_editorial_slot::{
     BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
     BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE,
     BLOG_LATEST_LAYOUT_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BLOG_STORY_BYLINE_ATTRIBUTE,
-    BLOG_STORY_EXCERPT_ATTRIBUTE, BlogCategoryContent, BlogCategoryDepth, BlogCategoryLimit, BlogEditorialSlot, BlogFeaturedLayout,
-    BlogFeaturedSource, BlogLatestLayout, BlogLatestLimit, BlogStoryByline, BlogStoryExcerpt,
+    BLOG_STORY_EXCERPT_ATTRIBUTE, BLOG_TAG_LIMIT_ATTRIBUTE, BlogCategoryContent, BlogCategoryDepth, BlogCategoryLimit, BlogEditorialSlot, BlogFeaturedLayout,
+    BlogFeaturedSource, BlogLatestLayout, BlogLatestLimit, BlogStoryByline, BlogStoryExcerpt, BlogTagLimit,
 };
 use rustok_page_builder_admin::AdminCanvasController;
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Select, SelectOption, Size};
@@ -72,7 +72,8 @@ pub(crate) fn blog_editorial_settings(
         None,
         None,
     );
-    view! { {featured}{latest}{categories} }.into_any()
+    let tags = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Tags, None, None);
+    view! { {featured}{latest}{categories}{tags} }.into_any()
 }
 
 struct EditorialSettingsBlock {
@@ -100,7 +101,8 @@ fn blog_slot_settings(
         BlogEditorialSlot::Latest => BLOG_LATEST_LIMIT_ATTRIBUTE,
         BlogEditorialSlot::Categories => BLOG_CATEGORY_DEPTH_ATTRIBUTE,
         BlogEditorialSlot::Featured => BLOG_FEATURED_SOURCE_ATTRIBUTE,
-        BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => {
+        BlogEditorialSlot::Tags => BLOG_TAG_LIMIT_ATTRIBUTE,
+        BlogEditorialSlot::Search | BlogEditorialSlot::Rss => {
             return ().into_any();
         }
     };
@@ -134,7 +136,8 @@ fn blog_slot_settings(
                 BlogEditorialSlot::Latest => BlogLatestLimit::from_attribute(raw).marker(),
                 BlogEditorialSlot::Categories => BlogCategoryDepth::from_attribute(raw).marker(),
                 BlogEditorialSlot::Featured => BlogFeaturedSource::from_attribute(raw).marker(),
-                BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => {
+                BlogEditorialSlot::Tags => BlogTagLimit::from_attribute(raw).marker(),
+                BlogEditorialSlot::Search | BlogEditorialSlot::Rss => {
                     return None;
                 }
             };
@@ -308,7 +311,21 @@ fn blog_slot_settings(
                 ),
             ],
         ),
-        BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => {
+        BlogEditorialSlot::Tags => (
+            t(locale, "pages-builder-blog-tag-settings", "Blog tags settings"),
+            t(locale, "pages-builder-blog-tag-limit", "Number of tags"),
+            t(locale, "pages-builder-blog-tag-limit-apply", "Apply tag limit"),
+            t(
+                locale,
+                "pages-builder-blog-tag-limit-help",
+                "After publishing, show up to this many tags in popularity order.",
+            ),
+            BlogTagLimit::ALL
+                .into_iter()
+                .map(|limit| SelectOption::new(limit.marker(), limit.count().to_string()))
+                .collect::<Vec<_>>(),
+        ),
+        BlogEditorialSlot::Search | BlogEditorialSlot::Rss => {
             return ().into_any();
         }
     };
@@ -679,12 +696,13 @@ mod tests {
         let featured = BlogEditorialSlot::Featured.section(Some("featured"), "Featured");
         let latest = BlogEditorialSlot::Latest.section(Some("recent"), "Latest");
         let categories = BlogEditorialSlot::Categories.section(Some("categories"), "Categories");
+        let tags = BlogEditorialSlot::Tags.section(Some("topics"), "Tags");
         let mut controller = AdminCanvasController::new(
             "home",
             "revision-1",
             json!({
                 "pages": [{ "id": "home", "component": {
-                    "id": "root", "type": "wrapper", "components": [featured, latest, categories],
+                    "id": "root", "type": "wrapper", "components": [featured, latest, categories, tags],
                 }}],
             }),
         )
@@ -779,6 +797,12 @@ mod tests {
                 BlogEditorialSlot::Categories,
                 BLOG_CATEGORY_LIMIT_ATTRIBUTE,
                 BlogCategoryLimit::Six.marker(),
+            ),
+            (
+                "topics-data",
+                BlogEditorialSlot::Tags,
+                BLOG_TAG_LIMIT_ATTRIBUTE,
+                BlogTagLimit::Eight.marker(),
             ),
             (
                 "categories-data",

@@ -3,6 +3,44 @@
 pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
 pub const BLOG_STORY_BYLINE_ATTRIBUTE: &str = "data-rustok-blog-story-byline";
 pub const BLOG_STORY_EXCERPT_ATTRIBUTE: &str = "data-rustok-blog-story-excerpt";
+pub const BLOG_TAG_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-tag-limit";
+
+/// Display cap for the Blog owner's ranked public tag directory.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlogTagLimit {
+    Four,
+    Eight,
+    #[default]
+    Twelve,
+}
+
+impl BlogTagLimit {
+    pub const ALL: [Self; 3] = [Self::Four, Self::Eight, Self::Twelve];
+
+    pub fn from_attribute(value: Option<&str>) -> Self {
+        match value {
+            Some("4") => Self::Four,
+            Some("8") => Self::Eight,
+            _ => Self::Twelve,
+        }
+    }
+
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::Four => "4",
+            Self::Eight => "8",
+            Self::Twelve => "12",
+        }
+    }
+
+    pub const fn count(self) -> usize {
+        match self {
+            Self::Four => 4,
+            Self::Eight => 8,
+            Self::Twelve => 12,
+        }
+    }
+}
 
 pub const BLOG_LATEST_CATEGORY_ATTRIBUTE: &str = "data-rustok-blog-latest-category";
 pub const BLOG_LATEST_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-latest-limit";

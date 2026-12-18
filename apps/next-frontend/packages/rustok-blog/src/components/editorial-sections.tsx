@@ -54,8 +54,8 @@ export async function BlogEditorialSearch({ locale, indexHref, categoryArchive }
   );
 }
 
-export async function BlogEditorialTags({ indexHref, tags }: {
-  indexHref: string; tags: BlogTagDirectoryEntry[] | null;
+export async function BlogEditorialTags({ indexHref, tags, limit = 12 }: {
+  indexHref: string; tags: BlogTagDirectoryEntry[] | null; limit?: 4 | 8 | 12;
 }) {
   const t = await getTranslations("Blog");
   if (!tags?.length) {
@@ -65,7 +65,7 @@ export async function BlogEditorialTags({ indexHref, tags }: {
   }
   return (
     <ul className="flex flex-wrap gap-2">
-      {tags.map(({ id, name, slug, effectiveLocale }) => (
+      {tags.slice(0, limit).map(({ id, name, slug, effectiveLocale }) => (
         <li key={id} lang={effectiveLocale}>
           <Link href={blogLayoutHref(indexHref, { view: "archive", tag: slug })}
             className="inline-flex rounded-full border border-border bg-card px-3 py-1.5 text-sm hover:bg-muted">

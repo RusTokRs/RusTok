@@ -6,8 +6,8 @@ use rustok_page_builder::blog_editorial_slot::{
     BLOG_FEATURED_SLUG_ATTRIBUTE,
     BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LAYOUT_ATTRIBUTE,
     BLOG_LATEST_LIMIT_ATTRIBUTE,
-    BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
-    BlogCategoryContent, BlogCategoryLimit, BlogStoryExcerpt,
+    BLOG_STORY_BYLINE_ATTRIBUTE, BLOG_STORY_EXCERPT_ATTRIBUTE, BLOG_TAG_LIMIT_ATTRIBUTE, BlogCategoryDepth, BlogFeaturedSource,
+    BlogCategoryContent, BlogCategoryLimit, BlogStoryExcerpt, BlogTagLimit,
 };
 
 pub use rustok_page_builder::blog_editorial_slot::{BlogEditorialSlot, BlogFeaturedLayout, BlogLatestLayout, BlogLatestLimit, BlogStoryByline};
@@ -28,6 +28,7 @@ pub struct BlogEditorialPlan {
     pub latest_byline: BlogStoryByline,
     pub featured_hide_excerpt: bool,
     pub latest_hide_excerpt: bool,
+    pub tag_limit: BlogTagLimit,
 }
 
 pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
@@ -113,9 +114,10 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                             .filter(|slug| !slug.is_empty())
                             .map(str::to_owned);
                     }
-                    BlogEditorialSlot::Search
-                    | BlogEditorialSlot::Rss
-                    | BlogEditorialSlot::Tags => {}
+                    BlogEditorialSlot::Tags => {
+                        plan.tag_limit = BlogTagLimit::from_attribute(attr(BLOG_TAG_LIMIT_ATTRIBUTE));
+                    }
+                    BlogEditorialSlot::Search | BlogEditorialSlot::Rss => {}
                 }
             }
         }
@@ -156,6 +158,7 @@ mod tests {
                 latest_byline: BlogStoryByline::Both,
                 featured_hide_excerpt: false,
                 latest_hide_excerpt: false,
+                tag_limit: BlogTagLimit::Twelve,
             }
         );
     }
@@ -248,6 +251,21 @@ mod tests {
             r#"<div data-rustok-blog-editorial="featured-v1" data-rustok-blog-featured-layout="invalid"></div>"#,
         );
         assert_eq!(plan.featured_layout, BlogFeaturedLayout::Split);
+    }
+
+    #[test]
+    fn only_the_first_live_tag_marker_can_set_the_tag_limit() {
+        let plan = discover_blog_editorial_slots(r#"
+            <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="4">static content</div>
+            <div data-rustok-blog-editorial="featured-v1" data-rustok-blog-tag-limit="4"></div>
+            <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="8"></div>
+            <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="4"></div>
+        "#);
+        assert_eq!(plan.tag_limit, BlogTagLimit::Eight);
+        let plan = discover_blog_editorial_slots(
+            r#"<div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="0"></div>"#,
+        );
+        assert_eq!(plan.tag_limit, BlogTagLimit::Twelve);
     }
 
     #[test]

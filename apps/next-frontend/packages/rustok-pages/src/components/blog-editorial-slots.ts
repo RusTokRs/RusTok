@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 export const BLOG_EDITORIAL_ATTRIBUTE = "data-rustok-blog-editorial";
 export const BLOG_STORY_BYLINE_ATTRIBUTE = "data-rustok-blog-story-byline";
 export const BLOG_STORY_EXCERPT_ATTRIBUTE = "data-rustok-blog-story-excerpt";
+export const BLOG_TAG_LIMIT_ATTRIBUTE = "data-rustok-blog-tag-limit";
 export const BLOG_FEATURED_LAYOUT_ATTRIBUTE = "data-rustok-blog-featured-layout";
 export const BLOG_FEATURED_SLUG_ATTRIBUTE = "data-rustok-blog-featured-slug";
 export const BLOG_FEATURED_SOURCE_ATTRIBUTE = "data-rustok-blog-featured-source";
@@ -40,6 +41,7 @@ export interface BlogEditorialPlan {
   featuredSlug: string | null;
   storyBylines: Partial<Record<BlogStorySlot, BlogStoryByline>>;
   hiddenExcerpts?: BlogStorySlot[];
+  tagLimit?: 4 | 8;
 }
 export type BlogEditorialRenderer = (plan: BlogEditorialPlan) => BlogEditorialContent;
 

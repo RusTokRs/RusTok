@@ -15,6 +15,7 @@ pub fn BlogEditorialContent(
     search: Option<&'static str>,
     rss: Option<&'static str>,
     tags: Option<&'static str>,
+    #[prop(default = 12)] tag_limit: usize,
     latest_limit: Option<usize>,
     latest_list: bool,
     latest_category_id: Option<String>,
@@ -42,7 +43,7 @@ pub fn BlogEditorialContent(
         </div>
     });
     let tags_view = tags.map(|slot| view! {
-        <EditorialTags marker=slot locale=locale.clone() index_href=index_href.clone() />
+        <EditorialTags marker=slot locale=locale.clone() index_href=index_href.clone() limit=tag_limit />
     });
     // Old pages still place the form in Latest, Categories, or Featured, in that order.
     let embedded_search = if search.is_none() { latest.or(categories).or(featured) } else { None };
@@ -203,7 +204,12 @@ fn EditorialDirectory(
 }
 
 #[component]
-fn EditorialTags(marker: &'static str, locale: String, index_href: String) -> impl IntoView {
+fn EditorialTags(
+    marker: &'static str,
+    locale: String,
+    index_href: String,
+    limit: usize,
+) -> impl IntoView {
     view! {
         <Suspense fallback=|| ()>
             {move || {
@@ -212,7 +218,7 @@ fn EditorialTags(marker: &'static str, locale: String, index_href: String) -> im
                 Suspend::new(async move {
                     let content = match transport::fetch_tag_directory(&locale).await {
                         Ok(tags) if !tags.is_empty() => {
-                            let links = tags.into_iter().map(|tag| {
+                            let links = tags.into_iter().take(limit).map(|tag| {
                                 let href = core::editorial::tag_href(&index_href, &tag.slug);
                                 view! {
                                     <li lang=tag.effective_locale>

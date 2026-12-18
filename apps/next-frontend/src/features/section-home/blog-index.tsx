@@ -85,13 +85,13 @@ const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: s
   return fetchBlogCategoryDirectory(storefrontGraphql, tenantSlug, locale, rootOnly, publishedOnly).catch(() => null);
 });
 
-async function BlogEditorialTagData({ tenantSlug, locale, indexHref }: {
-  tenantSlug: string | null; locale: string; indexHref: string;
+async function BlogEditorialTagData({ tenantSlug, locale, indexHref, limit }: {
+  tenantSlug: string | null; locale: string; indexHref: string; limit: 4 | 8 | 12;
 }) {
   const tags = tenantSlug
     ? await fetchBlogTagDirectory(storefrontGraphql, tenantSlug, locale).catch(() => null)
     : null;
-  return <BlogEditorialTags tags={tags} indexHref={indexHref} />;
+  return <BlogEditorialTags tags={tags} indexHref={indexHref} limit={limit} />;
 }
 
 async function BlogEditorialSlotData({
@@ -270,7 +270,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
       <Suspense fallback={null}>
         <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug}
           fallback={archive} unavailable={archive}
-          blogEditorial={({ slots, latestLimit, latestList, latestCategoryId, rootCategoriesOnly, categoryLimit, publishedCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines, hiddenExcerpts }) => {
+          blogEditorial={({ slots, latestLimit, latestList, latestCategoryId, rootCategoriesOnly, categoryLimit, publishedCategoriesOnly, featuredPinnedOnly, featuredWide, featuredSlug, storyBylines, hiddenExcerpts, tagLimit }) => {
             const showFeatured = slots.includes("featured-v1");
             const showCategories = slots.includes("categories-v1");
             const showLatest = slots.includes("latest-v1");
@@ -300,7 +300,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
               ...(showSearch && { "search-v1": <BlogEditorialSearch indexHref={indexHref} locale={locale} /> }),
               ...(slots.includes("rss-v1") && { "rss-v1": <BlogEditorialRss locale={locale} /> }),
               ...(slots.includes("tags-v1") && {
-                "tags-v1": <BlogEditorialTagData tenantSlug={tenantSlug} locale={locale} indexHref={indexHref} />,
+                "tags-v1": <BlogEditorialTagData tenantSlug={tenantSlug} locale={locale} indexHref={indexHref} limit={tagLimit ?? 12} />,
               }),
             };
           }}
