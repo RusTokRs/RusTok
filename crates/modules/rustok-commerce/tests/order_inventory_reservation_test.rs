@@ -471,9 +471,9 @@ async fn fulfillment_shipping_consumes_reservation_and_gates_order_delivery() {
 }
 
 #[tokio::test]
-async fn checkout_order_inventory_lifecycle_guard_rejects_inventory_reserved_and_requires_order_created_with_adopted_ledger()
- {
-    let (db, catalog, inventory, orders) = setup().await;
+async fn checkout_inventory_requires_adopted_ledger_and_releases_atomically_on_cancel() {
+    let (db, catalog, inventory, _) = setup().await;
+    let orders = OrderService::new(db.clone(), support::outbox_event_bus(&db));
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     let (product_id, variant_id) = create_product_and_variant(&catalog, tenant_id).await;
@@ -601,15 +601,23 @@ async fn checkout_order_inventory_lifecycle_guard_rejects_inventory_reserved_and
         .unwrap()
         .unwrap();
 
+    let location_id = level.location_id;
+    let mut active: inventory_level::ActiveModel = level.into();
+    active.reserved_quantity = Set(2);
+    inventory_level::Entity::update(active)
+        .exec(&db)
+        .await
+        .expect("physical hold for the fixture's adopted allocation");
+
     let res_item_id = Uuid::new_v4();
     let reservation_record = reservation_item::ActiveModel {
         id: Set(res_item_id),
         inventory_item_id: Set(item.id),
-        location_id: Set(level.location_id),
+        location_id: Set(location_id),
         quantity: Set(2),
         line_item_id: Set(Some(order.line_items[0].id)),
         description: Set(None),
-        external_id: Set(None),
+        external_id: Set(Some("ext-1".to_string())),
         metadata: Set(serde_json::json!({})),
         created_at: Set(now),
         updated_at: Set(now),
@@ -629,7 +637,7 @@ async fn checkout_order_inventory_lifecycle_guard_rejects_inventory_reserved_and
         external_id: Set("ext-1".to_string()),
         variant_id: Set(variant_id),
         quantity: Set(2),
-        location_id: Set(None),
+        location_id: Set(Some(location_id)),
         status: Set("reserved".to_string()),
         last_error_code: Set(None),
         last_error_message: Set(None),
@@ -650,6 +658,83 @@ async fn checkout_order_inventory_lifecycle_guard_rejects_inventory_reserved_and
         .expect(
             "order confirmation MUST succeed once stage is order_created and inventory is adopted",
         );
+
+    // Releasing by SKU alone would also release this other order's reservation.
+    let other = create_order(&orders, tenant_id, actor_id, product_id, variant_id, 3).await;
+    orders
+        .confirm_order(tenant_id, actor_id, other.id)
+        .await
+        .unwrap();
+    assert_eq!(inventory_quantities(&db, variant_id).await, (10, 5));
+    let allocation = |id| reservation_item::Entity::find_by_id(id).one(&db);
+    let checkout_entry =
+        || checkout_inventory_reservation::Entity::find_by_id(res_item_id).one(&db);
+    let other_before = allocation(other.line_items[0].id).await.unwrap().unwrap();
+    let allocation_before = allocation(res_item_id).await.unwrap().unwrap();
+    let journal_before = checkout_entry().await.unwrap().unwrap();
+
+    // Fail the final event after the cancellation triggers have applied in the transaction.
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_cancellation_event BEFORE INSERT ON sys_events
+         WHEN NEW.event_type = 'order.cancelled'
+         BEGIN SELECT RAISE(ABORT, 'checkout cancellation outbox fixture'); END",
+    )
+    .await
+    .unwrap();
+    let error = orders
+        .cancel_order(tenant_id, actor_id, order.id, None)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("checkout cancellation outbox fixture"),
+        "{error}"
+    );
+    use rustok_outbox::entity as outbox;
+    let events = || {
+        outbox::Entity::find()
+            .filter(outbox::Column::TenantId.eq(tenant_id))
+            .filter(outbox::Column::EventType.eq("order.cancelled"))
+            .all(&db)
+    };
+    assert!(events().await.unwrap().is_empty());
+    assert_eq!(
+        orders.get_order(tenant_id, order.id).await.unwrap().status,
+        "confirmed"
+    );
+    assert_eq!(inventory_quantities(&db, variant_id).await, (10, 5));
+    assert_eq!(
+        allocation(res_item_id).await.unwrap(),
+        Some(allocation_before)
+    );
+    assert_eq!(checkout_entry().await.unwrap(), Some(journal_before));
+
+    db.execute_unprepared("DROP TRIGGER reject_cancellation_event")
+        .await
+        .unwrap();
+    let cancelled = orders
+        .cancel_order(tenant_id, actor_id, order.id, None)
+        .await
+        .unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    let released = allocation(res_item_id).await.unwrap().unwrap();
+    assert_eq!(released.quantity, 0);
+    assert!(released.deleted_at.is_some());
+    let released_entry = checkout_entry().await.unwrap().unwrap();
+    assert_eq!(released_entry.status, "released");
+    assert!(released_entry.released_at.is_some());
+
+    assert!(matches!(
+        orders.cancel_order(tenant_id, actor_id, order.id, None).await,
+        Err(rustok_order::OrderError::InvalidTransition { from, .. }) if from == "cancelled"
+    ));
+    assert_eq!(events().await.unwrap().len(), 1);
+    assert_eq!(inventory_quantities(&db, variant_id).await, (10, 3));
+    assert_eq!(
+        allocation(other_before.id).await.unwrap(),
+        Some(other_before)
+    );
 }
 
 /// Orders, stocks and pays a 3-unit order, then creates (but does not ship) a fulfillment.

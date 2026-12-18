@@ -119,3 +119,18 @@ semantics). **Not compiled or run when written**: the authoring environment had 
 Cancellation is no longer a single owner call; `OrderCancelled` consumers must not repeat
 compensation. There is no durable per-cancellation journal; operators trace it through the owner
 audit trails. Refund completion remains a provider/operator step.
+
+## Remaining Inventory boundary
+
+Shipment and return restock use Inventory-owned adapters, but final Order cancellation still
+releases stock through the status triggers. For a checkout-origin Order, the release updates
+both the Inventory allocation/level and Commerce's checkout reservation journal. The
+`order_inventory_reservation_test` target exercises the real SQLite trigger and Order outbox
+transaction with a fixture-seeded adopted allocation.
+
+Replacing the triggers requires Inventory-owned release within the same transaction as the
+Order status and outbox, plus a correlated update to the Commerce journal. A late publication
+failure must leave all three unchanged; an exact retry must release only the original
+allocation. Do not add a second stock writer beside the triggers or use a new provider for an
+existing Order. The SQLite regression is a cutover gate, not evidence that the triggers have
+been replaced or that a remote Inventory provider is supported.
