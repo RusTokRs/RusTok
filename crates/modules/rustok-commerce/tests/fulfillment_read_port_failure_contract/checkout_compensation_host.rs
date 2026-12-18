@@ -1049,6 +1049,7 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         ] {
             manager.create_table(table).await.unwrap();
         }
+        apply_checkout_retirement_migration(&db).await;
         stock::prepare_schema(&manager).await;
         stock::prove_retirement_arbitration(&db).await;
         assert_late_planner_cannot_race_compensation(db.clone()).await;
@@ -1078,6 +1079,60 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         .await
         .unwrap();
     result.unwrap();
+}
+
+async fn apply_checkout_retirement_migration(db: &DatabaseConnection) {
+    use sea_orm_migration::SchemaManager;
+
+    // The fixture models the pre-upgrade journal before applying the real
+    // migration, including its allocation-free constraint.
+    db.execute_unprepared(
+        "ALTER TABLE checkout_inventory_reservations DROP COLUMN retired_unallocated_at",
+    )
+    .await
+    .unwrap();
+    rustok_commerce::migrations::migrations()
+        .into_iter()
+        .find(|migration| {
+            migration.name() == "m20261218_000002_checkout_inventory_retirement_checkpoint"
+        })
+        .unwrap()
+        .up(&SchemaManager::new(db))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn sqlite_mounted_compensation_reopens_cart_only_after_inventory_retirement() {
+    let fixture = build_fixture(CartFixture::GuestWithStock(stock::StockPhase::NeverStarted)).await;
+    assert_eq!(fixture.db.get_database_backend(), DatabaseBackend::Sqlite);
+    apply_checkout_retirement_migration(&fixture.db).await;
+    let stock = fixture.stock.as_ref().unwrap();
+    stock.assert(&fixture, false).await;
+    let host = fixture
+        .host
+        .clone()
+        .with_shared_value(
+            rustok_payment::in_process_checkout_payment_compensation_port(fixture.db.clone()),
+        )
+        .with_shared_value(rustok_order::in_process_checkout_order_compensation_port(
+            fixture.db.clone(),
+            support::outbox_event_bus(&fixture.db),
+        ));
+    let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(fixture.operation().await.status, "compensated");
+    assert_eq!(closed_admission_count(&fixture).await, 1);
+    stock.assert_retired_without_allocation(&fixture).await;
+    stock.assert_late_reserve_refused(&fixture).await;
+    assert_eq!(
+        rustok_cart::services::CartService::new(fixture.db.clone())
+            .get_cart(fixture.operation.tenant_id, fixture.operation.cart_id)
+            .await
+            .unwrap()
+            .status,
+        "active"
+    );
 }
 
 async fn stock_plan_input(
@@ -1290,6 +1345,37 @@ async fn assert_early_guest_stock_compensation(db: DatabaseConnection, phase: st
             .await
             .unwrap();
     }
+    if phase == stock::StockPhase::NeverStarted {
+        // Inventory's closure is committed before the local checkpoint. Crash at
+        // that boundary, then prove both late reserve rejection and safe replay.
+        fixture.db.execute_unprepared(
+            "CREATE FUNCTION reject_inventory_retirement_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
+               BEGIN RAISE EXCEPTION 'simulated retirement checkpoint failure'; END;
+             $$;
+             CREATE TRIGGER fail_inventory_retirement_checkpoint
+             AFTER UPDATE OF retired_unallocated_at ON checkout_inventory_reservations
+             FOR EACH ROW WHEN (NEW.retired_unallocated_at IS NOT NULL)
+             EXECUTE FUNCTION reject_inventory_retirement_checkpoint();"
+        ).await.unwrap();
+        let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "checkout_compensation_pending");
+        assert_eq!(fixture.operation().await.status, "compensation_required");
+        assert_eq!(closed_admission_count(&fixture).await, 0);
+        assert_eq!(
+            rustok_cart::services::CartService::new(fixture.db.clone())
+                .get_cart(fixture.operation.tenant_id, fixture.operation.cart_id)
+                .await
+                .unwrap()
+                .status,
+            "checking_out"
+        );
+        stock.assert(&fixture, false).await;
+        stock.assert_late_reserve_refused(&fixture).await;
+        fixture.db.execute_unprepared(
+            "DROP TRIGGER fail_inventory_retirement_checkpoint ON checkout_inventory_reservations",
+        ).await.unwrap();
+    }
     let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
     let operation = fixture.operation().await;
     if phase == stock::StockPhase::CommitWithoutCheckpoint {
@@ -1306,6 +1392,17 @@ async fn assert_early_guest_stock_compensation(db: DatabaseConnection, phase: st
         assert_eq!(replay, StatusCode::OK, "{body}");
         assert_eq!(fixture.operation().await, operation);
         stock.assert(&fixture, true).await;
+    } else if phase == stock::StockPhase::NeverStarted {
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(operation.status, "compensated");
+        assert_eq!(closed_admission_count(&fixture).await, 1);
+        stock.assert_retired_without_allocation(&fixture).await;
+        stock.assert_late_reserve_refused(&fixture).await;
+        let (replay, body) = compensate_request(fixture.router(&host), &fixture.single).await;
+        assert_eq!(replay, StatusCode::OK, "{body}");
+        assert_eq!(fixture.operation().await, operation);
+        assert_eq!(closed_admission_count(&fixture).await, 1);
+        stock.assert_retired_without_allocation(&fixture).await;
     } else {
         assert_eq!(status, StatusCode::CONFLICT, "{body}");
         assert_eq!(body["code"], "checkout_reconciliation_required");
@@ -1313,23 +1410,16 @@ async fn assert_early_guest_stock_compensation(db: DatabaseConnection, phase: st
         assert_eq!(closed_admission_count(&fixture).await, 0);
         stock.assert(&fixture, false).await;
     }
-    if phase == stock::StockPhase::NeverStarted {
-        // Deliver the original owner request only after the scoped miss parked the checkout.
-        // Local closure must not be inferred from an absence observed before this commit.
-        let late = stock.deliver_in_flight_reserve(&fixture).await;
-        let (status, body) = compensate_request(fixture.router(&host), SWEEP).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        assert_eq!(fixture.operation().await, operation);
-        assert_eq!(closed_admission_count(&fixture).await, 0);
-        late.assert(&fixture, false).await;
-    }
     assert_eq!(
         rustok_cart::services::CartService::new(fixture.db.clone())
             .get_cart(fixture.operation.tenant_id, fixture.operation.cart_id)
             .await
             .unwrap()
             .status,
-        if phase == stock::StockPhase::CommitWithoutCheckpoint {
+        if matches!(
+            phase,
+            stock::StockPhase::CommitWithoutCheckpoint | stock::StockPhase::NeverStarted
+        ) {
             "active"
         } else {
             "checking_out"

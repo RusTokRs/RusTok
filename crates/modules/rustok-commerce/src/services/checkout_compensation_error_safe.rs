@@ -88,6 +88,13 @@ mod safe_boundary {
             }
         }
 
+        pub(crate) fn inventory_retirement(request: &InventoryIdentityReservationReleaseRequest) -> Self {
+            let mut facts = Self::inventory(request);
+            facts.operation = "retire_unallocated_inventory_by_identity";
+            facts.stage = "retire_inventory";
+            facts
+        }
+
         pub(crate) fn inventory(request: &InventoryIdentityReservationReleaseRequest) -> Self {
             Self {
                 family: MessageFamily::Inventory,
@@ -465,10 +472,17 @@ mod rustok_inventory_shim {
 
     pub use ::rustok_inventory_ports::{
         InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationReleaseSnapshot,
+        InventoryIdentityReservationRetirement,
     };
 
     #[async_trait]
     pub trait InventoryReservationIdentityPort: Send + Sync {
+        async fn retire_unallocated_inventory_by_identity(
+            &self,
+            context: PortContext,
+            request: InventoryIdentityReservationReleaseRequest,
+        ) -> Result<InventoryIdentityReservationRetirement, PortError>;
+
         async fn release_inventory_by_identity(
             &self,
             context: PortContext,
@@ -482,6 +496,19 @@ mod rustok_inventory_shim {
 
     #[async_trait]
     impl InventoryReservationIdentityPort for SanitizingPort {
+        async fn retire_unallocated_inventory_by_identity(
+            &self,
+            context: PortContext,
+            request: InventoryIdentityReservationReleaseRequest,
+        ) -> Result<InventoryIdentityReservationRetirement, PortError> {
+            let error_context = context.clone();
+            let facts = BoundaryFacts::inventory_retirement(&request);
+            self.inner.retire_unallocated_inventory_by_identity(context, request)
+                .await
+                .map_err(|error| sanitize(&error_context, facts, error))
+        }
+
+
         async fn release_inventory_by_identity(
             &self,
             context: PortContext,

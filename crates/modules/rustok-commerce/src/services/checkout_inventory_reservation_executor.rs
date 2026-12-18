@@ -315,6 +315,9 @@ impl CheckoutInventoryReservationExecutor {
         let mut released = Vec::new();
 
         for reservation in reservations {
+            if reservation.retired_unallocated_at.is_some() {
+                continue;
+            }
             match reservation.status.as_str() {
                 status if status == CheckoutInventoryReservationStatus::Released.as_str() => {
                     released.push(reservation);

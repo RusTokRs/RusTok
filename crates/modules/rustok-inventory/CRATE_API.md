@@ -77,9 +77,9 @@ without changing stock. The caller must then use the existing release operation
 if appropriate. A scope mismatch or missing historical ledger fails closed.
 
 This operation is owned by Inventory. Its identity migration is required by the
-embedded keyed writers. Do not use retirement as checkout settlement authority
-until every active Inventory writer shares this contract and Commerce can persist
-the no-allocation disposition without fabricating a warehouse location.
+embedded keyed writers. Commerce persists the no-allocation disposition without
+fabricating a warehouse location. All active Inventory writers must enforce this
+contract before checkout settlement is allowed to rely on it.
 
 ### Domain Invariants
 

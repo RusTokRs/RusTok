@@ -143,6 +143,11 @@ impl CheckoutInventoryReservationJournal {
         .await?
         {
             ensure_same_plan(&existing, &input)?;
+            if existing.retired_unallocated_at.is_some() {
+                return Err(CheckoutInventoryReservationError::Conflict(
+                    "checkout inventory intent has been retired".into(),
+                ));
+            }
             txn.commit().await?;
             return Ok(existing);
         }
@@ -207,6 +212,7 @@ impl CheckoutInventoryReservationJournal {
             updated_at: Set(now.into()),
             released_at: Set(None),
             consumed_at: Set(None),
+            retired_unallocated_at: Set(None),
         }
         .insert(&txn)
         .await?;
@@ -314,7 +320,9 @@ impl CheckoutInventoryReservationJournal {
                 reservation_id
             )));
         }
-        if current.status != CheckoutInventoryReservationStatus::Planned.as_str() {
+        if current.retired_unallocated_at.is_some()
+            || current.status != CheckoutInventoryReservationStatus::Planned.as_str()
+        {
             return Err(invalid_transition(
                 reservation_id,
                 current.status.as_str(),
@@ -349,6 +357,7 @@ impl CheckoutInventoryReservationJournal {
                 checkout_inventory_reservation::Column::Status
                     .eq(CheckoutInventoryReservationStatus::Planned.as_str()),
             )
+            .filter(checkout_inventory_reservation::Column::RetiredUnallocatedAt.is_null())
             .exec(&self.db)
             .await?;
 
@@ -363,6 +372,46 @@ impl CheckoutInventoryReservationJournal {
                 .await;
         }
         self.get(tenant_id, reservation_id).await
+    }
+
+    /// Terminate an intent only after the selected Inventory owner has
+    /// durably excluded allocation. An unallocated intent has no location.
+    pub(super) async fn mark_retired_unallocated(
+        &self,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+        reservation_id: Uuid,
+    ) -> CheckoutInventoryReservationResult<()> {
+        let write = checkout_inventory_reservation::Entity::update_many()
+            .col_expr(
+                checkout_inventory_reservation::Column::RetiredUnallocatedAt,
+                Expr::value(Utc::now()),
+            )
+            .col_expr(
+                checkout_inventory_reservation::Column::UpdatedAt,
+                Expr::current_timestamp(),
+            )
+            .col_expr(checkout_inventory_reservation::Column::LastErrorCode, Expr::value(Option::<String>::None))
+            .col_expr(checkout_inventory_reservation::Column::LastErrorMessage, Expr::value(Option::<String>::None))
+            .filter(checkout_inventory_reservation::Column::TenantId.eq(tenant_id))
+            .filter(checkout_inventory_reservation::Column::CheckoutOperationId.eq(operation_id))
+            .filter(checkout_inventory_reservation::Column::ReservationId.eq(reservation_id))
+            .filter(checkout_inventory_reservation::Column::Status.eq(CheckoutInventoryReservationStatus::Planned.as_str()))
+            .filter(checkout_inventory_reservation::Column::RetiredUnallocatedAt.is_null())
+            .filter(checkout_inventory_reservation::Column::LocationId.is_null())
+            .filter(checkout_inventory_reservation::Column::OrderLineItemId.is_null())
+            .exec(&self.db)
+            .await?;
+        if write.rows_affected == 1 {
+            return Ok(());
+        }
+        let saved = self.get(tenant_id, reservation_id).await?;
+        if saved.checkout_operation_id == operation_id && saved.retired_unallocated_at.is_some() {
+            return Ok(());
+        }
+        Err(CheckoutInventoryReservationError::Conflict(
+            "checkout inventory retirement does not match the journaled intent".into(),
+        ))
     }
 
     pub async fn mark_released(
@@ -420,12 +469,16 @@ impl CheckoutInventoryReservationJournal {
             )
             .filter(checkout_inventory_reservation::Column::TenantId.eq(tenant_id))
             .filter(checkout_inventory_reservation::Column::ReservationId.eq(reservation_id))
+            .filter(checkout_inventory_reservation::Column::RetiredUnallocatedAt.is_null())
             .exec(&self.db)
             .await?;
-        if update.rows_affected != 1 {
-            return Err(CheckoutInventoryReservationError::NotFound(reservation_id));
+        let saved = self.get(tenant_id, reservation_id).await?;
+        if update.rows_affected == 1 || saved.retired_unallocated_at.is_some() {
+            return Ok(saved);
         }
-        self.get(tenant_id, reservation_id).await
+        Err(CheckoutInventoryReservationError::Conflict(
+            "checkout inventory error checkpoint did not match its identity".into(),
+        ))
     }
 
     async fn mark_terminal_disposition(

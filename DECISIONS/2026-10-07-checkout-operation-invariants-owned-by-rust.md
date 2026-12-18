@@ -525,3 +525,13 @@ public Inventory call. Compensation sees every earlier committed plan, and a
 stale planner cannot add one after settlement begins. A committed plan alone
 does not prove whether the Inventory call happened; absence at the Inventory
 owner is still not authorization to reopen the Cart.
+
+### Checkout disposition for a retired Inventory intent
+
+Commerce records a durable Inventory retirement as `retired_unallocated_at` on
+the exact reservation plan without changing the physical allocation status or
+inventing location, Order line, or stock-release facts. Cart remains locked if
+this write fails. The owner retirement is replayable on the next compensation
+attempt. If allocation already won, Commerce releases the exact existing
+allocation instead. Missing owner proof, identity conflict, and inconsistent
+ledgers never authorize Cart settlement.

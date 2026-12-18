@@ -374,5 +374,7 @@ conflict; if allocation won, retirement reports it without changing stock.
 Retirement receipts cannot expire or create a fake location, quantity, or
 stock event. Availability reads and release replay are not absence proofs.
 
-Commerce keeps its existing manual-reconciliation behavior until it can durably
-record this no-allocation outcome and all selected Inventory writers enforce it.
+Commerce persists this disposition in its checkout reservation journal before
+settling Cart. The completed checkout is replayable without calling Inventory
+again. Selected Inventory writers must all enforce the retirement contract
+before the automatic Commerce settlement path runs.

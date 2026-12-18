@@ -21,6 +21,7 @@ pub struct Model {
     pub updated_at: DateTimeWithTimeZone,
     pub released_at: Option<DateTimeWithTimeZone>,
     pub consumed_at: Option<DateTimeWithTimeZone>,
+    pub retired_unallocated_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -37,19 +37,26 @@ compensation closes execution first, a stale worker cannot add a reservation
 after compensation has enumerated the checkout's holds. The lock is released
 before calling Inventory; this does not revoke a request already sent.
 
-A planned reservation carries the stable Inventory identity, but its status
-does not prove that the Inventory transaction failed to commit. Compensation
-asks the selected owner to release that exact identity on the expected variant.
-Inventory validates this scope before any stock change; a match on a different
-variant does not authorize release. A verified receipt
-recovers the original location and records the release, including a replay
-whose released quantity is zero. It never reserves again.
+A planned reservation does not prove whether an Inventory request committed.
+Commerce calls `retire_unallocated_inventory_by_identity` on the selected owner.
+If the owner certifies that the identity is retired, Commerce checkpoints
+`retired_unallocated_at` on that same intent. The physical allocation status
+remains `planned`; there is no location, Order line, or stock-release receipt.
+The checkpoint is terminal and prevents a later allocation checkpoint. If the
+owner says allocation already occurred, Commerce instead releases that exact
+identity at its original location. A verified release replay may report zero
+units. No compensation path reserves or relocates stock.
 
-If the owner reports that this planned identity does not exist, the checkout
-requires manual reconciliation and Cart remains locked. This observation does
-not fence a reserve that may still commit. Provider timeouts and storage
-failures retain the existing retry path. Automatic closure on absence requires
-an Inventory-owned guarantee that the original identity is retired.
+Cart is settled only after the Commerce checkpoint succeeds. If writing it
+fails after Inventory commits, the next attempt replays retirement or release
+under the original identity. A scope mismatch or inconsistent ledger stays
+blocked for manual reconciliation. Timeouts and storage failures preserve the
+existing retry policy. A bare NotFound response never proves retirement.
+
+Run the Inventory and Commerce migrations and upgrade every selected Inventory
+writer before allowing checkout compensation workers to use this path. Older
+writers that do not honor the Inventory retirement receipt may not run alongside
+the automated settlement path.
 
 ### PostgreSQL regression
 
@@ -70,7 +77,10 @@ checkout reservation before the failed Cart settlement; the retry preserves
 that committed release without touching an unrelated hold on the same SKU or
 publishing a second Inventory change. When the journal points to a different
 SKU, the owner does not release the original hold, and Cart stays locked for
-reconciliation. The SQLite version keeps the digital-order
+reconciliation. If Inventory retires an allocation-free intent but the Commerce write fails,
+checkout stays locked and the old reserve is refused. Retrying writes the terminal
+checkpoint and unlocks Cart, with no inventory event or fake location.
+The SQLite version keeps the digital-order
 fixture; this test does not cover release of stock already adopted by Order.
 
 ```bash

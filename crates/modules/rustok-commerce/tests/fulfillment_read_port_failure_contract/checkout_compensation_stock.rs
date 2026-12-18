@@ -203,7 +203,8 @@ impl StockFixture {
                 fixture,
                 &plan,
             )
-            .await;
+            .await
+            .unwrap();
             if phase.checkpointed() {
                 let recorded = journal
                     .mark_reserved(tenant, plan.reservation_id, receipt.location_id)
@@ -268,7 +269,7 @@ async fn reserve_checkout_identity(
     context: PortContext,
     fixture: &CompensationFixture,
     plan: &rustok_commerce::entities::checkout_inventory_reservation::Model,
-) -> InventoryIdentityReservationSnapshot {
+) -> Result<InventoryIdentityReservationSnapshot, PortError> {
     port.reserve_inventory_by_identity(
         context.with_causation_id(plan.checkout_operation_id.to_string()),
         InventoryIdentityReservationRequest {
@@ -286,10 +287,8 @@ async fn reserve_checkout_identity(
         },
     )
     .await
-    .unwrap()
 }
 
-#[derive(Clone)]
 pub(super) struct StockRecoveryProof {
     level: Uuid,
     reservation: Uuid,
@@ -302,7 +301,7 @@ impl StockRecoveryProof {
         self.assert_state(fixture, released, released).await;
     }
 
-    pub(super) async fn deliver_in_flight_reserve(&self, fixture: &CompensationFixture) -> Self {
+    pub(super) async fn assert_late_reserve_refused(&self, fixture: &CompensationFixture) {
         let db = &fixture.db;
         let tenant = fixture.operation.tenant_id;
         let plan = CheckoutInventoryReservationJournal::new(db.clone())
@@ -322,12 +321,36 @@ impl StockRecoveryProof {
             db.clone(),
             support::outbox_event_bus(db),
         );
-        let receipt = reserve_checkout_identity(port.as_ref(), context, fixture, &plan).await;
-        assert_eq!(receipt.reservation_id, self.reservation);
-        Self {
-            phase: StockPhase::CommitWithoutCheckpoint,
-            ..self.clone()
-        }
+        let error = reserve_checkout_identity(port.as_ref(), context, fixture, &plan)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "inventory.reservation_retired");
+    }
+
+    pub(super) async fn assert_retired_without_allocation(&self, fixture: &CompensationFixture) {
+        self.assert(fixture, false).await;
+        let saved = CheckoutInventoryReservationJournal::new(fixture.db.clone())
+            .get(fixture.operation.tenant_id, self.reservation)
+            .await
+            .unwrap();
+        assert!(saved.retired_unallocated_at.is_some());
+        assert!(saved.location_id.is_none());
+        assert!(saved.order_line_item_id.is_none());
+        assert!(saved.released_at.is_none());
+        // The production migration prevents this historical intent from later
+        // masquerading as a physical reservation.
+        use rustok_commerce::entities::checkout_inventory_reservation as row;
+        assert!(
+            row::ActiveModel {
+                reservation_id: Set(self.reservation),
+                status: Set("reserved".into()),
+                location_id: Set(Some(Uuid::new_v4())),
+                ..Default::default()
+            }
+            .update(&fixture.db)
+            .await
+            .is_err()
+        );
     }
 
     pub(super) async fn assert_uncheckpointed_release(&self, fixture: &CompensationFixture) {
