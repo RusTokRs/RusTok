@@ -8,6 +8,8 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import type { BlogEditorialFeed } from "../api/posts";
+
 export const BLOG_LISTING_LAYOUTS = ['grid', 'compact', 'sidebar-left', 'sidebar-right'] as const;
 export const BLOG_ARTICLE_LAYOUTS = ['article', 'feature', 'sidebar'] as const;
 export type BlogListingLayout = (typeof BLOG_LISTING_LAYOUTS)[number];
@@ -38,4 +40,16 @@ export function blogLayoutHref(
   }
   const query = params.toString();
   return query ? base + '?' + query : base;
+}
+
+/** An archive link must match the marker and an article admitted by the public feed. */
+export function blogEditorialCategoryHref(
+  base: string,
+  categoryId: string | null,
+  feed: BlogEditorialFeed | null,
+): string | null {
+  if (!categoryId || !feed) return null;
+  const matches = feed.featured?.categoryId === categoryId
+    || feed.latest.some((post) => post.categoryId === categoryId);
+  return matches ? blogLayoutHref(base, { view: "archive", category: categoryId }) : null;
 }

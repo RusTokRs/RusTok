@@ -4,6 +4,25 @@ use uuid::Uuid;
 use crate::BlogError;
 
 #[derive(SimpleObject)]
+pub struct GqlBlogTagDirectoryEntry {
+    pub id: Uuid,
+    pub name: String,
+    pub slug: String,
+    pub effective_locale: String,
+}
+
+impl From<crate::BlogTagDirectoryEntry> for GqlBlogTagDirectoryEntry {
+    fn from(entry: crate::BlogTagDirectoryEntry) -> Self {
+        Self {
+            id: entry.id,
+            name: entry.name,
+            slug: entry.slug,
+            effective_locale: entry.effective_locale,
+        }
+    }
+}
+
+#[derive(SimpleObject)]
 pub struct GqlBlogCategoryDirectoryEntry {
     pub id: Uuid,
     pub name: String,

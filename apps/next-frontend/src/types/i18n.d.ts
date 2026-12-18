@@ -80,6 +80,12 @@ export type AppMessageKey =
   | 'Blog.editorial.rssHelp'
   | 'Blog-editorial-rssOpen'
   | 'Blog.editorial.rssOpen'
+  | 'Blog-editorial-categoryArchive'
+  | 'Blog-editorial-tagsEmpty'
+  | 'Blog.editorial.categoryArchive'
+  | 'Blog.editorial.tagsEmpty'
+  | 'Blog-editorial-tagsUnavailable'
+  | 'Blog.editorial.tagsUnavailable'
   | 'Blog-editorial-unavailable'
   | 'Blog.editorial.manualUnavailable'
   | 'Blog.editorial.noPinned'
@@ -1366,6 +1372,12 @@ export interface AppMessageArgs {
   'Blog.editorial.rssHelp'?: Record<string, never>;
   'Blog-editorial-rssOpen'?: Record<string, never>;
   'Blog.editorial.rssOpen'?: Record<string, never>;
+  'Blog-editorial-categoryArchive'?: Record<string, never>;
+  'Blog-editorial-tagsEmpty'?: Record<string, never>;
+  'Blog.editorial.categoryArchive'?: Record<string, never>;
+  'Blog.editorial.tagsEmpty'?: Record<string, never>;
+  'Blog-editorial-tagsUnavailable'?: Record<string, never>;
+  'Blog.editorial.tagsUnavailable'?: Record<string, never>;
   'Blog-editorial-unavailable'?: Record<string, never>;
   'Blog.editorial.manualUnavailable'?: Record<string, never>;
   'Blog.editorial.noPinned'?: Record<string, never>;
@@ -2653,6 +2665,12 @@ export interface AppMessages {
   'Blog.editorial.rssHelp': Record<string, never>;
   'Blog-editorial-rssOpen': Record<string, never>;
   'Blog.editorial.rssOpen': Record<string, never>;
+  'Blog-editorial-categoryArchive': Record<string, never>;
+  'Blog-editorial-tagsEmpty': Record<string, never>;
+  'Blog.editorial.categoryArchive': Record<string, never>;
+  'Blog.editorial.tagsEmpty': Record<string, never>;
+  'Blog-editorial-tagsUnavailable': Record<string, never>;
+  'Blog.editorial.tagsUnavailable': Record<string, never>;
   'Blog-editorial-unavailable': Record<string, never>;
   'Blog.editorial.manualUnavailable': Record<string, never>;
   'Blog.editorial.noPinned': Record<string, never>;

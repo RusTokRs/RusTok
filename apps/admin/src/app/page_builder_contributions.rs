@@ -326,6 +326,11 @@ fn ResolvedPageBuilderContributionScope(
         );
     }
     if enabled_modules.contains("blog") {
+        #[cfg(all(feature = "ssr", feature = "ui-blog", not(target_arch = "wasm32")))]
+        {
+            provide_context(rustok_pages_admin::BlogArticleDirectory(load_blog_article_options));
+            provide_context(rustok_pages_admin::BlogCategoryDirectory(load_blog_category_options));
+        }
         #[cfg(feature = "ui-blog")]
         extensions.push(blog::extension(rustok_auth_ui::ui::leptos::use_auth()));
     }
@@ -346,6 +351,34 @@ fn ResolvedPageBuilderContributionScope(
         }
         .into_any(),
     }
+}
+
+#[cfg(all(feature = "ssr", feature = "ui-blog", not(target_arch = "wasm32")))]
+fn load_blog_article_options(locale: String) -> rustok_pages_admin::BlogArticleDirectoryFuture {
+    Box::pin(async move {
+        rustok_blog_admin::load_page_builder_published_articles(locale)
+            .await
+            .map(|items| items.into_iter().map(|item| rustok_pages_admin::BlogArticleOption {
+                slug: item.slug,
+                title: item.title,
+            }).collect())
+            .map_err(|error| error.to_string())
+    })
+}
+
+#[cfg(all(feature = "ssr", feature = "ui-blog", not(target_arch = "wasm32")))]
+fn load_blog_category_options(locale: String) -> rustok_pages_admin::BlogCategoryDirectoryFuture {
+    Box::pin(async move {
+        rustok_blog_admin::load_page_builder_category_options(locale)
+            .await
+            .map(|items| {
+                items.into_iter().map(|item| rustok_pages_admin::BlogCategoryOption {
+                    id: item.id,
+                    name: item.name,
+                }).collect()
+            })
+            .map_err(|error| error.to_string())
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

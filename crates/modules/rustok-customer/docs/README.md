@@ -67,9 +67,17 @@ An alternative `CustomerReadPort` can supply buyer identity to the storefront
 without linking the Customer engine into the consumer. That does **not** make
 the default Commerce installation independent of the embedded Customer schema:
 
-- Commerce module metadata still requires `customer`; server and Distribution
-  `mod-commerce` enable `mod-customer`, and `checkout-schema` pulls in
-  `customer-schema`.
+- Server and Distribution `mod-commerce` no longer imply `mod-customer`.
+  For a deployment that excludes the built-in owner, omit `mod-customer` and
+  remove `customer` from the selected deployment's module membership and
+  default-enabled list. The API-only build does not compile the Customer engine;
+  embedded Customer admin still uses it. The shipped default selection is unchanged.
+- The host publishes an explicitly registered `Arc<dyn CustomerReadPort>` from
+  its module runtime extensions or server context; the built-in provider is
+  a default only when compiled. Without any provider, authenticated buyer
+  lookups fail closed, without turning failures into guest access.
+- `checkout-schema` still pulls in `customer-schema` for the historical
+  installer chain. This build choice does not remove the Customer tables.
 - The historical Fulfillment guard
   [checked every non-null buyer against `customers`](../../rustok-fulfillment/src/migrations/m20260713_000109_enforce_fulfillment_integrity.rs).
   The [forward migration](../../rustok-fulfillment/src/migrations/m20261218_000123_bind_fulfillment_buyer_to_order.rs)
@@ -78,7 +86,7 @@ the default Commerce installation independent of the embedded Customer schema:
   inconsistent fulfillment stops the migration; it is not rewritten.
 - Install the forward migration during a maintenance window with writers
   stopped and a backup. The old guard remains in effect until the migration
-  commits. No default module features or schema dependencies were removed.
-- Before declaring Customer optional, verify a normal server with no embedded
+  commits. The default deployment and schema chain are unchanged.
+- Before declaring the Customer schema optional, verify a normal server with no embedded
   Customer and no `customers` table from installation through checkout and
   replay, not merely a provider override on the default installation.

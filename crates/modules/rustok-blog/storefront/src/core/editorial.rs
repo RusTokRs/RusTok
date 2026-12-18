@@ -9,6 +9,15 @@ pub struct EditorialPage {
 }
 
 impl EditorialPage {
+    /// Use only a category confirmed by an article in the public owner feed.
+    pub fn category_archive_href(&self, index: &str, selected: &str) -> Option<String> {
+        self.latest
+            .iter()
+            .chain(self.featured.as_ref())
+            .any(|post| post.category_id.as_deref() == Some(selected))
+            .then(|| category_href(index, selected))
+    }
+
     pub fn limit_latest(&mut self, latest_limit: Option<usize>) {
         if let Some(limit) = latest_limit {
             self.latest.truncate(limit);
@@ -27,9 +36,40 @@ pub fn category_href(index: &str, id: &str) -> String {
     )
 }
 
+pub fn tag_href(index: &str, slug: &str) -> String {
+    format!("{index}?view=archive&tag={}", super::percent_encode(slug))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tag_filter_preserves_the_localized_archive_and_encodes_the_slug() {
+        assert_eq!(
+            tag_href("/ru/stati", "rust-2026"),
+            "/ru/stati?view=archive&tag=rust-2026",
+        );
+        assert_eq!(tag_href("/blog", "a&b"), "/blog?view=archive&tag=a%26b");
+    }
+
+    #[test]
+    fn category_archive_uses_only_the_saved_category_in_the_public_feed() {
+        let mut latest = posts();
+        let featured = latest.remove(0);
+        let page = EditorialPage { featured: Some(featured), latest };
+        assert_eq!(
+            page.category_archive_href("/ru/stati", "2").as_deref(),
+            Some("/ru/stati?view=archive&category=2"),
+        );
+        // A sole matching story may already be displayed as Editor’s pick.
+        assert_eq!(
+            page.category_archive_href("/ru/stati", "1").as_deref(),
+            Some("/ru/stati?view=archive&category=1"),
+        );
+        assert!(page.category_archive_href("/ru/stati", "9").is_none());
+        assert!(EditorialPage::default().category_archive_href("/ru/stati", "2").is_none());
+    }
 
     fn posts() -> Vec<BlogPostListItem> {
         (1..=6)

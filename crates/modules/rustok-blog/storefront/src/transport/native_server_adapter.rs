@@ -315,10 +315,28 @@ pub(super) async fn read_category_directory(
 }
 
 #[cfg(feature = "ssr")]
+pub(super) async fn read_tag_directory(
+    locale: &str,
+) -> Result<Vec<rustok_blog::BlogTagDirectoryEntry>, ServerFnError> {
+    let (host, tenant, request) = editorial_scope().await?;
+    let event_bus = host.shared_get::<rustok_core::events::TransactionalEventBus>()
+        .ok_or_else(public_internal_error)?;
+    rustok_blog::PostService::new(host.db_clone(), event_bus)
+        .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
+        .with_channel_availability(rustok_blog::BlogChannelAvailability::from_runtime(&host))
+        .public_tag_directory(
+            tenant.id, locale, Some(tenant.default_locale.as_str()),
+            normalize_channel_slug(request.channel_slug.as_deref()).as_deref(),
+        )
+        .await
+        .map_err(public_blog_error)
+}
+
+#[cfg(feature = "ssr")]
 pub(super) async fn read_editorial_feed(
     locale: &str,
     featured_selection: rustok_blog::PublicFeaturedSelection<'_>,
-    include_latest: bool,
+    latest_selection: rustok_blog::PublicLatestSelection,
 ) -> Result<crate::core::editorial::EditorialPage, ServerFnError> {
     let (host, tenant, request) = editorial_scope().await?;
     let event_bus = host.shared_get::<rustok_core::events::TransactionalEventBus>().ok_or_else(public_internal_error)?;
@@ -331,7 +349,7 @@ pub(super) async fn read_editorial_feed(
             Some(tenant.default_locale.as_str()),
             normalize_channel_slug(request.channel_slug.as_deref()).as_deref(),
             featured_selection,
-            include_latest,
+            latest_selection,
         )
         .await
         .map_err(public_blog_error)?;

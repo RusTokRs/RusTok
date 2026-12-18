@@ -49,11 +49,11 @@ pub use controllers::openapi;
 pub use domain::{richtext, state_machine};
 #[cfg(feature = "server")]
 pub use dto::{
-    ArchivePostInput, BlogCategoryDirectoryEntry, BulkOperationFailure, BulkOperationResult, CategoryListItem,
+    ArchivePostInput, BlogCategoryDirectoryEntry, BlogTagDirectoryEntry, BulkOperationFailure, BulkOperationResult, CategoryListItem,
     CategoryListResponse, CategoryResponse, CommentListItem, CommentResponse, CreateCategoryInput,
     CreateCommentInput, CreatePostInput, CreateTagInput, ListCategoriesFilter, ListCommentsFilter,
     ListTagsFilter, ModerateCommentInput, ModerateCommentStatus, PostListQuery, PostListResponse,
-    PostResponse, PostSortField, PostSortOrder, PostSummary, PublicEditorialFeed, PublicFeaturedSelection, PublicPostPage,
+    PostResponse, PostSortField, PostSortOrder, PostSummary, PublicEditorialFeed, PublicFeaturedSelection, PublicLatestSelection, PublicPostPage,
     PublicPostsPageQuery,
     PublishedPostCursor, TagListItem, TagResponse, UpdateCategoryInput, UpdateCommentInput,
     UpdatePostInput, UpdateTagInput,

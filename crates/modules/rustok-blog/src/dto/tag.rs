@@ -44,6 +44,16 @@ pub struct TagListItem {
     pub created_at: DateTime<Utc>,
 }
 
+/// Localized navigation entry for a tag attached to a visible Blog article.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlogTagDirectoryEntry {
+    pub id: Uuid,
+    pub name: String,
+    pub slug: String,
+    pub effective_locale: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, IntoParams)]
 pub struct ListTagsFilter {
     pub locale: Option<String>,

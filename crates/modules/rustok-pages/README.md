@@ -437,10 +437,16 @@ Pages without it keep the existing embedded form. Search results stay on the
 standard Blog archive, and a search-only page does not request articles or categories.
 Add **Subscribe via RSS** to link the locale’s public Blog feed from any position
 on the homepage. It neither requests articles on page load nor requires an account.
+Add **Blog tags** for up to 12 tags ranked by the number of public articles in the
+current channel. Selecting a tag opens the local Blog archive filtered by that tag.
+The block reads its own directory, independent of the article and category sections.
 Set **Editor’s pick** to **Automatic** or **Pinned only**. Automatic uses the
 first published article in the Blog feed; pinned only shows it only if Blog
 marks it as pinned. To choose a specific published article, save its slug (the
-last segment of its article URL) in the same panel. The manual selection
+last segment of its article URL) in the same panel, or choose by title from the
+24 latest published articles your Blog read scope permits. The suggestions are
+authoring aids; the storefront still checks the chosen article against its own
+public tenant and channel. The manual selection
 overrides both modes without changing pin state or the archive. Clear the
 field and save to restore the chosen mode. If the selected article is not
 public on the current channel, it is not replaced with another article.
@@ -448,7 +454,14 @@ When no feature is available in manual or pinned-only mode, the block shows an
 empty message and does not reserve a card from **Latest articles**.
 Set the size of **Latest articles** in the inspector: Automatic or a maximum of
 1–5 articles. Automatic keeps the existing six-post feed behavior, with one
-article reserved when a featured story is shown. In **Blog categories
+article reserved when a featured story is shown. To show articles assigned to
+one category (not its subcategories), choose a category and apply it in the
+same inspector. Clearing the filter restores all categories. The saved category
+does not change **Editor’s pick** or the archive, and an unavailable reference
+does not fall back to all posts. When the public feed confirms the selected
+category has an article on the current channel, **All articles in this category**
+opens its standard archive. The embedded and standalone search forms still
+search the whole Blog. In **Blog categories
 settings**, choose **All levels** (the default for existing pages) or
 **Top-level only**. Publish the page to apply the inspector settings. The
 category depth does not affect the archive or its filters.

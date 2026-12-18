@@ -2,6 +2,7 @@
 
 pub const BLOG_EDITORIAL_ATTRIBUTE: &str = "data-rustok-blog-editorial";
 
+pub const BLOG_LATEST_CATEGORY_ATTRIBUTE: &str = "data-rustok-blog-latest-category";
 pub const BLOG_LATEST_LIMIT_ATTRIBUTE: &str = "data-rustok-blog-latest-limit";
 
 pub const BLOG_FEATURED_SLUG_ATTRIBUTE: &str = "data-rustok-blog-featured-slug";
@@ -122,15 +123,17 @@ pub enum BlogEditorialSlot {
     Latest,
     Search,
     Rss,
+    Tags,
 }
 
 impl BlogEditorialSlot {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Featured,
         Self::Categories,
         Self::Latest,
         Self::Search,
         Self::Rss,
+        Self::Tags,
     ];
 
     pub const fn marker(self) -> &'static str {
@@ -140,6 +143,7 @@ impl BlogEditorialSlot {
             Self::Latest => "latest-v1",
             Self::Search => "search-v1",
             Self::Rss => "rss-v1",
+            Self::Tags => "tags-v1",
         }
     }
 
@@ -154,6 +158,7 @@ impl BlogEditorialSlot {
             Self::Latest => "Latest articles",
             Self::Search => "Search the blog",
             Self::Rss => "Subscribe via RSS",
+            Self::Tags => "Blog tags",
         }
     }
 

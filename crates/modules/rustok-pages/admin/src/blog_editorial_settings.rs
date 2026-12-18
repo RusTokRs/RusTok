@@ -3,21 +3,74 @@ use crate::i18n::t;
 use leptos::prelude::*;
 use rustok_page_builder::blog_editorial_slot::{
     BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE,
-    BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE, BlogCategoryDepth,
+    BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE, BLOG_LATEST_LIMIT_ATTRIBUTE,
+    BlogCategoryDepth,
     BlogEditorialSlot, BlogFeaturedSource, BlogLatestLimit,
 };
 use rustok_page_builder_admin::AdminCanvasController;
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Select, SelectOption, Size};
 
+/// Presentation-only reference to an existing published Blog article.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct BlogArticleOption {
+    pub slug: String,
+    pub title: String,
+}
+
+pub type BlogArticleDirectoryFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Vec<BlogArticleOption>, String>> + Send>,
+>;
+
+/// Host-supplied integration. The Blog owner verifies the active admin and tenant.
+#[derive(Clone, Copy)]
+pub struct BlogArticleDirectory(pub fn(String) -> BlogArticleDirectoryFuture);
+
+/// A stable reference to a Blog category and its localized label.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct BlogCategoryOption {
+    pub id: String,
+    pub name: String,
+}
+
+pub type BlogCategoryDirectoryFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Vec<BlogCategoryOption>, String>> + Send>,
+>;
+
+#[derive(Clone, Copy)]
+pub struct BlogCategoryDirectory(pub fn(String) -> BlogCategoryDirectoryFuture);
+
 pub(crate) fn blog_editorial_settings(
     controller: &AdminCanvasController,
     can_edit: bool,
     locale: Option<&str>,
+    document_locale: &str,
+    article_directory: Option<BlogArticleDirectory>,
+    category_directory: Option<BlogCategoryDirectory>,
 ) -> AnyView {
-    let featured = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Featured);
-    let latest = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Latest);
-    let categories =
-        blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Categories);
+    let featured = blog_slot_settings(
+        controller,
+        can_edit,
+        locale,
+        BlogEditorialSlot::Featured,
+        article_directory.map(|loader| (loader, document_locale)),
+        None,
+    );
+    let latest = blog_slot_settings(
+        controller,
+        can_edit,
+        locale,
+        BlogEditorialSlot::Latest,
+        None,
+        category_directory.map(|loader| (loader, document_locale)),
+    );
+    let categories = blog_slot_settings(
+        controller,
+        can_edit,
+        locale,
+        BlogEditorialSlot::Categories,
+        None,
+        None,
+    );
     view! { {featured}{latest}{categories} }.into_any()
 }
 
@@ -26,12 +79,16 @@ fn blog_slot_settings(
     can_edit: bool,
     locale: Option<&str>,
     slot: BlogEditorialSlot,
+    article_directory: Option<(BlogArticleDirectory, &str)>,
+    category_directory: Option<(BlogCategoryDirectory, &str)>,
 ) -> AnyView {
     let attribute = match slot {
         BlogEditorialSlot::Latest => BLOG_LATEST_LIMIT_ATTRIBUTE,
         BlogEditorialSlot::Categories => BLOG_CATEGORY_DEPTH_ATTRIBUTE,
         BlogEditorialSlot::Featured => BLOG_FEATURED_SOURCE_ATTRIBUTE,
-        BlogEditorialSlot::Search | BlogEditorialSlot::Rss => return ().into_any(),
+        BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => {
+            return ().into_any();
+        }
     };
     let document = controller.editor().document();
     let blocks = controller
@@ -63,7 +120,9 @@ fn blog_slot_settings(
                 BlogEditorialSlot::Latest => BlogLatestLimit::from_attribute(raw).marker(),
                 BlogEditorialSlot::Categories => BlogCategoryDepth::from_attribute(raw).marker(),
                 BlogEditorialSlot::Featured => BlogFeaturedSource::from_attribute(raw).marker(),
-                BlogEditorialSlot::Search | BlogEditorialSlot::Rss => return None,
+                BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => {
+                    return None;
+                }
             };
             let manual_slug = (slot == BlogEditorialSlot::Featured).then(|| {
                 component
@@ -73,12 +132,31 @@ fn blog_slot_settings(
                     .unwrap_or_default()
                     .to_owned()
             });
-            Some((item.id, selected, item.is_locked, manual_slug))
+            let latest_category = (slot == BlogEditorialSlot::Latest).then(|| {
+                component
+                    .attributes
+                    .get(BLOG_LATEST_CATEGORY_ATTRIBUTE)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned()
+            });
+            Some((item.id, selected, item.is_locked, manual_slug, latest_category))
         })
         .collect::<Vec<_>>();
     if blocks.is_empty() {
         return ().into_any();
     }
+    // Load each directory once and only for its editable marker.
+    let has_editable_block = can_edit && blocks.iter().any(|(_, _, locked, _, _)| !locked);
+    let articles = article_directory.filter(|_| has_editable_block).map(|(loader, locale)| {
+        let locale = locale.to_owned();
+        Resource::new(|| (), move |_| (loader.0)(locale.clone()))
+    });
+    let categories = category_directory.filter(|_| has_editable_block).map(|(loader, locale)| {
+        let locale = locale.to_owned();
+        Resource::new(|| (), move |_| (loader.0)(locale.clone()))
+    });
 
     let (title, label, apply, help, options) = match slot {
         BlogEditorialSlot::Latest => {
@@ -180,7 +258,9 @@ fn blog_slot_settings(
                 ),
             ],
         ),
-        BlogEditorialSlot::Search | BlogEditorialSlot::Rss => return ().into_any(),
+        BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => {
+            return ().into_any();
+        }
     };
     let slug_label = t(locale, "pages-builder-blog-featured-slug", "Article slug");
     let slug_help = t(
@@ -199,11 +279,19 @@ fn blog_slot_settings(
             data-pages-blog-latest-settings={(slot == BlogEditorialSlot::Latest).then_some("true")}>
             <h3 class="text-sm font-semibold">{title}</h3>
             <p class="text-xs text-muted-foreground">{help}</p>
-            {blocks.into_iter().enumerate().map(|(index, (id, selected, locked, manual_slug))| {
+            {blocks.into_iter().enumerate().map(|(index, (id, selected, locked, manual_slug, latest_category))| {
                 let label = format!("{} ({})", label, index + 1);
                 let apply_label = apply.clone();
                 let disabled = !can_edit || locked;
                 let source_id = id.clone();
+                let suggestions = if !disabled {
+                    articles.map(|articles| article_picker(id.clone(), articles, locale))
+                } else {
+                    None
+                };
+                let category = latest_category.map(|selected| {
+                    latest_category_picker(id.clone(), selected, categories, disabled, locale)
+                });
                 let manual = manual_slug.map(|value| {
                     let slug_label = slug_label.clone();
                     let slug_help = slug_help.clone();
@@ -238,10 +326,151 @@ fn blog_slot_settings(
                         <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
                             class="w-fit" disabled=disabled>{apply_label}</Button>
                     </form>
+                    {suggestions}
                     {manual}
+                    {category}
                 }
             }).collect_view()}
         </section>
+    }.into_any()
+}
+
+fn latest_category_picker(
+    component: String,
+    selected: String,
+    categories: Option<Resource<Result<Vec<BlogCategoryOption>, String>>>,
+    disabled: bool,
+    locale: Option<&str>,
+) -> AnyView {
+    let label = t(locale, "pages-builder-blog-latest-category", "Category");
+    let all = t(locale, "pages-builder-blog-latest-category-all", "All categories");
+    let apply = t(locale, "pages-builder-blog-latest-category-apply", "Apply category");
+    let clear = t(locale, "pages-builder-blog-latest-category-clear", "Clear category filter");
+    let unavailable = t(locale, "pages-builder-blog-latest-category-unavailable", "The Blog category list is unavailable.");
+    let missing = t(locale, "pages-builder-blog-latest-category-missing", "The saved category is unavailable. Choose another or clear the filter.");
+    let loading = t(locale, "pages-builder-blog-latest-category-loading", "Loading Blog categories…");
+    let choose = t(locale, "pages-builder-blog-latest-category-choose", "Choose a category");
+    let component = StoredValue::new(component);
+    let selected = StoredValue::new(selected);
+    let clear_filter = !disabled && !selected.with_value(String::is_empty);
+    view! {
+        <div class="grid gap-2 pb-2 text-xs" data-pages-blog-latest-category="true">
+            <p class="font-medium">{label.clone()}</p>
+            {selected.with_value(String::is_empty).then_some(all)}
+            {categories.map(|categories| view! {
+                <Suspense fallback=move || view! { <p role="status">{loading.clone()}</p> }>
+                    {move || match categories.get() {
+                        None => ().into_any(),
+                        Some(Err(_)) => view! { <p class="text-muted-foreground">{unavailable.clone()}</p> }.into_any(),
+                        Some(Ok(items)) => {
+                            let selected = selected.get_value();
+                            let known = items.iter().any(|item| item.id == selected);
+                            let options = StoredValue::new(items.into_iter()
+                                .map(|item| SelectOption::new(item.id, item.name)).collect::<Vec<_>>());
+                            let (label, choose, apply, missing) =
+                                (label.clone(), choose.clone(), apply.clone(), missing.clone());
+                            view! {
+                                {(!known && !selected.is_empty()).then(|| view! {
+                                    <p class="text-muted-foreground">{missing}</p>
+                                })}
+                                <form class="grid gap-2" data-fly-intent-form="patch_component_property">
+                                    <input type="hidden" name="component_id" value=component.get_value() />
+                                    <input type="hidden" name="kind" value="attribute" />
+                                    <input type="hidden" name="name" value=BLOG_LATEST_CATEGORY_ATTRIBUTE />
+                                    <Select name="value" size=Size::Sm options=Signal::derive(move || options.get_value())
+                                        aria_label=label placeholder=choose
+                                        default_value=if known { selected } else { String::new() }
+                                        disabled=options.with_value(Vec::is_empty) required=true />
+                                    <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
+                                        class="w-fit" disabled=options.with_value(Vec::is_empty)>{apply}</Button>
+                                </form>
+                            }.into_any()
+                        }
+                    }}
+                </Suspense>
+            })}
+            {clear_filter.then(|| view! {
+                <form data-fly-intent-form="patch_component_property">
+                    <input type="hidden" name="component_id" value=component.get_value() />
+                    <input type="hidden" name="kind" value="attribute" />
+                    <input type="hidden" name="name" value=BLOG_LATEST_CATEGORY_ATTRIBUTE />
+                    <input type="checkbox" name="remove" hidden checked=true value="true" />
+                    <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit" class="w-fit">{clear}</Button>
+                </form>
+            })}
+        </div>
+    }.into_any()
+}
+
+fn article_picker(
+    component: String,
+    articles: Resource<Result<Vec<BlogArticleOption>, String>>,
+    locale: Option<&str>,
+) -> AnyView {
+    let label = t(
+        locale,
+        "pages-builder-blog-featured-picker",
+        "Recent published articles",
+    );
+    let choose = t(
+        locale,
+        "pages-builder-blog-featured-picker-choose",
+        "Choose by title",
+    );
+    let apply = t(
+        locale,
+        "pages-builder-blog-featured-picker-apply",
+        "Use this article",
+    );
+    let loading = t(
+        locale,
+        "pages-builder-blog-featured-picker-loading",
+        "Loading articles…",
+    );
+    let unavailable = t(
+        locale,
+        "pages-builder-blog-featured-picker-unavailable",
+        "Article suggestions are unavailable. You can enter a slug below.",
+    );
+    let empty = t(
+        locale,
+        "pages-builder-blog-featured-picker-empty",
+        "No published articles to suggest.",
+    );
+    view! {
+        <Suspense fallback=move || view! { <p role="status" class="text-xs">{loading.clone()}</p> }>
+            {move || match articles.get() {
+                None => ().into_any(),
+                Some(Err(_)) => view! { <p class="text-xs text-muted-foreground">{unavailable.clone()}</p> }.into_any(),
+                Some(Ok(items)) if items.is_empty() => view! { <p class="text-xs text-muted-foreground">{empty.clone()}</p> }.into_any(),
+                Some(Ok(items)) => {
+                    let (component, label, choose, apply) =
+                        (component.clone(), label.clone(), choose.clone(), apply.clone());
+                    let options = items.into_iter().map(|article| {
+                        let title = format!("{} ({})", article.title, article.slug);
+                        view! { <option value=article.slug>{title}</option> }
+                    }).collect_view();
+                    view! {
+                        <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property"
+                            data-pages-blog-featured-article-picker="true">
+                            <input type="hidden" name="component_id" value=component />
+                            <input type="hidden" name="kind" value="attribute" />
+                            <input type="hidden" name="name" value=BLOG_FEATURED_SLUG_ATTRIBUTE />
+                            <label class="grid gap-1 text-xs">
+                                <span>{label}</span>
+                                <select name="value" required class="w-full rounded border border-border bg-background px-2 py-1">
+                                    <option value="" disabled selected>{choose}</option>
+                                    {options}
+                                </select>
+                            </label>
+                            <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit" class="w-fit">
+                                {apply}
+                            </Button>
+                        </form>
+                    }.into_any()
+                }
+            }}
+        </Suspense>
     }.into_any()
 }
 
@@ -305,6 +534,12 @@ mod tests {
                 BlogLatestLimit::Auto.marker(),
             ),
             (
+                "recent-data",
+                BlogEditorialSlot::Latest,
+                BLOG_LATEST_CATEGORY_ATTRIBUTE,
+                "00000000-0000-4000-8000-000000000003",
+            ),
+            (
                 "categories-data",
                 BlogEditorialSlot::Categories,
                 BLOG_CATEGORY_DEPTH_ATTRIBUTE,
@@ -338,5 +573,22 @@ mod tests {
             );
             assert_eq!(component.attributes[attribute].as_str(), Some(value));
         }
+        let remove_category = BrowserIntentEnvelope::patch_component_property(
+            "pages-test",
+            "recent-data",
+            "attribute",
+            BLOG_LATEST_CATEGORY_ATTRIBUTE,
+            "",
+            true,
+        )
+        .with_page_context(
+            Some("home".to_string()),
+            Some("revision-1".to_string()),
+            Some(controller.editor().revision().project_hash.hex()),
+        );
+        dispatch_browser_intent(&mut controller, remove_category).unwrap();
+        let latest = controller.editor().document().component("recent-data").unwrap();
+        assert!(!latest.attributes.contains_key(BLOG_LATEST_CATEGORY_ATTRIBUTE));
+        assert_eq!(latest.attributes[BLOG_LATEST_LIMIT_ATTRIBUTE].as_str(), Some("auto"));
     }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { blogLayoutHref, parseBlogArticleLayout, parseBlogListingLayout } from './layout.ts';
+import { blogEditorialCategoryHref, blogLayoutHref, parseBlogArticleLayout, parseBlogListingLayout } from './layout.ts';
 
 test('layout parsing accepts only layouts for the relevant page kind', () => {
   assert.equal(parseBlogListingLayout('compact'), 'compact');
@@ -21,4 +21,19 @@ test('layout links retain encoded filters and independent pagination state', () 
     '/en/blog/post?layout=feature&commentsPage=3',
   );
   assert.equal(blogLayoutHref('/en/blog', { layout: undefined, q: '' }), '/en/blog');
+});
+
+test('editorial archive keeps only the confirmed category and the localized route', () => {
+  const feed = { featured: { categoryId: 'featured' }, latest: [{ categoryId: 'latest' }] };
+  assert.equal(
+    blogEditorialCategoryHref('/ru/stati', 'latest', feed),
+    '/ru/stati?view=archive&category=latest',
+  );
+  assert.equal(
+    blogEditorialCategoryHref('/ru/stati', 'featured', { ...feed, latest: [] }),
+    '/ru/stati?view=archive&category=featured',
+  );
+  assert.equal(blogEditorialCategoryHref('/ru/stati', 'missing', feed), null);
+  assert.equal(blogEditorialCategoryHref('/ru/stati', 'latest', null), null);
+  assert.equal(blogEditorialCategoryHref('/ru/stati', null, feed), null);
 });

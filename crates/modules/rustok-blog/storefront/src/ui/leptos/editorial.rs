@@ -14,7 +14,9 @@ pub fn BlogEditorialContent(
     latest: Option<&'static str>,
     search: Option<&'static str>,
     rss: Option<&'static str>,
+    tags: Option<&'static str>,
     latest_limit: Option<usize>,
+    latest_category_id: Option<String>,
     root_categories_only: bool,
     featured_pinned_only: bool,
     featured_slug: Option<String>,
@@ -23,13 +25,16 @@ pub fn BlogEditorialContent(
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
     let search_view = search.map(|slot| view! {
         <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
-            <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+            <EditorialSearch locale=locale.clone() index_href=index_href.clone() category_archive=None />
         </div>
     });
     let rss_view = rss.map(|slot| view! {
         <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
             <EditorialRss locale=locale.clone() />
         </div>
+    });
+    let tags_view = tags.map(|slot| view! {
+        <EditorialTags marker=slot locale=locale.clone() index_href=index_href.clone() />
     });
     // Old pages still place the form in Latest, Categories, or Featured, in that order.
     let embedded_search = if search.is_none() { latest.or(categories).or(featured) } else { None };
@@ -42,6 +47,7 @@ pub fn BlogEditorialContent(
     view! {
         {search_view}
         {rss_view}
+        {tags_view}
         {directory}
         <Suspense fallback=|| ()>
             {move || {
@@ -49,6 +55,9 @@ pub fn BlogEditorialContent(
                 let index_href = index_href.clone();
                 let article_base = article_base.clone();
                 let featured_slug = featured_slug.clone();
+                let latest_selection = rustok_blog::PublicLatestSelection::from_settings(
+                    latest.is_some(), latest_category_id.as_deref(),
+                );
                 Suspend::new(async move {
                     let (mut page, unavailable) = if featured.is_some() || latest.is_some() {
                         match transport::fetch_editorial_feed(
@@ -56,13 +65,19 @@ pub fn BlogEditorialContent(
                             rustok_blog::PublicFeaturedSelection::from_settings(
                                 featured.map(|_| featured_pinned_only), featured_slug.as_deref(),
                             ),
-                            latest.is_some(),
+                            latest_selection,
                         ).await {
                             Ok(page) => (page, false),
                             Err(_) => (EditorialPage::default(), true),
                         }
                     } else {
                         (EditorialPage::default(), false)
+                    };
+                    let category_archive = match latest_selection {
+                        rustok_blog::PublicLatestSelection::Category(id) => {
+                            page.category_archive_href(&index_href, &id.to_string())
+                        }
+                        _ => None,
                     };
                     page.limit_latest(latest_limit);
                     let message = if unavailable {
@@ -87,7 +102,7 @@ pub fn BlogEditorialContent(
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
                                 {content}
                                 {(embedded_search == Some(slot)).then(|| view! {
-                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() category_archive=None />
                                 })}
                             </div>
                         }
@@ -100,8 +115,14 @@ pub fn BlogEditorialContent(
                         view! {
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
                                 {(embedded_search == Some(slot)).then(|| view! {
-                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone()
+                                        category_archive=category_archive.clone() />
                                 })}
+                                {(embedded_search != Some(slot)).then(|| category_archive.map(|href| view! {
+                                    <div class="my-4">
+                                        <EditorialArchiveLink locale=locale.clone() href category=true />
+                                    </div>
+                                }))}
                                 {if empty {
                                     view! { <p class="text-sm text-muted-foreground">{message}</p> }.into_any()
                                 } else {
@@ -154,10 +175,50 @@ fn EditorialDirectory(
                         <div data-rustok-blog-editorial-source=marker lang=locale.clone()>
                             {content}
                             {show_search.then(|| view! {
-                                <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                                <EditorialSearch locale=locale.clone() index_href=index_href.clone() category_archive=None />
                             })}
                         </div>
                     }
+                })
+            }}
+        </Suspense>
+    }
+}
+
+#[component]
+fn EditorialTags(marker: &'static str, locale: String, index_href: String) -> impl IntoView {
+    view! {
+        <Suspense fallback=|| ()>
+            {move || {
+                let locale = locale.clone();
+                let index_href = index_href.clone();
+                Suspend::new(async move {
+                    let content = match transport::fetch_tag_directory(&locale).await {
+                        Ok(tags) if !tags.is_empty() => {
+                            let links = tags.into_iter().map(|tag| {
+                                let href = core::editorial::tag_href(&index_href, &tag.slug);
+                                view! {
+                                    <li lang=tag.effective_locale>
+                                        <a href=href class="inline-flex rounded-full border border-border bg-card px-3 py-1.5 text-sm hover:bg-muted">
+                                            {tag.name}
+                                        </a>
+                                    </li>
+                                }
+                            }).collect_view();
+                            view! { <ul class="flex flex-wrap gap-2">{links}</ul> }.into_any()
+                        }
+                        Ok(_) => view! {
+                            <p class="text-sm text-muted-foreground">
+                                {t(Some(&locale), "blog.editorial.tagsEmpty", "No tags on published articles yet.")}
+                            </p>
+                        }.into_any(),
+                        Err(_) => view! {
+                            <p class="text-sm text-muted-foreground">
+                                {t(Some(&locale), "blog.editorial.tagsUnavailable", "Blog tags are temporarily unavailable.")}
+                            </p>
+                        }.into_any(),
+                    };
+                    view! { <div data-rustok-blog-editorial-source=marker lang=locale>{content}</div> }
                 })
             }}
         </Suspense>
@@ -182,14 +243,15 @@ fn EditorialRss(locale: String) -> impl IntoView {
 }
 
 #[component]
-fn EditorialSearch(locale: String, index_href: String) -> impl IntoView {
+fn EditorialSearch(locale: String, index_href: String, category_archive: Option<String>) -> impl IntoView {
     let label = t(
         Some(&locale),
         "blog.search.placeholder",
         "Search articles and tags...",
     );
     let search_label = t(Some(&locale), "blog.editorial.search", "Search");
-    let archive_label = t(Some(&locale), "blog.layout.back", "Back to all articles");
+    let scoped = category_archive.is_some();
+    let archive_href = category_archive.unwrap_or_else(|| core::editorial::archive_href(&index_href));
     let value = RwSignal::new(String::new());
     view! {
         <div class="my-4 flex flex-wrap items-center justify-between gap-3">
@@ -203,11 +265,19 @@ fn EditorialSearch(locale: String, index_href: String) -> impl IntoView {
                     {search_label}
                 </Button>
             </form>
-            <a class="text-sm font-medium text-primary hover:underline" href=core::editorial::archive_href(&index_href)>
-                {archive_label}
-            </a>
+            <EditorialArchiveLink locale href=archive_href category=scoped />
         </div>
     }
+}
+
+#[component]
+fn EditorialArchiveLink(locale: String, href: String, category: bool) -> impl IntoView {
+    let label = if category {
+        t(Some(&locale), "blog.editorial.categoryArchive", "All articles in this category")
+    } else {
+        t(Some(&locale), "blog.layout.back", "Back to all articles")
+    };
+    view! { <a class="text-sm font-medium text-primary hover:underline" href=href>{label}</a> }
 }
 
 #[component]

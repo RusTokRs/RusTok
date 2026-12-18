@@ -424,13 +424,14 @@ export async function fetchBlogEditorialFeed(
   featuredPinnedOnly: boolean | null,
   featuredSlug: string | null,
   includeLatest: boolean,
+  latestCategoryId: string | null = null,
 ): Promise<BlogEditorialFeed> {
   const response = await graphql<{
     storefrontBlogEditorialFeed: BlogEditorialFeed;
-  }, { locale: string; featuredPinnedOnly: boolean | null; featuredSlug: string | null; includeLatest: boolean }>({
+  }, { locale: string; featuredPinnedOnly: boolean | null; featuredSlug: string | null; includeLatest: boolean; latestCategoryId: string | null }>({
     query: `
-      query BlogStorefrontEditorialFeed($locale: String!, $featuredPinnedOnly: Boolean, $featuredSlug: String, $includeLatest: Boolean!) {
-        storefrontBlogEditorialFeed(locale: $locale, featuredPinnedOnly: $featuredPinnedOnly, featuredSlug: $featuredSlug, includeLatest: $includeLatest) {
+      query BlogStorefrontEditorialFeed($locale: String!, $featuredPinnedOnly: Boolean, $featuredSlug: String, $includeLatest: Boolean!, $latestCategoryId: String) {
+        storefrontBlogEditorialFeed(locale: $locale, featuredPinnedOnly: $featuredPinnedOnly, featuredSlug: $featuredSlug, includeLatest: $includeLatest, latestCategoryId: $latestCategoryId) {
           featured { ...EditorialPost }
           latest { ...EditorialPost }
         }
@@ -439,7 +440,7 @@ export async function fetchBlogEditorialFeed(
         id title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt effectiveLocale
       }
     `,
-    variables: { locale, featuredPinnedOnly, featuredSlug, includeLatest },
+    variables: { locale, featuredPinnedOnly, featuredSlug, includeLatest, latestCategoryId },
     tenant: tenantSlug,
   });
   const feed = response.data?.storefrontBlogEditorialFeed;
@@ -538,6 +539,36 @@ export async function fetchBlogCategories(
       throw new Error("Blog category pagination returned an incomplete result");
     }
   }
+}
+
+export interface BlogTagDirectoryEntry {
+  id: string;
+  name: string;
+  slug: string;
+  effectiveLocale: string;
+}
+
+export async function fetchBlogTagDirectory(
+  graphql: BlogGraphqlExecutor,
+  tenantSlug: string,
+  locale: string,
+): Promise<BlogTagDirectoryEntry[]> {
+  const response = await graphql<{
+    storefrontBlogTagDirectory: BlogTagDirectoryEntry[];
+  }, { locale: string }>({
+    query: `
+      query BlogStorefrontTagDirectory($locale: String!) {
+        storefrontBlogTagDirectory(locale: $locale) { id name slug effectiveLocale }
+      }
+    `,
+    variables: { locale },
+    tenant: tenantSlug,
+  });
+  const directory = response.data?.storefrontBlogTagDirectory;
+  if (response.errors?.length || !Array.isArray(directory)) {
+    throw new Error(response.errors?.[0]?.message ?? "Blog tag directory is unavailable");
+  }
+  return directory;
 }
 
 /** Public taxonomy tags are not limited to the current post page. */

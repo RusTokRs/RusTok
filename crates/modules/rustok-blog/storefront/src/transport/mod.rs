@@ -7,12 +7,19 @@ pub async fn fetch_category_directory(
 }
 
 #[cfg(feature = "ssr")]
+pub(crate) async fn fetch_tag_directory(
+    locale: &str,
+) -> Result<Vec<rustok_blog::BlogTagDirectoryEntry>, leptos::prelude::ServerFnError> {
+    native_server_adapter::read_tag_directory(locale).await
+}
+
+#[cfg(feature = "ssr")]
 pub(crate) async fn fetch_editorial_feed(
     locale: &str,
     featured_selection: rustok_blog::PublicFeaturedSelection<'_>,
-    include_latest: bool,
+    latest_selection: rustok_blog::PublicLatestSelection,
 ) -> Result<crate::core::editorial::EditorialPage, leptos::prelude::ServerFnError> {
-    native_server_adapter::read_editorial_feed(locale, featured_selection, include_latest).await
+    native_server_adapter::read_editorial_feed(locale, featured_selection, latest_selection).await
 }
 
 #[cfg(feature = "ssr")]

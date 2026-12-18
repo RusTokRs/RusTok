@@ -329,6 +329,40 @@ async fn tag_list_is_bounded_by_database_pagination_and_preserves_zero_use_modul
     assert_eq!(page_two.len(), 1);
     assert_eq!(page_two[0].name, "unused");
     assert_eq!(page_two[0].use_count, 0);
+
+    post_service
+        .create_post(
+            tenant_id,
+            admin(),
+            CreatePostInput {
+                command_id: Uuid::new_v4(),
+                locale: "en".to_owned(),
+                title: "Draft only".to_owned(),
+                content: rustok_blog::richtext::article_document_from_plain_text("Body"),
+                excerpt: None,
+                slug: Some("draft-only".to_owned()),
+                publish: false,
+                tags: vec!["draft-only".to_owned()],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
+            },
+        )
+        .await
+        .expect("draft tagged post should be created");
+    let directory = post_service
+        .public_tag_directory(tenant_id, "fr", Some("en"), None)
+        .await
+        .expect("public tag directory should load");
+    assert_eq!(
+        directory.iter().map(|tag| tag.slug.as_str()).collect::<Vec<_>>(),
+        ["popular", "single"],
+    );
+    assert!(directory.iter().all(|tag| tag.effective_locale == "en"));
 }
 
 #[tokio::test]

@@ -2,6 +2,8 @@ pub(crate) mod creation_journal;
 mod graphql_adapter;
 mod moderation_adapter;
 mod native_server_adapter;
+#[cfg(feature = "ssr")]
+pub use native_server_adapter::{load_page_builder_category_options, load_page_builder_published_articles};
 mod widget;
 pub use widget::{
     load_blog_page_builder_widget_property_schema, preview_blog_page_builder_widget,
