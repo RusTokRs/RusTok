@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use rustok_cart::CartCheckoutPort as CanonicalCartCheckoutPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort as CanonicalInventoryReservationIdentityPort;
 use rustok_order::CheckoutOrderCompensationPort as CanonicalCheckoutOrderCompensationPort;
@@ -18,7 +17,6 @@ use super::{
 
 mod safe_boundary {
     use rustok_api::{PortActorKind, PortContext, PortError, PortErrorKind};
-    use rustok_cart::{CartCheckoutLifecycleRequest, CartCheckoutSnapshotRequest};
     use rustok_inventory_ports::InventoryIdentityReservationReleaseRequest;
     use rustok_order::CheckoutOrderCompensationRequest;
     use rustok_payment::CheckoutPaymentCompensationRequest;
@@ -33,7 +31,6 @@ mod safe_boundary {
         Payment,
         Order,
         Inventory,
-        Cart,
     }
 
     #[derive(Clone, Copy)]
@@ -108,39 +105,7 @@ mod safe_boundary {
             }
         }
 
-        pub(crate) fn cart_snapshot(request: &CartCheckoutSnapshotRequest) -> Self {
-            Self {
-                family: MessageFamily::Cart,
-                owner: "rustok_cart",
-                operation: "read_cart_checkout_snapshot",
-                stage: "read_cart",
-                boundary: "commerce_checkout_cart_snapshot_compensation_adapter",
-                operation_id_shape: "not_applicable",
-                primary_id_shape: uuid_shape(request.cart_id),
-                secondary_id_shape: "not_applicable",
-                opaque_text_shape: optional_text_shape(request.locale.as_deref()),
-                opaque_text_len: request.locale.as_ref().map(|value| value.chars().count()),
-                payload_kind: "not_applicable",
-                payload_entry_count: None,
-            }
-        }
 
-        pub(crate) fn cart_release(request: &CartCheckoutLifecycleRequest) -> Self {
-            Self {
-                family: MessageFamily::Cart,
-                owner: "rustok_cart",
-                operation: "release_cart_checkout",
-                stage: "release_cart",
-                boundary: "commerce_checkout_cart_release_compensation_adapter",
-                operation_id_shape: "not_applicable",
-                primary_id_shape: uuid_shape(request.cart_id),
-                secondary_id_shape: "not_applicable",
-                opaque_text_shape: "not_applicable",
-                opaque_text_len: None,
-                payload_kind: "not_applicable",
-                payload_entry_count: None,
-            }
-        }
     }
 
     #[derive(Clone, Copy)]
@@ -294,20 +259,7 @@ mod safe_boundary {
                     "Checkout inventory compensation could not be completed safely"
                 }
             },
-            MessageFamily::Cart => match &error.kind {
-                PortErrorKind::Validation => "Checkout cart compensation request is invalid",
-                PortErrorKind::NotFound => "Checkout cart compensation resource was not found",
-                PortErrorKind::Conflict => {
-                    "Checkout cart compensation conflicts with the current cart state"
-                }
-                PortErrorKind::Forbidden => "Checkout cart compensation is not permitted",
-                PortErrorKind::Unavailable | PortErrorKind::Timeout => {
-                    "Checkout cart compensation service is temporarily unavailable"
-                }
-                PortErrorKind::InvariantViolation => {
-                    "Checkout cart compensation could not be completed safely"
-                }
-            },
+
         }
     }
 
@@ -551,73 +503,6 @@ mod rustok_inventory_shim {
     }
 }
 
-mod rustok_cart_shim {
-    use std::sync::Arc;
-
-    use async_trait::async_trait;
-    use rustok_api::{PortContext, PortError};
-
-    use super::safe_boundary::{BoundaryFacts, sanitize};
-
-    pub use ::rustok_cart::{
-        CartCheckoutLifecycleRequest, CartCheckoutSnapshotRequest, CartResponse, CartStatus,
-    };
-
-    #[async_trait]
-    pub trait CartCheckoutPort: Send + Sync {
-        async fn read_cart_checkout_snapshot(
-            &self,
-            context: PortContext,
-            request: CartCheckoutSnapshotRequest,
-        ) -> Result<CartResponse, PortError>;
-
-        async fn release_cart_checkout(
-            &self,
-            context: PortContext,
-            request: CartCheckoutLifecycleRequest,
-        ) -> Result<CartResponse, PortError>;
-    }
-
-    struct SanitizingPort {
-        inner: Arc<dyn ::rustok_cart::CartCheckoutPort>,
-    }
-
-    #[async_trait]
-    impl CartCheckoutPort for SanitizingPort {
-        async fn read_cart_checkout_snapshot(
-            &self,
-            context: PortContext,
-            request: CartCheckoutSnapshotRequest,
-        ) -> Result<CartResponse, PortError> {
-            let error_context = context.clone();
-            let facts = BoundaryFacts::cart_snapshot(&request);
-            self.inner
-                .read_cart_checkout_snapshot(context, request)
-                .await
-                .map_err(|error| sanitize(&error_context, facts, error))
-        }
-
-        async fn release_cart_checkout(
-            &self,
-            context: PortContext,
-            request: CartCheckoutLifecycleRequest,
-        ) -> Result<CartResponse, PortError> {
-            let error_context = context.clone();
-            let facts = BoundaryFacts::cart_release(&request);
-            self.inner
-                .release_cart_checkout(context, request)
-                .await
-                .map_err(|error| sanitize(&error_context, facts, error))
-        }
-    }
-
-    pub(crate) fn wrap_cart_checkout_port(
-        inner: Arc<dyn ::rustok_cart::CartCheckoutPort>,
-    ) -> Arc<dyn CartCheckoutPort> {
-        Arc::new(SanitizingPort { inner })
-    }
-}
-
 mod tracing_shim {
     macro_rules! error {
         (error = ?$error:expr, owner = $owner:expr, $($rest:tt)*) => {{
@@ -655,7 +540,6 @@ mod tracing_shim {
 }
 
 mod legacy {
-    use super::rustok_cart_shim as rustok_cart;
     use super::rustok_inventory_shim as rustok_inventory;
     use super::rustok_order_shim as rustok_order;
     use super::rustok_payment_shim as rustok_payment;
@@ -675,7 +559,6 @@ impl CheckoutCompensationService {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         reservation_port: Arc<dyn CanonicalInventoryReservationIdentityPort>,
-        cart_port: Arc<dyn CanonicalCartCheckoutPort>,
         order_compensation_port: Option<Arc<dyn CanonicalCheckoutOrderCompensationPort>>,
         payment_compensation_port: Option<Arc<dyn CanonicalCheckoutPaymentCompensationPort>>,
     ) -> Self {
@@ -684,7 +567,6 @@ impl CheckoutCompensationService {
                 db,
                 event_bus,
                 rustok_inventory_shim::wrap_inventory_reservation_identity_port(reservation_port),
-                rustok_cart_shim::wrap_cart_checkout_port(cart_port),
                 order_compensation_port.map(rustok_order_shim::wrap_checkout_order_compensation_port),
                 payment_compensation_port.map(rustok_payment_shim::wrap_checkout_payment_compensation_port),
             ),

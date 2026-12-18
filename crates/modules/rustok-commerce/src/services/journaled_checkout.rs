@@ -131,7 +131,6 @@ impl JournaledCheckoutService {
             self.db.clone(),
             event_bus,
             reservation_port,
-            cart_port,
             self.order_compensation_port.clone(),
             self.payment_compensation_port.clone(),
         )

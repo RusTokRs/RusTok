@@ -1,5 +1,4 @@
 use chrono::Utc;
-use rustok_cart::CartCheckoutPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory_ports::InventoryReservationIdentityPort;
 use sea_orm::{
@@ -56,7 +55,6 @@ impl CheckoutCompensationSweepService {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
-        cart_port: Arc<dyn CartCheckoutPort>,
         order_compensation_port: Arc<dyn rustok_order::CheckoutOrderCompensationPort>,
         payment_compensation_port: Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>,
     ) -> Self {
@@ -65,7 +63,6 @@ impl CheckoutCompensationSweepService {
                 db.clone(),
                 event_bus.clone(),
                 reservation_port,
-                cart_port,
                 Some(order_compensation_port),
                 Some(payment_compensation_port),
             ),

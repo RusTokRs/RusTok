@@ -6,7 +6,6 @@ use axum::{
 use chrono::{DateTime, FixedOffset};
 use rust_decimal::Decimal;
 use rustok_api::{AuthContext, Permission, PortActor, PortContext, RequestContext, TenantContext};
-use rustok_cart::in_process_cart_checkout_port;
 
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DbErr;
@@ -392,7 +391,6 @@ pub async fn compensate_checkout_operation(
         runtime.db_clone(),
         runtime.event_bus(),
         runtime.checkout_inventory()?.reservation_port(),
-        in_process_cart_checkout_port(runtime.db_clone()),
         runtime.selected_order_compensation_port(),
         runtime.selected_payment_compensation_port(),
     );
@@ -702,7 +700,6 @@ pub async fn sweep_checkout_compensations(
         runtime.db_clone(),
         runtime.event_bus(),
         runtime.checkout_inventory()?.reservation_port(),
-        in_process_cart_checkout_port(runtime.db_clone()),
         order_port,
         payment_port,
     )

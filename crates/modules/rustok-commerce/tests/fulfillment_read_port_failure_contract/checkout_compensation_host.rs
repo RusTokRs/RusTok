@@ -60,6 +60,7 @@ struct CompensationFixture {
     operation: checkout_operation::Model,
     actor: Uuid,
     single: String,
+    guest_token: Option<String>,
 }
 
 impl CompensationFixture {
@@ -112,10 +113,17 @@ impl CompensationFixture {
 }
 
 async fn fixture() -> CompensationFixture {
-    build_fixture(false).await
+    build_fixture(CartFixture::Absent).await
 }
 
-async fn build_fixture(with_customer_cart: bool) -> CompensationFixture {
+#[derive(Clone, Copy)]
+enum CartFixture {
+    Absent,
+    Customer,
+    Guest,
+}
+
+async fn build_fixture(cart_fixture: CartFixture) -> CompensationFixture {
     let db = setup_test_db().await;
     support::ensure_commerce_schema_with_outbox(&db).await;
     let tenant = Uuid::new_v4();
@@ -124,7 +132,7 @@ async fn build_fixture(with_customer_cart: bool) -> CompensationFixture {
     let events = support::outbox_event_bus(&db);
     let order_owner = OrderService::new(db.clone(), events.clone());
     let id = Uuid::new_v4();
-    let customer_id = if with_customer_cart {
+    let customer_id = if matches!(cart_fixture, CartFixture::Customer) {
         let customer = rustok_customer::CustomerService::new(db.clone())
             .create_customer(
                 tenant,
@@ -144,7 +152,8 @@ async fn build_fixture(with_customer_cart: bool) -> CompensationFixture {
     } else {
         None
     };
-    let cart = if customer_id.is_some() {
+    let (cart, guest_token) = if !matches!(cart_fixture, CartFixture::Absent) {
+        let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(customer_id, json!({}));
         let carts = rustok_cart::services::CartService::new(db.clone());
         let cart = carts
             .create_cart(
@@ -157,7 +166,7 @@ async fn build_fixture(with_customer_cart: bool) -> CompensationFixture {
                     locale_code: None,
                     selected_shipping_option_id: None,
                     currency_code: "USD".into(),
-                    metadata: json!({}),
+                    metadata,
                 },
             )
             .await
@@ -166,9 +175,9 @@ async fn build_fixture(with_customer_cart: bool) -> CompensationFixture {
             carts.begin_checkout(tenant, cart.id).await.unwrap().status,
             "checking_out"
         );
-        cart.id
+        (cart.id, token)
     } else {
-        Uuid::new_v4()
+        (Uuid::new_v4(), None)
     };
     let order = order_owner
         .create_order(
@@ -258,6 +267,7 @@ async fn build_fixture(with_customer_cart: bool) -> CompensationFixture {
         operation,
         actor,
         single: format!("/admin/checkout-operations/{id}/compensate"),
+        guest_token,
     }
 }
 
@@ -739,12 +749,66 @@ impl CheckoutOrderCompensationPort for PauseBeforeOrder {
 
 #[tokio::test]
 async fn mounted_checkout_compensation_recovers_customer_cart_after_interruption() {
+    assert_interrupted_compensation(CartFixture::Customer).await;
+}
+
+#[tokio::test]
+async fn mounted_checkout_compensation_recovers_guest_cart_through_sweep_after_interruption() {
+    assert_interrupted_compensation(CartFixture::Guest).await;
+}
+
+async fn assert_guest_token_still_required(fixture: &CompensationFixture) {
+    let Some(token) = &fixture.guest_token else {
+        return;
+    };
+    let cart_id = fixture.operation.cart_id;
+    let port = rustok_cart::in_process_cart_checkout_port(fixture.db.clone());
+    let context = PortContext::new(
+        fixture.operation.tenant_id.to_string(),
+        rustok_api::PortActor::service("rustok-commerce.checkout-compensation"),
+        "en",
+        "guest-cart-guard-regression",
+    )
+    .with_causation_id(fixture.operation.id.to_string())
+    .with_deadline(std::time::Duration::from_secs(3));
+    let snapshot = rustok_cart::CartCheckoutSnapshotRequest {
+        cart_id,
+        locale: None,
+    };
+    let err = port
+        .read_cart_checkout_snapshot(context.clone(), snapshot.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "cart.guest_access_denied");
+    let err = port
+        .release_cart_checkout(
+            context
+                .clone()
+                .with_idempotency_key("not-a-settlement-capability"),
+            rustok_cart::CartCheckoutLifecycleRequest { cart_id },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "cart.guest_access_denied");
+    let allowed = port
+        .read_cart_checkout_snapshot(
+            context.with_claim(rustok_cart::guest_cart_claim(token).unwrap()),
+            snapshot,
+        )
+        .await
+        .unwrap();
+    assert_eq!(allowed.id, cart_id);
+    assert_eq!(allowed.metadata, json!({}));
+}
+
+async fn assert_interrupted_compensation(cart_fixture: CartFixture) {
     use rustok_cart::entities::cart;
     use rustok_payment::{
         InProcessCheckoutPaymentCompensationPort, PaymentProviderOperationJournal,
     };
 
-    let fixture = build_fixture(true).await;
+    let fixture = build_fixture(cart_fixture).await;
+    assert_guest_token_still_required(&fixture).await;
     seed_committed_provider_authorization(&fixture).await;
     let tenant = fixture.operation.tenant_id;
     let collection = fixture.operation.payment_collection_id.unwrap();
@@ -828,7 +892,42 @@ async fn mounted_checkout_compensation_recovers_customer_cart_after_interruption
     .update(&fixture.db)
     .await
     .unwrap();
-    let (status, body) = compensate_request(fixture.router(&recovered_host), &fixture.single).await;
+    let attempts_before_success = if fixture.guest_token.is_some() {
+        fixture
+            .db
+            .execute_unprepared(
+                "CREATE TRIGGER fail_guest_cart_settlement AFTER UPDATE OF status ON carts
+             WHEN OLD.status = 'checking_out' AND NEW.status = 'active'
+             BEGIN SELECT RAISE(ABORT, 'simulated Cart settlement failure'); END;",
+            )
+            .await
+            .unwrap();
+        let (status, body) =
+            compensate_request(fixture.router(&recovered_host), &fixture.single).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "checkout_compensation_pending");
+        let retained = fixture.operation().await;
+        assert_eq!(retained.status, "compensation_required");
+        assert!(retained.completed_at.is_none());
+        assert_eq!(read_cart().await.status, "checking_out");
+        // Payment was already committed, whereas Cart and Commerce settlement
+        // rolled back together. The sweep can now finish the same operation.
+        assert_eq!(provider.0.lock().unwrap().len(), 1);
+        fixture
+            .db
+            .execute_unprepared("DROP TRIGGER fail_guest_cart_settlement")
+            .await
+            .unwrap();
+        retained.attempt_count
+    } else {
+        claimed.attempt_count
+    };
+    let recovery_path = if fixture.guest_token.is_some() {
+        SWEEP
+    } else {
+        &fixture.single
+    };
+    let (status, body) = compensate_request(fixture.router(&recovered_host), recovery_path).await;
     let completed = fixture.operation().await;
     assert_eq!(
         status,
@@ -836,8 +935,13 @@ async fn mounted_checkout_compensation_recovers_customer_cart_after_interruption
         "{body}: {:?}",
         completed.last_error_message
     );
-    assert_eq!(body["status"], "compensated");
-    assert_eq!(completed.attempt_count, claimed.attempt_count + 1);
+    if fixture.guest_token.is_some() {
+        assert_eq!(body["compensated"], 1, "{body}");
+    } else {
+        assert_eq!(body["status"], "compensated");
+    }
+    assert_eq!(completed.status, "compensated");
+    assert_eq!(completed.attempt_count, attempts_before_success + 1);
     assert!(completed.lease_owner.is_none());
 
     let orders = OrderService::new(fixture.db.clone(), events);
@@ -845,6 +949,7 @@ async fn mounted_checkout_compensation_recovers_customer_cart_after_interruption
     assert_eq!(order.status, "cancelled");
     let released_cart = read_cart().await;
     assert_eq!(released_cart.status, "active");
+    assert_guest_token_still_required(&fixture).await;
 
     let (status, body) = compensate_request(fixture.router(&recovered_host), &fixture.single).await;
     assert_eq!(status, StatusCode::OK, "{body}");

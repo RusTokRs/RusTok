@@ -1,83 +1,29 @@
-# Checkout cart compensation error safety
+# Checkout Cart compensation
 
-Status: **source-reviewed / unvalidated**
+Buyer-facing Cart reads and writes keep their normal guest-token guard. A
+background worker or admin compensating a failed checkout does not have the
+buyer token and must not request, persist, or bypass it through a buyer port.
 
-## Scope
+In the embedded profile, Commerce finishes Payment, Order and Inventory
+compensation through their owner contracts before settling Cart. Commerce's
+journal checks the tenant, operation, compensating status, lease owner and lease
+expiry and writes the terminal checkpoint in a transaction. Commerce passes the
+Cart ID from that locked journal row, not an input Cart ID, to Cart's embedded
+`settle_failed_checkout_in_tx` owner operation, using the same transaction.
+The operation reads only Cart state and changes `checking_out` to `active`;
+`active` is a no-op, an abandoned Cart conflicts, and a completed or unknown
+state requires reconciliation. There is no Cart snapshot or token in the
+settlement result.
 
-This source slice closes the Commerce consumer-side error boundary for both cart
-calls made during checkout compensation:
+The Cart status, terminal checkout journal and closed-admission outbox event
+commit together. If Cart refuses or its write fails, all three roll back and
+Commerce uses the existing retry/reconciliation policy. Already committed
+Payment, Order and Inventory effects remain owned by their respective
+idempotent contracts. A completed replay does not touch Cart. The boundary
+keeps owner failures out of public and journal text.
 
-- `CartCheckoutPort::read_cart_checkout_snapshot`;
-- `CartCheckoutPort::release_cart_checkout`.
-
-The mounted `checkout_compensation_error_safe.rs` facade retains
-`checkout_compensation_owner_ports.rs` unchanged as private business logic. It
-wraps the constructor-injected canonical cart port before the retained service can
-use it.
-
-## Delivered source contract
-
-The mounted facade:
-
-- delegates the original `PortContext`, snapshot request, release request, and
-  successful `CartResponse` unchanged;
-- preserves `PortError.kind`, the exact owner `code`, and `retryable`;
-- replaces owner message text with a Commerce-owned static message before
-  `CheckoutCompensationError::Boundary` construction;
-- therefore prevents owner message text from entering
-  `mark_compensation_retryable` through `compensation.to_string()`;
-- records only bounded context shapes, cart-id shape, snapshot locale
-  presence/length, typed classification, message presence/length, and a redacted
-  diagnostic token;
-- suppresses the retained raw compatibility diagnostic for truthful owners
-  `rustok_payment`, `rustok_order`, `rustok_inventory`, and `rustok_cart`;
-- preserves payment, order, inventory, and cart compensation ordering and
-  lifecycle behavior.
-
-## Static cart messages
-
-- validation: `Checkout cart compensation request is invalid`
-- not found: `Checkout cart compensation resource was not found`
-- conflict: `Checkout cart compensation conflicts with the current cart state`
-- forbidden: `Checkout cart compensation is not permitted`
-- unavailable / timeout: `Checkout cart compensation service is temporarily unavailable`
-- invariant violation: `Checkout cart compensation could not be completed safely`
-
-## Preserved behavior
-
-This slice does not change:
-
-- compensation claim, lease, retry, or journal control flow;
-- payment-before-order-before-inventory-before-cart ordering;
-- cart read context construction or the absence of a read idempotency key;
-- cart release context construction or its existing idempotency key;
-- snapshot request `cart_id` or `locale`;
-- release request `cart_id`;
-- checking-out release admission;
-- active-cart no-op behavior;
-- completed-cart manual reconciliation;
-- abandoned-cart conflict behavior;
-- unknown lifecycle manual reconciliation;
-- post-release active-state validation;
-- payment, order, or inventory compensation behavior;
-- FBA or FFA status.
-
-## Remaining work
-
-The checkout compensation owner-port consumer mapper is source-closed for payment,
-order, inventory, and cart. The broader ecommerce mapper task remains open for
-other services and non-`PortError` public envelopes. Compile, runtime, database,
-replay, restart, remote-port, workflow, and CI evidence also remain open.
-
-## Validation disclosure
-
-No tests, Node verifiers, Cargo commands, formatting, cart scenarios, database
-scenarios, restart scenarios, remote-port scenarios, workflows, or CI were run.
-
-Suggested maintainer checks:
-
-```bash
-node scripts/verify/verify-commerce-checkout-compensation-cart-context.mjs
-node scripts/verify/verify-commerce-checkout-compensation-owner-boundary.mjs
-cargo check -p rustok-commerce --lib
-```
+This is an embedded, shared-transaction owner contract, not a distributed Cart
+provider contract. It applies to single and swept admin compensation and staged
+storefront recovery. No schema change or connector is required. Superseded
+source-review evidence for the former snapshot/release adapters is historical;
+the mounted compensation integration tests exercise the current contract.

@@ -26,13 +26,10 @@ for (const marker of [
   'use super::rustok_payment_shim as rustok_payment;',
   'use super::rustok_order_shim as rustok_order;',
   'use super::rustok_inventory_shim as rustok_inventory;',
-  'use super::rustok_cart_shim as rustok_cart;',
   'include!("checkout_compensation_owner_ports.rs");',
   'BoundaryFacts::payment(&request)',
   'BoundaryFacts::order(&request)',
   'BoundaryFacts::inventory(&request)',
-  'BoundaryFacts::cart_snapshot(&request)',
-  'BoundaryFacts::cart_release(&request)',
   'operation_id_shape = facts.operation_id_shape',
   'primary_id_shape = facts.primary_id_shape',
   'secondary_id_shape = facts.secondary_id_shape',
@@ -58,17 +55,17 @@ for (const marker of [
   'self.compensate_payment(payment_port, tenant_id, actor_id, operation)',
   'self.compensate_order(order_port, tenant_id, actor_id, operation)',
   'self.release_remaining_reservations(tenant_id, operation)',
-  'self.release_cart(tenant_id, operation)',
+  'self.finish_compensation(tenant_id, operation.id, &lease_owner)',
+  'CartService::settle_failed_checkout_in_tx(',
   'payment_context(',
   'order_context(',
   'inventory_context(',
-  'cart_context(',
   'with_causation_id(',
   'with_idempotency_key(',
   'with_deadline(',
 ]) requireText(retained, marker, 'retained context and ordering');
 
-for (const owner of ['rustok_payment', 'rustok_order', 'rustok_inventory', 'rustok_cart']) {
+for (const owner of ['rustok_payment', 'rustok_order', 'rustok_inventory']) {
   const count = facade.split(`$owner != "${owner}"`).length - 1;
   if (count !== 2) failures.push(`expected two retained-log suppressions for ${owner}, found ${count}`);
 }
@@ -79,4 +76,4 @@ if (failures.length > 0) {
   process.exit(Math.min(failures.length, 255));
 }
 
-console.log('✔ Checkout compensation retains bounded payment, order, inventory, and cart context');
+console.log('✔ Checkout compensation retains bounded Payment, Order, and Inventory context and Cart settlement');

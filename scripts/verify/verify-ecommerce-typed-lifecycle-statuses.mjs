@@ -13,6 +13,7 @@ const forbidText = (source, value, label) => {
   if (source.includes(value)) failures.push(`${label}: forbidden ${value}`);
 };
 
+const cartSettlement = read('crates/modules/rustok-cart/src/services/cart/checkout.rs');
 const cart = read('crates/modules/rustok-cart/src/dto/status.rs');
 const cartLib = read('crates/modules/rustok-cart/src/lib.rs');
 const cartAtomic = read('crates/modules/rustok-cart/src/atomic_checkout_port.rs');
@@ -184,8 +185,8 @@ for (const [source, value, label] of [
   [finalization, 'cart_status(cart)? != CartStatus::Completed', 'typed completed cart validation'],
   [compensation, 'snapshot.status_kind() != PaymentCollectionStatusKind::Cancelled', 'typed payment compensation result'],
   [compensation, 'snapshot.status_kind() != OrderStatusKind::Cancelled', 'typed order compensation result'],
-  [compensation, 'match cart_status(&current)?', 'typed cart compensation dispatch'],
-  [compensation, 'cart_status(&released)? != CartStatus::Active', 'typed cart release result'],
+  [compensation, 'Some(CartStatus::CheckingOut | CartStatus::Active)', 'typed cart compensation dispatch'],
+  [cartSettlement, 'cart.status = Set(CartStatus::Active.as_str().into())', 'typed cart release state'],
 ]) {
   requireText(source, value, label);
 }
