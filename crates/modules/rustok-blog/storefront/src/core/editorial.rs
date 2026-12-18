@@ -54,6 +54,12 @@ mod tests {
     }
 
     #[test]
+    fn archive_link_bypasses_the_editorial_home_on_a_localized_route() {
+        assert_eq!(archive_href("/ru/stati"), "/ru/stati?view=archive");
+        assert_eq!(archive_href("/stati"), "/stati?view=archive");
+    }
+
+    #[test]
     fn category_link_preserves_the_localized_archive() {
         assert_eq!(
             category_href("/ru/stati", "00000000-0000-4000-8000-000000000003"),

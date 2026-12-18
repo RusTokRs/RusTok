@@ -462,7 +462,9 @@ does not fall back to all posts. When the public feed confirms the selected
 category has an article on the current channel, **All articles in this category**
 opens its standard archive. The category labels on editorial cards also open
 the matching archive for each article. The embedded and standalone search forms still
-search the whole Blog. In **Blog categories
+search the whole Blog. From an article, **Back to all articles** opens the
+archive on the locale's configured Blog index. Article URLs stay unchanged.
+In **Blog categories
 settings**, choose **All levels** (the default for existing pages) or
 **Top-level only**. Publish the page to apply the inspector settings. The
 category depth does not affect the archive or its filters.

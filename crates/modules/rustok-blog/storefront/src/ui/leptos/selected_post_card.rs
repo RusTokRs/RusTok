@@ -107,12 +107,15 @@ pub(super) fn SelectedPostCard(
     };
     let share_slug = slug.clone();
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
-    let index_href = route_context.module_route_base(
-        route_context
-            .route_segment
-            .as_deref()
-            .unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
-    );
+    let index_href = use_context::<crate::BlogIndexHref>().map(|index| index.0).unwrap_or_else(|| {
+        route_context.module_route_base(
+            route_context
+                .route_segment
+                .as_deref()
+                .unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
+        )
+    });
+    let archive_href = core::editorial::archive_href(&index_href);
     let category_index_href = index_href.clone();
     let tag_index_href = index_href.clone();
     let index_layout = if with_toc {
@@ -145,7 +148,7 @@ pub(super) fn SelectedPostCard(
 
     view! {
         <article class="rounded-2xl border border-border bg-background p-6">
-            <a class="text-xs font-medium text-muted-foreground hover:underline" href=index_href>
+            <a class="text-xs font-medium text-muted-foreground hover:underline" href=archive_href>
                 {t(locale.as_deref(), "blog.layout.back", "Back to all articles")}
             </a>
             {cover_image}
