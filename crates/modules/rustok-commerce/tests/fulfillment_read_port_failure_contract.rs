@@ -2505,13 +2505,14 @@ async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_leg
     }
 }
 
-struct LoseFirstExchangeRefundReply {
+struct InterruptFirstExchangeRefund {
+    before_commit: bool,
     inner: Arc<dyn rustok_payment::PaymentAdminRefundCommandPort>,
     calls: Mutex<Vec<String>>,
 }
 
 #[async_trait]
-impl rustok_payment::PaymentAdminRefundCommandPort for LoseFirstExchangeRefundReply {
+impl rustok_payment::PaymentAdminRefundCommandPort for InterruptFirstExchangeRefund {
     async fn create_refund(
         &self,
         context: PortContext,
@@ -2522,6 +2523,12 @@ impl rustok_payment::PaymentAdminRefundCommandPort for LoseFirstExchangeRefundRe
             calls.push(request.creation_key.clone());
             calls.len() == 1
         };
+        if first && self.before_commit {
+            return Err(PortError::unavailable(
+                "test.payment_unavailable",
+                OWNER_SENTINEL,
+            ));
+        }
         let refund = self.inner.create_refund(context, request).await?;
         if first {
             return Err(PortError::unavailable("test.reply_lost", OWNER_SENTINEL));
@@ -2597,17 +2604,14 @@ async fn capture_exchange_test_payment(
     collection.id
 }
 
-#[tokio::test]
-async fn graphql_exchange_retry_recovers_lost_refund_reply_without_switching_payment() {
-    let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
-    let tenant_id = Uuid::new_v4();
-    let actor_id = Uuid::new_v4();
-    seed_tenant(&db, tenant_id).await;
-    let mut auth = auth_context(tenant_id, actor_id);
-    auth.permissions
-        .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
-    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+async fn create_exchange_test_order(
+    orders: &OrderService,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+) -> (
+    rustok_order::OrderResponse,
+    rustok_order::OrderChangeResponse,
+) {
     let order = orders
         .create_order(
             tenant_id,
@@ -2650,11 +2654,27 @@ async fn graphql_exchange_retry_recovers_lost_refund_reply_without_switching_pay
         )
         .await
         .unwrap();
+    (order, change)
+}
+
+#[tokio::test]
+async fn graphql_exchange_retry_recovers_lost_refund_reply_without_switching_payment() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let mut auth = auth_context(tenant_id, actor_id);
+    auth.permissions
+        .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
+    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let (order, change) = create_exchange_test_order(&orders, tenant_id, actor_id).await;
     let payments = rustok_payment::PaymentService::new(db.clone());
     let collection =
         capture_exchange_test_payment(&payments, tenant_id, order.id, order.total_amount).await;
     let registry = PaymentProviderRegistry::with_manual_provider();
-    let port = Arc::new(LoseFirstExchangeRefundReply {
+    let port = Arc::new(InterruptFirstExchangeRefund {
+        before_commit: false,
         inner: rustok_payment::PaymentAdminRefundCommandRuntime::in_process(
             db.clone(),
             registry.clone(),
@@ -2746,6 +2766,101 @@ async fn graphql_exchange_retry_recovers_lost_refund_reply_without_switching_pay
             .refunds
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn rest_exchange_retry_cannot_change_refund_before_payment_reserves_it() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let mut auth = auth_context(tenant_id, actor_id);
+    auth.permissions
+        .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
+    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let (order, change) = create_exchange_test_order(&orders, tenant_id, actor_id).await;
+    let payments = rustok_payment::PaymentService::new(db.clone());
+    let collection =
+        capture_exchange_test_payment(&payments, tenant_id, order.id, order.total_amount).await;
+    let port = Arc::new(InterruptFirstExchangeRefund {
+        before_commit: true,
+        inner: rustok_payment::PaymentAdminRefundCommandRuntime::in_process(
+            db.clone(),
+            PaymentProviderRegistry::with_manual_provider(),
+        )
+        .command_port(),
+        calls: Mutex::new(vec![]),
+    });
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(rustok_payment::PaymentAdminRefundCommandRuntime::new(
+            port.clone(),
+        ));
+    let router = rest_router_with_host(&host, tenant_context(tenant_id), auth);
+    let request = |amount: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/admin/order-changes/{}/apply", change.id))
+            .header("Content-Type", "application/json")
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .header("Idempotency-Key", "rest-exchange-refund-terms")
+            .body(Body::from(
+                json!({
+                    "difference_refund": {"amount": amount, "metadata": {}}
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    let first = router.clone().oneshot(request("3.50")).await.unwrap();
+    assert_eq!(first.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        orders
+            .get_order_change(tenant_id, change.id)
+            .await
+            .unwrap()
+            .status,
+        "applied"
+    );
+    assert!(
+        payments
+            .get_collection(tenant_id, collection)
+            .await
+            .unwrap()
+            .refunds
+            .is_empty()
+    );
+
+    let modified = router.clone().oneshot(request("4.00")).await.unwrap();
+    assert_eq!(modified.status(), StatusCode::CONFLICT);
+    assert_eq!(port.calls.lock().unwrap().len(), 1);
+    assert!(
+        payments
+            .get_collection(tenant_id, collection)
+            .await
+            .unwrap()
+            .refunds
+            .is_empty()
+    );
+
+    let replay = router.clone().oneshot(request("3.5")).await.unwrap();
+    let status = replay.status();
+    let body = to_bytes(replay.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let result: Value = serde_json::from_slice(&body).unwrap();
+    let refund_id = result["refund"]["id"].clone();
+    let replay = router.oneshot(request("3.50")).await.unwrap();
+    assert_eq!(replay.status(), StatusCode::OK);
+    let result: Value =
+        serde_json::from_slice(&to_bytes(replay.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(result["refund"]["id"], refund_id);
+    let refunds = payments
+        .get_collection(tenant_id, collection)
+        .await
+        .unwrap()
+        .refunds;
+    assert_eq!(refunds.len(), 1);
+    assert_eq!(refunds[0].amount, Decimal::new(350, 2));
 }
 
 #[derive(Default)]

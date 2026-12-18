@@ -421,6 +421,7 @@ pub async fn apply_order_change(
         runtime.payment_admin_read_port(),
         runtime.payment_admin_refund_command_port(),
     )
+    .bind_refund_to_order_receipt()
     .apply_order_change_with_owner_ports(
         tenant.id,
         id,

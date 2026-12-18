@@ -99,6 +99,7 @@ for (const [value, label] of [
   ['headers: HeaderMap,', 'caller idempotency header'],
   ['require_idempotency_key(&headers)', 'caller idempotency admission'],
   ['OrderChangeOrchestrationService::from_order_ports(', 'host-composed orchestration'],
+  ['.bind_refund_to_order_receipt()', 'bind REST refund terms before calling Payment'],
   ['runtime.order_read_port()', 'host-selected Order read'],
   ['runtime.order_post_order_command_port()', 'host-selected Order command'],
   ['.apply_order_change_with_owner_ports(', 'REST owner-port entrypoint'],
@@ -169,7 +170,7 @@ for (const [value, label] of [
   ['context.require_policy(PortCallPolicy::write())?', 'default write admission'],
   ['"order.post_order_apply_change_unavailable"', 'default fail-closed capability'],
   ['request: ApplyOrderChangeRequest', 'in-process apply request'],
-  ['.apply_order_change(', 'owner-local concrete execution'],
+  ['.apply_order_change_with_effect(', 'owner-local receipt binding'],
   ['request.change_id,', 'owner-local change identity forwarding'],
 ]) requireText(ownerCommand, value, label);
 requireText(ownerLib, 'ApplyOrderChangeRequest', 'Order owner request export');

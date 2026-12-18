@@ -16,6 +16,7 @@ use rustok_payment::{
 };
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -132,6 +133,16 @@ fn with_exchange_refund_context(
     Ok(Value::Object(object))
 }
 
+fn exchange_refund_fingerprint(input: Option<&ExchangeDifferenceRefundInput>) -> String {
+    let mut payload = serde_json::json!(input.map(|refund| serde_json::json!({
+        "amount": refund.amount.normalize().to_string(),
+        "reason": refund.reason,
+        "metadata": refund.metadata,
+    })));
+    payload.sort_all_objects();
+    hex::encode(Sha256::digest(payload.to_string().as_bytes()))
+}
+
 fn exchange_refund_scope_unverified() -> OrderChangeOrchestrationError {
     OrderChangeOrchestrationError::Payment(PortError::invariant_violation(
         "payment.exchange_refund_scope_unverified",
@@ -160,6 +171,7 @@ pub struct OrderChangeOrchestrationService {
     payment_provider_registry: PaymentProviderRegistry,
     payment_reads: Arc<dyn PaymentAdminReadPort>,
     refund_commands: Arc<dyn PaymentAdminRefundCommandPort>,
+    bind_refund_to_order_receipt: bool,
 }
 
 impl OrderChangeOrchestrationService {
@@ -198,8 +210,16 @@ impl OrderChangeOrchestrationService {
             order_commands,
             payment_reads,
             refund_commands,
+            bind_refund_to_order_receipt: false,
             payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
         }
+    }
+
+    /// Keep the caller's REST key while making changed refund terms conflict
+    /// with the Order receipt, even when Payment never reserved the first refund.
+    pub(crate) fn bind_refund_to_order_receipt(mut self) -> Self {
+        self.bind_refund_to_order_receipt = true;
+        self
     }
 
     pub fn with_payment_provider_registry(
@@ -370,6 +390,9 @@ impl OrderChangeOrchestrationService {
                     }
                 }
                 let order_id = order_change.order_id;
+                let effect_fingerprint = self
+                    .bind_refund_to_order_receipt
+                    .then(|| exchange_refund_fingerprint(difference_refund.as_ref()));
                 let order_change = self
                     .order_commands
                     .apply_change(
@@ -377,6 +400,7 @@ impl OrderChangeOrchestrationService {
                         ApplyOrderChangeRequest {
                             change_id,
                             input: ApplyOrderChangeInput { metadata },
+                            effect_fingerprint,
                         },
                     )
                     .await
@@ -417,6 +441,7 @@ impl OrderChangeOrchestrationService {
                         ApplyOrderChangeRequest {
                             change_id,
                             input: ApplyOrderChangeInput { metadata },
+                            effect_fingerprint: None,
                         },
                     )
                     .await
@@ -434,6 +459,7 @@ impl OrderChangeOrchestrationService {
                         ApplyOrderChangeRequest {
                             change_id,
                             input: ApplyOrderChangeInput { metadata },
+                            effect_fingerprint: None,
                         },
                     )
                     .await

@@ -269,7 +269,10 @@ a retry with the same Order command identity reuses the existing refund.
 GraphQL derives that identity from tenant, actor, change, and canonical input,
 including refund terms. A changed retry cannot reuse the Order receipt. When
 more than one captured collection exists, Commerce refuses to choose a new
-payment on retry.
+payment on retry. REST keeps the caller's key and binds the refund terms to
+the Order receipt, even before Payment writes a refund. An in-flight REST
+exchange with an older receipt lacking this binding fails closed on retry;
+reconcile its applied Order and Payment result rather than using a fresh key.
 
 ## Fulfillment local recovery
 
