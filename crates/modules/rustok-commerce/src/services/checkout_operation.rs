@@ -1702,11 +1702,12 @@ impl CheckoutOperationJournal {
     /// the monotone attempt counter. A claimed or failed retry cannot reuse it.
     pub async fn request_compensation_retry(
         &self,
-        tenant_id: Uuid,
-        id: Uuid,
+        expected: &checkout_operation::Model,
         reason: impl Into<String>,
         decision: CheckoutReconciliationDecision,
     ) -> CheckoutOperationResult<ReconciliationResolution> {
+        let tenant_id = expected.tenant_id;
+        let id = expected.id;
         let operator_id = decision.operator_id;
         if tenant_id.is_nil() || id.is_nil() || operator_id.is_nil() {
             return Err(CheckoutOperationError::Validation(
@@ -1718,6 +1719,14 @@ impl CheckoutOperationJournal {
             CheckoutOperationStatus::ReconciliationRequired,
             CheckoutOperationStatus::CompensationRequired,
         )?;
+        let parked_at = expected
+            .completed_at
+            .filter(|_| expected.status == checked.expected.as_str())
+            .ok_or_else(|| {
+                CheckoutOperationError::Conflict(
+                    "checkout reconciliation retry requires a recorded park disposition".into(),
+                )
+            })?;
         let admission = AdmissionWrite::between(checked.expected, checked.next);
         let reason = normalize_bounded("reconciliation_retry_reason", reason.into(), 1500)?;
         let error_code =
@@ -1762,6 +1771,10 @@ impl CheckoutOperationJournal {
             .filter(checkout_operation::Column::TenantId.eq(tenant_id))
             .filter(checkout_operation::Column::Id.eq(id))
             .filter(checkout_operation::Column::Status.eq(checked.expected.as_str()))
+            // The same status may recur after another attempt. Authorize only
+            // the specific parked disposition the operator service observed.
+            .filter(checkout_operation::Column::AttemptCount.eq(expected.attempt_count))
+            .filter(checkout_operation::Column::CompletedAt.eq(parked_at))
             .exec(&txn)
             .await?;
         if result.rows_affected == 0 {

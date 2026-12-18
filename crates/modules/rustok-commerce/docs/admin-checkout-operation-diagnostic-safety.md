@@ -83,7 +83,9 @@ resetting the attempt counter. The claim consumes the authorization even if its 
 stops; the next sweep parks an expired or failed over-limit claim unless an operator makes a
 new decision. An identical request with the same key returns the recorded decision, even
 when submitted concurrently. A different request with that key is rejected; neither
-case grants another claim or publishes another event.
+case grants another claim or publishes another event. An in-flight retry is
+valid only for the parked attempt the service read; if checkout has run and
+parked again before the write, make a new decision for the current state.
 Two bounded-cardinality Prometheus counters, `rustok_checkout_reconciliation_parked_total{reason}` and
 `rustok_checkout_reconciliation_actions_total{action,result}`, count parks and operator actions; alert
 rules are documented in `DECISIONS/2026-10-07-checkout-operation-invariants-owned-by-rust.md`

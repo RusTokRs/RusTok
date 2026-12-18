@@ -328,7 +328,7 @@ impl CheckoutReconciliationService {
             refund_id: effect.refund_id,
             refund_status: effect.refund_status.clone(),
         };
-        self.close(request, effect, decision).await
+        self.close(request, operation, effect, decision).await
     }
 
     /// Closes the parked operation and records the operator decision.
@@ -340,6 +340,7 @@ impl CheckoutReconciliationService {
     async fn close(
         &self,
         request: &CheckoutReconciliationActionRequest,
+        operation: &checkout_operation::Model,
         effect: ActionEffect,
         decision: CheckoutReconciliationDecision,
     ) -> CheckoutReconciliationResult<checkout_reconciliation_action::Model> {
@@ -358,8 +359,7 @@ impl CheckoutReconciliationService {
             Settlement::Retry => {
                 self.operation_journal
                     .request_compensation_retry(
-                        request.tenant_id,
-                        request.operation_id,
+                        operation,
                         request.reason.clone(),
                         decision,
                     )
@@ -395,8 +395,8 @@ impl CheckoutReconciliationService {
     ) -> CheckoutReconciliationResult<ActionEffect> {
         match request.action {
             // The retry re-arms the operation and records the decision; it has no
-            // money step and no precondition beyond the parked status the caller
-            // already checked.
+            // money step. The journal rechecks the observed parked disposition
+            // before recording authorization for another claim.
             CheckoutReconciliationAction::RetryCompensation => {
                 Ok(ActionEffect::without_money(Settlement::Retry))
             }

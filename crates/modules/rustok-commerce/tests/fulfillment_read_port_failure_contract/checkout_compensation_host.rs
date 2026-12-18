@@ -1238,7 +1238,7 @@ async fn operator_retry_request(
 async fn assert_concurrent_operator_retry_replays(fixture: CompensationFixture) {
     use rustok_commerce::entities::checkout_reconciliation_action as action;
     use rustok_commerce::services::{CheckoutOperationJournal, MAX_CHECKOUT_COMPENSATION_ATTEMPTS};
-    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter, TransactionTrait};
+    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
 
     let db = &fixture.db;
     let id = fixture.operation.id;
@@ -1256,30 +1256,7 @@ async fn assert_concurrent_operator_retry_replays(fixture: CompensationFixture) 
         .await
         .unwrap();
 
-    let gate = db.begin().await.unwrap();
-    let gate_pid: i32 = gate
-        .query_one_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "SELECT pg_backend_pid() AS pid FROM checkout_operations WHERE id = $1 FOR UPDATE",
-            [id.into()],
-        ))
-        .await
-        .unwrap()
-        .unwrap()
-        .try_get("", "pid")
-        .unwrap();
-    let blocked = Statement::from_sql_and_values(
-        DatabaseBackend::Postgres,
-        r#"WITH RECURSIVE waiters(pid) AS (
-            SELECT $1::int
-            UNION
-            SELECT a.pid FROM pg_stat_activity a JOIN waiters w
-                ON w.pid = ANY(pg_blocking_pids(a.pid))
-            WHERE a.wait_event_type = 'Lock' AND a.query LIKE 'UPDATE "checkout_operations"%'
-        )
-        SELECT count(*) AS count FROM waiters WHERE pid <> $1"#,
-        [gate_pid.into()],
-    );
+    let (gate, gate_pid) = lock_checkout_for_operator_test(db, id).await;
     let start_retry = || {
         let app = fixture.router(&fixture.host);
         tokio::spawn(async move {
@@ -1288,18 +1265,7 @@ async fn assert_concurrent_operator_retry_replays(fixture: CompensationFixture) 
     };
     let first = start_retry();
     let second = start_retry();
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let count: i64 = db.query_one_raw(blocked.clone()).await.unwrap().unwrap()
-                .try_get("", "count").unwrap();
-            if count == 2 {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("both identical HTTP requests reached the checkout write");
+    wait_for_checkout_operator_writes(db, gate_pid, 2).await;
     gate.commit().await.unwrap();
 
     let (first_status, first_body) = first.await.unwrap();
@@ -1340,6 +1306,135 @@ async fn assert_concurrent_operator_retry_replays(fixture: CompensationFixture) 
             .unwrap(),
         1
     );
+    fixture.assert_order_pending().await;
+    assert_eq!(closed_admission_count(&fixture).await, 0);
+}
+
+async fn lock_checkout_for_operator_test(
+    db: &DatabaseConnection,
+    id: Uuid,
+) -> (sea_orm::DatabaseTransaction, i32) {
+    use sea_orm::TransactionTrait;
+    let gate = db.begin().await.unwrap();
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid FROM checkout_operations WHERE id = $1 FOR UPDATE",
+            [id.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "pid")
+        .unwrap();
+    (gate, gate_pid)
+}
+
+async fn wait_for_checkout_operator_writes(db: &DatabaseConnection, gate_pid: i32, request_count: i64) {
+    let blocked = Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        r#"WITH RECURSIVE waiters(pid) AS (
+            SELECT $1::int
+            UNION
+            SELECT a.pid FROM pg_stat_activity a JOIN waiters w
+                ON w.pid = ANY(pg_blocking_pids(a.pid))
+            WHERE a.wait_event_type = 'Lock' AND a.query LIKE 'UPDATE "checkout_operations"%'
+        )
+        SELECT count(*) AS count FROM waiters WHERE pid <> $1"#,
+        [gate_pid.into()],
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let count: i64 = db.query_one_raw(blocked.clone()).await.unwrap().unwrap()
+                .try_get("", "count").unwrap();
+            if count == request_count {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("HTTP requests reached the checkout write");
+}
+
+async fn assert_operator_retry_rejects_a_newer_park(fixture: CompensationFixture) {
+    use rustok_commerce::entities::checkout_reconciliation_action as action;
+    use rustok_commerce::services::{CheckoutOperationJournal, MAX_CHECKOUT_COMPENSATION_ATTEMPTS};
+    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
+
+    let db = &fixture.db;
+    let id = fixture.operation.id;
+    let tenant = fixture.operation.tenant_id;
+    checkout_operation::ActiveModel {
+        id: Set(id),
+        attempt_count: Set(MAX_CHECKOUT_COMPENSATION_ATTEMPTS),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .unwrap();
+    let journal = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(db));
+    let old = journal.park_exhausted_compensation(tenant, id, "previous failure").await.unwrap();
+    let (gate, gate_pid) = lock_checkout_for_operator_test(db, id).await;
+    let app = fixture.router(&fixture.host);
+    let stale = tokio::spawn(async move {
+        operator_retry_request(app, id, "old-park-retry", "Reviewed previous failure", None).await
+    });
+    wait_for_checkout_operator_writes(db, gate_pid, 1).await;
+
+    // Model a replacement attempt that also parked while the old command
+    // waited. The visible status is identical, but this is a new disposition.
+    checkout_operation::ActiveModel {
+        id: Set(id),
+        attempt_count: Set(old.attempt_count + 1),
+        completed_at: Set(Some(old.completed_at.unwrap() + chrono::Duration::seconds(1))),
+        last_error_code: Set(Some("checkout.compensation_manual_reconciliation".into())),
+        last_error_message: Set(Some("The replacement attempt requires review".into())),
+        ..Default::default()
+    }
+    .update(&gate)
+    .await
+    .unwrap();
+    gate.commit().await.unwrap();
+
+    let (status, body) = stale.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let current = fixture.operation().await;
+    assert_eq!(current.status, "reconciliation_required");
+    assert_eq!(current.attempt_count, old.attempt_count + 1);
+    assert_eq!(
+        current.last_error_message.as_deref(),
+        Some("The replacement attempt requires review")
+    );
+    assert_eq!(
+        action::Entity::find()
+            .filter(action::Column::TenantId.eq(tenant))
+            .filter(action::Column::CheckoutOperationId.eq(id))
+            .count(db)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        rustok_outbox::SysEvents::find()
+            .filter(rustok_outbox::entity::Column::TenantId.eq(tenant))
+            .filter(rustok_outbox::entity::Column::EventType.eq("checkout.operation.reconciled"))
+            .count(db)
+            .await
+            .unwrap(),
+        0
+    );
+
+    let (status, body) = operator_retry_request(
+        fixture.router(&fixture.host),
+        id,
+        "new-park-retry",
+        "Reviewed replacement failure",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(fixture.operation().await.status, "compensation_required");
     fixture.assert_order_pending().await;
     assert_eq!(closed_admission_count(&fixture).await, 0);
 }
@@ -1463,7 +1558,8 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         assert_superseded_attempt_cannot_cancel_order(db.clone(), true).await;
         assert_sweep_reclaim_by_same_admin(build_fixture_on_db(db.clone(), CartFixture::Guest).await).await;
         assert_operator_retry_after_exhaustion(build_fixture_on_db(db.clone(), CartFixture::Guest).await).await;
-        assert_concurrent_operator_retry_replays(build_fixture_on_db(db, CartFixture::Guest).await).await;
+        assert_concurrent_operator_retry_replays(build_fixture_on_db(db.clone(), CartFixture::Guest).await).await;
+        assert_operator_retry_rejects_a_newer_park(build_fixture_on_db(db, CartFixture::Guest).await).await;
     })
     .await;
     admin
