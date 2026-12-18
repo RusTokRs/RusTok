@@ -14,6 +14,9 @@ its GraphQL buyer fields in an API-only build using a reader registered through
 runtime extensions. No Customer table is created in the fixture. Both
 transports refuse private reads when the provider is missing or returns a
 foreign tenant; GraphQL also covers a different buyer user in the same tenant.
+REST and GraphQL cart creation persist the externally resolved customer ID.
+Neither writes a cart or falls back to guest identity if the reader is missing
+or returns the wrong user.
 
 ```sh
 cargo test --locked -p rustok-server --no-default-features \

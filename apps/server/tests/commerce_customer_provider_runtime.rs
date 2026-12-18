@@ -133,11 +133,10 @@ async fn commerce_publishes_the_same_customer_binding_even_without_the_embedded_
 #[tokio::test]
 async fn storefront_reads_the_external_buyer_without_the_embedded_customer() {
     use axum::{
-        Extension, Router,
+        Router,
         body::{Body, to_bytes},
         http::{Request, StatusCode},
     };
-    use rustok_api::{AuthContextExtension, ResolvedRequestLocale, TenantContextExtension};
     use serde_json::Value;
     use tower::ServiceExt;
     use uuid::Uuid;
@@ -159,16 +158,7 @@ async fn storefront_reads_the_external_buyer_without_the_embedded_customer() {
     }
 
     let fixture = ExternalBuyerFixture::new().await;
-    let app = |buyer: Option<CustomerResponse>| {
-        rustok_commerce::controllers::axum_router(&fixture.compose(buyer))
-            .unwrap()
-            .layer(Extension(AuthContextExtension(fixture.auth.clone())))
-            .layer(Extension(TenantContextExtension(fixture.tenant.clone())))
-            .layer(Extension(ResolvedRequestLocale {
-                requested_locale: Some("en".into()),
-                effective_locale: "en".into(),
-            }))
-    };
+    let app = |buyer| fixture.rest(buyer);
     let buyer = fixture.buyer();
     let me = "/store/customers/me";
     let order = format!("/store/orders/{}", Uuid::new_v4());
@@ -266,6 +256,67 @@ impl ExternalBuyerFixture {
         attach_commerce_provider_registries(extensions.apply_to_host_runtime(initial_host), &server)
             .unwrap()
     }
+
+    fn rest(&self, buyer: Option<CustomerResponse>) -> axum::Router {
+        use axum::Extension;
+        use rustok_api::{AuthContextExtension, ResolvedRequestLocale, TenantContextExtension};
+        rustok_commerce::controllers::axum_router(&self.compose(buyer))
+            .unwrap()
+            .layer(Extension(AuthContextExtension(self.auth.clone())))
+            .layer(Extension(TenantContextExtension(self.tenant.clone())))
+            .layer(Extension(ResolvedRequestLocale {
+                requested_locale: Some("en".into()),
+                effective_locale: "en".into(),
+            }))
+    }
+
+    fn graphql(
+        &self,
+        buyer: Option<CustomerResponse>,
+    ) -> async_graphql::Schema<
+        rustok_commerce::graphql::CommerceQuery,
+        rustok_commerce::graphql::CommerceMutation,
+        async_graphql::EmptySubscription,
+    > {
+        use async_graphql::{EmptySubscription, Schema};
+        use rustok_api::{
+            RequestContext, graphql::GraphqlRuntimeInputs,
+            module_policy::SharedModuleEffectivePolicyReader,
+        };
+        use rustok_commerce::{
+            graphql::{CommerceMutation, CommerceQuery},
+            graphql_runtime::attach_schema_data,
+        };
+        let host = self
+            .compose(buyer)
+            .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(CommercePolicy(
+                self.tenant.id,
+            ))));
+        let events = host.shared_get::<TransactionalEventBus>().unwrap();
+        let inputs = GraphqlRuntimeInputs::new(host);
+        let mounted = attach_schema_data(&inputs).unwrap();
+        Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(inputs)
+        .data(mounted)
+        .data(self.db.clone())
+        .data(events)
+        .data(self.tenant.clone())
+        .data(self.auth.clone())
+        .data(RequestContext {
+            tenant_id: self.tenant.id,
+            user_id: Some(self.auth.user_id),
+            channel_id: None,
+            channel_slug: None,
+            channel_resolution_source: None,
+            locale: "en".into(),
+            correlation_id: EXTERNAL_BUYER_TRACE.into(),
+        })
+        .finish()
+    }
 }
 
 #[cfg(not(feature = "mod-customer"))]
@@ -303,51 +354,12 @@ impl rustok_api::module_policy::ModuleEffectivePolicyReader for CommercePolicy {
 #[cfg(not(feature = "mod-customer"))]
 #[tokio::test]
 async fn graphql_storefront_reads_external_buyer_and_keeps_private_reads_closed() {
-    use async_graphql::{EmptySubscription, Schema};
-    use rustok_api::{
-        RequestContext, graphql::GraphqlRuntimeInputs,
-        module_policy::SharedModuleEffectivePolicyReader,
-    };
-    use rustok_commerce::{
-        graphql::{CommerceMutation, CommerceQuery},
-        graphql_runtime::attach_schema_data,
-    };
     use uuid::Uuid;
 
     // No Customer or Order tables: private reads must refuse an unverified
     // identity before trying to access Order storage.
     let fixture = ExternalBuyerFixture::new().await;
-    let schema = |buyer| {
-        let host = fixture
-            .compose(buyer)
-            .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(CommercePolicy(
-                fixture.tenant.id,
-            ))));
-        let events = host.shared_get::<TransactionalEventBus>().unwrap();
-        let inputs = GraphqlRuntimeInputs::new(host);
-        let mounted = attach_schema_data(&inputs).unwrap();
-        Schema::build(
-            CommerceQuery,
-            CommerceMutation::default(),
-            EmptySubscription,
-        )
-        .data(inputs)
-        .data(mounted)
-        .data(fixture.db.clone())
-        .data(events)
-        .data(fixture.tenant.clone())
-        .data(fixture.auth.clone())
-        .data(RequestContext {
-            tenant_id: fixture.tenant.id,
-            user_id: Some(fixture.auth.user_id),
-            channel_id: None,
-            channel_slug: None,
-            channel_resolution_source: None,
-            locale: "en".into(),
-            correlation_id: EXTERNAL_BUYER_TRACE.into(),
-        })
-        .finish()
-    };
+    let schema = |buyer| fixture.graphql(buyer);
     let me = "{ storefrontMe { id email } }";
     let order = format!(
         r#"{{ storefrontOrder(id: "{}") {{ id }} }}"#,
@@ -387,5 +399,133 @@ async fn graphql_storefront_reads_external_buyer_and_keeps_private_reads_closed(
             assert!(!response.to_string().contains(&buyer.email));
             assert!(!response.to_string().contains(&buyer.id.to_string()));
         }
+    }
+}
+
+#[cfg(not(feature = "mod-customer"))]
+#[tokio::test]
+async fn storefront_cart_writes_keep_external_buyer_identity_without_customer_storage() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use rustok_cart::entities::cart;
+    use rustok_tenant::entities::{tenant, tenant_locale, tenant_module};
+    use sea_orm::{ActiveModelTrait, EntityTrait, Schema, Set};
+    use sea_orm_migration::SchemaManager;
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+    use uuid::Uuid;
+
+    async fn post_cart(app: axum::Router) -> (StatusCode, Value) {
+        let response = app
+            .oneshot(
+                Request::post("/store/carts")
+                    .header("X-Correlation-ID", EXTERNAL_BUYER_TRACE)
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(r#"{"currency_code":"USD"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    let fixture = ExternalBuyerFixture::new().await;
+    let manager = SchemaManager::new(&fixture.db);
+    let sqlite = Schema::new(sea_orm::DbBackend::Sqlite);
+    // Only the participating owner schema is needed for this scenario. There is
+    // no local Customer table or Customer engine.
+    for table in [
+        sqlite.create_table_from_entity(tenant::Entity),
+        sqlite.create_table_from_entity(tenant_module::Entity),
+        sqlite.create_table_from_entity(tenant_locale::Entity),
+    ] {
+        manager.create_table(table).await.unwrap();
+    }
+    for migration in rustok_cart::migrations::migrations() {
+        migration.up(&manager).await.unwrap();
+    }
+    let tenant_id = fixture.tenant.id;
+    let mut tenant_row = tenant::ActiveModel::new(&fixture.tenant.name, &fixture.tenant.slug);
+    tenant_row.id = Set(tenant_id);
+    tenant_row.insert(&fixture.db).await.unwrap();
+    let now = chrono::Utc::now().fixed_offset();
+    tenant_locale::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        tenant_id: Set(tenant_id),
+        locale: Set("en".into()),
+        name: Set("English".into()),
+        native_name: Set("English".into()),
+        is_default: Set(true),
+        is_enabled: Set(true),
+        fallback_locale: Set(None),
+        policy_revision: Set(0),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(&fixture.db)
+    .await
+    .unwrap();
+    for slug in ["cart", "commerce"] {
+        tenant_module::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(tenant_id),
+            module_slug: Set(slug.into()),
+            enabled: Set(Some(true)),
+            settings: Set(json!({})),
+            created_at: Set(now),
+            updated_at: Set(now),
+        }
+        .insert(&fixture.db)
+        .await
+        .unwrap();
+    }
+
+    let mutation = r#"mutation { createStorefrontCart(input: { currencyCode: "USD" }) { cart { id customerId } } }"#;
+    let buyer = fixture.buyer();
+    let (status, rest) = post_cart(fixture.rest(Some(buyer.clone()))).await;
+    assert_eq!(status, StatusCode::CREATED, "{rest}");
+    assert_eq!(rest["cart"]["customer_id"], buyer.id.to_string());
+    let response = fixture.graphql(Some(buyer.clone())).execute(mutation).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let graphql = response.data.into_json().unwrap();
+    assert_eq!(
+        graphql["createStorefrontCart"]["cart"]["customerId"],
+        buyer.id.to_string()
+    );
+
+    for (owner, status, code) in [
+        (
+            None,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "CUSTOMER_TEMPORARILY_UNAVAILABLE",
+        ),
+        (
+            Some(CustomerResponse {
+                user_id: Some(Uuid::new_v4()),
+                ..buyer.clone()
+            }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "CUSTOMER_OPERATION_FAILED",
+        ),
+    ] {
+        let (actual_status, body) = post_cart(fixture.rest(owner.clone())).await;
+        assert_eq!(actual_status, status, "{body}");
+        let gql = serde_json::to_value(fixture.graphql(owner).execute(mutation).await).unwrap();
+        assert_eq!(gql["errors"][0]["extensions"]["code"], code, "{gql}");
+    }
+
+    let stored = cart::Entity::find().all(&fixture.db).await.unwrap();
+    assert_eq!(
+        stored.len(),
+        2,
+        "refused requests must not write or fall back to guest"
+    );
+    for row in stored {
+        assert_eq!(row.tenant_id, tenant_id);
+        assert_eq!(row.customer_id, Some(buyer.id));
     }
 }
