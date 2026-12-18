@@ -41,6 +41,8 @@ mod support;
 
 #[path = "fulfillment_read_port_failure_contract/checkout_compensation_host.rs"]
 mod checkout_compensation_host;
+#[path = "fulfillment_read_port_failure_contract/fulfillment_buyer_migration.rs"]
+mod fulfillment_buyer_migration;
 
 type CommerceSchema = Schema<CommerceQuery, CommerceMutation, EmptySubscription>;
 
@@ -4197,7 +4199,7 @@ async fn storefront_rest_uses_selected_customer_for_identity_and_does_not_fall_b
 }
 
 #[tokio::test]
-async fn embedded_fulfillment_rejects_a_customer_known_only_to_the_selected_reader() {
+async fn embedded_fulfillment_buyer_moves_from_local_customer_to_the_order() {
     use rustok_customer::{CustomerService, dto::CreateCustomerInput};
     use rustok_customer_ports::CustomerReadPort;
     use rustok_fulfillment::{FulfillmentError, dto::CreateFulfillmentInput};
@@ -4262,8 +4264,8 @@ async fn embedded_fulfillment_rejects_a_customer_known_only_to_the_selected_read
     assert_eq!(buyer["id"], external_id.to_string());
 
     let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
-    let fulfillment = rustok_fulfillment::services::FulfillmentService::new(db);
-    for (customer_id, stored) in [(external_id, false), (local.id, true)] {
+    let fulfillment = rustok_fulfillment::services::FulfillmentService::new(db.clone());
+    for (customer_id, stored) in [(local.id, true), (external_id, false)] {
         let order = orders
             .create_order(
                 tenant_id,
@@ -4291,19 +4293,17 @@ async fn embedded_fulfillment_rejects_a_customer_known_only_to_the_selected_read
             )
             .await
             .unwrap();
+        let input = CreateFulfillmentInput {
+            order_id: order.id,
+            shipping_option_id: None,
+            customer_id: Some(customer_id),
+            carrier: None,
+            tracking_number: None,
+            items: None,
+            metadata: json!({}),
+        };
         let result = fulfillment
-            .create_fulfillment(
-                tenant_id,
-                CreateFulfillmentInput {
-                    order_id: order.id,
-                    shipping_option_id: None,
-                    customer_id: Some(customer_id),
-                    carrier: None,
-                    tracking_number: None,
-                    items: None,
-                    metadata: json!({}),
-                },
-            )
+            .create_fulfillment(tenant_id, input.clone())
             .await;
         if stored {
             assert_eq!(result.unwrap().customer_id, Some(customer_id));
@@ -4311,8 +4311,38 @@ async fn embedded_fulfillment_rejects_a_customer_known_only_to_the_selected_read
             assert!(
                 matches!(result, Err(FulfillmentError::Database(ref error))
                     if error.to_string().contains("fulfillment customer tenant mismatch")),
-                "the storage guard must reject the external-only identity: {result:?}"
+                "the historical guard must reject the external-only identity: {result:?}"
             );
+            rustok_fulfillment::migrations::migrations()
+                .into_iter()
+                .find(|migration| {
+                    migration.name() == "m20261218_000123_bind_fulfillment_buyer_to_order"
+                })
+                .expect("buyer snapshot migration")
+                .up(&sea_orm_migration::SchemaManager::new(&db))
+                .await
+                .unwrap();
+            let created = fulfillment
+                .create_fulfillment(tenant_id, input.clone())
+                .await
+                .unwrap();
+            assert_eq!(created.customer_id, Some(external_id));
+            for wrong_buyer in [None, Some(local.id)] {
+                let result = fulfillment
+                    .create_fulfillment(
+                        tenant_id,
+                        CreateFulfillmentInput {
+                            customer_id: wrong_buyer,
+                            ..input.clone()
+                        },
+                    )
+                    .await;
+                assert!(
+                    matches!(result, Err(FulfillmentError::Database(ref error))
+                        if error.to_string().contains("fulfillment buyer does not match the order")),
+                    "same-tenant substitution or guest downgrade must fail: {result:?}"
+                );
+            }
         }
     }
 }

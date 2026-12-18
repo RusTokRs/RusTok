@@ -63,3 +63,21 @@ Follow-up:
 - describe the capability slots of the `commerce` family;
 - define how the manifest will select the default provider submodule;
 - prevent direct collapsing of `rustok-commerce-foundation` back into the umbrella crate.
+
+## Embedded Fulfillment buyer binding (2026-12-18)
+
+The buyer of a fulfillment is the buyer recorded by the Order owner, not a
+second identity resolved from a Customer table at shipment time. Commerce
+passes the order snapshot through the owner contract; the embedded storage
+guard checks the existing Order relation on the same database, requiring the
+same tenant and exact buyer (including null only for a guest order). This is a
+relational integrity check, not a new inter-module query API. Order is the
+writer of its buyer identity, and the Order runtime does not offer buyer
+reassignment.
+
+The forward transition leaves historical migrations and rows intact. It
+refuses inconsistent existing rows, replaces rather than weakens the
+fulfillment guard, and retains shipping option, order-line and lifecycle
+checks. Apply it in a maintenance window with writers stopped and a backup;
+rollback is refused while any stored buyer would fail the old Customer guard. This does not remove the historical Customer migration
+dependency or enable a stock server without the embedded Customer schema.

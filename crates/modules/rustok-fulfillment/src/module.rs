@@ -62,6 +62,10 @@ impl MigrationSource for FulfillmentModule {
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
         migrations::FulfillmentMigrationSource.migration_dependencies()
     }
+
+    fn migration_safety_metadata(&self) -> Vec<rustok_core::MigrationSafetyMetadata> {
+        migrations::FulfillmentMigrationSource.migration_safety_metadata()
+    }
 }
 
 #[cfg(test)]

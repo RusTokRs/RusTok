@@ -16,9 +16,15 @@ mod m20260925_000119_type_checkout_fulfillment_identity;
 mod m20261003_000120_create_checkout_identity_anchor;
 mod m20261101_000121_enforce_provider_effect_admission;
 mod m20261209_000122_order_shipping_option_translation_change_commits;
+mod m20261218_000123_bind_fulfillment_buyer_to_order;
 
-use rustok_core::MigrationDependencyDescriptor;
+use rustok_core::{
+    MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
+    MigrationSafetyMetadata,
+};
 use sea_orm_migration::MigrationTrait;
+
+const BIND_FULFILLMENT_BUYER: &str = "m20261218_000123_bind_fulfillment_buyer_to_order";
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
@@ -40,11 +46,16 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261003_000120_create_checkout_identity_anchor::Migration),
         Box::new(m20261101_000121_enforce_provider_effect_admission::Migration),
         Box::new(m20261209_000122_order_shipping_option_translation_change_commits::Migration),
+        Box::new(m20261218_000123_bind_fulfillment_buyer_to_order::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            BIND_FULFILLMENT_BUYER,
+            vec!["m20260713_000109_enforce_fulfillment_integrity"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261209_000122_order_shipping_option_translation_change_commits",
             vec!["m20260912_000118_add_shipping_option_translation_change_journal"],
@@ -103,5 +114,13 @@ impl rustok_core::MigrationSource for FulfillmentMigrationSource {
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
         self::migration_dependencies()
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
+        vec![MigrationSafetyMetadata::new(
+            BIND_FULFILLMENT_BUYER,
+            MigrationSafetyClass::MaintenanceOnly,
+            MigrationPhaseConstraint::MaintenanceWindow,
+        )]
     }
 }

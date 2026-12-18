@@ -70,14 +70,15 @@ the default Commerce installation independent of the embedded Customer schema:
 - Commerce module metadata still requires `customer`; server and Distribution
   `mod-commerce` enable `mod-customer`, and `checkout-schema` pulls in
   `customer-schema`.
-- Embedded Fulfillment's ownership migration
-  [`m20260713_000109_enforce_fulfillment_integrity`](../../rustok-fulfillment/src/migrations/m20260713_000109_enforce_fulfillment_integrity.rs)
-  checks a non-null fulfillment `customer_id` in the local `customers` table
-  on PostgreSQL and SQLite. A record returned by the selected read port may
-  pass storefront admission but still be absent from that table.
-- The checkout replacement gate is an owner-authored, tenant-scoped proof of
-  the order's buyer, including rejection of a different buyer from the same
-  tenant. Do not remove the storage guard or the schema dependency until a
-  replacement preserves insert/update safety, guest behavior, and replay.
-  Then verify a normal server with no embedded Customer and no `customers`
-  table, not merely a provider override on the default installation.
+- The historical Fulfillment guard
+  [checked every non-null buyer against `customers`](../../rustok-fulfillment/src/migrations/m20260713_000109_enforce_fulfillment_integrity.rs).
+  The [forward migration](../../rustok-fulfillment/src/migrations/m20261218_000123_bind_fulfillment_buyer_to_order.rs)
+  checks the buyer on the Order snapshot instead: both tenant and buyer must
+  match, and a null buyer is allowed only for a guest order. An existing
+  inconsistent fulfillment stops the migration; it is not rewritten.
+- Install the forward migration during a maintenance window with writers
+  stopped and a backup. The old guard remains in effect until the migration
+  commits. No default module features or schema dependencies were removed.
+- Before declaring Customer optional, verify a normal server with no embedded
+  Customer and no `customers` table from installation through checkout and
+  replay, not merely a provider override on the default installation.
