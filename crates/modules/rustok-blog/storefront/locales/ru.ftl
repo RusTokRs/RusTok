@@ -32,6 +32,7 @@ blog-list-noExcerpt = Анонс пока не задан.
 blog-list-open = Открыть
 blog-list-title = Опубликованные посты
 blog-list-total = всего
+blog-posts-pages = Страницы архива
 blog-posts-firstPage = Вернуться на первую страницу
 blog-posts-nextPage = Вперёд
 blog-posts-previousPage = Назад

@@ -464,6 +464,8 @@ opens its standard archive. The category labels on editorial cards also open
 the matching archive for each article. The embedded and standalone search forms still
 search the whole Blog. From an article, **Back to all articles** opens the
 archive on the locale's configured Blog index. Article URLs stay unchanged.
+Archive links retain the archive when readers clear filters, return to the
+first page, or select the default layout again.
 In **Blog categories
 settings**, choose **All levels** (the default for existing pages) or
 **Top-level only**. Publish the page to apply the inspector settings. The

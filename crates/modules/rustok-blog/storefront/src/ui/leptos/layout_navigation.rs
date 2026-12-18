@@ -32,8 +32,9 @@ pub(super) fn LayoutNavigation(current: BlogLayout, is_article: bool) -> impl In
         <nav aria-label=t(locale.as_deref(), "blog.layout.label", "Blog layout") class="flex flex-wrap gap-2">
             {options.iter().map(|&layout| {
                 let (key, fallback) = layout.label();
+                let href = if is_article { state.href(layout) } else { state.archive_href(layout) };
                 view! {
-                    <a href=state.href(layout)
+                    <a href=href
                         aria-current=(layout == current).then_some("true")
                         class=if layout == current {
                             "rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground"

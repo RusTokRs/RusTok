@@ -35,7 +35,7 @@ import {
   type BlogPostSummary,
   parseSearchPage,
   parseBlogListingLayout,
-  blogLayoutHref,
+  blogArchiveHref,
 } from "@rustok/blog-frontend";
 
 import { sectionIndexHref, type SectionQuery } from "./routes";
@@ -185,7 +185,7 @@ async function BlogArchive({
           .then(({ items }) => items, () => null);
 
   const searchPageHref = (page: number) => {
-    return blogLayoutHref(indexHref, {
+    return blogArchiveHref(indexHref, {
       q: searchQuery,
       category: selectedCategory,
       tag: selectedTag,

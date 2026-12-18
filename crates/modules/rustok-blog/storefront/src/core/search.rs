@@ -1,28 +1,21 @@
 use crate::core::BlogStorefrontFetchRequest;
 use crate::model::{BlogPostAuthorProfile, BlogPostList, BlogPostListItem};
 use rustok_search_storefront::model::{SearchPreviewFilters, SearchPreviewPayload};
-use rustok_ui_core::UiRouteQueryIntent;
 
 pub const BLOG_SEARCH_PAGE_SIZE: usize = 9;
 const MAX_SEARCH_PAGE: usize = 100;
 
 pub struct SearchPageView {
-    pub previous: Option<UiRouteQueryIntent>,
-    pub next: Option<UiRouteQueryIntent>,
+    pub previous: Option<usize>,
+    pub next: Option<usize>,
 }
 
 pub fn search_page_view(page: usize, total: u64) -> SearchPageView {
     let page = page.clamp(1, MAX_SEARCH_PAGE);
     SearchPageView {
-        previous: (page > 1).then(|| {
-            if page == 2 {
-                UiRouteQueryIntent::clear("page")
-            } else {
-                UiRouteQueryIntent::replace("page", (page - 1).to_string())
-            }
-        }),
+        previous: (page > 1).then_some(page - 1),
         next: (page < MAX_SEARCH_PAGE && ((page * BLOG_SEARCH_PAGE_SIZE) as u64) < total)
-            .then(|| UiRouteQueryIntent::replace("page", (page + 1).to_string())),
+            .then_some(page + 1),
     }
 }
 
@@ -218,14 +211,8 @@ mod request_tests {
     fn search_navigation_obeys_the_same_bounds_as_request_preparation() {
         assert!(search_page_view(0, 0).previous.is_none());
         assert!(search_page_view(1, 9).next.is_none());
-        assert_eq!(
-            search_page_view(2, 19).previous,
-            Some(UiRouteQueryIntent::clear("page"))
-        );
-        assert_eq!(
-            search_page_view(2, 19).next,
-            Some(UiRouteQueryIntent::replace("page", "3"))
-        );
+        assert_eq!(search_page_view(2, 19).previous, Some(1));
+        assert_eq!(search_page_view(2, 19).next, Some(3));
         assert!(search_page_view(100, u64::MAX).next.is_none());
         assert!(search_page_view(usize::MAX, u64::MAX).next.is_none());
     }

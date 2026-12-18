@@ -30,6 +30,7 @@ blog-list-noExcerpt = No excerpt yet.
 blog-list-open = Open
 blog-list-title = Published posts
 blog-list-total = total
+blog-posts-pages = Archive pages
 blog-posts-firstPage = Back to the first page
 blog-posts-nextPage = Next page
 blog-posts-previousPage = Previous

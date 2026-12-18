@@ -65,4 +65,4 @@ registerStorefrontModule({
 });
 
 export { blogFeedHref } from "./utils/feed";
-export { blogLayoutHref, parseBlogListingLayout, parseBlogArticleLayout, type BlogListingLayout } from "./utils/layout";
+export { blogArchiveHref, blogLayoutHref, parseBlogListingLayout, parseBlogArticleLayout, type BlogListingLayout } from "./utils/layout";

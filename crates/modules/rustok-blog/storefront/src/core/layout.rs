@@ -81,6 +81,16 @@ pub struct BlogLayoutQuery<'a> {
 }
 
 impl BlogLayoutQuery<'_> {
+    /// Listing navigation must stay in the archive even with no other query.
+    pub fn archive_href(&self, layout: BlogLayout) -> String {
+        let listing = self.href(layout);
+        if listing == "?" {
+            "?view=archive".to_string()
+        } else {
+            format!("?view=archive&{}", listing.trim_start_matches('?'))
+        }
+    }
+
     pub fn href(&self, layout: BlogLayout) -> String {
         let mut href = filter_query_href(self.slug, self.tag, self.category, self.search);
         for (key, value) in [
@@ -123,6 +133,18 @@ mod tests {
             BlogLayout::from_query(Some("sidebar-left"), false),
             BlogLayout::SidebarLeft
         );
+    }
+
+    #[test]
+    fn archive_links_keep_the_archive_when_clearing_the_last_filter_or_cursor() {
+        let cleared = BlogLayoutQuery::default();
+        assert_eq!(cleared.archive_href(BlogLayout::Grid), "?view=archive");
+        let state = BlogLayoutQuery { search: Some("Rust & web"), search_page: Some("2"), ..cleared };
+        assert_eq!(
+            state.archive_href(BlogLayout::Compact),
+            "?view=archive&q=Rust%20%26%20web&layout=compact&page=2"
+        );
+        assert_eq!(BlogLayoutQuery::default().href(BlogLayout::Sidebar), "?");
     }
 
     #[test]

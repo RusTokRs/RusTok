@@ -42,8 +42,15 @@ export function blogLayoutHref(
   return query ? base + '?' + query : base;
 }
 
+export function blogArchiveHref(
+  base: string,
+  state: Record<string, string | number | null | undefined> & { view?: never } = {},
+): string {
+  return blogLayoutHref(base, { view: "archive", ...state });
+}
+
 export function blogCategoryArchiveHref(base: string, categoryId: string): string {
-  return blogLayoutHref(base, { view: "archive", category: categoryId });
+  return blogArchiveHref(base, { category: categoryId });
 }
 
 /** An archive link must match the marker and an article admitted by the public feed. */

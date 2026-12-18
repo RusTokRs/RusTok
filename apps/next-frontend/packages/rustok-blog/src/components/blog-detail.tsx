@@ -18,7 +18,7 @@ import type { BlogPostDetail, BlogPostSummary } from "../api/posts";
 import { AuthorBioCard } from "./author-card";
 import { AuthorMiniBadge } from "./author-mini-badge";
 import { LayoutNavigation } from "./layout-navigation";
-import { BLOG_ARTICLE_LAYOUTS, blogCategoryArchiveHref, blogLayoutHref, type BlogArticleLayout } from "../utils/layout";
+import { BLOG_ARTICLE_LAYOUTS, blogArchiveHref, blogCategoryArchiveHref, blogLayoutHref, type BlogArticleLayout } from "../utils/layout";
 import { BlogCommentsSection } from "./blog-comments-section";
 import { BlogShareButtons } from "./blog-share-buttons";
 import { BlogTableOfContents } from "./blog-toc";
@@ -107,7 +107,7 @@ export async function BlogPostDetailView({
         {/* Navigation Breadcrumb */}
         <div>
           <Link
-            href={blogLayoutHref(indexHref, { view: "archive" })}
+            href={blogArchiveHref(indexHref)}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -162,7 +162,7 @@ export async function BlogPostDetailView({
                 {post.tags.map((tag) => (
                   <Link
                     key={tag}
-                    href={blogLayoutHref(indexHref, { view: "archive", tag })}
+                    href={blogArchiveHref(indexHref, { tag })}
                     className="rounded-full bg-primary/10 px-2.5 py-0.5 font-medium text-primary hover:bg-primary/20 transition text-[11px]"
                   >
                     #{tag}
@@ -277,12 +277,13 @@ export async function BlogPostDetailView({
           {hasSidebar && (
             <aside className="min-w-0 space-y-5 lg:col-span-4">
               <form method="GET" action={indexHref}>
+                <input type="hidden" name="view" value="archive" />
                 <input type="hidden" name="layout" value="sidebar-right" />
                 <input type="search" name="q" aria-label={t('listing.search')}
                   placeholder={t('listing.search')} className="w-full rounded-xl border border-border bg-card px-3 py-2 text-sm" />
               </form>
               {post.categoryId && post.categoryName && (
-                <Link href={blogLayoutHref(indexHref, { view: "archive", category: post.categoryId, layout: "sidebar-right" })}
+                <Link href={blogArchiveHref(indexHref, { category: post.categoryId, layout: "sidebar-right" })}
                   className="inline-flex rounded-full bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground">
                   {post.categoryName}
                 </Link>
