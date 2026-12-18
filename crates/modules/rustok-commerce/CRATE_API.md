@@ -288,6 +288,12 @@ not substitute an embedded Order if the selected owner refuses.
 
 ## Shipping option read projections
 
+The server uses the shipping option and Fulfillment lifecycle read runtimes
+registered by module extensions before checking its shared bindings. Only
+when neither source supplies a runtime does the server select the built-in
+reader. The selected binding is published to both the server and host
+contexts; a module does not need to alter Commerce to supply its readers.
+
 Commerce admission checks the tenant and identity of projections returned by
 the host-selected shipping option reader. A single read must return the exact
 requested option for the admitted tenant. Storefront and administrative lists

@@ -259,16 +259,13 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
     let host = {
-        let runtime = server
-            .shared_get::<rustok_commerce::graphql_runtime::CommerceShippingOptionReadRuntime>()
-            .unwrap_or_else(|| {
-                let runtime =
-                    rustok_commerce::graphql_runtime::CommerceShippingOptionReadRuntime::in_process(
-                        server.db_clone(),
-                    );
-                server.shared_insert(runtime.clone());
-                runtime
-            });
+        use rustok_commerce::graphql_runtime::CommerceShippingOptionReadRuntime;
+
+        let runtime = host
+            .shared_get::<CommerceShippingOptionReadRuntime>()
+            .or_else(|| server.shared_get::<CommerceShippingOptionReadRuntime>())
+            .unwrap_or_else(|| CommerceShippingOptionReadRuntime::in_process(server.db_clone()));
+        server.shared_insert(runtime.clone());
         host.with_shared_value(runtime)
     };
 
@@ -288,15 +285,13 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
     let host = {
-        let runtime = server
-            .shared_get::<rustok_commerce::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime>()
-            .unwrap_or_else(|| {
-                let runtime = rustok_commerce::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime::in_process(
-                    server.db_clone(),
-                );
-                server.shared_insert(runtime.clone());
-                runtime
-            });
+        use rustok_commerce::graphql_runtime::CommerceFulfillmentLifecycleReadRuntime;
+
+        let runtime = host
+            .shared_get::<CommerceFulfillmentLifecycleReadRuntime>()
+            .or_else(|| server.shared_get::<CommerceFulfillmentLifecycleReadRuntime>())
+            .unwrap_or_else(|| CommerceFulfillmentLifecycleReadRuntime::in_process(server.db_clone()));
+        server.shared_insert(runtime.clone());
         host.with_shared_value(runtime)
     };
 

@@ -138,6 +138,26 @@ for (const source of [
   }
 }
 
+for (const runtime of [
+  'CommerceShippingOptionReadRuntime',
+  'CommerceFulfillmentLifecycleReadRuntime',
+]) {
+  const selection = between(
+    serverRuntime,
+    `use rustok_commerce::graphql_runtime::${runtime};`,
+    '\n    };',
+    `${runtime} selection`,
+  );
+  const host = selection.indexOf(`let runtime = host\n            .shared_get::<${runtime}>()`);
+  const server = selection.indexOf(`server.shared_get::<${runtime}>()`);
+  const builtin = selection.indexOf(`${runtime}::in_process(`);
+  if (!(host >= 0 && host < server && server < builtin)) {
+    failures.push(`${runtime}: expected host extension, then server binding, then built-in`);
+  }
+  requireText(selection, 'server.shared_insert(runtime.clone());', `${runtime} server publication`);
+  requireText(selection, 'host.with_shared_value(runtime)', `${runtime} host publication`);
+}
+
 for (const [source, value, label] of [
   [serverRuntime, 'CommerceShippingOptionReadRuntime::in_process(', 'host read runtime factory'],
   [serverRuntime, 'host.with_shared_value(runtime)', 'host read runtime attachment'],
@@ -151,10 +171,11 @@ for (const [source, value, label] of [
   [httpRuntime, 'shipping_option_read_runtime: crate::graphql_runtime::CommerceShippingOptionReadRuntime', 'HTTP runtime field'],
   [httpRuntime, 'shipping_option_read_port(', 'HTTP storefront getter'],
   [httpRuntime, 'shipping_option_admin_read_port(', 'HTTP admin getter'],
+  [httpRuntime, 'Commerce HTTP routes require {0} in HostRuntimeContext', 'HTTP fail-closed error'],
   [
     httpRuntime,
-    'Commerce HTTP routes require CommerceShippingOptionReadRuntime in HostRuntimeContext',
-    'HTTP fail-closed host requirement',
+    '.shared_get::<crate::graphql_runtime::CommerceShippingOptionReadRuntime>()',
+    'HTTP selected shipping read binding',
   ],
 ]) {
   requireText(source, value, label);
