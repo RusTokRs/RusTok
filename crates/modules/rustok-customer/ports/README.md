@@ -25,9 +25,13 @@ cargo test --locked -p rustok-server --no-default-features \
 
 The Commerce checkout regression removes the Customer table from a disposable
 fixture and selects an external buyer reader. It completes checkout with the
-manual payment fixture, then checks the order and payment buyer IDs and the
-same-key replay. It does not call a live payment provider or carrier.
+manual payment fixture, then checks the order and payment buyer IDs. Same-key
+replay returns 404 if the reader maps the user to another buyer and 503 if it
+is unavailable; neither response exposes the stored order or payment. Once
+the original buyer is confirmed again, replay returns the same order and
+payment without changing them or the checkout journal. The test does not call
+a live payment provider or carrier.
 
 ```sh
-cargo test --locked -p rustok-commerce --lib store_checkout_keeps_external_customer_on_order_and_replay
+cargo test --locked -p rustok-commerce --lib store_checkout_revalidates_external_customer_on_replay
 ```

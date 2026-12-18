@@ -1437,7 +1437,7 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
 #[derive(Clone)]
 struct CheckoutCustomerReader {
     buyer: rustok_customer_ports::CustomerResponse,
-    reads: Arc<std::sync::atomic::AtomicUsize>,
+    current_id: Arc<std::sync::Mutex<Option<Uuid>>>,
 }
 
 #[async_trait::async_trait]
@@ -1458,8 +1458,13 @@ impl rustok_customer_ports::CustomerReadPort for CheckoutCustomerReader {
         assert_eq!(context.tenant_id, self.buyer.tenant_id.to_string());
         assert_eq!(context.actor.id, request.user_id.to_string());
         assert_eq!(Some(request.user_id), self.buyer.user_id);
-        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(self.buyer.clone())
+        let id = (*self.current_id.lock().unwrap()).ok_or_else(|| {
+            rustok_api::PortError::unavailable("customer.owner_unavailable", "Reader offline")
+        })?;
+        Ok(rustok_customer_ports::CustomerResponse {
+            id,
+            ..self.buyer.clone()
+        })
     }
 
     async fn list_customer_projections(
@@ -1485,7 +1490,7 @@ async fn store_order_transport_returns_customer_owned_order_after_checkout() {
 }
 
 #[tokio::test]
-async fn store_checkout_keeps_external_customer_on_order_and_replay() {
+async fn store_checkout_revalidates_external_customer_on_replay() {
     assert_store_order_customer_after_checkout(true).await;
 }
 
@@ -1515,9 +1520,10 @@ async fn assert_store_order_customer_after_checkout(external: bool) {
     };
     let reader = external.then(|| {
         let now = chrono::Utc::now();
+        let id = Uuid::new_v4();
         CheckoutCustomerReader {
             buyer: rustok_customer_ports::CustomerResponse {
-                id: Uuid::new_v4(),
+                id,
                 tenant_id,
                 user_id: Some(actor_id),
                 email: "customer@example.com".into(),
@@ -1529,7 +1535,7 @@ async fn assert_store_order_customer_after_checkout(external: bool) {
                 created_at: now,
                 updated_at: now,
             },
-            reads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            current_id: Arc::new(std::sync::Mutex::new(Some(id))),
         }
     });
     let customer_id = if let Some(reader) = &reader {
@@ -1702,7 +1708,43 @@ async fn assert_store_order_customer_after_checkout(external: bool) {
         json!(customer_id),
     );
     if let Some(reader) = &reader {
-        use sea_orm::{EntityTrait, PaginatorTrait};
+        use crate::entities::checkout_operation;
+        use rustok_order::entities::order;
+        use rustok_payment::entities::payment_collection;
+        use sea_orm::EntityTrait;
+
+        let orders = order::Entity::find().all(&db).await.unwrap();
+        let payments = payment_collection::Entity::find().all(&db).await.unwrap();
+        let operations = checkout_operation::Entity::find().all(&db).await.unwrap();
+        assert_eq!(orders.len(), 1);
+        assert_eq!(payments.len(), 1);
+        assert_eq!(operations.len(), 1);
+
+        for (current_id, expected) in [
+            (Some(Uuid::new_v4()), StatusCode::NOT_FOUND),
+            (None, StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            *reader.current_id.lock().unwrap() = current_id;
+            let denied = app.clone().oneshot(complete_request()).await.unwrap();
+            let status = denied.status();
+            let body = to_bytes(denied.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert!(body.get("order").is_none());
+            assert!(body.get("payment_collection").is_none());
+            assert!(
+                !body
+                    .to_string()
+                    .contains(completed["order"]["id"].as_str().unwrap())
+            );
+            assert!(
+                !body
+                    .to_string()
+                    .contains(completed["payment_collection"]["id"].as_str().unwrap())
+            );
+        }
+
+        *reader.current_id.lock().unwrap() = Some(customer_id);
         let replay = app.clone().oneshot(complete_request()).await.unwrap();
         let replay_status = replay.status();
         let replay: serde_json::Value =
@@ -1715,15 +1757,15 @@ async fn assert_store_order_customer_after_checkout(external: bool) {
             replay["payment_collection"]["id"],
             completed["payment_collection"]["id"],
         );
+        assert_eq!(order::Entity::find().all(&db).await.unwrap(), orders);
         assert_eq!(
-            rustok_order::entities::order::Entity::find()
-                .count(&db)
-                .await
-                .unwrap(),
-            1,
-            "replay must not create a second order",
+            payment_collection::Entity::find().all(&db).await.unwrap(),
+            payments
         );
-        assert!(reader.reads.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+        assert_eq!(
+            checkout_operation::Entity::find().all(&db).await.unwrap(),
+            operations
+        );
     }
 
     let order_id = completed["order"]["id"]
