@@ -16,6 +16,13 @@ const STOCKED: i32 = 20;
 pub(super) const CHECKOUT_QUANTITY: i32 = 3;
 const OTHER_QUANTITY: i32 = 2;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StockPhase {
+    Confirmed,
+    CommitWithoutCheckpoint,
+    NeverStarted,
+}
+
 pub(super) async fn prepare_schema(manager: &SchemaManager<'_>) {
     let schema = Schema::new(DatabaseBackend::Postgres);
     manager
@@ -142,6 +149,7 @@ impl StockFixture {
         self,
         fixture: &CompensationFixture,
         line: Uuid,
+        phase: StockPhase,
     ) -> StockRecoveryProof {
         let db = &fixture.db;
         let tenant = fixture.operation.tenant_id;
@@ -171,30 +179,34 @@ impl StockFixture {
             .with_idempotency_key(key)
             .with_deadline(std::time::Duration::from_secs(5))
         };
-        let receipt = port
-            .reserve_inventory_by_identity(
-                context(&plan.external_id).with_causation_id(operation.to_string()),
-                InventoryIdentityReservationRequest {
-                    reservation_id: plan.reservation_id,
-                    external_id: plan.external_id.clone(),
-                    variant_id: self.variant,
-                    quantity: CHECKOUT_QUANTITY,
-                    line_item_id: Some(line),
-                    metadata: json!({
-                        "source": "checkout_operation",
-                        "checkout_operation_id": operation,
-                        "cart_id": fixture.operation.cart_id,
-                        "cart_line_item_id": line,
-                    }),
-                },
-            )
-            .await
-            .unwrap();
-        let recorded = journal
-            .mark_reserved(tenant, plan.reservation_id, receipt.location_id)
-            .await
-            .unwrap();
-        assert!(recorded.order_line_item_id.is_none());
+        if phase != StockPhase::NeverStarted {
+            let receipt = port
+                .reserve_inventory_by_identity(
+                    context(&plan.external_id).with_causation_id(operation.to_string()),
+                    InventoryIdentityReservationRequest {
+                        reservation_id: plan.reservation_id,
+                        external_id: plan.external_id.clone(),
+                        variant_id: self.variant,
+                        quantity: CHECKOUT_QUANTITY,
+                        line_item_id: Some(line),
+                        metadata: json!({
+                            "source": "checkout_operation",
+                            "checkout_operation_id": operation,
+                            "cart_id": fixture.operation.cart_id,
+                            "cart_line_item_id": line,
+                        }),
+                    },
+                )
+                .await
+                .unwrap();
+            if phase == StockPhase::Confirmed {
+                let recorded = journal
+                    .mark_reserved(tenant, plan.reservation_id, receipt.location_id)
+                    .await
+                    .unwrap();
+                assert!(recorded.order_line_item_id.is_none());
+            }
+        }
         let other_id = Uuid::new_v4();
         let other_external_id = format!("unrelated-stock-hold:{other_id}");
         port.reserve_inventory_by_identity(
@@ -218,6 +230,7 @@ impl StockFixture {
         StockRecoveryProof {
             level: self.level,
             reservation: plan.reservation_id,
+            phase,
             other,
         }
     }
@@ -226,11 +239,25 @@ impl StockFixture {
 pub(super) struct StockRecoveryProof {
     level: Uuid,
     reservation: Uuid,
+    phase: StockPhase,
     other: reservation_item::Model,
 }
 
 impl StockRecoveryProof {
     pub(super) async fn assert(&self, fixture: &CompensationFixture, released: bool) {
+        self.assert_state(fixture, released, released).await;
+    }
+
+    pub(super) async fn assert_uncheckpointed_release(&self, fixture: &CompensationFixture) {
+        self.assert_state(fixture, true, false).await;
+    }
+
+    async fn assert_state(
+        &self,
+        fixture: &CompensationFixture,
+        released: bool,
+        journal_released: bool,
+    ) {
         let db = &fixture.db;
         let level = inventory_level::Entity::find_by_id(self.level)
             .one(db)
@@ -238,20 +265,26 @@ impl StockRecoveryProof {
             .unwrap()
             .unwrap();
         assert_eq!(level.stocked_quantity, STOCKED);
+        let acquired = self.phase != StockPhase::NeverStarted;
+        let held = acquired && !released;
         assert_eq!(
             level.reserved_quantity,
-            OTHER_QUANTITY + if released { 0 } else { CHECKOUT_QUANTITY }
+            OTHER_QUANTITY + if held { CHECKOUT_QUANTITY } else { 0 }
         );
         let actual = reservation_item::Entity::find_by_id(self.reservation)
             .one(db)
             .await
-            .unwrap()
             .unwrap();
-        assert_eq!(
-            actual.quantity,
-            if released { 0 } else { CHECKOUT_QUANTITY }
-        );
-        assert_eq!(actual.deleted_at.is_some(), released);
+        if acquired {
+            let actual = actual.expect("Inventory kept the original reservation identity");
+            assert_eq!(
+                actual.quantity,
+                if released { 0 } else { CHECKOUT_QUANTITY }
+            );
+            assert_eq!(actual.deleted_at.is_some(), released);
+        } else {
+            assert!(actual.is_none());
+        }
         assert_eq!(
             reservation_item::Entity::find_by_id(self.other.id)
                 .one(db)
@@ -264,8 +297,15 @@ impl StockRecoveryProof {
             .get(fixture.operation.tenant_id, self.reservation)
             .await
             .unwrap();
-        assert_eq!(saved.status, if released { "released" } else { "reserved" });
-        assert_eq!(saved.released_at.is_some(), released);
+        let expected_status = if journal_released {
+            "released"
+        } else if self.phase == StockPhase::Confirmed {
+            "reserved"
+        } else {
+            "planned"
+        };
+        assert_eq!(saved.status, expected_status);
+        assert_eq!(saved.released_at.is_some(), journal_released);
         let event_count = rustok_outbox::SysEvents::find()
             .all(db)
             .await
@@ -276,6 +316,9 @@ impl StockRecoveryProof {
                     && row.event_type == rustok_events::INVENTORY_RESERVATION_CHANGED_EVENT_TYPE
             })
             .count();
-        assert_eq!(event_count, if released { 3 } else { 2 });
+        assert_eq!(
+            event_count,
+            1 + usize::from(acquired) + usize::from(released)
+        );
     }
 }

@@ -282,8 +282,9 @@ impl CheckoutInventoryReservationExecutor {
         Ok(reservations)
     }
 
-    /// Releases only reservations that the inventory owner confirmed. Planned
-    /// rows have no provider side effect and remain as durable retry evidence.
+    /// Releases only reservations whose owner receipt Commerce checkpointed.
+    /// This helper is not terminal compensation: a planned row is not proof
+    /// of no owner effect, so checkout recovery resolves it separately.
     pub async fn release_reserved(
         &self,
         tenant_id: Uuid,

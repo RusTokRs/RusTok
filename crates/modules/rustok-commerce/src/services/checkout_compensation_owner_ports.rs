@@ -389,43 +389,11 @@ impl CheckoutCompensationService {
             .list_by_operation(tenant_id, operation.id)
             .await?;
         for reservation in reservations {
-            match reservation.status.as_str() {
-                status if status == CheckoutInventoryReservationStatus::Planned.as_str() => {}
-                status if status == CheckoutInventoryReservationStatus::Released.as_str() => {}
-                status if status == CheckoutInventoryReservationStatus::Reserved.as_str() => {
-                    let inventory_context =
-                        inventory_context(tenant_id, operation, &reservation, self.port_deadline);
-                    let released = self
-                        .reservation_port
-                        .release_inventory_by_identity(
-                            inventory_context.clone(),
-                            InventoryIdentityReservationReleaseRequest {
-                                reservation_id: reservation.reservation_id,
-                                external_id: reservation.external_id.clone(),
-                            },
-                        )
-                        .await
-                        .map_err(|error| {
-                            owner_boundary_error(
-                                &inventory_context,
-                                INVENTORY_COMPENSATION_OWNER,
-                                INVENTORY_COMPENSATION_OPERATION,
-                                "release_inventory",
-                                error,
-                            )
-                        })?;
-                    if released.reservation_id != reservation.reservation_id
-                        || released.external_id != reservation.external_id
-                        || released.variant_id != reservation.variant_id
-                    {
-                        return Err(CheckoutCompensationError::Conflict(format!(
-                            "inventory release response does not match checkout reservation {}",
-                            reservation.reservation_id
-                        )));
-                    }
-                    self.reservation_journal
-                        .mark_released(tenant_id, reservation.reservation_id)
-                        .await?;
+            let planned = match reservation.status.as_str() {
+                status if status == CheckoutInventoryReservationStatus::Planned.as_str() => true,
+                status if status == CheckoutInventoryReservationStatus::Reserved.as_str() => false,
+                status if status == CheckoutInventoryReservationStatus::Released.as_str() => {
+                    continue;
                 }
                 status if status == CheckoutInventoryReservationStatus::Consumed.as_str() => {
                     return Err(CheckoutCompensationError::ManualReconciliation(format!(
@@ -439,7 +407,71 @@ impl CheckoutCompensationService {
                         reservation.reservation_id
                     )));
                 }
+            };
+            // The owner may have committed after Commerce planned the identity
+            // but before it persisted the receipt. Release the same identity,
+            // never allocate again or substitute a different reservation.
+            let inventory_context =
+                inventory_context(tenant_id, operation, &reservation, self.port_deadline);
+            let released = self
+                .reservation_port
+                .release_inventory_by_identity(
+                    inventory_context.clone(),
+                    InventoryIdentityReservationReleaseRequest {
+                        reservation_id: reservation.reservation_id,
+                        external_id: reservation.external_id.clone(),
+                    },
+                )
+                .await
+                .map_err(|error| {
+                    if planned
+                        && error.kind == PortErrorKind::NotFound
+                        && error.code == "inventory.reservation_not_found"
+                        && !error.retryable
+                    {
+                        // A missing row is only an observation. This port cannot
+                        // fence a late reserve, so it cannot prove the intent closed.
+                        CheckoutCompensationError::ManualReconciliation(
+                            "planned inventory reservation could not be verified at its owner"
+                                .into(),
+                        )
+                    } else {
+                        owner_boundary_error(
+                            &inventory_context,
+                            INVENTORY_COMPENSATION_OWNER,
+                            INVENTORY_COMPENSATION_OPERATION,
+                            "release_inventory",
+                            error,
+                        )
+                    }
+                })?;
+            if released.reservation_id != reservation.reservation_id
+                || released.external_id != reservation.external_id
+                || released.variant_id != reservation.variant_id
+            {
+                return Err(CheckoutCompensationError::Conflict(
+                    "inventory release response does not match checkout reservation".into(),
+                ));
             }
+            if planned {
+                if released.location_id.is_nil()
+                    || (released.released_quantity != 0
+                        && released.released_quantity != reservation.quantity)
+                {
+                    return Err(CheckoutCompensationError::ManualReconciliation(
+                        "inventory release could not verify the original allocation".into(),
+                    ));
+                }
+                // Record the original allocation before the terminal disposition.
+                // If this write or the next fails, the same owner identity can be
+                // released again without changing counters (quantity zero replay).
+                self.reservation_journal
+                    .mark_reserved(tenant_id, reservation.reservation_id, released.location_id)
+                    .await?;
+            }
+            self.reservation_journal
+                .mark_released(tenant_id, reservation.reservation_id)
+                .await?;
         }
         Ok(())
     }

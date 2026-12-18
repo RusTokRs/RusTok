@@ -28,6 +28,20 @@ storefront recovery. No schema change or connector is required. Superseded
 source-review evidence for the former snapshot/release adapters is historical;
 the mounted compensation integration tests exercise the current contract.
 
+### Inventory reservation without a checkpoint
+
+A planned reservation carries the stable Inventory identity, but its status
+does not prove that the Inventory transaction failed to commit. Compensation
+asks the selected owner to release that exact identity. A verified receipt
+recovers the original location and records the release, including a replay
+whose released quantity is zero. It never reserves again.
+
+If the owner reports that this planned identity does not exist, the checkout
+requires manual reconciliation and Cart remains locked. This observation does
+not fence a reserve that may still commit. Provider timeouts and storage
+failures retain the existing retry path. Automatic closure on absence requires
+an Inventory-owned guarantee that the original identity is retired.
+
 ### PostgreSQL regression
 
 The opt-in mounted HTTP test uses PostgreSQL with Cart, Payment, Order, and
