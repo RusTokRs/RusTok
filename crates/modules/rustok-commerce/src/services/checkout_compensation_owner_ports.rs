@@ -1,10 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind};
-use rustok_cart::{
-    CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest, CartResponse,
-    CartStatus,
-};
+use rustok_cart::{CartService, CartStatus};
 use rustok_inventory::{
     InventoryIdentityReservationReleaseRequest, InventoryReservationIdentityPort,
 };
@@ -15,7 +12,7 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_payment::{
     CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest, PaymentCollectionStatusKind,
 };
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, TransactionTrait};
 use serde_json::json;
 use thiserror::Error;
 use uuid::Uuid;
@@ -37,8 +34,6 @@ const CART_COMPENSATION_OWNER: &str = "rustok_cart";
 const PAYMENT_COMPENSATION_OPERATION: &str = "compensate_checkout_payment";
 const ORDER_COMPENSATION_OPERATION: &str = "compensate_checkout_order";
 const INVENTORY_COMPENSATION_OPERATION: &str = "release_inventory_by_identity";
-const CART_SNAPSHOT_OPERATION: &str = "read_cart_checkout_snapshot";
-const CART_RELEASE_OPERATION: &str = "release_cart_checkout";
 const ORDER_MANUAL_RECONCILIATION_CODE: &str = "order.checkout_compensation_manual_reconciliation";
 const PAYMENT_MANUAL_RECONCILIATION_CODE: &str =
     "payment.checkout_compensation_manual_reconciliation";
@@ -76,7 +71,6 @@ pub struct CheckoutCompensationService {
     operation_journal: CheckoutOperationJournal,
     reservation_journal: CheckoutInventoryReservationJournal,
     reservation_port: Arc<dyn InventoryReservationIdentityPort>,
-    cart_port: Arc<dyn CartCheckoutPort>,
     order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
     payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
     lease_seconds: i64,
@@ -88,8 +82,7 @@ impl CheckoutCompensationService {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
-        cart_port: Arc<dyn CartCheckoutPort>,
-        order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
+            order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
         payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
     ) -> Self {
         Self {
@@ -97,7 +90,6 @@ impl CheckoutCompensationService {
             operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
             reservation_journal: CheckoutInventoryReservationJournal::new(db.clone()),
             reservation_port,
-            cart_port,
             order_compensation_port,
             payment_compensation_port,
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
@@ -182,15 +174,18 @@ impl CheckoutCompensationService {
             )));
         };
 
-        let result = self
+        let result = match self
             .compensate_claimed(order_port, payment_port, tenant_id, actor_id, &operation)
-            .await;
+            .await
+        {
+            Ok(()) => {
+                self.finish_compensation(tenant_id, operation.id, &lease_owner)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
         match result {
-            Ok(()) => self
-                .operation_journal
-                .mark_compensated(tenant_id, operation.id, lease_owner)
-                .await
-                .map_err(Into::into),
+            Ok(operation) => Ok(operation),
             Err(compensation) => {
                 let code = compensation_error_code(&compensation);
                 let message = compensation.to_string();
@@ -260,7 +255,6 @@ impl CheckoutCompensationService {
         // identities and must be released directly.
         self.release_remaining_reservations(tenant_id, operation)
             .await?;
-        self.release_cart(tenant_id, operation).await?;
         Ok(())
     }
 
@@ -450,86 +444,73 @@ impl CheckoutCompensationService {
         Ok(())
     }
 
-    async fn release_cart(
+    async fn finish_compensation(
         &self,
         tenant_id: Uuid,
-        operation: &checkout_operation::Model,
-    ) -> CheckoutCompensationResult<()> {
-        let cart_read_context =
-            cart_context(tenant_id, operation, self.port_deadline, "read", false);
-        let current = self
-            .cart_port
-            .read_cart_checkout_snapshot(
-                cart_read_context.clone(),
-                CartCheckoutSnapshotRequest {
-                    cart_id: operation.cart_id,
-                    locale: None,
-                },
-            )
+        operation_id: Uuid,
+        lease_owner: &str,
+    ) -> CheckoutCompensationResult<checkout_operation::Model> {
+        let txn = self
+            .owner_db
+            .begin()
             .await
-            .map_err(|error| {
-                owner_boundary_error(
-                    &cart_read_context,
-                    CART_COMPENSATION_OWNER,
-                    CART_SNAPSHOT_OPERATION,
-                    "read_cart",
-                    error,
-                )
-            })?;
-        match cart_status(&current)? {
-            CartStatus::CheckingOut => {
-                let cart_release_context =
-                    cart_context(tenant_id, operation, self.port_deadline, "release", true);
-                let released = self
-                    .cart_port
-                    .release_cart_checkout(
-                        cart_release_context.clone(),
-                        CartCheckoutLifecycleRequest {
-                            cart_id: operation.cart_id,
-                        },
-                    )
-                    .await
-                    .map_err(|error| {
-                        owner_boundary_error(
-                            &cart_release_context,
-                            CART_COMPENSATION_OWNER,
-                            CART_RELEASE_OPERATION,
-                            "release_cart",
-                            error,
-                        )
-                    })?;
-                if cart_status(&released)? != CartStatus::Active {
-                    return Err(CheckoutCompensationError::Conflict(format!(
-                        "cart {} is not active after checkout release",
-                        released.id
-                    )));
-                }
+            .map_err(CheckoutOperationError::from)?;
+        // This CAS fences the lease and obtains the journal row's write lock.
+        // Cart release and settlement commit together; a competing checkout
+        // cannot start in between. Never obtain the cart ID from request data.
+        let operation = self
+            .operation_journal
+            .mark_compensated_in_tx(&txn, tenant_id, operation_id, lease_owner.to_owned())
+            .await?;
+        let previous = match CartService::settle_failed_checkout_in_tx(
+            &txn,
+            operation.tenant_id,
+            operation.cart_id,
+        )
+        .await
+        {
+            Ok(previous) => previous,
+            Err(error) => {
+                let (code, retryable) = match error {
+                    rustok_cart::CartError::Database(_) => {
+                        ("cart.checkout_compensation_storage", true)
+                    }
+                    _ => ("cart.checkout_compensation_rejected", false),
+                };
+                ::tracing::warn!(
+                    owner = CART_COMPENSATION_OWNER,
+                    operation_id = %operation.id,
+                    code,
+                    retryable,
+                    "Cart failed-checkout settlement was rejected",
+                );
+                txn.rollback().await.map_err(CheckoutOperationError::from)?;
+                return Err(CheckoutCompensationError::Boundary {
+                    stage: "release_cart",
+                    code: code.into(),
+                    message: "Checkout cart settlement was not accepted".into(),
+                    retryable,
+                });
             }
-            CartStatus::Active => {}
-            CartStatus::Completed => {
-                return Err(CheckoutCompensationError::ManualReconciliation(format!(
-                    "cart {} is already completed",
-                    current.id
-                )));
+        };
+        let refusal = match previous {
+            Some(CartStatus::CheckingOut | CartStatus::Active) => None,
+            Some(CartStatus::Abandoned) => Some(CheckoutCompensationError::Conflict(
+                "abandoned cart cannot be released".into(),
+            )),
+            Some(CartStatus::Completed) | None => {
+                Some(CheckoutCompensationError::ManualReconciliation(
+                    "cart is completed or has an unknown lifecycle state".into(),
+                ))
             }
-            CartStatus::Abandoned => {
-                return Err(CheckoutCompensationError::Conflict(format!(
-                    "cart {} is abandoned and cannot be released",
-                    current.id
-                )));
-            }
+        };
+        if let Some(error) = refusal {
+            txn.rollback().await.map_err(CheckoutOperationError::from)?;
+            return Err(error);
         }
-        Ok(())
+        txn.commit().await.map_err(CheckoutOperationError::from)?;
+        Ok(operation)
     }
-}
-
-fn cart_status(cart: &CartResponse) -> CheckoutCompensationResult<CartStatus> {
-    cart.lifecycle_status().map_err(|_| {
-        CheckoutCompensationError::ManualReconciliation(format!(
-            "cart {} has an unknown lifecycle state",
-            cart.id
-        ))
-    })
 }
 
 fn inventory_context(
@@ -550,31 +531,6 @@ fn inventory_context(
     .with_causation_id(operation.id.to_string())
     .with_idempotency_key(reservation.external_id.clone())
     .with_deadline(deadline)
-}
-
-fn cart_context(
-    tenant_id: Uuid,
-    operation: &checkout_operation::Model,
-    deadline: Duration,
-    action: &str,
-    write: bool,
-) -> PortContext {
-    let context = PortContext::new(
-        tenant_id.to_string(),
-        PortActor::service("rustok-commerce.checkout-compensation"),
-        PLATFORM_FALLBACK_LOCALE,
-        format!("checkout:{}:compensation:cart:{action}", operation.id),
-    )
-    .with_causation_id(operation.id.to_string())
-    .with_deadline(deadline);
-    if write {
-        context.with_idempotency_key(format!(
-            "checkout:{}:compensation:cart:{action}",
-            operation.id
-        ))
-    } else {
-        context
-    }
 }
 
 fn order_context(

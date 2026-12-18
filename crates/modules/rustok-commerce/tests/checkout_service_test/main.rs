@@ -5,7 +5,7 @@ use rustok_cart::dto::{
     CreateCartInput, SetCartAdjustmentInput, UpdateCartContextInput,
 };
 use rustok_commerce::dto::CompleteCheckoutInput;
-use rustok_commerce::services::{CheckoutError, CheckoutService};
+use rustok_commerce::services::{CheckoutError, CheckoutService, ShippingProfileService};
 use rustok_fulfillment::FulfillmentService;
 use rustok_fulfillment::dto::{CreateShippingOptionInput, ShippingOptionTranslationInput};
 use rustok_inventory::InventoryService;
@@ -18,7 +18,7 @@ use rustok_region::dto::{CreateRegionInput, RegionCountryTaxPolicyInput, RegionT
 use rustok_region::services::RegionService;
 use rustok_test_utils::{db::setup_test_db, mock_transactional_event_bus};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
-use std::str::FromStr;
+use std::{str::FromStr, sync::Arc};
 use uuid::Uuid;
 
 #[path = "../support/mod.rs"]
@@ -31,7 +31,7 @@ pub(crate) async fn setup() -> (
     FulfillmentService,
 ) {
     let db = setup_test_db().await;
-    support::ensure_commerce_schema(&db).await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
     let event_bus = mock_transactional_event_bus();
     (
         db.clone(),
@@ -45,10 +45,44 @@ pub(crate) async fn setup() -> (
                 db.clone(),
                 event_bus.clone(),
             )),
-            std::sync::Arc::new(rustok_product::CatalogService::new(db.clone(), event_bus)),
+            Arc::new(checkout_catalog_fixture(&db)),
         ),
         FulfillmentService::new(db),
     )
+}
+
+fn checkout_catalog_fixture(db: &DatabaseConnection) -> CatalogService {
+    let events = support::outbox_event_bus(db);
+    CatalogService::new(db.clone(), events.clone())
+        .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
+            db.clone(),
+            events.clone(),
+        ))
+        .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+            db.clone(),
+            events,
+        ))
+        .with_shipping_profile_port(Arc::new(ShippingProfileService::new(db.clone())))
+}
+
+async fn create_checkout_shipping_profile(db: &DatabaseConnection, tenant_id: Uuid, slug: &str) {
+    use rustok_commerce::dto::{CreateShippingProfileInput, ShippingProfileTranslationInput};
+
+    ShippingProfileService::new(db.clone())
+        .create_shipping_profile(
+            tenant_id,
+            CreateShippingProfileInput {
+                slug: slug.into(),
+                translations: vec![ShippingProfileTranslationInput {
+                    locale: "en".into(),
+                    name: slug.into(),
+                    description: None,
+                }],
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .expect("shipping profile must be registered for the test tenant");
 }
 
 pub(crate) fn create_product_input() -> CreateProductInput {

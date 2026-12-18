@@ -19,7 +19,6 @@ const mounted = `${facade}\n${retained}`;
 const order = read('crates/modules/rustok-order/src/checkout_compensation.rs');
 const payment = read('crates/modules/rustok-payment/src/checkout_compensation.rs');
 const inventory = read('crates/modules/rustok-inventory/ports/src/lib.rs');
-const cart = read('crates/modules/rustok-cart/src/ports.rs');
 
 requireText(
   services,
@@ -40,23 +39,18 @@ for (const marker of [
   'use super::rustok_payment_shim as rustok_payment;',
   'use super::rustok_order_shim as rustok_order;',
   'use super::rustok_inventory_shim as rustok_inventory;',
-  'use super::rustok_cart_shim as rustok_cart;',
   'wrap_checkout_payment_compensation_port(',
   'wrap_checkout_order_compensation_port(',
   'wrap_inventory_reservation_identity_port(',
-  'wrap_cart_checkout_port(',
 ]) requireText(facade, marker, 'mounted combined compensation facade');
 
 for (const value of [
   'CheckoutOrderCompensationPort',
   'CheckoutPaymentCompensationPort',
   'InventoryReservationIdentityPort',
-  'CartCheckoutPort',
   'compensate_checkout_order(',
   'compensate_checkout_payment(',
   'release_inventory_by_identity(',
-  'read_cart_checkout_snapshot(',
-  'release_cart_checkout(',
   'with_causation_id(',
   'with_idempotency_key(',
   'with_deadline(',
@@ -78,13 +72,12 @@ for (const [source, label, traitName, operations] of [
   [order, 'order owner contract', 'CheckoutOrderCompensationPort', ['compensate_checkout_order']],
   [payment, 'payment owner contract', 'CheckoutPaymentCompensationPort', ['compensate_checkout_payment']],
   [inventory, 'inventory owner contract', 'InventoryReservationIdentityPort', ['release_inventory_by_identity']],
-  [cart, 'cart owner contract', 'CartCheckoutPort', ['read_cart_checkout_snapshot', 'release_cart_checkout']],
 ]) {
   requireText(source, `trait ${traitName}`, label);
   for (const operation of operations) requireText(source, `async fn ${operation}(`, label);
 }
 
-for (const owner of ['rustok_payment', 'rustok_order', 'rustok_inventory', 'rustok_cart']) {
+for (const owner of ['rustok_payment', 'rustok_order', 'rustok_inventory']) {
   const suppressions = facade.match(new RegExp(`\\$owner != "${owner}"`, 'g')) ?? [];
   if (suppressions.length !== 2) {
     failures.push(`expected two compatibility-log suppressions for ${owner}, found ${suppressions.length}`);
@@ -113,7 +106,8 @@ for (const marker of [
   'self.compensate_payment(payment_port, tenant_id, actor_id, operation)',
   'self.compensate_order(order_port, tenant_id, actor_id, operation)',
   'self.release_remaining_reservations(tenant_id, operation)',
-  'self.release_cart(tenant_id, operation)',
+  'self.finish_compensation(tenant_id, operation.id, &lease_owner)',
+  'CartService::settle_failed_checkout_in_tx(',
   'let message = compensation.to_string();',
   'mark_compensation_retryable(',
 ]) requireText(retained, marker, 'retained compensation flow');
@@ -124,4 +118,4 @@ if (failures.length > 0) {
   process.exit(Math.min(failures.length, 255));
 }
 
-console.log('✔ Checkout compensation is mounted through bounded payment, order, inventory, and cart owner adapters');
+console.log('✔ Checkout compensation is mounted through bounded owner adapters and the embedded Cart settlement contract');

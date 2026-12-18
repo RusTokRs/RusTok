@@ -16,8 +16,9 @@ use crate::error::{CartError, CartResult};
 
 use super::CartService;
 use super::helpers::{
-    apply_shipping_selection_patch, load_cart_in_tx, normalize_country_code, normalize_locale_code,
-    recalculate_totals, replace_pricing_adjustments, update_line_item_marketplace_snapshot_in_tx,
+    apply_shipping_selection_patch, load_cart_for_update_in_tx, load_cart_in_tx,
+    normalize_country_code, normalize_locale_code, recalculate_totals, replace_pricing_adjustments,
+    update_line_item_marketplace_snapshot_in_tx,
 };
 
 const CHECKOUT_PRICING_CHANGED_PREFIX: &str = "checkout pricing snapshot changed:";
@@ -214,6 +215,27 @@ impl CartService {
         .await?;
         txn.commit().await?;
         self.get_cart(tenant_id, cart.id).await
+    }
+
+    /// Embedded settlement contract. Only call from the same transaction that
+    /// fences and settles the external checkout for this tenant and cart. This
+    /// is not a storefront or guest-token operation. Returns the prior state;
+    /// only a checking-out cart is changed, and no cart content is returned.
+    pub async fn settle_failed_checkout_in_tx(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        cart_id: Uuid,
+    ) -> CartResult<Option<CartStatus>> {
+        let cart = load_cart_for_update_in_tx(txn, tenant_id, cart_id).await?;
+        let previous = CartStatus::parse(&cart.status);
+        if previous == Some(CartStatus::CheckingOut) {
+            let mut cart: entities::cart::ActiveModel = cart.into();
+            cart.status = Set(CartStatus::Active.as_str().into());
+            cart.completed_at = Set(None);
+            cart.updated_at = Set(Utc::now().fixed_offset());
+            cart.update(txn).await?;
+        }
+        Ok(previous)
     }
 
     pub async fn release_checkout(

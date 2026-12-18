@@ -1494,17 +1494,22 @@ impl CheckoutOperationJournal {
         .await
     }
 
-    pub async fn mark_compensated(
+    /// The returned cart identity belongs to the leased checkout row whose
+    /// settlement was written in this transaction. Commerce uses it to invoke
+    /// Cart's embedded settlement contract before committing the transaction.
+    pub(crate) async fn mark_compensated_in_tx(
         &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         id: Uuid,
-        lease_owner: impl Into<String>,
+        lease_owner: String,
     ) -> CheckoutOperationResult<checkout_operation::Model> {
-        self.mark_terminal(
+        self.mark_terminal_in_tx(
+            txn,
             tenant_id,
             id,
             TerminalTransition {
-                lease_owner: lease_owner.into(),
+                lease_owner,
                 expected_status: CheckoutOperationStatus::Compensating,
                 next_status: CheckoutOperationStatus::Compensated,
                 next_stage: None,
@@ -1852,6 +1857,21 @@ impl CheckoutOperationJournal {
         id: Uuid,
         transition: TerminalTransition,
     ) -> CheckoutOperationResult<checkout_operation::Model> {
+        let txn = self.db.begin().await?;
+        let operation = self
+            .mark_terminal_in_tx(&txn, tenant_id, id, transition)
+            .await?;
+        txn.commit().await?;
+        Ok(operation)
+    }
+
+    async fn mark_terminal_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        id: Uuid,
+        transition: TerminalTransition,
+    ) -> CheckoutOperationResult<checkout_operation::Model> {
         let checked = CheckedTransition::new(transition.expected_status, transition.next_status)?;
         let admission = AdmissionWrite::between(checked.expected, checked.next);
         let lease_owner = normalize_lease_owner(transition.lease_owner)?;
@@ -1918,20 +1938,22 @@ impl CheckoutOperationJournal {
         // The terminal status, the closed admission level and their events are
         // one unit of work: a consumer can never see a completed checkout whose
         // admission still admits extending provider execution.
-        let txn = self.db.begin().await?;
-        let result = update.exec(&txn).await?;
+        let result = update.exec(txn).await?;
         if result.rows_affected == 0 {
-            txn.rollback().await?;
-            return Err(self
-                .cas_conflict(tenant_id, id, checked.next.as_str())
-                .await?);
+            let current = self.get_in(txn, tenant_id, id).await?;
+            return Err(CheckoutOperationError::Conflict(format!(
+                "cannot {} checkout operation {id}; current status={}, stage={}, lease_owner={}",
+                checked.next.as_str(),
+                current.status,
+                current.stage,
+                current.lease_owner.as_deref().unwrap_or("none")
+            )));
         }
-        let operation = self.get_in(&txn, tenant_id, id).await?;
+        let operation = self.get_in(txn, tenant_id, id).await?;
         if admission.changes_the_level() {
-            self.publish_admission_changed(&txn, &operation, Some(admission.previous))
+            self.publish_admission_changed(txn, &operation, Some(admission.previous))
                 .await?;
         }
-        txn.commit().await?;
         Ok(operation)
     }
 

@@ -11,8 +11,7 @@ use crate::checkout_snapshot::{PrepareCartCheckoutSnapshotRequest, PreparedCartC
 use crate::{
     CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest,
     CartContextUpdateRequest, CartResponse, CartStorefrontReadRequest, UpdateCartContextInput,
-    in_process_cart_checkout_identity_read_port, in_process_cart_checkout_port,
-    in_process_cart_storefront_port,
+    in_process_cart_checkout_identity_read_port, in_process_cart_storefront_port,
 };
 
 const READ_ATOMIC_CART_CHECKOUT_SNAPSHOT_OPERATION: &str = "read_atomic_cart_checkout_snapshot";
@@ -131,7 +130,6 @@ pub struct AdmittedStorefrontCheckoutCart {
 pub struct StorefrontCheckoutCartBinding {
     pub atomic: AtomicCartCheckoutBinding,
     pub identity_read_port: Arc<dyn CartCheckoutIdentityReadPort>,
-    pub recovery_port: Arc<dyn CartCheckoutPort>,
 }
 
 pub async fn admit_in_process_storefront_checkout_cart(
@@ -167,7 +165,6 @@ impl AdmittedStorefrontCheckoutCart {
         StorefrontCheckoutCartBinding {
             atomic,
             identity_read_port: in_process_cart_checkout_identity_read_port(db.clone()),
-            recovery_port: in_process_cart_checkout_port(db),
         }
     }
 }

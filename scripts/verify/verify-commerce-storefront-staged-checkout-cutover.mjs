@@ -372,10 +372,11 @@ for (const operation of [
   "admit_in_process_storefront_checkout_cart(",
   "admitted.bind_atomic_checkout(",
   "cart_binding.identity_read_port",
-  "cart_binding.recovery_port",
+  "let compensation = crate::CheckoutCompensationService::new(",
 ]) {
   requireText(stagedRuntime, operation, "single Cart owner for storefront checkout");
 }
+forbidText(stagedRuntime, "cart_binding.recovery_port", "no buyer Cart port in compensation");
 for (const constructor of [
   "in_process_cart_storefront_port(",
   "bind_in_process_atomic_cart_checkout_with_pricing(",

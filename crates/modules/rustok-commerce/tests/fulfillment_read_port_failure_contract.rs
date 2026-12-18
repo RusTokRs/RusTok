@@ -2122,7 +2122,11 @@ async fn storefront_filtered_list_uses_one_host_binding_and_fails_closed_without
         async_graphql::Request::new(query).data(headers)
     };
     let mounted = schema(bound);
-    let first = mounted.execute(with_traceparent(query, TRACE_PARENT)).await;
+    // The server normally attaches the site's admitted locale policy to each request.
+    let allows_finnish = rustok_api::SiteLocaleAdmission::new(["ru-RU", "fi"], "ru-RU".into());
+    let first = mounted
+        .execute(with_traceparent(query, TRACE_PARENT).data(allows_finnish))
+        .await;
     assert!(first.errors.is_empty(), "{:?}", first.errors);
     assert_eq!(
         first.data.into_json().unwrap(),
@@ -2130,9 +2134,18 @@ async fn storefront_filtered_list_uses_one_host_binding_and_fails_closed_without
             "storefrontProductCatalog": {"total": 0, "page": 835, "perPage": 12}
         })
     );
-    let owner_error = mounted.execute(with_traceparent(query, "malformed")).await;
+    // Without policy data, the explicit preference cannot override the negotiated locale.
+    let owner_error = mounted
+        .execute(with_traceparent(query, "malformed").data(RequestContext {
+            locale: "sv".into(),
+            ..request_context(tenant_id)
+        }))
+        .await;
     let absent_binding = schema(host).execute(query).await;
-    let stalled_owner = mounted.execute(query.replace("50%", "stall")).await;
+    let russian_only = rustok_api::SiteLocaleAdmission::new(["ru-RU"], "ru-RU".into());
+    let stalled_owner = mounted
+        .execute(GraphqlRequest::new(query.replace("50%", "stall")).data(russian_only))
+        .await;
     for response in [owner_error, absent_binding, stalled_owner] {
         assert_eq!(response.errors.len(), 1, "{:?}", response.errors);
         assert_eq!(
@@ -2150,7 +2163,10 @@ async fn storefront_filtered_list_uses_one_host_binding_and_fails_closed_without
         );
         // The resolver already spent part of the deadline on admission.
         assert!(context.deadline_ms.is_some_and(|ms| ms > 0 && ms < 2_000));
-        assert_eq!(request.locale.as_deref(), Some("fi"));
+        let expected_locale = ["fi", "sv", "ru-RU"][index];
+        assert_eq!(context.locale, expected_locale);
+        assert_eq!(request.locale.as_deref(), Some(expected_locale));
+        assert_eq!(request.fallback_locale.as_deref(), Some("ru-RU"));
         assert_eq!(request.query.page, 835);
         assert_eq!(
             request.query.search.as_deref(),

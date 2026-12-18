@@ -17,157 +17,58 @@ const forbidText = (source, value, label) => {
   if (source.includes(value)) failures.push(`${label}: forbidden ${value}`);
 };
 
-const services = read('crates/modules/rustok-commerce/src/services/mod.rs');
-const facade = read('crates/modules/rustok-commerce/src/services/checkout_compensation_error_safe.rs');
-const retained = read('crates/modules/rustok-commerce/src/services/checkout_compensation_owner_ports.rs');
-const cartContract = read('crates/modules/rustok-cart/src/ports.rs');
-const cartOwner = read('crates/modules/rustok-cart/src/owner_ports.rs');
-const doc = read('crates/modules/rustok-commerce/docs/checkout-compensation-cart-context.md');
-const evidenceText = read(
-  'crates/modules/rustok-commerce/contracts/evidence/checkout-cart-compensation-error-safety-source-review.json',
-);
-const evidence = JSON.parse(evidenceText);
+const commerce = 'crates/modules/rustok-commerce/src/services/';
+const flow = read(commerce + 'checkout_compensation_owner_ports.rs');
+const journal = read(commerce + 'checkout_operation.rs');
+const cart = read('crates/modules/rustok-cart/src/services/cart/checkout.rs');
+const guard = read('crates/modules/rustok-cart/src/guarded_ports.rs');
 
-requireText(
-  services,
-  '#[path = "checkout_compensation_error_safe.rs"]\nmod checkout_compensation;',
-  'mounted cart-safe compensation facade',
-);
-forbidText(
-  services,
-  '#[path = "checkout_compensation_payment_safe.rs"]\nmod checkout_compensation;',
-  'superseded compensation mount',
-);
-
+const settle = flow.slice(flow.indexOf('async fn finish_compensation('), flow.indexOf('fn inventory_context('));
 for (const marker of [
-  'include!("checkout_compensation_owner_ports.rs");',
-  'use super::rustok_cart_shim as rustok_cart;',
-  'use super::rustok_inventory_shim as rustok_inventory;',
-  'use super::rustok_order_shim as rustok_order;',
-  'use super::rustok_payment_shim as rustok_payment;',
-  'wrap_cart_checkout_port(cart_port)',
-  'pub(crate) fn cart_snapshot(',
-  'pub(crate) fn cart_release(',
-  'BoundaryFacts::cart_snapshot(&request)',
-  'BoundaryFacts::cart_release(&request)',
-  '.read_cart_checkout_snapshot(context, request)',
-  '.release_cart_checkout(context, request)',
-]) requireText(facade, marker, 'cart-safe facade topology');
-
-for (const marker of [
-  'owner: "rustok_cart"',
-  'operation: "read_cart_checkout_snapshot"',
-  'operation: "release_cart_checkout"',
-  'stage: "read_cart"',
-  'stage: "release_cart"',
-  'boundary: "commerce_checkout_cart_snapshot_compensation_adapter"',
-  'boundary: "commerce_checkout_cart_release_compensation_adapter"',
-  'primary_id_shape: uuid_shape(request.cart_id)',
-  'opaque_text_shape: optional_text_shape(request.locale.as_deref())',
-  'opaque_text_len: request.locale.as_ref().map(|value| value.chars().count())',
-]) requireText(facade, marker, 'bounded cart request facts');
-
-for (const marker of [
-  '"Checkout cart compensation request is invalid"',
-  '"Checkout cart compensation resource was not found"',
-  '"Checkout cart compensation conflicts with the current cart state"',
-  '"Checkout cart compensation is not permitted"',
-  '"Checkout cart compensation service is temporarily unavailable"',
-  '"Checkout cart compensation could not be completed safely"',
-]) requireText(facade, marker, 'static cart public message');
-
-for (const marker of [
-  'kind: error.kind',
-  'code: error.code',
-  'retryable: error.retryable',
-  'owner_message_present',
-  'owner_message_len',
-  'tenant_id_shape',
-  'actor_id_shape',
-  'correlation_id_shape',
-  'causation_id_shape',
-  'traceparent_shape',
-  'idempotency_key_shape',
-  'struct DiagnosticError;',
-  'formatter.write_str("redacted")',
-]) requireText(facade, marker, 'bounded cart error diagnostics');
-
-for (const marker of [
-  'error = ?error',
-  'internal_message = %error.message',
-  'correlation_id = %context.correlation_id',
-  'tenant_id = %context.tenant_id',
-  'actor = ?context.actor',
-  'idempotency_key = ?context.idempotency_key',
-]) forbidText(facade, marker, 'raw mounted cart diagnostics');
-
-const cartSuppressions = facade.match(/&& \$owner != "rustok_cart"/g) ?? [];
-if (cartSuppressions.length !== 2) {
-  failures.push(`expected two cart compatibility-log suppressions, found ${cartSuppressions.length}`);
+  'mark_compensated_in_tx(&txn, tenant_id, operation_id, lease_owner.to_owned())',
+  'CartService::settle_failed_checkout_in_tx(',
+  'operation.tenant_id,',
+  'operation.cart_id,',
+  'txn.rollback().await',
+  'txn.commit().await',
+  'Checkout cart settlement was not accepted',
+]) requireText(settle, marker, 'fenced Cart settlement');
+if (!(settle.indexOf('.mark_compensated_in_tx(') < settle.indexOf('CartService::settle_failed_checkout_in_tx(')
+  && settle.indexOf('CartService::settle_failed_checkout_in_tx(') < settle.indexOf('txn.commit().await'))) {
+  failures.push('lease CAS must precede Cart settlement and both must precede commit');
+}
+for (const marker of ['CartCheckoutPort', 'guest_cart_token_from_context', 'cart::Entity', '%error', '?error']) {
+  forbidText(settle, marker, 'no guest or Cart-storage bypass or raw owner errors');
 }
 
+const terminal = journal.slice(journal.indexOf('async fn mark_terminal_in_tx('), journal.indexOf('async fn cas_conflict('));
 for (const marker of [
-  'async fn read_cart_checkout_snapshot(',
-  'async fn release_cart_checkout(',
-]) requireText(cartContract, marker, 'canonical cart contract');
-for (const marker of [
-  'READ_CART_CHECKOUT_SNAPSHOT_OPERATION',
-  'RELEASE_CART_CHECKOUT_OPERATION',
-  'PortError::validation("cart.validation", "cart request is invalid")',
-  'PortError::not_found("cart.cart_not_found", "cart was not found")',
-]) requireText(cartOwner, marker, 'cart owner boundary');
+  'checkout_operation::Column::TenantId.eq(tenant_id)',
+  'checkout_operation::Column::Id.eq(id)',
+  'checkout_operation::Column::Status.eq(checked.expected.as_str())',
+  'checkout_operation::Column::LeaseOwner.eq(lease_owner)',
+  'checkout_operation::Column::LeaseExpiresAt.gt(now)',
+  'update.exec(txn)',
+  'self.get_in(txn, tenant_id, id)',
+  'self.publish_admission_changed(txn, &operation, Some(admission.previous))',
+]) requireText(terminal, marker, 'journal lease and tenant CAS');
+forbidText(terminal, 'txn.commit()', 'no standalone commit');
 
+const owner = cart.slice(cart.indexOf('pub async fn settle_failed_checkout_in_tx('), cart.indexOf('pub async fn release_checkout('));
 for (const marker of [
-  'self.release_remaining_reservations(tenant_id, operation)',
-  'self.release_cart(tenant_id, operation)',
-  'read_cart_checkout_snapshot(',
-  'release_cart_checkout(',
-  'CartStatus::CheckingOut',
-  'CartStatus::Active => {}',
-  'CartStatus::Completed',
-  'CartStatus::Abandoned',
-  'let message = compensation.to_string();',
-  'mark_compensation_retryable(',
-]) requireText(retained, marker, 'retained compensation behavior');
-
-for (const marker of [
-  'Status: **source-reviewed / unvalidated**',
-  'No tests, Node verifiers, Cargo commands',
-]) requireText(doc, marker, 'truthful cart documentation');
-
-if (evidence.status !== 'commerce_checkout_cart_compensation_error_safety_source_reviewed_unvalidated') {
-  failures.push(`unexpected evidence status: ${evidence.status}`);
+  'load_cart_for_update_in_tx(txn, tenant_id, cart_id)',
+  'if previous == Some(CartStatus::CheckingOut)',
+  'CartStatus::Active.as_str()',
+  'cart.update(txn)',
+]) requireText(owner, marker, 'Cart-owned state transition');
+for (const marker of ['verify_guest_cart_token', 'authorize_guest_cart(context, &cart)?', 'self.authorize_cart(&context, request.cart_id).await?']) {
+  requireText(guard, marker, 'storefront token guard');
 }
-for (const [key, expected] of Object.entries({
-  mounted_combined_payment_order_inventory_cart_facade_active: true,
-  retained_compensation_business_logic_changed: false,
-  constructor_cart_port_wrapped: true,
-  cart_snapshot_path_wrapped: true,
-  cart_release_path_wrapped: true,
-  cart_owner_message_public: false,
-  cart_owner_message_persisted: false,
-  raw_cart_context_values_logged: false,
-  raw_cart_request_values_logged: false,
-  legacy_cart_diagnostic_suppressed: true,
-  cart_lifecycle_behavior_changed: false,
-  broad_ecommerce_cleanup_closed: false,
-  runtime_evidence_claimed: false,
-})) {
-  if (evidence.source_contract?.[key] !== expected) {
-    failures.push(`evidence source_contract.${key} must be ${expected}`);
-  }
-}
-for (const [key, value] of Object.entries(evidence.validation ?? {})) {
-  if (value !== false) failures.push(`evidence validation.${key} must remain false`);
-}
-if (!Array.isArray(evidence.execution) || evidence.execution.length !== 0) {
-  failures.push('evidence execution must remain empty');
-}
+forbidText(guard, 'settle_failed_checkout_in_tx', 'no privileged settlement in buyer adapters');
 
 if (failures.length > 0) {
-  console.error('Checkout cart compensation error-safety verification failed:');
+  console.error('Checkout Cart settlement verification failed:');
   for (const failure of failures) console.error(`✗ ${failure}`);
   process.exit(Math.min(failures.length, 255));
 }
-
-console.log('✔ Checkout cart compensation errors are source-guarded behind bounded Commerce adapters');
+console.log('✔ Cart settlement is owner-scoped, lease-fenced, and separate from buyer token admission');

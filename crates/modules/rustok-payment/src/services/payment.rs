@@ -35,6 +35,12 @@ pub struct PaymentService {
     db: DatabaseConnection,
 }
 
+pub(crate) enum CheckoutCollectionLookup {
+    Missing,
+    Unique(Uuid),
+    Ambiguous,
+}
+
 struct CartCollectionRecovery {
     tenant_id: Uuid,
     cart_id: Uuid,
@@ -266,7 +272,7 @@ impl PaymentService {
     /// the same link for the claim gate. Unlike
     /// [`Self::find_reusable_collection_by_cart`] the lookup does not filter by
     /// status: a compensation that already cancelled the collection has to see
-    /// it, and `canceled` is exactly the status the reusable filter hides.
+    /// it, and `cancelled` is exactly the status the reusable filter hides.
     ///
     /// `pub(crate)`: this is the payment owner's own lookup, not part of the
     /// cross-module surface — callers outside the crate go through the ports.
@@ -275,25 +281,38 @@ impl PaymentService {
         tenant_id: Uuid,
         cart_id: Uuid,
         checkout_operation_id: Uuid,
-    ) -> PaymentResult<Option<PaymentCollectionResponse>> {
+    ) -> PaymentResult<CheckoutCollectionLookup> {
         validate_non_nil(tenant_id, "tenant_id")?;
         validate_non_nil(cart_id, "cart_id")?;
         validate_non_nil(checkout_operation_id, "checkout_operation_id")?;
-        let collections = entities::payment_collection::Entity::find()
-            .filter(entities::payment_collection::Column::TenantId.eq(tenant_id))
-            .filter(entities::payment_collection::Column::CartId.eq(cart_id))
-            .order_by_desc(entities::payment_collection::Column::CreatedAt)
-            .all(&self.db)
+        use entities::payment_collection::{Column, Entity};
+
+        // A cart can have multiple terminal collections. Keep one query snapshot and stop
+        // at the second exact match rather than buffering history or picking the newest.
+        let mut candidates = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::CartId.eq(cart_id))
+            .select_only()
+            .columns([Column::Id, Column::Metadata])
+            .into_tuple::<(Uuid, serde_json::Value)>()
+            .stream(&self.db)
             .await?;
-
-        let collection = collections.into_iter().find(|collection| {
-            checkout_operation_id_from_metadata(&collection.metadata) == Some(checkout_operation_id)
-        });
-
-        match collection {
-            Some(collection) => self.build_response(collection).await.map(Some),
-            None => Ok(None),
+        let mut matched = None;
+        while let Some(row) = std::future::poll_fn(|cx| candidates.as_mut().poll_next(cx)).await {
+            let (id, metadata) = row?;
+            if checkout_operation_id_from_metadata(&metadata) != Some(checkout_operation_id) {
+                continue;
+            }
+            if matched.is_some() {
+                return Ok(CheckoutCollectionLookup::Ambiguous);
+            }
+            matched = Some(id);
         }
+
+        Ok(match matched {
+            Some(id) => CheckoutCollectionLookup::Unique(id),
+            None => CheckoutCollectionLookup::Missing,
+        })
     }
 
     pub async fn find_latest_collection_by_order(

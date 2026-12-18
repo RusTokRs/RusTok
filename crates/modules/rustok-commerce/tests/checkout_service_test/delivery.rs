@@ -869,7 +869,9 @@ async fn complete_checkout_rejects_stale_shipping_profile_snapshot_after_variant
         .await
         .unwrap();
 
-    let catalog = CatalogService::new(db.clone(), mock_transactional_event_bus());
+    create_checkout_shipping_profile(&db, tenant_id, "cold").await;
+    create_checkout_shipping_profile(&db, tenant_id, "frozen").await;
+    let catalog = checkout_catalog_fixture(&db);
     let mut product_input = create_product_input();
     product_input.publish = true;
     product_input.shipping_profile_slug = Some("cold".to_string());
@@ -918,13 +920,28 @@ async fn complete_checkout_rejects_stale_shipping_profile_snapshot_after_variant
         .await
         .unwrap();
 
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "UPDATE product_variants SET shipping_profile_slug = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        vec!["frozen".into(), variant.id.into()],
-    ))
-    .await
-    .expect("variant shipping profile should be updated");
+    let line = cart
+        .line_items
+        .first()
+        .expect("cart must contain the cold variant");
+    assert_eq!(line.shipping_profile_slug.as_deref(), Some("cold"));
+    let updated_variant = catalog
+        .update_variant(
+            tenant_id,
+            actor_id,
+            variant.id,
+            rustok_product::dto::UpdateVariantInput {
+                shipping_profile_slug: rustok_api::Patch::Set("frozen".into()),
+                expected_revision: Some(variant.revision.clone()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("Product should move the variant to the registered frozen profile");
+    assert_eq!(
+        updated_variant.shipping_profile_slug.as_deref(),
+        Some("frozen")
+    );
 
     let error = checkout
         .complete_checkout(
@@ -946,13 +963,19 @@ async fn complete_checkout_rejects_stale_shipping_profile_snapshot_after_variant
 
     match error {
         CheckoutError::Validation(message) => {
-            assert!(
-                message.contains("stale shipping profile snapshot cold (current: frozen)"),
-                "unexpected validation message: {message}"
+            assert_eq!(
+                message,
+                format!("Line item {} uses stale shipping profile snapshot", line.id),
             );
         }
         other => panic!("expected validation error, got {other:?}"),
     }
+    let persisted = cart_service.get_cart(tenant_id, cart.id).await.unwrap();
+    assert_eq!(persisted.status, "active");
+    assert_eq!(
+        persisted.line_items[0].shipping_profile_slug.as_deref(),
+        Some("cold")
+    );
 }
 
 #[tokio::test]

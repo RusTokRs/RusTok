@@ -106,7 +106,7 @@ async fn complete_checkout_rejects_line_item_hidden_for_cart_channel() {
     seed_tenant_context(&db, tenant_id).await;
     seed_channel_binding(&db, tenant_id, channel_id, "web-store").await;
 
-    let catalog = CatalogService::new(db.clone(), mock_transactional_event_bus());
+    let catalog = checkout_catalog_fixture(&db);
     let mut product_input = create_product_input();
     product_input.metadata = serde_json::json!({
         "channel_visibility": {
@@ -219,7 +219,7 @@ async fn complete_checkout_rejects_line_item_without_channel_visible_inventory()
     seed_tenant_context(&db, tenant_id).await;
     seed_channel_binding(&db, tenant_id, channel_id, "web-store").await;
 
-    let catalog = CatalogService::new(db.clone(), mock_transactional_event_bus());
+    let catalog = checkout_catalog_fixture(&db);
     let created = catalog
         .create_product(tenant_id, actor_id, create_product_input())
         .await
@@ -325,13 +325,10 @@ async fn complete_checkout_rejects_shipping_option_incompatible_with_cart_shippi
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
 
-    let catalog = CatalogService::new(db.clone(), mock_transactional_event_bus());
+    create_checkout_shipping_profile(&db, tenant_id, "bulky").await;
+    let catalog = checkout_catalog_fixture(&db);
     let mut product_input = create_product_input();
-    product_input.metadata = serde_json::json!({
-        "shipping_profile": {
-            "slug": "bulky"
-        }
-    });
+    product_input.shipping_profile_slug = Some("bulky".into());
     let created = catalog
         .create_product(tenant_id, actor_id, product_input)
         .await
@@ -484,7 +481,7 @@ async fn complete_checkout_rejects_channel_hidden_inventory_on_deny_policy() {
         .unwrap();
 
     // Create a published product with deny policy
-    let catalog = CatalogService::new(db.clone(), mock_transactional_event_bus());
+    let catalog = checkout_catalog_fixture(&db);
     let mut product_input = create_product_input();
     product_input.publish = true;
     // Mark the product as visible for the cart channel
@@ -643,7 +640,7 @@ async fn complete_checkout_allows_backorder_variant_when_channel_inventory_hidde
         .unwrap();
 
     // Create product with `continue` (backorder) inventory policy
-    let catalog = CatalogService::new(db.clone(), mock_transactional_event_bus());
+    let catalog = checkout_catalog_fixture(&db);
     let product_input = CreateProductInput {
         attribute_values: Default::default(),
         translations: vec![ProductTranslationInput {
@@ -824,7 +821,7 @@ async fn complete_checkout_accepts_variant_when_stock_location_visible_for_cart_
         .unwrap();
 
     // Create a published product with deny policy
-    let catalog = CatalogService::new(db.clone(), mock_transactional_event_bus());
+    let catalog = checkout_catalog_fixture(&db);
     let mut product_input = create_product_input();
     product_input.publish = true;
     product_input.metadata = serde_json::json!({

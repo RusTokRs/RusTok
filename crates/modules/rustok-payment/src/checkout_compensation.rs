@@ -22,7 +22,9 @@ use crate::{
 };
 
 use crate::services::checkout_operation_id_from_metadata;
-use crate::services::payment::{merge_collection_metadata, validate_payment_metadata};
+use crate::services::payment::{
+    CheckoutCollectionLookup, merge_collection_metadata, validate_payment_metadata,
+};
 
 const PAYMENT_OWNER: &str = "rustok_payment";
 const COMPENSATE_CHECKOUT_PAYMENT_OPERATION: &str = "compensate_checkout_payment";
@@ -564,10 +566,17 @@ impl CheckoutPaymentCompensationPort for InProcessCheckoutPaymentCompensationPor
                     .map_err(|error| {
                         payment_error_to_port_error(&context, owner_operation, error)
                     })?;
-                let Some(resolved) = resolved else {
-                    return Ok(None);
-                };
-                resolved.id
+                match resolved {
+                    CheckoutCollectionLookup::Missing => return Ok(None),
+                    CheckoutCollectionLookup::Unique(id) => id,
+                    CheckoutCollectionLookup::Ambiguous => {
+                        return Err(manual_reconciliation(
+                            &context,
+                            owner_operation,
+                            "multiple payment collections match this checkout and cart",
+                        ));
+                    }
+                }
             }
         };
         if request.checkout_operation_id.is_nil()

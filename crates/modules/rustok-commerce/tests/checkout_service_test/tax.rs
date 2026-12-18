@@ -63,16 +63,22 @@ async fn cart_add_line_item_rejects_unknown_tax_provider_id_on_region() {
         .expect_err("unknown tax provider should be rejected");
 
     match error {
-        rustok_cart::CartError::TaxBoundary { code, message, .. } => {
+        rustok_cart::CartError::TaxBoundary {
+            code,
+            kind,
+            message,
+            retryable,
+        } => {
             assert_eq!(code, "tax.validation");
-            assert!(
-                message.contains("tax calculation request is invalid")
-                    || message.contains("unknown tax provider_id: external_tax"),
-                "unexpected tax boundary message: {message}"
-            );
+            assert_eq!(kind, rustok_api::PortErrorKind::Validation);
+            assert_eq!(message, "tax request is invalid");
+            assert!(!retryable);
         }
         other => panic!("unexpected error: {other}"),
     }
+    let persisted = cart_service.get_cart(tenant_id, cart.id).await.unwrap();
+    assert!(persisted.line_items.is_empty());
+    assert_eq!(persisted.total_amount, cart.total_amount);
 }
 
 #[tokio::test]
