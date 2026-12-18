@@ -486,6 +486,43 @@ impl BlogQuery {
         })
     }
 
+    /// The localized public RSS window, ordered by first publication, not pin rank.
+    async fn storefront_blog_rss_posts(
+        &self,
+        ctx: &Context<'_>,
+        locale: Option<String>,
+        tenant_id: Option<Uuid>,
+    ) -> Result<Vec<GqlPostListItem>> {
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let tenant_id = query_tenant_id(ctx, tenant, tenant_id)?;
+        if !tenant.is_active {
+            return Err(crate::error::public::to_graphql_error(BlogError::forbidden(
+                "Blog tenant is not active",
+            )));
+        }
+        let runtime = BlogGraphqlRuntimeData::attached(ctx);
+        require_channel_binding(
+            runtime.channel_availability(), tenant_id, ctx.data_opt::<RequestContext>(),
+        )
+        .await?;
+        let service = runtime.post_service(
+            ctx.data::<DatabaseConnection>()?.clone(),
+            ctx.data::<TransactionalEventBus>()?.clone(),
+        );
+        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        service
+            .list_public_feed_posts(
+                tenant_id,
+                &locale,
+                Some(tenant.default_locale.as_str()),
+                public_channel_slug(ctx).as_deref(),
+            )
+            .await
+            .map(|items| items.into_iter().map(Into::into).collect())
+            .map_err(crate::error::public::to_graphql_error)
+    }
+
     /// Bounded homepage selection; never reads the editor preview or draft posts.
     /// A manual slug wins; omit both feature inputs to skip the featured card.
     async fn storefront_blog_editorial_feed(

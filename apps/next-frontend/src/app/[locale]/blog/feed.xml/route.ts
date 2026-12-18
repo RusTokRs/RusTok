@@ -15,7 +15,7 @@ import {
   getStorefrontTenantId,
   getStorefrontTenantSlug,
 } from "@/shared/api/modules";
-import { fetchPublishedPosts, type BlogPostSummary } from "@rustok/blog-frontend";
+import { blogFeedHref, fetchBlogRssPosts, type BlogRssPost } from "@rustok/blog-frontend";
 
 /**
  * Wraps text in a CDATA section. A literal `]]>` inside the text would close
@@ -30,25 +30,16 @@ export async function GET(
   { params }: { params: Promise<{ locale: string }> }
 ): Promise<NextResponse> {
   const { locale } = await params;
+  if (!/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/.test(locale)) {
+    return new NextResponse(null, { status: 404 });
+  }
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();
 
-  let posts: BlogPostSummary[] = [];
+  let posts: BlogRssPost[] = [];
   if (tenantId) {
     try {
-      // The feed is locale-scoped: items use the requested locale with the
-      // canonical fallback chain applied by the backend.
-      const res = await fetchPublishedPosts(
-        storefrontGraphql,
-        tenantId,
-        tenantSlug,
-        null,
-        25,
-        undefined,
-        undefined,
-        locale
-      );
-      posts = res.items;
+      posts = await fetchBlogRssPosts(storefrontGraphql, tenantId, tenantSlug, locale);
     } catch (err) {
       console.error("Failed to fetch blog posts for RSS feed:", err);
       return new NextResponse("Service Unavailable", {
@@ -103,7 +94,7 @@ export async function GET(
     <description>${cdata(feedDescription)}</description>
     <language>${locale}</language>
     <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
-    <atom:link href="${blogUrl}/feed.xml" rel="self" type="application/rss+xml"/>
+    <atom:link href="${siteUrl}${blogFeedHref(locale)}" rel="self" type="application/rss+xml"/>
 ${itemsXml}
   </channel>
 </rss>`;

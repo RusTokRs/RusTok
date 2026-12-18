@@ -526,6 +526,37 @@ impl PostService {
         Ok(crate::PublicEditorialFeed { featured, latest })
     }
 
+    /// The newest 25 public posts for RSS, independent of pin state and archive cursors.
+    pub async fn list_public_feed_posts(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        channel_slug: Option<&str>,
+    ) -> BlogResult<Vec<PostSummary>> {
+        const RSS_WINDOW: u64 = 25;
+        if tenant_id.is_nil() {
+            return Err(BlogError::validation("Tenant ID must not be nil"));
+        }
+        let locale = normalize_locale(locale)?;
+        let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        if !self.channel_is_public_visible(tenant_id, channel_slug).await? {
+            return Ok(Vec::new());
+        }
+        let select = apply_public_post_channel_filter(
+            published_listing(tenant_id),
+            tenant_id,
+            channel_slug,
+        );
+        let posts = order_published_post_scan(select)
+            .limit(RSS_WINDOW)
+            .all(&self.db)
+            .await
+            .map_err(BlogError::from)?;
+        self.summarize_posts(tenant_id, posts, locale, fallback_locale, true, channel_slug)
+            .await
+    }
+
     /// Newest public posts for a tenant-wide audience. Channel-targeted posts
     /// are ineligible because the consumer has no channel context. Unlike the
     /// storefront list, a digest ignores the mutable pin order.

@@ -382,6 +382,36 @@ export async function createBlogComment(
   return response.data.createBlogComment;
 }
 
+export type BlogRssPost = Pick<BlogPostSummary,
+  "title" | "slug" | "excerpt" | "categoryName" | "tags" | "publishedAt"
+>;
+
+export async function fetchBlogRssPosts(
+  graphql: BlogGraphqlExecutor,
+  tenantId: string,
+  tenantSlug: string | null,
+  locale: string,
+): Promise<BlogRssPost[]> {
+  const response = await graphql<{
+    storefrontBlogRssPosts: BlogRssPost[];
+  }, { tenantId: string; locale: string }>({
+    query: `
+      query BlogRssPosts($tenantId: UUID!, $locale: String!) {
+        storefrontBlogRssPosts(tenantId: $tenantId, locale: $locale) {
+          title slug excerpt categoryName tags publishedAt
+        }
+      }
+    `,
+    variables: { tenantId, locale },
+    tenant: tenantSlug ?? undefined,
+  });
+  const posts = response.data?.storefrontBlogRssPosts;
+  if (response.errors?.length || !Array.isArray(posts)) {
+    throw new Error(response.errors?.[0]?.message ?? "Blog RSS payload is missing");
+  }
+  return posts;
+}
+
 export interface BlogEditorialFeed {
   featured: BlogPostSummary | null;
   latest: BlogPostSummary[];

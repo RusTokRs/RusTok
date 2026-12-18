@@ -1,7 +1,7 @@
 //! Public RSS 2.0 transport owned by Blog. The storefront host only mounts
 //! the HTTP route and maps failures to an HTTP status.
 use rustok_api::{AuthContext, HostRuntimeContext, RequestContext, TenantContext};
-use rustok_blog::{BlogChannelAvailability, PostService, PublicPostsPageQuery};
+use rustok_blog::{BlogChannelAvailability, PostService};
 use rustok_core::events::TransactionalEventBus;
 use rustok_tenant::TenantService;
 
@@ -39,14 +39,12 @@ pub async fn render_rss_feed(
         Err(_) => return Err("Blog module state is unavailable"),
     }
 
-    if auth_context.is_none() {
-        let enabled = BlogChannelAvailability::from_runtime(runtime)
-            .for_request(tenant_id, request_context)
-            .await
-            .map_err(|_| "Blog channel state is unavailable")?;
-        if enabled == Some(false) {
-            return Err("Blog is not enabled for this channel");
-        }
+    let enabled = BlogChannelAvailability::from_runtime(runtime)
+        .for_request(tenant_id, request_context)
+        .await
+        .map_err(|_| "Blog channel state is unavailable")?;
+    if enabled == Some(false) {
+        return Err("Blog is not enabled for this channel");
     }
 
     // Server-side configuration: prefer an explicit server env name and keep
@@ -92,22 +90,10 @@ pub async fn render_rss_feed(
         .shared_get::<TransactionalEventBus>()
         .ok_or("Blog event runtime is unavailable")?;
     let channel_slug = request_context.and_then(|context| context.channel_slug.as_deref());
-    let page = PostService::new(runtime.db_clone(), event_bus)
+    let posts = PostService::new(runtime.db_clone(), event_bus)
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(runtime))
         .with_channel_availability(BlogChannelAvailability::from_runtime(runtime))
-        .list_public_visible_keyset(
-            tenant_id,
-            PublicPostsPageQuery {
-                category_id: None,
-                tag: None,
-                author_id: None,
-                locale: Some(locale.to_string()),
-                per_page: Some(25),
-                after: None,
-            },
-            Some(fallback_locale.as_str()),
-            channel_slug,
-        )
+        .list_public_feed_posts(tenant_id, locale, Some(fallback_locale.as_str()), channel_slug)
         .await
         .map_err(|_| "Blog feed cannot be loaded")?;
 
@@ -117,7 +103,7 @@ pub async fn render_rss_feed(
         "blog.feed.description",
         "Latest stories and articles from RusToK",
     );
-    let items = page.items.into_iter().map(|post| {
+    let items = posts.into_iter().map(|post| {
         let mut post_url = posts_url.clone();
         post_url.query_pairs_mut().append_pair("slug", &post.slug);
         let post_url = post_url.as_str();

@@ -7,6 +7,7 @@ export type {
   BlogPostDetail,
   BlogPostListResponse,
   BlogPostSummary,
+  BlogRssPost,
   BlogPreviewPostDetail,
   BlogPublicComment,
   BlogCategorySummary,
@@ -21,6 +22,7 @@ export {
   fetchBlogCategories,
   fetchBlogCategoryDirectory,
   fetchBlogEditorialFeed,
+  fetchBlogRssPosts,
   fetchBlogTags,
 } from "./api/posts";
 export { BlogSection } from "./components/blog-section";
