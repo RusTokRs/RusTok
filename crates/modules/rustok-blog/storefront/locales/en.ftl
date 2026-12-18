@@ -104,3 +104,6 @@ blog-layout-back = Back to all articles
 blog-editorial-empty = No articles have been published here yet.
 blog-editorial-unavailable = Blog articles are temporarily unavailable.
 blog-editorial-search = Search
+
+blog-editorial-categoriesEmpty = No blog categories yet.
+blog-editorial-categoriesUnavailable = Blog categories are temporarily unavailable.

@@ -36,8 +36,10 @@ Leptos storefront UI package for the `rustok-blog` module.
 
 The [Editorial Blog starter](../../rustok-pages/README.md#editorial-blog-starter)
 composes the Blog overview from Page Builder sections. This package supplies
-only the published Blog cards and topic links for admitted slots. Page order
-and copy stay on the Pages artifact; search and filters go to the archive.
+only the published Blog cards and topic links for admitted slots. The topics
+come from Blog’s bounded public category directory, not from the current post
+page. Page order and copy stay on the Pages artifact; search and filters go to
+the archive.
 Without an assigned editorial layout, the normal Blog list is still available.
 
 ## Entry Points

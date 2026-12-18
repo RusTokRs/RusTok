@@ -16,18 +16,29 @@ pub fn BlogEditorialContent(
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
+    let directory_locale = locale.clone();
+    let directory_index = index_href.clone();
+    let directory = categories.map(|slot| view! {
+        <EditorialDirectory marker=slot locale=directory_locale index_href=directory_index show_search=latest.is_none() />
+    });
     view! {
+        {directory}
         <Suspense fallback=|| ()>
             {move || {
                 let locale = locale.clone();
                 let index_href = index_href.clone();
                 let article_base = article_base.clone();
                 Suspend::new(async move {
-                    let route = core::build_storefront_route_state(None, None);
-                    let request = core::build_storefront_fetch_request(&route, Some(locale.clone()));
-                    let result = transport::fetch_blog(request, 1).await;
-                    let unavailable = result.is_err();
-                    let page = result.map(|data| EditorialPage::from_posts(data.posts.items, featured.is_some(), latest_limit)).unwrap_or_default();
+                    let (page, unavailable) = if featured.is_some() || latest.is_some() {
+                        let route = core::build_storefront_route_state(None, None);
+                        let request = core::build_storefront_fetch_request(&route, Some(locale.clone()));
+                        match transport::fetch_blog(request, 1).await {
+                            Ok(data) => (EditorialPage::from_posts(data.posts.items, featured.is_some(), latest_limit), false),
+                            Err(_) => (EditorialPage::default(), true),
+                        }
+                    } else {
+                        (EditorialPage::default(), false)
+                    };
                     let message = if unavailable {
                         t(Some(&locale), "blog.editorial.unavailable", "Blog articles are temporarily unavailable.")
                     } else {
@@ -43,27 +54,6 @@ pub fn BlogEditorialContent(
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
                                 {content}
                                 {(latest.is_none() && categories.is_none()).then(|| view! {
-                                    <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
-                                })}
-                            </div>
-                        }
-                    });
-                    let categories_view = categories.map(|slot| {
-                        let empty = page.categories.is_empty();
-                        let items = page.categories.into_iter().map(|(id, name)| {
-                            let href = core::editorial::category_href(&index_href, &id);
-                            view! {
-                                <li><a class="block rounded-xl border border-border bg-card px-4 py-3 font-medium hover:bg-muted" href=href>{name}</a></li>
-                            }
-                        }).collect_view();
-                        view! {
-                            <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
-                                {if empty {
-                                    view! { <p class="text-sm text-muted-foreground">{message.clone()}</p> }.into_any()
-                                } else {
-                                    view! { <ul class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{items}</ul> }.into_any()
-                                }}
-                                {latest.is_none().then(|| view! {
                                     <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
                                 })}
                             </div>
@@ -85,7 +75,53 @@ pub fn BlogEditorialContent(
                             </div>
                         }
                     });
-                    view! { {featured_view}{categories_view}{latest_view} }
+                    view! { {featured_view}{latest_view} }
+                })
+            }}
+        </Suspense>
+    }
+}
+
+#[component]
+fn EditorialDirectory(
+    marker: &'static str,
+    locale: String,
+    index_href: String,
+    show_search: bool,
+) -> impl IntoView {
+    view! {
+        <Suspense fallback=|| ()>
+            {move || {
+                let locale = locale.clone();
+                let index_href = index_href.clone();
+                Suspend::new(async move {
+                    let content = match transport::fetch_category_directory(&locale).await {
+                        Ok(entries) if !entries.is_empty() => {
+                            let items = entries.into_iter().map(|entry| {
+                                let href = core::editorial::category_href(&index_href, &entry.id.to_string());
+                                view! {
+                                    <li lang=entry.effective_locale><a class="block rounded-xl border border-border bg-card px-4 py-3 font-medium hover:bg-muted" href=href>{entry.name}</a></li>
+                                }
+                            }).collect_view();
+                            view! { <ul class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{items}</ul> }.into_any()
+                        }
+                        Ok(_) => {
+                            let empty = t(Some(&locale), "blog.editorial.categoriesEmpty", "No blog categories yet.");
+                            view! { <p class="text-sm text-muted-foreground">{empty}</p> }.into_any()
+                        }
+                        Err(_) => {
+                            let unavailable = t(Some(&locale), "blog.editorial.categoriesUnavailable", "Blog categories are temporarily unavailable.");
+                            view! { <p class="text-sm text-muted-foreground">{unavailable}</p> }.into_any()
+                        }
+                    };
+                    view! {
+                        <div data-rustok-blog-editorial-source=marker lang=locale.clone()>
+                            {content}
+                            {show_search.then(|| view! {
+                                <EditorialSearch locale=locale.clone() index_href=index_href.clone() />
+                            })}
+                        </div>
+                    }
                 })
             }}
         </Suspense>

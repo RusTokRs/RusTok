@@ -109,3 +109,6 @@ blog-layout-back = Ко всем статьям
 blog-editorial-empty = Здесь пока нет опубликованных статей.
 blog-editorial-unavailable = Статьи блога временно недоступны.
 blog-editorial-search = Найти
+
+blog-editorial-categoriesEmpty = Рубрик пока нет.
+blog-editorial-categoriesUnavailable = Рубрики блога временно недоступны.

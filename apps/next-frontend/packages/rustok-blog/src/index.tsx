@@ -10,6 +10,7 @@ export type {
   BlogPreviewPostDetail,
   BlogPublicComment,
   BlogCategorySummary,
+  BlogCategoryDirectoryEntry,
 } from "./api/posts";
 export {
   createBlogComment,
@@ -18,6 +19,7 @@ export {
   fetchPostByPreviewToken,
   searchPublishedPosts,
   fetchBlogCategories,
+  fetchBlogCategoryDirectory,
   fetchBlogTags,
 } from "./api/posts";
 export { BlogSection } from "./components/blog-section";

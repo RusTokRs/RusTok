@@ -5,7 +5,6 @@ use crate::model::BlogPostListItem;
 #[derive(Default)]
 pub struct EditorialPage {
     pub featured: Option<BlogPostListItem>,
-    pub categories: Vec<(String, String)>,
     pub latest: Vec<BlogPostListItem>,
 }
 
@@ -16,14 +15,6 @@ impl EditorialPage {
         latest_limit: Option<usize>,
     ) -> Self {
         posts.truncate(6);
-        let mut categories = Vec::<(String, String)>::new();
-        for post in &posts {
-            if let (Some(id), Some(name)) = (&post.category_id, &post.category_name)
-                && !categories.iter().any(|(existing, _)| existing == id)
-            {
-                categories.push((id.clone(), name.clone()));
-            }
-        }
         // The Blog owner already ranks pinned publications before the rest.
         let featured = (show_featured && !posts.is_empty()).then(|| posts.remove(0));
         if let Some(limit) = latest_limit {
@@ -31,7 +22,6 @@ impl EditorialPage {
         }
         Self {
             featured,
-            categories,
             latest: posts,
         }
     }
@@ -82,7 +72,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["2", "3", "4"]
         );
-        assert_eq!(page.categories.len(), 6);
 
         let automatic = EditorialPage::from_posts(posts(), true, None);
         assert_eq!(automatic.latest.len(), 5);
