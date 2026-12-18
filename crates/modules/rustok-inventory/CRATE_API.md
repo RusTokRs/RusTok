@@ -685,3 +685,10 @@ Cart/Order provenance under Inventory's item locks in the caller's Order
 transaction. A valid still-Cart-bound reservation is not a handoff. A missing,
 terminal or contradictory owner row is an error. This operation inspects and
 locks but never releases stock or emits an event.
+
+`reservation_cancellation::release_compensating_checkout_in_tx` releases the
+exact active batch in that transaction, including explicitly proven original
+Cart-line holds. It never reassigns an allocation and a late adoption cannot
+move a terminal row. The caller must commit the Order disposition and Commerce
+journal with the Inventory release, or roll them all back. The ordinary
+completed-Order release still requires Order-line bindings for every allocation.

@@ -325,6 +325,14 @@ pub(super) struct StockRecoveryProof {
 
 impl StockRecoveryProof {
     pub(super) async fn adopt(&self, fixture: &CompensationFixture, checkpoint: bool) -> Uuid {
+        self.try_adopt(fixture, checkpoint).await.unwrap()
+    }
+
+    pub(super) async fn try_adopt(
+        &self,
+        fixture: &CompensationFixture,
+        checkpoint: bool,
+    ) -> Result<Uuid, PortError> {
         use rustok_commerce::entities::checkout_inventory_reservation as journal;
         let db = &fixture.db;
         let tenant_id = fixture.operation.tenant_id;
@@ -368,8 +376,7 @@ impl StockRecoveryProof {
                 }],
             },
         )
-        .await
-        .unwrap();
+        .await?;
         if checkpoint {
             journal::ActiveModel {
                 reservation_id: Set(item.reservation_id),
@@ -380,7 +387,7 @@ impl StockRecoveryProof {
             .await
             .unwrap();
         }
-        order_line_item_id
+        Ok(order_line_item_id)
     }
 
     pub(super) async fn corrupt_journal_quantity(&self, fixture: &CompensationFixture) {
@@ -475,6 +482,25 @@ impl StockRecoveryProof {
 
     pub(super) async fn assert_uncheckpointed_release(&self, fixture: &CompensationFixture) {
         self.assert_state(fixture, true, false, true).await;
+    }
+
+    pub(super) async fn assert_cart_line_release(&self, fixture: &CompensationFixture) {
+        self.assert(fixture, true).await;
+        let saved = CheckoutInventoryReservationJournal::new(fixture.db.clone())
+            .get(fixture.operation.tenant_id, self.reservation)
+            .await
+            .unwrap();
+        assert!(saved.order_line_item_id.is_none());
+        let owner_row = reservation_item::Entity::find_by_id(self.reservation)
+            .one(&fixture.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(owner_row.line_item_id, Some(saved.cart_line_item_id));
+        assert_eq!(
+            owner_row.metadata["identity_release_quantity"],
+            json!(CHECKOUT_QUANTITY)
+        );
     }
 
     pub(super) async fn assert_order_release(

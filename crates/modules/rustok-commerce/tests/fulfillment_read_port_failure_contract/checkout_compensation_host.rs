@@ -1103,7 +1103,7 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         assert_order_cancellation_releases_adopted_stock(db.clone(), true, true).await;
         assert_order_cancellation_releases_adopted_stock(db.clone(), true, false).await;
         assert_typed_cancellation_refuses_conflicting_adoption(db.clone()).await;
-        assert_typed_order_cancellation_preserves_cart_bound_release(db).await;
+        assert_typed_order_cancellation_closes_cart_bound_stock(db).await;
     })
     .await;
     admin
@@ -1212,7 +1212,8 @@ async fn sqlite_mounted_order_cancellation_releases_adopted_stock_through_invent
     support::ensure_commerce_schema_with_outbox(&db).await;
     install_checkout_cancellation_fence(&db).await;
     assert_order_cancellation_releases_adopted_stock(db.clone(), true, true).await;
-    assert_order_cancellation_releases_adopted_stock(db, true, false).await;
+    assert_order_cancellation_releases_adopted_stock(db.clone(), true, false).await;
+    assert_typed_order_cancellation_closes_cart_bound_stock(db).await;
 }
 
 async fn assert_order_cancellation_releases_adopted_stock(
@@ -1349,7 +1350,7 @@ async fn assert_order_cancellation_releases_adopted_stock(
     }
 }
 
-async fn assert_typed_order_cancellation_preserves_cart_bound_release(db: DatabaseConnection) {
+async fn assert_typed_order_cancellation_closes_cart_bound_stock(db: DatabaseConnection) {
     let fixture = build_fixture_on_db(
         db,
         CartFixture::GuestWithStock(stock::StockPhase::ConfirmedForAdoption),
@@ -1367,18 +1368,53 @@ async fn assert_typed_order_cancellation_preserves_cart_bound_release(db: Databa
                 fixture.db.clone(), support::outbox_event_bus(&fixture.db),
             ),
         );
+    // Interrupt the outer Cart settlement after Order commits, leaving the
+    // exact interval in which an in-flight adoption used to move the hold.
+    let postgres = fixture.db.get_database_backend() == DatabaseBackend::Postgres;
+    let fail = if postgres {
+        "CREATE FUNCTION reject_cart_bound_checkout_reopen() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'interrupted checkout after Order cancellation'; END; $$;
+         CREATE TRIGGER fail_cart_bound_checkout_reopen AFTER UPDATE OF status ON carts FOR EACH ROW
+         WHEN (OLD.status = 'checking_out' AND NEW.status = 'active')
+         EXECUTE FUNCTION reject_cart_bound_checkout_reopen();"
+    } else {
+        "CREATE TRIGGER fail_cart_bound_checkout_reopen AFTER UPDATE OF status ON carts
+         WHEN OLD.status = 'checking_out' AND NEW.status = 'active'
+         BEGIN SELECT RAISE(ABORT, 'interrupted checkout after Order cancellation'); END;"
+    };
+    fixture.db.execute_unprepared(fail).await.unwrap();
     let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "{body}: {:?}",
-        fixture.operation().await.last_error_message
-    );
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "checkout_compensation_pending");
+    let retained = fixture.operation().await;
+    let receipt = retained
+        .inventory_cancelled_at
+        .expect("Order closed the Cart-bound allocation");
+    let order = OrderService::new(fixture.db.clone(), support::outbox_event_bus(&fixture.db))
+        .get_order(retained.tenant_id, retained.order_id.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(order.status, "cancelled");
+    assert_eq!(closed_admission_count(&fixture).await, 0);
+    stock.assert_cart_line_release(&fixture).await;
+    let late = stock.try_adopt(&fixture, false).await.unwrap_err();
+    assert_eq!(late.code, "inventory.adoption_identity_conflict");
+    stock.assert_cart_line_release(&fixture).await;
+
+    let drop_failure = if postgres {
+        "DROP TRIGGER fail_cart_bound_checkout_reopen ON carts;
+         DROP FUNCTION reject_cart_bound_checkout_reopen();"
+    } else {
+        "DROP TRIGGER fail_cart_bound_checkout_reopen"
+    };
+    fixture.db.execute_unprepared(drop_failure).await.unwrap();
+    let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let operation = fixture.operation().await;
     assert_eq!(operation.status, "compensated");
-    assert!(operation.inventory_cancelled_at.is_none());
+    assert_eq!(operation.inventory_cancelled_at, Some(receipt));
     assert_eq!(closed_admission_count(&fixture).await, 1);
-    stock.assert(&fixture, true).await;
+    stock.assert_cart_line_release(&fixture).await;
 }
 
 async fn assert_typed_cancellation_refuses_conflicting_adoption(db: DatabaseConnection) {

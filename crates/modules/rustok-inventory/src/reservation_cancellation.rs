@@ -37,12 +37,42 @@ pub async fn release_adopted_checkout_in_tx(
     txn: &DatabaseTransaction,
     events: &TransactionalEventBus,
     context: &PortContext,
+    adoption: InventoryIdentityReservationAdoptionRequest,
+) -> Result<(), PortError> {
+    release_checkout_in_tx(txn, events, context, adoption, &BTreeSet::new()).await
+}
+
+/// Close an incomplete checkout's exact active allocations under the Order
+/// cancellation lock. IDs in `cart_bound` must still belong to their original
+/// Cart lines; all other allocations must be attached to their exact Order lines.
+/// No allocation is reassigned. A waiting adoption cannot move a released row.
+pub async fn release_compensating_checkout_in_tx(
+    txn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
+    context: &PortContext,
+    adoption: InventoryIdentityReservationAdoptionRequest,
+    cart_bound: &BTreeSet<Uuid>,
+) -> Result<(), PortError> {
+    release_checkout_in_tx(txn, events, context, adoption, cart_bound).await
+}
+
+async fn release_checkout_in_tx(
+    txn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
+    context: &PortContext,
     mut adoption: InventoryIdentityReservationAdoptionRequest,
+    cart_bound: &BTreeSet<Uuid>,
 ) -> Result<(), PortError> {
     let started = Instant::now();
     context.require_policy(PortCallPolicy::write())?;
     let tenant_id = parse_port_tenant_id(context, OPERATION)?;
     validate_request(&mut adoption)?;
+    if !cart_bound
+        .iter()
+        .all(|id| adoption.items.iter().any(|part| part.reservation_id == *id))
+    {
+        return Err(binding_unverified());
+    }
     let backend = txn.get_database_backend();
     if !matches!(backend, DbBackend::Postgres | DbBackend::Sqlite) {
         return Err(PortError::validation(
@@ -100,9 +130,14 @@ pub async fn release_adopted_checkout_in_tx(
     for (reservation_id, binding) in bindings {
         check_budget()?;
         let item = &items[&binding.variant_id];
+        let expected_line = if cart_bound.contains(&reservation_id) {
+            binding.cart_line_item_id
+        } else {
+            binding.order_line_item_id
+        };
         let query = reservation_item::Entity::find()
             .filter(reservation_item::Column::InventoryItemId.eq(item.id))
-            .filter(reservation_item::Column::LineItemId.eq(binding.order_line_item_id))
+            .filter(reservation_item::Column::LineItemId.eq(expected_line))
             .filter(reservation_item::Column::DeletedAt.is_null())
             .limit(2);
         let query = if backend == DbBackend::Postgres {
@@ -156,7 +191,31 @@ pub async fn release_adopted_checkout_in_tx(
     for allocation in allocations {
         check_budget()?;
         // The saved allocation is locked; retain the original identities and metadata for audit.
-        let updated = reservation_item::Entity::update_many()
+        let mut update = reservation_item::Entity::update_many();
+        if cart_bound.contains(&allocation.id) {
+            let mut metadata = allocation
+                .metadata
+                .as_object()
+                .cloned()
+                .ok_or_else(binding_unverified)?;
+            metadata.insert(
+                "inventory_disposition".into(),
+                serde_json::Value::from("released"),
+            );
+            metadata.insert(
+                "identity_release_quantity".into(),
+                serde_json::Value::from(allocation.quantity),
+            );
+            metadata.insert(
+                "released_at".into(),
+                serde_json::Value::from(now.to_rfc3339()),
+            );
+            update = update.col_expr(
+                reservation_item::Column::Metadata,
+                Expr::value(serde_json::Value::Object(metadata)),
+            );
+        }
+        let updated = update
             .col_expr(reservation_item::Column::Quantity, Expr::value(0))
             .col_expr(reservation_item::Column::DeletedAt, Expr::value(now))
             .col_expr(reservation_item::Column::UpdatedAt, Expr::value(now))

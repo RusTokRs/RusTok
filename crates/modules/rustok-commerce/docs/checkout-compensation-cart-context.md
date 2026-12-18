@@ -93,14 +93,15 @@ lifecycle migrations. It proves the stock release and Commerce reservation
 disposition roll back together with Order cancellation, then verifies that retry
 settles the guest Cart once and leaves another hold on the same SKU untouched.
 The default embedded Commerce provider on PostgreSQL and SQLite uses Order's
-local cancellation contract for recorded adoptions. Inventory releases only
-verified Order-line reservations, records the change once, and Commerce writes
-the exact journal dispositions. If the adoption checkpoint was lost, the
-Inventory owner verifies the same reservation, quantity, saved location and
-Order-line provenance under its item lock. A verified handoff is checkpointed
-before release, in the Order transaction; contradictory evidence still requires
-manual reconciliation without reopening Cart. Unadopted Cart-line holds continue
-through the separate Cart-bound release path after Order cancellation.
+local cancellation contract for exact recorded allocations. Inventory checks the
+same reservation, quantity, location and Cart/Order line provenance under its
+item locks. A positively verified missing adoption checkpoint is repaired
+before release. An exact hold still on its original Cart line is released in the
+same Order transaction without inventing an Order-line checkpoint. That closes
+the gap in which a delayed adoption could attach the hold to an already cancelled
+Order, even if reopening Cart fails and must be retried. Contradictory evidence
+requires manual reconciliation without reopening Cart. Checkouts without an
+Order keep the separate Cart-bound settlement path.
 
 Apply `m20261218_000003_fence_compensating_inventory_cancellation` before running
 the updated provider. The live compensation attempt and its exact Order, tenant
