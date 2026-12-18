@@ -285,7 +285,9 @@ for (const marker of [
   "return if request.expected_order_id.is_none()",
   "validate_identity(&context, tenant_id, &request, &identity)?;",
   ".get_order(tenant_id, identity.order_id)",
-  ".cancel_order_for_checkout_compensation(tenant_id, actor_id, order.id, reason)",
+  ".cancel_order_for_checkout_compensation(tenant_id, actor_id, order_id, reason)",
+  ".cancel_order_for_checkout_compensation_with_local_effect(",
+  "identity.source_cart_id != Some(request.cart_id)",
   "if current.status_kind() == OrderStatusKind::Cancelled",
   "state @ (OrderStatusKind::Paid",
 ]) requireText(owner, marker, `${paths.owner}: preserved compensation behavior`);

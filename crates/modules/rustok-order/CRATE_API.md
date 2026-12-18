@@ -100,3 +100,13 @@ Order admits the transition and passes bounded, saved Order and line facts in th
 locked transaction used for status and events. The embedded effect must not open a second
 transaction or perform remote I/O; failures abort the entire operation. Ordinary
 `cancel_order` remains unchanged for hosts using the existing cancellation path.
+
+For an incomplete checkout the embedded host can configure
+`InProcessCheckoutOrderCompensationPort::with_local_effect` with a
+`LocalCheckoutOrderCompensationEffect`. The regular compensation context and
+durable Order-to-Cart binding must match before the effect can run. Order admits
+only unpaid, pending or confirmed Orders under its status lock, then runs the
+effect in the same transaction as cancellation and its outbox. Already-cancelled
+replays never invoke the effect. The host must fence any trigger that writes the
+same disposition before selecting the effect. The default port and mounted
+Commerce composition are unchanged.

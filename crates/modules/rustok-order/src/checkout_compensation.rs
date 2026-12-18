@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -12,6 +12,8 @@ use crate::{
     OrderError, OrderResponse, OrderService, OrderStatusKind,
     ReadCheckoutOrderIdentityByOperationRequest,
 };
+
+use crate::services::cancellation::{LocalOrderCancellationEffect, OrderCancellationScope};
 
 const ORDER_COMPENSATION_OWNER: &str = "rustok_order.checkout_compensation";
 const ORDER_COMPENSATION_BOUNDARY: &str = "checkout_order_compensation_port";
@@ -74,9 +76,57 @@ impl CheckoutOrderCompensationSnapshot {
     }
 }
 
+/// An effect configured by the embedded host, not by checkout request data.
+/// Runs after Order verifies unpaid cancellation under its lock. The effect
+/// may use only this transaction; no remote calls or concurrent release trigger.
+#[async_trait]
+pub trait LocalCheckoutOrderCompensationEffect: Send + Sync {
+    async fn apply(
+        &self,
+        txn: &DatabaseTransaction,
+        context: &PortContext,
+        request: &CheckoutOrderCompensationRequest,
+        scope: &OrderCancellationScope,
+    ) -> Result<(), PortError>;
+}
+
+enum CancellationFailure {
+    Order(OrderError),
+    Effect(PortError),
+}
+
+impl From<OrderError> for CancellationFailure {
+    fn from(error: OrderError) -> Self {
+        Self::Order(error)
+    }
+}
+
+struct BoundCompensationEffect<'a> {
+    effect: &'a dyn LocalCheckoutOrderCompensationEffect,
+    context: &'a PortContext,
+    request: &'a CheckoutOrderCompensationRequest,
+}
+
+#[async_trait]
+impl LocalOrderCancellationEffect for BoundCompensationEffect<'_> {
+    type Error = CancellationFailure;
+
+    async fn apply(
+        &self,
+        txn: &DatabaseTransaction,
+        scope: &OrderCancellationScope,
+    ) -> Result<(), Self::Error> {
+        self.effect
+            .apply(txn, self.context, self.request, scope)
+            .await
+            .map_err(CancellationFailure::Effect)
+    }
+}
+
 pub struct InProcessCheckoutOrderCompensationPort {
     order_service: OrderService,
     identity_port: Arc<dyn CheckoutOrderIdentityPort>,
+    effect: Option<Arc<dyn LocalCheckoutOrderCompensationEffect>>,
 }
 
 impl InProcessCheckoutOrderCompensationPort {
@@ -96,6 +146,18 @@ impl InProcessCheckoutOrderCompensationPort {
         Self {
             order_service: OrderService::new(db, event_bus),
             identity_port,
+            effect: None,
+        }
+    }
+
+    pub(crate) fn with_local_effect(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        effect: Arc<dyn LocalCheckoutOrderCompensationEffect>,
+    ) -> Self {
+        Self {
+            effect: Some(effect),
+            ..Self::new(db, event_bus)
         }
     }
 
@@ -114,22 +176,49 @@ impl InProcessCheckoutOrderCompensationPort {
             .await
     }
 
+    async fn attempt_cancel(
+        &self,
+        context: &PortContext,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        order_id: Uuid,
+        request: &CheckoutOrderCompensationRequest,
+    ) -> Result<OrderResponse, CancellationFailure> {
+        let reason = request.reason.clone();
+        if let Some(effect) = self.effect.as_deref() {
+            let bound = BoundCompensationEffect {
+                effect,
+                context,
+                request,
+            };
+            self.order_service
+                .cancel_order_for_checkout_compensation_with_local_effect(
+                    tenant_id, actor_id, order_id, reason, &bound,
+                )
+                .await
+        } else {
+            self.order_service
+                .cancel_order_for_checkout_compensation(tenant_id, actor_id, order_id, reason)
+                .await
+                .map_err(CancellationFailure::Order)
+        }
+    }
+
     async fn cancel_or_adopt_cancelled(
         &self,
         context: &PortContext,
         tenant_id: Uuid,
         actor_id: Uuid,
         order: OrderResponse,
-        reason: Option<String>,
+        request: &CheckoutOrderCompensationRequest,
     ) -> Result<OrderResponse, PortError> {
         match order.status_kind() {
             OrderStatusKind::Pending | OrderStatusKind::Confirmed => match self
-                .order_service
-                .cancel_order_for_checkout_compensation(tenant_id, actor_id, order.id, reason)
+                .attempt_cancel(context, tenant_id, actor_id, order.id, request)
                 .await
             {
                 Ok(cancelled) => Ok(cancelled),
-                Err(OrderError::InvalidTransition { from, to }) => {
+                Err(CancellationFailure::Order(OrderError::InvalidTransition { from, to })) => {
                     let current = self
                         .order_service
                         .get_order(tenant_id, order.id)
@@ -145,7 +234,9 @@ impl InProcessCheckoutOrderCompensationPort {
                         Ok(current)
                     } else if matches!(
                         current.status_kind(),
-                        OrderStatusKind::Paid | OrderStatusKind::Shipped | OrderStatusKind::Delivered
+                        OrderStatusKind::Paid
+                            | OrderStatusKind::Shipped
+                            | OrderStatusKind::Delivered
                     ) {
                         Err(reconcile_advanced_order(
                             context,
@@ -167,16 +258,19 @@ impl InProcessCheckoutOrderCompensationPort {
                         ))
                     }
                 }
-                Err(error) => Err(order_error_to_port_error(
+                Err(CancellationFailure::Order(error)) => Err(order_error_to_port_error(
                     context,
                     "cancel_checkout_order",
                     error,
                 )),
+                Err(CancellationFailure::Effect(error)) => Err(error),
             },
             OrderStatusKind::Cancelled => Ok(order),
             state @ (OrderStatusKind::Paid
             | OrderStatusKind::Shipped
-            | OrderStatusKind::Delivered) => Err(reconcile_advanced_order(context, order.id, state)),
+            | OrderStatusKind::Delivered) => {
+                Err(reconcile_advanced_order(context, order.id, state))
+            }
             OrderStatusKind::Unknown => Err(manual_reconciliation(
                 context,
                 "cancel_checkout_order",
@@ -249,6 +343,15 @@ impl CheckoutOrderCompensationPort for InProcessCheckoutOrderCompensationPort {
             };
         };
         validate_identity(&context, tenant_id, &request, &identity)?;
+        if self.effect.is_some() && identity.source_cart_id != Some(request.cart_id) {
+            return Err(manual_reconciliation(
+                &context,
+                COMPENSATE_OPERATION,
+                Some(identity.order_id),
+                OrderStatusKind::Unknown,
+                "embedded checkout cancellation requires the durable source Cart identity",
+            ));
+        }
 
         let order = self
             .order_service
@@ -258,7 +361,7 @@ impl CheckoutOrderCompensationPort for InProcessCheckoutOrderCompensationPort {
                 order_error_to_port_error(&context, "read_checkout_order_for_compensation", error)
             })?;
         let order = self
-            .cancel_or_adopt_cancelled(&context, tenant_id, actor_id, order, request.reason)
+            .cancel_or_adopt_cancelled(&context, tenant_id, actor_id, order, &request)
             .await?;
         Ok(Some(CheckoutOrderCompensationSnapshot {
             order_id: order.id,
