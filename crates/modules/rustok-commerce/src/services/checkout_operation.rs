@@ -627,6 +627,7 @@ impl CheckoutOperationJournal {
             created_at: Set(now.into()),
             updated_at: Set(now.into()),
             completed_at: Set(None),
+            inventory_cancelled_at: Set(None),
         }
         .insert(&txn)
         .await;

@@ -31,7 +31,7 @@ const OPERATION: &str = "release_adopted_checkout";
 /// The caller must hold the Order cancellation transition and correlate the batch from the
 /// original adoption with the checkout journal. Order, journal and owner events must commit
 /// with this call or all roll back. This method neither commits nor retries; the caller admits
-/// a completed cancellation before calling it. Do not run it alongside the status trigger.
+/// a completed cancellation before calling it. A co-located SQL writer must be fenced.
 /// Legacy/unkeyed allocations, incomplete adoption and partially consumed stock are not admitted.
 pub async fn release_adopted_checkout_in_tx(
     txn: &DatabaseTransaction,
@@ -179,6 +179,37 @@ pub async fn release_adopted_checkout_in_tx(
             .map_err(|error| inventory_error_to_port_error(context, OPERATION, error))?;
     }
     check_budget()
+}
+
+/// Fail closed if the order still has an allocation not covered by the saved checkout batch.
+/// The caller holds the Order lock and passes its complete set of persisted line identities.
+pub async fn require_no_active_order_line_reservations(
+    txn: &DatabaseTransaction,
+    context: &PortContext,
+    order_line_ids: &[Uuid],
+) -> Result<(), PortError> {
+    if order_line_ids.len() > rustok_inventory_ports::MAX_RESERVATION_ADOPTION_ITEMS
+        || order_line_ids.iter().any(Uuid::is_nil)
+    {
+        return Err(binding_unverified());
+    }
+    // Use chunks below SQLite's bind limit; even a zero-quantity active row is inconsistent.
+    for chunk in order_line_ids.chunks(500) {
+        if reservation_item::Entity::find()
+            .select_only()
+            .column(reservation_item::Column::Id)
+            .filter(reservation_item::Column::LineItemId.is_in(chunk.iter().copied()))
+            .filter(reservation_item::Column::DeletedAt.is_null())
+            .into_tuple::<Uuid>()
+            .one(txn)
+            .await
+            .map_err(|error| storage_unavailable_with_context(context, OPERATION, error))?
+            .is_some()
+        {
+            return Err(binding_unverified());
+        }
+    }
+    Ok(())
 }
 
 fn binding_unverified() -> PortError {

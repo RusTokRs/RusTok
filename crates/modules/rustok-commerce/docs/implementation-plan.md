@@ -166,6 +166,15 @@ Executed scoped static evidence for this HTTP continuation (not tests):
   are unavailable; generated OpenAPI, mounted/browser/native/remote IO and concurrency remain
   unverified. No runtime/readiness gate or Product step-8 completion is asserted.
 
+### Completed checkout cancellation through Inventory (2026-12-18)
+
+The mounted Commerce/Order admin cancellation now delegates stock release for verified completed
+checkout to embedded Inventory on PostgreSQL and SQLite. The additive trigger fence is keyed to
+its persisted checkout checkpoint and preserves legacy and incomplete checkout release.
+[The cancellation ADR](../../../../DECISIONS/2026-10-21-order-cancellation-orchestration.md)
+records transaction, rollback and deployment semantics. This does not switch a remote Inventory
+provider or complete any broader Commerce phase.
+
 ### Inventory-owned reservation adoption (2026-10-31)
 
 Ordinary bounded step-8 continuation on `arena/71cd6d1f-rustok`, base

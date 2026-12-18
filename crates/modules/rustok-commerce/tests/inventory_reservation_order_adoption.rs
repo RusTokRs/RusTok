@@ -588,25 +588,49 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
 
 #[tokio::test]
 async fn completed_checkout_cancellation_rolls_back_journal_inventory_and_order() {
+    mounted_checkout_cancellation(true).await;
+}
+
+#[tokio::test]
+async fn incomplete_checkout_cancellation_keeps_trigger_release() {
+    mounted_checkout_cancellation(false).await;
+}
+
+async fn mounted_checkout_cancellation(completed: bool) {
     use rustok_commerce::{
+        OrderCancellationOrchestrator,
         dto::StoreContextResponse,
         entities::{checkout_inventory_reservation as journal, checkout_operation},
-        services::{
-            CheckoutOrderPlanJournal, CheckoutOrderPlanPayload,
-            checkout_inventory_order_cancellation::{
-                CompletedCheckoutCancellationEffect, CompletedCheckoutCancellationError,
-                release_completed_checkout_inventory_in_tx,
-            },
-        },
+        services::{CheckoutOrderPlanJournal, CheckoutOrderPlanPayload},
     };
-    use rustok_order::services::cancellation::{OrderCancellationLine, OrderCancellationScope};
     use rustok_order::{
-        CreateOrderInput, CreateOrderLineItemInput, OrderLineFulfillmentRequirement, OrderService,
+        CancelOrderRequest, CreateOrderInput, CreateOrderLineItemInput,
+        OrderLineFulfillmentRequirement, OrderService,
     };
     use rustok_outbox::entity as outbox;
     use sea_orm::ConnectionTrait;
 
     let mut stock = adoption_stock(2).await;
+    // Test the actual schema cutover. The lightweight fixture built the current entity shape.
+    stock
+        .db
+        .execute_unprepared("ALTER TABLE checkout_operations DROP COLUMN inventory_cancelled_at")
+        .await
+        .unwrap();
+    let manager = sea_orm_migration::SchemaManager::new(&stock.db);
+    for name in [
+        "m20260713_000005_reserve_inventory_on_order_confirmation",
+        "m20260713_000013_cutover_checkout_inventory_lifecycle",
+        "m20261218_000001_scope_checkout_inventory_cancellation_triggers",
+    ] {
+        rustok_commerce::migrations::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == name)
+            .unwrap()
+            .up(&manager)
+            .await
+            .unwrap();
+    }
     let events = support::outbox_event_bus(&stock.db);
     let orders = OrderService::new(stock.db.clone(), events.clone());
     let actor_id = Uuid::new_v4();
@@ -683,9 +707,7 @@ async fn completed_checkout_cancellation_rolls_back_journal_inventory_and_order(
     checkout_operation::ActiveModel {
         id: Set(operation_id),
         order_id: Set(Some(order.id)),
-        status: Set("completed".into()),
-        stage: Set("completed".into()),
-        completed_at: Set(Some(now)),
+        stage: Set("order_created".into()),
         ..Default::default()
     }
     .update(&stock.db)
@@ -726,6 +748,23 @@ async fn completed_checkout_cancellation_rolls_back_journal_inventory_and_order(
         .await
         .unwrap();
 
+    let order = orders
+        .confirm_order(stock.tenant_id, actor_id, order.id)
+        .await
+        .unwrap();
+    if completed {
+        checkout_operation::ActiveModel {
+            id: Set(operation_id),
+            status: Set("completed".into()),
+            stage: Set("completed".into()),
+            completed_at: Set(Some(now)),
+            ..Default::default()
+        }
+        .update(&stock.db)
+        .await
+        .unwrap();
+    }
+    let operation = || checkout_operation::Entity::find_by_id(operation_id).one(&stock.db);
     let journal_rows = || {
         journal::Entity::find()
             .filter(journal::Column::CheckoutOperationId.eq(operation_id))
@@ -743,42 +782,56 @@ async fn completed_checkout_cancellation_rolls_back_journal_inventory_and_order(
     let mappings = journal_rows().await.unwrap();
     let event_count = count_events().await.unwrap();
 
-    let txn = stock.db.begin().await.unwrap();
     let mut context = stock.context();
     context.actor = PortActor::user(actor_id.to_string());
-    let effect = CompletedCheckoutCancellationEffect {
-        context: &context,
-        events: &events,
+    let orchestrator = OrderCancellationOrchestrator::new(stock.db.clone(), events.clone());
+    let cancel = || {
+        orchestrator.cancel(
+            context.clone(),
+            CancelOrderRequest {
+                order_id: order.id,
+                reason: None,
+            },
+        )
     };
-    let incomplete = OrderCancellationScope {
-        order_id: order.id,
-        tenant_id: order.tenant_id,
-        actor_id,
-        metadata: order.metadata.clone(),
-        lines: vec![OrderCancellationLine {
-            id: order.line_items[0].id,
-            variant_id: order.line_items[0].variant_id,
-            quantity: order.line_items[0].quantity,
-            metadata: order.line_items[0].metadata.clone(),
-        }],
-    };
-    let error = release_completed_checkout_inventory_in_tx(&txn, &events, &context, &incomplete)
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, "checkout.cancellation_inventory_unverified");
-    txn.rollback().await.unwrap();
+    if !completed {
+        assert_eq!(cancel().await.unwrap().status, "cancelled");
+        assert_eq!(stock.levels().await[0].reserved_quantity, 0);
+        assert!(
+            journal_rows()
+                .await
+                .unwrap()
+                .iter()
+                .all(|row| row.status == "released")
+        );
+        assert!(
+            operation()
+                .await
+                .unwrap()
+                .unwrap()
+                .inventory_cancelled_at
+                .is_none()
+        );
+        assert_eq!(count_events().await.unwrap(), event_count);
+        return;
+    }
 
     stock.db.execute_unprepared(
         "CREATE TRIGGER refuse_released_journal BEFORE UPDATE ON checkout_inventory_reservations
          WHEN NEW.status = 'released' BEGIN SELECT RAISE(ABORT, 'journal write fixture'); END"
     ).await.unwrap();
-    let cancel = || {
-        orders.cancel_order_with_local_effect(stock.tenant_id, actor_id, order.id, None, &effect)
-    };
     let error = cancel().await.unwrap_err();
+    assert_eq!(
+        error.code,
+        "checkout.cancellation_inventory_journal_unavailable"
+    );
     assert!(
-        matches!(error, CompletedCheckoutCancellationError::Inventory(error)
-        if error.code == "checkout.cancellation_inventory_journal_unavailable")
+        operation()
+            .await
+            .unwrap()
+            .unwrap()
+            .inventory_cancelled_at
+            .is_none()
     );
     assert_eq!(stock.rows().await, saved);
     assert_eq!(stock.levels().await, levels);
@@ -803,10 +856,15 @@ async fn completed_checkout_cancellation_rolls_back_journal_inventory_and_order(
          WHEN NEW.event_type = 'order.cancelled' BEGIN SELECT RAISE(ABORT, 'order event fixture'); END"
     ).await.unwrap();
     let error = cancel().await.unwrap_err();
-    assert!(matches!(
-        error,
-        CompletedCheckoutCancellationError::Order(_)
-    ));
+    assert_eq!(error.code, "order.storage_unavailable");
+    assert!(
+        operation()
+            .await
+            .unwrap()
+            .unwrap()
+            .inventory_cancelled_at
+            .is_none()
+    );
     assert_eq!(stock.rows().await, saved);
     assert_eq!(stock.levels().await, levels);
     assert_eq!(journal_rows().await.unwrap(), mappings);
@@ -826,11 +884,17 @@ async fn completed_checkout_cancellation_rolls_back_journal_inventory_and_order(
         .await
         .unwrap();
     assert_eq!(cancel().await.unwrap().status, "cancelled");
-    assert!(matches!(
-        cancel().await,
-        Err(CompletedCheckoutCancellationError::Order(rustok_order::OrderError::InvalidTransition { from, .. }))
-            if from == "cancelled"
-    ));
+    let marker = operation()
+        .await
+        .unwrap()
+        .unwrap()
+        .inventory_cancelled_at
+        .unwrap();
+    assert_eq!(cancel().await.unwrap().status, "cancelled");
+    assert_eq!(
+        operation().await.unwrap().unwrap().inventory_cancelled_at,
+        Some(marker)
+    );
     assert!(
         stock
             .rows()
@@ -847,4 +911,129 @@ async fn completed_checkout_cancellation_rolls_back_journal_inventory_and_order(
     );
     assert_eq!(stock.levels().await[0].reserved_quantity, 0);
     assert_eq!(count_events().await.unwrap(), event_count + 1);
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn postgres_checkout_cancellation_fence_keeps_unmarked_and_incomplete_legacy_paths() {
+    use sea_orm::{ConnectOptions, ConnectionTrait, Database};
+    use sea_orm_migration::SchemaManager;
+
+    let url = std::env::var("RUSTOK_COMMERCE_TEST_POSTGRES_URL").unwrap();
+    let mut options = ConnectOptions::new(url);
+    options.max_connections(1);
+    let db = Database::connect(options).await.unwrap();
+    let schema = format!("checkout_cancel_{}", Uuid::new_v4().simple());
+    db.execute_unprepared(&format!(
+        "CREATE SCHEMA {schema}; SET search_path TO {schema};"
+    ))
+    .await
+    .unwrap();
+    db.execute_unprepared(
+        "CREATE TABLE orders (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, status TEXT NOT NULL, metadata JSONB NOT NULL);
+         CREATE TABLE order_line_items (id UUID PRIMARY KEY, order_id UUID NOT NULL);
+         CREATE TABLE checkout_operations (
+             id UUID PRIMARY KEY, tenant_id UUID NOT NULL, order_id UUID NOT NULL, status TEXT NOT NULL, stage TEXT NOT NULL
+         );
+         CREATE TABLE checkout_inventory_reservations (
+             tenant_id UUID NOT NULL, checkout_operation_id UUID NOT NULL, order_line_item_id UUID NOT NULL,
+             reservation_id UUID NOT NULL, status TEXT NOT NULL, released_at TIMESTAMPTZ, consumed_at TIMESTAMPTZ,
+             updated_at TIMESTAMPTZ, last_error_code TEXT, last_error_message TEXT
+         );
+         CREATE TABLE fulfillment_items (order_line_item_id UUID, shipped_quantity INT);
+         CREATE TABLE inventory_levels (
+             inventory_item_id UUID NOT NULL, location_id UUID NOT NULL, reserved_quantity INT NOT NULL, updated_at TIMESTAMPTZ
+         );
+         CREATE TABLE reservation_items (
+             id UUID PRIMARY KEY, line_item_id UUID NOT NULL, inventory_item_id UUID NOT NULL, location_id UUID NOT NULL,
+             quantity INT NOT NULL, updated_at TIMESTAMPTZ, deleted_at TIMESTAMPTZ
+         );",
+    ).await.unwrap();
+    let find = |name: &str| {
+        rustok_commerce::migrations::migrations()
+            .into_iter()
+            .find(|m| m.name() == name)
+            .unwrap()
+    };
+    let manager = SchemaManager::new(&db);
+    for name in [
+        "m20260713_000005_reserve_inventory_on_order_confirmation",
+        "m20260713_000013_cutover_checkout_inventory_lifecycle",
+    ] {
+        find(name).up(&manager).await.unwrap();
+    }
+    let fence = find("m20261218_000001_scope_checkout_inventory_cancellation_triggers");
+    fence.up(&manager).await.unwrap();
+
+    // The legacy writer has active stock to release. Exercise the actual database trigger
+    // independently of Rust (where a genuine receipt is set only after typed release).
+    for (marked, completed, expected) in [(true, true, 5), (false, true, 0), (true, false, 0)] {
+        let tenant = Uuid::new_v4();
+        let order = Uuid::new_v4();
+        let operation = Uuid::new_v4();
+        let line = Uuid::new_v4();
+        let item = Uuid::new_v4();
+        let location = Uuid::new_v4();
+        let reservation = Uuid::new_v4();
+        let txn = db.begin().await.unwrap();
+        let marker = if marked { "CURRENT_TIMESTAMP" } else { "NULL" };
+        let status = if completed { "completed" } else { "executing" };
+        let stage = if completed {
+            "completed"
+        } else {
+            "order_created"
+        };
+        txn.execute_unprepared(&format!(
+            "INSERT INTO orders VALUES ('{order}', '{tenant}', 'pending',
+                jsonb_build_object('checkout', jsonb_build_object('operation_id', '{operation}'::text)));
+             INSERT INTO order_line_items VALUES ('{line}', '{order}');
+             INSERT INTO checkout_operations VALUES ('{operation}', '{tenant}', '{order}', '{status}', '{stage}');
+             INSERT INTO inventory_levels VALUES ('{item}', '{location}', 5, NULL);
+             INSERT INTO reservation_items VALUES ('{reservation}', '{line}', '{item}', '{location}', 5, NULL, NULL);
+             INSERT INTO checkout_inventory_reservations
+                 (tenant_id, checkout_operation_id, order_line_item_id, reservation_id, status)
+                 VALUES ('{tenant}', '{operation}', '{line}', '{reservation}', 'reserved');
+             UPDATE checkout_operations SET inventory_cancelled_at = {marker} WHERE id = '{operation}';
+             UPDATE orders SET status = 'cancelled' WHERE id = '{order}';"
+        )).await.unwrap();
+        let row = txn
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                format!(
+                    "SELECT il.reserved_quantity, ri.quantity, cir.status
+              FROM inventory_levels il
+              JOIN reservation_items ri ON ri.inventory_item_id = il.inventory_item_id
+              JOIN checkout_inventory_reservations cir ON cir.reservation_id = ri.id
+              WHERE ri.id = '{reservation}'"
+                ),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.try_get::<i32>("", "reserved_quantity").unwrap(),
+            expected
+        );
+        assert_eq!(row.try_get::<i32>("", "quantity").unwrap(), expected);
+        assert_eq!(
+            row.try_get::<String>("", "status").unwrap(),
+            if expected == 0 {
+                "released"
+            } else {
+                "reserved"
+            }
+        );
+        txn.rollback().await.unwrap();
+    }
+
+    fence.down(&manager).await.unwrap();
+    assert!(
+        !manager
+            .has_column("checkout_operations", "inventory_cancelled_at")
+            .await
+            .unwrap()
+    );
+    db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE;"))
+        .await
+        .unwrap();
 }

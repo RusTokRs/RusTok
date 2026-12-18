@@ -238,9 +238,20 @@ relay durability, generic Index, reservation notifications and full step 8 remai
 
 ### Completed checkout cancellation stock boundary
 
-`services::checkout_inventory_order_cancellation::release_completed_checkout_inventory_in_tx`
-is the embedded composition for the Inventory release and Commerce journal transition in the
-caller's Order transaction. The bridge checks the stored checkout plan and exact Order-line
-mappings, then uses the Inventory owner without opening a separate transaction. `CompletedCheckoutCancellationEffect` plugs it into Order's locked status transaction.
-It is not selected by the mounted cancellation command while the stock-release triggers
-remain installed.
+The mounted Order cancellation command routes verified completed checkouts through embedded
+Inventory on PostgreSQL and SQLite. The saved plan, exact adopted allocations, Order status,
+Commerce journal and outbox remain correlated. Commerce sets its release checkpoint in the same
+transaction, so the old triggers skip only that order while unmarked and incomplete cancellations
+continue to work. Payment and Fulfillment are still outside Order's local transaction.
+
+Scope checks:
+
+```sh
+cargo test --locked -p rustok-commerce --test inventory_service_test checkout_cancellation
+cargo test --locked -p rustok-commerce --test inventory_service_test postgres_checkout_cancellation -- --ignored
+```
+
+The opt-in test uses `RUSTOK_COMMERCE_TEST_POSTGRES_URL` on a disposable database and checks the
+actual PostgreSQL migration/trigger behavior. See the
+[Order cancellation ADR](../../../../DECISIONS/2026-10-21-order-cancellation-orchestration.md)
+for the deployment boundary. MySQL retains its legacy release path.

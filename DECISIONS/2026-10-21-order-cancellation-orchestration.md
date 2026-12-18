@@ -94,7 +94,7 @@ repeating the command resumes. A refund that the provider rejected is re-submitt
 
 ## Migration and cutover
 
-No schema change. Runtimes that construct `OrderAdminCommandRuntime` in commerce are wrapped;
+The original saga required no schema change. Runtimes that construct `OrderAdminCommandRuntime` in commerce are wrapped;
 `apps/server` needs no change because the HTTP and GraphQL runtime assembly wraps whatever
 `OrderAdminCommandRuntime` the host injected.
 
@@ -106,7 +106,7 @@ No schema change. Runtimes that construct `OrderAdminCommandRuntime` in commerce
   multi-step flow.
 - A saga journal table: stronger audit but needs a migration that cannot be validated in this
   change; the stateless re-run saga is sufficient while every step is idempotent.
-- Calling an inventory port to release stock: duplicates the status trigger.
+- Calling Inventory without fencing the corresponding status trigger: risks duplicating stock release.
 
 ## Verification
 
@@ -120,42 +120,28 @@ Cancellation is no longer a single owner call; `OrderCancelled` consumers must n
 compensation. There is no durable per-cancellation journal; operators trace it through the owner
 audit trails. Refund completion remains a provider/operator step.
 
-## Remaining Inventory boundary
+## Completed checkout Inventory cancellation
 
-Shipment and return restock use Inventory-owned adapters, but final Order cancellation still
-releases stock through the status triggers. For a checkout-origin Order, the release updates
-both the Inventory allocation/level and Commerce's checkout reservation journal. The
-`order_inventory_reservation_test` target exercises the real SQLite trigger and Order outbox
-transaction with a fixture-seeded adopted allocation.
+On PostgreSQL and SQLite the mounted Commerce admin command plans against the saved checkout
+operation and its bound order plan and verifies the reservation journal before cancelling
+fulfillments or unwinding payment. Order rechecks the route under its transition lock. For
+a completed checkout, its local effect releases the original allocations through the embedded
+Inventory owner, marks the exact Commerce journal rows released, and records
+`checkout_operations.inventory_cancelled_at`. Order status, Inventory movements and events,
+the Commerce checkpoint, and `OrderCancelled` commit together. The checkpoint is not read from
+Order metadata or from client input; metadata only identifies the saved operation whose tenant and
+Order must match. No peer calls are made under the Order lock.
 
-Replacing the triggers requires Inventory-owned release within the same transaction as the
-Order status and outbox, plus a correlated update to the Commerce journal. A late publication
-failure must leave all three unchanged; an exact retry must release only the original
-allocation. Do not add a second stock writer beside the triggers or use a new provider for an
-existing Order. The SQLite regression is a cutover gate, not evidence that the triggers have
-been replaced or that a remote Inventory provider is supported.
+The additive migration makes the PostgreSQL checkout lifecycle trigger and both SQLite release
+triggers skip only a cancellation covered by that completed-operation checkpoint. Older application
+code leaves it null, so trigger-driven release still works after schema migration. New application code
+requires the migrated schema. Incomplete checkout, standalone Order, unmarked legacy orders and
+MySQL retain their existing release behavior. The stock logic for those paths has not been migrated.
+Confirmation, shipment and delivery guards are unchanged. The migration can be reversed before
+starting older application code; already cancelled orders do not re-enter a cancellation transition.
 
-Inventory's embedded `release_adopted_checkout_in_tx` is independently callable in a test
-transaction. It accepts only still-active bindings matching the original checkout adoption;
-the caller must provide the complete set from the Commerce journal. It leaves physical on-hand
-quantity unchanged, retains the reservation identities, and writes the existing
-`inventory.reservation.changed` facts with the reserved-quantity changes. It is not connected to
-the Order command and does not replace either the legacy or checkout status trigger. Cutover
-still needs the transaction wiring, correlated journal transition and forward-only trigger removal.
-
-The Commerce bridge `release_completed_checkout_inventory_in_tx` verifies the completed
-operation's Order and tenant, the persisted plan hash and Inventory owner, and the complete
-journal mapping against the Order owner's locked snapshot. It releases through Inventory first,
-then conditionally marks precisely those journal entries released; this matches the lock order
-of shipment. A journal write refusal after stock mutation must roll back the stock, reservation
-fact and journal together. The bridge covers completed checkout only, is not installed in the
-mounted Order command, and does not change either status trigger.
-
-Order provides an embedded `LocalOrderCancellationEffect` boundary. Its input is a bounded
-snapshot of saved Order/line facts read while the Order lock is held. It is invoked only for
-an admitted status transition, before writing the status or any Order event. The Commerce
-adapter proves the current actor, then releases Inventory and updates its own journal on that
-transaction. Standalone cancellation and failed-checkout compensation still use the ordinary
-Order method. To mount this adapter, the migration must remove the existing release writer
-for exactly the admitted completed-checkout cohort, leaving legacy and incomplete checkout
-cancellation unchanged. Mixing writers without the matching migration is not supported.
+A failed journal or Order outbox write rolls back the new checkpoint along with the movements.
+An exact replay returns the cancelled Order and does not decrement stock or publish another
+reservation event. The existing Fulfillment and Payment saga remains outside this database
+transaction and is still retried independently; no distributed atomicity or remote Inventory
+provider is implied.

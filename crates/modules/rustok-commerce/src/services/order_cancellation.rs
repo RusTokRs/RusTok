@@ -1,7 +1,7 @@
 //! Order cancellation orchestration.
 //!
-//! `OrderService::cancel_order` is an order-owned state change (its status trigger also releases the
-//! order's active inventory reservations in the same transaction). Cancelling an order that still
+//! Order owns the cancellation transition. For a verified completed checkout the stock owner
+//! releases reservations in that transaction; other cancellations retain the schema path. Cancelling an order that still
 //! has open fulfillments or customer money must also unwind those effects; this module is the
 //! commerce-owned orchestration boundary that does it
 //! (`DECISIONS/2026-10-21-order-cancellation-orchestration.md`).
@@ -44,6 +44,10 @@ use uuid::Uuid;
 
 use crate::dto::{CancelFulfillmentInput, FulfillmentResponse};
 
+use super::checkout_inventory_order_cancellation::{
+    CheckoutCancellationRoute, CompletedCheckoutCancellationError,
+    MountedCheckoutCancellationEffect, plan_checkout_cancellation,
+};
 use super::order_shipment_projection::{ManualShipmentCommand, OrderShipmentProjector};
 use super::payment_orchestration::PaymentOrchestrationService;
 
@@ -249,8 +253,7 @@ impl OrderCancellationOrchestrator {
         self
     }
 
-    /// Cancels the order and unwinds its fulfillments and payments (stock is released by the order
-    /// status trigger). Safe to repeat.
+    /// Cancels the order and unwinds its fulfillments and payments. Safe to repeat.
     pub async fn cancel(
         &self,
         context: PortContext,
@@ -291,6 +294,20 @@ impl OrderCancellationOrchestrator {
 
         // Phase 1: reject known scope/plan conflicts before effects. Concurrent changes and
         // later owner/storage failures remain possible; this is not distributed atomicity.
+        let checkout_route = match plan_checkout_cancellation(&self.db, &order).await {
+            Ok(route) => route,
+            Err(error) => {
+                // A concurrent winner may have written the fence after our initial read.
+                let current = order_service
+                    .get_order(tenant_id, order_id)
+                    .await
+                    .map_err(map_order_error)?;
+                if current.status == "cancelled" {
+                    return Ok(current);
+                }
+                return Err(error);
+            }
+        };
         let (reads, commands) = self.fulfillment_ports()?;
         let fulfillments = self
             .read_fulfillments(&reads, &context, tenant_id, order_id)
@@ -322,17 +339,38 @@ impl OrderCancellationOrchestrator {
         self.unwind_payments(tenant_id, order_id, &request, &payment_actions)
             .await?;
 
-        match order_service
-            .cancel_order(tenant_id, actor_id, order_id, request.reason)
-            .await
-        {
+        let result = if checkout_route != CheckoutCancellationRoute::Ordinary {
+            order_service
+                .cancel_order_with_local_effect(
+                    tenant_id,
+                    actor_id,
+                    order_id,
+                    request.reason,
+                    &MountedCheckoutCancellationEffect {
+                        context: &context,
+                        events: &self.event_bus,
+                        expected_route: checkout_route,
+                    },
+                )
+                .await
+        } else {
+            order_service
+                .cancel_order(tenant_id, actor_id, order_id, request.reason)
+                .await
+                .map_err(CompletedCheckoutCancellationError::from)
+        };
+        match result {
             Ok(order) => Ok(order),
             // A concurrent cancellation won the race; the result is the same cancelled order.
-            Err(OrderError::InvalidTransition { from, .. }) if from == "cancelled" => order_service
+            Err(CompletedCheckoutCancellationError::Order(OrderError::InvalidTransition {
+                from,
+                ..
+            })) if from == "cancelled" => order_service
                 .get_order(tenant_id, order_id)
                 .await
                 .map_err(map_order_error),
-            Err(error) => Err(map_order_error(error)),
+            Err(CompletedCheckoutCancellationError::Order(error)) => Err(map_order_error(error)),
+            Err(CompletedCheckoutCancellationError::Inventory(error)) => Err(error),
         }
     }
 

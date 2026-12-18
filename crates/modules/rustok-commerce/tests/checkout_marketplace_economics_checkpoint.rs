@@ -84,6 +84,7 @@ impl TestDatabase {
             created_at: Set(now),
             updated_at: Set(now),
             completed_at: Set(None),
+            inventory_cancelled_at: Set(None),
         }
         .insert(&self.db)
         .await

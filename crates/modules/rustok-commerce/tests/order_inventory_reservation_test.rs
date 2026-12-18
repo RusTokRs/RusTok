@@ -556,6 +556,7 @@ async fn checkout_inventory_requires_adopted_ledger_and_releases_atomically_on_c
         created_at: Set(now),
         updated_at: Set(now),
         completed_at: Set(None),
+        inventory_cancelled_at: Set(None),
     };
     checkout_operation::Entity::insert(op)
         .exec(&db)
