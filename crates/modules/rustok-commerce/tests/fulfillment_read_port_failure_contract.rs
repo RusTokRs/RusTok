@@ -4197,6 +4197,127 @@ async fn storefront_rest_uses_selected_customer_for_identity_and_does_not_fall_b
 }
 
 #[tokio::test]
+async fn embedded_fulfillment_rejects_a_customer_known_only_to_the_selected_reader() {
+    use rustok_customer::{CustomerService, dto::CreateCustomerInput};
+    use rustok_customer_ports::CustomerReadPort;
+    use rustok_fulfillment::{FulfillmentError, dto::CreateFulfillmentInput};
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    // The general Commerce fixture creates entity tables. Apply the real ownership
+    // guard explicitly for this test, as the installed schema does.
+    rustok_fulfillment::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20260713_000109_enforce_fulfillment_integrity")
+        .expect("Fulfillment ownership migration")
+        .up(&sea_orm_migration::SchemaManager::new(&db))
+        .await
+        .unwrap();
+
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let local = CustomerService::new(db.clone())
+        .create_customer(
+            tenant_id,
+            CreateCustomerInput {
+                user_id: Some(user_id),
+                email: "embedded@example.test".into(),
+                first_name: None,
+                last_name: None,
+                phone: None,
+                locale: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let external = rustok_customer_ports::CustomerResponse {
+        id: Uuid::new_v4(),
+        ..local.clone()
+    };
+    let external_id = external.id;
+    let port: Arc<dyn CustomerReadPort> = Arc::new(StorefrontCustomerOwner {
+        reply: Ok(external),
+        calls: Mutex::default(),
+    });
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(port);
+    let response = rest_router_with_host(
+        &host,
+        tenant_context(tenant_id),
+        auth_context(tenant_id, user_id),
+    )
+    .oneshot(
+        Request::builder()
+            .uri("/store/customers/me")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let buyer: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(buyer["id"], external_id.to_string());
+
+    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let fulfillment = rustok_fulfillment::services::FulfillmentService::new(db);
+    for (customer_id, stored) in [(external_id, false), (local.id, true)] {
+        let order = orders
+            .create_order(
+                tenant_id,
+                user_id,
+                CreateOrderInput {
+                    customer_id: Some(customer_id),
+                    currency_code: "usd".into(),
+                    shipping_total: Decimal::ZERO,
+                    line_items: vec![CreateOrderLineItemInput {
+                        product_id: None,
+                        variant_id: None,
+                        fulfillment_requirement: OrderLineFulfillmentRequirement::Physical,
+                        shipping_profile_slug: Some("default".into()),
+                        seller_id: None,
+                        sku: None,
+                        title: "Storage boundary fixture".into(),
+                        quantity: 1,
+                        unit_price: Decimal::ONE,
+                        metadata: json!({}),
+                    }],
+                    adjustments: vec![],
+                    tax_lines: vec![],
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        let result = fulfillment
+            .create_fulfillment(
+                tenant_id,
+                CreateFulfillmentInput {
+                    order_id: order.id,
+                    shipping_option_id: None,
+                    customer_id: Some(customer_id),
+                    carrier: None,
+                    tracking_number: None,
+                    items: None,
+                    metadata: json!({}),
+                },
+            )
+            .await;
+        if stored {
+            assert_eq!(result.unwrap().customer_id, Some(customer_id));
+        } else {
+            assert!(
+                matches!(result, Err(FulfillmentError::Database(ref error))
+                    if error.to_string().contains("fulfillment customer tenant mismatch")),
+                "the storage guard must reject the external-only identity: {result:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn graphql_storefront_customer_lookup_fails_closed_before_cart_access_or_creation() {
     use rustok_customer::{CustomerService, dto::CreateCustomerInput};
     use rustok_customer_ports::CustomerReadPort;

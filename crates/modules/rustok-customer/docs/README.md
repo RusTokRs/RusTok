@@ -27,7 +27,7 @@
 - cross-module contract changes must be synchronized with `rustok-commerce` and neighboring split modules;
 - `CustomerService` normalizes email before uniqueness check and storage, so create/update do not allow trimmed duplicates within a tenant; duplicate `user_id` linkage remains tenant-scoped and does not turn the customer into auth/user domain.
 - `CustomerReadPort` uses the common `PortContext`/`PortError`, requires read deadline semantics and maps invalid tenant / not found to typed port errors. Its user-projection operation lets storefront consumers resolve an authenticated customer without constructing `CustomerService`; no-compile runtime smoke is captured in `contracts/evidence/customer-read-projection-runtime-smoke.json`, but `transport_verified` still requires compiled runtime execution.
-- canonical root `in_process_customer_read_port` uses `InProcessCustomerReadPort` to retain complete delegated context and safe request facts for exact stable local outcomes. The legacy module-path factory remains available under `rustok_customer::ports` for compatibility.
+- canonical root `in_process_customer_read_port` uses `InProcessCustomerReadPort` to retain complete delegated context and safe request facts for exact stable local outcomes. This is the embedded host entry point; contract consumers import `rustok-customer-ports`.
 
 ## FFA split for admin
 
@@ -59,3 +59,25 @@ The admin package now uses framework-agnostic defaults `admin/src/core.rs`, a fa
 - [Customer admin native error-safety source review](./admin-native-error-safety-review.md)
 - [Customer admin client transport error safety](./admin-client-transport-error-safety.md)
 - [Commerce split plan](../../rustok-commerce/docs/implementation-plan.md)
+
+
+## What the Customer read port can replace
+
+An alternative `CustomerReadPort` can supply buyer identity to the storefront
+without linking the Customer engine into the consumer. That does **not** make
+the default Commerce installation independent of the embedded Customer schema:
+
+- Commerce module metadata still requires `customer`; server and Distribution
+  `mod-commerce` enable `mod-customer`, and `checkout-schema` pulls in
+  `customer-schema`.
+- Embedded Fulfillment's ownership migration
+  [`m20260713_000109_enforce_fulfillment_integrity`](../../rustok-fulfillment/src/migrations/m20260713_000109_enforce_fulfillment_integrity.rs)
+  checks a non-null fulfillment `customer_id` in the local `customers` table
+  on PostgreSQL and SQLite. A record returned by the selected read port may
+  pass storefront admission but still be absent from that table.
+- The checkout replacement gate is an owner-authored, tenant-scoped proof of
+  the order's buyer, including rejection of a different buyer from the same
+  tenant. Do not remove the storage guard or the schema dependency until a
+  replacement preserves insert/update safety, guest behavior, and replay.
+  Then verify a normal server with no embedded Customer and no `customers`
+  table, not merely a provider override on the default installation.
