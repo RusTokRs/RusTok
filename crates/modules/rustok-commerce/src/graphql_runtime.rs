@@ -651,33 +651,29 @@ pub(crate) fn order_admin_command_runtime_from_context(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> OrderAdminCommandRuntime {
-    let fulfillment_provider_registry = ctx
+    let reads = ctx
         .data_opt::<CommerceGraphqlRuntimeData>()
-        .map(CommerceGraphqlRuntimeData::fulfillment_provider_registry)
-        .unwrap_or_else(FulfillmentProviderRegistry::with_manual_provider);
-    // Admin cancellation must unwind fulfillments and payments, not only flip the status.
-    let cancellation_orchestrator =
-        crate::OrderCancellationOrchestrator::new(db.clone(), event_bus.clone())
-            .with_payment_provider_registry(payment_provider_registry_from_context(ctx))
-            .with_fulfillment_provider_registry(fulfillment_provider_registry)
-            .with_fulfillment_read_port(
-                ctx.data_opt::<CommerceGraphqlRuntimeData>()
-                    .map(|runtime| {
-                        runtime
-                            .fulfillment_lifecycle_read_runtime()
-                            .fulfillment_read_port()
-                    })
-                    .or_else(|| {
-                        ctx.data_opt::<CommerceFulfillmentLifecycleReadRuntime>()
-                            .map(|runtime| runtime.fulfillment_read_port())
-                    })
-                    .unwrap_or_else(|| {
-                        rustok_fulfillment::in_process_fulfillment_read_port(db.clone())
-                    }),
-            )
-            .with_fulfillment_admin_command_port(
-                fulfillment_command_runtime_from_context(ctx, db.clone()).lifecycle_command_port(),
-            );
+        .map(|runtime| runtime.fulfillment_lifecycle_read_runtime().fulfillment_read_port())
+        .or_else(|| {
+            ctx.data_opt::<CommerceFulfillmentLifecycleReadRuntime>()
+                .map(|runtime| runtime.fulfillment_read_port())
+        })
+        .unwrap_or_else(|| rustok_fulfillment::in_process_fulfillment_read_port(db.clone()));
+    let commands =
+        fulfillment_command_runtime_from_context(ctx, db.clone()).lifecycle_command_port();
+    let payment_reads = ctx.data_opt::<CommerceGraphqlRuntimeData>()
+        .map(CommerceGraphqlRuntimeData::payment_read_runtime)
+        .unwrap_or_else(|| CommercePaymentReadRuntime::in_process(db.clone()));
+    let payment_commands = payment_command_runtime_from_context(ctx, db.clone());
+    let cancellation_orchestrator = crate::OrderCancellationOrchestrator::new(
+        db.clone(),
+        event_bus.clone(),
+        reads,
+        commands,
+        payment_reads.admin_read_port(),
+        payment_commands.collection_command_port(),
+        payment_commands.refund_command_port(),
+    );
     crate::orchestrated_order_admin_command_runtime(
         ctx.data_opt::<CommerceGraphqlRuntimeData>()
             .map(CommerceGraphqlRuntimeData::order_admin_command_runtime)
@@ -740,11 +736,12 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> crate::ReturnDecisionOwnerOrchestrationService {
-    let service = match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+    match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => crate::ReturnDecisionOwnerOrchestrationService::new(
-            db,
             runtime.order_post_order_command_runtime().command_port(),
             runtime.payment_read_runtime().admin_read_port(),
+            runtime.payment_command_runtime().refund_command_port(),
+            runtime.fulfillment_lifecycle_read_runtime().fulfillment_read_port(),
         )
         .with_order_read_port(runtime.order_read_runtime().order_read_port()),
         None => {
@@ -752,14 +749,14 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
                 OrderPostOrderCommandRuntime::in_process(db.clone(), event_bus.clone());
             let payment_runtime = CommercePaymentReadRuntime::in_process(db.clone());
             crate::ReturnDecisionOwnerOrchestrationService::new(
-                db.clone(),
                 order_runtime.command_port(),
                 payment_runtime.admin_read_port(),
+                payment_command_runtime_from_context(ctx, db.clone()).refund_command_port(),
+                rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
             )
             .with_order_read_port(in_process_order_read_port(db, event_bus))
         }
-    };
-    service.with_payment_provider_registry(payment_provider_registry_from_context(ctx))
+    }
 }
 
 pub(crate) fn order_change_orchestration_from_context(

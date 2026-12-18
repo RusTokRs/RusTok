@@ -429,12 +429,12 @@ pub async fn create_order_return_decision(
     let context =
         admin_return_decision_order_context(&tenant, &auth, &request_context, id, idempotency_key);
     let service = ReturnDecisionOwnerOrchestrationService::new(
-        runtime.db_clone(),
         runtime.order_post_order_command_port(),
         runtime.payment_admin_read_port(),
+        runtime.payment_admin_refund_command_port(),
+        runtime.fulfillment_read_port(),
     )
-    .with_order_read_port(runtime.order_read_port())
-    .with_payment_provider_registry(runtime.payment_provider_registry());
+    .with_order_read_port(runtime.order_read_port());
     let decision = service
         .create_return_decision(context.clone(), tenant.id, id, input)
         .await
@@ -453,6 +453,16 @@ pub async fn create_order_return_decision(
                     tenant.id,
                     auth.user_id,
                     id,
+                    &context,
+                    error,
+                )
+            }
+            ReturnDecisionOwnerOrchestrationError::PaymentCommand { collection_id, error } => {
+                super::payments::map_payment_command_error(
+                    tenant.id,
+                    auth.user_id,
+                    collection_id,
+                    "create_return_refund",
                     &context,
                     error,
                 )

@@ -384,6 +384,16 @@ fn return_decision_graphql_error(
             context,
             source,
         ),
+        ReturnDecisionOwnerOrchestrationError::PaymentCommand {
+            collection_id,
+            error,
+        } => super::provider_operations::payment_provider_graphql_error(
+            tenant_id,
+            collection_id,
+            "create_return_refund",
+            context,
+            error,
+        ),
         ReturnDecisionOwnerOrchestrationError::PostOrder(source) => post_order_graphql_error(
             tenant_id,
             resource_id,

@@ -224,6 +224,43 @@ historical migration, receipt, buyer DTO or client route changes. The
 verification from unrun tests and unproven Rust/SQL/contention/mounted/remote behavior. Full step-8
 convergence remains open.
 
+## Order cancellation owner ports
+
+`OrderCancellationOrchestrator` requires the selected Fulfillment read and admin
+command ports at construction. A pending-only cancellation refusal is returned
+as-is; Commerce neither substitutes a native owner nor calls full cancellation.
+The refusal stops the order and payment steps.
+
+Cancellation also receives Payment's selected admin projection, collection
+command and refund command ports. It validates a complete tenant/Order payment
+view before any Fulfillment or Payment mutation. Incomplete or foreign results
+stop the cancellation; there is no native Payment fallback. The existing
+collection void and refund creation keys are preserved across the cutover.
+
+The cancellation saga requires an Order admin runtime constructed by Order's
+embedded factory: the final transition can share a local transaction with the
+Inventory release and Commerce journal. An opaque host Order runtime is refused
+before Fulfillment or Payment effects; Commerce does not call its bare cancel
+command or substitute the embedded owner.
+
+## Shipment history for return refunds
+
+REST and GraphQL refund decisions read shipments through the selected
+`FulfillmentReadPort` before creating a Payment refund. Missing or inconsistent
+pages, foreign projections and mismatched child identities fail without a local
+read fallback. A rejected decision can leave an existing draft return; it does
+not move money or complete that return. Legacy orders with a verified empty
+shipment history retain their previous treatment. The refund command also uses the
+host-selected `PaymentAdminRefundCommandPort`; the existing
+`order_return:{return_id}:refund` key is preserved. Commerce only completes the
+return when the command reply matches the tenant, collection, return, amount,
+and currency.
+
+Return completion correlates Payment refund replies before saving the refund
+identity or completing the Order return. Resuming a saved refund rechecks its
+original collection, order, and amount; a mismatched owner reply is sent to
+reconciliation, not accepted as a successful payment effect.
+
 ## Fulfillment local recovery
 
 Local shipment persistence recovery takes the same host-selected

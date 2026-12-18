@@ -49,6 +49,7 @@ const OWNER_SENTINEL: &str = "secret owner connector detail must not escape";
 #[derive(Clone)]
 struct ScriptedFulfillmentReadPort {
     read_error: Option<PortError>,
+    list_total: u64,
     calls: Arc<Mutex<Vec<RecordedCall>>>,
 }
 
@@ -62,6 +63,7 @@ impl ScriptedFulfillmentReadPort {
     fn failing(error: PortError) -> Self {
         Self {
             read_error: Some(error),
+            list_total: 0,
             calls: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -69,6 +71,7 @@ impl ScriptedFulfillmentReadPort {
     fn recording() -> Self {
         Self {
             read_error: None,
+            list_total: 0,
             calls: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -112,7 +115,7 @@ impl FulfillmentReadPort for ScriptedFulfillmentReadPort {
             Some(error) => Err(error),
             None => Ok(FulfillmentProjectionPage {
                 items: Vec::new(),
-                total: 0,
+                total: self.list_total,
             }),
         }
     }
@@ -1637,7 +1640,15 @@ fn rest_router(
     auth: AuthContext,
     fulfillment_port: Arc<dyn FulfillmentReadPort>,
 ) -> Router {
-    rustok_commerce::controllers::axum_router(&host_runtime(db, fulfillment_port))
+    rest_router_with_host(&host_runtime(db, fulfillment_port), tenant, auth)
+}
+
+fn rest_router_with_host(
+    host: &HostRuntimeContext,
+    tenant: TenantContext,
+    auth: AuthContext,
+) -> Router {
+    rustok_commerce::controllers::axum_router(host)
         .expect("commerce HTTP runtime should compose")
         .layer(Extension(AuthContextExtension(auth)))
         .layer(Extension(TenantContextExtension(tenant)))
@@ -2034,6 +2045,447 @@ async fn admin_rest_fulfillment_list_preserves_typed_errors_and_request_context(
             call.context.correlation_id,
             format!("commerce-admin-fulfillment:list_fulfillments:{tenant_id}")
         );
+    }
+}
+
+#[derive(Default)]
+struct RejectReturnRefund(Mutex<Vec<(PortContext, rustok_payment::CreateAdminRefundRequest)>>);
+
+#[async_trait]
+impl rustok_payment::PaymentAdminRefundCommandPort for RejectReturnRefund {
+    async fn create_refund(
+        &self,
+        context: PortContext,
+        request: rustok_payment::CreateAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        self.0.lock().unwrap().push((context, request));
+        Err(PortError::conflict(
+            "payment.refund_reserved_reconciliation_required",
+            OWNER_SENTINEL,
+        ))
+    }
+
+    async fn complete_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CompleteAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("return decision must not complete the Payment refund directly")
+    }
+
+    async fn cancel_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CancelAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("return decision must not cancel the Payment refund")
+    }
+}
+
+struct MismatchedCompletionRefund(rustok_payment::RefundResponse);
+
+#[async_trait]
+impl rustok_payment::PaymentAdminRefundCommandPort for MismatchedCompletionRefund {
+    async fn create_refund(
+        &self,
+        _: PortContext,
+        request: rustok_payment::CreateAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        assert_eq!(request.collection_id, self.0.payment_collection_id);
+        assert_ne!(request.input.amount, self.0.amount);
+        Ok(self.0.clone())
+    }
+
+    async fn complete_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CompleteAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("a mismatched create result must not reach refund completion")
+    }
+
+    async fn cancel_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CancelAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("a mismatched owner reply must not trigger automatic cancellation")
+    }
+}
+
+async fn assert_return_completion_rejects_mismatched_refund(
+    db: &DatabaseConnection,
+    tenant: TenantContext,
+    auth: AuthContext,
+    return_id: Uuid,
+    collection: &rustok_payment::PaymentCollectionResponse,
+) {
+    use rustok_commerce::entities::return_completion_operation as journal;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    let tenant_id = tenant.id;
+    let collection_id = collection.id;
+    let now = chrono::Utc::now();
+    let refund = rustok_payment::RefundResponse {
+        id: Uuid::new_v4(),
+        tenant_id,
+        payment_collection_id: collection_id,
+        status: "pending".into(),
+        currency_code: collection.currency_code.clone(),
+        amount: collection.amount + Decimal::ONE,
+        reason: None,
+        metadata: json!({}),
+        created_at: now,
+        updated_at: now,
+        refunded_at: None,
+        cancelled_at: None,
+    };
+    let host = host_runtime(db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(rustok_payment::PaymentAdminRefundCommandRuntime::new(
+            Arc::new(MismatchedCompletionRefund(refund)),
+        ));
+    let response = rest_router_with_host(&host, tenant, auth)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/admin/returns/{return_id}/complete"))
+                .header("Content-Type", "application/json")
+                .header("X-Tenant-ID", tenant_id.to_string())
+                .body(Body::from(
+                    json!({
+                        "refund": {
+                            "payment_collection_id": collection_id,
+                            "amount": collection.amount,
+                            "metadata": {},
+                            "complete": true
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let operation = journal::Entity::find()
+        .filter(journal::Column::TenantId.eq(tenant_id))
+        .filter(journal::Column::ReturnId.eq(return_id))
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(operation.status, "reconciliation_required");
+    assert_eq!(operation.stage, "created");
+    assert!(operation.refund_id.is_none());
+    assert_eq!(
+        OrderService::new(db.clone(), mock_transactional_event_bus())
+            .get_return(tenant_id, return_id)
+            .await
+            .unwrap()
+            .status,
+        "pending"
+    );
+}
+
+#[tokio::test]
+async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_legacy_refund() {
+    use rustok_payment::{
+        PaymentService,
+        dto::{AuthorizePaymentInput, CapturePaymentInput, CreatePaymentCollectionInput},
+    };
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let tenant = tenant_context(tenant_id);
+    let mut auth = auth_context(tenant_id, actor);
+    auth.permissions
+        .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
+    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let payments = PaymentService::new(db.clone());
+
+    for use_graphql in [false, true] {
+        let order = orders
+            .create_order(
+                tenant_id,
+                actor,
+                CreateOrderInput {
+                    customer_id: None,
+                    currency_code: "usd".into(),
+                    shipping_total: Decimal::ZERO,
+                    line_items: vec![CreateOrderLineItemInput {
+                        product_id: None,
+                        variant_id: None,
+                        fulfillment_requirement: OrderLineFulfillmentRequirement::Physical,
+                        shipping_profile_slug: Some("default".into()),
+                        seller_id: None,
+                        sku: None,
+                        title: "Return decision item".into(),
+                        quantity: 1,
+                        unit_price: Decimal::new(1200, 2),
+                        metadata: json!({}),
+                    }],
+                    adjustments: vec![],
+                    tax_lines: vec![],
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        let order_id = order.id;
+        let line = order.line_items[0].id;
+        let collection = payments
+            .create_collection(
+                tenant_id,
+                CreatePaymentCollectionInput {
+                    cart_id: None,
+                    order_id: Some(order_id),
+                    customer_id: None,
+                    currency_code: "usd".into(),
+                    amount: order.total_amount,
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        payments
+            .authorize_collection(
+                tenant_id,
+                collection.id,
+                AuthorizePaymentInput {
+                    provider_id: Some("manual".into()),
+                    provider_payment_id: Some(collection.id.to_string()),
+                    amount: None,
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        payments
+            .capture_collection(
+                tenant_id,
+                collection.id,
+                CapturePaymentInput {
+                    amount: None,
+                    metadata: json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        let collection_id = collection.id;
+        let port = Arc::new(if use_graphql {
+            ScriptedFulfillmentReadPort {
+                list_total: 1,
+                ..ScriptedFulfillmentReadPort::recording()
+            }
+        } else {
+            ScriptedFulfillmentReadPort::failing(PortError::unavailable(
+                "fulfillment.owner_offline",
+                OWNER_SENTINEL,
+            ))
+        });
+        let rest_request = || {
+            Request::builder()
+                        .method("POST")
+                        .uri(format!("/admin/orders/{order_id}/returns/decision"))
+                        .header("Content-Type", "application/json")
+                        .header("X-Tenant-ID", tenant_id.to_string())
+                        .header("Idempotency-Key", "return-selected-shipment-owner")
+                        .body(Body::from(json!({
+                            "return_request": {"metadata": {}, "items": [{"line_item_id": line, "quantity": 1, "metadata": {}}]},
+                            "decision": {
+                                "action": "refund",
+                                "metadata": {},
+                                "refund": {"payment_collection_id": collection_id, "metadata": {}},
+                            },
+                        }).to_string()))
+                        .unwrap()
+        };
+        if use_graphql {
+            let response = graphql_schema(
+                &db, tenant.clone(), request_context(tenant_id), auth.clone(), port.clone(),
+            )
+            .execute(GraphqlRequest::new(format!(
+                r#"mutation {{
+                    createOrderReturnDecision(
+                        tenantId: "{tenant_id}", orderId: "{order_id}",
+                        input: {{
+                            returnRequest: {{ items: [{{ lineItemId: "{line}", quantity: 1 }}] }},
+                            decision: {{ action: "refund", refund: {{ paymentCollectionId: "{collection_id}" }} }}
+                        }}
+                    ) {{ action }}
+                }}"#,
+            )))
+            .await;
+            assert_eq!(response.errors.len(), 1);
+            assert!(!response.errors[0].message.contains(OWNER_SENTINEL));
+        } else {
+            let response = rest_router(&db, tenant.clone(), auth.clone(), port.clone())
+                .oneshot(rest_request())
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(
+                status,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "{}",
+                String::from_utf8_lossy(&body)
+            );
+            assert!(!String::from_utf8_lossy(&body).contains(OWNER_SENTINEL));
+        }
+
+        let calls = port.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].operation, "list_fulfillment_projections");
+        assert_eq!(calls[0].context.tenant_id, tenant_id.to_string());
+        assert_eq!(calls[0].context.actor.id, actor.to_string());
+        assert!(calls[0].context.idempotency_key.is_none());
+        assert!(
+            calls[0]
+                .context
+                .correlation_id
+                .ends_with(&format!(":list_return_shipments:{order_id}"))
+        );
+        let collection = payments
+            .get_collection(tenant_id, collection_id)
+            .await
+            .unwrap();
+        assert!(collection.refunds.is_empty());
+        let (returns, total) = orders
+            .list_returns(
+                tenant_id,
+                rustok_order::ListOrderReturnsInput {
+                    page: 1,
+                    per_page: 10,
+                    order_id: Some(order_id),
+                    status: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(returns[0].status, "pending");
+
+        if use_graphql {
+            assert_return_completion_rejects_mismatched_refund(
+                &db,
+                tenant.clone(),
+                auth.clone(),
+                returns[0].id,
+                &collection,
+            )
+            .await;
+        }
+
+        if !use_graphql {
+            let return_id = returns[0].id;
+            let selected = Arc::new(RejectReturnRefund::default());
+            let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+                .with_shared_value(rustok_payment::PaymentAdminRefundCommandRuntime::new(
+                    selected.clone(),
+                ));
+            let response = rest_router_with_host(&host, tenant.clone(), auth.clone())
+                .oneshot(rest_request())
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(
+                status,
+                StatusCode::CONFLICT,
+                "{}",
+                String::from_utf8_lossy(&body)
+            );
+            let payload: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                payload["code"],
+                "commerce_admin_refund_reconciliation_required"
+            );
+            assert!(!String::from_utf8_lossy(&body).contains(OWNER_SENTINEL));
+            {
+                let calls = selected.0.lock().unwrap();
+                assert_eq!(calls.len(), 1);
+                let (context, request) = &calls[0];
+                assert_eq!(context.tenant_id, tenant_id.to_string());
+                assert_eq!(context.actor.id, actor.to_string());
+                assert_eq!(
+                    request.creation_key,
+                    format!("order_return:{return_id}:refund")
+                );
+                assert_eq!(
+                    context.idempotency_key.as_deref(),
+                    Some(request.creation_key.as_str())
+                );
+                assert_eq!(request.collection_id, collection_id);
+                assert_eq!(request.input.metadata["order_return_id"], json!(return_id));
+            }
+            assert!(
+                payments
+                    .get_collection(tenant_id, collection_id)
+                    .await
+                    .unwrap()
+                    .refunds
+                    .is_empty()
+            );
+            assert_eq!(
+                orders
+                    .get_return(tenant_id, return_id)
+                    .await
+                    .unwrap()
+                    .status,
+                "pending"
+            );
+
+            let legacy = rustok_commerce::PaymentOrchestrationService::new(db.clone())
+                .create_refund(
+                    tenant_id,
+                    collection_id,
+                    rustok_payment::dto::CreateRefundInput {
+                        amount: order.total_amount,
+                        reason: None,
+                        metadata: json!({"order_return_id": return_id}),
+                    },
+                )
+                .await
+                .unwrap();
+            let response = rest_router(
+                &db,
+                tenant.clone(),
+                auth.clone(),
+                rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+            )
+            .oneshot(rest_request())
+            .await
+            .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(
+                status,
+                StatusCode::CREATED,
+                "{}",
+                String::from_utf8_lossy(&body)
+            );
+            let payload: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(payload["order_return"]["id"], json!(return_id));
+            assert_eq!(payload["order_return"]["status"], "completed");
+            assert_eq!(payload["refund"]["id"], json!(legacy.id));
+            let after = payments
+                .get_collection(tenant_id, collection_id)
+                .await
+                .unwrap();
+            assert_eq!(after.refunds.len(), 1);
+            assert_eq!(after.refunds[0].id, legacy.id);
+        }
     }
 }
 

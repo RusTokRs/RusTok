@@ -87,15 +87,28 @@ pub fn in_process_order_admin_command_port(
 #[derive(Clone)]
 pub struct OrderAdminCommandRuntime {
     command_port: Arc<dyn OrderAdminCommandPort>,
+    in_process: bool,
 }
 
 impl OrderAdminCommandRuntime {
     pub fn new(command_port: Arc<dyn OrderAdminCommandPort>) -> Self {
-        Self { command_port }
+        Self {
+            command_port,
+            in_process: false,
+        }
     }
 
     pub fn in_process(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        Self::new(in_process_order_admin_command_port(db, event_bus))
+        Self {
+            command_port: in_process_order_admin_command_port(db, event_bus),
+            in_process: true,
+        }
+    }
+
+    /// Only the Order-owned embedded factory establishes local command provenance.
+    /// An arbitrary port is not proof that the host can transact with the Order owner.
+    pub fn is_in_process(&self) -> bool {
+        self.in_process
     }
 
     pub fn command_port(&self) -> Arc<dyn OrderAdminCommandPort> {

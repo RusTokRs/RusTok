@@ -243,7 +243,7 @@ fn fulfillment_command_error_envelope(
     }
 }
 
-fn payment_provider_graphql_error(
+pub(super) fn payment_provider_graphql_error(
     tenant_id: Uuid,
     resource_id: Uuid,
     operation: &'static str,

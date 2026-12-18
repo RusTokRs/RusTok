@@ -23,21 +23,23 @@ use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
-use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{
-    CancelAdminFulfillmentRequest, FulfillmentAdminCommandPort, FulfillmentAdminCommandRuntime,
+    CancelAdminFulfillmentRequest, FulfillmentAdminCommandPort,
     FulfillmentReadPort, FulfillmentStatusKind, ListFulfillmentProjectionsRequest,
 };
 use rustok_order::{
     CancelOrderRequest, DeliverOrderRequest, MarkOrderPaidRequest, OrderAdminCommandPort,
     OrderAdminCommandRuntime, OrderError, OrderResponse, OrderService, ShipOrderRequest,
 };
-use rustok_payment::PaymentService;
+use rustok_payment::{
+    CancelAdminPaymentCollectionRequest, CreateAdminRefundRequest,
+    ListPaymentCollectionProjectionsRequest, PaymentAdminCollectionCommandPort,
+    PaymentAdminReadPort, PaymentAdminRefundCommandPort,
+};
 use rustok_payment::dto::{
-    CancelPaymentInput, CreateRefundInput, ListPaymentCollectionsInput, PaymentCollectionResponse,
+    CancelPaymentInput, CreateRefundInput, PaymentCollectionResponse,
     PaymentCollectionStatusKind, RefundStatusKind,
 };
-use rustok_payment::providers::PaymentProviderRegistry;
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -49,7 +51,6 @@ use super::checkout_inventory_order_cancellation::{
     MountedCheckoutCancellationEffect, plan_checkout_cancellation,
 };
 use super::order_shipment_projection::{ManualShipmentCommand, OrderShipmentProjector};
-use super::payment_orchestration::PaymentOrchestrationService;
 
 const ORDER_CANCELLATION_BOUNDARY: &str = "commerce_order_cancellation";
 const ORDER_CANCELLATION_METADATA_KEY: &str = "order_cancellation";
@@ -80,6 +81,7 @@ pub(crate) enum CancellationBlock {
     ShippedItems { fulfillment_id: Uuid },
     UnknownFulfillmentStatus { fulfillment_id: Uuid },
     UnknownCollectionStatus { collection_id: Uuid },
+    PaymentAmountsUnverified,
 }
 
 impl CancellationBlock {
@@ -95,6 +97,7 @@ impl CancellationBlock {
                 "order_cancellation.unknown_fulfillment_status",
                 format!("fulfillment {fulfillment_id} has an unknown status"),
             ),
+            Self::PaymentAmountsUnverified => unverified_payment_scope(),
             Self::UnknownCollectionStatus { collection_id } => PortError::conflict(
                 "order_cancellation.unknown_collection_status",
                 format!("payment collection {collection_id} has an unknown status"),
@@ -168,8 +171,12 @@ pub(crate) fn plan_payment_cancellation(
                     .iter()
                     .filter(|refund| refund.status_kind() != RefundStatusKind::Cancelled)
                     .filter(|refund| !is_cancellation_refund(&refund.metadata))
-                    .fold(Decimal::ZERO, |acc, refund| acc + refund.amount);
-                let refundable = collection.captured_amount - claimed_by_others;
+                    .try_fold(Decimal::ZERO, |acc, refund| acc.checked_add(refund.amount))
+                    .ok_or(CancellationBlock::PaymentAmountsUnverified)?;
+                let refundable = collection
+                    .captured_amount
+                    .checked_sub(claimed_by_others)
+                    .ok_or(CancellationBlock::PaymentAmountsUnverified)?;
                 if refundable > Decimal::ZERO {
                     actions.push(PaymentCancellationAction::Refund {
                         collection_id: collection.id,
@@ -209,48 +216,34 @@ fn refund_creation_key(collection_id: Uuid) -> String {
 pub struct OrderCancellationOrchestrator {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
-    payment_provider_registry: PaymentProviderRegistry,
-    fulfillment_provider_registry: FulfillmentProviderRegistry,
-    fulfillment_reads: Option<Arc<dyn FulfillmentReadPort>>,
-    fulfillment_commands: Option<Arc<dyn FulfillmentAdminCommandPort>>,
+    payment_reads: Arc<dyn PaymentAdminReadPort>,
+    payment_collections: Arc<dyn PaymentAdminCollectionCommandPort>,
+    payment_refunds: Arc<dyn PaymentAdminRefundCommandPort>,
+    fulfillment_reads: Arc<dyn FulfillmentReadPort>,
+    fulfillment_commands: Arc<dyn FulfillmentAdminCommandPort>,
 }
 
 impl OrderCancellationOrchestrator {
-    pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+    /// Fulfillment and Payment ports are selected at composition. Cancellation never
+    /// substitutes a native owner or executes a payment provider itself.
+    pub fn new(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        fulfillment_reads: Arc<dyn FulfillmentReadPort>,
+        fulfillment_commands: Arc<dyn FulfillmentAdminCommandPort>,
+        payment_reads: Arc<dyn PaymentAdminReadPort>,
+        payment_collections: Arc<dyn PaymentAdminCollectionCommandPort>,
+        payment_refunds: Arc<dyn PaymentAdminRefundCommandPort>,
+    ) -> Self {
         Self {
             db,
             event_bus,
-            payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
-            fulfillment_provider_registry: FulfillmentProviderRegistry::with_manual_provider(),
-            fulfillment_reads: None,
-            fulfillment_commands: None,
+            payment_reads,
+            payment_collections,
+            payment_refunds,
+            fulfillment_reads,
+            fulfillment_commands,
         }
-    }
-
-    pub fn with_payment_provider_registry(mut self, registry: PaymentProviderRegistry) -> Self {
-        self.payment_provider_registry = registry;
-        self
-    }
-
-    pub fn with_fulfillment_provider_registry(
-        mut self,
-        registry: FulfillmentProviderRegistry,
-    ) -> Self {
-        self.fulfillment_provider_registry = registry;
-        self
-    }
-
-    /// Selected read failures/capability gaps never fall back to native storage or full cancel.
-    pub fn with_fulfillment_read_port(mut self, reads: Arc<dyn FulfillmentReadPort>) -> Self {
-        self.fulfillment_reads = Some(reads);
-        self
-    }
-    pub fn with_fulfillment_admin_command_port(
-        mut self,
-        commands: Arc<dyn FulfillmentAdminCommandPort>,
-    ) -> Self {
-        self.fulfillment_commands = Some(commands);
-        self
     }
 
     /// Cancels the order and unwinds its fulfillments and payments. Safe to repeat.
@@ -308,35 +301,20 @@ impl OrderCancellationOrchestrator {
                 return Err(error);
             }
         };
-        let (reads, commands) = self.fulfillment_ports()?;
         let fulfillments = self
-            .read_fulfillments(&reads, &context, tenant_id, order_id)
+            .read_fulfillments(&context, tenant_id, order_id)
             .await?;
         let fulfillment_ids = plan_fulfillment_cancellation(&fulfillments)
             .map_err(CancellationBlock::into_port_error)?;
 
-        let payment_service = PaymentService::new(self.db.clone());
-        let (collections, _) = payment_service
-            .list_collections(
-                tenant_id,
-                ListPaymentCollectionsInput {
-                    page: 1,
-                    per_page: COLLECTION_PAGE_SIZE,
-                    status: None,
-                    order_id: Some(order_id),
-                    cart_id: None,
-                    customer_id: None,
-                },
-            )
-            .await
-            .map_err(|error| unavailable("order_cancellation.payment_read_failed", error))?;
+        let collections = self.read_payments(&context, tenant_id, order_id).await?;
         let payment_actions =
             plan_payment_cancellation(&collections).map_err(CancellationBlock::into_port_error)?;
 
         // Phase 2: effects, safest first. Money moves last, right before the order status flips.
-        self.cancel_fulfillments(&commands, &context, &request, &fulfillment_ids)
+        self.cancel_fulfillments(&context, &request, &fulfillment_ids)
             .await?;
-        self.unwind_payments(tenant_id, order_id, &request, &payment_actions)
+        self.unwind_payments(&context, tenant_id, &request, &payment_actions)
             .await?;
 
         let result = if checkout_route != CheckoutCancellationRoute::Ordinary {
@@ -374,41 +352,8 @@ impl OrderCancellationOrchestrator {
         }
     }
 
-    fn fulfillment_ports(
-        &self,
-    ) -> Result<
-        (
-            Arc<dyn FulfillmentReadPort>,
-            Arc<dyn FulfillmentAdminCommandPort>,
-        ),
-        PortError,
-    > {
-        match (&self.fulfillment_reads, &self.fulfillment_commands) {
-            (Some(reads), Some(commands)) => Ok((reads.clone(), commands.clone())),
-            (None, None) => Ok((
-                rustok_fulfillment::in_process_fulfillment_read_port(self.db.clone()),
-                FulfillmentAdminCommandRuntime::in_process(
-                    self.db.clone(),
-                    self.fulfillment_provider_registry.clone(),
-                )
-                .command_port(),
-            )),
-            (None, Some(_)) => Err(PortError::unavailable(
-                "order_cancellation.fulfillment_reads_missing",
-                "selected Fulfillment commands require the matching selected reader",
-            )
-            .with_retryable(false)),
-            (Some(_), None) => Err(PortError::unavailable(
-                "order_cancellation.fulfillment_commands_missing",
-                "selected Fulfillment reader requires matching pending-only cancellation commands",
-            )
-            .with_retryable(false)),
-        }
-    }
-
     async fn read_fulfillments(
         &self,
-        reads: &Arc<dyn FulfillmentReadPort>,
         context: &PortContext,
         tenant_id: Uuid,
         order_id: Uuid,
@@ -420,7 +365,8 @@ impl OrderCancellationOrchestrator {
         let mut child_ids = std::collections::BTreeSet::new();
         let mut expected_total = None;
         for page in 1..=MAX_FULFILLMENTS.div_ceil(PAGE_SIZE) {
-            let response = reads
+            let response = self
+                .fulfillment_reads
                 .list_fulfillment_projections(
                     context.clone(),
                     ListFulfillmentProjectionsRequest {
@@ -485,13 +431,12 @@ impl OrderCancellationOrchestrator {
 
     async fn cancel_fulfillments(
         &self,
-        commands: &Arc<dyn FulfillmentAdminCommandPort>,
         context: &PortContext,
         request: &CancelOrderRequest,
         fulfillment_ids: &[Uuid],
     ) -> Result<(), PortError> {
         for fulfillment_id in fulfillment_ids {
-            commands
+            self.fulfillment_commands
                 .cancel_pending_fulfillment(
                     context.clone().with_idempotency_key(format!(
                         "order-cancellation:{}:fulfillment:{}:cancel",
@@ -510,62 +455,115 @@ impl OrderCancellationOrchestrator {
         Ok(())
     }
 
-    async fn unwind_payments(
+    async fn read_payments(
         &self,
+        context: &PortContext,
         tenant_id: Uuid,
         order_id: Uuid,
+    ) -> Result<Vec<PaymentCollectionResponse>, PortError> {
+        let page = self.payment_reads.list_payment_collection_projections(
+            context.clone(),
+            ListPaymentCollectionProjectionsRequest {
+                page: 1,
+                per_page: COLLECTION_PAGE_SIZE,
+                status: None,
+                order_id: Some(order_id),
+                cart_id: None,
+                customer_id: None,
+            },
+        ).await?;
+        // A truncated plan could close the order while leaving a payment behind.
+        if page.total > COLLECTION_PAGE_SIZE || page.items.len() as u64 != page.total {
+            return Err(unverified_payment_scope());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        let mut refund_ids = std::collections::BTreeSet::new();
+        for collection in &page.items {
+            if collection.id.is_nil()
+                || !ids.insert(collection.id)
+                || collection.tenant_id != tenant_id
+                || collection.order_id != Some(order_id)
+                || collection.captured_amount < Decimal::ZERO
+                || collection.refunds.iter().any(|refund| {
+                    refund.id.is_nil()
+                        || !refund_ids.insert(refund.id)
+                        || refund.tenant_id != tenant_id
+                        || refund.payment_collection_id != collection.id
+                        || refund.currency_code != collection.currency_code
+                        || refund.amount <= Decimal::ZERO
+                        || refund.status_kind() == RefundStatusKind::Unknown
+                })
+            {
+                return Err(unverified_payment_scope());
+            }
+        }
+        Ok(page.items)
+    }
+
+    async fn unwind_payments(
+        &self,
+        context: &PortContext,
+        tenant_id: Uuid,
         request: &CancelOrderRequest,
         actions: &[PaymentCancellationAction],
     ) -> Result<(), PortError> {
-        if actions.is_empty() {
-            return Ok(());
-        }
-        let service = PaymentOrchestrationService::new(self.db.clone())
-            .with_provider_registry(self.payment_provider_registry.clone());
         for action in actions {
-            match action {
+            match *action {
                 PaymentCancellationAction::Void { collection_id } => {
-                    service
-                        .cancel_collection(
-                            tenant_id,
-                            *collection_id,
-                            CancelPaymentInput {
+                    let collection = self.payment_collections.cancel_payment_collection(
+                        context.clone().with_idempotency_key(format!(
+                            "payment_collection:{collection_id}:cancel"
+                        )),
+                        CancelAdminPaymentCollectionRequest {
+                            collection_id,
+                            input: CancelPaymentInput {
                                 reason: request.reason.clone(),
-                                metadata: cancellation_metadata(order_id),
+                                metadata: cancellation_metadata(request.order_id),
                             },
-                        )
-                        .await
-                        .map_err(|error| {
-                            unavailable("order_cancellation.payment_void_failed", error)
-                        })?;
+                        },
+                    ).await?;
+                    if collection.tenant_id != tenant_id
+                        || collection.order_id != Some(request.order_id)
+                        || collection.id != collection_id
+                        || collection.status_kind() != PaymentCollectionStatusKind::Cancelled
+                    {
+                        return Err(unverified_payment_scope());
+                    }
                 }
-                PaymentCancellationAction::Refund {
-                    collection_id,
-                    amount,
-                } => {
-                    service
-                        .create_refund_idempotent(
-                            tenant_id,
-                            *collection_id,
-                            refund_creation_key(*collection_id),
-                            CreateRefundInput {
-                                amount: *amount,
-                                reason: request
-                                    .reason
-                                    .clone()
-                                    .or_else(|| Some("order_cancelled".to_string())),
-                                metadata: cancellation_metadata(order_id),
+                PaymentCancellationAction::Refund { collection_id, amount } => {
+                    let creation_key = refund_creation_key(collection_id);
+                    let refund = self.payment_refunds.create_refund(
+                        context.clone().with_idempotency_key(creation_key.clone()),
+                        CreateAdminRefundRequest {
+                            collection_id,
+                            creation_key,
+                            input: CreateRefundInput {
+                                amount,
+                                reason: request.reason.clone().or_else(|| Some("order_cancelled".into())),
+                                metadata: cancellation_metadata(request.order_id),
                             },
-                        )
-                        .await
-                        .map_err(|error| {
-                            unavailable("order_cancellation.payment_refund_failed", error)
-                        })?;
+                        },
+                    ).await?;
+                    if refund.id.is_nil()
+                        || refund.tenant_id != tenant_id
+                        || refund.payment_collection_id != collection_id
+                        || refund.amount != amount
+                        || !matches!(refund.status_kind(), RefundStatusKind::Pending | RefundStatusKind::Refunded)
+                    {
+                        return Err(unverified_payment_scope());
+                    }
                 }
             }
         }
         Ok(())
     }
+}
+
+fn unverified_payment_scope() -> PortError {
+    PortError::invariant_violation(
+        "order_cancellation.payment_scope_unverified",
+        "selected Payment owner could not confirm the order's payment plan or effect",
+    )
 }
 
 fn unverified_fulfillment_scope() -> PortError {
@@ -618,14 +616,14 @@ pub(super) fn map_order_error(error: OrderError) -> PortError {
 /// Order admin command port that routes `cancel` through [`OrderCancellationOrchestrator`] and
 /// delegates every other command to the order owner unchanged.
 pub struct OrchestratedOrderAdminCommandPort {
-    inner: Arc<dyn OrderAdminCommandPort>,
+    inner: OrderAdminCommandRuntime,
     orchestrator: OrderCancellationOrchestrator,
     shipment_projector: OrderShipmentProjector,
 }
 
 impl OrchestratedOrderAdminCommandPort {
     pub fn new(
-        inner: Arc<dyn OrderAdminCommandPort>,
+        inner: OrderAdminCommandRuntime,
         orchestrator: OrderCancellationOrchestrator,
     ) -> Self {
         let shipment_projector =
@@ -645,7 +643,7 @@ impl OrderAdminCommandPort for OrchestratedOrderAdminCommandPort {
         context: PortContext,
         request: MarkOrderPaidRequest,
     ) -> Result<OrderResponse, PortError> {
-        self.inner.mark_paid(context, request).await
+        self.inner.command_port().mark_paid(context, request).await
     }
 
     async fn ship(
@@ -656,7 +654,7 @@ impl OrderAdminCommandPort for OrchestratedOrderAdminCommandPort {
         self.shipment_projector
             .ensure_manual_command_allowed(&context, request.order_id, ManualShipmentCommand::Ship)
             .await?;
-        self.inner.ship(context, request).await
+        self.inner.command_port().ship(context, request).await
     }
 
     async fn deliver(
@@ -671,7 +669,7 @@ impl OrderAdminCommandPort for OrchestratedOrderAdminCommandPort {
                 ManualShipmentCommand::Deliver,
             )
             .await?;
-        self.inner.deliver(context, request).await
+        self.inner.command_port().deliver(context, request).await
     }
 
     async fn cancel(
@@ -679,6 +677,12 @@ impl OrderAdminCommandPort for OrchestratedOrderAdminCommandPort {
         context: PortContext,
         request: CancelOrderRequest,
     ) -> Result<OrderResponse, PortError> {
+        if !self.inner.is_in_process() {
+            return Err(PortError::unavailable(
+                "order_cancellation.embedded_order_required",
+                "Commerce cancellation requires the embedded Order transaction owner",
+            ));
+        }
         self.orchestrator.cancel(context, request).await
     }
 }
@@ -689,7 +693,7 @@ pub fn orchestrated_order_admin_command_runtime(
     orchestrator: OrderCancellationOrchestrator,
 ) -> OrderAdminCommandRuntime {
     OrderAdminCommandRuntime::new(Arc::new(OrchestratedOrderAdminCommandPort::new(
-        inner.command_port(),
+        inner,
         orchestrator,
     )))
 }
