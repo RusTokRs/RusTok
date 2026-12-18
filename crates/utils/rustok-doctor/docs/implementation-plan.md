@@ -1401,7 +1401,8 @@ domain-specific logic in the engine. Resource and uncertainty behavior is tested
   multiplicity and SQL-origin multiplicity separately from sink counts;
   unresolved evidence blocks review and test-only rehearsal.
   Expand the selected corpus with representative known production positives
-  before acceptance. No corpus execution or measured parity is recorded yet.
+  before acceptance. Executed observations and outstanding evidence are
+  recorded in the dated checkpoints below; none authorizes cutover.
   Cutover contract (proposed, test-only rehearsal): one producer owns each
   migrated rule for a file; preserve legacy on parse failure, incomplete
   group coverage, unreviewed differences or absent explicit approval.
@@ -2030,3 +2031,52 @@ verification until actual execution or maintainer-provided results exist.
   control. The remaining seven rules have no production-positive witness yet;
   continue targeted search without synthetic substitutions. No producer
   switch or production activation is approved.
+
+## Remaining-rule production discovery — 2026-12-18
+
+- Input main `b837ec1691fac43160357b66cb617fb520d97ae9`. A targeted
+  source-text search examined 1,503 Rust source files in the selected
+  platform/library/owner scope and 553 utility, worker and UI sources.
+  This preliminary search found no explicit legacy-positive candidates for
+  the remaining seven rules. It is not an AST scan, a complete repository
+  census, or proof that those defects are absent. Existing confirmed
+  production witnesses remain one SQL and 37 ignored-validation findings;
+  the semantic false-positive classifications in the previous checkpoint
+  remain distinct from producer agreement.
+- Fixed corpus expanded from 19 to 21 files. Two unchanged production
+  sources provide negative controls for propagated validation immediately
+  before unit success: `crates/ui/fly/src/rich_text.rs` (line 146,
+  `validate_node(document, 0, &mut nodes)?;`) and
+  `crates/workers/rustok-sandbox/src/capability/data.rs` (line 91,
+  `self.validate_write(call, input)?;`). The targeted test locates the
+  original call and following success line, rejects lost-result findings
+  from either producer and retains file-level incompleteness in the corpus
+  summary. These are not additional positive witnesses.
+- The selected-corpus test now also rehearses the full public-record
+  handoff per rule, asserts that the complete legacy output is preserved
+  and reports key-level versus full-record producer decisions. An
+  otherwise eligible key handoff rejected at record level is an explicit
+  corpus blocker. The existing production incomplete-analysis control
+  additionally checks that explicit test-only approval retains legacy
+  ownership for every validation rule and preserves the public findings.
+- The separate ignored discovery runner searches a fixed set of tracked
+  source roots using the actual legacy observation, not a regular-expression
+  approximation. It compares files with legacy D04 candidates and reports
+  rule/line counts, original anchors, exclusions, incompleteness and
+  per-file deltas. Parse failures and oversized sources are reported
+  independently. Discovery results are candidates for manual review,
+  not an acceptance corpus, and files without legacy keys are not
+  compared by this discovery runner. Run from a Git checkout:
+
+  ```text
+  cargo test --locked -p rustok-doctor discover_repository_corpus_candidates -- --ignored --nocapture
+  cargo test --locked -p rustok-doctor compare_selected_repository_corpus -- --ignored --nocapture
+  ```
+
+- The updated tests and both runners are authored but unexecuted: this
+  environment has no Rust toolchain or usable local repository checkout.
+  The scoped Cargo checks, Clippy and remediation gate remain outstanding.
+  D04.3 remains blocked pending actual additional witnesses, per-rule
+  semantic review (including false negatives), and fresh corpus results.
+  No changes to production producers, resource bounds, dependencies, CI,
+  or Commerce owner files.
