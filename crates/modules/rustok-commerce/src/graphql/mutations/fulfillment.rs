@@ -427,6 +427,13 @@ fn order_change_graphql_error(
             command_context,
             source,
         ),
+        OrderChangeOrchestrationError::Payment(source) => super::provider_operations::payment_provider_graphql_error(
+            tenant_id,
+            resource_id,
+            "exchange_difference_refund",
+            command_context,
+            source,
+        ),
         OrderChangeOrchestrationError::PostOrder(source) => {
             post_order_graphql_error(tenant_id, resource_id, "apply_order_change", source)
         }
@@ -775,7 +782,7 @@ impl CommerceFulfillmentMutation {
         input: ApplyOrderChangeInputObject,
     ) -> Result<GqlOrderChange> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_commerce_permission(
+        let auth = require_commerce_permission(
             ctx,
             &[Permission::ORDERS_UPDATE],
             "Permission denied: orders:update required",
@@ -805,6 +812,7 @@ impl CommerceFulfillmentMutation {
                 id,
                 read_context.clone(),
                 command_context.clone(),
+                rustok_api::has_effective_permission(&auth.permissions, &Permission::PAYMENTS_UPDATE),
                 difference_refund,
                 metadata,
             )

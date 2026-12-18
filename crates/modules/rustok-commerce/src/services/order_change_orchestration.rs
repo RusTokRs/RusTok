@@ -8,13 +8,17 @@ use rustok_order::{
     in_process_order_read_port,
 };
 use rustok_payment::providers::PaymentProviderRegistry;
-use rustok_payment::{CreateRefundInput, ListPaymentCollectionsInput, PaymentService};
+use rustok_payment::{
+    CreateAdminRefundRequest, CreateRefundInput, ListPaymentCollectionProjectionsRequest,
+    PaymentAdminReadPort, PaymentAdminReadRuntime, PaymentAdminRefundCommandPort,
+    PaymentAdminRefundCommandRuntime,
+    dto::{PaymentCollectionStatusKind, RefundStatusKind},
+};
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::payment_orchestration::PaymentOrchestrationService;
 use super::post_order::{
     ApplyOrderChangeResult, ExchangeDifferenceRefundInput, PostOrderOrchestrationError,
     PostOrderOrchestrationResult, PostOrderOrchestrationService,
@@ -26,6 +30,8 @@ pub enum OrderChangeOrchestrationError {
     OrderRead(PortError),
     #[error("order command owner port error: {0}")]
     OrderCommand(PortError),
+    #[error("payment owner port error: {0}")]
+    Payment(PortError),
     #[error(transparent)]
     PostOrder(#[from] PostOrderOrchestrationError),
 }
@@ -126,70 +132,18 @@ fn with_exchange_refund_context(
     Ok(Value::Object(object))
 }
 
-/// Explicit compatibility seam for the still-open Payment half of exchange application.
-///
-/// Mounted transports no longer re-enter a concrete Order service here. Payment collection
-/// lookup/provider execution intentionally remains isolated in this helper until the next
-/// topology slice injects host-selected Payment owner ports without changing refund semantics.
-async fn create_exchange_difference_refund_compat(
-    db: &DatabaseConnection,
-    payment_provider_registry: &PaymentProviderRegistry,
-    tenant_id: Uuid,
-    order_id: Uuid,
-    change_id: Uuid,
-    order_change: &rustok_order::OrderChangeResponse,
-    difference_refund: Option<ExchangeDifferenceRefundInput>,
-) -> PostOrderOrchestrationResult<Option<rustok_payment::RefundResponse>> {
-    let refund_input = match difference_refund {
-        Some(input) => Some(input),
-        None => difference_refund_from_applied_order_change(order_change)?,
-    };
-    let Some(refund_input) = refund_input else {
-        return Ok(None);
-    };
-    if refund_input.amount <= rust_decimal::Decimal::ZERO {
-        return Ok(None);
-    }
+fn exchange_refund_scope_unverified() -> OrderChangeOrchestrationError {
+    OrderChangeOrchestrationError::Payment(PortError::invariant_violation(
+        "payment.exchange_refund_scope_unverified",
+        "Payment did not confirm the expected exchange refund",
+    ))
+}
 
-    let payment_service = PaymentService::new(db.clone());
-    let (collections, _) = payment_service
-        .list_collections(
-            tenant_id,
-            ListPaymentCollectionsInput {
-                page: 1,
-                per_page: 1,
-                status: Some("captured".to_string()),
-                order_id: Some(order_id),
-                cart_id: None,
-                customer_id: None,
-            },
-        )
-        .await?;
-    let collection_id = collections
-        .into_iter()
-        .next()
-        .map(|collection| collection.id)
-        .ok_or_else(|| {
-            PostOrderOrchestrationError::Validation(format!(
-                "order {order_id} has no captured payment collection"
-            ))
-        })?;
-
-    let refund = PaymentOrchestrationService::new(db.clone())
-        .with_provider_registry(payment_provider_registry.clone())
-        .create_refund(
-            tenant_id,
-            collection_id,
-            CreateRefundInput {
-                amount: refund_input.amount,
-                reason: refund_input
-                    .reason
-                    .or_else(|| Some("exchange_difference".to_string())),
-                metadata: with_exchange_refund_context(refund_input.metadata, change_id)?,
-            },
-        )
-        .await?;
-    Ok(Some(refund))
+fn exchange_payment_permission_required() -> OrderChangeOrchestrationError {
+    OrderChangeOrchestrationError::Payment(PortError::forbidden(
+        "payment.exchange_refund_permission_required",
+        "Payment update permission is required for an exchange refund",
+    ))
 }
 
 /// Routes order-change application through the correct post-order workflow.
@@ -204,6 +158,8 @@ pub struct OrderChangeOrchestrationService {
     order_reads: Arc<dyn OrderReadPort>,
     order_commands: Arc<dyn OrderPostOrderCommandPort>,
     payment_provider_registry: PaymentProviderRegistry,
+    payment_reads: Arc<dyn PaymentAdminReadPort>,
+    refund_commands: Arc<dyn PaymentAdminRefundCommandPort>,
 }
 
 impl OrderChangeOrchestrationService {
@@ -211,7 +167,20 @@ impl OrderChangeOrchestrationService {
         let order_reads = in_process_order_read_port(db.clone(), event_bus.clone());
         let order_commands =
             in_process_order_post_order_command_port(db.clone(), event_bus.clone());
-        Self::from_order_ports(db, event_bus, order_reads, order_commands)
+        let payment_reads = PaymentAdminReadRuntime::in_process(db.clone()).read_port();
+        let refund_commands = PaymentAdminRefundCommandRuntime::in_process(
+            db.clone(),
+            PaymentProviderRegistry::with_manual_provider(),
+        )
+        .command_port();
+        Self::from_order_ports(
+            db,
+            event_bus,
+            order_reads,
+            order_commands,
+            payment_reads,
+            refund_commands,
+        )
     }
 
     pub fn from_order_ports(
@@ -219,12 +188,16 @@ impl OrderChangeOrchestrationService {
         event_bus: TransactionalEventBus,
         order_reads: Arc<dyn OrderReadPort>,
         order_commands: Arc<dyn OrderPostOrderCommandPort>,
+        payment_reads: Arc<dyn PaymentAdminReadPort>,
+        refund_commands: Arc<dyn PaymentAdminRefundCommandPort>,
     ) -> Self {
         Self {
             db,
             event_bus,
             order_reads,
             order_commands,
+            payment_reads,
+            refund_commands,
             payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
         }
     }
@@ -314,12 +287,14 @@ impl OrderChangeOrchestrationService {
     }
 
     /// Host-composed mounted transport entry point for order-owned read/apply operations.
+    #[allow(clippy::too_many_arguments)]
     pub async fn apply_order_change_with_owner_ports(
         &self,
         tenant_id: Uuid,
         change_id: Uuid,
         order_read_context: PortContext,
         order_command_context: PortContext,
+        can_refund: bool,
         difference_refund: Option<ExchangeDifferenceRefundInput>,
         metadata: Value,
     ) -> OrderChangeOrchestrationResult<ApplyOrderChangeResult> {
@@ -358,13 +333,47 @@ impl OrderChangeOrchestrationService {
             .await
             .map_err(OrderChangeOrchestrationError::OrderRead)?;
 
+        if order_change.id != change_id
+            || order_change.tenant_id != tenant_id
+            || order_change.order_id.is_nil()
+        {
+            return Err(OrderChangeOrchestrationError::OrderRead(
+                PortError::invariant_violation(
+                    "order.order_change_projection_unverified",
+                    "Order did not confirm the requested change",
+                ),
+            ));
+        }
         match order_change.change_type.as_str() {
             "exchange" => {
                 let metadata = with_order_change_apply_action(metadata, "exchange")?;
+                if !can_refund {
+                    // Match the Order owner's shallow metadata patch for this preflight only.
+                    // On a replay, also check the authoritative applied projection below.
+                    let mut prospective = order_change.clone();
+                    let mut merged = prospective
+                        .metadata
+                        .as_object()
+                        .cloned()
+                        .unwrap_or_default();
+                    if let Some(patch) = metadata.as_object() {
+                        merged.extend(patch.clone());
+                    }
+                    prospective.metadata = Value::Object(merged);
+                    let proposed = match difference_refund.as_ref() {
+                        Some(explicit) => Some(explicit.amount),
+                        None => difference_refund_from_applied_order_change(&prospective)?
+                            .map(|input| input.amount),
+                    };
+                    if proposed.is_some_and(|amount| amount > rust_decimal::Decimal::ZERO) {
+                        return Err(exchange_payment_permission_required());
+                    }
+                }
+                let order_id = order_change.order_id;
                 let order_change = self
                     .order_commands
                     .apply_change(
-                        order_command_context,
+                        order_command_context.clone(),
                         ApplyOrderChangeRequest {
                             change_id,
                             input: ApplyOrderChangeInput { metadata },
@@ -372,16 +381,28 @@ impl OrderChangeOrchestrationService {
                     )
                     .await
                     .map_err(OrderChangeOrchestrationError::OrderCommand)?;
-                let refund = create_exchange_difference_refund_compat(
-                    &self.db,
-                    &self.payment_provider_registry,
-                    tenant_id,
-                    order_change.order_id,
-                    change_id,
-                    &order_change,
-                    difference_refund,
-                )
-                .await?;
+                if order_change.id != change_id
+                    || order_change.tenant_id != tenant_id
+                    || order_change.order_id != order_id
+                    || order_change.change_type != "exchange"
+                    || order_change.status != "applied"
+                {
+                    return Err(OrderChangeOrchestrationError::OrderCommand(
+                        PortError::invariant_violation(
+                            "order.exchange_apply_result_unverified",
+                            "Order did not confirm the applied exchange",
+                        ),
+                    ));
+                }
+                let refund = self
+                    .create_exchange_difference_refund(
+                        order_command_context,
+                        tenant_id,
+                        &order_change,
+                        difference_refund,
+                        can_refund,
+                    )
+                    .await?;
                 Ok(ApplyOrderChangeResult {
                     order_change,
                     refund,
@@ -423,5 +444,98 @@ impl OrderChangeOrchestrationService {
                 })
             }
         }
+    }
+
+    async fn create_exchange_difference_refund(
+        &self,
+        context: PortContext,
+        tenant_id: Uuid,
+        change: &rustok_order::OrderChangeResponse,
+        difference_refund: Option<ExchangeDifferenceRefundInput>,
+        can_refund: bool,
+    ) -> OrderChangeOrchestrationResult<Option<rustok_payment::RefundResponse>> {
+        let refund_input = match difference_refund {
+            Some(input) => Some(input),
+            None => difference_refund_from_applied_order_change(change)?,
+        };
+        let Some(refund_input) =
+            refund_input.filter(|input| input.amount > rust_decimal::Decimal::ZERO)
+        else {
+            return Ok(None);
+        };
+        if !can_refund {
+            return Err(exchange_payment_permission_required());
+        }
+
+        let mut read_context = context.clone();
+        read_context.idempotency_key = None;
+        read_context.correlation_id = format!("{}:exchange_payment_read", context.correlation_id);
+        let page = self
+            .payment_reads
+            .list_payment_collection_projections(
+                read_context,
+                ListPaymentCollectionProjectionsRequest {
+                    page: 1,
+                    per_page: 1,
+                    status: Some("captured".to_string()),
+                    order_id: Some(change.order_id),
+                    cart_id: None,
+                    customer_id: None,
+                },
+            )
+            .await
+            .map_err(OrderChangeOrchestrationError::Payment)?;
+        let collection = page.items.into_iter().next().ok_or_else(|| {
+            PostOrderOrchestrationError::Validation(format!(
+                "order {} has no captured payment collection",
+                change.order_id
+            ))
+        })?;
+        if collection.id.is_nil()
+            || collection.tenant_id != tenant_id
+            || collection.order_id != Some(change.order_id)
+            || collection.status_kind() != PaymentCollectionStatusKind::Captured
+        {
+            return Err(exchange_refund_scope_unverified());
+        }
+
+        let change_id = change.id.to_string();
+        let creation_key = format!("order_change:{change_id}:difference_refund");
+        let refund = self
+            .refund_commands
+            .create_refund(
+                context.with_idempotency_key(creation_key.clone()),
+                CreateAdminRefundRequest {
+                    collection_id: collection.id,
+                    creation_key,
+                    input: CreateRefundInput {
+                        amount: refund_input.amount,
+                        reason: refund_input
+                            .reason
+                            .or_else(|| Some("exchange_difference".into())),
+                        metadata: with_exchange_refund_context(refund_input.metadata, change.id)?,
+                    },
+                },
+            )
+            .await
+            .map_err(OrderChangeOrchestrationError::Payment)?;
+        if refund.id.is_nil()
+            || refund.tenant_id != tenant_id
+            || refund.payment_collection_id != collection.id
+            || refund.currency_code != collection.currency_code
+            || refund.amount != refund_input.amount
+            || refund
+                .metadata
+                .get("order_change_id")
+                .and_then(Value::as_str)
+                != Some(change_id.as_str())
+            || !matches!(
+                refund.status_kind(),
+                RefundStatusKind::Pending | RefundStatusKind::Refunded
+            )
+        {
+            return Err(exchange_refund_scope_unverified());
+        }
+        Ok(Some(refund))
     }
 }

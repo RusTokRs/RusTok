@@ -48,14 +48,14 @@ const runtimeFactory = between(
 const ownerMethod = between(
   orchestration,
   'pub async fn apply_order_change_with_owner_ports(',
-  '\n    }\n}',
+  '    async fn create_exchange_difference_refund(',
   'mounted order-change owner orchestration',
 );
 const paymentCompat = between(
   orchestration,
-  'async fn create_exchange_difference_refund_compat(',
-  '/// Routes order-change application through the correct post-order workflow.',
-  'explicit Payment compatibility seam',
+  '    async fn create_exchange_difference_refund(',
+  '\n    }\n}',
+  'selected Payment owner boundary',
 );
 
 requireText(mutationsMod, 'pub mod fulfillment;', 'mounted fulfillment mutation module');
@@ -83,14 +83,15 @@ for (const [value, label] of [
   ['Some(runtime) => crate::OrderChangeOrchestrationService::from_order_ports(', 'host-composed Order service'],
   ['runtime.order_read_runtime().order_read_port()', 'host-selected Order read'],
   ['runtime.order_post_order_command_runtime().command_port()', 'host-selected Order command'],
-  ['None => crate::OrderChangeOrchestrationService::new(db, event_bus)', 'embedded compatibility fallback'],
-  ['with_payment_provider_registry(payment_provider_registry_from_context(ctx))', 'Payment registry preservation'],
+  ['None => crate::OrderChangeOrchestrationService::from_order_ports(', 'detached owner composition'],
+  ['runtime.payment_read_runtime().admin_read_port()', 'host-selected Payment read'],
+  ['runtime.payment_command_runtime().refund_command_port()', 'host-selected Payment refund'],
 ]) requireText(runtimeFactory, value, label);
 
 for (const [value, label] of [
   ['.read_order_change_projection(', 'Order owner read'],
   ['.apply_change(', 'Order owner apply'],
-  ['create_exchange_difference_refund_compat(', 'explicit remaining Payment seam'],
+  ['create_exchange_difference_refund(', 'selected Payment owner call'],
 ]) requireText(ownerMethod, value, label);
 for (const value of [
   'OrderService::new(',
@@ -105,13 +106,13 @@ if (applyCalls.length < 3) {
 }
 
 for (const [value, label] of [
-  ['PaymentService::new(db.clone())', 'remaining Payment collection compatibility'],
-  ['PaymentOrchestrationService::new(db.clone())', 'remaining Payment provider compatibility'],
+  ['.list_payment_collection_projections(', 'selected Payment collection owner'],
+  ['.refund_commands', 'selected Payment refund owner'],
   ['status: Some("captured".to_string())', 'captured collection semantics'],
-  ['order_id: Some(order_id)', 'order collection filter'],
+  ['order_id: Some(change.order_id)', 'order collection filter'],
   ['.create_refund(', 'difference refund execution'],
 ]) requireText(paymentCompat, value, label);
-for (const value of ['OrderService::new(', '.apply_order_change(']) {
+for (const value of ['OrderService::new(', '.apply_order_change(', 'PaymentService::new(', 'PaymentOrchestrationService::new(']) {
   forbidText(paymentCompat, value, 'Payment compatibility seam must not re-enter Order');
 }
 
@@ -128,5 +129,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  '✔ mounted GraphQL applyOrderChange uses host-selected Order owner ports; remaining Payment compatibility is explicit and cannot re-enter Order',
+  '✔ mounted GraphQL applyOrderChange uses host-selected Order owner ports; difference refunds use selected Payment ports without re-entering Order',
 );

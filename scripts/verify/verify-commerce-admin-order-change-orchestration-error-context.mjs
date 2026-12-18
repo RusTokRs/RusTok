@@ -3,9 +3,9 @@
 // Admin order-change owner-port orchestration error context.
 //
 // `apply_order_change` runs `OrderChangeOrchestrationService::from_order_ports`, which can fail in
-// three places: the Order read port (`OrderRead`), the Order command port (`OrderCommand`), or the
-// cross-owner post-order orchestration (`PostOrder`). The first two reuse the port mapper with the
-// context they were handed; the third dispatches over `PostOrderOrchestrationError`, adopts the order,
+// the Order read and command ports, the selected Payment port, or cross-owner post-order
+// orchestration. The typed ports reuse their respective mappers; the latter dispatches
+// over `PostOrderOrchestrationError` and adopts the order,
 // payment, and refund identity the owner error carries, and maps each variant through the shared
 // admin policies.
 //
@@ -168,9 +168,9 @@ const orderChangeVariants = enumVariants(
   "OrderChangeOrchestrationError",
   "order-change orchestration error enum",
 );
-if (orderChangeVariants.length !== 3) {
+if (orderChangeVariants.length !== 4) {
   failures.push(
-    `order-change orchestration error enum: expected 3 variants, found ${orderChangeVariants.length}`,
+    `order-change orchestration error enum: expected 4 variants, found ${orderChangeVariants.length}`,
   );
 }
 requireEveryVariant(
@@ -213,6 +213,8 @@ for (const [value, label] of [
   ["OrderChangeOrchestrationError::OrderRead(source)", "order read branch"],
   ["OrderChangeOrchestrationError::OrderCommand(source)", "order command branch"],
   ["OrderChangeOrchestrationError::PostOrder(source)", "post-order branch"],
+  ["OrderChangeOrchestrationError::Payment(source)", "selected Payment branch"],
+  ["super::payments::map_payment_command_error(", "Payment command mapper handoff"],
   [
     '"read_order_change_projection",',
     "order read owner operation",

@@ -261,6 +261,12 @@ identity or completing the Order return. Resuming a saved refund rechecks its
 original collection, order, and amount; a mismatched owner reply is sent to
 reconciliation, not accepted as a successful payment effect.
 
+Mounted exchange application uses the selected Payment read and refund command
+ports; it requires Payment update permission for a positive difference refund.
+The saved `order_change:{change_id}:difference_refund` key is unchanged. Order
+application is still a distinct step: a Payment refusal does not undo it, and
+a retry with the same Order command identity reuses the existing refund.
+
 ## Fulfillment local recovery
 
 Local shipment persistence recovery takes the same host-selected

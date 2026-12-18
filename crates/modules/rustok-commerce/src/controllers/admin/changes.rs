@@ -343,6 +343,14 @@ fn map_admin_order_change_apply_error(
             "apply_change",
             source,
         ),
+        OrderChangeOrchestrationError::Payment(source) => super::payments::map_payment_command_error(
+            context.tenant_id,
+            context.actor_id,
+            context.order_change_id.unwrap_or_default(),
+            "exchange_difference_refund",
+            command_context,
+            source,
+        ),
         OrderChangeOrchestrationError::PostOrder(source) => {
             map_admin_order_change_orchestration_error(context, source)
         }
@@ -410,13 +418,15 @@ pub async fn apply_order_change(
         runtime.event_bus(),
         runtime.order_read_port(),
         runtime.order_post_order_command_port(),
+        runtime.payment_admin_read_port(),
+        runtime.payment_admin_refund_command_port(),
     )
-    .with_payment_provider_registry(runtime.payment_provider_registry())
     .apply_order_change_with_owner_ports(
         tenant.id,
         id,
         read_context.clone(),
         command_context.clone(),
+        rustok_api::has_effective_permission(&auth.permissions, &Permission::PAYMENTS_UPDATE),
         input.difference_refund,
         input.metadata,
     )

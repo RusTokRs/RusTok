@@ -485,6 +485,44 @@ async fn commerce_post_order_decision_creates_return_bound_claim_change() {
     );
 }
 
+#[derive(Default)]
+struct RefusingExchangeRefund(std::sync::Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl rustok_payment::PaymentAdminRefundCommandPort for RefusingExchangeRefund {
+    async fn create_refund(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_payment::CreateAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, rustok_api::PortError> {
+        assert_eq!(
+            context.idempotency_key.as_deref(),
+            Some(request.creation_key.as_str())
+        );
+        self.0.lock().unwrap().push(request.creation_key);
+        Err(rustok_api::PortError::unavailable(
+            "payment.fixture_refused",
+            "fixture refused",
+        ))
+    }
+
+    async fn complete_refund(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_payment::CompleteAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, rustok_api::PortError> {
+        panic!("applying an exchange should not complete a refund")
+    }
+
+    async fn cancel_refund(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_payment::CancelAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, rustok_api::PortError> {
+        panic!("applying an exchange should not cancel a refund")
+    }
+}
+
 #[tokio::test]
 async fn commerce_apply_exchange_order_change_with_explicit_refund() {
     use rustok_commerce::{
@@ -606,6 +644,93 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
 
     let change = decision.order_change.expect("change created");
 
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use sha2::{Digest, Sha256};
+    let order_context = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::user(actor_id.to_string()),
+        "en",
+        "exchange-owner-test",
+    )
+    .with_deadline(std::time::Duration::from_secs(5));
+    let owner_key = hex::encode(Sha256::digest(
+        format!(
+            "order-post-order/v1/commerce-apply-exchange-test:apply_order_change:{}",
+            change.id
+        )
+        .as_bytes(),
+    ));
+    let command_context = order_context.clone().with_idempotency_key(owner_key);
+    let selected = rustok_commerce::OrderChangeOrchestrationService::new(
+        db.clone(),
+        mock_transactional_event_bus(),
+    );
+    let difference = ExchangeDifferenceRefundInput {
+        amount: Decimal::new(1000, 2),
+        reason: Some("Exchange size price diff".to_string()),
+        metadata: serde_json::json!({}),
+    };
+    let metadata = serde_json::json!({"operator":"returns-desk"});
+    let denied = selected
+        .apply_order_change_with_owner_ports(
+            tenant_id,
+            change.id,
+            order_context.clone(),
+            command_context.clone(),
+            false,
+            Some(difference.clone()),
+            metadata.clone(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        denied,
+        rustok_commerce::OrderChangeOrchestrationError::Payment(error)
+        if error.kind == PortErrorKind::Forbidden
+    ));
+    assert_eq!(
+        order_service
+            .get_order_change(tenant_id, change.id)
+            .await
+            .unwrap()
+            .status,
+        "pending"
+    );
+    assert!(
+        payment_service
+            .get_collection(tenant_id, collection.id)
+            .await
+            .unwrap()
+            .refunds
+            .is_empty()
+    );
+
+    let inferred_denied = selected
+        .apply_order_change_with_owner_ports(
+            tenant_id,
+            change.id,
+            order_context.clone(),
+            command_context.clone(),
+            false,
+            None,
+            serde_json::json!({"difference_refund_amount": "10.00"}),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        inferred_denied,
+        rustok_commerce::OrderChangeOrchestrationError::Payment(error)
+        if error.kind == PortErrorKind::Forbidden
+    ));
+    assert_eq!(
+        order_service
+            .get_order_change(tenant_id, change.id)
+            .await
+            .unwrap()
+            .status,
+        "pending"
+    );
+
     let result = orchestration
         .apply_exchange_order_change(
             tenant_id,
@@ -627,6 +752,58 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
     let refund = result.refund.expect("refund created");
     assert_eq!(refund.amount, Decimal::new(1000, 2));
     assert_eq!(refund.reason.as_deref(), Some("Exchange size price diff"));
+
+    let refusing = std::sync::Arc::new(RefusingExchangeRefund::default());
+    let events = mock_transactional_event_bus();
+    let refused = rustok_commerce::OrderChangeOrchestrationService::from_order_ports(
+        db.clone(),
+        events.clone(),
+        rustok_order::in_process_order_read_port(db.clone(), events.clone()),
+        rustok_order::in_process_order_post_order_command_port(db.clone(), events),
+        rustok_payment::PaymentAdminReadRuntime::in_process(db.clone()).read_port(),
+        refusing.clone(),
+    )
+    .apply_order_change_with_owner_ports(
+        tenant_id,
+        change.id,
+        order_context.clone(),
+        command_context.clone(),
+        true,
+        Some(difference.clone()),
+        metadata.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        refused,
+        rustok_commerce::OrderChangeOrchestrationError::Payment(error)
+        if error.code == "payment.fixture_refused"
+    ));
+    assert_eq!(
+        *refusing.0.lock().unwrap(),
+        [format!("order_change:{}:difference_refund", change.id)]
+    );
+
+    let replay = selected
+        .apply_order_change_with_owner_ports(
+            tenant_id,
+            change.id,
+            order_context,
+            command_context,
+            true,
+            Some(difference),
+            metadata,
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay.order_change.id, change.id);
+    assert_eq!(replay.refund.unwrap().id, refund.id);
+    let after = payment_service
+        .get_collection(tenant_id, collection.id)
+        .await
+        .unwrap();
+    assert_eq!(after.refunds.len(), 1);
+    assert_eq!(after.refunds[0].id, refund.id);
 }
 
 #[tokio::test]

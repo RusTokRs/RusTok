@@ -764,16 +764,24 @@ pub(crate) fn order_change_orchestration_from_context(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> crate::OrderChangeOrchestrationService {
-    let service = match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+    match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => crate::OrderChangeOrchestrationService::from_order_ports(
             db,
             event_bus,
             runtime.order_read_runtime().order_read_port(),
             runtime.order_post_order_command_runtime().command_port(),
+            runtime.payment_read_runtime().admin_read_port(),
+            runtime.payment_command_runtime().refund_command_port(),
         ),
-        None => crate::OrderChangeOrchestrationService::new(db, event_bus),
-    };
-    service.with_payment_provider_registry(payment_provider_registry_from_context(ctx))
+        None => crate::OrderChangeOrchestrationService::from_order_ports(
+            db.clone(),
+            event_bus.clone(),
+            in_process_order_read_port(db.clone(), event_bus.clone()),
+            rustok_order::in_process_order_post_order_command_port(db.clone(), event_bus),
+            CommercePaymentReadRuntime::in_process(db.clone()).admin_read_port(),
+            payment_command_runtime_from_context(ctx, db).refund_command_port(),
+        ),
+    }
 }
 
 pub(crate) fn return_completion_orchestration_from_context(
