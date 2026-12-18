@@ -1207,6 +1207,20 @@ async fn operator_retry_request(
     reason: &str,
     evidence_ref: Option<&str>,
 ) -> (StatusCode, Value) {
+    operator_action_request(
+        app,
+        id,
+        key,
+        json!({
+            "action": "retry_compensation",
+            "reason": reason,
+            "evidence_ref": evidence_ref,
+        }),
+    )
+    .await
+}
+
+async fn operator_action_request(app: Router, id: Uuid, key: &str, input: Value) -> (StatusCode, Value) {
     let response = app
         .layer(Extension(ResolvedRequestLocale {
             requested_locale: Some("ru-RU".into()),
@@ -1218,14 +1232,7 @@ async fn operator_retry_request(
                 .uri(format!("/admin/checkout-operations/{id}/actions"))
                 .header("content-type", "application/json")
                 .header("Idempotency-Key", key)
-                .body(Body::from(
-                    json!({
-                        "action": "retry_compensation",
-                        "reason": reason,
-                        "evidence_ref": evidence_ref,
-                    })
-                    .to_string(),
-                ))
+                .body(Body::from(input.to_string()))
                 .unwrap(),
         )
         .await
@@ -1439,6 +1446,90 @@ async fn assert_operator_retry_rejects_a_newer_park(fixture: CompensationFixture
     assert_eq!(closed_admission_count(&fixture).await, 0);
 }
 
+async fn assert_local_closure_uses_current_park(
+    fixture: CompensationFixture,
+    input: Value,
+    outcome: &str,
+) {
+    use rustok_commerce::entities::checkout_reconciliation_action as action;
+    use rustok_commerce::services::{CheckoutOperationJournal, MAX_CHECKOUT_COMPENSATION_ATTEMPTS};
+    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
+
+    let db = &fixture.db;
+    let id = fixture.operation.id;
+    let tenant = fixture.operation.tenant_id;
+    let decision_count = || async {
+        action::Entity::find()
+            .filter(action::Column::TenantId.eq(tenant))
+            .filter(action::Column::CheckoutOperationId.eq(id))
+            .count(db)
+            .await
+            .unwrap()
+    };
+    let reconciled_event_count = || async {
+        rustok_outbox::SysEvents::find()
+            .filter(rustok_outbox::entity::Column::TenantId.eq(tenant))
+            .filter(rustok_outbox::entity::Column::EventType.eq("checkout.operation.reconciled"))
+            .count(db)
+            .await
+            .unwrap()
+    };
+    checkout_operation::ActiveModel {
+        id: Set(id),
+        attempt_count: Set(MAX_CHECKOUT_COMPENSATION_ATTEMPTS),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .unwrap();
+    let old = CheckoutOperationJournal::new(db.clone(), support::outbox_event_bus(db))
+        .park_exhausted_compensation(tenant, id, "previous failure")
+        .await
+        .unwrap();
+
+    let request = |key: &'static str| {
+        let app = fixture.router(&fixture.host);
+        let body = input.clone();
+        tokio::spawn(async move { operator_action_request(app, id, key, body).await })
+    };
+    let (gate, gate_pid) = lock_checkout_for_operator_test(db, id).await;
+    let stale = request("stale-local-close");
+    wait_for_checkout_operator_writes(db, gate_pid, 1).await;
+    checkout_operation::ActiveModel {
+        id: Set(id),
+        attempt_count: Set(old.attempt_count + 1),
+        completed_at: Set(Some(old.completed_at.unwrap() + chrono::Duration::seconds(1))),
+        ..Default::default()
+    }
+    .update(&gate)
+    .await
+    .unwrap();
+    gate.commit().await.unwrap();
+    let (status, body) = stale.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(fixture.operation().await.status, "reconciliation_required");
+    assert_eq!(decision_count().await, 0);
+    assert_eq!(reconciled_event_count().await, 0);
+    assert_eq!(closed_admission_count(&fixture).await, 0);
+
+    let (gate, gate_pid) = lock_checkout_for_operator_test(db, id).await;
+    let first = request("current-local-close");
+    let duplicate = request("current-local-close");
+    wait_for_checkout_operator_writes(db, gate_pid, 2).await;
+    gate.commit().await.unwrap();
+    let (status, body) = first.await.unwrap();
+    let (replay_status, replay_body) = duplicate.await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(replay_status, status, "{replay_body}");
+    assert_eq!(replay_body, body);
+    assert_eq!(body["result_status"], outcome);
+    assert_eq!(fixture.operation().await.status, outcome);
+    assert_eq!(decision_count().await, 1);
+    assert_eq!(reconciled_event_count().await, 1);
+    assert_eq!(closed_admission_count(&fixture).await, 1);
+    fixture.assert_order_pending().await;
+}
+
 #[tokio::test]
 async fn mounted_checkout_compensation_recovers_customer_cart_after_interruption() {
     assert_interrupted_compensation(build_fixture(CartFixture::Customer).await).await;
@@ -1559,7 +1650,28 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         assert_sweep_reclaim_by_same_admin(build_fixture_on_db(db.clone(), CartFixture::Guest).await).await;
         assert_operator_retry_after_exhaustion(build_fixture_on_db(db.clone(), CartFixture::Guest).await).await;
         assert_concurrent_operator_retry_replays(build_fixture_on_db(db.clone(), CartFixture::Guest).await).await;
-        assert_operator_retry_rejects_a_newer_park(build_fixture_on_db(db, CartFixture::Guest).await).await;
+        assert_operator_retry_rejects_a_newer_park(build_fixture_on_db(db.clone(), CartFixture::Guest).await).await;
+        assert_local_closure_uses_current_park(
+            build_fixture_on_db(db.clone(), CartFixture::Guest).await,
+            json!({
+                "action": "attest_external",
+                "reason": "Reviewed recorded external outcome",
+                "evidence_ref": "ticket:checkout-external",
+                "outcome": "compensated",
+            }),
+            "compensated",
+        )
+        .await;
+        assert_local_closure_uses_current_park(
+            build_fixture_on_db(db, CartFixture::Guest).await,
+            json!({
+                "action": "write_off",
+                "reason": "Reviewed documented write-off",
+                "second_approver_id": Uuid::new_v4(),
+            }),
+            "failed",
+        )
+        .await;
     })
     .await;
     admin

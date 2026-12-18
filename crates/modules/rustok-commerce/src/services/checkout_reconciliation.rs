@@ -95,6 +95,10 @@ impl CheckoutReconciliationAction {
         matches!(self, Self::RefundFull | Self::RefundPartial)
     }
 
+    fn is_local_decision(self) -> bool {
+        matches!(self, Self::RetryCompensation | Self::AttestExternal | Self::WriteOff)
+    }
+
     pub const fn requires_second_approver(self) -> bool {
         matches!(self, Self::WriteOff)
     }
@@ -260,9 +264,9 @@ impl CheckoutReconciliationService {
             .get(request.tenant_id, request.operation_id)
             .await?;
         if operation.status != CheckoutOperationStatus::ReconciliationRequired.as_str() {
-            // A concurrent retry can commit between the first log read and
+            // A concurrent local decision can commit between the first log read and
             // our read of the checkout status.
-            if request.action == CheckoutReconciliationAction::RetryCompensation
+            if request.action.is_local_decision()
                 && let Some(outcome) = self.replay_action(&request, &request_hash).await?
             {
                 return Ok(outcome);
@@ -285,10 +289,10 @@ impl CheckoutReconciliationService {
             }),
             Err(error) => {
                 // The money-effect path already allowed replay of a winner's
-                // durable receipt. For a manual retry, re-read only after a
+                // durable receipt. For a local decision, re-read only after a
                 // lost state transition or an action uniqueness conflict.
                 // Never rerun the command or assume success without the receipt.
-                let retry_race = request.action == CheckoutReconciliationAction::RetryCompensation
+                let decision_race = request.action.is_local_decision()
                     && match &error {
                         CheckoutReconciliationError::Operation(CheckoutOperationError::Conflict(_)) => true,
                         CheckoutReconciliationError::Operation(CheckoutOperationError::Database(source)) => {
@@ -296,7 +300,7 @@ impl CheckoutReconciliationService {
                         }
                         _ => false,
                     };
-                if (retry_race || matches!(&error, CheckoutReconciliationError::CloseAfterMoneyMoved { .. }))
+                if (decision_race || matches!(&error, CheckoutReconciliationError::CloseAfterMoneyMoved { .. }))
                     && let Some(outcome) = self.replay_action(&request, &request_hash).await?
                 {
                     return Ok(outcome);
@@ -348,8 +352,7 @@ impl CheckoutReconciliationService {
             Settlement::Resolve { outcome, reason } => {
                 self.operation_journal
                     .resolve_reconciliation_required(
-                        request.tenant_id,
-                        request.operation_id,
+                        operation,
                         outcome,
                         reason,
                         decision,
@@ -449,8 +452,13 @@ impl CheckoutReconciliationService {
         .map(|record| {
             // Compare the saved text fields as well. The existing hash
             // concatenates them, so it cannot distinguish every field split.
-            if request.action == CheckoutReconciliationAction::RetryCompensation
-                && (record.reason != request.reason || record.evidence_ref != request.evidence_ref)
+            if request.action.is_local_decision()
+                && (record.action != request.action.as_str()
+                    || record.operator_id != request.operator_id
+                    || record.reason != request.reason
+                    || record.evidence_ref != request.evidence_ref
+                    || record.approver_id != request.second_approver_id
+                    || request.outcome.is_some_and(|outcome| record.result_status != outcome.as_str()))
             {
                 return Err(replay_conflict(&record));
             }

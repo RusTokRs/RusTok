@@ -1602,12 +1602,13 @@ impl CheckoutOperationJournal {
     /// happened and the operator retries.
     pub async fn resolve_reconciliation_required(
         &self,
-        tenant_id: Uuid,
-        id: Uuid,
+        expected: &checkout_operation::Model,
         outcome: CheckoutReconciliationOutcome,
         reason: impl Into<String>,
         decision: CheckoutReconciliationDecision,
     ) -> CheckoutOperationResult<ReconciliationResolution> {
+        let tenant_id = expected.tenant_id;
+        let id = expected.id;
         let operator_id = decision.operator_id;
         if tenant_id.is_nil() || id.is_nil() || operator_id.is_nil() {
             return Err(CheckoutOperationError::Validation(
@@ -1621,6 +1622,7 @@ impl CheckoutOperationJournal {
         };
         let checked =
             CheckedTransition::new(CheckoutOperationStatus::ReconciliationRequired, next_status)?;
+        let park = observed_park_condition(expected)?;
         let admission = AdmissionWrite::between(checked.expected, checked.next);
         let reason = normalize_bounded("reconciliation_reason", reason.into(), 1500)?;
         let error_code = normalize_error_code(CHECKOUT_RECONCILIATION_RESOLVED_CODE.to_string())?;
@@ -1668,7 +1670,7 @@ impl CheckoutOperationJournal {
             )
             .filter(checkout_operation::Column::TenantId.eq(tenant_id))
             .filter(checkout_operation::Column::Id.eq(id))
-            .filter(checkout_operation::Column::Status.eq(checked.expected.as_str()))
+            .filter(park)
             .exec(&txn)
             .await?;
         if result.rows_affected == 0 {
@@ -1719,14 +1721,7 @@ impl CheckoutOperationJournal {
             CheckoutOperationStatus::ReconciliationRequired,
             CheckoutOperationStatus::CompensationRequired,
         )?;
-        let parked_at = expected
-            .completed_at
-            .filter(|_| expected.status == checked.expected.as_str())
-            .ok_or_else(|| {
-                CheckoutOperationError::Conflict(
-                    "checkout reconciliation retry requires a recorded park disposition".into(),
-                )
-            })?;
+        let park = observed_park_condition(expected)?;
         let admission = AdmissionWrite::between(checked.expected, checked.next);
         let reason = normalize_bounded("reconciliation_retry_reason", reason.into(), 1500)?;
         let error_code =
@@ -1770,11 +1765,7 @@ impl CheckoutOperationJournal {
             )
             .filter(checkout_operation::Column::TenantId.eq(tenant_id))
             .filter(checkout_operation::Column::Id.eq(id))
-            .filter(checkout_operation::Column::Status.eq(checked.expected.as_str()))
-            // The same status may recur after another attempt. Authorize only
-            // the specific parked disposition the operator service observed.
-            .filter(checkout_operation::Column::AttemptCount.eq(expected.attempt_count))
-            .filter(checkout_operation::Column::CompletedAt.eq(parked_at))
+            .filter(park)
             .exec(&txn)
             .await?;
         if result.rows_affected == 0 {
@@ -2014,6 +2005,26 @@ impl CheckoutOperationJournal {
             current.lease_owner.as_deref().unwrap_or("none")
         )))
     }
+}
+
+/// Match the precise park disposition the operator service observed. The
+/// same status can recur after another attempt; status alone cannot close it.
+fn observed_park_condition(
+    expected: &checkout_operation::Model,
+) -> CheckoutOperationResult<Condition> {
+    let parked = CheckoutOperationStatus::ReconciliationRequired.as_str();
+    let parked_at = expected
+        .completed_at
+        .filter(|_| expected.status == parked)
+        .ok_or_else(|| {
+            CheckoutOperationError::Conflict(
+                "checkout reconciliation requires a recorded park disposition".into(),
+            )
+        })?;
+    Ok(Condition::all()
+        .add(checkout_operation::Column::Status.eq(parked))
+        .add(checkout_operation::Column::AttemptCount.eq(expected.attempt_count))
+        .add(checkout_operation::Column::CompletedAt.eq(parked_at)))
 }
 
 /// Appends the operator decision that closed a parked operation.

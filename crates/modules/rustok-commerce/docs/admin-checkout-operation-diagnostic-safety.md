@@ -86,6 +86,9 @@ when submitted concurrently. A different request with that key is rejected; neit
 case grants another claim or publishes another event. An in-flight retry is
 valid only for the parked attempt the service read; if checkout has run and
 parked again before the write, make a new decision for the current state.
+The same journal check applies when recording an external settlement or a
+write-off. For those local-only actions, concurrent identical requests also
+replay one decision without writing a second record or event.
 Two bounded-cardinality Prometheus counters, `rustok_checkout_reconciliation_parked_total{reason}` and
 `rustok_checkout_reconciliation_actions_total{action,result}`, count parks and operator actions; alert
 rules are documented in `DECISIONS/2026-10-07-checkout-operation-invariants-owned-by-rust.md`
