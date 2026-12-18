@@ -94,7 +94,7 @@ pub fn BlogEditorialContent(
                             message.clone()
                         };
                         let content = page.featured.map(|post| view! {
-                            <EditorialCard post article_base=article_base.clone() index_href=index_href.clone() featured=true />
+                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() featured=true />
                         }.into_any()).unwrap_or_else(|| view! {
                             <p class="text-sm text-muted-foreground">{featured_empty}</p>
                         }.into_any());
@@ -110,7 +110,7 @@ pub fn BlogEditorialContent(
                     let latest_view = latest.map(|slot| {
                         let empty = page.latest.is_empty();
                         let posts = page.latest.into_iter().map(|post| view! {
-                            <EditorialCard post article_base=article_base.clone() index_href=index_href.clone() />
+                            <EditorialCard post locale=locale.clone() article_base=article_base.clone() index_href=index_href.clone() />
                         }).collect_view();
                         view! {
                             <div data-rustok-blog-editorial-source=slot lang=locale.clone()>
@@ -283,6 +283,7 @@ fn EditorialArchiveLink(locale: String, href: String, category: bool) -> impl In
 #[component]
 fn EditorialCard(
     post: BlogPostListItem,
+    locale: String,
     article_base: String,
     index_href: String,
     #[prop(optional)] featured: bool,
@@ -295,6 +296,10 @@ fn EditorialCard(
     let category_href = post.category_id.as_deref()
         .filter(|id| !id.is_empty())
         .map(|id| core::editorial::category_href(&index_href, id));
+    let publication_date = post.published_at.and_then(|date_time| {
+        core::editorial::format_publication_date(&date_time, &locale)
+            .map(|label| (date_time, label))
+    });
     view! {
         <article class=if has_cover {
             "overflow-hidden rounded-3xl border border-border bg-card md:grid md:grid-cols-2"
@@ -321,6 +326,9 @@ fn EditorialCard(
                         None => post.title.into_any(),
                     }}
                 </h3>
+                {publication_date.map(|(date_time, label)| view! {
+                    <time datetime=date_time lang=locale class="block text-xs text-muted-foreground">{label}</time>
+                })}
                 {post.excerpt.map(|excerpt| view! {
                     <p class="line-clamp-3 text-sm leading-relaxed text-muted-foreground">{excerpt}</p>
                 })}

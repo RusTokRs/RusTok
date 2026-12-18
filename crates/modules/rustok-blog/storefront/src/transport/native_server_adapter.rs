@@ -354,8 +354,8 @@ pub(super) async fn read_editorial_feed(
         .await
         .map_err(public_blog_error)?;
     Ok(crate::core::editorial::EditorialPage {
-        featured: feed.featured.map(|post| map_post_list_item(post, None)),
-        latest: feed.latest.into_iter().map(|post| map_post_list_item(post, None)).collect(),
+        featured: feed.featured.map(map_editorial_post),
+        latest: feed.latest.into_iter().map(map_editorial_post).collect(),
     })
 }
 
@@ -853,6 +853,14 @@ fn map_comment_list_item(comment: rustok_blog::CommentListItem) -> BlogCommentLi
         parent_comment_id: comment.parent_comment_id.map(|value| value.to_string()),
         created_at: comment.created_at,
     }
+}
+
+#[cfg(feature = "ssr")]
+fn map_editorial_post(post: rustok_blog::PostSummary) -> BlogPostListItem {
+    let published_at = post.published_at.as_ref().map(|instant| instant.to_rfc3339());
+    let mut item = map_post_list_item(post, None);
+    item.published_at = published_at;
+    item
 }
 
 #[cfg(feature = "ssr")]

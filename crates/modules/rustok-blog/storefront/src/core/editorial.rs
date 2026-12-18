@@ -1,6 +1,14 @@
 //! Presentation options and links for the owner-selected public Blog feed.
 
 use crate::model::BlogPostListItem;
+use rustok_ui_i18n::{UiDateStyle, UiDateTimeFormatter};
+
+pub fn format_publication_date(value: &str, locale: &str) -> Option<String> {
+    UiDateTimeFormatter::new(locale, Some(UiDateStyle::Medium), None)
+        .ok()?
+        .format(value)
+        .ok()
+}
 
 #[derive(Default)]
 pub struct EditorialPage {
@@ -57,6 +65,14 @@ mod tests {
     fn archive_link_bypasses_the_editorial_home_on_a_localized_route() {
         assert_eq!(archive_href("/ru/stati"), "/ru/stati?view=archive");
         assert_eq!(archive_href("/stati"), "/stati?view=archive");
+    }
+
+    #[test]
+    fn publication_date_uses_the_locale_and_the_utc_day() {
+        let instant = "2026-12-18T00:10:00+03:00";
+        assert_eq!(format_publication_date(instant, "en-US").as_deref(), Some("Dec 17, 2026"));
+        assert_eq!(format_publication_date(instant, "de-DE").as_deref(), Some("17.12.2026"));
+        assert!(format_publication_date("unknown", "en-US").is_none());
     }
 
     #[test]

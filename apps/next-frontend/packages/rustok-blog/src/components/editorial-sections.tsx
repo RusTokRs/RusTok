@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "@/shared/locale/shopper-navigation";
 import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogPostSummary, BlogTagDirectoryEntry } from "../api/posts";
 import { blogFeedHref } from "../utils/feed";
+import { formatBlogPublicationDate } from "../utils/publication-date";
 import { blogCategoryArchiveHref, blogEditorialCategoryHref, blogLayoutHref } from "../utils/layout";
 
 interface EditorialProps {
@@ -87,6 +88,7 @@ function EditorialCard({ post, locale, indexHref, featured = false }: {
   post: BlogPostSummary; locale: string; indexHref: string; featured?: boolean;
 }) {
   const href = post.slug ? `/${locale}/blog/${encodeURIComponent(post.slug)}` : null;
+  const publishedDate = formatBlogPublicationDate(post.publishedAt, locale);
   return (
     <article className={featured && post.featuredImageUrl
       ? "overflow-hidden rounded-3xl border border-border bg-card md:grid md:grid-cols-2"
@@ -109,6 +111,11 @@ function EditorialCard({ post, locale, indexHref, featured = false }: {
         <h3 className={featured ? "text-3xl font-bold tracking-tight" : "text-lg font-semibold"}>
           {href ? <Link href={href} className="hover:underline">{post.title}</Link> : post.title}
         </h3>
+        {publishedDate && (
+          <time dateTime={publishedDate.dateTime} lang={locale} className="block text-xs text-muted-foreground">
+            {publishedDate.label}
+          </time>
+        )}
         {post.excerpt && <p className="line-clamp-3 text-sm leading-relaxed text-muted-foreground">{post.excerpt}</p>}
       </div>
     </article>
