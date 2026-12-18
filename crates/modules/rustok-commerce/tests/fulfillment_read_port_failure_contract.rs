@@ -2082,6 +2082,118 @@ impl rustok_payment::PaymentAdminRefundCommandPort for RejectReturnRefund {
     }
 }
 
+struct MismatchedCompletionRefund(rustok_payment::RefundResponse);
+
+#[async_trait]
+impl rustok_payment::PaymentAdminRefundCommandPort for MismatchedCompletionRefund {
+    async fn create_refund(
+        &self,
+        _: PortContext,
+        request: rustok_payment::CreateAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        assert_eq!(request.collection_id, self.0.payment_collection_id);
+        assert_ne!(request.input.amount, self.0.amount);
+        Ok(self.0.clone())
+    }
+
+    async fn complete_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CompleteAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("a mismatched create result must not reach refund completion")
+    }
+
+    async fn cancel_refund(
+        &self,
+        _: PortContext,
+        _: rustok_payment::CancelAdminRefundRequest,
+    ) -> Result<rustok_payment::RefundResponse, PortError> {
+        panic!("a mismatched owner reply must not trigger automatic cancellation")
+    }
+}
+
+async fn assert_return_completion_rejects_mismatched_refund(
+    db: &DatabaseConnection,
+    tenant: TenantContext,
+    auth: AuthContext,
+    return_id: Uuid,
+    collection: &rustok_payment::PaymentCollectionResponse,
+) {
+    use rustok_commerce::entities::return_completion_operation as journal;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    let tenant_id = tenant.id;
+    let collection_id = collection.id;
+    let now = chrono::Utc::now();
+    let refund = rustok_payment::RefundResponse {
+        id: Uuid::new_v4(),
+        tenant_id,
+        payment_collection_id: collection_id,
+        status: "pending".into(),
+        currency_code: collection.currency_code.clone(),
+        amount: collection.amount + Decimal::ONE,
+        reason: None,
+        metadata: json!({}),
+        created_at: now,
+        updated_at: now,
+        refunded_at: None,
+        cancelled_at: None,
+    };
+    let host = host_runtime(db, Arc::new(ScriptedFulfillmentReadPort::recording()))
+        .with_shared_value(rustok_payment::PaymentAdminRefundCommandRuntime::new(
+            Arc::new(MismatchedCompletionRefund(refund)),
+        ));
+    let response = rest_router_with_host(&host, tenant, auth)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/admin/returns/{return_id}/complete"))
+                .header("Content-Type", "application/json")
+                .header("X-Tenant-ID", tenant_id.to_string())
+                .body(Body::from(
+                    json!({
+                        "refund": {
+                            "payment_collection_id": collection_id,
+                            "amount": collection.amount,
+                            "metadata": {},
+                            "complete": true
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let operation = journal::Entity::find()
+        .filter(journal::Column::TenantId.eq(tenant_id))
+        .filter(journal::Column::ReturnId.eq(return_id))
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(operation.status, "reconciliation_required");
+    assert_eq!(operation.stage, "created");
+    assert!(operation.refund_id.is_none());
+    assert_eq!(
+        OrderService::new(db.clone(), mock_transactional_event_bus())
+            .get_return(tenant_id, return_id)
+            .await
+            .unwrap()
+            .status,
+        "pending"
+    );
+}
+
 #[tokio::test]
 async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_legacy_refund() {
     use rustok_payment::{
@@ -2263,6 +2375,17 @@ async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_leg
             .unwrap();
         assert_eq!(total, 1);
         assert_eq!(returns[0].status, "pending");
+
+        if use_graphql {
+            assert_return_completion_rejects_mismatched_refund(
+                &db,
+                tenant.clone(),
+                auth.clone(),
+                returns[0].id,
+                &collection,
+            )
+            .await;
+        }
 
         if !use_graphql {
             let return_id = returns[0].id;

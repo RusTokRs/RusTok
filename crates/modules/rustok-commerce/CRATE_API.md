@@ -256,6 +256,11 @@ host-selected `PaymentAdminRefundCommandPort`; the existing
 return when the command reply matches the tenant, collection, return, amount,
 and currency.
 
+Return completion correlates Payment refund replies before saving the refund
+identity or completing the Order return. Resuming a saved refund rechecks its
+original collection, order, and amount; a mismatched owner reply is sent to
+reconciliation, not accepted as a successful payment effect.
+
 ## Fulfillment local recovery
 
 Local shipment persistence recovery takes the same host-selected

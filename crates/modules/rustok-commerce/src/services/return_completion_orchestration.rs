@@ -11,7 +11,8 @@ use rustok_order::{
     ReadOrderReturnProjectionRequest,
 };
 use rustok_payment::dto::{
-    CompleteRefundInput, CreateRefundInput, PaymentCollectionResponse, RefundResponse,
+    CompleteRefundInput, CreateRefundInput, PaymentCollectionResponse, PaymentCollectionStatusKind,
+    RefundResponse, RefundStatusKind,
 };
 use rustok_payment::{
     CompleteAdminRefundRequest, CreateAdminRefundRequest, ListPaymentCollectionProjectionsRequest,
@@ -474,8 +475,20 @@ impl ReturnCompletionOrchestrationService {
         stage: ReturnCompletionOperationStage,
         input: CompleteReturnRefundInput,
     ) -> PostOrderOrchestrationResult<RefundResponse> {
-        let mut refund = if let Some(refund_id) = operation.refund_id {
-            self.read_refund(tenant_id, actor_id, refund_id).await?
+        let (refund, collection) = if let Some(refund_id) = operation.refund_id {
+            let refund = self.read_refund(tenant_id, actor_id, refund_id).await?;
+            let collection = self
+                .read_collection(tenant_id, actor_id, refund.payment_collection_id)
+                .await?;
+            if collection.order_id != Some(order_return.order_id)
+                || input
+                    .payment_collection_id
+                    .is_some_and(|id| id != collection.id)
+            {
+                return Err(unverified_completion_refund());
+            }
+            verify_completion_refund(&refund, &collection, input.amount)?;
+            (refund, collection)
         } else {
             if stage != ReturnCompletionOperationStage::Created {
                 return Err(PostOrderOrchestrationError::Validation(format!(
@@ -484,7 +497,7 @@ impl ReturnCompletionOrchestrationService {
                 )));
             }
 
-            let collection_id = self
+            let collection = self
                 .resolve_payment_collection(
                     tenant_id,
                     actor_id,
@@ -498,7 +511,7 @@ impl ReturnCompletionOrchestrationService {
                 .create_refund(
                     tenant_id,
                     actor_id,
-                    collection_id,
+                    collection.id,
                     format!("order_return:{return_id}:refund"),
                     CreateRefundInput {
                         amount: input.amount,
@@ -507,6 +520,8 @@ impl ReturnCompletionOrchestrationService {
                     },
                 )
                 .await?;
+
+            verify_completion_refund(&created, &collection, input.amount)?;
 
             *operation = journal
                 .checkpoint(ReturnCompletionOperationCheckpoint {
@@ -522,11 +537,11 @@ impl ReturnCompletionOrchestrationService {
                 .await
                 .map_err(map_journal_error)?;
 
-            created
+            (created, collection)
         };
 
-        if input.complete && refund.status != "refunded" {
-            refund = self
+        if input.complete && refund.status_kind() != RefundStatusKind::Refunded {
+            let completed = self
                 .complete_refund(
                     tenant_id,
                     actor_id,
@@ -540,6 +555,11 @@ impl ReturnCompletionOrchestrationService {
                     },
                 )
                 .await?;
+            verify_completion_refund(&completed, &collection, input.amount)?;
+            if completed.id != refund.id || completed.status_kind() != RefundStatusKind::Refunded {
+                return Err(unverified_completion_refund());
+            }
+            return Ok(completed);
         }
 
         Ok(refund)
@@ -660,7 +680,7 @@ impl ReturnCompletionOrchestrationService {
         operation_id: Uuid,
         order_id: Uuid,
         explicit_collection_id: Option<Uuid>,
-    ) -> PostOrderOrchestrationResult<Uuid> {
+    ) -> PostOrderOrchestrationResult<PaymentCollectionResponse> {
         if let Some(collection_id) = explicit_collection_id {
             let collection = self
                 .read_collection(tenant_id, actor_id, collection_id)
@@ -671,7 +691,7 @@ impl ReturnCompletionOrchestrationService {
                     collection_id, order_id
                 )));
             }
-            return Ok(collection_id);
+            return Ok(collection);
         }
 
         let page = self
@@ -688,15 +708,20 @@ impl ReturnCompletionOrchestrationService {
             .await
             .map_err(|error| self.owner_port_error("rustok_payment", error))?;
 
-        page.items
-            .first()
-            .map(|collection| collection.id)
-            .ok_or_else(|| {
-                PostOrderOrchestrationError::Validation(format!(
-                    "order {} has no payment collection for return refund",
-                    order_id
-                ))
-            })
+        let collection = page.items.into_iter().next().ok_or_else(|| {
+            PostOrderOrchestrationError::Validation(format!(
+                "order {} has no payment collection for return refund",
+                order_id
+            ))
+        })?;
+        if collection.id.is_nil()
+            || collection.tenant_id != tenant_id
+            || collection.order_id != Some(order_id)
+            || collection.status_kind() != PaymentCollectionStatusKind::Captured
+        {
+            return Err(unverified_completion_refund());
+        }
+        Ok(collection)
     }
 
     fn read_context(
@@ -849,13 +874,22 @@ impl ReturnCompletionOrchestrationService {
         actor_id: Uuid,
         refund_id: Uuid,
     ) -> PostOrderOrchestrationResult<RefundResponse> {
-        self.payment_admin_read_port
+        let response = self
+            .payment_admin_read_port
             .read_refund_projection(
                 self.read_context(tenant_id, actor_id, "read_refund", refund_id),
                 ReadRefundProjectionRequest { refund_id },
             )
             .await
-            .map_err(|error| self.owner_port_error("rustok_payment", error))
+            .map_err(|error| self.owner_port_error("rustok_payment", error))?;
+        if response.id != refund_id
+            || response.id.is_nil()
+            || response.tenant_id != tenant_id
+            || response.payment_collection_id.is_nil()
+        {
+            return Err(unverified_completion_refund());
+        }
+        Ok(response)
     }
 
     async fn read_collection(
@@ -864,7 +898,8 @@ impl ReturnCompletionOrchestrationService {
         actor_id: Uuid,
         collection_id: Uuid,
     ) -> PostOrderOrchestrationResult<PaymentCollectionResponse> {
-        self.payment_admin_read_port
+        let response = self
+            .payment_admin_read_port
             .read_payment_collection_projection(
                 self.read_context(
                     tenant_id,
@@ -875,7 +910,11 @@ impl ReturnCompletionOrchestrationService {
                 ReadPaymentCollectionProjectionRequest { collection_id },
             )
             .await
-            .map_err(|error| self.owner_port_error("rustok_payment", error))
+            .map_err(|error| self.owner_port_error("rustok_payment", error))?;
+        if response.id != collection_id || response.id.is_nil() || response.tenant_id != tenant_id {
+            return Err(unverified_completion_refund());
+        }
+        Ok(response)
     }
 
     async fn create_refund(
@@ -1028,6 +1067,7 @@ fn bounded_failure_note(error: &PostOrderOrchestrationError) -> String {
                 | "order.return_restock_item_limit"
                 | "order.return_projection_identity_conflict"
                 | "order.return_restock_binding_timeout"
+                | "payment.return_completion_refund_scope_unverified"
                 | "port.deadline_required"
                 | "port.idempotency_key_required" => error.code.as_str(),
                 _ => "owner_failure",
@@ -1254,6 +1294,36 @@ fn map_journal_error(error: ReturnCompletionOperationError) -> PostOrderOrchestr
             PostOrderOrchestrationError::Validation(message)
         }
     }
+}
+
+fn unverified_completion_refund() -> PostOrderOrchestrationError {
+    PostOrderOrchestrationError::OwnerPort {
+        owner: "rustok_payment",
+        error: PortError::invariant_violation(
+            "payment.return_completion_refund_scope_unverified",
+            "Payment returned an unverified refund for return completion",
+        ),
+    }
+}
+
+fn verify_completion_refund(
+    refund: &RefundResponse,
+    collection: &PaymentCollectionResponse,
+    amount: Decimal,
+) -> PostOrderOrchestrationResult<()> {
+    if refund.id.is_nil()
+        || refund.tenant_id != collection.tenant_id
+        || refund.payment_collection_id != collection.id
+        || refund.amount != amount
+        || refund.currency_code != collection.currency_code
+        || !matches!(
+            refund.status_kind(),
+            RefundStatusKind::Pending | RefundStatusKind::Refunded
+        )
+    {
+        return Err(unverified_completion_refund());
+    }
+    Ok(())
 }
 
 fn implicit_refund_collection_request(order_id: Uuid) -> ListPaymentCollectionProjectionsRequest {
