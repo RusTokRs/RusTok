@@ -104,11 +104,11 @@ pub struct CheckoutInventoryOrderAdoptionService {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct OrderLineBinding {
-    cart_line_item_id: Uuid,
-    order_line_item_id: Uuid,
-    variant_id: Uuid,
-    quantity: i32,
+pub(super) struct OrderLineBinding {
+    pub(super) cart_line_item_id: Uuid,
+    pub(super) order_line_item_id: Uuid,
+    pub(super) variant_id: Uuid,
+    pub(super) quantity: i32,
 }
 
 impl CheckoutInventoryOrderAdoptionService {
@@ -556,7 +556,7 @@ fn validate_order_provenance(
     Ok(())
 }
 
-fn order_line_bindings(
+pub(super) fn order_line_bindings(
     order: &rustok_order::OrderResponse,
 ) -> CheckoutInventoryOrderAdoptionResult<Vec<OrderLineBinding>> {
     let mut bindings = Vec::new();
@@ -605,7 +605,7 @@ fn order_line_bindings(
     Ok(bindings)
 }
 
-fn validate_mapping(
+pub(super) fn validate_mapping(
     mapping: &checkout_inventory_reservation::Model,
     tenant_id: Uuid,
     operation_id: Uuid,

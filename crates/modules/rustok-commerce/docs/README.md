@@ -235,3 +235,11 @@ The [source continuation](implementation-plan.md#native-stock-outbox-continuatio
 records Inventory-owned canonical invalidation on the physical transaction, with no C/host
 publisher. The added 16 Rust/10 Node cases are unrun. Search's source refetch path is traced;
 relay durability, generic Index, reservation notifications and full step 8 remain unverified.
+
+### Completed checkout cancellation stock boundary
+
+`services::checkout_inventory_order_cancellation::release_completed_checkout_inventory_in_tx`
+is the embedded composition for the Inventory release and Commerce journal transition in the
+caller's Order transaction. The bridge checks the stored checkout plan and exact Order-line
+mappings, then uses the Inventory owner without opening a separate transaction. It is not
+called by the live Order cancellation command while the stock-release triggers remain installed.

@@ -585,3 +585,212 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
     assert_eq!(stock.levels().await, levels_after);
     assert_eq!(count_events().await.unwrap().len(), event_count + 1);
 }
+
+#[tokio::test]
+async fn completed_checkout_release_rolls_back_inventory_when_journal_refuses() {
+    use rustok_commerce::{
+        dto::StoreContextResponse,
+        entities::{checkout_inventory_reservation as journal, checkout_operation},
+        services::{
+            CheckoutOrderPlanJournal, CheckoutOrderPlanPayload,
+            checkout_inventory_order_cancellation::release_completed_checkout_inventory_in_tx,
+        },
+    };
+    use rustok_order::{
+        CreateOrderInput, CreateOrderLineItemInput, OrderLineFulfillmentRequirement, OrderService,
+    };
+    use rustok_outbox::entity as outbox;
+    use sea_orm::ConnectionTrait;
+
+    let mut stock = adoption_stock(2).await;
+    let events = support::outbox_event_bus(&stock.db);
+    let orders = OrderService::new(stock.db.clone(), events.clone());
+    let actor_id = Uuid::new_v4();
+    let operation_id = stock.request.checkout_operation_id;
+    let snapshot_hash = "a1".repeat(32);
+    let metadata = serde_json::json!({
+        "checkout": { "operation_id": operation_id, "snapshot_hash": snapshot_hash }
+    });
+    let input = CreateOrderInput {
+        customer_id: None,
+        currency_code: "USD".into(),
+        shipping_total: Decimal::ZERO,
+        line_items: stock.request.items.iter().map(|item| CreateOrderLineItemInput {
+            product_id: None,
+            variant_id: Some(item.variant_id),
+            fulfillment_requirement: OrderLineFulfillmentRequirement::Physical,
+            shipping_profile_slug: Some("default".into()),
+            seller_id: None,
+            sku: None,
+            title: "Reserved item".into(),
+            quantity: item.quantity,
+            unit_price: Decimal::ONE,
+            metadata: serde_json::json!({ "checkout": { "cart_line_item_id": item.cart_line_item_id } }),
+        }).collect(),
+        adjustments: Vec::new(),
+        tax_lines: Vec::new(),
+        metadata: metadata.clone(),
+    };
+    let order = orders
+        .create_order(stock.tenant_id, actor_id, input.clone())
+        .await
+        .unwrap();
+    let now = chrono::Utc::now().fixed_offset();
+    checkout_operation::ActiveModel {
+        id: Set(operation_id),
+        tenant_id: Set(stock.tenant_id),
+        cart_id: Set(stock.request.cart_id),
+        idempotency_key: Set("frozen-checkout".into()),
+        request_hash: Set("frozen-request".into()),
+        snapshot_hash: Set(Some(snapshot_hash.clone())),
+        status: Set("executing".into()),
+        stage: Set("cart_locked".into()),
+        execution_admission: Set("open".into()),
+        admission_epoch: Set(1),
+        attempt_count: Set(1),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(&stock.db)
+    .await
+    .unwrap();
+    let payload = CheckoutOrderPlanPayload {
+        inventory_owner: "inventory.embedded".into(),
+        order_input: input,
+        channel_id: None,
+        channel_slug: None,
+        context: StoreContextResponse {
+            region: None,
+            locale: "en".into(),
+            default_locale: "en".into(),
+            available_locales: vec!["en".into()],
+            currency_code: Some("USD".into()),
+        },
+        create_fulfillment: false,
+        fulfillment_plans: Vec::new(),
+        marketplace_lines: Vec::new(),
+        checkout_metadata: metadata,
+    };
+    CheckoutOrderPlanJournal::new(stock.db.clone())
+        .persist(stock.tenant_id, operation_id, snapshot_hash, payload)
+        .await
+        .unwrap();
+    checkout_operation::ActiveModel {
+        id: Set(operation_id),
+        order_id: Set(Some(order.id)),
+        status: Set("completed".into()),
+        stage: Set("completed".into()),
+        completed_at: Set(Some(now)),
+        ..Default::default()
+    }
+    .update(&stock.db)
+    .await
+    .unwrap();
+    stock.request.order_id = order.id;
+    for item in &mut stock.request.items {
+        item.order_line_item_id = order
+            .line_items
+            .iter()
+            .find(|line| {
+                line.metadata["checkout"]["cart_line_item_id"] == item.cart_line_item_id.to_string()
+            })
+            .unwrap()
+            .id;
+        journal::ActiveModel {
+            reservation_id: Set(item.reservation_id),
+            tenant_id: Set(stock.tenant_id),
+            checkout_operation_id: Set(operation_id),
+            cart_line_item_id: Set(item.cart_line_item_id),
+            order_line_item_id: Set(Some(item.order_line_item_id)),
+            external_id: Set(item.external_id.clone()),
+            variant_id: Set(item.variant_id),
+            quantity: Set(item.quantity),
+            location_id: Set(Some(item.location_id)),
+            status: Set("reserved".into()),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(&stock.db)
+        .await
+        .unwrap();
+    }
+    stock
+        .port
+        .adopt_inventory_by_identity(stock.context(), stock.request.clone())
+        .await
+        .unwrap();
+
+    let journal_rows = || {
+        journal::Entity::find()
+            .filter(journal::Column::CheckoutOperationId.eq(operation_id))
+            .order_by_asc(journal::Column::ReservationId)
+            .all(&stock.db)
+    };
+    let count_events = || {
+        outbox::Entity::find()
+            .filter(outbox::Column::TenantId.eq(stock.tenant_id))
+            .filter(outbox::Column::EventType.eq("inventory.reservation.changed"))
+            .count(&stock.db)
+    };
+    let saved = stock.rows().await;
+    let levels = stock.levels().await;
+    let mappings = journal_rows().await.unwrap();
+    let event_count = count_events().await.unwrap();
+
+    let txn = stock.db.begin().await.unwrap();
+    let mut incomplete = order.clone();
+    incomplete.line_items.pop().unwrap();
+    let error =
+        release_completed_checkout_inventory_in_tx(&txn, &events, &stock.context(), &incomplete)
+            .await
+            .unwrap_err();
+    assert_eq!(error.code, "checkout.cancellation_inventory_unverified");
+    txn.rollback().await.unwrap();
+
+    stock.db.execute_unprepared(
+        "CREATE TRIGGER refuse_released_journal BEFORE UPDATE ON checkout_inventory_reservations
+         WHEN NEW.status = 'released' BEGIN SELECT RAISE(ABORT, 'journal write fixture'); END"
+    ).await.unwrap();
+    let txn = stock.db.begin().await.unwrap();
+    let error = release_completed_checkout_inventory_in_tx(&txn, &events, &stock.context(), &order)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.code,
+        "checkout.cancellation_inventory_journal_unavailable"
+    );
+    txn.rollback().await.unwrap();
+    assert_eq!(stock.rows().await, saved);
+    assert_eq!(stock.levels().await, levels);
+    assert_eq!(journal_rows().await.unwrap(), mappings);
+    assert_eq!(count_events().await.unwrap(), event_count);
+
+    stock
+        .db
+        .execute_unprepared("DROP TRIGGER refuse_released_journal")
+        .await
+        .unwrap();
+    let txn = stock.db.begin().await.unwrap();
+    release_completed_checkout_inventory_in_tx(&txn, &events, &stock.context(), &order)
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
+    assert!(
+        stock
+            .rows()
+            .await
+            .iter()
+            .all(|row| row.quantity == 0 && row.deleted_at.is_some())
+    );
+    assert!(
+        journal_rows()
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| row.status == "released" && row.released_at.is_some())
+    );
+    assert_eq!(stock.levels().await[0].reserved_quantity, 0);
+    assert_eq!(count_events().await.unwrap(), event_count + 1);
+}

@@ -8,6 +8,7 @@ mod checkout_execution_admission;
 mod checkout_finalization;
 mod checkout_fulfillment_stages;
 mod checkout_inventory_order_adoption;
+pub mod checkout_inventory_order_cancellation;
 mod checkout_inventory_reservation_executor;
 mod checkout_inventory_reservation_journal;
 #[cfg(feature = "marketplace-financial")]

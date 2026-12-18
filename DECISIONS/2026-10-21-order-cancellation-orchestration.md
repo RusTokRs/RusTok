@@ -142,3 +142,11 @@ quantity unchanged, retains the reservation identities, and writes the existing
 `inventory.reservation.changed` facts with the reserved-quantity changes. It is not connected to
 the Order command and does not replace either the legacy or checkout status trigger. Cutover
 still needs the transaction wiring, correlated journal transition and forward-only trigger removal.
+
+The Commerce bridge `release_completed_checkout_inventory_in_tx` verifies the completed
+operation's Order and tenant, the persisted plan hash and Inventory owner, and the complete
+journal mapping against the Order owner's locked snapshot. It releases through Inventory first,
+then conditionally marks precisely those journal entries released; this matches the lock order
+of shipment. A journal write refusal after stock mutation must roll back the stock, reservation
+fact and journal together. The bridge covers completed checkout only, is not installed in the
+Order command yet, and does not change either status trigger.
