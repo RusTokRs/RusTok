@@ -428,6 +428,112 @@ fn payment_request(fixture: &CompensationFixture) -> CheckoutPaymentCompensation
 }
 
 #[tokio::test]
+async fn mounted_checkout_reconciliation_does_not_choose_between_payment_collections() {
+    let fixture = build_fixture(CartFixture::Guest).await;
+    let payment = rustok_payment::in_process_checkout_payment_compensation_port(fixture.db.clone());
+    let request = payment_request(&fixture);
+    let tenant = fixture.operation.tenant_id;
+    let checkout = fixture.operation.id;
+    let scope = payment_scope(tenant, checkout);
+    let original = payment
+        .compensate_checkout_payment(scope.clone(), request.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.status, "cancelled");
+
+    let payments = PaymentService::new(fixture.db.clone());
+    let duplicate = payments
+        .create_collection(
+            tenant,
+            CreatePaymentCollectionInput {
+                cart_id: Some(request.cart_id),
+                order_id: None,
+                customer_id: None,
+                currency_code: "USD".into(),
+                amount: Decimal::ONE,
+                metadata: json!({"checkout": {"operation_id": checkout}}),
+            },
+        )
+        .await
+        .unwrap();
+
+    let unbound = CheckoutPaymentCompensationRequest {
+        collection_id: None,
+        ..request.clone()
+    };
+    // Two matches for this checkout must still be zero for another checkout or tenant.
+    let other_checkout = Uuid::new_v4();
+    assert_eq!(
+        payment
+            .compensate_checkout_payment(
+                payment_scope(tenant, other_checkout),
+                CheckoutPaymentCompensationRequest {
+                    checkout_operation_id: other_checkout,
+                    ..unbound.clone()
+                },
+            )
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        payment
+            .compensate_checkout_payment(payment_scope(Uuid::new_v4(), checkout), unbound.clone())
+            .await
+            .unwrap(),
+        None
+    );
+    let error = payment
+        .compensate_checkout_payment(scope.clone(), unbound)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::Conflict);
+    assert_eq!(
+        error.code,
+        "payment.checkout_compensation_manual_reconciliation"
+    );
+    assert!(!error.retryable);
+
+    let mut operation: checkout_operation::ActiveModel = fixture.operation.clone().into();
+    operation.payment_collection_id = Set(None);
+    operation.update(&fixture.db).await.unwrap();
+    let order = Arc::new(RejectSelectedOrder::default());
+    let host = fixture
+        .host
+        .clone()
+        .with_shared_value(payment.clone())
+        .with_shared_value::<Arc<dyn CheckoutOrderCompensationPort>>(order.clone());
+    let (status, body) = compensate_request(fixture.router(&host), &fixture.single).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "checkout_reconciliation_required", "{body}");
+    let operation = fixture.operation().await;
+    assert_eq!(operation.status, "reconciliation_required");
+    assert!(operation.payment_collection_id.is_none());
+    assert!(order.0.lock().unwrap().is_empty());
+    fixture.assert_order_pending().await;
+    assert_eq!(
+        rustok_cart::services::CartService::new(fixture.db.clone())
+            .get_cart(tenant, request.cart_id)
+            .await
+            .unwrap()
+            .status,
+        "checking_out"
+    );
+    assert_eq!(
+        payment
+            .compensate_checkout_payment(scope, request)
+            .await
+            .unwrap(),
+        Some(original)
+    );
+    let saved = payments.get_collection(tenant, duplicate.id).await.unwrap();
+    assert_eq!(saved.status, "pending");
+    assert_eq!(saved.updated_at, duplicate.updated_at);
+    assert_eq!(saved.metadata, duplicate.metadata);
+}
+
+#[tokio::test]
 async fn payment_checkout_identity_rejects_unrelated_targets_and_preserves_exact_replay() {
     let fixture = fixture().await;
     let payment = rustok_payment::in_process_checkout_payment_compensation_port(fixture.db.clone());
