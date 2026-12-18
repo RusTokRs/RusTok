@@ -68,6 +68,18 @@ for (const marker of [
   'compensate_checkout_payment(',
 ]) requireText(owner, marker, 'payment owner contract');
 
+const persistentOwner = read('crates/modules/rustok-payment/src/checkout_compensation.rs');
+for (const marker of [
+  'collection.cart_id != Some(request.cart_id)',
+  'checkout_operation_id_from_metadata(&collection.metadata)',
+  'authorize.payment_collection_id != collection_id',
+]) requireText(persistentOwner, marker, 'verified checkout payment identity');
+const admission = persistentOwner.indexOf('collection.cart_id != Some(request.cart_id)');
+const journal = persistentOwner.indexOf('self.reject_unsafe_provider_operations(&context', admission);
+if (admission < 0 || journal <= admission) {
+  failures.push('checkout ownership must be verified before consulting the provider journal');
+}
+
 for (const [key, expected] of Object.entries({
   combined_payment_order_inventory_cart_facade_active: true,
   payment_owner_message_public: false,

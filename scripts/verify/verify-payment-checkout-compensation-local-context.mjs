@@ -200,8 +200,8 @@ requireCount(
 requireCount(
   owner,
   "manual_reconciliation(",
-  18,
-  "seventeen reconciliation call sites plus helper",
+  19,
+  "eighteen reconciliation call sites plus helper",
 );
 
 for (const marker of [

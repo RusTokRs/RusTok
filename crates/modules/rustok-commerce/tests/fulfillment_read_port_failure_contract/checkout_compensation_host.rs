@@ -3,6 +3,11 @@ use rustok_order::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
     CheckoutOrderCompensationSnapshot, OrderCheckoutIdentityJournal, RecordOrderCheckoutIdentity,
 };
+use rustok_payment::providers::{
+    PaymentProvider, PaymentProviderCapabilities, PaymentProviderDescriptor,
+    PaymentProviderOperationRequest, PaymentProviderOperationResult, PaymentProviderWebhookRequest,
+    PaymentProviderWebhookResult,
+};
 use rustok_payment::{
     CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest,
     PaymentCollectionStatusSnapshot, PaymentService, dto::CreatePaymentCollectionInput,
@@ -161,12 +166,12 @@ async fn fixture() -> CompensationFixture {
         .create_collection(
             tenant,
             CreatePaymentCollectionInput {
-                cart_id: None,
+                cart_id: Some(cart),
                 order_id: Some(order.id),
                 customer_id: None,
                 currency_code: "USD".into(),
                 amount: Decimal::ONE,
-                metadata: json!({ "checkout": { "operation_id": id } }),
+                metadata: json!({ "checkout": { "operation_id": id, "order_plan_hash": "saved-plan-hash" } }),
             },
         )
         .await
@@ -339,4 +344,324 @@ async fn mounted_checkout_compensation_stops_if_payment_reports_a_cancelled_coll
     assert!(order.0.lock().unwrap().is_empty());
     fixture.assert_no_owner_write().await;
     assert_eq!(payment.calls.lock().unwrap().len(), 1);
+}
+
+fn payment_scope(tenant: Uuid, checkout: Uuid) -> PortContext {
+    PortContext::new(
+        tenant.to_string(),
+        rustok_api::PortActor::service("payment-compensation-identity-test"),
+        "en",
+        "payment-compensation-identity-test",
+    )
+    .with_causation_id(checkout.to_string())
+    .with_idempotency_key(format!("checkout:{checkout}:compensate:payment"))
+    .with_deadline(std::time::Duration::from_secs(5))
+}
+
+fn payment_request(fixture: &CompensationFixture) -> CheckoutPaymentCompensationRequest {
+    CheckoutPaymentCompensationRequest {
+        checkout_operation_id: fixture.operation.id,
+        cart_id: fixture.operation.cart_id,
+        collection_id: fixture.operation.payment_collection_id,
+        reason: Some("checkout_compensation".into()),
+        metadata: json!({"checkout": {"compensated": true}}),
+    }
+}
+
+#[tokio::test]
+async fn payment_checkout_identity_rejects_unrelated_targets_and_preserves_exact_replay() {
+    let fixture = fixture().await;
+    let payment = rustok_payment::in_process_checkout_payment_compensation_port(fixture.db.clone());
+    let request = payment_request(&fixture);
+    let tenant = fixture.operation.tenant_id;
+    let checkout = fixture.operation.id;
+    let scope = payment_scope(tenant, checkout);
+    let other = PaymentService::new(fixture.db.clone())
+        .create_collection(
+            tenant,
+            CreatePaymentCollectionInput {
+                cart_id: Some(Uuid::new_v4()),
+                order_id: None,
+                customer_id: None,
+                currency_code: "USD".into(),
+                amount: Decimal::ONE,
+                metadata: json!({"checkout": {"operation_id": checkout}}),
+            },
+        )
+        .await
+        .unwrap();
+    for (context, request) in [
+        (
+            scope.clone(),
+            CheckoutPaymentCompensationRequest {
+                collection_id: Some(other.id),
+                ..request.clone()
+            },
+        ),
+        (
+            scope.clone(),
+            CheckoutPaymentCompensationRequest {
+                cart_id: Uuid::new_v4(),
+                ..request.clone()
+            },
+        ),
+    ] {
+        let error = payment
+            .compensate_checkout_payment(context, request)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.code,
+            "payment.checkout_compensation_manual_reconciliation"
+        );
+    }
+    let other_checkout = Uuid::new_v4();
+    let wrong_operation = payment
+        .compensate_checkout_payment(
+            payment_scope(tenant, other_checkout),
+            CheckoutPaymentCompensationRequest {
+                checkout_operation_id: other_checkout,
+                ..request.clone()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        wrong_operation.code,
+        "payment.checkout_compensation_manual_reconciliation"
+    );
+    let foreign = payment
+        .compensate_checkout_payment(payment_scope(Uuid::new_v4(), checkout), request.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(foreign.kind, PortErrorKind::NotFound);
+
+    let rebind = payment
+        .compensate_checkout_payment(
+            scope.clone(),
+            CheckoutPaymentCompensationRequest {
+                metadata: json!({"checkout": {"operation_id": other_checkout}}),
+                ..request.clone()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(rebind.kind, PortErrorKind::Validation);
+    fixture.assert_no_owner_write().await;
+    let payments = PaymentService::new(fixture.db.clone());
+    assert_eq!(
+        payments
+            .get_collection(tenant, other.id)
+            .await
+            .unwrap()
+            .status,
+        "pending"
+    );
+
+    let cancelled = payment
+        .compensate_checkout_payment(scope.clone(), request.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    assert_eq!(Some(cancelled.collection_id), request.collection_id);
+    assert_eq!(
+        payment
+            .compensate_checkout_payment(
+                scope,
+                CheckoutPaymentCompensationRequest {
+                    collection_id: None,
+                    ..request
+                }
+            )
+            .await
+            .unwrap(),
+        Some(cancelled.clone()),
+    );
+    let saved = payments
+        .get_collection(tenant, cancelled.collection_id)
+        .await
+        .unwrap();
+    assert_eq!(saved.metadata["checkout"]["operation_id"], json!(checkout));
+    assert_eq!(saved.metadata["checkout"]["compensated"], true);
+    assert_eq!(
+        saved.metadata["checkout"]["order_plan_hash"],
+        "saved-plan-hash"
+    );
+}
+
+#[derive(Default)]
+struct RecordingCheckoutPaymentProvider(Mutex<Vec<PaymentProviderOperationRequest>>);
+
+#[async_trait]
+impl PaymentProvider for RecordingCheckoutPaymentProvider {
+    fn descriptor(&self) -> PaymentProviderDescriptor {
+        PaymentProviderDescriptor {
+            provider_id: "fixture-gateway".into(),
+            display_name: "Fixture gateway".into(),
+            capabilities: PaymentProviderCapabilities {
+                authorize: false,
+                capture: false,
+                refund: false,
+                cancel: true,
+                webhook_ingress: false,
+            },
+            default_for_new_collections: false,
+        }
+    }
+
+    async fn authorize(
+        &self,
+        _: PaymentProviderOperationRequest,
+    ) -> rustok_payment::PaymentResult<PaymentProviderOperationResult> {
+        panic!("compensation must not authorize")
+    }
+
+    async fn capture(
+        &self,
+        _: PaymentProviderOperationRequest,
+    ) -> rustok_payment::PaymentResult<PaymentProviderOperationResult> {
+        panic!("compensation must not capture")
+    }
+
+    async fn cancel(
+        &self,
+        request: PaymentProviderOperationRequest,
+    ) -> rustok_payment::PaymentResult<PaymentProviderOperationResult> {
+        self.0.lock().unwrap().push(request);
+        Ok(PaymentProviderOperationResult {
+            provider_id: "fixture-gateway".into(),
+            external_reference: Some("fixture-cancelled".into()),
+            authorized_amount: Decimal::ZERO,
+            captured_amount: Decimal::ZERO,
+            metadata: json!({}),
+        })
+    }
+
+    async fn refund(
+        &self,
+        _: PaymentProviderOperationRequest,
+    ) -> rustok_payment::PaymentResult<PaymentProviderOperationResult> {
+        panic!("compensation must not refund")
+    }
+
+    async fn handle_webhook(
+        &self,
+        _: PaymentProviderWebhookRequest,
+    ) -> rustok_payment::PaymentResult<PaymentProviderWebhookResult> {
+        panic!("compensation must not handle a webhook")
+    }
+}
+
+#[tokio::test]
+async fn payment_checkout_identity_uses_only_committed_provider_target_and_keeps_replay() {
+    use rustok_payment::{
+        InProcessCheckoutPaymentCompensationPort, PaymentProviderOperationJournal,
+        dto::AuthorizePaymentInput, entities::provider_operation,
+    };
+
+    let fixture = fixture().await;
+    let tenant = fixture.operation.tenant_id;
+    let checkout = fixture.operation.id;
+    let collection = fixture.operation.payment_collection_id.unwrap();
+    let payments = PaymentService::new(fixture.db.clone());
+    payments
+        .authorize_collection(
+            tenant,
+            collection,
+            AuthorizePaymentInput {
+                provider_id: Some("fixture-gateway".into()),
+                provider_payment_id: Some("fixture-authorized-reference".into()),
+                amount: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    // The only target for this isolated fixture is the already committed authorization.
+    let now = chrono::Utc::now().fixed_offset();
+    provider_operation::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        tenant_id: Set(tenant),
+        payment_collection_id: Set(collection),
+        operation: Set("authorize".into()),
+        provider_id: Set("fixture-gateway".into()),
+        idempotency_key: Set(format!("payment_collection:{collection}:authorize")),
+        status: Set("committed".into()),
+        request_payload: Set(json!({})),
+        provider_reference: Set(Some("fixture-authorized-reference".into())),
+        provider_result: Set(None),
+        created_at: Set(now),
+        updated_at: Set(now),
+        provider_completed_at: Set(Some(now)),
+        committed_at: Set(Some(now)),
+        admission_epoch: Set(1),
+        ..Default::default()
+    }
+    .insert(&fixture.db)
+    .await
+    .unwrap();
+
+    let provider = Arc::new(RecordingCheckoutPaymentProvider::default());
+    let mut registry = PaymentProviderRegistry::new();
+    registry.register_builtin(provider.clone());
+    let compensation = InProcessCheckoutPaymentCompensationPort::with_provider_registry(
+        fixture.db.clone(),
+        registry,
+    );
+    let context = payment_scope(tenant, checkout);
+    let request = payment_request(&fixture);
+    let journal = PaymentProviderOperationJournal::new(fixture.db.clone());
+    let wrong_reference = compensation
+        .compensate_checkout_payment(
+            context.clone(),
+            CheckoutPaymentCompensationRequest {
+                metadata: json!({"provider_payment_id": "fixture-unrelated-reference"}),
+                ..request.clone()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        wrong_reference.code,
+        "payment.checkout_compensation_provider_identity_conflict"
+    );
+    assert!(provider.0.lock().unwrap().is_empty());
+    assert_eq!(
+        journal
+            .list_by_collection(tenant, collection)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        payments
+            .get_collection(tenant, collection)
+            .await
+            .unwrap()
+            .status,
+        "authorized"
+    );
+
+    let original = compensation
+        .compensate_checkout_payment(context.clone(), request.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.status, "cancelled");
+    assert_eq!(
+        compensation
+            .compensate_checkout_payment(context, request)
+            .await
+            .unwrap(),
+        Some(original)
+    );
+    let calls = provider.0.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].collection_id, collection);
+    assert_eq!(
+        calls[0].metadata["provider_payment_id"],
+        "fixture-authorized-reference"
+    );
 }

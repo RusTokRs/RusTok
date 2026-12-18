@@ -219,8 +219,8 @@ requireCount(
 requireCount(
   owner,
   "manual_reconciliation(",
-  18,
-  "seventeen reconciliation call sites plus helper",
+  19,
+  "eighteen reconciliation call sites plus helper",
 );
 requireCount(owner, "tenant_id_parse_failed = true", 1, "one tenant parse site");
 

@@ -42,9 +42,15 @@ forward.
 ## Preserved behavior
 
 The compensation sequence remains Payment, Order, Inventory, then Cart. Payment
-retains its provider-state checks and resolves the collection by checkout and cart
-when no ID was recorded. Commerce checks the returned identity against any recorded
-ID, the cancelled state, and that no funds were captured before continuing to Order.
+verifies tenant, cart and checkout ownership on the persisted collection before
+accessing the provider journal, even with an explicit collection ID. An explicit
+mismatch stops for reconciliation; it does not trigger collection discovery. Owner
+writes retain the checkout binding when applying collection metadata updates.
+An external cancellation uses the provider identity from the collection's committed
+authorization; request metadata cannot override that identity.
+
+Commerce checks the returned identity against any recorded ID, the cancelled state,
+and that no funds were captured before continuing to Order.
 
 ## Remaining work
 
