@@ -116,6 +116,31 @@ Historical decisions are not approval receipts and no payment provider is called
 The flag is a read-only UI hint. The command checks the approval again, so an already
 rendered button cannot close a later attempt.
 
+The admin GraphQL schema exposes the same read model for both admin clients.
+The identifier is the checkout **operation** UUID, not the order or cart UUID.
+Commerce must be enabled, and tenant scope comes from the authenticated request.
+Unknown or foreign operation IDs return an empty history. The default limit is
+50, bounded to 1–200.
+
+```graphql
+query CheckoutReconciliationActions($id: UUID!, $limit: Int) {
+  adminCheckoutReconciliationActions(checkoutOperationId: $id, limit: $limit) {
+    id
+    action
+    resultStatus
+    operatorId
+    approverId
+    reason
+    evidenceRef
+    writeOffActionable
+    createdAt
+  }
+}
+```
+
+`writeOffActionable` is null for non-approval rows. Approval and write-off
+commands still use the existing REST endpoint.
+
 ## Later change: shared admin policies and the compensation variant gap
 
 The payment, reserved-refund, order, and payment-orchestration HTTP policies moved to

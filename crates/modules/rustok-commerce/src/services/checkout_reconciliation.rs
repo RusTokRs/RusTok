@@ -209,6 +209,65 @@ pub struct CheckoutReconciliationService {
     collection_command_port: Arc<dyn PaymentAdminCollectionCommandPort>,
 }
 
+async fn read_reconciliation_actions(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    operation_id: Uuid,
+    limit: u64,
+) -> CheckoutReconciliationResult<Vec<checkout_reconciliation_action::Model>> {
+    if tenant_id.is_nil() || operation_id.is_nil() {
+        return Err(CheckoutReconciliationError::Validation(
+            "action listing requires non-nil tenant and operation identifiers".to_string(),
+        ));
+    }
+    let limit = limit.clamp(1, MAX_RECONCILIATION_ACTION_LIST_LIMIT);
+    checkout_reconciliation_action::Entity::find()
+        .filter(checkout_reconciliation_action::Column::TenantId.eq(tenant_id))
+        .filter(checkout_reconciliation_action::Column::CheckoutOperationId.eq(operation_id))
+        .order_by_desc(checkout_reconciliation_action::Column::CreatedAt)
+        .order_by_desc(checkout_reconciliation_action::Column::Id)
+        .limit(limit)
+        .all(db)
+        .await
+        .map_err(Into::into)
+}
+
+/// Read-only UI hint; the write path revalidates under the journal fence.
+pub(crate) async fn read_reconciliation_actions_for_operator(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    operation_id: Uuid,
+    limit: u64,
+    executor: Option<Uuid>,
+) -> CheckoutReconciliationResult<Vec<(checkout_reconciliation_action::Model, Option<bool>)>> {
+    let rows = read_reconciliation_actions(db, tenant_id, operation_id, limit).await?;
+    let maybe_current = if executor.is_some_and(|executor| {
+        rows.iter().any(|row| {
+            row.action == CheckoutReconciliationAction::ApproveWriteOff.as_str()
+                && row.operator_id == executor
+        })
+    }) {
+        checkout_operation::Entity::find_by_id(operation_id)
+            .filter(checkout_operation::Column::TenantId.eq(tenant_id))
+            .one(db)
+            .await?
+    } else {
+        None
+    };
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let actionable = (row.action == CheckoutReconciliationAction::ApproveWriteOff.as_str())
+                .then(|| {
+                    executor.zip(maybe_current.as_ref()).is_some_and(|(executor, operation)| {
+                        approval_for_current_park(&row, operation, executor).is_ok()
+                    })
+                });
+            (row, actionable)
+        })
+        .collect())
+}
+
 impl CheckoutReconciliationService {
     pub fn new(
         db: DatabaseConnection,
@@ -477,57 +536,7 @@ impl CheckoutReconciliationService {
         operation_id: Uuid,
         limit: u64,
     ) -> CheckoutReconciliationResult<Vec<checkout_reconciliation_action::Model>> {
-        if tenant_id.is_nil() || operation_id.is_nil() {
-            return Err(CheckoutReconciliationError::Validation(
-                "action listing requires non-nil tenant and operation identifiers".to_string(),
-            ));
-        }
-        let limit = limit.clamp(1, MAX_RECONCILIATION_ACTION_LIST_LIMIT);
-        checkout_reconciliation_action::Entity::find()
-            .filter(checkout_reconciliation_action::Column::TenantId.eq(tenant_id))
-            .filter(checkout_reconciliation_action::Column::CheckoutOperationId.eq(operation_id))
-            .order_by_desc(checkout_reconciliation_action::Column::CreatedAt)
-            .limit(limit)
-            .all(&self.db)
-            .await
-            .map_err(Into::into)
-    }
-
-    /// Read-only UI hint; the write path revalidates under the journal fence.
-    pub(crate) async fn list_actions_for_operator(
-        &self,
-        tenant_id: Uuid,
-        operation_id: Uuid,
-        limit: u64,
-        executor: Option<Uuid>,
-    ) -> CheckoutReconciliationResult<Vec<(checkout_reconciliation_action::Model, Option<bool>)>> {
-        let rows = self.list_actions(tenant_id, operation_id, limit).await?;
-        let maybe_current = if executor.is_some_and(|executor| {
-            rows.iter().any(|row| {
-                row.action == CheckoutReconciliationAction::ApproveWriteOff.as_str()
-                    && row.operator_id == executor
-            })
-        }) {
-            match self.operation_journal.get(tenant_id, operation_id).await {
-                Ok(operation) => Some(operation),
-                Err(CheckoutOperationError::NotFound(_)) => None,
-                Err(error) => return Err(error.into()),
-            }
-        } else {
-            None
-        };
-        Ok(rows
-            .into_iter()
-            .map(|row| {
-                let actionable = (row.action == CheckoutReconciliationAction::ApproveWriteOff.as_str())
-                    .then(|| {
-                        executor.zip(maybe_current.as_ref()).is_some_and(|(executor, operation)| {
-                            approval_for_current_park(&row, operation, executor).is_ok()
-                        })
-                    });
-                (row, actionable)
-            })
-            .collect())
+        read_reconciliation_actions(&self.db, tenant_id, operation_id, limit).await
     }
 
     async fn verify_write_off_approval(

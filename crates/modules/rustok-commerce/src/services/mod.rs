@@ -175,6 +175,7 @@ pub use checkout_payment_stages::{
     CheckoutPaymentStageResult,
 };
 pub use checkout_plan_builder::CheckoutPlanBuilder;
+pub(crate) use checkout_reconciliation::read_reconciliation_actions_for_operator;
 pub use checkout_reconciliation::{
     CheckoutReconciliationAction, CheckoutReconciliationActionRequest, CheckoutReconciliationError,
     CheckoutReconciliationResult, CheckoutReconciliationService,

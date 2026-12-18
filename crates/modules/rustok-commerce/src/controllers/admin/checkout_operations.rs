@@ -633,14 +633,8 @@ pub async fn list_checkout_reconciliation_actions(
             ..Default::default()
         },
     );
-    let actions = CheckoutReconciliationService::new(
-        runtime.db_clone(),
-        runtime.event_bus(),
-        runtime.payment_admin_read_port(),
-        runtime.payment_admin_refund_command_port(),
-        runtime.payment_admin_collection_command_port(),
-    )
-    .list_actions_for_operator(
+    let actions = crate::services::read_reconciliation_actions_for_operator(
+        &runtime.db_clone(),
         tenant.id,
         id,
         query.limit.unwrap_or(50),
