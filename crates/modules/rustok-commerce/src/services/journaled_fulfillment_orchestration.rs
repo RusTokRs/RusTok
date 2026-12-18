@@ -63,24 +63,6 @@ impl JournaledFulfillmentOrchestrationService {
             .command_port()
         })
     }
-    pub async fn retry_local_persistence(
-        &self,
-        context: PortContext,
-        operation_id: Uuid,
-    ) -> FulfillmentOrchestrationResult<FulfillmentResponse> {
-        if operation_id.is_nil() {
-            return Err(FulfillmentOrchestrationError::Validation(
-                "operation_id must not be nil".into(),
-            ));
-        }
-        self.commands()
-            .retry_local_persistence(
-                command_context(context, operation_id)?,
-                rustok_fulfillment::RetryLocalFulfillmentPersistenceRequest { operation_id },
-            )
-            .await
-            .map_err(FulfillmentOrchestrationError::Owner)
-    }
     pub async fn ship_fulfillment(
         &self,
         context: PortContext,
@@ -151,7 +133,7 @@ impl JournaledFulfillmentOrchestrationService {
     }
 }
 
-fn command_context(
+pub(super) fn command_context(
     context: PortContext,
     fulfillment_id: Uuid,
 ) -> FulfillmentOrchestrationResult<PortContext> {

@@ -1,57 +1,44 @@
-//! Compatibility composition for the selected Fulfillment-owned local-recovery capability.
-//! The owner, not Commerce, reads the retained journal, preserves its literal key and commits
-//! local progress/native stock plus the provider checkpoint on one transaction.
-use super::fulfillment_orchestration::FulfillmentOrchestrationResult;
-use super::journaled_fulfillment_orchestration::JournaledFulfillmentOrchestrationService;
+//! Local persistence recovery uses the host-selected Fulfillment owner.
+//! The owner reads the retained journal and commits local progress, native stock,
+//! and the provider checkpoint together. Commerce never reconstructs a fallback.
+use super::fulfillment_orchestration::{
+    FulfillmentOrchestrationError, FulfillmentOrchestrationResult,
+};
+use super::journaled_fulfillment_orchestration::command_context;
 use crate::dto::FulfillmentResponse;
 use rustok_api::PortContext;
-use rustok_fulfillment::{FulfillmentAdminCommandPort, ShipmentStockPort};
-use sea_orm::DatabaseConnection;
+use rustok_fulfillment::{FulfillmentAdminCommandPort, RetryLocalFulfillmentPersistenceRequest};
 use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct FulfillmentReconciliationService {
-    db: DatabaseConnection,
-    bridge: JournaledFulfillmentOrchestrationService,
+    commands: Arc<dyn FulfillmentAdminCommandPort>,
 }
+
 impl FulfillmentReconciliationService {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self {
-            bridge: JournaledFulfillmentOrchestrationService::new(db.clone()),
-            db,
-        }
+    pub fn new(commands: Arc<dyn FulfillmentAdminCommandPort>) -> Self {
+        Self { commands }
     }
-    pub fn with_order_read_port(
-        mut self,
-        reads: Arc<dyn rustok_order::OrderReadPort>,
-        events: rustok_core::events::TransactionalEventBus,
-    ) -> Self {
-        self.bridge = self.bridge.with_shipment_stock_port(
-            super::shipment_stock::inventory_shipment_stock_port(self.db.clone(), events, reads),
-        );
-        self
-    }
-    pub fn with_shipment_stock_port(mut self, port: Arc<dyn ShipmentStockPort>) -> Self {
-        self.bridge = self.bridge.with_shipment_stock_port(port);
-        self
-    }
-    pub fn with_fulfillment_admin_command_port(
-        mut self,
-        port: Arc<dyn FulfillmentAdminCommandPort>,
-    ) -> Self {
-        self.bridge = self.bridge.with_fulfillment_admin_command_port(port);
-        self
-    }
-    /// Never call the carrier; unsupported selected recovery fails rather than using native data.
+
+    /// Do not call the carrier or substitute local persistence if the owner refuses.
     pub async fn retry_local_persistence(
         &self,
         context: PortContext,
         operation_id: Uuid,
     ) -> FulfillmentOrchestrationResult<FulfillmentResponse> {
-        self.bridge
-            .retry_local_persistence(context, operation_id)
+        if operation_id.is_nil() {
+            return Err(FulfillmentOrchestrationError::Validation(
+                "operation_id must not be nil".into(),
+            ));
+        }
+        self.commands
+            .retry_local_persistence(
+                command_context(context, operation_id)?,
+                RetryLocalFulfillmentPersistenceRequest { operation_id },
+            )
             .await
+            .map_err(FulfillmentOrchestrationError::Owner)
     }
 }
 

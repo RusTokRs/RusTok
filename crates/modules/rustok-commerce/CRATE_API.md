@@ -224,6 +224,12 @@ historical migration, receipt, buyer DTO or client route changes. The
 verification from unrun tests and unproven Rust/SQL/contention/mounted/remote behavior. Full step-8
 convergence remains open.
 
+## Fulfillment local recovery
+
+Local shipment persistence recovery takes the same host-selected
+`FulfillmentAdminCommandPort` as the normal lifecycle. It does not build a
+second Inventory adapter or retry with a local owner if the selected one refuses.
+
 ## Return-restock identity continuation (2026-10-31; source only)
 
 `ReturnCompletionOrchestrationService` binds `metadata.restock` through its already-selected
