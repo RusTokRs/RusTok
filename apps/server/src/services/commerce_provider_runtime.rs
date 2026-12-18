@@ -366,7 +366,7 @@ pub fn attach_commerce_provider_registries(
             .or_else(|| {
                 host.shared_get::<rustok_core::events::TransactionalEventBus>()
                     .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())
-                    .map(|events| rustok_order::in_process_checkout_order_compensation_port(server.db_clone(), events))
+                    .map(|events| rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(server.db_clone(), events))
             });
         match port {
             Some(port) => {

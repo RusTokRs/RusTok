@@ -1,7 +1,8 @@
-//! Commerce's journal side of embedded Inventory release for completed checkout.
+//! Commerce journal integration for embedded Inventory release on Order cancellation.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -17,11 +18,13 @@ use rustok_inventory_ports::{
     MAX_RESERVATION_ADOPTION_ITEMS,
 };
 use rustok_order::{
-    OrderError, OrderResponse,
+    CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
+    InProcessCheckoutOrderCompensationPort, LocalCheckoutOrderCompensationEffect, OrderError,
+    OrderResponse,
     services::cancellation::{LocalOrderCancellationEffect, OrderCancellationScope},
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
 };
 use serde_json::Value;
@@ -247,6 +250,203 @@ impl LocalOrderCancellationEffect for MountedCheckoutCancellationEffect<'_> {
     }
 }
 
+const COMPENSATION_ATTEMPT_CLAIM: &str = "checkout:order-compensation-attempt:";
+
+pub(super) fn compensation_attempt_claim(attempt: i32) -> String {
+    format!("{COMPENSATION_ATTEMPT_CLAIM}{attempt}")
+}
+
+/// Default embedded Order provider for Commerce. An explicitly host-selected
+/// provider must be kept by the composition root instead of constructing this.
+pub fn in_process_order_compensation_with_inventory(
+    db: DatabaseConnection,
+    events: TransactionalEventBus,
+) -> Arc<dyn CheckoutOrderCompensationPort> {
+    match db.get_database_backend() {
+        DbBackend::Postgres | DbBackend::Sqlite => {
+            Arc::new(InProcessCheckoutOrderCompensationPort::with_local_effect(
+                db,
+                events.clone(),
+                Arc::new(CompensatingCheckoutInventoryEffect { events }),
+            ))
+        }
+        _ => rustok_order::in_process_checkout_order_compensation_port(db, events),
+    }
+}
+
+struct CompensatingCheckoutInventoryEffect {
+    events: TransactionalEventBus,
+}
+
+#[async_trait]
+impl LocalCheckoutOrderCompensationEffect for CompensatingCheckoutInventoryEffect {
+    async fn apply(
+        &self,
+        txn: &DatabaseTransaction,
+        context: &PortContext,
+        request: &CheckoutOrderCompensationRequest,
+        order: &OrderCancellationScope,
+    ) -> Result<(), PortError> {
+        self.release(txn, context, request, order)
+            .await
+            .map_err(|error| {
+                if error.retryable {
+                    error
+                } else {
+                    PortError::conflict(
+                        "order.checkout_compensation_manual_reconciliation",
+                        "checkout requires manual reconciliation",
+                    )
+                }
+            })
+    }
+}
+
+impl CompensatingCheckoutInventoryEffect {
+    async fn release(
+        &self,
+        txn: &DatabaseTransaction,
+        context: &PortContext,
+        request: &CheckoutOrderCompensationRequest,
+        order: &OrderCancellationScope,
+    ) -> Result<(), PortError> {
+        let started = Instant::now();
+        let attempt = context
+            .claims
+            .iter()
+            .filter_map(|claim| claim.strip_prefix(COMPENSATION_ATTEMPT_CLAIM))
+            .collect::<Vec<_>>();
+        let [attempt] = attempt.as_slice() else {
+            return Err(compensation_lease_changed());
+        };
+        let attempt: i32 = attempt.parse().map_err(|_| compensation_lease_changed())?;
+        let operation_id = request.checkout_operation_id;
+        let operation = checkout_operation::Entity::find_by_id(operation_id)
+            .filter(checkout_operation::Column::TenantId.eq(order.tenant_id))
+            .filter(checkout_operation::Column::CartId.eq(request.cart_id))
+            .one(txn)
+            .await
+            .map_err(storage)?
+            .ok_or_else(unverified)?;
+        if operation.status != "compensating"
+            || operation.execution_admission != "settling"
+            || operation.attempt_count != attempt
+            || !operation
+                .lease_expires_at
+                .is_some_and(|deadline| deadline > Utc::now())
+        {
+            return Err(compensation_lease_changed());
+        }
+        if operation.order_id.is_some_and(|id| id != order.order_id)
+            || operation.inventory_cancelled_at.is_some()
+            || !matches!(
+                operation.stage.as_str(),
+                "created"
+                    | "cart_locked"
+                    | "inventory_reserved"
+                    | "order_created"
+                    | "payment_ready"
+                    | "payment_authorized"
+            )
+        {
+            return Err(unverified());
+        }
+
+        let rows = journal::Entity::find()
+            .filter(journal::Column::TenantId.eq(order.tenant_id))
+            .filter(journal::Column::CheckoutOperationId.eq(operation_id))
+            .filter(journal::Column::OrderLineItemId.is_not_null())
+            .order_by_asc(journal::Column::ReservationId)
+            .limit((MAX_RESERVATION_ADOPTION_ITEMS + 1) as u64)
+            .all(txn)
+            .await
+            .map_err(storage)?;
+        let line_ids = order.lines.iter().map(|line| line.id).collect::<Vec<_>>();
+        if rows.is_empty() {
+            // Pre-adoption stock is returned later through the Cart-line command. An
+            // unrecorded handoff must not be silently delegated back to the SQL trigger.
+            return require_no_active_order_line_reservations(txn, context, &line_ids).await;
+        }
+
+        if rows.len() > MAX_RESERVATION_ADOPTION_ITEMS
+            || operation.order_id != Some(order.order_id)
+            || !order
+                .metadata
+                .pointer("/checkout/operation_id")
+                .and_then(Value::as_str)
+                .is_some_and(|proof| {
+                    proof.eq_ignore_ascii_case(&operation_id.hyphenated().to_string())
+                })
+            || operation.snapshot_hash.as_deref().is_some_and(|hash| {
+                order
+                    .metadata
+                    .pointer("/checkout/snapshot_hash")
+                    .and_then(Value::as_str)
+                    != Some(hash)
+            })
+        {
+            return Err(unverified());
+        }
+        let adopted = rows
+            .iter()
+            .filter_map(|row| row.order_line_item_id)
+            .collect::<BTreeSet<_>>();
+        let bindings = order_line_bindings_from(
+            order.order_id,
+            order
+                .lines
+                .iter()
+                .filter(|line| adopted.contains(&line.id))
+                .map(|line| (line.id, line.variant_id, line.quantity, &line.metadata)),
+        )
+        .map_err(|_| unverified())?;
+        let (rows, items) = validate_release_batch(rows, order.tenant_id, operation_id, &bindings)?;
+        release_and_checkpoint_in_tx(
+            txn,
+            &self.events,
+            context,
+            order,
+            &operation,
+            rows,
+            items,
+            started,
+        )
+        .await?;
+
+        // Set only after Inventory, the exact journal checkpoints and the residual checks.
+        // Recheck the attempt on this write; a stale worker rolls back every local effect.
+        let updated = checkout_operation::Entity::update_many()
+            .col_expr(
+                checkout_operation::Column::InventoryCancelledAt,
+                sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()),
+            )
+            .filter(checkout_operation::Column::Id.eq(operation_id))
+            .filter(checkout_operation::Column::TenantId.eq(order.tenant_id))
+            .filter(checkout_operation::Column::CartId.eq(request.cart_id))
+            .filter(checkout_operation::Column::OrderId.eq(order.order_id))
+            .filter(checkout_operation::Column::Status.eq("compensating"))
+            .filter(checkout_operation::Column::ExecutionAdmission.eq("settling"))
+            .filter(checkout_operation::Column::Stage.eq(operation.stage))
+            .filter(checkout_operation::Column::AttemptCount.eq(attempt))
+            .filter(checkout_operation::Column::LeaseExpiresAt.gt(Utc::now().fixed_offset()))
+            .filter(checkout_operation::Column::InventoryCancelledAt.is_null())
+            .exec(txn)
+            .await
+            .map_err(storage)?;
+        if updated.rows_affected != 1 {
+            return Err(compensation_lease_changed());
+        }
+        Ok(())
+    }
+}
+
+fn compensation_lease_changed() -> PortError {
+    PortError::unavailable(
+        "checkout.order_compensation_attempt_changed",
+        "checkout compensation attempt is no longer current",
+    )
+}
+
 /// Release Inventory and the Commerce journal; the mounted caller also fences the SQL writer.
 ///
 /// `order` is the Order owner's complete snapshot under the cancellation lock on `txn`.
@@ -261,17 +461,6 @@ async fn release_completed_checkout_inventory_in_tx(
 ) -> Result<(), PortError> {
     let started = Instant::now();
     context.require_policy(PortCallPolicy::write())?;
-    let remaining = || {
-        Duration::from_millis(context.deadline_ms.unwrap_or_default().min(30_000))
-            .checked_sub(started.elapsed())
-            .filter(|duration| duration.as_millis() > 0)
-            .ok_or_else(|| {
-                PortError::timeout(
-                    "checkout.cancellation_inventory_deadline",
-                    "checkout reservation release exceeded its admitted transaction budget",
-                )
-            })
-    };
     let tenant_id = Uuid::parse_str(context.tenant_id.trim())
         .ok()
         .filter(|id| !id.is_nil() && *id == order.tenant_id)
@@ -296,6 +485,36 @@ async fn release_completed_checkout_inventory_in_tx(
     let operation =
         read_completed_checkout(txn, tenant_id, order.order_id, operation_id, checkout).await?;
     let (rows, items) = read_release_batch(txn, tenant_id, operation_id, &bindings).await?;
+    release_and_checkpoint_in_tx(
+        txn, events, context, order, &operation, rows, items, started,
+    )
+    .await
+}
+
+async fn release_and_checkpoint_in_tx(
+    txn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
+    context: &PortContext,
+    order: &OrderCancellationScope,
+    operation: &checkout_operation::Model,
+    rows: Vec<journal::Model>,
+    items: Vec<InventoryIdentityReservationAdoptionItem>,
+    started: Instant,
+) -> Result<(), PortError> {
+    context.require_policy(PortCallPolicy::write())?;
+    let remaining = || {
+        Duration::from_millis(context.deadline_ms.unwrap_or_default().min(30_000))
+            .checked_sub(started.elapsed())
+            .filter(|duration| duration.as_millis() > 0)
+            .ok_or_else(|| {
+                PortError::timeout(
+                    "checkout.cancellation_inventory_deadline",
+                    "checkout reservation release exceeded its admitted transaction budget",
+                )
+            })
+    };
+    let tenant_id = order.tenant_id;
+    let operation_id = operation.id;
     let budget = remaining()?;
     if !items.is_empty() {
         release_adopted_checkout_in_tx(
@@ -392,6 +611,15 @@ async fn read_release_batch(
         .all(db)
         .await
         .map_err(storage)?;
+    validate_release_batch(rows, tenant_id, operation_id, bindings)
+}
+
+fn validate_release_batch(
+    rows: Vec<journal::Model>,
+    tenant_id: Uuid,
+    operation_id: Uuid,
+    bindings: &[super::checkout_inventory_order_adoption::OrderLineBinding],
+) -> Result<(Vec<journal::Model>, Vec<InventoryIdentityReservationAdoptionItem>), PortError> {
     if rows.len() != bindings.len() {
         return Err(unverified());
     }

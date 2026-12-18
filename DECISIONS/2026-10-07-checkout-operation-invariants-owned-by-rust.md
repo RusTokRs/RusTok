@@ -541,3 +541,23 @@ before moving stock and records the released amount with the terminal receipt.
 Zero newly released units only confirms a matching exact replay, never a
 historical terminal row lacking proof. Missing owner proof, identity conflict,
 and inconsistent ledgers never authorize Cart settlement.
+
+
+### Embedded release of adopted reservations during compensation
+
+The PostgreSQL and SQLite default Order compensation provider, composed by
+Commerce, uses an Order-local cancellation effect. Once Order admits unpaid
+cancellation under its lock, the effect verifies the current Commerce
+compensation attempt and exact saved adoption mapping. Inventory releases those
+allocations and writes its outbox events in the same transaction as Commerce's
+reservation checkpoints and Order cancellation. If Order already owns
+uncheckpointed stock, rollback and reconcile instead of asking the old trigger
+to release it without proof.
+
+The existing `inventory_cancelled_at` receipt fences the old SQL writer for
+the exact Order and tenant during a settling compensation attempt. It is written
+only after the owner release, journal updates and residual checks, and the
+write rechecks that the original attempt remains valid. Apply the compensating
+cancellation fence migration before selecting this owner composition. The
+pre-adoption Cart release, completed-order cancellation and separately selected
+Order providers keep their existing behavior.

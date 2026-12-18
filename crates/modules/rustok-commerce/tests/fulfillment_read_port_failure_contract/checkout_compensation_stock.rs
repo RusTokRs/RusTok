@@ -466,12 +466,13 @@ impl StockRecoveryProof {
         self.assert_state(fixture, true, false, true).await;
     }
 
-    pub(super) async fn assert_order_trigger_release(
+    pub(super) async fn assert_order_release(
         &self,
         fixture: &CompensationFixture,
         order_line_item_id: Uuid,
+        typed: bool,
     ) {
-        self.assert_state(fixture, true, true, false).await;
+        self.assert_state(fixture, true, true, typed).await;
         let owner_row = reservation_item::Entity::find_by_id(self.reservation)
             .one(&fixture.db)
             .await

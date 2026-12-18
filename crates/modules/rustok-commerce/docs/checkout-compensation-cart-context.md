@@ -92,10 +92,20 @@ For a recorded adoption, the PostgreSQL fixture installs the actual Order
 lifecycle migrations. It proves the stock release and Commerce reservation
 disposition roll back together with Order cancellation, then verifies that retry
 settles the guest Cart once and leaves another hold on the same SKU untouched.
-This incomplete-checkout path still uses the existing Order lifecycle trigger,
-not the typed cancellation effect used for completed checkouts. The mounted
-SQLite interruption fixture uses a digital order and does not exercise this
-adopted-stock scenario.
+The default embedded Commerce provider on PostgreSQL and SQLite uses Order's
+local cancellation contract for recorded adoptions. Inventory releases only
+verified Order-line reservations, records the change once, and Commerce writes
+the exact journal dispositions. An unrecorded adoption requires reconciliation
+without cancelling Order or reopening Cart. Unadopted Cart-line holds continue
+through the separate Cart-bound release path after Order cancellation.
+
+Apply `m20261218_000003_fence_compensating_inventory_cancellation` before running
+the updated provider. The live compensation attempt and its exact Order, tenant
+and Cart are rechecked when recording `inventory_cancelled_at`. This receipt
+makes the old Order trigger skip the already-handled cancellation. Completed
+checkout and legacy paths retain their existing admission and fence rules.
+A backend without the embedded release capability or an explicitly selected
+alternative Order provider is not replaced by the Commerce default.
 
 ```bash
 RUSTOK_COMMERCE_TEST_POSTGRES_URL='<disposable PostgreSQL URL>' \
