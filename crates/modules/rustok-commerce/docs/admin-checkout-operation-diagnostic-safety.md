@@ -100,6 +100,22 @@ to the tenant, checkout, parked attempt and both operators; it cannot authorize
 a later park. An unverified approval returns `checkout_write_off_approval_required`.
 Historical decisions are not approval receipts and no payment provider is called.
 
+### Finding the right approval before closing checkout
+
+1. List parked operations with `GET /admin/checkout-operations?status=reconciliation_required`.
+2. The approver sends `POST /admin/checkout-operations/{id}/actions` with a new
+   `Idempotency-Key` and a body such as
+   `{"action":"approve_write_off","write_off_operator_id":"<executor UUID>","reason":"Reviewed case","evidence_ref":"ticket:42"}`.
+3. The executor reads `GET /admin/checkout-operations/{id}/actions`. For approval rows,
+   `write_off_actionable` is true only for the named executor with `orders:manage` and
+   the same parked attempt. The action list also requires `orders:read`.
+4. Send `{"action":"write_off","write_off_approval_id":"<decision UUID>","reason":"Reviewed case","evidence_ref":"ticket:42"}`
+   with a separate idempotency key. Use the reason and evidence from the approval row.
+   Refresh on 409; do not automatically retry under a new key.
+
+The flag is a read-only UI hint. The command checks the approval again, so an already
+rendered button cannot close a later attempt.
+
 ## Later change: shared admin policies and the compensation variant gap
 
 The payment, reserved-refund, order, and payment-orchestration HTTP policies moved to

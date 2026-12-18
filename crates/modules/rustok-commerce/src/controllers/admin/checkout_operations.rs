@@ -252,6 +252,10 @@ pub struct AdminCheckoutReconciliationActionResponse {
     pub refund_id: Option<Uuid>,
     pub refund_status: Option<String>,
     pub created_at: DateTime<FixedOffset>,
+    /// Present on listed write-off approvals only. A hint for this caller, not
+    /// authorization: write-off always rechecks the current park.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub write_off_actionable: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, ToSchema, IntoParams)]
@@ -582,7 +586,7 @@ pub async fn execute_checkout_reconciliation_action(
             )
         })?;
     log_admin_checkout_reconciliation_recorded(tenant.id, auth.user_id, &record);
-    Ok((StatusCode::CREATED, Json(map_reconciliation_action(record))))
+    Ok((StatusCode::CREATED, Json(map_reconciliation_action(record, None))))
 }
 
 #[utoipa::path(
@@ -636,7 +640,14 @@ pub async fn list_checkout_reconciliation_actions(
         runtime.payment_admin_refund_command_port(),
         runtime.payment_admin_collection_command_port(),
     )
-    .list_actions(tenant.id, id, query.limit.unwrap_or(50))
+    .list_actions_for_operator(
+        tenant.id,
+        id,
+        query.limit.unwrap_or(50),
+        ensure_permissions(&auth, &[Permission::ORDERS_MANAGE], "orders:manage required")
+            .is_ok()
+            .then_some(auth.user_id),
+    )
     .await
     .map_err(|error| {
         map_reconciliation_error(
@@ -650,7 +661,9 @@ pub async fn list_checkout_reconciliation_actions(
         )
     })?;
     Ok(Json(
-        actions.into_iter().map(map_reconciliation_action).collect(),
+        actions.into_iter()
+            .map(|(record, actionable)| map_reconciliation_action(record, actionable))
+            .collect(),
     ))
 }
 
@@ -769,6 +782,7 @@ fn map_operation(
 
 fn map_reconciliation_action(
     action: crate::entities::checkout_reconciliation_action::Model,
+    write_off_actionable: Option<bool>,
 ) -> AdminCheckoutReconciliationActionResponse {
     AdminCheckoutReconciliationActionResponse {
         id: action.id,
@@ -784,6 +798,7 @@ fn map_reconciliation_action(
         refund_id: action.refund_id,
         refund_status: action.refund_status,
         created_at: action.created_at,
+        write_off_actionable,
     }
 }
 

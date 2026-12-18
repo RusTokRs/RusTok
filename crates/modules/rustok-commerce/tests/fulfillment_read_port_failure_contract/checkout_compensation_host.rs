@@ -1550,6 +1550,23 @@ async fn sqlite_write_off_requires_current_independent_approval() {
     assert_unverified_write_off_is_refused(fixture).await;
 }
 
+async fn checkout_approval_actionable(app: Router, id: Uuid, receipt_id: &Value) -> bool {
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/admin/checkout-operations/{id}/actions"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let records: Vec<Value> = serde_json::from_slice(&body).unwrap();
+    let record = records.iter().find(|record| &record["id"] == receipt_id).unwrap();
+    record["write_off_actionable"].as_bool().expect("listed approval has a readiness flag")
+}
+
 async fn assert_unverified_write_off_is_refused(fixture: CompensationFixture) {
     use rustok_commerce::entities::checkout_reconciliation_action as action;
     use rustok_commerce::services::{CheckoutOperationJournal, MAX_CHECKOUT_COMPENSATION_ATTEMPTS};
@@ -1639,6 +1656,11 @@ async fn assert_unverified_write_off_is_refused(fixture: CompensationFixture) {
     ).await;
     assert_eq!(status, StatusCode::CREATED, "{replay}");
     assert_eq!(replay, receipt);
+    assert!(checkout_approval_actionable(fixture.router(&fixture.host), id, &receipt["id"]).await);
+    assert!(!checkout_approval_actionable(approval_router(true), id, &receipt["id"]).await);
+    assert!(!checkout_approval_actionable(
+        fixture.router_as(&fixture.host, fixture.actor, false), id, &receipt["id"]
+    ).await);
     assert_eq!(fixture.operation().await, parked);
     assert_eq!(closed_admission_count(&fixture).await, 0);
 
@@ -1667,6 +1689,7 @@ async fn assert_unverified_write_off_is_refused(fixture: CompensationFixture) {
     .update(db)
     .await
     .unwrap();
+    assert!(!checkout_approval_actionable(fixture.router(&fixture.host), id, &receipt["id"]).await);
     let (status, body) = operator_action_request(
         fixture.router(&fixture.host), id, "old-approval", write_off(receipt["id"].clone(), "Reviewed issue")
     ).await;
@@ -1677,6 +1700,7 @@ async fn assert_unverified_write_off_is_refused(fixture: CompensationFixture) {
     ).await;
     assert_eq!(status, StatusCode::CREATED, "{current_receipt}");
     assert_ne!(current_receipt["id"], receipt["id"]);
+    assert!(checkout_approval_actionable(fixture.router(&fixture.host), id, &current_receipt["id"]).await);
     let authorized = write_off(current_receipt["id"].clone(), "Reviewed issue");
     let (status, closed) = operator_action_request(
         fixture.router(&fixture.host), id, "approved-write-off", authorized.clone()
@@ -1690,6 +1714,7 @@ async fn assert_unverified_write_off_is_refused(fixture: CompensationFixture) {
     assert_eq!(status, StatusCode::CREATED, "{duplicate}");
     assert_eq!(duplicate, closed);
     assert_eq!(fixture.operation().await.status, "failed");
+    assert!(!checkout_approval_actionable(fixture.router(&fixture.host), id, &current_receipt["id"]).await);
     assert_eq!(closed_admission_count(&fixture).await, 1);
     assert_eq!(
         action::Entity::find()

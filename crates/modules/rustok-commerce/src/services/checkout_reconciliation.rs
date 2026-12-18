@@ -347,7 +347,7 @@ impl CheckoutReconciliationService {
                     action: request.action.as_str().into(),
                     operator_id: intended,
                     idempotency_key: request.idempotency_key.clone(),
-                    request_hash: approval_fingerprint(operation, intended, request.operator_id, request)?,
+                    request_hash: approval_fingerprint(operation, intended, request.operator_id, &request.reason, request.evidence_ref.as_deref())?,
                     reason: request.reason.clone(),
                     evidence_ref: request.evidence_ref.clone(),
                     approver_id: Some(request.operator_id),
@@ -493,6 +493,43 @@ impl CheckoutReconciliationService {
             .map_err(Into::into)
     }
 
+    /// Read-only UI hint; the write path revalidates under the journal fence.
+    pub(crate) async fn list_actions_for_operator(
+        &self,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+        limit: u64,
+        executor: Option<Uuid>,
+    ) -> CheckoutReconciliationResult<Vec<(checkout_reconciliation_action::Model, Option<bool>)>> {
+        let rows = self.list_actions(tenant_id, operation_id, limit).await?;
+        let maybe_current = if executor.is_some_and(|executor| {
+            rows.iter().any(|row| {
+                row.action == CheckoutReconciliationAction::ApproveWriteOff.as_str()
+                    && row.operator_id == executor
+            })
+        }) {
+            match self.operation_journal.get(tenant_id, operation_id).await {
+                Ok(operation) => Some(operation),
+                Err(CheckoutOperationError::NotFound(_)) => None,
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            None
+        };
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let actionable = (row.action == CheckoutReconciliationAction::ApproveWriteOff.as_str())
+                    .then(|| {
+                        executor.zip(maybe_current.as_ref()).is_some_and(|(executor, operation)| {
+                            approval_for_current_park(&row, operation, executor).is_ok()
+                        })
+                    });
+                (row, actionable)
+            })
+            .collect())
+    }
+
     async fn verify_write_off_approval(
         &self,
         request: &CheckoutReconciliationActionRequest,
@@ -508,16 +545,10 @@ impl CheckoutReconciliationService {
             .one(&self.db)
             .await?
             .ok_or(CheckoutReconciliationError::WriteOffApprovalRequired)?;
-        let approver = approval.approver_id
-            .filter(|id| !id.is_nil() && *id != request.operator_id)
-            .ok_or(CheckoutReconciliationError::WriteOffApprovalRequired)?;
-        if approval.request_hash != approval_fingerprint(operation, request.operator_id, approver, request)?
-            || approval.reason != request.reason
-            || approval.evidence_ref != request.evidence_ref
-        {
+        if approval.reason != request.reason || approval.evidence_ref != request.evidence_ref {
             return Err(CheckoutReconciliationError::WriteOffApprovalRequired);
         }
-        Ok(approver)
+        approval_for_current_park(&approval, operation, request.operator_id)
     }
 
     async fn replay_action(
@@ -980,11 +1011,38 @@ fn invalid_approval_operator() -> CheckoutReconciliationError {
     )
 }
 
+fn approval_for_current_park(
+    approval: &checkout_reconciliation_action::Model,
+    operation: &checkout_operation::Model,
+    executor: Uuid,
+) -> CheckoutReconciliationResult<Uuid> {
+    if executor.is_nil()
+        || approval.operator_id != executor
+        || approval.action != CheckoutReconciliationAction::ApproveWriteOff.as_str()
+        || approval.tenant_id != operation.tenant_id
+        || approval.checkout_operation_id != operation.id
+        || approval.cart_id != operation.cart_id
+        || operation.status != CheckoutOperationStatus::ReconciliationRequired.as_str()
+    {
+        return Err(CheckoutReconciliationError::WriteOffApprovalRequired);
+    }
+    let approver = approval.approver_id
+        .filter(|id| !id.is_nil() && *id != executor)
+        .ok_or(CheckoutReconciliationError::WriteOffApprovalRequired)?;
+    if approval.request_hash != approval_fingerprint(
+        operation, executor, approver, &approval.reason, approval.evidence_ref.as_deref()
+    )? {
+        return Err(CheckoutReconciliationError::WriteOffApprovalRequired);
+    }
+    Ok(approver)
+}
+
 fn approval_fingerprint(
     operation: &checkout_operation::Model,
     executor: Uuid,
     approver: Uuid,
-    request: &CheckoutReconciliationActionRequest,
+    reason: &str,
+    evidence_ref: Option<&str>,
 ) -> CheckoutReconciliationResult<String> {
     let parked_at = operation.completed_at.ok_or(CheckoutReconciliationError::WriteOffApprovalRequired)?;
     // Canonical, structured encoding prevents ambiguity at field boundaries.
@@ -997,8 +1055,8 @@ fn approval_fingerprint(
         parked_at.timestamp_micros(),
         executor,
         approver,
-        request.reason,
-        request.evidence_ref,
+        reason,
+        evidence_ref,
     ]);
     let hash = Sha256::digest(binding.to_string());
     Ok(digest_hex(&hash))
