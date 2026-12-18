@@ -370,8 +370,37 @@ async fn complete_checkout_rejects_reentry_for_checking_out_cart_without_artifac
     assert!(cart_after.completed_at.is_none());
 }
 
+fn assert_shipping_option_rejected(error: CheckoutError) {
+    match error {
+        CheckoutError::BoundaryFailure {
+            stage,
+            kind,
+            code,
+            retryable,
+            ..
+        } => {
+            assert_eq!(stage, "update_cart_checkout_context");
+            assert_eq!(kind, rustok_api::PortErrorKind::NotFound);
+            assert_eq!(code, "fulfillment.shipping_option_not_found");
+            assert!(!retryable);
+        }
+        other => panic!("expected typed shipping option rejection, got {other:?}"),
+    }
+}
+
+async fn order_count(db: &DatabaseConnection, tenant_id: Uuid) -> u64 {
+    use rustok_order::entities::order;
+    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+
+    order::Entity::find()
+        .filter(order::Column::TenantId.eq(tenant_id))
+        .count(db)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
-async fn checkout_failure_releases_cart_back_to_active() {
+async fn unknown_shipping_option_leaves_cart_active_and_unchanged() {
     let (db, cart_service, checkout, _) = setup().await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
@@ -449,16 +478,17 @@ async fn checkout_failure_releases_cart_back_to_active() {
         .await
         .expect_err("invalid shipping option must fail checkout");
 
-    match error {
-        CheckoutError::StageFailure { stage, .. } => {
-            assert_eq!(stage, "load_shipping_option");
-        }
-        other => panic!("expected stage failure, got {other:?}"),
-    }
+    assert_shipping_option_rejected(error);
 
     let cart_after = cart_service.get_cart(tenant_id, cart.id).await.unwrap();
     assert_eq!(cart_after.status, "active");
     assert!(cart_after.completed_at.is_none());
+    assert_eq!(cart_after.updated_at, cart.updated_at);
+    assert_eq!(
+        cart_after.selected_shipping_option_id,
+        cart.selected_shipping_option_id
+    );
+    assert_eq!(cart_after.total_amount, cart.total_amount);
 }
 
 #[tokio::test]
@@ -538,14 +568,11 @@ async fn checkout_preflight_failure_does_not_create_payment_or_order_artifacts()
             },
         )
         .await
-        .expect_err("invalid shipping option must trigger compensation");
+        .expect_err("invalid shipping option must be rejected before checkout acquires the cart");
 
-    match error {
-        CheckoutError::StageFailure { stage, .. } => assert_eq!(stage, "load_shipping_option"),
-        other => panic!("expected stage failure, got {other:?}"),
-    }
+    assert_shipping_option_rejected(error);
 
-    let payment_collection = PaymentService::new(db)
+    let payment_collection = PaymentService::new(db.clone())
         .find_latest_collection_by_cart(tenant_id, cart.id)
         .await
         .unwrap();
@@ -553,6 +580,7 @@ async fn checkout_preflight_failure_does_not_create_payment_or_order_artifacts()
         payment_collection.is_none(),
         "preflight checkout failure should not create payment artifacts"
     );
+    assert_eq!(order_count(&db, tenant_id).await, 0);
 }
 
 #[tokio::test]
@@ -651,10 +679,7 @@ async fn retry_after_preflight_failure_creates_checkout_artifacts() {
         .await
         .expect_err("first checkout must fail on invalid shipping option");
 
-    match first_error {
-        CheckoutError::StageFailure { stage, .. } => assert_eq!(stage, "load_shipping_option"),
-        other => panic!("expected stage failure, got {other:?}"),
-    }
+    assert_shipping_option_rejected(first_error);
 
     let failed_collection = PaymentService::new(db.clone())
         .find_latest_collection_by_cart(tenant_id, cart.id)
@@ -664,6 +689,8 @@ async fn retry_after_preflight_failure_creates_checkout_artifacts() {
         failed_collection.is_none(),
         "preflight checkout failure should not create payment artifacts"
     );
+
+    assert_eq!(order_count(&db, tenant_id).await, 0);
 
     let retried = checkout
         .complete_checkout(
@@ -683,7 +710,9 @@ async fn retry_after_preflight_failure_creates_checkout_artifacts() {
         .await
         .unwrap();
 
+    assert_eq!(retried.cart.id, cart.id);
     assert_eq!(retried.cart.status, "completed");
+    assert_eq!(order_count(&db, tenant_id).await, 1);
     assert_eq!(retried.order.status, "paid");
     assert_eq!(retried.payment_collection.status, "captured");
 }
