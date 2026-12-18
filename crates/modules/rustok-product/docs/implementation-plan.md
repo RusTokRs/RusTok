@@ -796,11 +796,22 @@ localized Size via the shared dictionary action. The refreshed category
 form showed the new value unchecked, and the title and two selected
 draft SKUs survived. PostgreSQL readback confirmed both saved drafts and
 their exact allowed values and tuples. Unknown Next replies reuse the
-same explicit key while the dialog remains open. Leptos implements the
-same explicit write with a single selected transport and passed the
-scoped CSR/WASM check; it still needs mounted browser evidence. Neither
-result verifies recovery after a browser reload or a separate low-privilege
-operator case.
+same explicit key while the dialog remains open. The mounted Leptos create
+editor also passed the English control and the Russian authoring scenario
+on Chromium with PostgreSQL. The Russian case added a localized Size through
+the shared dictionary action; the refreshed form offered it unchecked and
+kept the draft title and two selected SKUs. PostgreSQL confirmed the saved
+drafts, their allowed values, and the exact two SKU tuples per draft.
+Neither browser result verifies recovery after a reload or a separate
+low-privilege operator session.
+
+**Shared option permission checkpoint (2026-12-18).** A PostgreSQL
+regression test exercised the Product owner ports with `products:read`
+and `products:create`, without `products:manage`. It saved a draft with
+two SKUs and rejected option creation without inserting a dictionary row.
+The same option request succeeded once the context included
+`products:manage`. This verifies the owner boundary; a signed-in
+limited-role browser scenario remains open on both admin hosts.
 
 ### 4. Bring mobile selection to parity (deferred)
 

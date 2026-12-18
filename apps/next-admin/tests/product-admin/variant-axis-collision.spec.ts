@@ -46,10 +46,27 @@ const locales = {
 } as const;
 
 const createCategory = process.env.RUSTOK_PRODUCT_AXES_CREATE_CATEGORY;
+const limitedRole = process.env.RUSTOK_PRODUCT_AXES_LIMITED_BROWSER === '1';
 const lostReplySync = process.env.RUSTOK_PRODUCT_AXES_LOST_REPLY_SYNC;
 const staleSync = process.env.RUSTOK_PRODUCT_AXES_STALE_SYNC;
 const applyChanges = process.env.RUSTOK_PRODUCT_AXES_APPLY_BROWSER === '1';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
+
+function expectDictionaryDenied(page: import('@playwright/test').Page, submit: () => Promise<void>) {
+  return Promise.all([
+    page.waitForResponse((response) => {
+      const request = response.request();
+      return request.method() === 'POST' && /\/graphql$/u.test(new URL(response.url()).pathname) &&
+        /\bcreateProductAttributeOption\s*\(/u.test(request.postDataJSON()?.query ?? '');
+    }, { timeout: 15_000 }),
+    submit()
+  ]).then(async ([response]) => {
+    const result = await response.json();
+    expect(result.data?.createProductAttributeOption ?? null).toBeNull();
+    expect(result.errors?.some((error: { message?: string }) =>
+      error.message?.includes('products:manage required'))).toBe(true);
+  });
+}
 
 async function waitForOwnerWrite(sync: string, caseId: string) {
   expect(isAbsolute(sync)).toBe(true);
@@ -326,7 +343,7 @@ for (const host of ['next', 'leptos'] as const) {
             await expect(page.getByRole('button', { name: 'Remove draft SKU', exact: true })).toHaveCount(2);
           }
 
-          if (process.env.RUSTOK_PRODUCT_AXES_AUTHOR_OPTION === '1' &&
+          if ((limitedRole || process.env.RUSTOK_PRODUCT_AXES_AUTHOR_OPTION === '1') &&
               host === 'next' && locale === 'ru') {
             await page.getByRole('group', { name: `${size} (allowed)` })
               .getByRole('button', { name: 'Add shared value' }).click();
@@ -334,25 +351,42 @@ for (const host of ['next', 'leptos'] as const) {
             await expect(dialog.getByText(/changes the shared dictionary/u)).toBeVisible();
             await dialog.getByLabel('Option Label', { exact: false }).fill('Тестовый размер');
             await dialog.getByLabel('Option Code', { exact: false }).fill('editor-shared-size');
-            await dialog.getByRole('button', { name: 'Add Option', exact: true }).click();
-            await expect(dialog).toHaveCount(0);
+            const submit = () => dialog.getByRole('button', { name: 'Add Option', exact: true }).click();
             const created = page.getByRole('checkbox', { name: 'Тестовый размер', exact: true });
-            await expect(created).toBeVisible();
-            await expect(created).not.toBeChecked();
+            if (limitedRole) {
+              await expectDictionaryDenied(page, submit);
+              const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+              await expect(cancel).toBeEnabled();
+              await cancel.click();
+              await expect(created).toHaveCount(0);
+            } else {
+              await submit();
+              await expect(dialog).toHaveCount(0);
+              await expect(created).toBeVisible();
+              await expect(created).not.toBeChecked();
+            }
+            await expect(dialog).toHaveCount(0);
             await expect(page.getByRole('group', { name: /^Selected SKU [12]$/u })).toHaveCount(2);
           }
 
-          if (process.env.RUSTOK_PRODUCT_AXES_LEPTOS_AUTHOR_OPTION === '1' &&
+          if ((limitedRole || process.env.RUSTOK_PRODUCT_AXES_LEPTOS_AUTHOR_OPTION === '1') &&
               host === 'leptos' && locale === 'ru') {
             const axis = page.getByRole('group', { name: sizeId, exact: true });
             await axis.getByRole('button', { name: 'Добавить значение в справочник', exact: true }).click();
             await expect(axis.getByText(/Будет изменён общий справочник/u)).toBeVisible();
             await axis.getByLabel('Название значения', { exact: true }).fill('Размер из Leptos');
             await axis.getByLabel('Код значения', { exact: true }).fill('leptos-shared-size');
-            await axis.getByRole('button', { name: 'Сохранить в справочник', exact: true }).click();
+            const submit = () => axis.getByRole('button', { name: 'Сохранить в справочник', exact: true }).click();
             const created = axis.getByRole('checkbox', { name: 'Размер из Leptos', exact: true });
-            await expect(created).toBeVisible();
-            await expect(created).not.toBeChecked();
+            if (limitedRole) {
+              await expectDictionaryDenied(page, submit);
+              await expect(axis.getByRole('alert')).toContainText('Нужны права на справочник');
+              await expect(created).toHaveCount(0);
+            } else {
+              await submit();
+              await expect(created).toBeVisible();
+              await expect(created).not.toBeChecked();
+            }
             await expect(page.getByRole('button', { name: 'Remove draft SKU', exact: true })).toHaveCount(2);
           }
 

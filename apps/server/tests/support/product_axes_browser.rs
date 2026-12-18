@@ -34,6 +34,10 @@ pub(super) async fn verify(
     let stale = std::env::var("RUSTOK_PRODUCT_AXES_STALE_BROWSER").as_deref() == Ok("1");
     let lost_reply = std::env::var("RUSTOK_PRODUCT_AXES_LOST_REPLY_BROWSER").as_deref() == Ok("1");
     let create_sparse = std::env::var("RUSTOK_PRODUCT_AXES_CREATE_BROWSER").as_deref() == Ok("1");
+    let limited = std::env::var("RUSTOK_PRODUCT_AXES_LIMITED_BROWSER").as_deref() == Ok("1");
+    if limited && !create_sparse {
+        return Err("The limited Product role scenario requires sparse creation mode".into());
+    }
     if create_sparse && !apply_products.is_empty() {
         return Err("Sparse creation is a separate fixture mode".into());
     }
@@ -69,7 +73,8 @@ pub(super) async fn verify(
     )
     .await?;
     assert!(operator.created);
-    RbacRoleAssignmentDbWriter::assign_role_on(&txn, tenant, operator.id, UserRole::Admin).await?;
+    let role = if limited { UserRole::Manager } else { UserRole::Admin };
+    RbacRoleAssignmentDbWriter::assign_role_on(&txn, tenant, operator.id, role).await?;
     txn.execute_unprepared(&format!(
         "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled)
              VALUES (gen_random_uuid(), '{tenant}', 'ru', 'Russian', 'Русский', FALSE, TRUE);
@@ -387,6 +392,15 @@ pub(super) async fn verify(
                 assert!(tuples.contains(&json!({ (COLOR.to_string()): color, (SIZE.to_string()): size })),
                     "{case}: missing selected SKU tuple");
             }
+        }
+        if limited {
+            let row = db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT COUNT(*) AS count FROM product_attribute_options
+                 WHERE tenant_id = $1 AND attribute_id = $2",
+                [tenant.into(), SIZE.into()],
+            )).await?.ok_or("missing dictionary count")?;
+            assert_eq!(row.try_get::<i64>("", "count")?, 3, "limited role must not change the shared Size dictionary");
         }
         if create_sparse {
             let shared_size = db.query_one_raw(Statement::from_sql_and_values(

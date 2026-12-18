@@ -14,6 +14,7 @@ import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { GraphqlError } from '@/shared/api/graphql';
 import { isDefinitiveOwnerWriteRefusal } from '@/shared/api/owner-write-confirmation';
 import type {
   ProductAttributeSummary,
@@ -90,6 +91,7 @@ export function AttributeOptionsDialog({
       return;
     }
 
+    const retryingUnknown = attempt.current !== null;
     const requested = attempt.current ?? {
       scope: retryScope,
       key: crypto.randomUUID(),
@@ -108,7 +110,10 @@ export function AttributeOptionsDialog({
       setPositionInput((prev) => `${Number.parseInt(prev, 10) + 1 || 1}`);
       onOpenChange(false);
     } catch (err) {
-      if (isDefinitiveOwnerWriteRefusal(err)) {
+      // On the first send, the explicit authorization rejection occurred before
+      // the write. A rejection on a later retry cannot settle an earlier send.
+      const permissionDenied = err instanceof GraphqlError && err.code === 'PERMISSION_DENIED';
+      if (isDefinitiveOwnerWriteRefusal(err) || (permissionDenied && !retryingUnknown)) {
         attempt.current = null;
         setRetryPending(false);
         toast.error(err instanceof Error ? err.message : 'The dictionary rejected the option.');

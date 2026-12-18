@@ -30,6 +30,7 @@ leptos_crate = "rustok-product-admin"
 next_package = "@rustok/product-admin"
 route_segment = "product"
 nav_label = "Products"
+nav_permissions_any = ["products:read"]
 
 [[provides.admin_ui.child_pages]]
 subpath = "products"

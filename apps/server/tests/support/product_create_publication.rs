@@ -2,12 +2,15 @@ use super::{
     ADMIN_URL_ENV, BLUE, COLOR, LARGE, RED, SIZE, SMALL, TestResult, seed_catalog_fixture,
     with_disposable_database,
 };
-use rustok_api::{Patch, PortActor, PortContext};
+use rustok_api::{Patch, Permission, PortActor, PortContext, PortErrorKind};
 use rustok_core::events::TransactionalEventBus;
 use rustok_migrations::Migrator;
 use rustok_product::{
-    CatalogService, CommerceError, ProductCatalogSchemaService,
-    services::{BindCategoryAttributeInput, CategoryAttributeBindingKind},
+    CatalogService, CommerceError, ProductCatalogSchemaService, ProductCatalogSchemaWritePort,
+    services::{
+        AttributeOptionTranslationInput, BindCategoryAttributeInput, CategoryAttributeBindingKind,
+        CreateProductAttributeOptionInput,
+    },
 };
 use rustok_product_ports::{
     CreateProductInput, CreateVariantInput, PriceInput, ProductAttributeValueBatch,
@@ -271,7 +274,83 @@ async fn verify_create_publication(url: &str) -> TestResult<()> {
             url, &db, tenant, &collision, &apply_products, (run_next, run_leptos), (&catalog, actor),
         ).await?;
     }
+    verify_draft_creator_cannot_change_shared_options(&db, &catalog, tenant, input).await?;
     db.close().await?;
+    Ok(())
+}
+
+async fn verify_draft_creator_cannot_change_shared_options(
+    db: &DatabaseConnection,
+    catalog: &CatalogService,
+    tenant: Uuid,
+    mut draft: CreateProductInput,
+) -> TestResult<()> {
+    let option_code = "creator-permission-size";
+    let actor = PortActor::user(Uuid::new_v4().to_string());
+    let context = |operation: &str| {
+        PortContext::new(tenant.to_string(), actor.clone(), "en", operation)
+            .with_claim(Permission::PRODUCTS_READ.to_string())
+            .with_claim(Permission::PRODUCTS_CREATE.to_string())
+            .with_idempotency_key(operation)
+            .with_deadline(Duration::from_secs(10))
+    };
+    let schema = ProductCatalogSchemaService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone()))),
+    );
+    let option = CreateProductAttributeOptionInput {
+        attribute_id: SIZE,
+        code: option_code.into(),
+        position: 10,
+        metadata: json!({}),
+        translations: vec![AttributeOptionTranslationInput {
+            locale: "en".into(),
+            label: "Permission fixture size".into(),
+        }],
+    };
+    let denied = ProductCatalogSchemaWritePort::create_attribute_option(
+        &schema,
+        context("creator-dictionary-denied"),
+        option.clone(),
+    )
+    .await
+    .expect_err("product creation must not grant shared dictionary writes");
+    assert_eq!(denied.kind, PortErrorKind::Forbidden);
+    assert_eq!(denied.code, "product.schema_write_forbidden");
+    let stored_option = || {
+        db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT id FROM product_attribute_options
+             WHERE tenant_id = $1 AND attribute_id = $2 AND code = $3",
+            [tenant.into(), SIZE.into(), option_code.into()],
+        ))
+    };
+    assert!(stored_option().await?.is_none());
+
+    draft.publish = false;
+    draft.translations[0].title = "Draft by limited creator".into();
+    draft.translations[0].handle = Some("draft-by-limited-creator".into());
+    for (index, variant) in draft.variants.iter_mut().enumerate() {
+        variant.sku = Some(format!("limited-creator-{index}"));
+    }
+    let saved = ProductCatalogCommandPort::create_product(
+        catalog,
+        context("creator-product-draft"),
+        draft,
+    )
+    .await?;
+    assert_eq!(saved.status, ProductStatus::Draft);
+    assert_eq!(saved.variants.len(), 2);
+    assert!(stored_option().await?.is_none());
+
+    let allowed = ProductCatalogSchemaWritePort::create_attribute_option(
+        &schema,
+        context("manager-dictionary-allowed").with_claim(Permission::PRODUCTS_MANAGE.to_string()),
+        option,
+    )
+    .await?;
+    let row = stored_option().await?.ok_or("manager option did not persist")?;
+    assert_eq!(row.try_get::<Uuid>("", "id")?, allowed.id);
     Ok(())
 }
 
