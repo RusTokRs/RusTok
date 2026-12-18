@@ -790,6 +790,18 @@ retry after an unknown outcome, and re-read the effective category form
 before offering the new option. The current transports acknowledge
 creation with a boolean, not the new option ID.
 
+**Editor authoring checkpoint (2026-12-18).** The real Next create editor
+passed the English control and a Russian Chromium scenario that added a
+localized Size via the shared dictionary action. The refreshed category
+form showed the new value unchecked, and the title and two selected
+draft SKUs survived. PostgreSQL readback confirmed both saved drafts and
+their exact allowed values and tuples. Unknown Next replies reuse the
+same explicit key while the dialog remains open. Leptos implements the
+same explicit write with a single selected transport and passed the
+scoped CSR/WASM check; it still needs mounted browser evidence. Neither
+result verifies recovery after a browser reload or a separate low-privilege
+operator case.
+
 ### 4. Bring mobile selection to parity (deferred)
 
 Deferred by the maintainer on 2026-12-16. No Flutter changes or mobile parity

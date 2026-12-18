@@ -123,8 +123,9 @@ test('empty forums return an empty selector', async () => {
 
 test('non-advancing cursors fail explicitly rather than hanging or returning partial candidates', async () => {
   for (const nextCursor of ['stuck', '', undefined]) {
+    let calls = 0;
     const list = loadTopics(async () => ({
-      forumTopics: { items: [{ id: 'a' }], nextCursor }
+      forumTopics: { items: [{ id: `topic-${calls++}` }], nextCursor }
     }));
     await assert.rejects(list(), /pagination did not advance/);
   }
