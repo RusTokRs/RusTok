@@ -525,6 +525,16 @@ impl FulfillmentAdminCommandPort for ProjectingFulfillmentAdminCommandPort {
             .cancel_pending_fulfillment(context, request)
             .await
     }
+    async fn quarantine_stale_provider_operations(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment::QuarantineStaleFulfillmentOperationsRequest,
+    ) -> Result<u64, PortError> {
+        self.inner
+            .quarantine_stale_provider_operations(context, request)
+            .await
+    }
+
     async fn resolve_provider_operation(
         &self,
         context: PortContext,

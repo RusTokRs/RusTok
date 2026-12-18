@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    sea_query::Expr,
+    ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    sea_query::{Expr, ExprTrait, Func},
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -69,14 +69,26 @@ impl FulfillmentProviderOperationRecovery {
         limit: u64,
     ) -> FulfillmentResult<u64> {
         validate_provider_operation_tenant(tenant_id)?;
-        let stale_before = stale_before.fixed_offset();
+        let updated_at = Expr::col(provider_operation::Column::UpdatedAt);
+        let cutoff = Expr::value(stale_before.fixed_offset());
+        // SQLite can retain both CURRENT_TIMESTAMP text (space-separated UTC)
+        // and SeaORM datetime text (RFC3339). Lexical order is not chronological.
+        let (updated_at, cutoff) = if self.db.get_database_backend() == DbBackend::Sqlite {
+            (
+                Expr::expr(Func::cust("julianday").arg(updated_at)),
+                Expr::expr(Func::cust("julianday").arg(cutoff)),
+            )
+        } else {
+            (updated_at, cutoff)
+        };
+        let stale = updated_at.clone().lt(cutoff);
         let ids = provider_operation::Entity::find()
             .select_only()
             .column(provider_operation::Column::Id)
             .filter(provider_operation::Column::TenantId.eq(tenant_id))
             .filter(provider_operation::Column::Status.eq(PROVIDER_OPERATION_EXECUTING))
-            .filter(provider_operation::Column::UpdatedAt.lt(stale_before))
-            .order_by_asc(provider_operation::Column::UpdatedAt)
+            .filter(stale.clone())
+            .order_by_asc(updated_at)
             .limit(limit.clamp(1, 500))
             .into_tuple::<Uuid>()
             .all(&self.db)
@@ -110,7 +122,7 @@ impl FulfillmentProviderOperationRecovery {
             .filter(provider_operation::Column::TenantId.eq(tenant_id))
             .filter(provider_operation::Column::Id.is_in(ids))
             .filter(provider_operation::Column::Status.eq(PROVIDER_OPERATION_EXECUTING))
-            .filter(provider_operation::Column::UpdatedAt.lt(stale_before))
+            .filter(stale)
             .exec(&self.db)
             .await?;
         Ok(result.rows_affected)

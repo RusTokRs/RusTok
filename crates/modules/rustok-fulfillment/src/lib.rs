@@ -51,7 +51,8 @@ mod contract_tests;
 pub use admin_command::{
     CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, FulfillmentAdminCommandPort,
     FulfillmentAdminCommandRuntime, FulfillmentProviderResolution, InProcessFulfillmentAdminCommandPort,
-    ReopenAdminFulfillmentRequest, ReshipAdminFulfillmentRequest, ResolveFulfillmentProviderOperationRequest,
+    QuarantineStaleFulfillmentOperationsRequest, ReopenAdminFulfillmentRequest,
+    ReshipAdminFulfillmentRequest, ResolveFulfillmentProviderOperationRequest,
     RetryLocalFulfillmentPersistenceRequest, ShipAdminFulfillmentRequest,
     in_process_fulfillment_admin_command_port,
 };

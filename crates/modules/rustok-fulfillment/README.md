@@ -28,6 +28,8 @@
 - The selected admin command records an operator's confirmed provider outcome on the
   tenant-scoped journal. It preserves existing recovery fences and never invokes a carrier
   or advances the local shipment as part of confirmation.
+- The quarantine command evaluates the bounded stale age on the owner clock and only
+  moves matching executing operations to reconciliation. It never makes them retryable.
 - The admin reconciliation read projects the oldest unresolved provider operations for the
   context tenant. The bounded list requires `fulfillments:manage` and omits journal payloads,
   replay keys, and raw errors.

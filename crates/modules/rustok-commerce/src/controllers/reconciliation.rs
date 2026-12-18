@@ -3,12 +3,11 @@ use axum::{
     extract::{Path, Query, State},
     routing::{get, post},
 };
-use chrono::{Duration, Utc};
 use rustok_api::{AuthContext, Permission, PortContext, RequestContext, TenantContext};
 use rustok_fulfillment::providers::FulfillmentProviderOperationResult;
 use rustok_fulfillment::{
-    FulfillmentError, FulfillmentProviderOperationRecovery, FulfillmentProviderResolution,
-    FulfillmentReconciliationOperation, ListFulfillmentReconciliationRequest,
+    FulfillmentError, FulfillmentProviderResolution, FulfillmentReconciliationOperation,
+    ListFulfillmentReconciliationRequest, QuarantineStaleFulfillmentOperationsRequest,
     ResolveFulfillmentProviderOperationRequest, RetryCreateLabelRequest,
 };
 use rustok_web::{HttpError, HttpResult};
@@ -279,6 +278,7 @@ pub async fn quarantine_stale_executing(
     State(runtime): State<CommerceHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
+    request: RequestContext,
     Json(input): Json<QuarantineStaleInput>,
 ) -> HttpResult<Json<QuarantineStaleResponse>> {
     require_manage_permission(&auth)?;
@@ -297,22 +297,31 @@ pub async fn quarantine_stale_executing(
         limit = ?input.limit,
         "quarantining stale executing provider operations"
     );
-    let stale_after_seconds = input.stale_after_seconds.clamp(60, 7 * 24 * 60 * 60);
-    let stale_before = Utc::now() - Duration::seconds(stale_after_seconds as i64);
-    let quarantined = FulfillmentProviderOperationRecovery::new(runtime.db_clone())
-        .quarantine_stale_executing(tenant.id, stale_before, input.limit.unwrap_or(100))
+    let diagnostic = AdminReconciliationErrorContext::new(
+        tenant.id,
+        auth.user_id,
+        None,
+        "quarantine_stale_executing",
+    );
+    let call = provider_reconciliation_call(&tenant, &auth, request)?;
+    let batch = QuarantineStaleFulfillmentOperationsRequest::new(
+        input.stale_after_seconds,
+        input.limit.unwrap_or(100),
+    );
+    let quarantined = runtime
+        .fulfillment_admin_command_port()
+        .quarantine_stale_provider_operations(call, batch)
         .await
-        .map_err(|error| {
-            map_reconciliation_fulfillment_error(
-                AdminReconciliationErrorContext::new(
-                    tenant.id,
-                    auth.user_id,
-                    None,
-                    "quarantine_stale_executing",
-                ),
-                error,
-            )
-        })?;
+        .map_err(|error| map_reconciliation_port_error(diagnostic, error))?;
+    if quarantined > batch.limit {
+        return Err(map_reconciliation_port_error(
+            diagnostic,
+            rustok_api::PortError::invariant_violation(
+                "fulfillment.quarantine_count_invalid",
+                "Fulfillment returned a count above the batch limit",
+            ),
+        ));
+    }
     Ok(Json(QuarantineStaleResponse { quarantined }))
 }
 
@@ -411,25 +420,9 @@ async fn resolve_provider_operation(
             "Operation ID must not be nil",
         ));
     }
-    if tenant.id != auth.tenant_id || tenant.id != request.tenant_id {
-        return Err(HttpError::forbidden(
-            "commerce_permission_denied",
-            "Permission denied",
-        ));
-    }
     let context =
         AdminReconciliationErrorContext::new(tenant.id, auth.user_id, Some(operation_id), action);
-    let mut call = PortContext::new(
-        tenant.id.to_string(),
-        auth.port_actor(),
-        request.locale,
-        request.correlation_id,
-    )
-    .with_deadline(std::time::Duration::from_secs(30))
-    .with_claim(Permission::FULFILLMENTS_MANAGE.to_string());
-    if let Some(channel) = request.channel_slug {
-        call = call.with_channel(channel);
-    }
+    let call = provider_reconciliation_call(&tenant, &auth, request)?;
     let operation = runtime
         .fulfillment_admin_command_port()
         .resolve_provider_operation(
@@ -804,6 +797,31 @@ fn map_provider_result_encoding_error(context: AdminReconciliationErrorContext) 
     )
 }
 
+fn provider_reconciliation_call(
+    tenant: &TenantContext,
+    auth: &AuthContext,
+    request: RequestContext,
+) -> HttpResult<PortContext> {
+    if tenant.id != auth.tenant_id || tenant.id != request.tenant_id {
+        return Err(HttpError::forbidden(
+            "commerce_permission_denied",
+            "Permission denied",
+        ));
+    }
+    let mut call = PortContext::new(
+        tenant.id.to_string(),
+        auth.port_actor(),
+        request.locale,
+        request.correlation_id,
+    )
+    .with_deadline(std::time::Duration::from_secs(30))
+    .with_claim(Permission::FULFILLMENTS_MANAGE.to_string());
+    if let Some(channel) = request.channel_slug {
+        call = call.with_channel(channel);
+    }
+    Ok(call)
+}
+
 fn require_manage_permission(auth: &AuthContext) -> HttpResult<()> {
     super::common::ensure_permissions(
         auth,
@@ -815,6 +833,7 @@ fn require_manage_permission(auth: &AuthContext) -> HttpResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Utc;
 
     #[test]
     fn response_projection_excludes_persistence_payloads() {

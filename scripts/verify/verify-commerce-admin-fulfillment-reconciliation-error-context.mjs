@@ -161,10 +161,16 @@ const listRoute = between(source, 'pub async fn list_reconciliation_required(', 
 requireText(listRoute, '.list_reconciliation_operations(', 'list uses selected owner read');
 forbidText(listRoute, 'FulfillmentProviderOperationRecovery::new', 'list cannot construct embedded journal recovery');
 
+const quarantineRoute = between(source, 'pub async fn quarantine_stale_executing(', 'pub async fn resolve_unknown_as_failed(');
+requireText(quarantineRoute, '.quarantine_stale_provider_operations(', 'quarantine uses selected owner command');
+forbidText(source, 'FulfillmentProviderOperationRecovery::new', 'mounted reconciliation cannot use an embedded recovery journal');
+
 const resolveRoutes = between(source, 'pub async fn resolve_unknown_as_failed(', 'pub async fn retry_local_persistence(');
 requireText(resolveRoutes, '.resolve_provider_operation(', 'confirmation uses selected owner command');
 forbidText(resolveRoutes, 'FulfillmentProviderOperationRecovery::new', 'confirmation cannot use an embedded fallback');
 const resolutionOwner = read('crates/modules/rustok-fulfillment/src/admin_command.rs');
+requireText(resolutionOwner, '.quarantine_stale_executing(tenant_id, cutoff, request.limit)', 'quarantine inside Fulfillment');
+requireText(resolutionOwner, 'stale_after_seconds.clamp(60, 7 * 24 * 60 * 60)', 'bounded stale interval inside owner');
 requireText(resolutionOwner, '.resolve_unknown_as_succeeded_snapshot(', 'owner checks retained success evidence');
 requireText(resolutionOwner, '.resolve_unknown_as_failed_snapshot(', 'owner checks retry safety');
 requireText(resolutionOwner, '"fulfillment.reconciliation_encoding_failed"', 'typed encoding failure crosses owner port');
@@ -385,7 +391,7 @@ if (forbiddenResponses.length < 6) {
 
 for (const [value, expected, label] of [
   ['AdminReconciliationErrorContext::new(', 5, 'five route contexts, including shared resolution'],
-  ['map_reconciliation_fulfillment_error(', 3, 'owner mapper definition and remaining embedded handoffs'],
+  ['map_reconciliation_fulfillment_error(', 2, 'owner mapper definition and nested orchestration handoff'],
   ['map_reconciliation_orchestration_error(', 2, 'orchestration mapper definition and local retry handoff'],
   ['map_provider_result_encoding_error(', 2, 'encoding mapper definition and handoff'],
 ]) {
@@ -411,12 +417,10 @@ for (const [value, label] of [
   ['"/{id}/resolve-succeeded"', 'resolve-succeeded route'],
   ['.route("/{id}/retry-local", post(retry_local_persistence))', 'retry-local route'],
   ['.route("/{id}/retry-create-label", post(retry_create_label))', 'retry-label route'],
-  ['FulfillmentProviderOperationRecovery::new(runtime.db_clone())', 'recovery owner construction'],
   ['FulfillmentReconciliationService::new(runtime.fulfillment_admin_command_port())', 'local reconciliation uses the selected owner command port'],
   ['.fulfillment_admin_create_command_port()', 'label recovery uses selected owner'],
   ['.retry_create_label(context, RetryCreateLabelRequest { operation_id })', 'label retry sends only the saved operation identity'],
   ['input.limit.unwrap_or(100)', 'bounded input limit'],
-  ['input.stale_after_seconds.clamp(60, 7 * 24 * 60 * 60)', 'stale interval clamp'],
 ]) requireText(source, value, label);
 
 if (failures.length > 0) {

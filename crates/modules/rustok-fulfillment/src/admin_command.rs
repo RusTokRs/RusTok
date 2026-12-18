@@ -100,6 +100,19 @@ pub trait FulfillmentAdminCommandPort: Send + Sync {
             "selected Fulfillment owner does not support provider operation resolution",
         ))
     }
+
+    /// Quarantine a bounded batch of stale executing operations for the context tenant.
+    /// Do not retry the carrier or assume an unknown operation had no effect.
+    async fn quarantine_stale_provider_operations(
+        &self,
+        _context: PortContext,
+        _request: QuarantineStaleFulfillmentOperationsRequest,
+    ) -> Result<u64, PortError> {
+        Err(PortError::unavailable(
+            "fulfillment.provider_quarantine_unavailable",
+            "selected Fulfillment owner does not support provider operation quarantine",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +165,21 @@ pub enum FulfillmentProviderResolution {
     Succeeded {
         provider_result: FulfillmentProviderOperationResult,
     },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct QuarantineStaleFulfillmentOperationsRequest {
+    pub stale_after_seconds: u64,
+    pub limit: u64,
+}
+
+impl QuarantineStaleFulfillmentOperationsRequest {
+    pub fn new(stale_after_seconds: u64, limit: u64) -> Self {
+        Self {
+            stale_after_seconds: stale_after_seconds.clamp(60, 7 * 24 * 60 * 60),
+            limit: limit.clamp(1, 500),
+        }
+    }
 }
 
 pub struct InProcessFulfillmentAdminCommandPort {
@@ -590,20 +618,39 @@ impl FulfillmentAdminCommandPort for InProcessFulfillmentAdminCommandPort {
         self.retry_local_persistence_impl(context, request).await
     }
 
+    async fn quarantine_stale_provider_operations(
+        &self,
+        context: PortContext,
+        request: QuarantineStaleFulfillmentOperationsRequest,
+    ) -> Result<u64, PortError> {
+        const OPERATION: &str = "quarantine_stale_provider_operations";
+        require_provider_reconciliation_operator(
+            &context,
+            "fulfillment.provider_quarantine_forbidden",
+        )?;
+        let tenant_id = parse_tenant_id(&context, OPERATION)?;
+        let request = QuarantineStaleFulfillmentOperationsRequest::new(
+            request.stale_after_seconds,
+            request.limit,
+        );
+        let cutoff =
+            chrono::Utc::now() - chrono::Duration::seconds(request.stale_after_seconds as i64);
+        crate::FulfillmentProviderOperationRecovery::new(self.service.database().clone())
+            .quarantine_stale_executing(tenant_id, cutoff, request.limit)
+            .await
+            .map_err(|error| map_fulfillment_error(&context, OPERATION, error))
+    }
+
     async fn resolve_provider_operation(
         &self,
         context: PortContext,
         request: ResolveFulfillmentProviderOperationRequest,
     ) -> Result<crate::FulfillmentReconciliationOperation, PortError> {
         const OPERATION: &str = "resolve_provider_operation";
-        context.require_deadline_semantics()?;
-        let permission = rustok_api::Permission::FULFILLMENTS_MANAGE.to_string();
-        if !context.claims.contains(&permission) || context.actor.id.trim().is_empty() {
-            return Err(PortError::forbidden(
-                "fulfillment.provider_resolution_forbidden",
-                "fulfillments:manage and an actor are required for provider operation resolution",
-            ));
-        }
+        require_provider_reconciliation_operator(
+            &context,
+            "fulfillment.provider_resolution_forbidden",
+        )?;
         let tenant_id = parse_tenant_id(&context, OPERATION)?;
         if request.operation_id.is_nil() {
             return Err(PortError::validation(
@@ -1368,6 +1415,21 @@ fn parse_tenant_id(context: &PortContext, operation: &'static str) -> Result<Uui
         return Err(error);
     }
     Ok(tenant_id)
+}
+
+fn require_provider_reconciliation_operator(
+    context: &PortContext,
+    code: &'static str,
+) -> Result<(), PortError> {
+    context.require_deadline_semantics()?;
+    let permission = rustok_api::Permission::FULFILLMENTS_MANAGE.to_string();
+    if !context.claims.contains(&permission) || context.actor.id.trim().is_empty() {
+        return Err(PortError::forbidden(
+            code,
+            "fulfillments:manage and an actor are required for provider reconciliation",
+        ));
+    }
+    Ok(())
 }
 
 fn map_fulfillment_error(

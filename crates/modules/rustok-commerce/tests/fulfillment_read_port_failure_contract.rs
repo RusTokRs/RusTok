@@ -3590,10 +3590,7 @@ async fn reconciliation_queue_uses_selected_fulfillment_and_rejects_unscoped_res
             .unwrap()
             .is_some()
     );
-    journal
-        .mark_reconciliation_required(tenant_id, local.id, "local-journal-error")
-        .await
-        .unwrap();
+    verify_quarantine_routing(&db, tenant_id, user_id, local.id).await;
 
     let request = || {
         Request::builder()
@@ -3703,6 +3700,12 @@ struct RefuseFulfillmentResolution(
             rustok_fulfillment::ResolveFulfillmentProviderOperationRequest,
         )>,
     >,
+    Mutex<
+        Vec<(
+            PortContext,
+            rustok_fulfillment::QuarantineStaleFulfillmentOperationsRequest,
+        )>,
+    >,
 );
 
 #[async_trait]
@@ -3742,6 +3745,18 @@ impl rustok_fulfillment::FulfillmentAdminCommandPort for RefuseFulfillmentResolu
     ) -> Result<FulfillmentResponse, PortError> {
         panic!("confirmation cannot cancel")
     }
+    async fn quarantine_stale_provider_operations(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment::QuarantineStaleFulfillmentOperationsRequest,
+    ) -> Result<u64, PortError> {
+        self.1.lock().unwrap().push((context, request));
+        Err(PortError::unavailable(
+            "fulfillment.owner_offline",
+            OWNER_SENTINEL,
+        ))
+    }
+
     async fn resolve_provider_operation(
         &self,
         context: PortContext,
@@ -3753,6 +3768,103 @@ impl rustok_fulfillment::FulfillmentAdminCommandPort for RefuseFulfillmentResolu
             OWNER_SENTINEL,
         ))
     }
+}
+
+async fn verify_quarantine_routing(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    operation_id: Uuid,
+) {
+    use rustok_fulfillment::{
+        FulfillmentAdminCommandRuntime, FulfillmentProviderOperationJournal,
+        entities::provider_operation::ActiveModel,
+    };
+    use sea_orm::{ActiveModelTrait, Set};
+
+    let denied = auth_context(tenant_id, user_id);
+    let mut allowed = denied.clone();
+    allowed.permissions.push(Permission::FULFILLMENTS_MANAGE);
+    let refused = Arc::new(RefuseFulfillmentResolution::default());
+    let native = host_runtime(db, Arc::new(ScriptedFulfillmentReadPort::recording()));
+    let selected = native
+        .clone()
+        .with_shared_value(FulfillmentAdminCommandRuntime::new(refused.clone()));
+    let post = || {
+        Request::builder()
+            .method("POST")
+            .uri("/admin/fulfillment-provider-operations/quarantine-stale")
+            .header("Content-Type", "application/json")
+            .header("X-Correlation-ID", "operator-quarantine")
+            .body(Body::from(
+                json!({"stale_after_seconds": 0, "limit": 0}).to_string(),
+            ))
+            .unwrap()
+    };
+    let journal = FulfillmentProviderOperationJournal::new(db.clone());
+    let executing = journal.get(tenant_id, operation_id).await.unwrap();
+    assert_eq!(executing.status, "executing");
+    let response = rest_router_with_host(&selected, tenant_context(tenant_id), denied)
+        .oneshot(post())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(refused.1.lock().unwrap().is_empty());
+
+    let native_router =
+        || rest_router_with_host(&native, tenant_context(tenant_id), allowed.clone());
+    let count = |response: axum::response::Response| async move {
+        assert_eq!(response.status(), StatusCode::OK);
+        let payload = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice::<Value>(&payload).unwrap()["quarantined"].clone()
+    };
+    assert_eq!(
+        count(native_router().oneshot(post()).await.unwrap()).await,
+        0
+    );
+    assert_eq!(
+        journal.get(tenant_id, operation_id).await.unwrap(),
+        executing
+    );
+
+    // Age only the fixture row, without sleeping or contacting a provider.
+    let mut stale: ActiveModel = executing.into();
+    stale.updated_at = Set((chrono::Utc::now() - chrono::Duration::minutes(5)).fixed_offset());
+    let stale = stale.update(db).await.unwrap();
+    let response = rest_router_with_host(&selected, tenant_context(tenant_id), allowed.clone())
+        .oneshot(post())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(journal.get(tenant_id, operation_id).await.unwrap(), stale);
+    {
+        let calls = refused.1.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0.actor.id, user_id.to_string());
+        assert_eq!(calls[0].0.tenant_id, tenant_id.to_string());
+        assert_eq!(calls[0].0.correlation_id, "operator-quarantine");
+        assert_eq!(calls[0].1.limit, 1);
+        assert_eq!(calls[0].1.stale_after_seconds, 60);
+    }
+    assert_eq!(
+        count(native_router().oneshot(post()).await.unwrap()).await,
+        1
+    );
+    let quarantined = journal.get(tenant_id, operation_id).await.unwrap();
+    assert_eq!(quarantined.status, "reconciliation_required");
+    assert_eq!(quarantined.idempotency_key, stale.idempotency_key);
+    assert_eq!(quarantined.request_payload, stale.request_payload);
+    assert!(
+        journal
+            .claim_execution(tenant_id, operation_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        count(native_router().oneshot(post()).await.unwrap()).await,
+        0
+    );
 }
 
 async fn verify_resolution_routing(
@@ -3862,9 +3974,15 @@ async fn verify_resolution_routing(
     assert_eq!(response["provider_result_present"], true);
     assert!(response.get("provider_result").is_none());
     let recorded = journal.get(tenant_id, operation_id).await.unwrap();
-    let response = native().oneshot(post("resolve-failed", &failed)).await.unwrap();
+    let response = native()
+        .oneshot(post("resolve-failed", &failed))
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(journal.get(tenant_id, operation_id).await.unwrap(), recorded);
+    assert_eq!(
+        journal.get(tenant_id, operation_id).await.unwrap(),
+        recorded
+    );
     assert!(recorded.committed_at.is_none());
     assert_eq!(
         FulfillmentService::new(db.clone())
