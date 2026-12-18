@@ -2,8 +2,8 @@ use chrono::Utc;
 use rustok_cart::{CartError, CartService};
 use rustok_core::generate_id;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
-    sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -11,7 +11,9 @@ use uuid::Uuid;
 
 use crate::entities::{checkout_inventory_reservation, checkout_operation};
 
-use super::checkout_operation::{CheckoutOperationStage, CheckoutOperationStatus};
+use super::checkout_operation::{
+    CheckoutExecutionAdmission, CheckoutOperationStage, CheckoutOperationStatus,
+};
 
 const MAX_EXTERNAL_ID_LENGTH: usize = 191;
 const MAX_ERROR_CODE_LENGTH: usize = 100;
@@ -72,6 +74,7 @@ impl CheckoutInventoryReservationJournal {
 
     pub async fn plan(
         &self,
+        lease_owner: &str,
         input: PlanCheckoutInventoryReservation,
     ) -> CheckoutInventoryReservationResult<checkout_inventory_reservation::Model> {
         if input.tenant_id.is_nil()
@@ -97,55 +100,70 @@ impl CheckoutInventoryReservationJournal {
             "CheckoutInventoryReservationJournal::plan entry"
         );
 
-        if let Some(existing) = self
-            .find_by_operation_line(
-                input.tenant_id,
-                input.checkout_operation_id,
-                input.cart_line_item_id,
+        let lease_owner = lease_owner.trim();
+        if lease_owner.is_empty() || lease_owner.chars().count() > 191 {
+            return Err(CheckoutInventoryReservationError::Validation(
+                "checkout execution lease owner is invalid".into(),
+            ));
+        }
+
+        let txn = self.db.begin().await?;
+        // Serialize identity creation with all changes of execution admission.
+        // SQLite lacks SELECT FOR UPDATE: acquire its writer before any read of
+        // this operation. No lease renewal, state transition or event occurs.
+        let query = checkout_operation::Entity::find_by_id(input.checkout_operation_id)
+            .filter(checkout_operation::Column::TenantId.eq(input.tenant_id));
+        let operation = if txn.get_database_backend() == DbBackend::Sqlite {
+            checkout_operation::Entity::update_many()
+                .col_expr(
+                    checkout_operation::Column::UpdatedAt,
+                    Expr::col(checkout_operation::Column::UpdatedAt).into(),
+                )
+                .filter(checkout_operation::Column::Id.eq(input.checkout_operation_id))
+                .filter(checkout_operation::Column::TenantId.eq(input.tenant_id))
+                .exec(&txn)
+                .await?;
+            query.one(&txn).await?
+        } else {
+            query.lock_exclusive().one(&txn).await?
+        }
+        .ok_or_else(|| {
+            CheckoutInventoryReservationError::Conflict(
+                "checkout operation was not found in the requested tenant".into(),
             )
-            .await?
+        })?;
+        require_plan_lease(&operation, lease_owner)?;
+
+        if let Some(existing) = Self::find_by_operation_line_in(
+            &txn,
+            input.tenant_id,
+            input.checkout_operation_id,
+            input.cart_line_item_id,
+        )
+        .await?
         {
             ensure_same_plan(&existing, &input)?;
+            txn.commit().await?;
             return Ok(existing);
         }
 
-        let operation = checkout_operation::Entity::find_by_id(input.checkout_operation_id)
-            .filter(checkout_operation::Column::TenantId.eq(input.tenant_id))
-            .one(&self.db)
-            .await?
-            .ok_or_else(|| {
-                CheckoutInventoryReservationError::Conflict(format!(
-                    "checkout operation {} was not found for tenant {}",
-                    input.checkout_operation_id, input.tenant_id
-                ))
-            })?;
-
-        if terminal_operation_status(operation.status.as_str()) {
-            return Err(CheckoutInventoryReservationError::Conflict(format!(
-                "checkout operation {} is terminal with status `{}`",
-                operation.id, operation.status
-            )));
-        }
-        if operation.stage != CheckoutOperationStage::CartLocked.as_str() {
-            return Err(CheckoutInventoryReservationError::Conflict(format!(
-                "checkout operation {} cannot plan inventory from stage `{}`",
-                operation.id, operation.stage
-            )));
-        }
-
-        let line = CartService::new(self.db.clone())
-            .get_line_item_binding(input.tenant_id, operation.cart_id, input.cart_line_item_id)
-            .await
-            .map_err(|error| match error {
-                CartError::Database(db_err) => CheckoutInventoryReservationError::Database(db_err),
-                other => CheckoutInventoryReservationError::Conflict(other.to_string()),
-            })?
-            .ok_or_else(|| {
-                CheckoutInventoryReservationError::Conflict(format!(
-                    "cart line item {} was not found",
-                    input.cart_line_item_id
-                ))
-            })?;
+        let line = CartService::get_line_item_binding_in_tx(
+            &txn,
+            input.tenant_id,
+            operation.cart_id,
+            input.cart_line_item_id,
+        )
+        .await
+        .map_err(|error| match error {
+            CartError::Database(db_err) => CheckoutInventoryReservationError::Database(db_err),
+            other => CheckoutInventoryReservationError::Conflict(other.to_string()),
+        })?
+        .ok_or_else(|| {
+            CheckoutInventoryReservationError::Conflict(format!(
+                "cart line item {} was not found",
+                input.cart_line_item_id
+            ))
+        })?;
         if line.cart_id != operation.cart_id {
             return Err(CheckoutInventoryReservationError::Conflict(format!(
                 "cart line item {} does not belong to checkout cart {}",
@@ -165,11 +183,12 @@ impl CheckoutInventoryReservationJournal {
             )));
         }
 
+        require_plan_lease(&operation, lease_owner)?;
         let reservation_id = generate_id();
         let external_id =
             checkout_reservation_external_id(input.checkout_operation_id, input.cart_line_item_id)?;
         let now = Utc::now();
-        let insert = checkout_inventory_reservation::ActiveModel {
+        let model = checkout_inventory_reservation::ActiveModel {
             reservation_id: Set(reservation_id),
             tenant_id: Set(input.tenant_id),
             checkout_operation_id: Set(input.checkout_operation_id),
@@ -189,26 +208,10 @@ impl CheckoutInventoryReservationJournal {
             released_at: Set(None),
             consumed_at: Set(None),
         }
-        .insert(&self.db)
-        .await;
-
-        match insert {
-            Ok(model) => Ok(model),
-            Err(insert_error) => {
-                if let Some(existing) = self
-                    .find_by_operation_line(
-                        input.tenant_id,
-                        input.checkout_operation_id,
-                        input.cart_line_item_id,
-                    )
-                    .await?
-                {
-                    ensure_same_plan(&existing, &input)?;
-                    return Ok(existing);
-                }
-                Err(insert_error.into())
-            }
-        }
+        .insert(&txn)
+        .await?;
+        txn.commit().await?;
+        Ok(model)
     }
 
     pub async fn get(
@@ -234,6 +237,21 @@ impl CheckoutInventoryReservationJournal {
         checkout_operation_id: Uuid,
         cart_line_item_id: Uuid,
     ) -> CheckoutInventoryReservationResult<Option<checkout_inventory_reservation::Model>> {
+        Self::find_by_operation_line_in(
+            &self.db,
+            tenant_id,
+            checkout_operation_id,
+            cart_line_item_id,
+        )
+        .await
+    }
+
+    async fn find_by_operation_line_in<C: ConnectionTrait>(
+        db: &C,
+        tenant_id: Uuid,
+        checkout_operation_id: Uuid,
+        cart_line_item_id: Uuid,
+    ) -> CheckoutInventoryReservationResult<Option<checkout_inventory_reservation::Model>> {
         if tenant_id.is_nil() || checkout_operation_id.is_nil() || cart_line_item_id.is_nil() {
             return Ok(None);
         }
@@ -244,7 +262,7 @@ impl CheckoutInventoryReservationJournal {
                     .eq(checkout_operation_id),
             )
             .filter(checkout_inventory_reservation::Column::CartLineItemId.eq(cart_line_item_id))
-            .one(&self.db)
+            .one(db)
             .await
             .map_err(Into::into)
     }
@@ -544,13 +562,23 @@ fn invalid_transition(
     ))
 }
 
-fn terminal_operation_status(status: &str) -> bool {
-    matches!(
-        status,
-        value if value == CheckoutOperationStatus::Completed.as_str()
-            || value == CheckoutOperationStatus::Compensated.as_str()
-            || value == CheckoutOperationStatus::Failed.as_str()
-    )
+fn require_plan_lease(
+    operation: &checkout_operation::Model,
+    lease_owner: &str,
+) -> CheckoutInventoryReservationResult<()> {
+    if operation.status != CheckoutOperationStatus::Executing.as_str()
+        || operation.stage != CheckoutOperationStage::CartLocked.as_str()
+        || operation.execution_admission != CheckoutExecutionAdmission::Open.as_str()
+        || operation.lease_owner.as_deref() != Some(lease_owner)
+        || !operation
+            .lease_expires_at
+            .is_some_and(|expires| expires > Utc::now())
+    {
+        return Err(CheckoutInventoryReservationError::Conflict(
+            "checkout inventory planning requires the current execution lease".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn normalize_bounded(
@@ -588,22 +616,6 @@ mod tests {
     }
 
     #[test]
-    fn terminal_checkout_statuses_are_not_plannable() {
-        assert!(terminal_operation_status(
-            CheckoutOperationStatus::Completed.as_str()
-        ));
-        assert!(terminal_operation_status(
-            CheckoutOperationStatus::Compensated.as_str()
-        ));
-        assert!(terminal_operation_status(
-            CheckoutOperationStatus::Failed.as_str()
-        ));
-        assert!(!terminal_operation_status(
-            CheckoutOperationStatus::Executing.as_str()
-        ));
-    }
-
-    #[test]
     fn bounded_error_values_reject_empty_and_oversized_input() {
         assert!(normalize_bounded("  ".to_string(), "code", 10).is_err());
         assert!(normalize_bounded("01234567890".to_string(), "code", 10).is_err());
@@ -628,7 +640,7 @@ mod tests {
             quantity: 1,
         };
         assert!(matches!(
-            journal.plan(plan_nil_tenant).await,
+            journal.plan("worker", plan_nil_tenant).await,
             Err(CheckoutInventoryReservationError::Validation(_))
         ));
 
@@ -640,7 +652,7 @@ mod tests {
             quantity: 1,
         };
         assert!(matches!(
-            journal.plan(plan_nil_operation).await,
+            journal.plan("worker", plan_nil_operation).await,
             Err(CheckoutInventoryReservationError::Validation(_))
         ));
 
@@ -652,7 +664,7 @@ mod tests {
             quantity: 1,
         };
         assert!(matches!(
-            journal.plan(plan_nil_cart_line).await,
+            journal.plan("worker", plan_nil_cart_line).await,
             Err(CheckoutInventoryReservationError::Validation(_))
         ));
 
@@ -664,7 +676,7 @@ mod tests {
             quantity: 1,
         };
         assert!(matches!(
-            journal.plan(plan_nil_variant).await,
+            journal.plan("worker", plan_nil_variant).await,
             Err(CheckoutInventoryReservationError::Validation(_))
         ));
     }

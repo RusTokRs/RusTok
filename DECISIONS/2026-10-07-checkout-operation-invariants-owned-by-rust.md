@@ -512,3 +512,16 @@ increase(rustok_checkout_reconciliation_actions_total{result=~"payment_owner|sto
 The attempt cap itself is state, not a metric: it is enforced by `MAX_CHECKOUT_COMPENSATION_ATTEMPTS`,
 reported by the sweep (`exhausted`), and visible on the operation row
 (`last_error_code = checkout.compensation_attempts_exhausted`).
+
+
+### Inventory planning and the execution lease
+
+Creation and replay of a Commerce checkout reservation identity are serialized
+with the checkout operation's admission transition. The operation must still
+be executing at `cart_locked`, open for execution, and owned by the caller's
+unexpired lease while the journal identity is committed. The Cart owner reads
+the line binding in that same local transaction. The transaction never spans a
+public Inventory call. Compensation sees every earlier committed plan, and a
+stale planner cannot add one after settlement begins. A committed plan alone
+does not prove whether the Inventory call happened; absence at the Inventory
+owner is still not authorization to reopen the Cart.

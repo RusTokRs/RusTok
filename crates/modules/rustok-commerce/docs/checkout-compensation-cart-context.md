@@ -30,6 +30,13 @@ the mounted compensation integration tests exercise the current contract.
 
 ### Inventory reservation without a checkpoint
 
+An executing worker can create or replay a journaled reservation only under its
+current, unexpired checkout lease. Commerce locks the checkout operation while
+it reads the Cart-owned line binding and commits the reservation identity. If
+compensation closes execution first, a stale worker cannot add a reservation
+after compensation has enumerated the checkout's holds. The lock is released
+before calling Inventory; this does not revoke a request already sent.
+
 A planned reservation carries the stable Inventory identity, but its status
 does not prove that the Inventory transaction failed to commit. Compensation
 asks the selected owner to release that exact identity on the expected variant.
@@ -53,6 +60,10 @@ the lease expires, and forces a Cart write failure. The checkout remains
 retryable with the guest Cart locked and no closed-admission event. The sweep
 then releases Cart and publishes exactly one closed-admission event, without a
 second Payment cancellation or weakening the buyer's guest-token requirement.
+The PostgreSQL fixture races a stale planner against a separate transaction
+that closes execution. Planning waits for that transaction, then refuses to
+create an identity. Mounted compensation closes checkout and unlocks Cart
+without leaving a new journal row behind.
 The PostgreSQL fixture also reserves real stock on a physical Cart line through
 the Inventory owner, before adoption by Order. Inventory releases the recorded
 checkout reservation before the failed Cart settlement; the retry preserves

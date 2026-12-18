@@ -142,13 +142,16 @@ impl CheckoutInventoryReservationExecutor {
             };
             let planned = self
                 .reservation_journal
-                .plan(PlanCheckoutInventoryReservation {
-                    tenant_id,
-                    checkout_operation_id: operation_id,
-                    cart_line_item_id: line.id,
-                    variant_id,
-                    quantity: line.quantity,
-                })
+                .plan(
+                    &lease_owner,
+                    PlanCheckoutInventoryReservation {
+                        tenant_id,
+                        checkout_operation_id: operation_id,
+                        cart_line_item_id: line.id,
+                        variant_id,
+                        quantity: line.quantity,
+                    },
+                )
                 .await?;
 
             match planned.status.as_str() {

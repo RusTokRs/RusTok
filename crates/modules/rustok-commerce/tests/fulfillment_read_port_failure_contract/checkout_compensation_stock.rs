@@ -5,7 +5,10 @@ use rustok_commerce::services::{
 use rustok_inventory::entities::{
     inventory_item, inventory_level, reservation_item, stock_location,
 };
-use rustok_inventory_ports::InventoryIdentityReservationRequest;
+use rustok_inventory_ports::{
+    InventoryIdentityReservationRequest, InventoryIdentityReservationSnapshot,
+    InventoryReservationIdentityPort,
+};
 use rustok_product::entities::{product, product_variant};
 use sea_orm::{ColumnTrait, QueryFilter, Schema};
 use sea_orm_migration::SchemaManager;
@@ -21,6 +24,7 @@ pub(super) enum StockPhase {
     Confirmed,
     CommitWithoutCheckpoint,
     NeverStarted,
+    BeforePlanning,
     MismatchedVariant,
     MismatchedConfirmedVariant,
 }
@@ -164,13 +168,16 @@ impl StockFixture {
         let operation = fixture.operation.id;
         let journal = CheckoutInventoryReservationJournal::new(db.clone());
         let plan = journal
-            .plan(PlanCheckoutInventoryReservation {
-                tenant_id: tenant,
-                checkout_operation_id: operation,
-                cart_line_item_id: line,
-                variant_id: self.variant,
-                quantity: CHECKOUT_QUANTITY,
-            })
+            .plan(
+                super::STOCK_EXECUTOR_LEASE,
+                PlanCheckoutInventoryReservation {
+                    tenant_id: tenant,
+                    checkout_operation_id: operation,
+                    cart_line_item_id: line,
+                    variant_id: self.variant,
+                    quantity: CHECKOUT_QUANTITY,
+                },
+            )
             .await
             .unwrap();
         let port = rustok_inventory::in_process_inventory_reservation_identity_port(
@@ -188,25 +195,13 @@ impl StockFixture {
             .with_deadline(std::time::Duration::from_secs(5))
         };
         if phase != StockPhase::NeverStarted {
-            let receipt = port
-                .reserve_inventory_by_identity(
-                    context(&plan.external_id).with_causation_id(operation.to_string()),
-                    InventoryIdentityReservationRequest {
-                        reservation_id: plan.reservation_id,
-                        external_id: plan.external_id.clone(),
-                        variant_id: self.variant,
-                        quantity: CHECKOUT_QUANTITY,
-                        line_item_id: Some(line),
-                        metadata: json!({
-                            "source": "checkout_operation",
-                            "checkout_operation_id": operation,
-                            "cart_id": fixture.operation.cart_id,
-                            "cart_line_item_id": line,
-                        }),
-                    },
-                )
-                .await
-                .unwrap();
+            let receipt = reserve_checkout_identity(
+                port.as_ref(),
+                context(&plan.external_id),
+                fixture,
+                &plan,
+            )
+            .await;
             if phase.checkpointed() {
                 let recorded = journal
                     .mark_reserved(tenant, plan.reservation_id, receipt.location_id)
@@ -266,6 +261,33 @@ impl StockFixture {
     }
 }
 
+async fn reserve_checkout_identity(
+    port: &dyn InventoryReservationIdentityPort,
+    context: PortContext,
+    fixture: &CompensationFixture,
+    plan: &rustok_commerce::entities::checkout_inventory_reservation::Model,
+) -> InventoryIdentityReservationSnapshot {
+    port.reserve_inventory_by_identity(
+        context.with_causation_id(plan.checkout_operation_id.to_string()),
+        InventoryIdentityReservationRequest {
+            reservation_id: plan.reservation_id,
+            external_id: plan.external_id.clone(),
+            variant_id: plan.variant_id,
+            quantity: plan.quantity,
+            line_item_id: Some(plan.cart_line_item_id),
+            metadata: json!({
+                "source": "checkout_operation",
+                "checkout_operation_id": plan.checkout_operation_id,
+                "cart_id": fixture.operation.cart_id,
+                "cart_line_item_id": plan.cart_line_item_id,
+            }),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+#[derive(Clone)]
 pub(super) struct StockRecoveryProof {
     level: Uuid,
     reservation: Uuid,
@@ -276,6 +298,34 @@ pub(super) struct StockRecoveryProof {
 impl StockRecoveryProof {
     pub(super) async fn assert(&self, fixture: &CompensationFixture, released: bool) {
         self.assert_state(fixture, released, released).await;
+    }
+
+    pub(super) async fn deliver_in_flight_reserve(&self, fixture: &CompensationFixture) -> Self {
+        let db = &fixture.db;
+        let tenant = fixture.operation.tenant_id;
+        let plan = CheckoutInventoryReservationJournal::new(db.clone())
+            .get(tenant, self.reservation)
+            .await
+            .unwrap();
+        assert_eq!(plan.status, "planned");
+        let context = PortContext::new(
+            tenant.to_string(),
+            rustok_api::PortActor::user(fixture.actor.to_string()),
+            "en",
+            "late-checkout-reservation-test",
+        )
+        .with_idempotency_key(plan.external_id.clone())
+        .with_deadline(std::time::Duration::from_secs(5));
+        let port = rustok_inventory::in_process_inventory_reservation_identity_port(
+            db.clone(),
+            support::outbox_event_bus(db),
+        );
+        let receipt = reserve_checkout_identity(port.as_ref(), context, fixture, &plan).await;
+        assert_eq!(receipt.reservation_id, self.reservation);
+        Self {
+            phase: StockPhase::CommitWithoutCheckpoint,
+            ..self.clone()
+        }
     }
 
     pub(super) async fn assert_uncheckpointed_release(&self, fixture: &CompensationFixture) {

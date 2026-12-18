@@ -14,8 +14,8 @@ pub use types::{
 use chrono::Utc;
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
+    Set, TransactionTrait,
 };
 use std::{collections::BTreeSet, sync::Arc};
 use tracing::instrument;
@@ -184,9 +184,9 @@ impl CartService {
         })
     }
 
-    /// Reads the variant/quantity binding for one line item scoped to a tenant-owned cart.
-    pub async fn get_line_item_binding(
-        &self,
+    /// Reads a tenant-owned Cart line binding in the caller's embedded checkout transaction.
+    pub async fn get_line_item_binding_in_tx(
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         cart_id: Uuid,
         line_item_id: Uuid,
@@ -196,10 +196,10 @@ impl CartService {
                 "tenant_id, cart_id, and line_item_id must not be nil UUIDs".to_string(),
             ));
         }
-        let cart = load_cart(&self.db, tenant_id, cart_id).await?;
+        let cart = load_cart_in_tx(txn, tenant_id, cart_id).await?;
         let line = entities::cart_line_item::Entity::find_by_id(line_item_id)
             .filter(entities::cart_line_item::Column::CartId.eq(cart.id))
-            .one(&self.db)
+            .one(txn)
             .await?;
         Ok(line.map(|line| crate::dto::CartLineItemBindingSnapshot {
             id: line.id,
