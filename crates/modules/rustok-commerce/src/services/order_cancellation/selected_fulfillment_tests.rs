@@ -97,60 +97,44 @@ fn ctx(tenant: Uuid) -> PortContext {
     .with_idempotency_key("cancel-order")
     .with_deadline(std::time::Duration::from_secs(30))
 }
-async fn service() -> OrderCancellationOrchestrator {
+async fn service(reads: Arc<dyn FulfillmentReadPort>) -> OrderCancellationOrchestrator {
+    let db = sea_orm::Database::connect("sqlite::memory:")
+        .await
+        .expect("no native F tables");
+    let commands = rustok_fulfillment::FulfillmentAdminCommandRuntime::in_process(
+        db.clone(),
+        rustok_fulfillment::providers::FulfillmentProviderRegistry::new(),
+    )
+    .command_port();
     OrderCancellationOrchestrator::new(
-        sea_orm::Database::connect("sqlite::memory:")
-            .await
-            .expect("no native F tables"),
+        db,
         rustok_test_utils::mock_transactional_event_bus(),
+        reads,
+        commands,
     )
 }
+
 async fn read(
     pages: Vec<(u64, Vec<FulfillmentResponse>)>,
     tenant: Uuid,
     order: Uuid,
 ) -> Result<Vec<FulfillmentResponse>, PortError> {
-    let pages: Arc<dyn FulfillmentReadPort> = Arc::new(Pages {
+    let pages = Arc::new(Pages {
         pages,
         requests: Mutex::new(vec![]),
     });
-    service()
+    service(pages)
         .await
-        .read_fulfillments(&pages, &ctx(tenant), tenant, order)
+        .read_fulfillments(&ctx(tenant), tenant, order)
         .await
 }
 
 #[tokio::test]
-async fn incomplete_selected_pair_refuses_instead_of_reading_native_fulfillment_tables() {
-    let service = service().await;
-    let commands = FulfillmentAdminCommandRuntime::in_process(
-        service.db.clone(),
-        FulfillmentProviderRegistry::new(),
-    )
-    .command_port();
-    let error = service
-        .clone()
-        .with_fulfillment_admin_command_port(commands)
-        .fulfillment_ports()
-        .err()
-        .expect("reader missing");
-    assert_eq!(error.code, "order_cancellation.fulfillment_reads_missing");
-    assert!(!error.retryable);
-    let pages = Arc::new(Pages {
-        pages: vec![(0, vec![])],
-        requests: Mutex::new(vec![]),
-    });
-    let error = service
-        .with_fulfillment_read_port(pages.clone())
-        .fulfillment_ports()
-        .err()
-        .expect("writer missing");
-    assert_eq!(
-        error.code,
-        "order_cancellation.fulfillment_commands_missing"
-    );
-    assert!(!error.retryable);
-    assert!(pages.requests.lock().expect("requests").is_empty());
+async fn selected_read_refusal_is_returned_without_a_native_scan() {
+    let error = read(vec![], Uuid::new_v4(), Uuid::new_v4())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "fixture.extra_page");
 }
 
 #[tokio::test]
@@ -250,11 +234,10 @@ async fn complete_selected_pages_preserve_real_context_and_include_the_last_page
         ],
         requests: Mutex::new(vec![]),
     });
-    let port: Arc<dyn FulfillmentReadPort> = pages.clone();
     let context = ctx(tenant);
-    let result = service()
+    let result = service(pages.clone())
         .await
-        .read_fulfillments(&port, &context, tenant, order)
+        .read_fulfillments(&context, tenant, order)
         .await
         .expect("complete bounded page set");
     assert_eq!(result.len(), 101);

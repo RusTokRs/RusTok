@@ -651,33 +651,23 @@ pub(crate) fn order_admin_command_runtime_from_context(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> OrderAdminCommandRuntime {
-    let fulfillment_provider_registry = ctx
+    let reads = ctx
         .data_opt::<CommerceGraphqlRuntimeData>()
-        .map(CommerceGraphqlRuntimeData::fulfillment_provider_registry)
-        .unwrap_or_else(FulfillmentProviderRegistry::with_manual_provider);
-    // Admin cancellation must unwind fulfillments and payments, not only flip the status.
-    let cancellation_orchestrator =
-        crate::OrderCancellationOrchestrator::new(db.clone(), event_bus.clone())
-            .with_payment_provider_registry(payment_provider_registry_from_context(ctx))
-            .with_fulfillment_provider_registry(fulfillment_provider_registry)
-            .with_fulfillment_read_port(
-                ctx.data_opt::<CommerceGraphqlRuntimeData>()
-                    .map(|runtime| {
-                        runtime
-                            .fulfillment_lifecycle_read_runtime()
-                            .fulfillment_read_port()
-                    })
-                    .or_else(|| {
-                        ctx.data_opt::<CommerceFulfillmentLifecycleReadRuntime>()
-                            .map(|runtime| runtime.fulfillment_read_port())
-                    })
-                    .unwrap_or_else(|| {
-                        rustok_fulfillment::in_process_fulfillment_read_port(db.clone())
-                    }),
-            )
-            .with_fulfillment_admin_command_port(
-                fulfillment_command_runtime_from_context(ctx, db.clone()).lifecycle_command_port(),
-            );
+        .map(|runtime| runtime.fulfillment_lifecycle_read_runtime().fulfillment_read_port())
+        .or_else(|| {
+            ctx.data_opt::<CommerceFulfillmentLifecycleReadRuntime>()
+                .map(|runtime| runtime.fulfillment_read_port())
+        })
+        .unwrap_or_else(|| rustok_fulfillment::in_process_fulfillment_read_port(db.clone()));
+    let commands =
+        fulfillment_command_runtime_from_context(ctx, db.clone()).lifecycle_command_port();
+    let cancellation_orchestrator = crate::OrderCancellationOrchestrator::new(
+        db.clone(),
+        event_bus.clone(),
+        reads,
+        commands,
+    )
+    .with_payment_provider_registry(payment_provider_registry_from_context(ctx));
     crate::orchestrated_order_admin_command_runtime(
         ctx.data_opt::<CommerceGraphqlRuntimeData>()
             .map(CommerceGraphqlRuntimeData::order_admin_command_runtime)

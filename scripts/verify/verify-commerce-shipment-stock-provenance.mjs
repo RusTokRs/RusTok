@@ -434,8 +434,8 @@ export function verifyCommerceShipmentStockProvenance({
   );
 
   for (const marker of [
-    "order_cancellation.fulfillment_reads_missing",
-    "order_cancellation.fulfillment_commands_missing",
+    "fulfillment_reads: Arc<dyn FulfillmentReadPort>",
+    "fulfillment_commands: Arc<dyn FulfillmentAdminCommandPort>",
     "expected_total.get_or_insert(response.total)",
     "response.total != total",
     "remaining.min(PAGE_SIZE)",
@@ -444,11 +444,8 @@ export function verifyCommerceShipmentStockProvenance({
     ".cancel_pending_fulfillment(",
   ])
     require(sources.cancellation, marker, "bounded complete selected cancellation");
-  forbid(
-    body(sources.cancellation, "read_fulfillments"),
-    "in_process_fulfillment_read_port",
-    "incomplete selection cannot fall back to native reads",
-  );
+  for (const marker of ["in_process_fulfillment_read_port", "FulfillmentAdminCommandRuntime", ".cancel_fulfillment("])
+    forbid(sources.cancellation, marker, "cancellation cannot substitute a native owner or full cancellation");
   for (const operation of ["ship", "deliver", "reopen", "reship", "cancel"]) {
     require(body(
       sources.graphql,

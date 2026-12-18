@@ -813,7 +813,19 @@ async fn mounted_checkout_cancellation(completed: bool) {
 
     let mut context = stock.context();
     context.actor = PortActor::user(actor_id.to_string());
-    let orchestrator = OrderCancellationOrchestrator::new(stock.db.clone(), events.clone());
+    let db = &stock.db;
+    let commands = rustok_commerce::fulfillment_admin_command_runtime(
+        db.clone(),
+        events.clone(),
+        rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
+        rustok_order::in_process_order_read_port(db.clone(), events.clone()),
+    ).command_port();
+    let orchestrator = OrderCancellationOrchestrator::new(
+        db.clone(),
+        events.clone(),
+        rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+        commands,
+    );
     let cancel = || {
         orchestrator.cancel(
             context.clone(),

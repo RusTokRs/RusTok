@@ -1,7 +1,6 @@
 //! Order cancellation orchestration (`DECISIONS/2026-10-21-order-cancellation-orchestration.md`).
 //!
-//! Written without a Rust toolchain available; run with
-//! `cargo test -p rustok-commerce --test order_cancellation_test` before relying on it.
+//! Run with `cargo test -p rustok-commerce --test order_cancellation_test`.
 
 use std::time::Duration;
 
@@ -28,6 +27,23 @@ async fn setup() -> (DatabaseConnection, Uuid, Uuid) {
     let db = Database::connect("sqlite::memory:").await.unwrap();
     support::ensure_commerce_schema(&db).await;
     (db, Uuid::new_v4(), Uuid::new_v4())
+}
+
+fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrator {
+    let events = mock_transactional_event_bus();
+    let commands = rustok_commerce::fulfillment_admin_command_runtime(
+        db.clone(),
+        events.clone(),
+        rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
+        rustok_order::in_process_order_read_port(db.clone(), events.clone()),
+    )
+    .command_port();
+    OrderCancellationOrchestrator::new(
+        db.clone(),
+        events,
+        rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+        commands,
+    )
 }
 
 async fn create_order(db: &DatabaseConnection, tenant_id: Uuid, actor_id: Uuid) -> OrderResponse {
@@ -135,8 +151,7 @@ fn request(order_id: Uuid) -> CancelOrderRequest {
 async fn cancelling_a_plain_order_is_idempotent() {
     let (db, tenant_id, actor_id) = setup().await;
     let order = create_order(&db, tenant_id, actor_id).await;
-    let orchestrator =
-        OrderCancellationOrchestrator::new(db.clone(), mock_transactional_event_bus());
+    let orchestrator = embedded_orchestrator(&db);
 
     let first = orchestrator
         .cancel(context(tenant_id, actor_id, "cancel-1"), request(order.id))
@@ -156,8 +171,7 @@ async fn cancelling_voids_an_authorized_collection() {
     let (db, tenant_id, actor_id) = setup().await;
     let order = create_order(&db, tenant_id, actor_id).await;
     let collection = create_collection(&db, tenant_id, &order, false).await;
-    let orchestrator =
-        OrderCancellationOrchestrator::new(db.clone(), mock_transactional_event_bus());
+    let orchestrator = embedded_orchestrator(&db);
 
     let cancelled = orchestrator
         .cancel(
@@ -180,8 +194,7 @@ async fn cancelling_refunds_a_captured_collection_in_full_once() {
     let (db, tenant_id, actor_id) = setup().await;
     let order = create_order(&db, tenant_id, actor_id).await;
     let collection = create_collection(&db, tenant_id, &order, true).await;
-    let orchestrator =
-        OrderCancellationOrchestrator::new(db.clone(), mock_transactional_event_bus());
+    let orchestrator = embedded_orchestrator(&db);
 
     orchestrator
         .cancel(
@@ -211,8 +224,7 @@ async fn cancelling_refunds_a_captured_collection_in_full_once() {
 async fn cancel_requires_write_semantics() {
     let (db, tenant_id, actor_id) = setup().await;
     let order = create_order(&db, tenant_id, actor_id).await;
-    let orchestrator =
-        OrderCancellationOrchestrator::new(db.clone(), mock_transactional_event_bus());
+    let orchestrator = embedded_orchestrator(&db);
 
     let context = PortContext::new(
         tenant_id.to_string(),
@@ -225,5 +237,153 @@ async fn cancel_requires_write_semantics() {
             .cancel(context, request(order.id))
             .await
             .is_err()
+    );
+}
+
+#[derive(Default)]
+struct RejectPendingCancellation(
+    std::sync::Mutex<
+        Vec<(
+            PortContext,
+            rustok_fulfillment::CancelAdminFulfillmentRequest,
+        )>,
+    >,
+);
+
+#[async_trait::async_trait]
+impl rustok_fulfillment::FulfillmentAdminCommandPort for RejectPendingCancellation {
+    async fn ship_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::ShipAdminFulfillmentRequest,
+    ) -> Result<rustok_fulfillment::FulfillmentResponse, rustok_api::PortError> {
+        panic!("order cancellation must not ship")
+    }
+
+    async fn deliver_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::DeliverAdminFulfillmentRequest,
+    ) -> Result<rustok_fulfillment::FulfillmentResponse, rustok_api::PortError> {
+        panic!("order cancellation must not deliver")
+    }
+
+    async fn reopen_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::ReopenAdminFulfillmentRequest,
+    ) -> Result<rustok_fulfillment::FulfillmentResponse, rustok_api::PortError> {
+        panic!("order cancellation must not reopen")
+    }
+
+    async fn reship_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::ReshipAdminFulfillmentRequest,
+    ) -> Result<rustok_fulfillment::FulfillmentResponse, rustok_api::PortError> {
+        panic!("order cancellation must not reship")
+    }
+
+    async fn cancel_fulfillment(
+        &self,
+        _: PortContext,
+        _: rustok_fulfillment::CancelAdminFulfillmentRequest,
+    ) -> Result<rustok_fulfillment::FulfillmentResponse, rustok_api::PortError> {
+        panic!("full cancellation must never substitute for pending-only cancellation")
+    }
+
+    async fn cancel_pending_fulfillment(
+        &self,
+        context: PortContext,
+        request: rustok_fulfillment::CancelAdminFulfillmentRequest,
+    ) -> Result<rustok_fulfillment::FulfillmentResponse, rustok_api::PortError> {
+        self.0.lock().unwrap().push((context, request));
+        Err(rustok_api::PortError::conflict(
+            "fixture.fulfillment_no_longer_pending",
+            "the selected fulfillment owner refused cancellation",
+        ))
+    }
+}
+
+#[tokio::test]
+async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_payment_unchanged() {
+    use rustok_fulfillment::{
+        FulfillmentService,
+        dto::{CreateFulfillmentInput, CreateFulfillmentItemInput},
+    };
+
+    let (db, tenant, actor) = setup().await;
+    let order = create_order(&db, tenant, actor).await;
+    let collection = create_collection(&db, tenant, &order, false).await;
+    let fulfillments = FulfillmentService::new(db.clone());
+    let fulfillment = fulfillments
+        .create_fulfillment(
+            tenant,
+            CreateFulfillmentInput {
+                order_id: order.id,
+                shipping_option_id: None,
+                customer_id: order.customer_id,
+                carrier: None,
+                tracking_number: None,
+                items: Some(vec![CreateFulfillmentItemInput {
+                    order_line_item_id: order.line_items[0].id,
+                    quantity: 1,
+                    metadata: serde_json::json!({}),
+                }]),
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let selected = std::sync::Arc::new(RejectPendingCancellation::default());
+    let orchestrator = OrderCancellationOrchestrator::new(
+        db.clone(),
+        mock_transactional_event_bus(),
+        rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+        selected.clone(),
+    );
+    let intent = context(tenant, actor, "user-cancel");
+    let refusal = orchestrator
+        .cancel(intent.clone(), request(order.id))
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.code, "fixture.fulfillment_no_longer_pending");
+    {
+        let calls = selected.0.lock().unwrap();
+        let [(actual, request)] = calls.as_slice() else {
+            panic!("expected exactly one pending-only command");
+        };
+        assert_eq!(request.fulfillment_id, fulfillment.id);
+        assert_eq!(
+            *actual,
+            intent.with_idempotency_key(format!(
+                "order-cancellation:{}:fulfillment:{}:cancel",
+                order.id, fulfillment.id
+            ))
+        );
+    }
+    assert_eq!(
+        OrderService::new(db.clone(), mock_transactional_event_bus())
+            .get_order(tenant, order.id)
+            .await
+            .unwrap()
+            .status,
+        order.status
+    );
+    assert_eq!(
+        fulfillments
+            .get_fulfillment(tenant, fulfillment.id)
+            .await
+            .unwrap()
+            .status,
+        "pending"
+    );
+    assert_eq!(
+        PaymentService::new(db)
+            .get_collection(tenant, collection.id)
+            .await
+            .unwrap()
+            .status,
+        collection.status
     );
 }

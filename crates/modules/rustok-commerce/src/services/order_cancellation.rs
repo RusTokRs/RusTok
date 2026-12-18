@@ -23,9 +23,8 @@ use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
-use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{
-    CancelAdminFulfillmentRequest, FulfillmentAdminCommandPort, FulfillmentAdminCommandRuntime,
+    CancelAdminFulfillmentRequest, FulfillmentAdminCommandPort,
     FulfillmentReadPort, FulfillmentStatusKind, ListFulfillmentProjectionsRequest,
 };
 use rustok_order::{
@@ -210,46 +209,30 @@ pub struct OrderCancellationOrchestrator {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     payment_provider_registry: PaymentProviderRegistry,
-    fulfillment_provider_registry: FulfillmentProviderRegistry,
-    fulfillment_reads: Option<Arc<dyn FulfillmentReadPort>>,
-    fulfillment_commands: Option<Arc<dyn FulfillmentAdminCommandPort>>,
+    fulfillment_reads: Arc<dyn FulfillmentReadPort>,
+    fulfillment_commands: Arc<dyn FulfillmentAdminCommandPort>,
 }
 
 impl OrderCancellationOrchestrator {
-    pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+    /// Both Fulfillment ports are selected by the caller. Commerce never constructs a
+    /// native Fulfillment runtime during cancellation.
+    pub fn new(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        fulfillment_reads: Arc<dyn FulfillmentReadPort>,
+        fulfillment_commands: Arc<dyn FulfillmentAdminCommandPort>,
+    ) -> Self {
         Self {
             db,
             event_bus,
             payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
-            fulfillment_provider_registry: FulfillmentProviderRegistry::with_manual_provider(),
-            fulfillment_reads: None,
-            fulfillment_commands: None,
+            fulfillment_reads,
+            fulfillment_commands,
         }
     }
 
     pub fn with_payment_provider_registry(mut self, registry: PaymentProviderRegistry) -> Self {
         self.payment_provider_registry = registry;
-        self
-    }
-
-    pub fn with_fulfillment_provider_registry(
-        mut self,
-        registry: FulfillmentProviderRegistry,
-    ) -> Self {
-        self.fulfillment_provider_registry = registry;
-        self
-    }
-
-    /// Selected read failures/capability gaps never fall back to native storage or full cancel.
-    pub fn with_fulfillment_read_port(mut self, reads: Arc<dyn FulfillmentReadPort>) -> Self {
-        self.fulfillment_reads = Some(reads);
-        self
-    }
-    pub fn with_fulfillment_admin_command_port(
-        mut self,
-        commands: Arc<dyn FulfillmentAdminCommandPort>,
-    ) -> Self {
-        self.fulfillment_commands = Some(commands);
         self
     }
 
@@ -308,9 +291,8 @@ impl OrderCancellationOrchestrator {
                 return Err(error);
             }
         };
-        let (reads, commands) = self.fulfillment_ports()?;
         let fulfillments = self
-            .read_fulfillments(&reads, &context, tenant_id, order_id)
+            .read_fulfillments(&context, tenant_id, order_id)
             .await?;
         let fulfillment_ids = plan_fulfillment_cancellation(&fulfillments)
             .map_err(CancellationBlock::into_port_error)?;
@@ -334,7 +316,7 @@ impl OrderCancellationOrchestrator {
             plan_payment_cancellation(&collections).map_err(CancellationBlock::into_port_error)?;
 
         // Phase 2: effects, safest first. Money moves last, right before the order status flips.
-        self.cancel_fulfillments(&commands, &context, &request, &fulfillment_ids)
+        self.cancel_fulfillments(&context, &request, &fulfillment_ids)
             .await?;
         self.unwind_payments(tenant_id, order_id, &request, &payment_actions)
             .await?;
@@ -374,41 +356,8 @@ impl OrderCancellationOrchestrator {
         }
     }
 
-    fn fulfillment_ports(
-        &self,
-    ) -> Result<
-        (
-            Arc<dyn FulfillmentReadPort>,
-            Arc<dyn FulfillmentAdminCommandPort>,
-        ),
-        PortError,
-    > {
-        match (&self.fulfillment_reads, &self.fulfillment_commands) {
-            (Some(reads), Some(commands)) => Ok((reads.clone(), commands.clone())),
-            (None, None) => Ok((
-                rustok_fulfillment::in_process_fulfillment_read_port(self.db.clone()),
-                FulfillmentAdminCommandRuntime::in_process(
-                    self.db.clone(),
-                    self.fulfillment_provider_registry.clone(),
-                )
-                .command_port(),
-            )),
-            (None, Some(_)) => Err(PortError::unavailable(
-                "order_cancellation.fulfillment_reads_missing",
-                "selected Fulfillment commands require the matching selected reader",
-            )
-            .with_retryable(false)),
-            (Some(_), None) => Err(PortError::unavailable(
-                "order_cancellation.fulfillment_commands_missing",
-                "selected Fulfillment reader requires matching pending-only cancellation commands",
-            )
-            .with_retryable(false)),
-        }
-    }
-
     async fn read_fulfillments(
         &self,
-        reads: &Arc<dyn FulfillmentReadPort>,
         context: &PortContext,
         tenant_id: Uuid,
         order_id: Uuid,
@@ -420,7 +369,8 @@ impl OrderCancellationOrchestrator {
         let mut child_ids = std::collections::BTreeSet::new();
         let mut expected_total = None;
         for page in 1..=MAX_FULFILLMENTS.div_ceil(PAGE_SIZE) {
-            let response = reads
+            let response = self
+                .fulfillment_reads
                 .list_fulfillment_projections(
                     context.clone(),
                     ListFulfillmentProjectionsRequest {
@@ -485,13 +435,12 @@ impl OrderCancellationOrchestrator {
 
     async fn cancel_fulfillments(
         &self,
-        commands: &Arc<dyn FulfillmentAdminCommandPort>,
         context: &PortContext,
         request: &CancelOrderRequest,
         fulfillment_ids: &[Uuid],
     ) -> Result<(), PortError> {
         for fulfillment_id in fulfillment_ids {
-            commands
+            self.fulfillment_commands
                 .cancel_pending_fulfillment(
                     context.clone().with_idempotency_key(format!(
                         "order-cancellation:{}:fulfillment:{}:cancel",

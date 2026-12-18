@@ -224,6 +224,13 @@ historical migration, receipt, buyer DTO or client route changes. The
 verification from unrun tests and unproven Rust/SQL/contention/mounted/remote behavior. Full step-8
 convergence remains open.
 
+## Order cancellation and Fulfillment
+
+`OrderCancellationOrchestrator` requires the selected Fulfillment read and admin
+command ports at construction. A pending-only cancellation refusal is returned
+as-is; Commerce neither substitutes a native owner nor calls full cancellation.
+The refusal stops the order and payment steps.
+
 ## Fulfillment local recovery
 
 Local shipment persistence recovery takes the same host-selected
