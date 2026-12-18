@@ -237,6 +237,12 @@ view before any Fulfillment or Payment mutation. Incomplete or foreign results
 stop the cancellation; there is no native Payment fallback. The existing
 collection void and refund creation keys are preserved across the cutover.
 
+The cancellation saga requires an Order admin runtime constructed by Order's
+embedded factory: the final transition can share a local transaction with the
+Inventory release and Commerce journal. An opaque host Order runtime is refused
+before Fulfillment or Payment effects; Commerce does not call its bare cancel
+command or substitute the embedded owner.
+
 ## Fulfillment local recovery
 
 Local shipment persistence recovery takes the same host-selected

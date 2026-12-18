@@ -95,8 +95,11 @@ repeating the command resumes. A refund that the provider rejected is re-submitt
 ## Migration and cutover
 
 The original saga required no schema change. Runtimes that construct `OrderAdminCommandRuntime` in commerce are wrapped;
-`apps/server` needs no change because the HTTP and GraphQL runtime assembly wraps whatever
-`OrderAdminCommandRuntime` the host injected.
+`apps/server` needs no change because the HTTP and GraphQL runtime assembly wraps the host
+`OrderAdminCommandRuntime`. Cancellation checks Order-owned embedded provenance
+before planning or performing any effects. An opaque custom command port cannot
+provide the shared transaction and receives an unavailable error; it cannot
+fall through to the embedded saga or to the host port's bare cancel command.
 
 ## Alternatives considered
 

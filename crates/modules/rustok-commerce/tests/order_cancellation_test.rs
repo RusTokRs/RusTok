@@ -180,6 +180,68 @@ async fn cancelling_a_plain_order_is_idempotent() {
 }
 
 #[tokio::test]
+async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
+    let (db, tenant_id, actor_id) = setup().await;
+    let order = create_order(&db, tenant_id, actor_id).await;
+    let collection = create_collection(&db, tenant_id, &order, false).await;
+    let events = mock_transactional_event_bus();
+    // Even a port that can act on this local Order is not a trusted embedded
+    // transaction binding when it was selected as an opaque host port.
+    let order_commands = rustok_order::OrderAdminCommandRuntime::new(
+        rustok_order::in_process_order_admin_command_port(db.clone(), events.clone()),
+    );
+    let runtime = rustok_commerce::orchestrated_order_admin_command_runtime(
+        order_commands,
+        embedded_orchestrator(&db),
+    );
+
+    let error = runtime
+        .command_port()
+        .cancel(context(tenant_id, actor_id, "custom-order"), request(order.id))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "order_cancellation.embedded_order_required");
+    assert_eq!(
+        OrderService::new(db.clone(), events)
+            .get_order(tenant_id, order.id)
+            .await
+            .unwrap()
+            .status,
+        order.status
+    );
+    assert_eq!(
+        PaymentService::new(db.clone())
+            .get_collection(tenant_id, collection.id)
+            .await
+            .unwrap()
+            .status,
+        "authorized"
+    );
+
+    let embedded = rustok_commerce::orchestrated_order_admin_command_runtime(
+        rustok_order::OrderAdminCommandRuntime::in_process(
+            db.clone(),
+            mock_transactional_event_bus(),
+        ),
+        embedded_orchestrator(&db),
+    );
+    let cancelled = embedded
+        .command_port()
+        .cancel(context(tenant_id, actor_id, "embedded-order"), request(order.id))
+        .await
+        .unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    assert_eq!(
+        PaymentService::new(db)
+            .get_collection(tenant_id, collection.id)
+            .await
+            .unwrap()
+            .status,
+        "cancelled"
+    );
+}
+
+#[tokio::test]
 async fn cancelling_voids_an_authorized_collection() {
     let (db, tenant_id, actor_id) = setup().await;
     let order = create_order(&db, tenant_id, actor_id).await;

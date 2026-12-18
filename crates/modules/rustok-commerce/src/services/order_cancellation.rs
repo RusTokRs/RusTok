@@ -616,14 +616,14 @@ pub(super) fn map_order_error(error: OrderError) -> PortError {
 /// Order admin command port that routes `cancel` through [`OrderCancellationOrchestrator`] and
 /// delegates every other command to the order owner unchanged.
 pub struct OrchestratedOrderAdminCommandPort {
-    inner: Arc<dyn OrderAdminCommandPort>,
+    inner: OrderAdminCommandRuntime,
     orchestrator: OrderCancellationOrchestrator,
     shipment_projector: OrderShipmentProjector,
 }
 
 impl OrchestratedOrderAdminCommandPort {
     pub fn new(
-        inner: Arc<dyn OrderAdminCommandPort>,
+        inner: OrderAdminCommandRuntime,
         orchestrator: OrderCancellationOrchestrator,
     ) -> Self {
         let shipment_projector =
@@ -643,7 +643,7 @@ impl OrderAdminCommandPort for OrchestratedOrderAdminCommandPort {
         context: PortContext,
         request: MarkOrderPaidRequest,
     ) -> Result<OrderResponse, PortError> {
-        self.inner.mark_paid(context, request).await
+        self.inner.command_port().mark_paid(context, request).await
     }
 
     async fn ship(
@@ -654,7 +654,7 @@ impl OrderAdminCommandPort for OrchestratedOrderAdminCommandPort {
         self.shipment_projector
             .ensure_manual_command_allowed(&context, request.order_id, ManualShipmentCommand::Ship)
             .await?;
-        self.inner.ship(context, request).await
+        self.inner.command_port().ship(context, request).await
     }
 
     async fn deliver(
@@ -669,7 +669,7 @@ impl OrderAdminCommandPort for OrchestratedOrderAdminCommandPort {
                 ManualShipmentCommand::Deliver,
             )
             .await?;
-        self.inner.deliver(context, request).await
+        self.inner.command_port().deliver(context, request).await
     }
 
     async fn cancel(
@@ -677,6 +677,12 @@ impl OrderAdminCommandPort for OrchestratedOrderAdminCommandPort {
         context: PortContext,
         request: CancelOrderRequest,
     ) -> Result<OrderResponse, PortError> {
+        if !self.inner.is_in_process() {
+            return Err(PortError::unavailable(
+                "order_cancellation.embedded_order_required",
+                "Commerce cancellation requires the embedded Order transaction owner",
+            ));
+        }
         self.orchestrator.cancel(context, request).await
     }
 }
@@ -687,7 +693,7 @@ pub fn orchestrated_order_admin_command_runtime(
     orchestrator: OrderCancellationOrchestrator,
 ) -> OrderAdminCommandRuntime {
     OrderAdminCommandRuntime::new(Arc::new(OrchestratedOrderAdminCommandPort::new(
-        inner.command_port(),
+        inner,
         orchestrator,
     )))
 }
