@@ -12,6 +12,7 @@ import { getTranslations } from '@rustok/next-fluent/server';
 import React from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { blogLayoutHref } from '../utils/layout';
 
 /**
  * Cursor pagination for the public blog list. The backend is keyset-based, so
@@ -25,6 +26,7 @@ export async function BlogPagination({
   selectedTag,
   selectedCategory,
   searchQuery,
+  layout,
   locale = 'en',
 }: {
   nextCursor: string | null;
@@ -34,29 +36,16 @@ export async function BlogPagination({
   selectedCategory?: string;
   searchQuery?: string;
   locale?: string;
+  layout?: string;
 }): Promise<React.JSX.Element | null> {
   const t = await getTranslations('Blog');
   if (!nextCursor && !currentCursor) {
     return null;
   }
 
-  function makeUrl(after: string | null): string {
-    const params = new URLSearchParams();
-    if (selectedTag) {
-      params.set('tag', selectedTag);
-    }
-    if (selectedCategory) {
-      params.set('category', selectedCategory);
-    }
-    if (searchQuery) {
-      params.set('q', searchQuery);
-    }
-    if (after) {
-      params.set('after', after);
-    }
-    const qs = params.toString();
-    return qs ? `${baseUrl}?${qs}` : baseUrl;
-  }
+  const makeUrl = (after: string | null) => blogLayoutHref(baseUrl, {
+    tag: selectedTag, category: selectedCategory, q: searchQuery, layout, after,
+  });
 
   const linkClass =
     'inline-flex items-center gap-1 rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition';

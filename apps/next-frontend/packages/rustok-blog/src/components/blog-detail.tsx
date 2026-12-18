@@ -15,12 +15,16 @@ import Link from "@/shared/locale/shopper-navigation";
 import { ArrowLeft, Calendar, Clock, Tag } from "lucide-react";
 import { RichTextHtml } from "@rustok/richtext/view";
 import type { BlogPostDetail, BlogPostSummary } from "../api/posts";
-import { AuthorBioCard, AuthorMiniBadge } from "./author-card";
+import { AuthorBioCard } from "./author-card";
+import { AuthorMiniBadge } from "./author-mini-badge";
+import { LayoutNavigation } from "./layout-navigation";
+import { BLOG_ARTICLE_LAYOUTS, blogLayoutHref, type BlogArticleLayout } from "../utils/layout";
 import { BlogCommentsSection } from "./blog-comments-section";
 import { BlogShareButtons } from "./blog-share-buttons";
 import { BlogTableOfContents } from "./blog-toc";
 import { CommentsPagination } from "./comments-pagination";
 import { PostCard } from "./post-card";
+import { RecentPosts } from "./recent-posts";
 import { ReactionBar } from "./reaction-bar";
 import { ReadingProgressBar } from "./reading-progress-bar";
 import { calculateReadingTime, formatReadingTime } from "../utils/reading-time";
@@ -38,7 +42,9 @@ export interface BlogPostDetailViewProps {
   tenantSlug: string | null;
   tenantId: string | null;
   commentsPage: number;
+  layout?: BlogArticleLayout;
   relatedPosts: BlogPostSummary[];
+  recentPosts?: BlogPostSummary[] | null;
   siteUrl: string;
   /** Request-local CSP nonce issued by the storefront proxy. */
   nonce?: string;
@@ -52,7 +58,9 @@ export async function BlogPostDetailView({
   tenantSlug,
   tenantId,
   commentsPage,
+  layout = "sidebar",
   relatedPosts,
+  recentPosts = [],
   siteUrl,
   nonce,
 }: BlogPostDetailViewProps) {
@@ -74,6 +82,12 @@ export async function BlogPostDetailView({
     url: `${siteUrl}${articleUrl}`,
   });
 
+  const hasSidebar = layout === "sidebar";
+  const featuredImage = post.featuredImageUrl ? (
+    <div className={`relative w-full overflow-hidden rounded-2xl border border-border bg-muted ${layout === "feature" ? "aspect-[21/9]" : "aspect-video"}`}>
+      <Image src={post.featuredImageUrl} unoptimized alt={post.title} fill className="object-cover" priority />
+    </div>
+  ) : null;
   const comments = post.publicComments;
   const degradedMessageKey = blogCommentsMessageKey(comments.availability, comments.cachedSnapshot);
   const degradedCommentsMessage = degradedMessageKey ? t(degradedMessageKey) : null;
@@ -100,6 +114,15 @@ export async function BlogPostDetailView({
             <span>{t('article.back')}</span>
           </Link>
         </div>
+
+        <LayoutNavigation
+          options={BLOG_ARTICLE_LAYOUTS}
+          current={layout}
+          href={(next) => blogLayoutHref(articleUrl, {
+            layout: next === "sidebar" ? undefined : next,
+            commentsPage: commentsPage > 1 ? commentsPage : undefined,
+          })}
+        />
 
         {/* Article Header */}
         <header className="space-y-4 border-b border-border pb-6">
@@ -160,22 +183,10 @@ export async function BlogPostDetailView({
           )}
         </header>
 
-        {/* 2-column layout: Article Content + Sticky ToC */}
-        <div className="lg:grid lg:grid-cols-12 lg:gap-10 items-start">
-          <div className="lg:col-span-8 space-y-8 min-w-0">
-            {/* Featured Image */}
-            {post.featuredImageUrl && (
-              <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-border shadow-sm">
-                <Image
-                  src={post.featuredImageUrl}
-                  unoptimized
-                  alt={post.title}
-                  fill
-                  className="object-cover"
-                  priority
-                />
-              </div>
-            )}
+        {layout === "feature" && featuredImage}
+        <div className={hasSidebar ? "grid items-start gap-8 lg:grid-cols-12" : "mx-auto max-w-3xl"}>
+          <div className={`space-y-8 min-w-0 ${hasSidebar ? "lg:col-span-8" : ""}`}>
+            {layout !== "feature" && featuredImage}
 
             {/* Article Body */}
             <div
@@ -256,17 +267,30 @@ export async function BlogPostDetailView({
                       pageSize={20}
                       baseUrl={`/${locale}/blog/${encodeURIComponent(slug)}`}
                       locale={locale}
-                      indexHref={indexHref}
+                      layout={hasSidebar ? undefined : layout}
                     />
                   )}
               </div>
             )}
           </div>
 
-          {/* Sidebar with Sticky Table of Contents */}
-          <aside className="hidden lg:block lg:col-span-4 min-w-0">
-            <BlogTableOfContents contentSelector="#article-body" locale={locale} />
-          </aside>
+          {hasSidebar && (
+            <aside className="min-w-0 space-y-5 lg:col-span-4">
+              <form method="GET" action={indexHref}>
+                <input type="hidden" name="layout" value="sidebar-right" />
+                <input type="search" name="q" aria-label={t('listing.search')}
+                  placeholder={t('listing.search')} className="w-full rounded-xl border border-border bg-card px-3 py-2 text-sm" />
+              </form>
+              {post.categoryId && post.categoryName && (
+                <Link href={blogLayoutHref(indexHref, { category: post.categoryId, layout: "sidebar-right" })}
+                  className="inline-flex rounded-full bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground">
+                  {post.categoryName}
+                </Link>
+              )}
+              <RecentPosts posts={recentPosts} locale={locale} />
+              <BlogTableOfContents contentSelector="#article-body" locale={locale} />
+            </aside>
+          )}
         </div>
       </article>
     </main>

@@ -26,6 +26,8 @@ import {
   BlogPostDetailView,
   type BlogPostSummary,
   parseCommentsPage,
+  parseBlogArticleLayout,
+  blogLayoutHref,
 } from "@rustok/blog-frontend";
 
 interface BlogPostPageProps {
@@ -84,7 +86,6 @@ export default async function BlogPostPage({
 }: BlogPostPageProps) {
   const { locale, slug } = await params;
   const query = (await searchParams) ?? {};
-  const isRu = locale === "ru";
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();
 
@@ -93,6 +94,7 @@ export default async function BlogPostPage({
   }
 
   const commentsPage = parseCommentsPage(query.commentsPage);
+  const layout = parseBlogArticleLayout(query.layout);
 
   // A failed GraphQL request is not a missing article. Let the route error
   // boundary report backend failure; only an actual null post is a 404.
@@ -113,53 +115,38 @@ export default async function BlogPostPage({
   // The post was resolved through a retired slug (or the slug was otherwise
   // non-canonical): redirect permanently to the current canonical slug.
   if (post.slug && post.slug !== slug) {
-    const suffix = commentsPage > 1 ? `?commentsPage=${commentsPage}` : "";
-    permanentRedirect(`/${locale}/blog/${encodeURIComponent(post.slug)}${suffix}`);
+    permanentRedirect(blogLayoutHref(`/${locale}/blog/${encodeURIComponent(post.slug)}`, {
+      layout: layout === "sidebar" ? undefined : layout,
+      commentsPage: commentsPage > 1 ? commentsPage : undefined,
+    }));
   }
 
   // Related articles: same category first (when the post has one), then the
   // most recent posts to fill up to three. Both reads use the requested locale.
-  let relatedPosts: BlogPostSummary[] = [];
-  try {
-    const collected: BlogPostSummary[] = [];
-    if (post.categoryId) {
-      const sameCategory = await fetchPublishedPosts(
-        storefrontGraphql,
-        tenantId,
-        tenantSlug,
-        null,
-        4,
-        undefined,
-        post.categoryId,
-        locale
-      );
-      collected.push(...sameCategory.items);
+  let unfilteredRead: Promise<BlogPostSummary[] | null> | undefined;
+  const readUnfiltered = () => unfilteredRead ??= fetchPublishedPosts(
+    storefrontGraphql, tenantId, tenantSlug, null, 5, undefined, undefined, locale,
+  ).then(({ items }) => items, () => null);
+  const sidebarRead = layout === "sidebar" ? readUnfiltered() : null;
+  const categoryItems = post.categoryId
+    ? await fetchPublishedPosts(
+        storefrontGraphql, tenantId, tenantSlug, null, 4, undefined, post.categoryId, locale,
+      ).then(({ items }) => items, () => [])
+    : [];
+  const seen = new Set([post.id]);
+  const relatedPosts: BlogPostSummary[] = [];
+  const addRelated = (items: BlogPostSummary[]) => {
+    for (const item of items) {
+      if (relatedPosts.length === 3) break;
+      if (!item.slug || item.slug === post.slug || seen.has(item.id)) continue;
+      seen.add(item.id);
+      relatedPosts.push(item);
     }
-    const distinctRelatedIds = new Set(collected.filter((p) => p.id !== post.id && p.slug !== post.slug).map((p) => p.id));
-    if (distinctRelatedIds.size < 3) {
-      const recent = await fetchPublishedPosts(
-        storefrontGraphql,
-        tenantId,
-        tenantSlug,
-        null,
-        4,
-        undefined,
-        undefined,
-        locale
-      );
-      collected.push(...recent.items);
-    }
-    const seen = new Set<string>([post.id]);
-    relatedPosts = collected
-      .filter((item) => {
-        if (seen.has(item.id) || item.slug === post.slug) return false;
-        seen.add(item.id);
-        return true;
-      })
-      .slice(0, 3);
-  } catch {
-    relatedPosts = [];
-  }
+  };
+  addRelated(categoryItems);
+  if (relatedPosts.length < 3) addRelated((await readUnfiltered()) ?? []);
+  const sidebarPosts = await sidebarRead;
+  const recentPosts = sidebarPosts?.filter((item) => item.id !== post.id).slice(0, 4) ?? null;
 
   return (
     <BlogPostDetailView
@@ -170,7 +157,9 @@ export default async function BlogPostPage({
       tenantSlug={tenantSlug}
       tenantId={tenantId}
       commentsPage={commentsPage}
+      layout={layout}
       relatedPosts={relatedPosts}
+      recentPosts={recentPosts}
       siteUrl={await getRequestSiteUrl()}
       nonce={await getRequestCspNonce()}
     />

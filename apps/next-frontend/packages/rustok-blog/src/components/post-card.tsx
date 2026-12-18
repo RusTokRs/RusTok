@@ -12,22 +12,15 @@ import { getTranslations } from '@rustok/next-fluent/server';
 import React from 'react';
 import Image from 'next/image';
 import Link from '@/shared/locale/shopper-navigation';
-import { Calendar, User } from 'lucide-react';
+import { Calendar } from 'lucide-react';
 import type { BlogPostSummary } from '../api/posts';
+import { blogLayoutHref } from '../utils/layout';
 
 interface BlogCardFilters {
   tag?: string;
   category?: string;
   q?: string;
-}
-
-function blogFilterHref(indexHref: string, state: BlogCardFilters): string {
-  const params = new URLSearchParams();
-  if (state.category) params.set('category', state.category);
-  if (state.tag) params.set('tag', state.tag);
-  if (state.q) params.set('q', state.q);
-  const query = params.toString();
-  return query ? indexHref + "?" + query : indexHref;
+  layout?: string;
 }
 
 export async function PostCard({
@@ -36,12 +29,14 @@ export async function PostCard({
   locale = 'en',
   indexHref = `/${locale}/blog`,
   filters = {},
+  compact = false,
 }: {
   post: BlogPostSummary;
   href: string | null;
   locale?: string;
   indexHref?: string;
   filters?: BlogCardFilters;
+  compact?: boolean;
 }): Promise<React.JSX.Element> {
   const t = await getTranslations('Blog');
   const date = post.publishedAt
@@ -63,9 +58,9 @@ export async function PostCard({
     : null;
 
   return (
-    <article className="group flex flex-col rounded-2xl border border-border bg-card overflow-hidden shadow-sm transition-all hover:shadow-md hover:border-primary/30">
+    <article className={`group flex flex-col rounded-2xl border border-border bg-card overflow-hidden shadow-sm transition-all hover:shadow-md hover:border-primary/30 ${compact ? "sm:flex-row" : ""}`}>
       {post.featuredImageUrl && (
-        <div className="relative aspect-video w-full overflow-hidden bg-muted">
+        <div className={`relative aspect-video w-full overflow-hidden bg-muted ${compact ? "sm:w-40 sm:shrink-0 sm:self-start" : ""}`}>
           {href ? (
             <Link href={href} className="block h-full w-full">
               <Image
@@ -95,7 +90,7 @@ export async function PostCard({
         <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
           {post.categoryName && post.categoryId && (
             <Link
-              href={blogFilterHref(indexHref, { ...filters, category: post.categoryId ?? undefined })}
+              href={blogLayoutHref(indexHref, { ...filters, category: post.categoryId ?? undefined })}
               className="rounded-full bg-secondary px-2.5 py-0.5 font-medium text-secondary-foreground text-[11px] hover:bg-secondary/80 transition-colors"
             >
               {post.categoryName}
@@ -148,7 +143,7 @@ export async function PostCard({
             {post.tags.slice(0, 3).map((tag) => (
               <Link
                 key={tag}
-                href={blogFilterHref(indexHref, { ...filters, tag })}
+                href={blogLayoutHref(indexHref, { ...filters, tag })}
                 className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20 transition-colors"
               >
                 #{tag}

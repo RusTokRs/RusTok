@@ -664,3 +664,14 @@ Search-catalogTotal = Produits trouvés
 Search-catalogOptions = Options de produit
 Search-catalogPrevious = Page précédente
 Search-catalogNext = Page suivante
+
+Blog-layout-label = Mise en page du blog
+Blog-layout-grid = Grille
+Blog-layout-compact = Petites vignettes
+Blog-layout-sidebar-left = Colonne à gauche
+Blog-layout-sidebar-right = Colonne à droite
+Blog-layout-article = Article
+Blog-layout-feature = Image de couverture
+Blog-layout-sidebar = Article avec colonne
+Blog-layout-recent = Articles récents
+Blog-layout-recentUnavailable = Les articles récents sont temporairement indisponibles.

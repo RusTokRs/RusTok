@@ -10,7 +10,8 @@ Leptos storefront UI package for the `rustok-blog` module.
 ## Responsibilities
 
 - Exposes the blog storefront root view used by `apps/storefront`.
-- Keeps blog-specific storefront UI inside the module package.
+- Keeps blog-specific storefront UI inside the module package, including the
+  [four listing layouts and three article layouts](../docs/README.md#martfury-inspired-public-layouts).
 - Participates in the manifest-driven UI composition path through `rustok-module.toml`.
 - Serves native RSS 2.0 through the Blog-owned feed projection, mounted as `/blog/feed.xml` and `/{locale}/blog/feed.xml` by the Leptos storefront host; deploys with `NEXT_PUBLIC_STOREFRONT_URL` or `NEXT_PUBLIC_SITE_URL` configured for absolute, trustworthy public links.
 - Owns dual-path read access for published posts and selected `?slug=` rendering.

@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { blogLayoutHref, parseBlogArticleLayout, parseBlogListingLayout } from './layout.ts';
+
+test('layout parsing accepts only layouts for the relevant page kind', () => {
+  assert.equal(parseBlogListingLayout('compact'), 'compact');
+  assert.equal(parseBlogListingLayout('sidebar-right'), 'sidebar-right');
+  assert.equal(parseBlogListingLayout('feature'), 'grid');
+  assert.equal(parseBlogListingLayout(['sidebar-left']), 'grid');
+  assert.equal(parseBlogArticleLayout('feature'), 'feature');
+  assert.equal(parseBlogArticleLayout('compact'), 'sidebar');
+});
+
+test('layout links retain encoded filters and independent pagination state', () => {
+  assert.equal(
+    blogLayoutHref('/ru/press', { q: 'новости & Rust', page: 2, layout: 'compact' }),
+    '/ru/press?q=%D0%BD%D0%BE%D0%B2%D0%BE%D1%81%D1%82%D0%B8+%26+Rust&page=2&layout=compact',
+  );
+  assert.equal(
+    blogLayoutHref('/en/blog/post', { layout: 'feature', commentsPage: 3 }),
+    '/en/blog/post?layout=feature&commentsPage=3',
+  );
+  assert.equal(blogLayoutHref('/en/blog', { layout: undefined, q: '' }), '/en/blog');
+});

@@ -1,6 +1,8 @@
 pub mod comments_pagination;
 pub mod discussion;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
+pub mod layout;
+#[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 pub mod presentation;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 pub mod reading_time;
@@ -11,6 +13,8 @@ pub mod search;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 pub mod sharing;
 
+#[cfg(any(feature = "ssr", not(feature = "comment-island")))]
+pub use layout::*;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 pub use presentation::*;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]

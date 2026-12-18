@@ -29,7 +29,8 @@ export { ThreadedCommentsList } from "./components/threaded-comments";
 export { BlogCommentsSection } from "./components/blog-comments-section";
 export { ReactionBar } from "./components/reaction-bar";
 export { BlogTableOfContents, TableOfContents } from "./components/blog-toc";
-export { AuthorMiniBadge, AuthorBioCard } from "./components/author-card";
+export { AuthorMiniBadge } from "./components/author-mini-badge";
+export { AuthorBioCard } from "./components/author-card";
 export { CommentsPagination } from "./components/comments-pagination";
 export { parseCommentsPage } from "./utils/comments-pagination";
 export { parseSearchPage } from "./utils/search";
@@ -55,3 +56,5 @@ registerStorefrontModule({
     />
   ),
 });
+
+export { blogLayoutHref, parseBlogListingLayout, parseBlogArticleLayout, type BlogListingLayout } from "./utils/layout";

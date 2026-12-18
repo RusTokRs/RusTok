@@ -2,7 +2,11 @@ use super::*;
 use leptos::prelude::*;
 
 #[component]
-pub(super) fn SelectedPostCard(post: Option<BlogPostDetail>, comments_page: u64) -> impl IntoView {
+pub(super) fn SelectedPostCard(
+    post: Option<BlogPostDetail>,
+    comments_page: u64,
+    layout: core::BlogLayout,
+) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let Some(post) = post else {
         let empty_state = core::selected_post_empty_state_typed_view(
@@ -85,11 +89,37 @@ pub(super) fn SelectedPostCard(post: Option<BlogPostDetail>, comments_page: u64)
     let category_name = post.category_name;
     let category_id = post.category_id;
     let featured_image_url = post.featured_image_url;
+    let feature = layout == core::BlogLayout::Feature;
+    let with_toc = layout == core::BlogLayout::Sidebar;
+    let featured_image = featured_image_url.map(|url| view! {
+        <div class=if feature {
+            "mt-4 aspect-[21/9] w-full overflow-hidden rounded-2xl border border-border shadow-sm"
+        } else {
+            "mt-4 aspect-video w-full overflow-hidden rounded-2xl border border-border shadow-sm"
+        }>
+            <img src=url alt=title_str.clone() loading="lazy" class="h-full w-full object-cover" />
+        </div>
+    });
+    let (cover_image, body_image) = if feature {
+        (featured_image, None)
+    } else {
+        (None, featured_image)
+    };
     let share_slug = slug.clone();
-    let selected_tag_filter = use_route_query_value("tag").get();
-    let selected_category_filter = use_route_query_value("category").get();
-    let selected_search_filter = use_route_query_value("q").get();
-    let selected_slug_filter = slug.clone();
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let index_href = route_context.module_route_base(
+        route_context
+            .route_segment
+            .as_deref()
+            .unwrap_or(core::DEFAULT_ROUTE_SEGMENT),
+    );
+    let category_index_href = index_href.clone();
+    let tag_index_href = index_href.clone();
+    let index_layout = if with_toc {
+        core::BlogLayout::SidebarRight
+    } else {
+        core::BlogLayout::Grid
+    };
     let reading_minutes = core::calculate_reading_time(&content_plain_text);
     let reading_time_label = core::format_reading_time(reading_minutes, locale.as_deref());
     let selected_post_content = core::selected_post_content_view(excerpt, content_plain_text);
@@ -115,17 +145,21 @@ pub(super) fn SelectedPostCard(post: Option<BlogPostDetail>, comments_page: u64)
 
     view! {
         <article class="rounded-2xl border border-border bg-background p-6">
-            <div class="flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
+            <a class="text-xs font-medium text-muted-foreground hover:underline" href=index_href>
+                {t(locale.as_deref(), "blog.layout.back", "Back to all articles")}
+            </a>
+            {cover_image}
+            <div class="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
                 {category_name.map(|name| {
                     let category_label = if let Some(cat_id) = category_id {
+                        let category_filter = core::BlogLayoutQuery {
+                            category: Some(&cat_id),
+                            ..Default::default()
+                        }.href(index_layout);
+                        let category_filter_href = format!("{category_index_href}{category_filter}");
                         view! {
                             <a
-                                href=core::filter_query_href(
-                                    Some(selected_slug_filter.as_str()),
-                                    selected_tag_filter.as_deref(),
-                                    Some(&cat_id),
-                                    selected_search_filter.as_deref(),
-                                )
+                                href=category_filter_href
                                 class="rounded-full bg-secondary px-2.5 py-0.5 font-semibold text-secondary-foreground text-xs normal-case tracking-normal hover:bg-secondary/80 transition-colors"
                             >
                                 {name}
@@ -169,21 +203,12 @@ pub(super) fn SelectedPostCard(post: Option<BlogPostDetail>, comments_page: u64)
                 />
             </div>
             <p class="mt-3 text-sm text-muted-foreground">{selected_post_content.excerpt}</p>
-            {featured_image_url.map(|url| view! {
-                <div class="mt-4 aspect-video w-full overflow-hidden rounded-2xl border border-border shadow-sm">
-                    <img
-                        src=url
-                        alt=title_str.clone()
-                        loading="lazy"
-                        class="h-full w-full object-cover"
-                    />
-                </div>
-            })}
+            {body_image}
             {
                 let content_html = content.as_ref().map(|c| c.html.clone());
                 view! {
-                    <div class="mt-4 lg:grid lg:grid-cols-12 lg:gap-8 items-start">
-                        <div class="lg:col-span-8 min-w-0">
+                    <div class=if with_toc { "mt-4 lg:grid lg:grid-cols-12 lg:gap-8 items-start" } else { "mx-auto mt-4 max-w-3xl" }>
+                        <div class=if with_toc { "lg:col-span-8 min-w-0" } else { "min-w-0" }>
                             {match content {
                                 Some(content) => view! {
                                     <RichTextHtml
@@ -201,12 +226,14 @@ pub(super) fn SelectedPostCard(post: Option<BlogPostDetail>, comments_page: u64)
                                 .into_any(),
                             }}
                         </div>
-                        <aside class="hidden lg:block lg:col-span-4 min-w-0">
-                            <TableOfContents
-                                html=content_html.unwrap_or_default()
-                                locale=effective_locale.clone()
-                            />
-                        </aside>
+                        {with_toc.then(|| view! {
+                            <aside class="hidden lg:block lg:col-span-4 min-w-0">
+                                <TableOfContents
+                                    html=content_html.unwrap_or_default()
+                                    locale=effective_locale.clone()
+                                />
+                            </aside>
+                        })}
                     </div>
                 }
             }
@@ -217,12 +244,11 @@ pub(super) fn SelectedPostCard(post: Option<BlogPostDetail>, comments_page: u64)
                             .items
                             .into_iter()
                             .map(|tag| {
-                                let tag_link = core::filter_query_href(
-                                    Some(slug.as_str()),
-                                    Some(tag.as_str()),
-                                    selected_category_filter.as_deref(),
-                                    selected_search_filter.as_deref(),
-                                );
+                                let tag_filter = core::BlogLayoutQuery {
+                                    tag: Some(tag.as_str()),
+                                    ..Default::default()
+                                }.href(index_layout);
+                                let tag_link = format!("{tag_index_href}{tag_filter}");
                                 view! {
                                     <a
                                         href=tag_link

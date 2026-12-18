@@ -12,6 +12,7 @@ import { getTranslations } from '@rustok/next-fluent/server';
 import React from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { blogLayoutHref } from '../utils/layout';
 import { commentsPageNavigation } from '../utils/comments-pagination';
 
 export async function CommentsPagination({
@@ -20,12 +21,14 @@ export async function CommentsPagination({
   pageSize = 20,
   baseUrl,
   locale = 'en',
+  layout,
 }: {
   currentPage: number;
   totalItems: number;
   pageSize?: number;
   baseUrl: string;
   locale?: string;
+  layout?: string;
 }): Promise<React.JSX.Element | null> {
   const t = await getTranslations('Blog');
   const { page, totalPages, previousPage, nextPage } = commentsPageNavigation(currentPage, totalItems, pageSize);
@@ -34,7 +37,7 @@ export async function CommentsPagination({
   }
 
   function makeUrl(page: number): string {
-    return page === 1 ? `${baseUrl}#comments` : `${baseUrl}?commentsPage=${page}#comments`;
+    return blogLayoutHref(baseUrl, { layout, commentsPage: page > 1 ? page : undefined }) + "#comments";
   }
 
   return (
