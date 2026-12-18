@@ -7,7 +7,17 @@ For the standard server, a deployment extension supplies exactly one typed
 `Arc<dyn CustomerReadPort>` in its runtime registration hook. The host uses
 that binding instead of the embedded reader. For an API-only build without the built-in
 Customer runtime, omit `mod-customer` and select a matching deployment manifest.
-The existing checkout migration history is still included.
+Omitting the runtime does not omit the Customer schema. The Standard checkout
+migration plan still orders the original Customer table creation before the
+historical Fulfillment integrity guard. A later migration replaces that guard
+with an Order buyer check, but it does not drop Customer data or remove the
+historical dependency. Removing the Customer migration source alone is
+rejected before database execution.
+
+A fresh installation whose schema has no Customer tables is not yet supported
+by this migration plan. That requires a separately verified baseline; existing
+installations must keep their migration journal and Customer data intact.
+See the [migration verification guide](../../../../docs/guides/safe-database-migrations-and-squashing.md).
 
 The server integration tests exercise Commerce's mounted REST routes and
 its GraphQL buyer fields in an API-only build using a reader registered through
@@ -34,4 +44,11 @@ a live payment provider or carrier.
 
 ```sh
 cargo test --locked -p rustok-commerce --lib store_checkout_revalidates_external_customer_on_replay
+```
+
+To verify the installation plan separately from the runtime contract:
+
+```sh
+cargo test --locked -p rustok-migrations --no-default-features \
+  --features checkout-schema --lib historical_checkout_plan_cannot_omit_customer_schema
 ```
