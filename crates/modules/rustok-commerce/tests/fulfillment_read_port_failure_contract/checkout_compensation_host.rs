@@ -107,8 +107,15 @@ impl CompensationFixture {
     }
 
     fn router(&self, host: &HostRuntimeContext) -> Router {
-        let mut auth = auth_context(self.operation.tenant_id, self.actor);
-        auth.permissions.push(Permission::ORDERS_MANAGE);
+        self.router_as(host, self.actor, true)
+    }
+
+    fn router_as(&self, host: &HostRuntimeContext, actor: Uuid, orders_manage: bool) -> Router {
+        let mut auth = auth_context(self.operation.tenant_id, actor);
+        auth.permissions.retain(|permission| *permission != Permission::ORDERS_MANAGE);
+        if orders_manage {
+            auth.permissions.push(Permission::ORDERS_MANAGE);
+        }
         rustok_commerce::controllers::axum_router(host)
             .unwrap()
             .layer(Extension(AuthContextExtension(auth)))
@@ -1531,7 +1538,7 @@ async fn assert_local_closure_uses_current_park(
 }
 
 #[tokio::test]
-async fn sqlite_write_off_requires_independent_approval() {
+async fn sqlite_write_off_requires_current_independent_approval() {
     let fixture = build_fixture(CartFixture::Guest).await;
     rustok_commerce::migrations::migrations()
         .into_iter()
@@ -1603,6 +1610,97 @@ async fn assert_unverified_write_off_is_refused(fixture: CompensationFixture) {
     );
     assert_eq!(closed_admission_count(&fixture).await, 0);
     fixture.assert_order_pending().await;
+
+    let approver = Uuid::new_v4();
+    let approval = json!({
+        "action": "approve_write_off",
+        "write_off_operator_id": fixture.actor,
+        "reason": "Reviewed issue",
+        "evidence_ref": "ticket:independent-approval",
+    });
+    let (status, body) = operator_action_request(
+        fixture.router(&fixture.host), id, "self-approval", approval.clone()
+    ).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let approval_router = |allowed| fixture.router_as(&fixture.host, approver, allowed);
+    let (status, body) = operator_action_request(
+        approval_router(false), id, "no-permission", approval.clone()
+    ).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, receipt) = operator_action_request(
+        approval_router(true), id, "approved-park", approval.clone()
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+    assert_eq!(receipt["approver_id"], json!(approver));
+    assert_eq!(receipt["operator_id"], json!(fixture.actor));
+    let (status, replay) = operator_action_request(
+        approval_router(true), id, "approved-park", approval.clone()
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{replay}");
+    assert_eq!(replay, receipt);
+    assert_eq!(fixture.operation().await, parked);
+    assert_eq!(closed_admission_count(&fixture).await, 0);
+
+    let write_off = |receipt_id: Value, reason: &str| json!({
+        "action": "write_off",
+        "write_off_approval_id": receipt_id,
+        "reason": reason,
+        "evidence_ref": "ticket:independent-approval",
+    });
+    for (router, key, reason) in [
+        (approval_router(true), "approver-cannot-execute", "Reviewed issue"),
+        (fixture.router(&fixture.host), "different-reason", "Different issue"),
+    ] {
+        let (status, body) = operator_action_request(
+            router, id, key, write_off(receipt["id"].clone(), reason)
+        ).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "checkout_write_off_approval_required");
+    }
+    checkout_operation::ActiveModel {
+        id: Set(id),
+        attempt_count: Set(parked.attempt_count + 1),
+        completed_at: Set(Some(parked.completed_at.unwrap() + chrono::Duration::seconds(1))),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .unwrap();
+    let (status, body) = operator_action_request(
+        fixture.router(&fixture.host), id, "old-approval", write_off(receipt["id"].clone(), "Reviewed issue")
+    ).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "checkout_write_off_approval_required");
+    let (status, current_receipt) = operator_action_request(
+        approval_router(true), id, "approved-new-park", approval
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{current_receipt}");
+    assert_ne!(current_receipt["id"], receipt["id"]);
+    let authorized = write_off(current_receipt["id"].clone(), "Reviewed issue");
+    let (status, closed) = operator_action_request(
+        fixture.router(&fixture.host), id, "approved-write-off", authorized.clone()
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{closed}");
+    assert_eq!(closed["approver_id"], json!(approver));
+    assert_eq!(closed["result_status"], "failed");
+    let (status, duplicate) = operator_action_request(
+        fixture.router(&fixture.host), id, "approved-write-off", authorized
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+    assert_eq!(duplicate, closed);
+    assert_eq!(fixture.operation().await.status, "failed");
+    assert_eq!(closed_admission_count(&fixture).await, 1);
+    assert_eq!(
+        action::Entity::find()
+            .filter(action::Column::TenantId.eq(tenant))
+            .filter(action::Column::CheckoutOperationId.eq(id))
+            .count(db)
+            .await
+            .unwrap(),
+        3, // Two approvals for different park dispositions, one write-off.
+    );
+    fixture.assert_no_owner_write().await;
 }
 
 #[tokio::test]

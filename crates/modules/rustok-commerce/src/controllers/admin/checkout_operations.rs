@@ -215,7 +215,7 @@ pub struct AdminCheckoutCompensationSweepResponse {
 ///
 /// Which fields are mandatory depends on `action`, and the rules live next to
 /// the action in `CheckoutReconciliationAction`: `attest_external` needs
-/// `outcome` + `evidence_ref`. `write_off` is disabled until independent approval is available;
+/// `outcome` + `evidence_ref`. `write_off` needs a recorded independent approval;
 /// `refund_partial` needs `amount`, and every other field is rejected when it
 /// does not belong to the action.
 #[derive(Clone, Debug, Deserialize, ToSchema)]
@@ -229,6 +229,10 @@ pub struct AdminCheckoutReconciliationActionInput {
     pub evidence_ref: Option<String>,
     /// Claimed second approver. This field does not authorize `write_off`.
     pub second_approver_id: Option<Uuid>,
+    /// Intended executor when a second administrator submits `approve_write_off`.
+    pub write_off_operator_id: Option<Uuid>,
+    /// Decision ID returned by `approve_write_off`, required by `write_off`.
+    pub write_off_approval_id: Option<Uuid>,
     /// Refund amount for `refund_partial`.
     pub amount: Option<Decimal>,
 }
@@ -560,6 +564,8 @@ pub async fn execute_checkout_reconciliation_action(
                 outcome: input.outcome,
                 evidence_ref: input.evidence_ref,
                 second_approver_id: input.second_approver_id,
+                write_off_operator_id: input.write_off_operator_id,
+                write_off_approval_id: input.write_off_approval_id,
                 amount: input.amount,
             },
         )

@@ -1692,6 +1692,33 @@ impl CheckoutOperationJournal {
         })
     }
 
+    /// Append an authenticated approval without changing the parked checkout.
+    pub(super) async fn record_write_off_approval(
+        &self,
+        expected: &checkout_operation::Model,
+        decision: CheckoutReconciliationDecision,
+    ) -> CheckoutOperationResult<checkout_reconciliation_action::Model> {
+        let txn = self.db.begin().await?;
+        let current = checkout_operation::Entity::update_many()
+            .col_expr(
+                checkout_operation::Column::AttemptCount,
+                Expr::col(checkout_operation::Column::AttemptCount),
+            )
+            .filter(checkout_operation::Column::TenantId.eq(expected.tenant_id))
+            .filter(checkout_operation::Column::Id.eq(expected.id))
+            .filter(observed_park_condition(expected)?)
+            .exec(&txn)
+            .await?;
+        if current.rows_affected != 1 {
+            return Err(CheckoutOperationError::Conflict(
+                "checkout park changed before the approval could be recorded".into(),
+            ));
+        }
+        let approval = append_reconciliation_decision(&txn, expected, decision).await?;
+        txn.commit().await?;
+        Ok(approval)
+    }
+
     /// Sends a parked operation back to `compensation_required` so the
     /// compensation sweep may try again.
     ///

@@ -90,16 +90,15 @@ The same journal check applies when recording an external settlement.
 Concurrent identical requests replay one decision without a second record
 or event.
 
-`write_off` fails closed with `checkout_write_off_approval_required`.
-A caller-supplied `second_approver_id` never proves that the other operator
-approved the exact checkout disposition. Until independently authenticated
-approval is implemented, the command does not change checkout, write an
-audit decision or publish an event. Previously recorded decisions remain
-readable as history, not as proof of approval.
-Two bounded-cardinality Prometheus counters, `rustok_checkout_reconciliation_parked_total{reason}` and
-`rustok_checkout_reconciliation_actions_total{action,result}`, count parks and operator actions; alert
-rules are documented in `DECISIONS/2026-10-07-checkout-operation-invariants-owned-by-rust.md`
-(§Operational signals). No tenant identifier is used as a label.
+A write-off needs two authenticated administrators with `orders:manage`.
+On the existing checkout actions endpoint, the approver submits `approve_write_off`
+with `write_off_operator_id`, `reason` and optional `evidence_ref`. This appends an
+approval but leaves checkout parked. The named operator submits `write_off`
+with the returned decision ID as `write_off_approval_id` and the same reason
+and evidence. Each action uses its own idempotency key. The approval is bound
+to the tenant, checkout, parked attempt and both operators; it cannot authorize
+a later park. An unverified approval returns `checkout_write_off_approval_required`.
+Historical decisions are not approval receipts and no payment provider is called.
 
 ## Later change: shared admin policies and the compensation variant gap
 
