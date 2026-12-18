@@ -7,6 +7,15 @@ pub async fn fetch_category_directory(
 }
 
 #[cfg(feature = "ssr")]
+pub(crate) async fn fetch_editorial_feed(
+    locale: &str,
+    featured_pinned_only: Option<bool>,
+    include_latest: bool,
+) -> Result<crate::core::editorial::EditorialPage, leptos::prelude::ServerFnError> {
+    native_server_adapter::read_editorial_feed(locale, featured_pinned_only, include_latest).await
+}
+
+#[cfg(feature = "ssr")]
 pub mod feed;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 pub mod graphql_adapter;

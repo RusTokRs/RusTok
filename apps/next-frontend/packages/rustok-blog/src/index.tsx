@@ -20,6 +20,7 @@ export {
   searchPublishedPosts,
   fetchBlogCategories,
   fetchBlogCategoryDirectory,
+  fetchBlogEditorialFeed,
   fetchBlogTags,
 } from "./api/posts";
 export { BlogSection } from "./components/blog-section";

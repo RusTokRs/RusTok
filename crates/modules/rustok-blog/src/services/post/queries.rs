@@ -465,6 +465,56 @@ impl PostService {
         Ok(PublicPostPage { items, next_cursor })
     }
 
+    /// Public homepage cards. The featured card uses the owner's pinned-first
+    /// archive rank, but the recent window is ordered before LIMIT by the
+    /// original publication timestamp and ID. No archive cursor is involved.
+    pub async fn public_editorial_feed(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        channel_slug: Option<&str>,
+        featured_pinned_only: Option<bool>,
+        include_latest: bool,
+    ) -> BlogResult<crate::PublicEditorialFeed> {
+        if tenant_id.is_nil() {
+            return Err(BlogError::validation("Tenant ID must not be nil"));
+        }
+        let locale = normalize_locale(locale)?;
+        let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        if !self.channel_is_public_visible(tenant_id, channel_slug).await? {
+            return Ok(crate::PublicEditorialFeed::default());
+        }
+        let base = apply_public_post_channel_filter(published_listing(tenant_id), tenant_id, channel_slug);
+        let featured = if let Some(pinned_only) = featured_pinned_only {
+            let select = if pinned_only {
+                base.clone().filter(blog_post::Column::IsPinned.eq(true))
+            } else {
+                base.clone()
+            };
+            let rows = order_public_post_list(select).limit(1).all(&self.db).await?;
+            self.summarize_posts(tenant_id, rows, locale.clone(), fallback_locale.clone(), true, channel_slug)
+                .await?
+                .into_iter()
+                .next()
+                .filter(|post| !pinned_only || post.is_pinned)
+        } else {
+            None
+        };
+        let latest = if include_latest {
+            let (select, limit) = match featured.as_ref() {
+                Some(post) => (base.filter(blog_post::Column::Id.ne(post.id)), 5),
+                None => (base, 6),
+            };
+            let rows = order_published_post_scan(select).limit(limit).all(&self.db).await?;
+            self.summarize_posts(tenant_id, rows, locale, fallback_locale, true, channel_slug)
+                .await?
+        } else {
+            Vec::new()
+        };
+        Ok(crate::PublicEditorialFeed { featured, latest })
+    }
+
     /// Newest public posts for a tenant-wide audience. Channel-targeted posts
     /// are ineligible because the consumer has no channel context. Unlike the
     /// storefront list, a digest ignores the mutable pin order.

@@ -442,8 +442,11 @@ settings**, choose **All levels** (the default for existing pages) or
 **Top-level only**. Publish the page to apply the inspector settings. The
 category depth does not affect the archive or its filters.
 
-The starter stores no Blog posts or category snapshots. Its story slots use
-the first page of published Blog content and honor Blog’s pinned-first ranking.
+The starter stores no Blog posts or category snapshots. **Editor’s pick** uses
+the public Blog ranking. **Latest articles** is ordered by first publication date
+(newest first) regardless of pins. If **Editor’s pick** is present, its story is
+not repeated in **Latest articles**. The standard archive keeps its pinned-first
+order and existing pagination.
 The category slot reads the tenant-scoped public Blog directory in taxonomy
 order, including categories with no posts, optionally restricted to root
 categories. Category reads are

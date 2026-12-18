@@ -121,7 +121,6 @@ pub fn map_blog_search_results(result: SearchPreviewPayload) -> Result<BlogPostL
             _ => None,
         };
         items.push(BlogPostListItem {
-            is_pinned: None,
             id: item.id,
             title: item.title,
             effective_locale: item

@@ -23,9 +23,6 @@ pub struct BlogPostList {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct BlogPostListItem {
     pub id: String,
-    /// Live presentation state supplied by the Blog owner, not the search index.
-    #[serde(default, rename = "isPinned", skip_serializing_if = "Option::is_none")]
-    pub is_pinned: Option<bool>,
     pub title: String,
     #[serde(rename = "effectiveLocale")]
     pub effective_locale: String,

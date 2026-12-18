@@ -32,16 +32,17 @@ pub fn BlogEditorialContent(
                 let index_href = index_href.clone();
                 let article_base = article_base.clone();
                 Suspend::new(async move {
-                    let (page, unavailable) = if featured.is_some() || latest.is_some() {
-                        let route = core::build_storefront_route_state(None, None);
-                        let request = core::build_storefront_fetch_request(&route, Some(locale.clone()));
-                        match transport::fetch_blog(request, 1).await {
-                            Ok(data) => (EditorialPage::from_posts(data.posts.items, featured.is_some(), featured_pinned_only, latest_limit), false),
+                    let (mut page, unavailable) = if featured.is_some() || latest.is_some() {
+                        match transport::fetch_editorial_feed(
+                            &locale, featured.map(|_| featured_pinned_only), latest.is_some(),
+                        ).await {
+                            Ok(page) => (page, false),
                             Err(_) => (EditorialPage::default(), true),
                         }
                     } else {
                         (EditorialPage::default(), false)
                     };
+                    page.limit_latest(latest_limit);
                     let message = if unavailable {
                         t(Some(&locale), "blog.editorial.unavailable", "Blog articles are temporarily unavailable.")
                     } else {

@@ -1,4 +1,4 @@
-//! Pure presentation of the first six live, published Blog posts.
+//! Presentation options and links for the owner-selected public Blog feed.
 
 use crate::model::BlogPostListItem;
 
@@ -9,25 +9,9 @@ pub struct EditorialPage {
 }
 
 impl EditorialPage {
-    pub fn from_posts(
-        mut posts: Vec<BlogPostListItem>,
-        show_featured: bool,
-        pinned_only: bool,
-        latest_limit: Option<usize>,
-    ) -> Self {
-        posts.truncate(6);
-        // The Blog owner already ranks pinned publications before the rest.
-        let featured = (show_featured
-            && posts
-                .first()
-                .is_some_and(|post| !pinned_only || post.is_pinned == Some(true)))
-        .then(|| posts.remove(0));
+    pub fn limit_latest(&mut self, latest_limit: Option<usize>) {
         if let Some(limit) = latest_limit {
-            posts.truncate(limit);
-        }
-        Self {
-            featured,
-            latest: posts,
+            self.latest.truncate(limit);
         }
     }
 }
@@ -51,7 +35,6 @@ mod tests {
         (1..=6)
             .map(|index| BlogPostListItem {
                 id: index.to_string(),
-                is_pinned: Some(false),
                 title: format!("Article {index}"),
                 effective_locale: "en".to_owned(),
                 slug: Some(format!("article-{index}")),
@@ -68,34 +51,23 @@ mod tests {
     }
 
     #[test]
-    fn pinned_only_does_not_reserve_a_card_without_a_confirmed_pin() {
-        let mut feed = posts();
-        feed[0].is_pinned = None;
-        let no_pin = EditorialPage::from_posts(feed.clone(), true, true, None);
-        assert!(no_pin.featured.is_none());
-        assert_eq!(no_pin.latest.len(), 6);
-
-        feed[0].is_pinned = Some(true);
-        let pinned = EditorialPage::from_posts(feed, true, true, None);
-        assert_eq!(pinned.featured.map(|post| post.id).as_deref(), Some("1"));
-        assert_eq!(pinned.latest.len(), 5);
-    }
-
-    #[test]
-    fn count_applies_only_to_recent_cards_after_reserving_featured() {
-        let page = EditorialPage::from_posts(posts(), true, false, Some(3));
+    fn count_applies_only_to_recent_cards_after_owner_selection() {
+        let mut latest = posts();
+        let featured = latest.remove(0);
+        let mut page = EditorialPage {
+            featured: Some(featured),
+            latest,
+        };
+        page.limit_latest(None);
+        assert_eq!(page.latest.len(), 5);
+        page.limit_latest(Some(3));
         assert_eq!(page.featured.map(|post| post.id).as_deref(), Some("1"));
         assert_eq!(
             page.latest
                 .iter()
                 .map(|post| post.id.as_str())
                 .collect::<Vec<_>>(),
-            ["2", "3", "4"]
+            ["2", "3", "4"],
         );
-
-        let automatic = EditorialPage::from_posts(posts(), true, false, None);
-        assert_eq!(automatic.latest.len(), 5);
-        let unfeatured = EditorialPage::from_posts(posts(), false, false, None);
-        assert_eq!(unfeatured.latest.len(), 6);
     }
 }

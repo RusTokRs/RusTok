@@ -23,6 +23,7 @@ import {
   searchPublishedPosts,
   fetchBlogCategories,
   fetchBlogCategoryDirectory,
+  fetchBlogEditorialFeed,
   fetchBlogTags,
   BlogListingView,
   BlogEditorialSection,
@@ -66,10 +67,12 @@ export async function blogIndexMetadata(locale: string, segment: string, routes:
   };
 }
 
-const loadEditorialFeed = cache(async (tenantId: string | null, tenantSlug: string | null, locale: string) => {
-  if (!tenantId) return null;
-  return fetchPublishedPosts(storefrontGraphql, tenantId, tenantSlug, null, 6, undefined, undefined, locale)
-    .then(({ items }) => items, () => null);
+const loadEditorialFeed = cache(async (
+  tenantSlug: string | null, locale: string, featuredPinnedOnly: boolean | null, includeLatest: boolean,
+) => {
+  if (!tenantSlug) return null;
+  return fetchBlogEditorialFeed(storefrontGraphql, tenantSlug, locale, featuredPinnedOnly, includeLatest)
+    .catch(() => null);
 });
 
 const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: string, rootOnly: boolean) => {
@@ -78,17 +81,21 @@ const loadEditorialDirectory = cache(async (tenantSlug: string | null, locale: s
 });
 
 async function BlogEditorialSlotData({
-  tenantId, tenantSlug, rootCategoriesOnly, ...input
-}: Omit<React.ComponentProps<typeof BlogEditorialSection>, "posts" | "directory"> & {
-  tenantId: string | null;
+  tenantSlug, rootCategoriesOnly, showFeatured, ...input
+}: Omit<React.ComponentProps<typeof BlogEditorialSection>, "feed" | "directory"> & {
   tenantSlug: string | null;
   rootCategoriesOnly: boolean;
+  showFeatured: boolean;
 }) {
-  // A categories-only artifact never reads posts, and the article slots
-  // share one request-local feed independently of the directory.
-  const posts = input.section === "categories" ? null : await loadEditorialFeed(tenantId, tenantSlug, input.locale);
-  const directory = input.section === "categories" ? await loadEditorialDirectory(tenantSlug, input.locale, rootCategoriesOnly) : null;
-  return <BlogEditorialSection {...input} posts={posts} directory={directory} />;
+  // Both story slots share the owner selection; the directory remains independent.
+  if (input.section === "categories") {
+    const directory = await loadEditorialDirectory(tenantSlug, input.locale, rootCategoriesOnly);
+    return <BlogEditorialSection {...input} feed={null} directory={directory} />;
+  }
+  const feed = await loadEditorialFeed(
+    tenantSlug, input.locale, showFeatured ? input.featuredPinnedOnly : null, input.showLatest,
+  );
+  return <BlogEditorialSection {...input} feed={feed} directory={null} />;
 }
 
 async function BlogArchive({
@@ -240,7 +247,6 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
   if (!isBaseView) return archive;
 
   const tenantSlug = getStorefrontTenantSlug();
-  const tenantId = getStorefrontTenantId();
   return (
     <>
       {languageLinks && <div className="mx-auto max-w-7xl px-4 pt-4">{languageLinks}</div>}
@@ -249,7 +255,7 @@ export async function renderBlogIndex(locale: string, segment: string, query: Se
           fallback={archive} unavailable={archive}
           blogEditorial={({ slots, latestLimit, rootCategoriesOnly, featuredPinnedOnly }) => {
             const shared = {
-              tenantId, tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly, featuredPinnedOnly,
+              tenantSlug, locale, indexHref, latestLimit, rootCategoriesOnly, featuredPinnedOnly,
               showFeatured: slots.includes("featured-v1"),
               showCategories: slots.includes("categories-v1"),
               showLatest: slots.includes("latest-v1"),

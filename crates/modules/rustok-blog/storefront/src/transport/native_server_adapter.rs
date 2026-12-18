@@ -266,15 +266,14 @@ async fn fetch_storefront_blog_server(
     .map_err(ApiError::from)
 }
 
-/// The editorial directory is an in-process storefront document read. Its
-/// tenant and channel come from middleware; no browser selector is accepted.
+/// The published editorial blocks use the public tenant and channel determined
+/// by middleware. Page Builder does not accept any tenant or channel selector.
 #[cfg(feature = "ssr")]
-pub(super) async fn read_category_directory(
-    locale: &str,
-    root_only: bool,
-) -> Result<Vec<rustok_blog::BlogCategoryDirectoryEntry>, ServerFnError> {
+async fn editorial_scope() -> Result<
+    (rustok_api::HostRuntimeContext, rustok_api::TenantContext, rustok_api::RequestContext),
+    ServerFnError,
+> {
     use rustok_api::{AuthContext, HostRuntimeContext, RequestContext, TenantContext};
-    use rustok_core::events::TransactionalEventBus;
 
     let host = use_context::<HostRuntimeContext>().ok_or_else(public_internal_error)?;
     let tenant = leptos_axum::extract::<TenantContext>()
@@ -294,16 +293,52 @@ pub(super) async fn read_category_directory(
         Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
         Err(_) => return Err(ServerFnError::new("Blog module state is temporarily unavailable")),
     }
-    // The published directory applies the public channel gate even for signed-in users.
+    // The published blocks apply the public channel gate even for signed-in users.
     if read_blog_channel_binding(&host, tenant.id, Some(&request)).await? == Some(false) {
         return Err(blog_channel_disabled());
     }
-    let event_bus = host.shared_get::<TransactionalEventBus>().ok_or_else(public_internal_error)?;
+    Ok((host, tenant, request))
+}
+
+#[cfg(feature = "ssr")]
+pub(super) async fn read_category_directory(
+    locale: &str,
+    root_only: bool,
+) -> Result<Vec<rustok_blog::BlogCategoryDirectoryEntry>, ServerFnError> {
+    let (host, tenant, _) = editorial_scope().await?;
+    let event_bus = host.shared_get::<rustok_core::events::TransactionalEventBus>().ok_or_else(public_internal_error)?;
     rustok_blog::CategoryService::new(host.db_clone(), event_bus)
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
         .public_directory(tenant.id, locale, root_only)
         .await
         .map_err(public_blog_error)
+}
+
+#[cfg(feature = "ssr")]
+pub(super) async fn read_editorial_feed(
+    locale: &str,
+    featured_pinned_only: Option<bool>,
+    include_latest: bool,
+) -> Result<crate::core::editorial::EditorialPage, ServerFnError> {
+    let (host, tenant, request) = editorial_scope().await?;
+    let event_bus = host.shared_get::<rustok_core::events::TransactionalEventBus>().ok_or_else(public_internal_error)?;
+    let feed = rustok_blog::PostService::new(host.db_clone(), event_bus)
+        .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
+        .with_channel_availability(rustok_blog::BlogChannelAvailability::from_runtime(&host))
+        .public_editorial_feed(
+            tenant.id,
+            locale,
+            Some(tenant.default_locale.as_str()),
+            normalize_channel_slug(request.channel_slug.as_deref()).as_deref(),
+            featured_pinned_only,
+            include_latest,
+        )
+        .await
+        .map_err(public_blog_error)?;
+    Ok(crate::core::editorial::EditorialPage {
+        featured: feed.featured.map(|post| map_post_list_item(post, None)),
+        latest: feed.latest.into_iter().map(|post| map_post_list_item(post, None)).collect(),
+    })
 }
 
 #[cfg(feature = "ssr")]
@@ -809,7 +844,6 @@ fn map_post_list_item(
 ) -> BlogPostListItem {
     BlogPostListItem {
         id: post.id.to_string(),
-        is_pinned: Some(post.is_pinned),
         title: post.title,
         effective_locale: post.effective_locale,
         slug: Some(post.slug),

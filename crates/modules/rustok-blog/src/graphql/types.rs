@@ -367,6 +367,12 @@ pub struct GqlBlogStats {
 }
 
 #[derive(SimpleObject)]
+pub struct GqlPublicEditorialFeed {
+    pub featured: Option<GqlPostListItem>,
+    pub latest: Vec<GqlPostListItem>,
+}
+
+#[derive(SimpleObject)]
 pub struct GqlPublicPostList {
     pub items: Vec<GqlPostListItem>,
     /// Present only when another page exists.

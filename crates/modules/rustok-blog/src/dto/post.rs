@@ -261,6 +261,13 @@ mod tests {
     }
 }
 
+/// A bounded editorial homepage, separate from the paginated public archive.
+#[derive(Debug, Default)]
+pub struct PublicEditorialFeed {
+    pub featured: Option<PostSummary>,
+    pub latest: Vec<PostSummary>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostSummary {
     pub id: Uuid,

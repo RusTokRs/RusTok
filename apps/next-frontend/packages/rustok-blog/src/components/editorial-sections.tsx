@@ -1,16 +1,15 @@
 import { getTranslations } from "@rustok/next-fluent/server";
 import Image from "next/image";
 import Link from "@/shared/locale/shopper-navigation";
-import type { BlogCategoryDirectoryEntry, BlogPostSummary } from "../api/posts";
+import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogPostSummary } from "../api/posts";
 import { blogLayoutHref } from "../utils/layout";
 
 interface EditorialProps {
   locale: string;
   indexHref: string;
-  posts: BlogPostSummary[] | null;
+  feed: BlogEditorialFeed | null;
   directory: BlogCategoryDirectoryEntry[] | null;
   latestLimit: number | null;
-  showFeatured: boolean;
   featuredPinnedOnly: boolean;
   showLatest: boolean;
   showCategories: boolean;
@@ -55,17 +54,14 @@ function EditorialCard({ post, locale, featured = false }: { post: BlogPostSumma
 }
 
 export async function BlogEditorialSection({
-  locale, indexHref, posts, directory, latestLimit, showFeatured, featuredPinnedOnly, showCategories, showLatest, section,
+  locale, indexHref, feed, directory, latestLimit, featuredPinnedOnly, showCategories, showLatest, section,
 }: EditorialProps & { section: "featured" | "categories" | "latest" }) {
   const t = await getTranslations("Blog");
-  const feed = posts?.slice(0, 6) ?? [];
-  // The live owner ranks pins before all other posts.
-  const first = feed[0];
-  const featured = showFeatured && first && (!featuredPinnedOnly || first.isPinned === true) ? first : null;
-  const empty = <p className="text-sm text-muted-foreground">{t(posts === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
+  const empty = <p className="text-sm text-muted-foreground">{t(feed === null ? "editorial.unavailable" : "listing.emptyTitle")}</p>;
   const search = <EditorialSearch indexHref={indexHref} locale={locale} />;
   if (section === "featured") {
-    const featuredEmpty = featuredPinnedOnly && posts !== null
+    const featured = feed?.featured;
+    const featuredEmpty = featuredPinnedOnly && feed !== null
       ? <p className="text-sm text-muted-foreground">{t("editorial.noPinned")}</p>
       : empty;
     return <>{featured ? <EditorialCard post={featured} locale={locale} featured /> : featuredEmpty}{!showLatest && !showCategories && search}</>;
@@ -89,8 +85,8 @@ export async function BlogEditorialSection({
       {!showLatest && search}
     </>;
   }
-  const unfeatured = featured ? feed.slice(1) : feed;
-  const recent = latestLimit === null ? unfeatured : unfeatured.slice(0, latestLimit);
+  const latest = feed?.latest ?? [];
+  const recent = latestLimit === null ? latest : latest.slice(0, latestLimit);
   return <>
     {search}
     {recent.length > 0 ? <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">

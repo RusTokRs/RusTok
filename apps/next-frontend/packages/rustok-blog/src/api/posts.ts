@@ -16,8 +16,6 @@ export interface BlogPostAuthorProfile {
 
 export interface BlogPostSummary {
   id: string;
-  /** Live Blog feed metadata; search and other projections need not supply it. */
-  isPinned?: boolean;
   effectiveLocale?: string;
   title: string;
   slug: string | null;
@@ -151,7 +149,6 @@ type PostsQueryResponse = {
   posts: {
     items: Array<{
       id: string;
-      isPinned: boolean;
       effectiveLocale: string;
       title: string;
       slug: string | null;
@@ -172,7 +169,7 @@ const PUBLISHED_POSTS_QUERY = `
   query PublishedPosts($tenantId: UUID!, $filter: PublicPostsFilter) {
     posts: publicBlogPosts(tenantId: $tenantId, filter: $filter) {
       items {
-        id isPinned title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt effectiveLocale
+        id title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt effectiveLocale
         authorProfile {
           userId handle displayName tags avatarMediaId
         }
@@ -383,6 +380,42 @@ export async function createBlogComment(
     throw new Error(response.errors?.[0]?.message ?? "Comment payload is missing");
   }
   return response.data.createBlogComment;
+}
+
+export interface BlogEditorialFeed {
+  featured: BlogPostSummary | null;
+  latest: BlogPostSummary[];
+}
+
+export async function fetchBlogEditorialFeed(
+  graphql: BlogGraphqlExecutor,
+  tenantSlug: string,
+  locale: string,
+  featuredPinnedOnly: boolean | null,
+  includeLatest: boolean,
+): Promise<BlogEditorialFeed> {
+  const response = await graphql<{
+    storefrontBlogEditorialFeed: BlogEditorialFeed;
+  }, { locale: string; featuredPinnedOnly: boolean | null; includeLatest: boolean }>({
+    query: `
+      query BlogStorefrontEditorialFeed($locale: String!, $featuredPinnedOnly: Boolean, $includeLatest: Boolean!) {
+        storefrontBlogEditorialFeed(locale: $locale, featuredPinnedOnly: $featuredPinnedOnly, includeLatest: $includeLatest) {
+          featured { ...EditorialPost }
+          latest { ...EditorialPost }
+        }
+      }
+      fragment EditorialPost on GqlPostListItem {
+        id title slug excerpt featuredImageUrl authorId categoryId categoryName tags publishedAt effectiveLocale
+      }
+    `,
+    variables: { locale, featuredPinnedOnly, includeLatest },
+    tenant: tenantSlug,
+  });
+  const feed = response.data?.storefrontBlogEditorialFeed;
+  if (response.errors?.length || !feed || !Array.isArray(feed.latest)) {
+    throw new Error(response.errors?.[0]?.message ?? "Blog editorial feed is unavailable");
+  }
+  return feed;
 }
 
 export interface BlogCategoryDirectoryEntry {
