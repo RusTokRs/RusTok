@@ -120,7 +120,7 @@ pub async fn create_cart(
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
-        super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
+        super::current_customer_id(&runtime, tenant.id, &request_context, auth.0.as_ref()).await?;
     let context = super::resolve_context_with_region(
         runtime.db(),
         runtime.region_read_port.clone(),
@@ -216,7 +216,7 @@ pub async fn get_cart(
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
-        super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
+        super::current_customer_id(&runtime, tenant.id, &request_context, auth.0.as_ref()).await?;
     let storefront_port = runtime.cart_storefront_port();
     let cart = storefront_port
         .read_storefront_cart(
@@ -287,7 +287,7 @@ pub async fn update_cart_context(
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
-        super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
+        super::current_customer_id(&runtime, tenant.id, &request_context, auth.0.as_ref()).await?;
     let storefront_port = runtime.cart_storefront_port();
     let cart = storefront_port
         .read_storefront_cart(
@@ -379,7 +379,7 @@ pub async fn add_cart_line_item(
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
-        super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
+        super::current_customer_id(&runtime, tenant.id, &request_context, auth.0.as_ref()).await?;
     let workflow = crate::storefront_cart_runtime::StorefrontCartRuntime::new(
         runtime.product_catalog_read_port(),
         in_process_pricing_read_port(
@@ -493,7 +493,7 @@ pub async fn update_cart_line_item(
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
-        super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
+        super::current_customer_id(&runtime, tenant.id, &request_context, auth.0.as_ref()).await?;
     let storefront_port = runtime.cart_storefront_port();
     let existing = storefront_port
         .read_storefront_cart(
@@ -615,7 +615,7 @@ pub async fn remove_cart_line_item(
     super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
-        super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
+        super::current_customer_id(&runtime, tenant.id, &request_context, auth.0.as_ref()).await?;
     let storefront_port = runtime.cart_storefront_port();
     let existing = storefront_port
         .read_storefront_cart(

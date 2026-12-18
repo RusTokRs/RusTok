@@ -199,7 +199,7 @@ pub async fn create_payment_collection(
 
     let actor_id = super::checkout_actor_id(auth.0.as_ref());
     let customer_id =
-        super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
+        super::current_customer_id(&runtime, tenant.id, &request_context, auth.0.as_ref()).await?;
     let cart_storefront_port = runtime.cart_storefront_port();
     let cart = cart_storefront_port
         .read_storefront_cart(

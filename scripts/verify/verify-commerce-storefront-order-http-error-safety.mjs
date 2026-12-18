@@ -36,7 +36,7 @@ for (const [value, label] of [
   ['PortActor, PortContext, PortError, PortErrorKind, RequestContext, TenantContext', 'typed Order/Payment context imports'],
   ['CreateOrderReturnRequest', 'typed Order return command request'],
   ['use rustok_payment::ListRefundsByOrderRequest;', 'typed Payment refund request'],
-  ['port_error_to_http_error', 'safe shared port HTTP mapper'],
+  ['storefront_customer_public_error', 'safe shared customer HTTP mapper'],
   ['fn map_storefront_customer_port_error(', 'customer port mapper'],
   ['fn map_storefront_order_port_error(', 'Order read port mapper'],
   ['fn map_storefront_order_command_port_error(', 'Order command port mapper'],
@@ -111,7 +111,6 @@ for (const [value, label] of [
   ['ListRefundsByOrderRequest {', 'typed Payment refund request construction'],
   ['page: params.pagination.page', 'page forwarding'],
   ['per_page: params.pagination.per_page', 'per-page forwarding'],
-  ['PaginationMeta::new(params.pagination.page, params.pagination.limit(), page.total)', 'owner pagination metadata'],
 ]) requireText(controller, value, label);
 
 for (const operation of [
@@ -137,9 +136,13 @@ for (const value of [
   'err.to_string()',
   'error.to_string()',
   'HttpError::bad_request("commerce_operation_failed"',
-  'super::current_customer_id_for_db',
+  'in_process_customer_read_port(',
   'super::ensure_customer_owns_order_for_db',
 ]) forbidText(controller, value, 'stale or unsafe storefront owner path');
+
+if (!/PaginationMeta::new\(\s*params\.pagination\.page,\s*params\.pagination\.limit\(\),\s*page\.total,?\s*\)/.test(controller)) {
+  failures.push('owner pagination metadata: missing selected owner total');
+}
 
 const commandMapper = between(
   controller,

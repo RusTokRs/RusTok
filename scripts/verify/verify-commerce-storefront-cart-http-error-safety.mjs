@@ -225,7 +225,7 @@ for (const [value, label] of [
   ["pub async fn update_cart_line_item(", "update line handler"],
   ["pub async fn remove_cart_line_item(", "remove line handler"],
   ["ensure_storefront_channel_enabled(", "channel guard"],
-  ["current_customer_id_for_db(", "customer lookup"],
+  ["current_customer_id(", "customer lookup"],
   ["ensure_store_cart_access(", "cart ownership guard"],
   [
     "runtime.shipping_option_read_port()",

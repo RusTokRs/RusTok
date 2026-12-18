@@ -35,6 +35,12 @@ const between = (content, start, end, label) => {
   return content.slice(startIndex, endIndex);
 };
 
+const host = read('apps/server/src/services/commerce_provider_runtime.rs');
+const httpRuntime = read('crates/modules/rustok-commerce/src/controllers/mod.rs');
+requireText(host, 'shared_get::<Arc<dyn CustomerReadPort>>()', 'preserve host Customer provider');
+requireText(httpRuntime, 'customer_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_customer::CustomerReadPort>>()', 'bind selected Customer read port');
+forbidText(controller, 'in_process_customer_read_port(', 'storefront must not construct its customer owner');
+
 const contextMapper = between(
   controller,
   'fn map_storefront_context_error(',
@@ -56,12 +62,12 @@ const channelMapper = between(
 const contextHandler = between(
   controller,
   'async fn resolve_context_with_region(',
-  'pub(crate) async fn current_customer_id_for_db(',
+  'pub(crate) async fn current_customer_id(',
   'storefront context handler',
 );
 const customerHandler = between(
   controller,
-  'pub(crate) async fn current_customer_id_for_db(',
+  'pub(crate) async fn current_customer_id(',
   'pub(crate) fn storefront_customer_port_context(',
   'storefront customer handler',
 );
@@ -121,7 +127,7 @@ for (const value of ['error = ?error', 'tenant_id = %tenant_id', 'user_id = %use
 }
 
 for (const [value, label] of [
-  ['let public = port_error_to_http_error(error.clone());', 'customer shared safe mapping'],
+  ['let public = storefront_customer_public_error(&error);', 'customer shared safe mapping'],
   ['owner = "rustok_customer"', 'customer owner log'],
   ['operation = "resolve_current_customer"', 'customer operation log'],
   ['tenant_non_nil = !tenant_id.is_nil()', 'bounded customer tenant diagnostic'],
@@ -179,13 +185,15 @@ for (const value of [
 
 for (const [value, label] of [
   ['let Some(auth) = auth else', 'anonymous customer behavior'],
-  ['in_process_customer_read_port(db.clone())', 'customer port construction'],
+  ['runtime.customer_read_port.as_ref()', 'host-selected customer port'],
   ['read_customer_projection_by_user(', 'customer projection call'],
-  ['storefront_customer_port_context(tenant_id, auth.user_id)', 'customer port context'],
+  ['storefront_customer_port_context(tenant_id, request, auth)', 'customer port context'],
   ['CustomerUserProjectionRequest {', 'typed customer request'],
   ['Ok(customer) => Ok(Some(customer.id))', 'customer identity response'],
-  ['Err(error) if error.code == "customer.customer_by_user_not_found" => Ok(None)', 'customer not-found fallback'],
+  ['Err(error) if customer_identity_missing(&error) => Ok(None)', 'customer not-found fallback'],
   ['map_storefront_customer_port_error(', 'typed customer mapper use'],
+  ['customer.tenant_id != tenant_id', 'customer tenant identity check'],
+  ['customer.user_id != Some(auth.user_id)', 'customer user identity check'],
 ]) {
   requireText(customerHandler, value, label);
 }

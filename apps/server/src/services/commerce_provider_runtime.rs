@@ -38,6 +38,19 @@ pub fn attach_commerce_provider_registries(
         host.with_shared_value(registry)
     };
 
+    #[cfg(all(feature = "mod-commerce", feature = "mod-customer"))]
+    let host = {
+        use rustok_customer::{CustomerReadPort, in_process_customer_read_port};
+        use std::sync::Arc;
+
+        let port = host
+            .shared_get::<Arc<dyn CustomerReadPort>>()
+            .or_else(|| server.shared_get::<Arc<dyn CustomerReadPort>>())
+            .unwrap_or_else(|| in_process_customer_read_port(server.db_clone()));
+        server.shared_insert(port.clone());
+        host.with_shared_value(port)
+    };
+
     #[cfg(all(feature = "mod-commerce", feature = "mod-payment"))]
     let host = {
         use rustok_payment::{

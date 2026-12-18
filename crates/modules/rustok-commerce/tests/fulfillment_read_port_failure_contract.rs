@@ -3993,3 +3993,160 @@ async fn verify_resolution_routing(
         fulfillment.status
     );
 }
+
+struct StorefrontCustomerOwner {
+    reply: Result<rustok_customer::CustomerResponse, PortError>,
+    calls: Mutex<Vec<(PortContext, Uuid)>>,
+}
+
+#[async_trait]
+impl rustok_customer::CustomerReadPort for StorefrontCustomerOwner {
+    async fn read_customer_projection(
+        &self,
+        _: PortContext,
+        _: rustok_customer::CustomerProjectionRequest,
+    ) -> Result<rustok_customer::CustomerResponse, PortError> {
+        panic!("storefront identity must use the authenticated user")
+    }
+
+    async fn read_customer_projection_by_user(
+        &self,
+        context: PortContext,
+        request: rustok_customer::CustomerUserProjectionRequest,
+    ) -> Result<rustok_customer::CustomerResponse, PortError> {
+        self.calls.lock().unwrap().push((context, request.user_id));
+        self.reply.clone()
+    }
+
+    async fn list_customer_projections(
+        &self,
+        _: PortContext,
+        _: rustok_customer::CustomerListProjectionRequest,
+    ) -> Result<rustok_customer::CustomerListProjectionResponse, PortError> {
+        panic!("storefront identity must not list customers")
+    }
+
+    async fn list_profile_enrichment(
+        &self,
+        _: PortContext,
+        _: rustok_customer::CustomerProfileEnrichmentRequest,
+    ) -> Result<Vec<rustok_customer::CustomerProfileEnrichment>, PortError> {
+        panic!("storefront identity does not require profile enrichment")
+    }
+}
+
+#[tokio::test]
+async fn storefront_rest_uses_selected_customer_for_identity_and_does_not_fall_back() {
+    use rustok_customer::{CustomerReadPort, CustomerService, dto::CreateCustomerInput};
+
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    let local = CustomerService::new(db.clone())
+        .create_customer(
+            tenant_id,
+            CreateCustomerInput {
+                user_id: Some(user_id),
+                email: "local@example.test".into(),
+                first_name: None,
+                last_name: None,
+                phone: None,
+                locale: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()));
+    let request = |path: &str| {
+        Request::builder()
+            .uri(path)
+            .header("X-Correlation-ID", "customer-request")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let app = |host: &HostRuntimeContext| {
+        rest_router_with_host(
+            host,
+            tenant_context(tenant_id),
+            auth_context(tenant_id, user_id),
+        )
+    };
+
+    let response = app(&host)
+        .oneshot(request("/store/customers/me"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let selected_id = Uuid::new_v4();
+    let response_for = |tenant_id, user_id| rustok_customer::CustomerResponse {
+        id: selected_id,
+        tenant_id,
+        user_id: Some(user_id),
+        email: "selected@example.test".into(),
+        ..local.clone()
+    };
+    let selected = Arc::new(StorefrontCustomerOwner {
+        reply: Ok(response_for(tenant_id, user_id)),
+        calls: Mutex::default(),
+    });
+    let selected_host = host
+        .clone()
+        .with_shared_value::<Arc<dyn CustomerReadPort>>(selected.clone());
+    let response = app(&selected_host)
+        .oneshot(request("/store/customers/me"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let payload: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(payload["id"], selected_id.to_string());
+    assert_ne!(payload["id"], local.id.to_string());
+    {
+        let calls = selected.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0.tenant_id, tenant_id.to_string());
+        assert_eq!(calls[0].0.actor.id, user_id.to_string());
+        assert_eq!(calls[0].0.locale, "ru-RU");
+        assert_eq!(calls[0].0.correlation_id, "customer-request");
+        assert_eq!(calls[0].1, user_id);
+    }
+    let cart_path = format!("/store/carts/{}", Uuid::new_v4());
+    let order_path = format!("/store/orders/{}", Uuid::new_v4());
+    for (reply, status) in [
+        (
+            Ok(response_for(Uuid::new_v4(), user_id)),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+        (
+            Ok(response_for(tenant_id, Uuid::new_v4())),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+        (
+            Err(PortError::forbidden(OWNER_SENTINEL, OWNER_SENTINEL)),
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let owner = Arc::new(StorefrontCustomerOwner {
+            reply,
+            calls: Mutex::default(),
+        });
+        let invalid_host = host
+            .clone()
+            .with_shared_value::<Arc<dyn CustomerReadPort>>(owner.clone());
+        for path in [
+            "/store/customers/me",
+            cart_path.as_str(),
+            order_path.as_str(),
+        ] {
+            let response = app(&invalid_host).oneshot(request(path)).await.unwrap();
+            assert_eq!(response.status(), status, "{path}");
+            let payload = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let body = String::from_utf8_lossy(&payload);
+            assert!(!body.contains(OWNER_SENTINEL) && !body.contains("selected@example.test"));
+        }
+        assert_eq!(owner.calls.lock().unwrap().len(), 3);
+    }
+}

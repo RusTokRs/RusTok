@@ -164,7 +164,7 @@ for (const [value, label] of [
 
 for (const [value, label] of [
   ['ensure_storefront_channel_enabled(', 'shipping channel guard'],
-  ['current_customer_id_for_db(', 'customer lookup'],
+  ['current_customer_id(', 'customer lookup'],
   ['let requested_cart_id = query.cart_id;', 'cart identity'],
   ['runtime.cart_storefront_port()', 'cart port'],
   ['CartStorefrontReadRequest { cart_id }', 'cart request'],
