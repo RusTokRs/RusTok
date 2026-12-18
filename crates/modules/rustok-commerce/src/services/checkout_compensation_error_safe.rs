@@ -17,7 +17,9 @@ use super::{
 
 mod safe_boundary {
     use rustok_api::{PortActorKind, PortContext, PortError, PortErrorKind};
-    use rustok_inventory_ports::InventoryIdentityReservationReleaseRequest;
+    use rustok_inventory_ports::{
+        InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationRetirementRequest,
+    };
     use rustok_order::CheckoutOrderCompensationRequest;
     use rustok_payment::CheckoutPaymentCompensationRequest;
     use serde_json::Value;
@@ -88,7 +90,20 @@ mod safe_boundary {
             }
         }
 
+        pub(crate) fn inventory_retirement(
+            request: &InventoryIdentityReservationRetirementRequest,
+        ) -> Self {
+            let mut facts = Self::inventory_identity(request.reservation_id, &request.external_id);
+            facts.operation = "retire_unallocated_inventory_by_identity";
+            facts.stage = "retire_inventory";
+            facts
+        }
+
         pub(crate) fn inventory(request: &InventoryIdentityReservationReleaseRequest) -> Self {
+            Self::inventory_identity(request.reservation_id, &request.external_id)
+        }
+
+        fn inventory_identity(reservation_id: uuid::Uuid, external_id: &str) -> Self {
             Self {
                 family: MessageFamily::Inventory,
                 owner: "rustok_inventory",
@@ -96,10 +111,10 @@ mod safe_boundary {
                 stage: "release_inventory",
                 boundary: "commerce_checkout_inventory_compensation_adapter",
                 operation_id_shape: "not_applicable",
-                primary_id_shape: uuid_shape(request.reservation_id),
+                primary_id_shape: uuid_shape(reservation_id),
                 secondary_id_shape: "not_applicable",
-                opaque_text_shape: text_shape(request.external_id.as_str()),
-                opaque_text_len: Some(request.external_id.chars().count()),
+                opaque_text_shape: text_shape(external_id),
+                opaque_text_len: Some(external_id.chars().count()),
                 payload_kind: "not_applicable",
                 payload_entry_count: None,
             }
@@ -465,10 +480,17 @@ mod rustok_inventory_shim {
 
     pub use ::rustok_inventory_ports::{
         InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationReleaseSnapshot,
+        InventoryIdentityReservationRetirement, InventoryIdentityReservationRetirementRequest,
     };
 
     #[async_trait]
     pub trait InventoryReservationIdentityPort: Send + Sync {
+        async fn retire_unallocated_inventory_by_identity(
+            &self,
+            context: PortContext,
+            request: InventoryIdentityReservationRetirementRequest,
+        ) -> Result<InventoryIdentityReservationRetirement, PortError>;
+
         async fn release_inventory_by_identity(
             &self,
             context: PortContext,
@@ -482,6 +504,19 @@ mod rustok_inventory_shim {
 
     #[async_trait]
     impl InventoryReservationIdentityPort for SanitizingPort {
+        async fn retire_unallocated_inventory_by_identity(
+            &self,
+            context: PortContext,
+            request: InventoryIdentityReservationRetirementRequest,
+        ) -> Result<InventoryIdentityReservationRetirement, PortError> {
+            let error_context = context.clone();
+            let facts = BoundaryFacts::inventory_retirement(&request);
+            self.inner.retire_unallocated_inventory_by_identity(context, request)
+                .await
+                .map_err(|error| sanitize(&error_context, facts, error))
+        }
+
+
         async fn release_inventory_by_identity(
             &self,
             context: PortContext,

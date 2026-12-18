@@ -28,6 +28,44 @@ storefront recovery. No schema change or connector is required. Superseded
 source-review evidence for the former snapshot/release adapters is historical;
 the mounted compensation integration tests exercise the current contract.
 
+### Inventory reservation without a checkpoint
+
+An executing worker can create or replay a journaled reservation only under its
+current, unexpired checkout lease. Commerce locks the checkout operation while
+it reads the Cart-owned line binding and commits the reservation identity. If
+compensation closes execution first, a stale worker cannot add a reservation
+after compensation has enumerated the checkout's holds. The lock is released
+before calling Inventory; this does not revoke a request already sent.
+
+A planned reservation does not prove whether an Inventory request committed.
+Commerce calls `retire_unallocated_inventory_by_identity` on the selected owner.
+If the owner certifies that the identity is retired, Commerce checkpoints
+`retired_unallocated_at` on that same intent. The physical allocation status
+remains `planned`; there is no location, Order line, or stock-release receipt.
+The checkpoint is terminal and prevents a later allocation checkpoint. If the
+owner says allocation already occurred, Commerce instead releases that exact
+identity at its original location. Inventory checks the journal's expected
+quantity, any previously recorded location, and the original Cart line before
+changing stock. Once attached to an Order line, the reservation requires the
+Order cancellation disposition; a cancelled Order response alone does not
+authorize a Cart-side release. This also protects an adoption that Inventory
+committed before Commerce saved the Order-line checkpoint. Only a
+matching durable release receipt can replay with zero newly released units.
+An older terminal row without this proof stays locked for manual reconciliation;
+the original quantity must not be inferred from a zero balance. No compensation
+path reserves or relocates stock.
+
+Cart is settled only after the Commerce checkpoint succeeds. If writing it
+fails after Inventory commits, the next attempt replays retirement or release
+under the original identity. A scope mismatch or inconsistent ledger stays
+blocked for manual reconciliation. Timeouts and storage failures preserve the
+existing retry policy. A bare NotFound response never proves retirement.
+
+Run the Inventory and Commerce migrations and upgrade every selected Inventory
+writer before allowing checkout compensation workers to use this path. Older
+writers that do not honor the Inventory retirement receipt may not run alongside
+the automated settlement path.
+
 ### PostgreSQL regression
 
 The opt-in mounted HTTP test uses PostgreSQL with Cart, Payment, Order, and
@@ -37,12 +75,27 @@ the lease expires, and forces a Cart write failure. The checkout remains
 retryable with the guest Cart locked and no closed-admission event. The sweep
 then releases Cart and publishes exactly one closed-admission event, without a
 second Payment cancellation or weakening the buyer's guest-token requirement.
+The PostgreSQL fixture races a stale planner against a separate transaction
+that closes execution. Planning waits for that transaction, then refuses to
+create an identity. Mounted compensation closes checkout and unlocks Cart
+without leaving a new journal row behind.
 The PostgreSQL fixture also reserves real stock on a physical Cart line through
 the Inventory owner, before adoption by Order. Inventory releases the recorded
 checkout reservation before the failed Cart settlement; the retry preserves
 that committed release without touching an unrelated hold on the same SKU or
-publishing a second Inventory change. The SQLite version keeps the digital-order
-fixture; this test does not cover release of stock already adopted by Order.
+publishing a second Inventory change. When the journal points to a different
+SKU, the owner does not release the original hold, and Cart stays locked for
+reconciliation. If Inventory retires an allocation-free intent but the Commerce write fails,
+checkout stays locked and the old reserve is refused. Retrying writes the terminal
+checkpoint and unlocks Cart, with no inventory event or fake location.
+For a recorded adoption, the PostgreSQL fixture installs the actual Order
+lifecycle migrations. It proves the stock release and Commerce reservation
+disposition roll back together with Order cancellation, then verifies that retry
+settles the guest Cart once and leaves another hold on the same SKU untouched.
+This incomplete-checkout path still uses the existing Order lifecycle trigger,
+not the typed cancellation effect used for completed checkouts. The mounted
+SQLite interruption fixture uses a digital order and does not exercise this
+adopted-stock scenario.
 
 ```bash
 RUSTOK_COMMERCE_TEST_POSTGRES_URL='<disposable PostgreSQL URL>' \

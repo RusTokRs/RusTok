@@ -646,6 +646,7 @@ async fn checkout_inventory_requires_adopted_ledger_and_releases_atomically_on_c
         updated_at: Set(now),
         released_at: Set(None),
         consumed_at: Set(None),
+        retired_unallocated_at: Set(None),
     };
     checkout_inventory_reservation::Entity::insert(cir)
         .exec(&db)

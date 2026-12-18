@@ -93,7 +93,7 @@ for (const marker of [
   'storage_unavailable_with_context(&context, owner_operation, error)',
   'storage_unavailable_with_context(context, owner_operation, error)',
   'self.db.begin().await.map_err(|error|',
-  '.lock_exclusive()',
+  'inventory_item_write_query(conn, variant_id)',
   'reservation_item::ActiveModel',
   'inventory_level::Entity::update_many()',
 ])

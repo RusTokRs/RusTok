@@ -18,8 +18,10 @@ The original diagnostic slice covered reserve and release. The current public op
 - `InventoryReservationIdentityPort::release_inventory_by_identity`;
 - `InventoryReservationIdentityPort::adopt_inventory_by_identity` (2026-10-31 source continuation).
 
-The original reserve/release facade, factory names, request/response DTOs, ordering,
-persistent-owner delegation, and returned `PortError` values remain unchanged. Adoption adds
+The facade and factory names retain the same ordering and persistent-owner delegation.
+Release requires the expected variant UUID and resolves tenant and variant before reading
+the reservation. A reservation on another Inventory item is treated as absent in that scope.
+Only a matching tenant, variant, reservation ID and external ID can release stock. Adoption adds
 one explicit bounded request/response on the same identity capability, not an alternate provider.
 See the [owner adoption contract](./implementation-plan.md#reservation-adoption-into-order-2026-10-31-source-work).
 

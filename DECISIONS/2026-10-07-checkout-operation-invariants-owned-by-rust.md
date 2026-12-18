@@ -512,3 +512,32 @@ increase(rustok_checkout_reconciliation_actions_total{result=~"payment_owner|sto
 The attempt cap itself is state, not a metric: it is enforced by `MAX_CHECKOUT_COMPENSATION_ATTEMPTS`,
 reported by the sweep (`exhausted`), and visible on the operation row
 (`last_error_code = checkout.compensation_attempts_exhausted`).
+
+
+### Inventory planning and the execution lease
+
+Creation and replay of a Commerce checkout reservation identity are serialized
+with the checkout operation's admission transition. The operation must still
+be executing at `cart_locked`, open for execution, and owned by the caller's
+unexpired lease while the journal identity is committed. The Cart owner reads
+the line binding in that same local transaction. The transaction never spans a
+public Inventory call. Compensation sees every earlier committed plan, and a
+stale planner cannot add one after settlement begins. A committed plan alone
+does not prove whether the Inventory call happened; absence at the Inventory
+owner is still not authorization to reopen the Cart.
+
+### Checkout disposition for a retired Inventory intent
+
+Commerce records a durable Inventory retirement as `retired_unallocated_at` on
+the exact reservation plan without changing the physical allocation status or
+inventing location, Order line, or stock-release facts. Cart remains locked if
+this write fails. The owner retirement is replayable on the next compensation
+attempt. If allocation already won, Commerce releases the exact existing
+allocation instead. The release request carries the journaled quantity, any
+known original location, and the expected Cart line. A handoff to an Order
+requires that Order cancellation's disposition even when Commerce has not yet
+checkpointed the handoff. The owner validates the release under the same stock lock
+before moving stock and records the released amount with the terminal receipt.
+Zero newly released units only confirms a matching exact replay, never a
+historical terminal row lacking proof. Missing owner proof, identity conflict,
+and inconsistent ledgers never authorize Cart settlement.

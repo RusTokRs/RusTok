@@ -877,6 +877,17 @@ mod tests {
                 "test only exercises adoption",
             ))
         }
+        async fn retire_unallocated_inventory_by_identity(
+            &self,
+            _context: PortContext,
+            _request: rustok_inventory_ports::InventoryIdentityReservationRetirementRequest,
+        ) -> Result<rustok_inventory_ports::InventoryIdentityReservationRetirement, PortError>
+        {
+            Err(PortError::forbidden(
+                "inventory.test_retirement_not_used",
+                "test only exercises adoption",
+            ))
+        }
         async fn adopt_inventory_by_identity(
             &self,
             context: PortContext,

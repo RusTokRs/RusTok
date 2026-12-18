@@ -363,3 +363,18 @@ This is source-only continuation. Existing active baselines without canonical hi
 explicit reconciliation; old migrations, event wire contracts and historical digest are not
 rewritten. Backend/locking/restart/credential/runtime evidence and complete cross-client
 operator recovery remain prerequisites for any Inventory Index/Product step-8 promotion.
+
+### Durable closure of an unallocated reservation identity
+
+Inventory owns the serialization point for reservation UUIDs and per-variant
+external keys. Keyed reserve and retirement acquire the same durable key before
+any allocation decision. Retirement checks the historical allocation ledger as
+well as the key registry. If the key closes first, later reserve requests
+conflict; if allocation won, retirement reports it without changing stock.
+Retirement receipts cannot expire or create a fake location, quantity, or
+stock event. Availability reads and release replay are not absence proofs.
+
+Commerce persists this disposition in its checkout reservation journal before
+settling Cart. The completed checkout is replayable without calling Inventory
+again. Selected Inventory writers must all enforce the retirement contract
+before the automatic Commerce settlement path runs.

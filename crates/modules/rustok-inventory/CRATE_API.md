@@ -58,13 +58,36 @@ commit together or not at all. No-op retries do not republish. This is not a pub
 - `InventoryIdentityReservationRequest`: reservation_id, external_id, variant_id, quantity,
   optional line_item_id and metadata. Location is selected by the owner, not supplied by a client.
 - `InventoryReservationReleaseRequest`: variant_id, quantity, optional order_id and line_item_id.
-- `InventoryIdentityReservationReleaseRequest`: reservation_id, external_id.
+- `InventoryIdentityReservationReleaseRequest`: reservation_id, external_id, variant_id,
+  positive expected_quantity, optional expected_location_id and expected_line_item_id.
+  Under its item lock the owner compares the original allocation before any stock change.
+  The expected line prevents a stale Cart release after adoption by an Order.
+  The expected location verifies a prior receipt; it never selects a new location. A matching replay returns zero newly
+  released units from the durable release receipt. A terminal row with no exact release
+  proof requires reconciliation, not another stock write.
+- `InventoryIdentityReservationRetirementRequest`: reservation_id, external_id, variant_id.
+  No allocation proof is needed for a command that only closes an unallocated identity.
 - `InitialInventory`: variant_id, optional SKU snapshot, and nonnegative available_quantity.
   Inventory resolves an active tenant-owned location; callers cannot select a replacement location.
   The SKU snapshot must match the current Product-owned Variant SKU.
 - `ReturnRestockLine`: return_item_id, return_id, order_line_item_id, explicit saved
   variant_id (optional only for a proved SKU-less Order line), positive quantity. Location
   is resolved from Inventory's saved allocation/receipt, never supplied as a replacement.
+
+### Closing an unallocated reservation identity
+
+`retire_unallocated_inventory_by_identity` uses the same exact tenant, variant,
+UUID and external key as release, but makes no stock movement. It returns
+`RetiredUnallocated` only after a durable commitment preventing a later reserve
+with either key; exact repeats return the same disposition. If allocation already
+won, including a historical released allocation, it returns `AllocationExists`
+without changing stock. The caller must then use the existing release operation
+if appropriate. A scope mismatch or missing historical ledger fails closed.
+
+This operation is owned by Inventory. Its identity migration is required by the
+embedded keyed writers. Commerce persists the no-allocation disposition without
+fabricating a warehouse location. All active Inventory writers must enforce this
+contract before checkout settlement is allowed to rely on it.
 
 ### Domain Invariants
 

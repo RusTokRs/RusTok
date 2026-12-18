@@ -47,6 +47,7 @@ mod m20261007_000015_drop_payment_collection_binding_trigger;
 mod m20261021_000001_drop_fulfillment_shipping_stock_trigger;
 
 mod m20261218_000001_scope_checkout_inventory_cancellation_triggers;
+mod m20261218_000002_checkout_inventory_retirement_checkpoint;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -137,6 +138,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     migrations.push(Box::new(
         m20261218_000001_scope_checkout_inventory_cancellation_triggers::Migration,
     ));
+    migrations.push(Box::new(m20261218_000002_checkout_inventory_retirement_checkpoint::Migration));
     migrations
 }
 
@@ -353,6 +355,13 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
             "m20261007_000012_add_checkout_operation_admission",
         ],
     ));
+    dependencies.push(MigrationDependencyDescriptor::new(
+        "m20261218_000002_checkout_inventory_retirement_checkpoint",
+        vec![
+            "m20260713_000012_adopt_checkout_inventory_into_order_lines",
+            "m20261218_000031_create_inventory_reservation_identities",
+        ],
+    ));
     dependencies
 }
 
@@ -369,9 +378,9 @@ mod tests {
         assert_eq!(
             names.len(),
             if cfg!(feature = "marketplace-financial-migrations") {
-                40
+                41
             } else {
-                34
+                35
             }
         );
         assert_eq!(

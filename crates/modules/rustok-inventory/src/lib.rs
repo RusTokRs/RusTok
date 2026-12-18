@@ -44,6 +44,8 @@ pub mod ports {
 #[cfg(feature = "server")]
 mod reservation_adoption;
 #[cfg(feature = "server")]
+mod reservation_identity;
+#[cfg(feature = "server")]
 pub mod reservation_cancellation;
 #[cfg(feature = "server")]
 mod reservation_events;

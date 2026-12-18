@@ -1,4 +1,5 @@
 use crate::reservation_events::ReservationEventPlan;
+use crate::reservation_identity::Identity;
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
@@ -7,21 +8,19 @@ use rustok_commerce_foundation::entities::{
 };
 use rustok_commerce_foundation::error::CommerceError;
 use rustok_core::events::TransactionalEventBus;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
-    sea_query::{Expr, ExprTrait},
-};
 use rustok_inventory_ports::{
     InventoryAvailabilityRequest, InventoryAvailabilitySnapshot,
-    InventoryIdentityReservationAdoptionRequest,
-    InventoryIdentityReservationAdoptionSnapshot,
-    InventoryIdentityReservationReleaseRequest,
-    InventoryIdentityReservationReleaseSnapshot, InventoryIdentityReservationRequest,
-    InventoryIdentityReservationSnapshot, InventoryReservationIdentityPort,
-    InventoryReservationPort, InventoryReservationReleaseRequest,
-    InventoryReservationReleaseSnapshot, InventoryReservationRequest,
-    InventoryReservationSnapshot,
+    InventoryIdentityReservationAdoptionRequest, InventoryIdentityReservationAdoptionSnapshot,
+    InventoryIdentityReservationReleaseRequest, InventoryIdentityReservationReleaseSnapshot,
+    InventoryIdentityReservationRequest, InventoryIdentityReservationRetirement,
+    InventoryIdentityReservationRetirementRequest, InventoryIdentityReservationSnapshot,
+    InventoryReservationIdentityPort, InventoryReservationPort, InventoryReservationReleaseRequest,
+    InventoryReservationReleaseSnapshot, InventoryReservationRequest, InventoryReservationSnapshot,
+};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, TransactionTrait,
+    sea_query::{Expr, ExprTrait},
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -268,6 +267,15 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             self.db.begin().await.map_err(|error| {
                 storage_unavailable_with_context(&context, owner_operation, error)
             })?;
+        let identity = Identity {
+            id: request.reservation_id,
+            tenant_id,
+            variant_id: request.variant_id,
+            external_id: &request.external_id,
+        };
+        let new_identity = identity.lock(&txn).await.map_err(|error| {
+            storage_unavailable_with_context(&context, owner_operation, error)
+        })?;
         // Product policy and deletion serialize before the shared Inventory item lock.
         let variant = require_tenant_variant(
             &context,
@@ -280,6 +288,12 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             )
             .await,
         )?;
+        if identity_retired(&identity, &txn, &context, owner_operation).await? {
+            return Err(PortError::conflict(
+                "inventory.reservation_retired",
+                "the reservation identity was permanently retired before allocation",
+            ));
+        }
         let inventory_item =
             load_inventory_item_for_update(&context, owner_operation, &txn, request.variant_id)
                 .await?
@@ -334,6 +348,10 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
                 storage_unavailable_with_context(&context, owner_operation, error)
             })?;
             return Ok(snapshot);
+        }
+
+        if !new_identity {
+            return Err(bound_identity_missing_ledger());
         }
 
         let event_plan = ReservationEventPlan::prepare(&txn, &context, owner_operation, &variant)
@@ -534,6 +552,70 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         })
     }
 
+    async fn retire_unallocated_inventory_by_identity(
+        &self,
+        context: PortContext,
+        mut request: InventoryIdentityReservationRetirementRequest,
+    ) -> Result<InventoryIdentityReservationRetirement, PortError> {
+        use InventoryIdentityReservationRetirement::{AllocationExists, RetiredUnallocated};
+        let owner_operation = "retire_unallocated_inventory_by_identity";
+        context.require_policy(PortCallPolicy::write())?;
+        context.require_write_semantics()?;
+        let tenant_id = parse_port_tenant_id(&context, owner_operation)?;
+        validate_non_nil_uuid(request.reservation_id, "reservation_id")?;
+        validate_non_nil_uuid(request.variant_id, "variant_id")?;
+        request.external_id = normalize_external_id(request.external_id)?;
+        let storage = |error| storage_unavailable_with_context(&context, owner_operation, error);
+        let txn = self.db.begin().await.map_err(storage)?;
+        let identity = Identity {
+            id: request.reservation_id,
+            tenant_id,
+            variant_id: request.variant_id,
+            external_id: &request.external_id,
+        };
+        let new_identity = identity.lock(&txn).await.map_err(storage)?;
+        load_tenant_variant(&context, owner_operation, &txn, tenant_id, request.variant_id).await?;
+        let retired = identity_retired(&identity, &txn, &context, owner_operation).await?;
+
+        // Old allocations predate this identity registry. Attest absence against
+        // the historical ledger too, including terminal/deleted allocations.
+        let item = load_inventory_item_for_update(
+            &context, owner_operation, &txn, request.variant_id,
+        ).await?;
+        let reservation = reservation_item::Entity::find_by_id(request.reservation_id)
+            .one(&txn).await.map_err(storage)?;
+        if let Some(reservation) = reservation {
+            if !item.as_ref().is_some_and(|item| item.id == reservation.inventory_item_id)
+                || reservation.external_id.as_deref() != Some(request.external_id.as_str())
+            {
+                return Err(reservation_identity_conflict());
+            }
+            if retired {
+                return Err(PortError::invariant_violation(
+                    "inventory.retired_identity_has_allocation",
+                    "retired reservation identity has an allocation",
+                ));
+            }
+            txn.commit().await.map_err(storage)?;
+            return Ok(AllocationExists);
+        }
+        if let Some(item) = item
+            && find_reservation_by_external_id(
+                &context, owner_operation, &txn, item.id, &request.external_id,
+            ).await?.is_some()
+        {
+            return Err(reservation_identity_conflict());
+        }
+        if !retired {
+            if !new_identity {
+                return Err(bound_identity_missing_ledger());
+            }
+            identity.retire(&txn).await.map_err(storage)?;
+        }
+        txn.commit().await.map_err(storage)?;
+        Ok(RetiredUnallocated)
+    }
+
     async fn release_inventory_by_identity(
         &self,
         context: PortContext,
@@ -544,6 +626,7 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             target: "rustok_inventory::ports",
             operation = owner_operation,
             reservation_id_non_nil = !request.reservation_id.is_nil(),
+            variant_id_non_nil = !request.variant_id.is_nil(),
             external_id_length = request.external_id.chars().count(),
             "release_inventory_by_identity port request received"
         );
@@ -551,23 +634,48 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         context.require_write_semantics()?;
         let tenant_id = parse_port_tenant_id(&context, owner_operation)?;
         validate_non_nil_uuid(request.reservation_id, "reservation_id")?;
+        validate_non_nil_uuid(request.variant_id, "variant_id")?;
         request.external_id = normalize_external_id(request.external_id)?;
+        if request.expected_quantity <= 0 {
+            return Err(PortError::validation(
+                "inventory.release_quantity_invalid",
+                "expected release quantity must be positive",
+            ));
+        }
+        if let Some(location_id) = request.expected_location_id {
+            validate_non_nil_uuid(location_id, "expected_location_id")?;
+        }
+        if let Some(line_item_id) = request.expected_line_item_id {
+            validate_non_nil_uuid(line_item_id, "expected_line_item_id")?;
+        }
 
         let txn =
             self.db.begin().await.map_err(|error| {
                 storage_unavailable_with_context(&context, owner_operation, error)
             })?;
-        let observed = reservation_item::Entity::find_by_id(request.reservation_id)
+        // Resolve the caller's scope before looking at the reservation. Lock the
+        // same Inventory item reserve uses; an ID belonging to another item can
+        // neither disclose its external identity nor mutate its stock.
+        let variant =
+            load_tenant_variant(&context, owner_operation, &txn, tenant_id, request.variant_id)
+                .await?;
+        let not_found = || {
+            PortError::not_found(
+                "inventory.reservation_not_found",
+                "inventory reservation was not found",
+            )
+        };
+        let item =
+            load_inventory_item_for_update(&context, owner_operation, &txn, request.variant_id)
+                .await?
+                .ok_or_else(not_found)?;
+        let reservation = reservation_item::Entity::find_by_id(request.reservation_id)
+            .filter(reservation_item::Column::InventoryItemId.eq(item.id))
             .one(&txn)
             .await
             .map_err(|error| storage_unavailable_with_context(&context, owner_operation, error))?
-            .ok_or_else(|| {
-                PortError::not_found(
-                    "inventory.reservation_not_found",
-                    "inventory reservation was not found",
-                )
-            })?;
-        if observed.external_id.as_deref() != Some(request.external_id.as_str()) {
+            .ok_or_else(not_found)?;
+        if reservation.external_id.as_deref() != Some(request.external_id.as_str()) {
             txn.rollback().await.map_err(|error| {
                 storage_unavailable_with_context(&context, owner_operation, error)
             })?;
@@ -576,46 +684,46 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
                 "reservation id is bound to another external identity",
             ));
         }
-        let item = load_inventory_item_by_id_for_update(
-            &context,
-            owner_operation,
-            &txn,
-            observed.inventory_item_id,
-        )
-        .await?
-        .ok_or_else(|| {
-            PortError::invariant_violation(
-                "inventory.reservation_item_missing",
-                "reservation inventory item is missing",
-            )
-        })?;
-        let reservation = reservation_item::Entity::find_by_id(request.reservation_id)
-            .one(&txn)
-            .await
-            .map_err(|error| storage_unavailable_with_context(&context, owner_operation, error))?
-            .ok_or_else(|| {
-                PortError::not_found(
-                    "inventory.reservation_not_found",
-                    "inventory reservation was not found",
-                )
-            })?;
-        if reservation.inventory_item_id != item.id
-            || reservation.external_id.as_deref() != Some(request.external_id.as_str())
-        {
-            txn.rollback().await.map_err(|error| {
-                storage_unavailable_with_context(&context, owner_operation, error)
-            })?;
-            return Err(PortError::conflict(
-                "inventory.reservation_identity_conflict",
-                "reservation identity changed while acquiring the owner lock",
-            ));
-        }
-        let variant =
-            load_tenant_variant(&context, owner_operation, &txn, tenant_id, item.variant_id)
-                .await?;
         let allows_backorder = variant.allows_backorder();
 
+        let allocation_mismatch = || {
+            PortError::conflict(
+                "inventory.release_allocation_mismatch",
+                "reservation does not match the expected allocation or release receipt",
+            )
+        };
+        if request
+            .expected_line_item_id
+            .is_some_and(|line| reservation.line_item_id != Some(line))
+        {
+            return Err(PortError::conflict(
+                "inventory.release_line_binding_mismatch",
+                "reservation is no longer bound to the expected line",
+            ));
+        }
+        if reservation.location_id.is_nil()
+            || request
+                .expected_location_id
+                .is_some_and(|location| location != reservation.location_id)
+        {
+            return Err(allocation_mismatch());
+        }
         if reservation.deleted_at.is_some() || reservation.quantity == 0 {
+            if reservation.deleted_at.is_none()
+                || reservation.quantity != 0
+                || reservation
+                    .metadata
+                    .get("inventory_disposition")
+                    .and_then(Value::as_str)
+                    != Some("released")
+                || reservation
+                    .metadata
+                    .get("identity_release_quantity")
+                    .and_then(Value::as_i64)
+                    != Some(i64::from(request.expected_quantity))
+            {
+                return Err(allocation_mismatch());
+            }
             let available_quantity =
                 available_quantity(&context, owner_operation, &txn, item.id).await?;
             txn.commit().await.map_err(|error| {
@@ -641,6 +749,12 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
                 "reservation quantity is inconsistent; reconcile the original identity",
             ));
         }
+        if reservation.quantity != request.expected_quantity
+            || crate::reservation_adoption::has_terminal_disposition(&reservation.metadata)
+        {
+            return Err(allocation_mismatch());
+        }
+        let mut metadata = reservation.metadata.as_object().cloned().ok_or_else(allocation_mismatch)?;
         let event_plan = ReservationEventPlan::prepare(&txn, &context, owner_operation, &variant)
             .await
             .map_err(|error| inventory_error_to_port_error(&context, owner_operation, error))?;
@@ -670,18 +784,13 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             ));
         }
 
-        let mut metadata = reservation.metadata.clone();
-        if let Value::Object(object) = &mut metadata {
-            object.insert("inventory_disposition".to_string(), Value::from("released"));
-            object.insert(
-                "released_at".to_string(),
-                Value::from(Utc::now().to_rfc3339()),
-            );
-        }
+        metadata.insert("inventory_disposition".into(), Value::from("released"));
+        metadata.insert("identity_release_quantity".into(), Value::from(released_quantity));
+        metadata.insert("released_at".into(), Value::from(Utc::now().to_rfc3339()));
         let now = Utc::now();
         let updated = reservation_item::Entity::update_many()
             .col_expr(reservation_item::Column::Quantity, Expr::value(0))
-            .col_expr(reservation_item::Column::Metadata, Expr::value(metadata))
+            .col_expr(reservation_item::Column::Metadata, Expr::value(Value::Object(metadata)))
             .col_expr(reservation_item::Column::UpdatedAt, Expr::value(now))
             .col_expr(reservation_item::Column::DeletedAt, Expr::value(now))
             .filter(reservation_item::Column::Id.eq(reservation.id))
@@ -722,6 +831,31 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             in_stock: available_quantity > 0 || allows_backorder,
         })
     }
+}
+
+fn reservation_identity_conflict() -> PortError {
+    PortError::conflict(
+        "inventory.reservation_identity_conflict",
+        "reservation keys do not match the bound identity",
+    )
+}
+
+fn bound_identity_missing_ledger() -> PortError {
+    PortError::invariant_violation(
+        "inventory.bound_reservation_missing",
+        "a previously bound reservation identity is missing from the allocation ledger",
+    )
+}
+
+async fn identity_retired(
+    identity: &Identity<'_>,
+    txn: &sea_orm::DatabaseTransaction,
+    context: &PortContext,
+    operation: &'static str,
+) -> Result<bool, PortError> {
+    identity.retired(txn).await
+        .map_err(|error| storage_unavailable_with_context(context, operation, error))?
+        .ok_or_else(reservation_identity_conflict)
 }
 
 /// An explicit selector and trusted context must agree. Absence borrows the trusted
@@ -847,29 +981,6 @@ where
         .map_err(|error| storage_unavailable_with_context(context, owner_operation, error))
 }
 
-async fn load_inventory_item_by_id_for_update<C>(
-    context: &PortContext,
-    owner_operation: &'static str,
-    conn: &C,
-    inventory_item_id: Uuid,
-) -> Result<Option<inventory_item::Model>, PortError>
-where
-    C: ConnectionTrait,
-{
-    let query = || inventory_item::Entity::find_by_id(inventory_item_id);
-    match conn.get_database_backend() {
-        DbBackend::Sqlite => query()
-            .one(conn)
-            .await
-            .map_err(|error| storage_unavailable_with_context(context, owner_operation, error)),
-        _ => query()
-            .lock_exclusive()
-            .one(conn)
-            .await
-            .map_err(|error| storage_unavailable_with_context(context, owner_operation, error)),
-    }
-}
-
 async fn find_reservation_by_external_id<C>(
     context: &PortContext,
     owner_operation: &'static str,
@@ -965,6 +1076,7 @@ fn reservation_metadata(
         Value::Object(object) => object,
         _ => serde_json::Map::new(),
     };
+    object.remove("identity_release_quantity");
     object.insert("source".to_string(), Value::from("inventory_identity_port"));
     object.insert(
         "reservation_id".to_string(),

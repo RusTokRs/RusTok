@@ -142,13 +142,16 @@ impl CheckoutInventoryReservationExecutor {
             };
             let planned = self
                 .reservation_journal
-                .plan(PlanCheckoutInventoryReservation {
-                    tenant_id,
-                    checkout_operation_id: operation_id,
-                    cart_line_item_id: line.id,
-                    variant_id,
-                    quantity: line.quantity,
-                })
+                .plan(
+                    &lease_owner,
+                    PlanCheckoutInventoryReservation {
+                        tenant_id,
+                        checkout_operation_id: operation_id,
+                        cart_line_item_id: line.id,
+                        variant_id,
+                        quantity: line.quantity,
+                    },
+                )
                 .await?;
 
             match planned.status.as_str() {
@@ -282,8 +285,9 @@ impl CheckoutInventoryReservationExecutor {
         Ok(reservations)
     }
 
-    /// Releases only reservations that the inventory owner confirmed. Planned
-    /// rows have no provider side effect and remain as durable retry evidence.
+    /// Releases only reservations whose owner receipt Commerce checkpointed.
+    /// This helper is not terminal compensation: a planned row is not proof
+    /// of no owner effect, so checkout recovery resolves it separately.
     pub async fn release_reserved(
         &self,
         tenant_id: Uuid,
@@ -311,12 +315,20 @@ impl CheckoutInventoryReservationExecutor {
         let mut released = Vec::new();
 
         for reservation in reservations {
+            if reservation.retired_unallocated_at.is_some() {
+                continue;
+            }
             match reservation.status.as_str() {
                 status if status == CheckoutInventoryReservationStatus::Released.as_str() => {
                     released.push(reservation);
                 }
                 status if status == CheckoutInventoryReservationStatus::Planned.as_str() => {}
                 status if status == CheckoutInventoryReservationStatus::Reserved.as_str() => {
+                    if reservation.order_line_item_id.is_some() {
+                        return Err(CheckoutInventoryExecutionError::Snapshot(
+                            "adopted checkout stock requires its Order cancellation disposition".into(),
+                        ));
+                    }
                     let port_context = inventory_port_context(InventoryPortContextInput {
                         tenant_id,
                         actor: actor.clone(),
@@ -332,8 +344,12 @@ impl CheckoutInventoryReservationExecutor {
                         .release_inventory_by_identity(
                             port_context.clone(),
                             InventoryIdentityReservationReleaseRequest {
+                                variant_id: reservation.variant_id,
                                 reservation_id: reservation.reservation_id,
                                 external_id: reservation.external_id.clone(),
+                                expected_quantity: reservation.quantity,
+                                expected_location_id: reservation.location_id,
+                                expected_line_item_id: Some(reservation.cart_line_item_id),
                             },
                         )
                         .await;

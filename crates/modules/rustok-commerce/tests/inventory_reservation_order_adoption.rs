@@ -284,8 +284,12 @@ async fn released_binding_refuses_the_entire_adoption_without_reallocating() {
         .release_inventory_by_identity(
             stock.context(),
             InventoryIdentityReservationReleaseRequest {
+                variant_id: released.variant_id,
                 reservation_id: released.reservation_id,
                 external_id: released.external_id.clone(),
+                expected_quantity: released.quantity,
+                expected_location_id: Some(released.location_id),
+                expected_line_item_id: Some(released.cart_line_item_id),
             },
         )
         .await
@@ -360,13 +364,37 @@ async fn original_release_identity_still_releases_only_its_allocation_after_adop
         .await
         .unwrap();
     let first = &stock.request.items[0];
+    let before_rows = stock.rows().await;
+    let before_levels = stock.levels().await;
+    let error = stock
+        .port
+        .release_inventory_by_identity(
+            stock.context(),
+            InventoryIdentityReservationReleaseRequest {
+                variant_id: first.variant_id,
+                reservation_id: first.reservation_id,
+                external_id: first.external_id.clone(),
+                expected_quantity: first.quantity,
+                expected_location_id: Some(first.location_id),
+                expected_line_item_id: Some(first.cart_line_item_id),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "inventory.release_line_binding_mismatch");
+    assert_eq!(stock.rows().await, before_rows);
+    assert_eq!(stock.levels().await, before_levels);
     let released = stock
         .port
         .release_inventory_by_identity(
             stock.context(),
             InventoryIdentityReservationReleaseRequest {
+                variant_id: first.variant_id,
                 reservation_id: first.reservation_id,
                 external_id: first.external_id.clone(),
+                expected_quantity: first.quantity,
+                expected_location_id: Some(first.location_id),
+                expected_line_item_id: Some(first.order_line_item_id),
             },
         )
         .await

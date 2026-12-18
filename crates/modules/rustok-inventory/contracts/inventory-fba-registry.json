@@ -26,6 +26,7 @@
       "operations": [
         "reserve_inventory_by_identity",
         "release_inventory_by_identity",
+        "retire_unallocated_inventory_by_identity",
         "adopt_inventory_by_identity"
       ],
       "context": "rustok_api::ports::PortContext",
@@ -36,6 +37,7 @@
       "write_operations": [
         "reserve_inventory_by_identity",
         "release_inventory_by_identity",
+        "retire_unallocated_inventory_by_identity",
         "adopt_inventory_by_identity"
       ]
     }
@@ -166,6 +168,18 @@
           "typed_outbox_memory_and_iggy_local_delivery_wired",
           "search_explicit_authoritative_refetch",
           "digest_compile_runtime_index_evidence_pending"
+        ]
+      },
+      {
+        "operation": "retire_unallocated_inventory_by_identity",
+        "profiles": ["in_process"],
+        "assertions": [
+          "write_idempotency_required",
+          "context_deadline_preserved",
+          "tenant_variant_and_exact_key_scope",
+          "serializes_with_identity_reservation",
+          "existing_allocation_preserved",
+          "permanent_absence_proof_without_stock_movement"
         ]
       },
       {

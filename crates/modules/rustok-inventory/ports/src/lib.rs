@@ -38,7 +38,7 @@ pub trait InventoryReservationPort: Send + Sync {
 ///
 /// `reservation_id` and `external_id` together identify one logical reservation. Repeating the
 /// same reserve request returns the existing reservation. Reusing either identity for another
-/// variant, quantity, line item or location fails closed. Release only affects the exact row.
+/// variant, quantity, line item or location fails closed. Release only affects the exact row within the requested tenant and variant.
 /// Initial allocation honors the effective `PortContext.channel` visibility of stock locations.
 /// A matching replay returns its original allocation, not a new eligibility proof or a second
 /// allocation. In particular, release/replay never relocates stock after visibility changes.
@@ -50,11 +50,22 @@ pub trait InventoryReservationIdentityPort: Send + Sync {
         request: InventoryIdentityReservationRequest,
     ) -> Result<InventoryIdentityReservationSnapshot, PortError>;
 
+    /// Releases only the exact original allocation. An exact replay reports
+    /// zero newly released units only when the owner has a matching receipt.
     async fn release_inventory_by_identity(
         &self,
         context: PortContext,
         request: InventoryIdentityReservationReleaseRequest,
     ) -> Result<InventoryIdentityReservationReleaseSnapshot, PortError>;
+
+    /// Permanently closes the exact identity only if it never allocated stock.
+    /// An existing allocation is reported without touching it. Once closed,
+    /// neither the original UUID nor the same variant/external key can reserve.
+    async fn retire_unallocated_inventory_by_identity(
+        &self,
+        context: PortContext,
+        request: InventoryIdentityReservationRetirementRequest,
+    ) -> Result<InventoryIdentityReservationRetirement, PortError>;
 
     /// Atomically rebinds existing checkout allocations to their immutable Order lines.
     /// This does not allocate, release, consume or relocate stock. Exact replay is a no-op.
@@ -104,8 +115,30 @@ pub struct InventoryIdentityReservationRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InventoryIdentityReservationReleaseRequest {
+    /// Variant expected by the caller; checked before the owner mutates stock.
+    pub variant_id: Uuid,
     pub reservation_id: Uuid,
     pub external_id: String,
+    /// Original allocated quantity, not a partial release amount.
+    pub expected_quantity: i32,
+    /// Exact location when the caller already has an allocation receipt.
+    pub expected_location_id: Option<Uuid>,
+    /// Exact current line when release is authorized only before a handoff.
+    pub expected_line_item_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InventoryIdentityReservationRetirementRequest {
+    pub variant_id: Uuid,
+    pub reservation_id: Uuid,
+    pub external_id: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InventoryIdentityReservationRetirement {
+    RetiredUnallocated,
+    AllocationExists,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
