@@ -20,7 +20,8 @@ import type {
   RefundsFilter,
   RefundList,
   FulfillmentsFilter,
-  FulfillmentList
+  FulfillmentList,
+  CheckoutReconciliationEntry
 } from './types';
 
 import {
@@ -989,4 +990,30 @@ export async function listFulfillments(
   );
 
   return response.fulfillments;
+}
+
+export const CHECKOUT_RECONCILIATION_QUERY = `
+query CommerceCheckoutReconciliation($id: UUID!) {
+  adminCheckoutReconciliationActions(checkoutOperationId: $id) {
+    id action resultStatus amount currencyCode reason evidenceRef
+    operatorId approverId refundId refundStatus createdAt writeOffActionable
+  }
+}`;
+
+export async function listCheckoutReconciliation(
+  opts: GqlOpts,
+  id: string
+): Promise<CheckoutReconciliationEntry[]> {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+    throw new Error('Sign in again to read the checkout journal.');
+  }
+  const response = await (opts.graphql ?? graphqlRequest)<
+    { id: string },
+    { adminCheckoutReconciliationActions: CheckoutReconciliationEntry[] }
+  >(CHECKOUT_RECONCILIATION_QUERY, { id }, opts.token, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId,
+    locale: opts.locale
+  });
+  return response.adminCheckoutReconciliationActions;
 }

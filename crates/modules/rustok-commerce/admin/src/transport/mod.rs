@@ -1,3 +1,4 @@
+mod checkout_reconciliation;
 mod graphql_adapter;
 mod graphql_error_safety;
 #[cfg(not(feature = "ssr"))]
@@ -17,3 +18,5 @@ pub use shipping_profile::{
     create_shipping_profile, deactivate_shipping_profile, fetch_bootstrap, fetch_shipping_profile,
     fetch_shipping_profiles, reactivate_shipping_profile, update_shipping_profile,
 };
+
+pub use checkout_reconciliation::{CheckoutReconciliationEntry, fetch_checkout_reconciliation};

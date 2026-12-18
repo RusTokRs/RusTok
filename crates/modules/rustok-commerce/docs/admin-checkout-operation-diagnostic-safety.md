@@ -102,6 +102,12 @@ Historical decisions are not approval receipts and no payment provider is called
 
 ### Finding the right approval before closing checkout
 
+In Next.js and Leptos, open **Commerce → Checkout reconciliation** and enter the
+operation UUID. The journal shows the latest 50 decisions, including whether an
+approval is currently usable by you. It is read-only; it cannot approve or
+execute a write-off. Use the operator API below to find an operation or submit
+a decision.
+
 1. List parked operations with `GET /admin/checkout-operations?status=reconciliation_required`.
 2. The approver sends `POST /admin/checkout-operations/{id}/actions` with a new
    `Idempotency-Key` and a body such as

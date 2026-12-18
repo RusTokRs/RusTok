@@ -44,6 +44,12 @@ leptos_crate = "rustok-commerce-admin"
 route_segment = "commerce"
 nav_label = "Commerce"
 
+[[provides.admin_ui.child_pages]]
+subpath = "checkout-reconciliation"
+title = "Checkout reconciliation"
+nav_label = "Checkout reconciliation"
+nav_label_key = "commerce.reconciliation.title"
+
 [provides.admin_ui.i18n]
 default_locale = "en"
 supported_locales = ["en", "ru"]

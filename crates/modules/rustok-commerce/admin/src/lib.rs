@@ -9,6 +9,7 @@ mod model;
 mod transport;
 mod ui;
 
+pub use i18n::t as translate_ui;
 pub use ui::CommerceAdmin;
 
 #[cfg(test)]

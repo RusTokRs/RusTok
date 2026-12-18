@@ -1,0 +1,236 @@
+use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_ui_core::UiRouteContext;
+use uuid::Uuid;
+
+use crate::{
+    i18n::t,
+    transport::{CheckoutReconciliationEntry, fetch_checkout_reconciliation},
+};
+
+#[derive(Clone, Copy)]
+enum LookupError {
+    InvalidId,
+    Unavailable,
+}
+
+#[derive(Clone)]
+enum Lookup {
+    Loading,
+    Failed(LookupError),
+    Loaded(Vec<CheckoutReconciliationEntry>),
+}
+
+fn operation_id(value: &str) -> Option<Uuid> {
+    let value = value.trim();
+    Uuid::parse_str(value)
+        .ok()
+        .filter(|id| !id.is_nil() && id.hyphenated().to_string().eq_ignore_ascii_case(value))
+}
+
+#[component]
+pub fn CheckoutReconciliation() -> impl IntoView {
+    let locale = use_context::<UiRouteContext>().and_then(|context| context.locale);
+    let auth = use_auth();
+    let token = use_token();
+    let tenant = use_tenant();
+    let generation = Signal::derive(move || {
+        let scope = auth.client_scope();
+        scope.is_ready().then_some(scope.generation)
+    });
+    let input = RwSignal::new(String::new());
+    let lookup = RwSignal::new(None::<(u64, Lookup)>);
+
+    let current = move || {
+        let scope = generation.get()?;
+        lookup
+            .get()
+            .filter(|(observed, _)| *observed == scope)
+            .map(|(_, result)| result)
+    };
+    let busy = move || matches!(current(), Some(Lookup::Loading));
+    let request_locale = locale.clone();
+    let on_submit = move |event: SubmitEvent| {
+        event.prevent_default();
+        if busy() {
+            return;
+        }
+        let (Some(scope), Some(token), Some(tenant)) = (
+            generation.get_untracked(),
+            token.get_untracked(),
+            tenant.get_untracked(),
+        ) else {
+            return;
+        };
+        let Some(id) = operation_id(&input.get_untracked()) else {
+            lookup.set(Some((scope, Lookup::Failed(LookupError::InvalidId))));
+            return;
+        };
+        lookup.set(Some((scope, Lookup::Loading)));
+        let locale = request_locale.clone();
+        spawn_local(async move {
+            let result = match fetch_checkout_reconciliation(id, token, tenant, locale).await {
+                Ok(entries) => Lookup::Loaded(entries),
+                Err(_) => Lookup::Failed(LookupError::Unavailable),
+            };
+            if generation.try_get_untracked().flatten() == Some(scope) {
+                let _ = lookup.try_update(|value| *value = Some((scope, result)));
+            }
+        });
+    };
+    let title = t(
+        locale.as_deref(),
+        "commerce.reconciliation.title",
+        "Checkout reconciliation",
+    );
+    let hint = t(
+        locale.as_deref(),
+        "commerce.reconciliation.hint",
+        "View the latest 50 decisions. This page cannot change a checkout.",
+    );
+    let label = t(
+        locale.as_deref(),
+        "commerce.reconciliation.operation",
+        "Checkout operation UUID (not the order or cart ID)",
+    );
+    let load = t(
+        locale.as_deref(),
+        "commerce.reconciliation.load",
+        "Load journal",
+    );
+    let loading = t(
+        locale.as_deref(),
+        "commerce.reconciliation.loading",
+        "Loading journal…",
+    );
+    let empty = t(
+        locale.as_deref(),
+        "commerce.reconciliation.empty",
+        "No decisions found for this operation.",
+    );
+    let invalid = t(
+        locale.as_deref(),
+        "commerce.reconciliation.invalid",
+        "Enter a valid checkout operation UUID.",
+    );
+    let unavailable = t(
+        locale.as_deref(),
+        "commerce.reconciliation.unavailable",
+        "Could not load the journal. Check your access and try again.",
+    );
+    view! {
+        <section aria-labelledby="checkout-journal-title" class="space-y-4 rounded-3xl border border-border bg-card p-6">
+            <h2 id="checkout-journal-title" class="text-2xl font-semibold">{title}</h2>
+            <p class="text-sm text-muted-foreground">{hint}</p>
+            <form class="space-y-2" on:submit=on_submit>
+                <label class="block text-sm font-medium" for="checkout-operation-id">{label}</label>
+                <div class="flex flex-wrap gap-2">
+                    <input id="checkout-operation-id" class="min-w-56 flex-1 rounded-xl border border-border bg-background px-3 py-2" required=true autocomplete="off"
+                        prop:value=move || input.get() disabled=busy
+                        on:input=move |event| {
+                            input.set(event_target_value(&event));
+                            lookup.set(None);
+                        } />
+                    <button class="rounded-xl border border-border px-4 py-2 disabled:opacity-50" type="submit"
+                        disabled=move || busy() || generation.get().is_none() || token.get().is_none() || tenant.get().is_none()>{load}</button>
+                </div>
+            </form>
+            {move || match current() {
+                None => ().into_any(),
+                Some(Lookup::Loading) => view! { <p role="status">{loading.clone()}</p> }.into_any(),
+                Some(Lookup::Failed(error)) => view! {
+                    <p role="alert" class="text-destructive">{match error {
+                        LookupError::InvalidId => invalid.clone(),
+                        LookupError::Unavailable => unavailable.clone(),
+                    }}</p>
+                }.into_any(),
+                Some(Lookup::Loaded(entries)) if entries.is_empty() =>
+                    view! { <p role="status">{empty.clone()}</p> }.into_any(),
+                Some(Lookup::Loaded(entries)) => view! {
+                    <ul class="space-y-3">{entries.into_iter().map(|entry| {
+                        view! { <JournalEntry entry locale=locale.clone() /> }
+                    }).collect_view()}</ul>
+                }.into_any(),
+            }}
+        </section>
+    }
+}
+
+#[component]
+fn JournalEntry(entry: CheckoutReconciliationEntry, locale: Option<String>) -> impl IntoView {
+    let text = |key, fallback| t(locale.as_deref(), key, fallback);
+    let approval = entry.write_off_actionable.map(|available| {
+        if available {
+            text(
+                "commerce.reconciliation.approvalCurrent",
+                "Approval usable by you for this attempt",
+            )
+        } else {
+            text(
+                "commerce.reconciliation.approvalUnavailable",
+                "Approval not usable by you for this attempt",
+            )
+        }
+    });
+    let amount = entry.amount.map(|amount| match entry.currency_code {
+        Some(currency) => format!("{amount} {currency}"),
+        None => amount,
+    });
+    let timestamp = entry.created_at.clone();
+    let fields = [
+        (
+            text("commerce.reconciliation.decision", "Decision ID"),
+            Some(entry.id),
+        ),
+        (
+            text("commerce.reconciliation.operator", "Operator"),
+            Some(entry.operator_id),
+        ),
+        (
+            text("commerce.reconciliation.approver", "Approver"),
+            entry.approver_id,
+        ),
+        (text("commerce.reconciliation.amount", "Amount"), amount),
+        (
+            text("commerce.reconciliation.refund", "Refund ID"),
+            entry.refund_id,
+        ),
+        (
+            text("commerce.reconciliation.refundStatus", "Refund status"),
+            entry.refund_status,
+        ),
+        (
+            text("commerce.reconciliation.evidence", "Evidence"),
+            entry.evidence_ref,
+        ),
+    ];
+    view! {
+        <li class="space-y-2 rounded-xl border border-border p-4">
+            <p class="font-medium"><code>{entry.action}</code>" · "<code>{entry.result_status}</code></p>
+            <time class="text-sm text-muted-foreground" datetime=timestamp>{entry.created_at}</time>
+            <p class="whitespace-pre-wrap break-words">{entry.reason}</p>
+            {approval.map(|label| view! { <p class="text-sm font-medium">{label}</p> })}
+            <dl class="grid gap-3 text-sm md:grid-cols-2">
+                {fields.into_iter().filter_map(|(label, value)| value.map(|value| view! {
+                    <div class="min-w-0">
+                        <dt class="text-muted-foreground">{label}</dt>
+                        <dd class="whitespace-pre-wrap break-words">{value}</dd>
+                    </div>
+                })).collect_view()}
+            </dl>
+        </li>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::operation_id;
+
+    #[test]
+    fn accepts_only_non_nil_canonical_checkout_operation_ids() {
+        assert!(operation_id(" 1DAEAB3B-C9C8-4207-B30D-E501EE9A2C43 ").is_some());
+        assert!(operation_id("00000000-0000-0000-0000-000000000000").is_none());
+        assert!(operation_id("1daeab3bc9c84207b30de501ee9a2c43").is_none());
+        assert!(operation_id("order-42").is_none());
+    }
+}
