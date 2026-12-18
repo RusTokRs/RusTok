@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rustok_api::{PortActor, PortContext};
-use rustok_fulfillment::ShippingOptionReadPort;
+use rustok_fulfillment_ports::ShippingOptionReadPort;
 use uuid::Uuid;
 
 pub(crate) fn storefront_shipping_option_read_port(

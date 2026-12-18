@@ -26,6 +26,7 @@ const between = (source, start, end, label) => {
   return source.slice(startIndex, endIndex);
 };
 
+const contract = read('crates/modules/rustok-fulfillment/ports/src/lib.rs');
 const ownerRoot = read('crates/modules/rustok-fulfillment/src/lib.rs');
 const owner = read('crates/modules/rustok-fulfillment/src/shipping_option_read.rs');
 const ownerService = read('crates/modules/rustok-fulfillment/src/services/fulfillment.rs');
@@ -54,8 +55,6 @@ const doc = read(
 
 for (const marker of [
   'mod shipping_option_read;',
-  'ShippingOptionReadPort,',
-  'ShippingOptionAdminReadPort,',
   'in_process_shipping_option_read_port,',
   'in_process_shipping_option_admin_read_port,',
 ]) requireText(ownerRoot, marker, 'owner export');
@@ -63,6 +62,9 @@ for (const marker of [
 for (const marker of [
   'pub trait ShippingOptionReadPort: Send + Sync {',
   'pub trait ShippingOptionAdminReadPort: Send + Sync {',
+]) requireText(contract, marker, 'owner contract');
+
+for (const marker of [
   'impl ShippingOptionReadPort for InProcessShippingOptionReadPort',
   'impl ShippingOptionAdminReadPort for InProcessShippingOptionAdminReadPort',
   'context.require_policy(PortCallPolicy::read())?',

@@ -353,6 +353,7 @@ rustok-digiseller-connector = { workspace = true, optional = true }
 rustok-digital-key = { workspace = true, optional = true, features = ["server"] }
 
 [dev-dependencies]
+rustok-fulfillment-ports.workspace = true
 rustok-search-ports = { workspace = true, features = ["embedded"] }
 leptos.workspace = true
 leptos_axum.workspace = true

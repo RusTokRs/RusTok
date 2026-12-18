@@ -80,17 +80,17 @@ async fn commerce_prefers_registered_fulfillment_readers_to_the_builtin_readers(
 
 struct ExternalShippingOptions {
     tenant_id: uuid::Uuid,
-    rows: Option<Vec<rustok_fulfillment::ShippingOptionResponse>>,
+    rows: Option<Vec<rustok_fulfillment_ports::ShippingOptionResponse>>,
     list_calls: AtomicUsize,
 }
 
 #[async_trait::async_trait]
-impl rustok_fulfillment::ShippingOptionReadPort for ExternalShippingOptions {
+impl rustok_fulfillment_ports::ShippingOptionReadPort for ExternalShippingOptions {
     async fn list_shipping_option_projections(
         &self,
         context: rustok_api::PortContext,
-        request: rustok_fulfillment::ListShippingOptionProjectionsRequest,
-    ) -> Result<Vec<rustok_fulfillment::ShippingOptionResponse>, rustok_api::PortError> {
+        request: rustok_fulfillment_ports::ListShippingOptionProjectionsRequest,
+    ) -> Result<Vec<rustok_fulfillment_ports::ShippingOptionResponse>, rustok_api::PortError> {
         self.list_calls.fetch_add(1, Ordering::Relaxed);
         assert_eq!(context.tenant_id, self.tenant_id.to_string());
         assert!(context.channel.is_none());
@@ -104,8 +104,8 @@ impl rustok_fulfillment::ShippingOptionReadPort for ExternalShippingOptions {
     async fn read_shipping_option_projection(
         &self,
         _: rustok_api::PortContext,
-        _: rustok_fulfillment::ReadShippingOptionProjectionRequest,
-    ) -> Result<rustok_fulfillment::ShippingOptionResponse, rustok_api::PortError> {
+        _: rustok_fulfillment_ports::ReadShippingOptionProjectionRequest,
+    ) -> Result<rustok_fulfillment_ports::ShippingOptionResponse, rustok_api::PortError> {
         panic!("storefront shipping discovery must use the list contract")
     }
 }
@@ -118,7 +118,8 @@ async fn storefront_lists_external_shipping_options_without_local_shipping_stora
         http::{Request, StatusCode},
     };
     use rustok_api::{ResolvedRequestLocale, TenantContext, TenantContextExtension};
-    use rustok_fulfillment::{ShippingOptionResponse, in_process_shipping_option_admin_read_port};
+    use rustok_fulfillment::in_process_shipping_option_admin_read_port;
+    use rustok_fulfillment_ports::ShippingOptionResponse;
     use rustok_tenant::entities::{tenant, tenant_locale};
     use sea_orm::{ActiveModelTrait, Schema};
     use sea_orm_migration::SchemaManager;

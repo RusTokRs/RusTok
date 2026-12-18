@@ -288,6 +288,11 @@ not substitute an embedded Order if the selected owner refuses.
 
 ## Shipping option read projections
 
+The owner publishes the read traits, requests, and response types through
+`rustok-fulfillment-ports`. Provider implementations need not link the
+Fulfillment engine, its storage, or its migrations. Fulfillment and Commerce
+both use these same types; the server owns selection and wrapping.
+
 The server uses the shipping option and Fulfillment lifecycle read runtimes
 registered by module extensions before checking its shared bindings. Only
 when neither source supplies a runtime does the server select the built-in

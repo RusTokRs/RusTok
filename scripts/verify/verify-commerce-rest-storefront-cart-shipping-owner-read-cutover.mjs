@@ -20,6 +20,7 @@ const helper = read(
 const httpRuntime = read(
   "crates/modules/rustok-commerce/src/controllers/mod.rs",
 );
+const shippingContract = read("crates/modules/rustok-fulfillment/ports/src/lib.rs");
 const shippingOwner = read(
   "crates/modules/rustok-fulfillment/src/shipping_option_read.rs",
 );
@@ -180,7 +181,7 @@ for (const [value, label] of [
     "Fulfillment read admission",
   ],
 ])
-  requireText(shippingOwner, value, label);
+  requireText(value.startsWith("pub trait") ? shippingContract : shippingOwner, value, label);
 
 requireText(
   plan,

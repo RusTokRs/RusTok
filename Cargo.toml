@@ -41,6 +41,7 @@ members = [
     "crates/modules/rustok-taxonomy/ports",
     "crates/modules/rustok-cart/storefront",
     "crates/modules/rustok-payment/storefront",
+    "crates/modules/rustok-fulfillment/ports",
     "crates/modules/rustok-fulfillment/admin",
     "crates/modules/rustok-fulfillment/storefront",
     "crates/modules/rustok-inventory/ports",
@@ -423,6 +424,7 @@ rustok-order-storefront = { path = "crates/modules/rustok-order/storefront" }
 rustok-payment = { path = "crates/modules/rustok-payment" }
 rustok-payment-storefront = { path = "crates/modules/rustok-payment/storefront" }
 rustok-fulfillment = { path = "crates/modules/rustok-fulfillment" }
+rustok-fulfillment-ports = { path = "crates/modules/rustok-fulfillment/ports" }
 rustok-fulfillment-storefront = { path = "crates/modules/rustok-fulfillment/storefront" }
 rustok-blog = { path = "crates/modules/rustok-blog" }
 rustok-blog-ports = { path = "crates/modules/rustok-blog/ports" }

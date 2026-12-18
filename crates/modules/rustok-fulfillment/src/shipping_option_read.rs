@@ -2,58 +2,17 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{FulfillmentError, FulfillmentService, ShippingOptionResponse};
+use crate::{FulfillmentError, FulfillmentService};
+use rustok_fulfillment_ports::{
+    ListAllShippingOptionProjectionsRequest, ListShippingOptionProjectionsRequest,
+    ReadShippingOptionProjectionRequest, ShippingOptionAdminReadPort, ShippingOptionReadPort,
+    ShippingOptionResponse,
+};
 
 const FULFILLMENT_OWNER: &str = "rustok_fulfillment";
 const SHIPPING_OPTION_READ_BOUNDARY: &str = "fulfillment_shipping_option_read_port";
-
-/// Transport-neutral owner boundary for storefront-complete shipping-option reads.
-#[async_trait]
-pub trait ShippingOptionReadPort: Send + Sync {
-    async fn list_shipping_option_projections(
-        &self,
-        context: PortContext,
-        request: ListShippingOptionProjectionsRequest,
-    ) -> Result<Vec<ShippingOptionResponse>, PortError>;
-
-    async fn read_shipping_option_projection(
-        &self,
-        context: PortContext,
-        request: ReadShippingOptionProjectionRequest,
-    ) -> Result<ShippingOptionResponse, PortError>;
-}
-
-/// Transport-neutral owner boundary for administrative shipping-option reads.
-#[async_trait]
-pub trait ShippingOptionAdminReadPort: Send + Sync {
-    async fn list_all_shipping_option_projections(
-        &self,
-        context: PortContext,
-        request: ListAllShippingOptionProjectionsRequest,
-    ) -> Result<Vec<ShippingOptionResponse>, PortError>;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-pub struct ListShippingOptionProjectionsRequest {
-    pub requested_locale: Option<String>,
-    pub tenant_default_locale: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-pub struct ListAllShippingOptionProjectionsRequest {
-    pub requested_locale: Option<String>,
-    pub tenant_default_locale: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ReadShippingOptionProjectionRequest {
-    pub shipping_option_id: Uuid,
-    pub requested_locale: Option<String>,
-    pub tenant_default_locale: Option<String>,
-}
 
 pub struct InProcessShippingOptionReadPort {
     inner: FulfillmentService,

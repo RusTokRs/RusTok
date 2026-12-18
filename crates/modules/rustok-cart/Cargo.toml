@@ -19,6 +19,7 @@ workspace = true
 default = ["server"]
 migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 server = [
+    "dep:rustok-fulfillment-ports",
     "migrations",
     "dep:axum",
     "dep:chrono",
@@ -40,6 +41,7 @@ server = [
 ]
 
 [dependencies]
+rustok-fulfillment-ports = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }

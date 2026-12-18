@@ -8,9 +8,14 @@ use rustok_api::{
     TenantContext,
 };
 use rustok_fulfillment::{
-    CreateAdminShippingOptionRequest, DeactivateAdminShippingOptionRequest,
-    ListAllShippingOptionProjectionsRequest, ReactivateAdminShippingOptionRequest,
-    ReadShippingOptionProjectionRequest, UpdateAdminShippingOptionRequest,
+    CreateAdminShippingOptionRequest,
+    DeactivateAdminShippingOptionRequest,
+    ReactivateAdminShippingOptionRequest,
+    UpdateAdminShippingOptionRequest,
+};
+use rustok_fulfillment_ports::{
+    ListAllShippingOptionProjectionsRequest,
+    ReadShippingOptionProjectionRequest,
 };
 use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;

@@ -22,7 +22,7 @@ const typedSource = read(
 const safeSource = read('crates/modules/rustok-commerce/src/graphql/mutations/safe_helpers.rs');
 const legacySource = read('crates/modules/rustok-commerce/src/graphql/mutations/helpers.rs');
 const projectionSource = read('crates/modules/rustok-commerce/src/storefront_shipping.rs');
-const ownerSource = read('crates/modules/rustok-fulfillment/src/shipping_option_read.rs');
+const ownerSource = read('crates/modules/rustok-fulfillment/ports/src/lib.rs');
 
 const requireText = (source, value, label) => {
   if (!source.includes(value)) failures.push(`${label}: missing ${value}`);

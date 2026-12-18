@@ -15,8 +15,10 @@ use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, normalize_locale_tag,
 };
 use rustok_core::{generate_id, money};
-use rustok_fulfillment::{
-    ReadShippingOptionProjectionRequest, ShippingOptionReadPort, ShippingOptionResponse,
+use rustok_fulfillment_ports::{
+    ReadShippingOptionProjectionRequest,
+    ShippingOptionReadPort,
+    ShippingOptionResponse,
 };
 use rustok_region::RegionService;
 use rustok_tax::{

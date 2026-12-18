@@ -1,9 +1,12 @@
 use std::sync::Arc;
 
 use rustok_api::{PortContext, PortError};
-use rustok_fulfillment::{
-    ListAllShippingOptionProjectionsRequest, ListShippingOptionProjectionsRequest,
-    ReadShippingOptionProjectionRequest, ShippingOptionAdminReadPort, ShippingOptionReadPort,
+use rustok_fulfillment_ports::{
+    ListAllShippingOptionProjectionsRequest,
+    ListShippingOptionProjectionsRequest,
+    ReadShippingOptionProjectionRequest,
+    ShippingOptionAdminReadPort,
+    ShippingOptionReadPort,
     ShippingOptionResponse,
 };
 use uuid::Uuid;

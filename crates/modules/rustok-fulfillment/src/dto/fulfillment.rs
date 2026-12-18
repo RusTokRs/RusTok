@@ -152,32 +152,6 @@ pub struct CancelFulfillmentInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ShippingOptionResponse {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub name: String,
-    pub currency_code: String,
-    pub amount: Decimal,
-    pub provider_id: String,
-    pub active: bool,
-    pub allowed_shipping_profile_slugs: Option<Vec<String>>,
-    pub metadata: Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub requested_locale: Option<String>,
-    pub effective_locale: Option<String>,
-    pub available_locales: Vec<String>,
-    pub translation_revision: String,
-    pub translations: Vec<ShippingOptionTranslationResponse>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ShippingOptionTranslationResponse {
-    pub locale: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct FulfillmentResponse {
     pub id: Uuid,
     pub tenant_id: Uuid,

@@ -24,12 +24,21 @@ use super::provider_operation::{
     PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PROVIDER_OPERATION_SUCCEEDED,
 };
 use crate::dto::{
-    CancelFulfillmentInput, CreateFulfillmentInput, CreateShippingOptionInput,
-    DeliverFulfillmentInput, FulfillmentItemQuantityInput, FulfillmentItemResponse,
-    FulfillmentResponse, ListFulfillmentsInput, ReopenFulfillmentInput, ReshipFulfillmentInput,
-    ShipFulfillmentInput, ShippingOptionResponse, ShippingOptionTranslationInput,
-    ShippingOptionTranslationResponse, UpdateShippingOptionInput,
+    CancelFulfillmentInput,
+    CreateFulfillmentInput,
+    CreateShippingOptionInput,
+    DeliverFulfillmentInput,
+    FulfillmentItemQuantityInput,
+    FulfillmentItemResponse,
+    FulfillmentResponse,
+    ListFulfillmentsInput,
+    ReopenFulfillmentInput,
+    ReshipFulfillmentInput,
+    ShipFulfillmentInput,
+    ShippingOptionTranslationInput,
+    UpdateShippingOptionInput,
 };
+use rustok_fulfillment_ports::{ShippingOptionResponse, ShippingOptionTranslationResponse};
 use crate::entities;
 use crate::error::{FulfillmentError, FulfillmentResult};
 use crate::providers::{

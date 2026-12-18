@@ -7,7 +7,8 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::dto::{CreateShippingOptionInput, ShippingOptionResponse, UpdateShippingOptionInput};
+use crate::dto::{CreateShippingOptionInput, UpdateShippingOptionInput};
+use rustok_fulfillment_ports::ShippingOptionResponse;
 use crate::error::FulfillmentError;
 use crate::services::FulfillmentService;
 

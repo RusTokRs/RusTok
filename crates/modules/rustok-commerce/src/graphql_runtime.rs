@@ -8,10 +8,13 @@ use rustok_api::{AuthContext, PortActor, RequestContext, graphql::GraphqlRuntime
 use rustok_cart::CartStorefrontPort;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{
-    FulfillmentReadPort, ShippingOptionAdminCommandRuntime, ShippingOptionAdminReadPort,
-    ShippingOptionReadPort, in_process_fulfillment_read_port,
-    in_process_shipping_option_admin_read_port, in_process_shipping_option_read_port,
+    FulfillmentReadPort,
+    ShippingOptionAdminCommandRuntime,
+    in_process_fulfillment_read_port,
+    in_process_shipping_option_admin_read_port,
+    in_process_shipping_option_read_port,
 };
+use rustok_fulfillment_ports::{ShippingOptionAdminReadPort, ShippingOptionReadPort};
 use rustok_order::OrderPostOrderCommandRuntime;
 use rustok_order::{OrderAdminCommandRuntime, OrderReadPort, in_process_order_read_port};
 use rustok_payment::providers::PaymentProviderRegistry;
