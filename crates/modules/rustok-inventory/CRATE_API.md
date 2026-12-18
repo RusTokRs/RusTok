@@ -5,9 +5,9 @@
 - `entities`: SeaORM entity models for inventory items, inventory levels, stock locations, and reservations.
 - `migrations`: SeaORM migration definitions for inventory tables.
 - `module`: Core `InventoryModule` definition and platform registration.
-- [`rustok-inventory-ports`](ports/README.md): Canonical availability and reservation traits, DTOs and adoption bound; no dependency on the Inventory runtime. Embedded factories remain in `rustok-inventory`; persistence stays private.
+- [`rustok-inventory-ports`](ports/README.md): Canonical availability, reservation and return-restock traits and DTOs; no dependency on the Inventory runtime. Embedded factories remain in `rustok-inventory`; persistence stays private.
 - `product_port`: Hexagonal boundary for Product catalog interactions (`InventoryProductPort`, `InventoryProductVariantInfo`, `DatabaseFallbackProductAdapter`), eliminating direct cross-module SQL queries into Product tables.
-- `return_restock`: Return restock logic and idempotency handling.
+- `return_restock`: Embedded adapter, stock write and return-item receipt handling. The hosted adapter shares the Inventory ledger used for shipments; the contract does not enable an external stock owner.
 - `services`: Domain services for stock adjustments, reservations, and public channel inventory projections.
 - `shipment_stock`: Shipment stock movement ports and consumption logic.
 

@@ -5,11 +5,12 @@ use rustok_api::PortError;
 use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::{
     entities::{inventory_item, inventory_level, reservation_item, stock_location},
-    return_restock::{ReturnRestockLine, ReturnRestockOutcome, ledger, restock_returned_items},
+    return_restock::{in_process_return_restock_port, ledger},
     shipment_stock::{
         ShipmentStockBatch, ShipmentStockLine, consume_shipped_reservation, restore_unshipped_stock,
     },
 };
+use rustok_inventory_ports::{ReturnRestockLine, ReturnRestockOutcome};
 use sea_orm::{
     ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
     DatabaseTransaction, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, Schema, Statement,
@@ -261,13 +262,10 @@ fn restock_task(
     line: ReturnRestockLine,
 ) -> tokio::task::JoinHandle<Result<ReturnRestockOutcome, PortError>> {
     tokio::spawn(async move {
-        restock_returned_items(
-            &db,
-            &support::outbox_event_bus(&db),
-            return_restock_context(tenant, line.return_id),
-            &[line],
-        )
-        .await
+        let events = support::outbox_event_bus(&db);
+        in_process_return_restock_port(db, events)
+            .restock(return_restock_context(tenant, line.return_id), &[line])
+            .await
     })
 }
 

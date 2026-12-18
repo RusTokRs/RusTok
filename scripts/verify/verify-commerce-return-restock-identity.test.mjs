@@ -69,7 +69,7 @@ test("the native command must retain explicit saved Variant identity", () => {
   fixture((root) => {
     replace(
       root,
-      "inventory",
+      "contract",
       "pub variant_id: Option<Uuid>",
       "pub missing_variant: Option<Uuid>",
     );

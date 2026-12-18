@@ -4,14 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use rustok_api::{PortCallPolicy, PortContext, PortError};
-use rustok_inventory::return_restock::{
-    MAX_RETURN_RESTOCK_ITEMS, ReturnRestockLine, ReturnRestockOutcome, restock_returned_items,
+use rustok_inventory_ports::{
+    InventoryReturnRestockPort, MAX_RETURN_RESTOCK_ITEMS, ReturnRestockLine, ReturnRestockOutcome,
 };
 use rustok_order::{
     OrderLineInventoryBindingsSnapshot, OrderReadPort, OrderReturnItemResponse,
     OrderReturnResponse, ReadOrderLineInventoryBindingsRequest,
 };
-use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -355,8 +354,7 @@ impl PreparedReturnRestock {
 }
 
 pub(crate) async fn apply_restock_plan(
-    db: &DatabaseConnection,
-    events: &rustok_core::events::TransactionalEventBus,
+    port: &dyn InventoryReturnRestockPort,
     mut context: PortContext,
     completed: &OrderReturnResponse,
     plan: &PreparedReturnRestock,
@@ -373,7 +371,7 @@ pub(crate) async fn apply_restock_plan(
     context.deadline_ms = Some(budget.as_millis() as u64);
     let outcome = tokio::time::timeout(
         budget,
-        restock_returned_items(db, events, context, &plan.lines),
+        port.restock(context, &plan.lines),
     )
     .await
     .map_err(|_| {
@@ -990,6 +988,66 @@ mod tests {
             );
         }
         assert_eq!(selected.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn stock_apply_calls_only_the_bound_port_with_saved_identities() {
+        struct SelectedStock {
+            calls: std::sync::Mutex<Vec<(PortContext, Vec<ReturnRestockLine>)>>,
+            refusal: PortError,
+        }
+
+        #[async_trait::async_trait]
+        impl InventoryReturnRestockPort for SelectedStock {
+            async fn restock(
+                &self,
+                context: PortContext,
+                lines: &[ReturnRestockLine],
+            ) -> Result<ReturnRestockOutcome, PortError> {
+                self.calls.lock().unwrap().push((context, lines.to_vec()));
+                Err(self.refusal.clone())
+            }
+        }
+
+        let ret = order_return(vec![item(Uuid::new_v4(), Uuid::new_v4(), 2)]);
+        let prepared = plan(&ret, &RestockDecision::All).unwrap();
+        let no_goods = plan(&ret, &RestockDecision::None).unwrap();
+        let port = SelectedStock {
+            calls: Default::default(),
+            refusal: PortError::unavailable("inventory.test_unavailable", "stock owner unavailable"),
+        };
+        let context = read_context(ret.tenant_id)
+            .with_idempotency_key("return-completion:test:restock")
+            .with_deadline(Duration::from_secs(60));
+        let mut foreign = context.clone();
+        foreign.tenant_id = Uuid::new_v4().to_string();
+        assert!(apply_restock_plan(&port, foreign, &ret, &prepared).await.is_err());
+        let mut missing_key = context.clone();
+        missing_key.idempotency_key = None;
+        assert!(apply_restock_plan(&port, missing_key, &ret, &prepared).await.is_err());
+        assert_eq!(
+            apply_restock_plan(&port, context.clone(), &ret, &no_goods).await.unwrap(),
+            ReturnRestockOutcome::default()
+        );
+        assert!(port.calls.lock().unwrap().is_empty());
+
+        let error = apply_restock_plan(&port, context.clone(), &ret, &prepared)
+            .await
+            .expect_err("bound owner refusal must not trigger a local write");
+        match error {
+            PostOrderOrchestrationError::OwnerPort { owner, error } => {
+                assert_eq!(owner, "rustok_inventory");
+                assert_eq!(error, port.refusal);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        let calls = port.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let (saved_context, lines) = &calls[0];
+        assert_eq!(lines, &prepared.lines);
+        assert_eq!(saved_context.tenant_id, context.tenant_id);
+        assert_eq!(saved_context.idempotency_key, context.idempotency_key);
+        assert_eq!(saved_context.deadline_ms, Some(30_000));
     }
 
     #[tokio::test]

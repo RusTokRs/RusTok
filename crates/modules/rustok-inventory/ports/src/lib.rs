@@ -184,3 +184,40 @@ pub struct InventoryIdentityReservationAdoptionSnapshot {
     /// Complete validated bindings, in request order, returned only after owner commit.
     pub items: Vec<InventoryIdentityReservationAdoptionItem>,
 }
+
+/// Maximum number of selected items in one return restock.
+pub const MAX_RETURN_RESTOCK_ITEMS: usize = 1024;
+
+/// One operator-selected return item, bound to its immutable Order-owned SKU.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReturnRestockLine {
+    pub return_item_id: Uuid,
+    pub return_id: Uuid,
+    pub order_line_item_id: Uuid,
+    /// None is an explicit SKU-less saved Order binding, never lookup failure.
+    pub variant_id: Option<Uuid>,
+    pub quantity: i32,
+}
+
+/// Exactly one outcome per requested return item. Correlate by UUID, not vector position.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReturnRestockOutcome {
+    pub restocked: Vec<(Uuid, i32)>,
+    pub already_restocked: Vec<Uuid>,
+    pub untracked: Vec<Uuid>,
+}
+
+/// Restock completed, operator-selected return items against the owner's saved allocations.
+///
+/// The port accepts only owner-correlated Order facts. Tenant and write admission come from
+/// `context`; callers enforce its deadline. Each return-item UUID is a durable identity.
+/// Exact replay has no stock or event effects; changed bindings or quantities are refused.
+/// After an uncertain response, reuse the original return-item identities and quantities.
+#[async_trait]
+pub trait InventoryReturnRestockPort: Send + Sync {
+    async fn restock(
+        &self,
+        context: PortContext,
+        lines: &[ReturnRestockLine],
+    ) -> Result<ReturnRestockOutcome, PortError>;
+}

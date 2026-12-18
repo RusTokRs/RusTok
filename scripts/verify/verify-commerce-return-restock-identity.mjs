@@ -12,6 +12,7 @@ const repository = path.resolve(
   "../..",
 );
 export const sourceFiles = {
+  contract: "crates/modules/rustok-inventory/ports/src/lib.rs",
   inventory: "crates/modules/rustok-inventory/src/return_restock.rs",
   inventoryPorts: "crates/modules/rustok-inventory/src/ports.rs",
   terminal: "crates/modules/rustok-inventory/src/reservation_adoption.rs",
@@ -67,8 +68,10 @@ export function verifyCommerceReturnRestockIdentity({
 
   const owner = body(sources.inventory, "restock_returned_items");
   require(sources.inventory, "context: PortContext", "canonical owner context");
-  require(sources.inventory, "pub variant_id: Option<Uuid>", "explicit saved SKU binding");
-  require(sources.inventory, "pub const MAX_RETURN_RESTOCK_ITEMS: usize = 1024", "bounded native batch");
+  require(sources.contract, "pub variant_id: Option<Uuid>", "explicit saved SKU binding");
+  require(sources.contract, "pub const MAX_RETURN_RESTOCK_ITEMS: usize = 1024", "bounded port batch");
+  require(sources.contract, "pub trait InventoryReturnRestockPort: Send + Sync", "storage-independent owner contract");
+  require(sources.orchestration, "in_process_return_restock_port(db.clone(), events)", "embedded binding stays pinned");
   before(
     owner,
     "context.require_policy(PortCallPolicy::write())?",
@@ -397,13 +400,13 @@ export function verifyCommerceReturnRestockIdentity({
   before(
     apply,
     "plan.validate_completed(completed)?",
-    "restock_returned_items(db, events, context, &plan.lines)",
+    "port.restock(context, &plan.lines)",
     "completion proof before stock effect",
   );
   before(
     apply,
     "call_budget(&context, PortCallPolicy::write())",
-    "restock_returned_items(db, events, context, &plan.lines)",
+    "port.restock(context, &plan.lines)",
     "write admission before stock future",
   );
   require(apply, "validate_restock_outcome(&plan.lines, &outcome)?", "complete Inventory outcome correlation");

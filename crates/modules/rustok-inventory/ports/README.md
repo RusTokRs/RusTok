@@ -5,6 +5,10 @@ plus durable reserve, adopt and release by reservation identity. Import the trai
 and request/response types from `rustok_inventory_ports`; no Inventory runtime,
 database, or event transport is required to compile a consumer.
 
+`InventoryReturnRestockPort` handles operator-approved returns against saved Order
+allocations, with exact replay per return item. Commerce uses an embedded binding
+to the same stock ledger as shipment. The port does not enable external wiring.
+
 New reservation integrations must use `InventoryReservationIdentityPort`.
 The quantity-only commands are not idempotent and cannot operate on keyed checkout
 allocations. The package does not register an external provider or authorize moving
