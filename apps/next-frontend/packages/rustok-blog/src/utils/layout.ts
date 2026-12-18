@@ -42,6 +42,10 @@ export function blogLayoutHref(
   return query ? base + '?' + query : base;
 }
 
+export function blogCategoryArchiveHref(base: string, categoryId: string): string {
+  return blogLayoutHref(base, { view: "archive", category: categoryId });
+}
+
 /** An archive link must match the marker and an article admitted by the public feed. */
 export function blogEditorialCategoryHref(
   base: string,
@@ -51,5 +55,5 @@ export function blogEditorialCategoryHref(
   if (!categoryId || !feed) return null;
   const matches = feed.featured?.categoryId === categoryId
     || feed.latest.some((post) => post.categoryId === categoryId);
-  return matches ? blogLayoutHref(base, { view: "archive", category: categoryId }) : null;
+  return matches ? blogCategoryArchiveHref(base, categoryId) : null;
 }

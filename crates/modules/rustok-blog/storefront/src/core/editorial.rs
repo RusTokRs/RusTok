@@ -54,6 +54,14 @@ mod tests {
     }
 
     #[test]
+    fn category_link_preserves_the_localized_archive() {
+        assert_eq!(
+            category_href("/ru/stati", "00000000-0000-4000-8000-000000000003"),
+            "/ru/stati?view=archive&category=00000000-0000-4000-8000-000000000003",
+        );
+    }
+
+    #[test]
     fn category_archive_uses_only_the_saved_category_in_the_public_feed() {
         let mut latest = posts();
         let featured = latest.remove(0);

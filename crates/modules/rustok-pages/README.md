@@ -460,7 +460,8 @@ same inspector. Clearing the filter restores all categories. The saved category
 does not change **Editor’s pick** or the archive, and an unavailable reference
 does not fall back to all posts. When the public feed confirms the selected
 category has an article on the current channel, **All articles in this category**
-opens its standard archive. The embedded and standalone search forms still
+opens its standard archive. The category labels on editorial cards also open
+the matching archive for each article. The embedded and standalone search forms still
 search the whole Blog. In **Blog categories
 settings**, choose **All levels** (the default for existing pages) or
 **Top-level only**. Publish the page to apply the inspector settings. The

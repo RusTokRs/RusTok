@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { blogEditorialCategoryHref, blogLayoutHref, parseBlogArticleLayout, parseBlogListingLayout } from './layout.ts';
+import { blogCategoryArchiveHref, blogEditorialCategoryHref, blogLayoutHref, parseBlogArticleLayout, parseBlogListingLayout } from './layout.ts';
 
 test('layout parsing accepts only layouts for the relevant page kind', () => {
   assert.equal(parseBlogListingLayout('compact'), 'compact');
@@ -21,6 +21,13 @@ test('layout links retain encoded filters and independent pagination state', () 
     '/en/blog/post?layout=feature&commentsPage=3',
   );
   assert.equal(blogLayoutHref('/en/blog', { layout: undefined, q: '' }), '/en/blog');
+});
+
+test('category links on editorial cards preserve the localized archive', () => {
+  assert.equal(
+    blogCategoryArchiveHref('/ru/stati', '00000000-0000-4000-8000-000000000003'),
+    '/ru/stati?view=archive&category=00000000-0000-4000-8000-000000000003',
+  );
 });
 
 test('editorial archive keeps only the confirmed category and the localized route', () => {

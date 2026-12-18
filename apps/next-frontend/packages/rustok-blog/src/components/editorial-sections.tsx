@@ -3,7 +3,7 @@ import Image from "next/image";
 import Link from "@/shared/locale/shopper-navigation";
 import type { BlogCategoryDirectoryEntry, BlogEditorialFeed, BlogPostSummary, BlogTagDirectoryEntry } from "../api/posts";
 import { blogFeedHref } from "../utils/feed";
-import { blogEditorialCategoryHref, blogLayoutHref } from "../utils/layout";
+import { blogCategoryArchiveHref, blogEditorialCategoryHref, blogLayoutHref } from "../utils/layout";
 
 interface EditorialProps {
   locale: string;
@@ -83,7 +83,9 @@ export async function BlogEditorialRss({ locale }: { locale: string }) {
   );
 }
 
-function EditorialCard({ post, locale, featured = false }: { post: BlogPostSummary; locale: string; featured?: boolean }) {
+function EditorialCard({ post, locale, indexHref, featured = false }: {
+  post: BlogPostSummary; locale: string; indexHref: string; featured?: boolean;
+}) {
   const href = post.slug ? `/${locale}/blog/${encodeURIComponent(post.slug)}` : null;
   return (
     <article className={featured && post.featuredImageUrl
@@ -94,7 +96,16 @@ function EditorialCard({ post, locale, featured = false }: { post: BlogPostSumma
           className="aspect-video h-full w-full object-cover" />
       )}
       <div lang={post.effectiveLocale} className={featured ? "space-y-3 p-6 md:p-10" : "space-y-2 p-4"}>
-        {post.categoryName && <p className="text-xs font-semibold uppercase tracking-wide text-primary">{post.categoryName}</p>}
+        {post.categoryName && (
+          <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+            {post.categoryId ? (
+              <Link href={blogCategoryArchiveHref(indexHref, post.categoryId)}
+                className="underline-offset-4 hover:underline focus-visible:underline">
+                {post.categoryName}
+              </Link>
+            ) : post.categoryName}
+          </p>
+        )}
         <h3 className={featured ? "text-3xl font-bold tracking-tight" : "text-lg font-semibold"}>
           {href ? <Link href={href} className="hover:underline">{post.title}</Link> : post.title}
         </h3>
@@ -121,7 +132,7 @@ export async function BlogEditorialSection({
       ? <p className="text-sm text-muted-foreground">{featuredSlug
         ? t("editorial.manualUnavailable") : t("editorial.noPinned")}</p>
       : empty;
-    return <>{featured ? <EditorialCard post={featured} locale={locale} featured /> : featuredEmpty}{search}</>;
+    return <>{featured ? <EditorialCard post={featured} locale={locale} indexHref={indexHref} featured /> : featuredEmpty}{search}</>;
   }
   if (section === "categories") {
     return <>
@@ -133,7 +144,7 @@ export async function BlogEditorialSection({
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {directory.map(({ id, name, effectiveLocale }) => (
             <li key={id} lang={effectiveLocale}>
-              <Link href={blogLayoutHref(indexHref, { view: "archive", category: id })}
+              <Link href={blogCategoryArchiveHref(indexHref, id)}
                 className="block rounded-xl border border-border bg-card px-4 py-3 font-medium hover:bg-muted">{name}</Link>
             </li>
           ))}
@@ -149,7 +160,7 @@ export async function BlogEditorialSection({
       <BlogEditorialArchiveLink locale={locale} href={categoryArchive} category />
     </div>)}
     {recent.length > 0 ? <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-      {recent.map((post) => <EditorialCard key={post.id} post={post} locale={locale} />)}
+      {recent.map((post) => <EditorialCard key={post.id} post={post} locale={locale} indexHref={indexHref} />)}
     </div> : empty}
   </>;
 }
