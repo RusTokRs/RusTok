@@ -80,9 +80,15 @@ Product detail pricing, or legacy list pricing. See
 
 Catalog attribute filters and facets currently read product-level values.
 The web buyer can select a variant by its axes, but those choices do not
-automatically populate catalog filters. With `scope = both`, product and
-variant values are independent. Publication checks a required attribute at
-both levels. Requiring an axis is a separate category rule.
+automatically populate catalog filters. Use `scope = variant` for an
+axis-only value such as the Color on each SKU. Publication uses the actual
+SKU selections and does not require copying one to the Product. With
+`scope = both`, Product and Variant values are independent; ordinary
+requiredness checks both levels. Use that scope only when there is a
+separate fact at each level. `variant_axis_policy = required` checks that
+the draft has a configured axis; `default_variant_axis` is only an editor hint.
+Both the explicit Publish command and a status update to Active revalidate
+the draft’s axes against the current category before activating it.
 The [variant axis delivery plan](docs/implementation-plan.md#variant-axis-delivery)
 covers these gaps, editor and mobile workflows, and decisions on local
 options, capacity and numeric values.
@@ -371,9 +377,9 @@ tenant/locale data before retrying a refused migration.
   unusable; unrelated value-type rule groups remain inert by contract.
 - Product publication validates required effective attributes before a product
   becomes active; localized text-like required values need an explicit non-empty
-  translation row, option attributes need stored option relations, and
-  create-with-publish is rejected when required typed attributes cannot yet be
-  populated.
+  translation row and option attributes need stored option relations. A
+  create-with-publish command applies typed Product and Variant values in
+  the same transaction and validates the resulting state before committing.
 - Detached values remain visible to product operators after a primary-category
   change and can be explicitly cleared through owner-owned native server
   functions with parallel GraphQL; the service rejects attempts to clear values

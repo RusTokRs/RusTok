@@ -891,29 +891,28 @@ impl CatalogService {
             txn.commit().await?;
             return Ok(result);
         }
+        let input_status = input.status.map(entities::product::ProductStatus::from);
+        let will_become_active = match input_status.as_ref() {
+            Some(entities::product::ProductStatus::Active) => {
+                existing_product.status != entities::product::ProductStatus::Active
+            }
+            _ => false,
+        };
         let taxonomy_port = self.taxonomy();
-        match &input.primary_category_id {
-            Patch::Set(primary_category_id) => {
-                validate_existing_variant_axes_for_category_in(
-                    &txn,
-                    taxonomy_port.as_ref(),
-                    tenant_id,
-                    product_id,
-                    Some(*primary_category_id),
-                )
-                .await?
-            }
-            Patch::Clear => {
-                validate_existing_variant_axes_for_category_in(
-                    &txn,
-                    taxonomy_port.as_ref(),
-                    tenant_id,
-                    product_id,
-                    None,
-                )
-                .await?
-            }
-            Patch::Keep => {}
+        if will_become_active || !input.primary_category_id.is_keep() {
+            let category = match &input.primary_category_id {
+                Patch::Set(category_id) => Some(*category_id),
+                Patch::Clear => None,
+                Patch::Keep => existing_product.primary_category_id,
+            };
+            validate_existing_variant_axes_for_category_in(
+                &txn,
+                taxonomy_port.as_ref(),
+                tenant_id,
+                product_id,
+                category,
+            )
+            .await?;
         }
         let mut product_active: entities::product::ActiveModel = product.into();
         product_active.updated_at = Set(Utc::now().into());
@@ -1021,13 +1020,6 @@ impl CatalogService {
         }
         product_active.revision = Set(next_revision(existing_product.revision)?);
 
-        let input_status = input.status.map(entities::product::ProductStatus::from);
-        let will_become_active = match input_status.as_ref() {
-            Some(entities::product::ProductStatus::Active) => {
-                existing_product.status != entities::product::ProductStatus::Active
-            }
-            _ => false,
-        };
         let will_archive = match input_status.as_ref() {
             Some(status) => {
                 *status == entities::product::ProductStatus::Archived
@@ -1335,6 +1327,16 @@ impl CatalogService {
         }
 
         let taxonomy_port = self.taxonomy();
+        // Recheck the configured SKU axes against the live category before
+        // publishing a draft, separately from ordinary value requiredness.
+        validate_existing_variant_axes_for_category_in(
+            &txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            product_id,
+            product.primary_category_id,
+        )
+        .await?;
         ProductCatalogSchemaService::validate_product_publish_requirements_in(
             &txn,
             taxonomy_port.as_ref(),

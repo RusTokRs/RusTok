@@ -1,6 +1,6 @@
 //! Host dispatch for configurable Blog/Forum index paths. Detail routes and
 //! content rendering stay with their existing owner modules.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::response::Response;
 use rustok_api::SiteLocaleAdmission;
@@ -16,8 +16,11 @@ enum Index {
 }
 
 impl Index {
-    fn from_module(module: &str, query: &HashMap<String, String>) -> Option<Self> {
-        let contains = |key| query.get(key).is_some_and(|value| !value.trim().is_empty());
+    fn from_module<'query>(
+        module: &str,
+        get: impl Fn(&str) -> Option<&'query String>,
+    ) -> Option<Self> {
+        let contains = |key| get(key).is_some_and(|value| !value.trim().is_empty());
         match module {
             "blog" if cfg!(feature = "ui-blog") && !contains("slug") => Some(Self::Blog),
             "forum" if cfg!(feature = "ui-forum") && !contains("topic") && !contains("category") => Some(Self::Forum),
@@ -127,8 +130,8 @@ pub(crate) async fn navigation_paths(
     links
 }
 
-pub(crate) fn is_index(module: &str, query: &HashMap<String, String>) -> bool {
-    Index::from_module(module, query).is_some()
+pub(crate) fn is_index(module: &str, query: &BTreeMap<String, String>) -> bool {
+    Index::from_module(module, |key| query.get(key)).is_some()
 }
 
 /// Resolve only a known configured index. Unknown slugs are left to other
@@ -154,7 +157,7 @@ pub(crate) async fn custom_index_response(
     }
     let routes = configured_routes(&locales).await;
     let row = routes.iter().find(|route| route.locale == locale)?;
-    let index = ["blog", "forum"].into_iter().filter_map(|module| Index::from_module(module, query))
+    let index = ["blog", "forum"].into_iter().filter_map(|module| Index::from_module(module, |key| query.get(key)))
         .find(|index| index.segment(row) == Some(requested))?;
     let modules = match crate::read_storefront_modules().await {
         Ok(modules) => modules,
@@ -192,7 +195,7 @@ pub(crate) async fn resolve_legacy_index(
 ) -> Result<Option<SectionDocumentLinks>, Response> {
     use leptos::prelude::use_context;
 
-    let Some(index) = Index::from_module(module, query) else { return Ok(None) };
+    let Some(index) = Index::from_module(module, |key| query.get(key)) else { return Ok(None) };
     let admission = use_context::<axum::http::request::Parts>().and_then(|parts| {
         parts.extensions.get::<SiteLocaleAdmission>().cloned()
     });

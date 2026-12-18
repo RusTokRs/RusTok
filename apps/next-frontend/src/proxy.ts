@@ -19,10 +19,10 @@ import {
 } from "./shared/locale/public-path";
 import { readHiddenLocalePolicy } from "./shared/locale/request-policy";
 import {
-  GRAPHQL_WEB_BRIDGE_PATH,
   resolveStorefrontWebBinding,
   type StorefrontWebBinding,
 } from "./shared/storefront/web-binding";
+import { forwardStorefrontWebGraphql } from "./shared/storefront/web-graphql";
 import { defaultLocale, locales } from "./i18n-config";
 import {
   CSP_NONCE_HEADER,
@@ -134,7 +134,7 @@ function strictCspEnabled(): boolean {
   );
 }
 
-export async function proxy(request: NextRequest): Promise<NextResponse> {
+export async function proxy(request: NextRequest): Promise<Response> {
   const requestHeaders = new Headers(request.headers);
   // This request-only capability is issued by the proxy, never by a caller.
   requestHeaders.delete(STOREFRONT_LOCALE_MODE_HEADER);
@@ -155,10 +155,9 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     if (path !== "/api/graphql" || !web || request.method !== "POST") {
       return NextResponse.next({ request: { headers: requestHeaders } });
     }
-    const target = request.nextUrl.clone();
-    target.pathname = GRAPHQL_WEB_BRIDGE_PATH;
-    target.search = "";
-    return NextResponse.rewrite(target, { request: { headers: requestHeaders } });
+    // A rewrite can replace the admitted storefront host with Next's own
+    // listening hostname. Preserve the original request and verified binding.
+    return forwardStorefrontWebGraphql(request, web);
   }
   if (shouldBypassCspForNonDocumentResource(path, request.headers)) {
     return NextResponse.next({ request: { headers: requestHeaders } });

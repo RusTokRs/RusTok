@@ -30,7 +30,7 @@ mod core;
 mod transport;
 mod ui;
 
-pub use ui::leptos::ProductView;
+pub use ui::leptos::{CatalogFacetFilters, ProductView};
 `;
 }
 
@@ -57,7 +57,8 @@ pub fn build_fetch_request() {}
 pub fn build_route_input() {}
 pub fn resolve_route_segment() {}
 pub struct ProductCatalogRailViewModel { pub show_empty_state: bool }
-pub struct SelectedProductViewModel { pub metadata_items: Vec<String> }
+pub fn catalog_results_title() {}
+pub struct SelectedProductViewModel { pub vendor: Option<String> }
 `;
 }
 
@@ -65,6 +66,7 @@ function uiSource({
   rawApiCall = false,
   directCatalogLabels = false,
   metadataSeparator = false,
+  rawVendor = false,
   routeSegmentFallback = false,
   catalogEmptyBranch = false,
   omitSearchControl = false,
@@ -78,16 +80,29 @@ pub fn ProductView() {
     ${omitSearchControl ? "" : 'let controls = build_catalog_list_input(read_route_query_value(&route_context, "search"));'}
     ${omitSearchControl ? "" : 'let _search = view! { <input name="search" /> };'}
     ${omitSearchControl ? "" : "let _transport = transport::fetch_products(request, controls, page);"}
+    let facets = async {
+        let Ok(options) = catalog_options_resource.await else { return None; };
+        Some(transport::fetch_catalog_facets(locale, controls, facet_codes).await)
+    };
+    match facets {
+        Some(Err(error)) => return view! { <ProductTransportErrorMessage error /> },
+        _ => (),
+    }
     let _support = Ok::<_, transport::ProductTransportError>((options, facets));
     let _facets = view! { <CatalogFacetFilters /> };
     let _labels = build_product_catalog_rail_labels;
     let _rail = build_catalog_rail_view_model;
     let _route_segment = resolve_route_segment;
+    let _results_title = crate::core::catalog_results_title(locale);
     ${rawApiCall ? "let _raw = api::fetch_products;" : ""}
     ${directCatalogLabels ? 'let _copy = "Published products";' : ""}
     ${metadataSeparator ? 'let _separator = view! { <span>"|"</span> };' : ""}
     ${routeSegmentFallback ? 'let _fallback = route_segment.unwrap_or_else(|| "products".to_string());' : ""}
     ${catalogEmptyBranch ? "if view_model.items.is_empty() {}" : ""}
+}
+
+fn SelectedProductCard() {
+    let _vendor = ${rawVendor ? "product.vendor" : "view_model.vendor"};
 }
 `;
 }
@@ -187,6 +202,14 @@ function withFixture(options = {}) {
       ),
       "utf8",
     ),
+  );
+  // The native guard also checks the shared Channel admission dependency.
+  const channelAdmission =
+    "crates/modules/rustok-product/storefront/src/transport/channel_admission.rs";
+  writeFixtureFile(
+    root,
+    channelAdmission,
+    readFileSync(path.join(repoRoot, channelAdmission), "utf8"),
   );
   let realCatalogList = readFileSync(
     path.join(
@@ -455,6 +478,14 @@ test("product storefront boundary verifier rejects catalog copy in UI", () => {
     { directCatalogLabels: true },
     /catalog rail copy\/label policy must stay in core/,
     "Expected direct catalog copy fixture to fail",
+  );
+});
+
+test("product storefront boundary verifier rejects raw Product vendor fields in UI", () => {
+  assertFixtureFails(
+    { rawVendor: true },
+    /selected-product metadata display policy must stay in core/,
+    "Expected the view model to own vendor selection",
   );
 });
 

@@ -7,7 +7,8 @@
   "types": "./src/index.tsx",
   "exports": {
     ".": "./src/index.tsx",
-    "./card-view": "./src/components/product-card-view.tsx"
+    "./card-view": "./src/components/product-card-view.tsx",
+    "./catalog-read": "./src/api/products.ts"
   },
   "license": "BUSL-1.1",
   "dependencies": {

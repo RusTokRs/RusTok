@@ -54,7 +54,7 @@ for (const [value, label] of [
   [".map_err(|error| list_context.map_error(error))", "catalog error mapping"],
   [".map_err(|error| preview_context.map_error(error))", "preview error mapping"],
   [
-    "catalog_list_native::fetch_products(native_locale, native_controls, page)",
+    "catalog_list_native::fetch_products(native_locale, native_controls, page, per_page)",
     "native catalog path preservation",
   ],
   [
@@ -72,11 +72,21 @@ for (const [value, label] of [
 
 if (
   (transport.match(/\.map_err\(\|error\| \w*context\.map_error\(error\)\)/g) || [])
-    .length !== 5
+    .length !== 7
 ) {
   failures.push(
-    `${transportPath}: expected exactly five GraphQL context mappings`,
+    `${transportPath}: expected exactly seven GraphQL context mappings`,
   );
+}
+
+// The additional directory reads must map their own operation failures, not
+// merely increase the total number of map_error calls.
+for (const [operation, pattern] of [
+  ["shop categories", /graphql_adapter::fetch_shop_categories\(locale\)\s*\.await\s*\.map_err\(\|error\| context\.map_error\(error\)\)/],
+  ["catalog brands", /graphql_adapter::fetch_catalog_brands\(locale,\s*search\)\s*\.await\s*\.map_err\(\|error\| context\.map_error\(error\)\)/],
+]) {
+  if (!pattern.test(transport))
+    failures.push(`${transportPath}: missing ${operation} GraphQL context mapping`);
 }
 
 for (const [value, label] of [

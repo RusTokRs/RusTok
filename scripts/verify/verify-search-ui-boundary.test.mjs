@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -252,9 +252,12 @@ fn catalog_route_controls() {
   let _ = datalist id=list_id;
   let _ = "search-storefront-category-options";
   let _ = "search-storefront-sort-attribute-options";
-  let _ = navigate_to_catalog_search;
-  let _ = ("attribute_code", submission.attribute_code.as_str());
-  let _ = ("sort_attribute_code", submission.sort_attribute_code.as_str());
+  view! {
+    <DocumentForm method=DocumentFormMethod::Get action=form_action>
+      <CatalogFilterField name="attribute_code" value=attribute_code />
+      <CatalogFilterField name="sort_attribute_code" value=sort_attribute_code />
+    </DocumentForm>
+  }
 }
 `);
   writeFixtureFile(root, "crates/modules/rustok-search/storefront/src/transport/mod.rs", "pub mod graphql_adapter;\npub mod native_server_adapter;\npub async fn fetch_search() { let _ = native_server_adapter::fetch_search; let _ = graphql_adapter::fetch_search; }\npub async fn fetch_suggestions() { let _ = native_server_adapter::fetch_suggestions; let _ = graphql_adapter::fetch_suggestions; }\n");
@@ -355,7 +358,7 @@ function SearchAdminClient({ locale }) {
 `);
   writeFixtureFile(root, "apps/next-frontend/src/features/search/components/search-section.tsx", options.omitNextStorefrontHostComposition ? "" : `
 import SearchStorefrontPage, { type SearchCatalogFilterOption } from "../../../../packages/search/src";
-import { fetchCatalogSearchOptions } from "../../../../packages/rustok-product/src";
+import { fetchCatalogSearchOptions } from "@rustok/product-frontend/catalog-read";
 export function SearchSection({ locale, enabledModules, tenantSlug }) {
   const productEnabled = enabledModules.includes("product");
   if (locale.trim()) {
@@ -378,11 +381,13 @@ export * from "./registry";
 `);
   writeFixtureFile(root, "apps/next-frontend/src/app/[locale]/page.tsx", `
 import { fetchEnabledModules, getStorefrontTenantSlug } from "@/shared/api/modules";
+const loadHomeEnabledModules = cache(fetchEnabledModules);
 async function Page({ params }) {
   const { locale } = await params;
   const tenantSlug = getStorefrontTenantSlug();
-  const enabledModules = await fetchEnabledModules(tenantSlug);
-  return module.render({ locale, enabledModules, tenantSlug, tenantId: getStorefrontTenantId() });
+  const enabledModules = await loadHomeEnabledModules(tenantSlug);
+  const storefrontContext = { locale, enabledModules, tenantSlug, tenantId: getStorefrontTenantId() };
+  return module.render(storefrontContext);
 }
 `);
   writeFixtureFile(root, "crates/modules/rustok-product/admin/src/model.rs", `
@@ -454,8 +459,14 @@ pub struct ProductCatalogSearchOption {
   pub value: String,
   pub label: String,
 }
+pub struct ProductCatalogCategoryOption {
+  pub value: String,
+  pub label: String,
+  pub name: String,
+  pub parent_id: Option<String>,
+}
 pub struct ProductCatalogSearchOptions {
-  pub category_options: Vec<ProductCatalogSearchOption>,
+  pub category_options: Vec<ProductCatalogCategoryOption>,
   pub attribute_options: Vec<ProductCatalogSearchOption>,
 }
 `);
@@ -468,7 +479,7 @@ pub async fn fetch_catalog_search_options(locale: String) {
 `);
   writeFixtureFile(root, "crates/modules/rustok-product/storefront/src/transport/native_server_adapter.rs", `
 pub async fn fetch_catalog_search_options(locale: String) {
-  storefront_catalog_search_options_native(locale);
+  storefront_catalog_search_options_native(locale, None);
 }
 #[server(prefix = "/api/fn", endpoint = "product/storefront/catalog-search-options")]
 async fn storefront_catalog_search_options_native(locale: String) {
@@ -720,3 +731,49 @@ test("search UI boundary verifier rejects a storefront GraphQL adapter that bypa
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+for (const { label, file, from, to, diagnostic } of [
+  {
+    label: "a storefront POST form instead of the catalog GET form",
+    file: "crates/modules/rustok-search/storefront/src/ui/leptos.rs",
+    from: "method=DocumentFormMethod::Get",
+    to: "method=DocumentFormMethod::Post",
+    diagnostic: /catalog route\/control marker missing/,
+  },
+  {
+    label: "a Next home module disconnected from its storefront context",
+    file: "apps/next-frontend/src/app/[locale]/page.tsx",
+    from: "module.render(storefrontContext)",
+    to: "module.render({})",
+    diagnostic: /Next storefront home render context marker missing/,
+  },
+  {
+    label: "a client Search import of the mixed Product component entrypoint",
+    file: "apps/next-frontend/src/features/search/components/search-section.tsx",
+    from: "from \"@rustok/product-frontend/catalog-read\"",
+    to: "from \"@rustok/product-frontend\"",
+    diagnostic: /client Search must use the browser-safe Product catalog entrypoint/,
+  },
+  {
+    label: "a native Search metadata request using shop preview",
+    file: "crates/modules/rustok-product/storefront/src/transport/native_server_adapter.rs",
+    from: "storefront_catalog_search_options_native(locale, None)",
+    to: "storefront_catalog_search_options_native(locale, Some(true))",
+    diagnostic: /product storefront native metadata marker missing/,
+  },
+]) {
+  test(`search UI boundary verifier rejects ${label}`, () => {
+    const root = withFixture();
+    try {
+      const fixture = readFileSync(path.join(root, file), "utf8");
+      assert.ok(fixture.includes(from));
+      writeFixtureFile(root, file, fixture.replace(from, to));
+      const result = runVerifier(root);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, diagnostic);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}

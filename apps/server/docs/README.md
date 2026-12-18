@@ -3663,3 +3663,28 @@ Channel and locale. A different or renamed scope requires a matching host
 configuration. Neither the server setting nor the UI parameter replaces
 mixed-source Search. The pilot UI is selected explicitly with
 `?scope=catalog` on the Search page.
+
+The host integration test applies the full PostgreSQL migrations, boots the
+normal application router, compares GraphQL with the Leptos server
+function and checks the rendered Leptos page. It also removes a stored
+copy to check that neither transport returns a partial or empty success. Use a disposable PostgreSQL instance
+for `RUSTOK_MIGRATION_SMOKE_ADMIN_URL` and an empty temporary instance root:
+
+```sh
+RUSTOK_INSTANCE_ROOT="$(mktemp -d)" \
+  cargo test --locked -p rustok-server --no-default-features \
+    --features mod-commerce,embed-storefront --test product_search_pilot_host_postgres \
+    -- --ignored --exact full_host_mounts_exact_product_search_over_both_transports
+```
+
+By default this exercises Leptos server rendering, not browser hydration.
+Set `RUSTOK_PRODUCT_SEARCH_PILOT_NEXT_BROWSER=1` on the same command to
+include the Next.js storefront. Install the frontend dependencies and
+Playwright Chromium beforehand, or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE`
+to an installed Chromium binary. The test starts Next.js and the real
+server on loopback ports, uses the fixture's Web Channel target and checks
+that selected axis values belong to the same real SKU. An impossible pair
+is empty, with working alternative facets; a missing copy is unavailable.
+The browser fixture raises only its general HTTP burst allowance for
+back-to-back page loads from one loopback client. Search's own quota and
+all deployed defaults stay unchanged.

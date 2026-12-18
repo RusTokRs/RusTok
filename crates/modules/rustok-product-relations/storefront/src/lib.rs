@@ -71,9 +71,10 @@ pub fn RelatedProducts(
         RecommendationKind::Accessories => ("product-relations-storefront-accessories", "Accessories"),
     };
     let heading = i18n::t(locale.as_deref(), key, fallback);
+    let aria_label = heading.clone();
 
     view! {
-        <section class="min-w-0 space-y-3" aria-label=heading.clone()>
+        <section class="min-w-0 space-y-3" aria-label=aria_label>
             <h4 class="text-lg font-semibold text-foreground">{heading}</h4>
             <ul role="list" class="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
                 {items.into_iter().map(|item| {

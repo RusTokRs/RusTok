@@ -552,6 +552,42 @@ Red/M and Blue/L. Its axes also permit Green, but no variant uses it.
 
 ### 2. Remove duplicate entry at publication
 
+The current Product command now checks the stored SKU-axis configuration
+against the live category when publishing a draft, both through Publish and
+through a status update to Active. It checks ordinary Product/Variant value
+requiredness separately. Axis-only settings use
+`scope = variant`: their values are the existing SKU option assignments,
+not a second Product value. A required `both` binding still means two
+independent facts. Before changing a shared definition, inspect the current
+effective forms, including inherited bindings and per-category overrides,
+and any existing Product-level values. No tenant definitions or values
+were migrated.
+
+The local PostgreSQL 18.7 regression proved that a required variant-only
+Color publishes from the two SKU assignments without adding any Product
+attribute row. A draft missing a required axis, or missing the independent
+Product fact after changing the fixture to a required `both` binding,
+stayed draft with unchanged revision and no publication event. Successful
+publication emitted one event, retry emitted none, and an ordinary Variant
+EAV patch could not replace a configured axis. The Full host delivered the
+successful event via Outbox; GraphQL, Leptos SSR and Chromium/Next then ran
+the existing sparse-catalog Search checks.
+
+The follow-up PostgreSQL owner regression passed atomically creating and
+publishing a product with two SKUs and no Product-level Color. Missing
+required axis, an independent Product value under a required `both`
+binding, and an ordinary SKU edit targeting an axis all refused without
+leaving catalog rows or publication events. An exact receipt replay
+returned the original Product and did not create another one or publish
+twice. Activation via a status update also refuses the missing axis.
+Moving an active Product to a stricter category rolls back without the
+new required Product fact; with that fact in the same command, the move
+succeeds without adding Product Color. Removing the required Color axis
+is refused in both preview and application and preserves the original
+SKU identities. Both registered PostgreSQL tests passed. Live tenant
+inventory, schema-change coverage, optional-axis removals and both editor
+workflows are still open.
+
 - [ ] Trace [required values](../src/services/catalog_schema_service/values.rs)
       and [schema changes](../src/services/catalog_schema_service/policy.rs).
       `scope = both` currently permits independent values and ordinary requiredness

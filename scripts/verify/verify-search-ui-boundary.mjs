@@ -473,9 +473,9 @@ function assertSearchUiCatalogTransportContract() {
     "datalist id=list_id",
     "search-storefront-category-options",
     "search-storefront-sort-attribute-options",
-    "navigate_to_catalog_search",
-    /\(\s*"attribute_code",\s*submission\.attribute_code\.as_str\(\)\s*,?\s*\)/,
-    /\(\s*"sort_attribute_code",\s*submission\.sort_attribute_code\.as_str\(\)\s*,?\s*\)/,
+    /<DocumentForm\b[^>]*\bmethod=DocumentFormMethod::Get\b[^>]*\baction=form_action\b/,
+    /<CatalogFilterField\b[^>]*\bname="attribute_code"\s+value=attribute_code\b/,
+    /<CatalogFilterField\b[^>]*\bname="sort_attribute_code"\s+value=sort_attribute_code\b/,
   ]) {
     assertContains(storefrontUi, marker, `${storefrontUiPath}: storefront Leptos catalog route/control marker missing ${marker}`);
   }
@@ -611,6 +611,8 @@ function assertSearchUiCatalogTransportContract() {
   ]) {
     assertContains(nextStorefrontSearchFeature, marker, `${nextStorefrontSearchFeaturePath}: Next storefront host catalog composition marker missing ${marker}`);
   }
+  assertContains(nextStorefrontSearchFeature, "@rustok/product-frontend/catalog-read", `${nextStorefrontSearchFeaturePath}: client Search must use the browser-safe Product catalog entrypoint`);
+  assertNotContains(nextStorefrontSearchFeature, 'from "@rustok/product-frontend"', `${nextStorefrontSearchFeaturePath}: client Search cannot import the mixed Product component entrypoint`);
   assertNotContains(nextStorefrontSearchFeature, '|| "en"', `${nextStorefrontSearchFeaturePath}: Next storefront host composition must not invent a locale fallback`);
   assertNotContains(nextStorefrontSearchFeature, "catalogCategories(", `${nextStorefrontSearchFeaturePath}: Next storefront host composition must use product-owned metadata helper`);
   const nextSearchRegistrationPath = "apps/next-frontend/packages/search/src/register.ts";
@@ -622,8 +624,9 @@ function assertSearchUiCatalogTransportContract() {
   assertContains(nextStorefrontModules, "registerSearchHomeSection(SearchSection)", `${nextStorefrontModulesPath}: host must supply only the cross-owner Search composition`);
   for (const marker of [
     "getStorefrontTenantSlug",
-    "fetchEnabledModules(tenantSlug)",
-    "module.render({",
+    "cache(fetchEnabledModules)",
+    "loadHomeEnabledModules(tenantSlug)",
+    "module.render(storefrontContext)",
     "tenantId: getStorefrontTenantId()",
   ]) {
     assertContains(nextStorefrontHome, marker, `${nextStorefrontHomePath}: Next storefront home render context marker missing ${marker}`);
@@ -708,7 +711,8 @@ function assertSearchUiCatalogTransportContract() {
   for (const marker of [
     "pub struct ProductCatalogSearchOption",
     "pub struct ProductCatalogSearchOptions",
-    "pub category_options: Vec<ProductCatalogSearchOption>",
+    "pub struct ProductCatalogCategoryOption",
+    "pub category_options: Vec<ProductCatalogCategoryOption>",
     "pub attribute_options: Vec<ProductCatalogSearchOption>",
   ]) {
     assertContains(productStorefrontModel, marker, `${productStorefrontModelPath}: product storefront metadata model marker missing ${marker}`);
@@ -725,7 +729,7 @@ function assertSearchUiCatalogTransportContract() {
 
   for (const marker of [
     "pub async fn fetch_catalog_search_options",
-    "storefront_catalog_search_options_native(locale)",
+    /storefront_catalog_search_options_native\(\s*locale\s*,\s*None\s*,?\s*\)/,
     'endpoint = "product/storefront/catalog-search-options"',
     'product_buyer_scope("storefront_catalog_search_options")',
     "normalize_locale_tag(&locale)",

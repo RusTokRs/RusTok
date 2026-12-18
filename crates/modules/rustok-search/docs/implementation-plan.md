@@ -1458,5 +1458,44 @@ without advancing Beta/fr. For 513 visible Products the initial preflight
 refused enrollment before projecting any copies; the previous stored rows
 and generation remained intact. GraphQL and the native service reused the
 composed provider with the same Product hit, SKU facet, zero and refusals.
-The Search writer-boundary verifier passed. A Full application-host build
-and live boot with the setting enabled have not been verified.
+The Search writer-boundary verifier passed. The local Full host startup
+with the setting enabled is covered by the PostgreSQL test below.
+
+The Full host entrypoint now has a dedicated PostgreSQL regression target,
+`product_search_pilot_host_postgres`. It mounts the production router with
+the selected scope and exercises both HTTP transports and the rendered
+Leptos document, including after a stored copy is removed. The fixture is
+documented in the server configuration guide above; the browser phase is
+opt-in. The source boundary guard now checks the current Leptos GET form,
+Next home render context, Product metadata adapter and client-only import;
+it passed on the checkout together with all 21 Search guard fixtures.
+
+The server and regression target type-check with the lean
+`mod-commerce,embed-storefront` feature profile. The check uncovered and
+cleared pre-existing Leptos compilation errors in Product, Product
+Relations and the storefront section-route adapter. The local PostgreSQL
+18.7 run passed: the Full host installed the pilot, GraphQL and the native
+function agreed on a hit and a true zero, and loss
+of the indexed copy made both transports fail closed and the Leptos
+SSR page show an unavailable state. This does not verify a deployed host
+or Leptos browser hydration.
+
+The opt-in Chromium run used the mounted Next.js page and the same Full
+router and disposable PostgreSQL database, with no mocked GraphQL. The
+Web Channel path returned the exact Product and a true zero, then refused
+the whole query after the indexed copy was removed. Next showed an
+unavailable state instead of stale or empty results. The browser-facing
+GraphQL endpoint refused a cross-origin POST and preserved private,
+no-store responses. Next now forwards on the already admitted storefront
+binding rather than rewriting the call to its listening host. The separate
+client-side Search section imports the Product catalog reader without
+pulling in server-rendered Product components.
+
+The mounted regression also covers a sparse two-axis catalog on PostgreSQL.
+The real SKUs are Red/Small and Blue/Large. GraphQL, the native function,
+Leptos SSR and Next in Chromium agree: Red/Small finds the Product;
+Red/Large returns zero rather than combining two SKUs. Both UIs offer
+Blue or Small as the valid alternatives and refuse to show results or
+facets when the indexed copy is missing. Chromium clicks both real facet
+links before checking the impossible combination. This is correctness
+evidence, not a measurement of the production HTTP burst limit.

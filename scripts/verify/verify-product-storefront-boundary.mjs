@@ -119,7 +119,7 @@ assertContains(
 assertContains(lib, "mod ui;", `${libPath}: crate root must wire UI adapters`);
 assertContains(
   lib,
-  "pub use ui::leptos::ProductView;",
+  /pub use ui::leptos::(?:ProductView|\{[^}]*\bProductView\b[^}]*\})\s*;/,
   `${libPath}: crate root must re-export ProductView`,
 );
 assertNotContains(
@@ -175,7 +175,8 @@ for (const marker of [
   "build_fetch_request",
   "build_route_input",
   "resolve_route_segment",
-  "metadata_items",
+  "catalog_results_title",
+  "pub vendor: Option<String>",
   "show_empty_state",
 ]) {
   assertContains(
@@ -199,6 +200,11 @@ assertContains(
   ui,
   "build_product_catalog_rail_labels",
   `${uiPath}: UI must consume core-owned catalog rail labels`,
+);
+assertContains(
+  ui,
+  "catalog_results_title",
+  `${uiPath}: results region must reuse the core-owned catalog title`,
 );
 assertContains(
   ui,
@@ -231,9 +237,9 @@ assertContains(
   `${uiPath}: UI must pass typed controls to the transport facade`,
 );
 for (const marker of [
-  "crate::i18n::t",
   "ProductCatalogRailLabels {",
   "product.list.title",
+  "product-list-title",
   "Published products",
   "No published products are available yet.",
   "Independent label",
@@ -247,7 +253,6 @@ for (const marker of [
 for (const marker of [
   '<span>"|"</span>',
   "view_model.product_type",
-  "view_model.vendor",
   "view_model.published_at",
 ]) {
   assertNotContains(
@@ -256,6 +261,17 @@ for (const marker of [
     `${uiPath}: selected-product metadata display policy must stay in core (${marker})`,
   );
 }
+// Listing cards use a core-built rail item. Only the detail adapter has
+// a raw Product in scope alongside its selected-product view model.
+const selectedProductUi =
+  ui.match(/\bfn SelectedProductCard\([\s\S]*?(?=\n#\[component\]|$)/)?.[0] ?? "";
+if (!selectedProductUi)
+  fail(`${uiPath}: missing selected-product renderer`);
+assertNotContains(
+  selectedProductUi,
+  /\bproduct\s*\.\s*vendor\b/,
+  `${uiPath}: selected-product metadata display policy must stay in core (raw Product vendor)`,
+);
 for (const marker of ["view_model.items.is_empty()"]) {
   assertNotContains(
     ui,

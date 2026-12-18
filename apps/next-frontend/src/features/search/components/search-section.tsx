@@ -6,7 +6,7 @@ import {
   SearchStorefrontPage,
   type SearchCatalogFilterOption,
 } from "@rustok/search-frontend";
-import { fetchCatalogSearchOptions } from "@rustok/product-frontend";
+import { fetchCatalogSearchOptions } from "@rustok/product-frontend/catalog-read";
 import { storefrontGraphql } from "@/shared/lib/graphql";
 
 export type SearchSectionProps = {

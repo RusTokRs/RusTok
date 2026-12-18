@@ -99,11 +99,14 @@ pub fn ProductView() -> impl IntoView {
         ) else {
             let base = route_context.module_route_base(resolve_route_segment(route_context.route_segment.as_deref()).as_str());
             let href = crate::core::clear_catalog_price_href(&base, &catalog_input);
+            let locale = route_input.locale.as_deref();
+            let invalid = t(locale, "product-list-price-invalid", "Enter a valid price range and currency.");
+            let clear = t(locale, "product-list-price-clear", "Clear price range");
             return view! {
                 <div class="space-y-2">
-                    <rustok_ui_leptos::Alert>{t(route_input.locale.as_deref(), "product-list-price-invalid", "Enter a valid price range and currency.")}</rustok_ui_leptos::Alert>
+                    <rustok_ui_leptos::Alert>{invalid}</rustok_ui_leptos::Alert>
                     <a href=href class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
-                        {t(route_input.locale.as_deref(), "product-list-price-clear", "Clear price range")}
+                        {clear}
                     </a>
                 </div>
             }.into_any();
@@ -232,7 +235,7 @@ pub fn ProductView() -> impl IntoView {
     let facets_load_error = shell.load_error.clone();
     let detail_load_error = shell.load_error.clone();
     let back_to_catalog = t(route_input.locale.as_deref(), "product-list-backToCatalog", "Back to catalog");
-    let catalog_results = t(route_input.locale.as_deref(), "product-list-title", "Published products");
+    let catalog_results = crate::core::catalog_results_title(route_input.locale.as_deref());
     let fetch_request = build_fetch_request(&route_input);
 
     let breadcrumb_route = StoredValue::new(route_context.clone());
@@ -566,6 +569,7 @@ fn CatalogPriceRange(
     let clear_href = crate::core::clear_catalog_price_href(&scoped, &controls);
     let clear = t(locale, "product-list-price-clear", "Clear price range");
     let heading = t(locale, "product-list-price-range", "Price range");
+    let section_label = heading.clone();
     let minimum = t(locale, "product-list-price-min", "Minimum price");
     let maximum = t(locale, "product-list-price-max", "Maximum price");
     let currency = t(locale, "product-list-price-currency", "Currency code");
@@ -576,7 +580,7 @@ fn CatalogPriceRange(
         .chain([("brand_search", brand_search)]).collect::<Vec<_>>();
     view! {
         {(available || active).then(|| view! {
-            <section aria-label=heading.clone() class="space-y-2 rounded-lg border border-border p-3">
+            <section aria-label=section_label class="space-y-2 rounded-lg border border-border p-3">
                 <h3 class="text-sm font-semibold">{heading}</h3>
                 {available.then(|| view! {
                     <form method="get" action=base data-product-catalog-form=""
@@ -588,19 +592,19 @@ fn CatalogPriceRange(
                         <div class="min-w-0 space-y-1">
                             <Label r#for="catalog-min-price">{minimum}</Label>
                             <Input id="catalog-min-price" name="min_price" input_mode="decimal"
-                                default_value=controls.min_price render_value=true attr:maxlength="17"
+                                default_value=controls.min_price.unwrap_or_default() render_value=true attr:maxlength="17"
                                 attr:pattern="[0-9]{1,10}([.,][0-9]{1,6})?" />
                         </div>
                         <div class="min-w-0 space-y-1">
                             <Label r#for="catalog-max-price">{maximum}</Label>
                             <Input id="catalog-max-price" name="max_price" input_mode="decimal"
-                                default_value=controls.max_price render_value=true attr:maxlength="17"
+                                default_value=controls.max_price.unwrap_or_default() render_value=true attr:maxlength="17"
                                 attr:pattern="[0-9]{1,10}([.,][0-9]{1,6})?" />
                         </div>
                         <div class="min-w-0 space-y-1">
                             <Label r#for="catalog-price-currency">{currency}</Label>
                             <Input id="catalog-price-currency" name="currency" required=true
-                                default_value=controls.currency_code render_value=true
+                                default_value=controls.currency_code.unwrap_or_default() render_value=true
                                 attr:maxlength="3" attr:pattern="[A-Za-z]{3}" />
                         </div>
                         <Button r#type="submit" variant=ButtonVariant::Outline size=Size::Sm>{apply}</Button>
@@ -627,7 +631,9 @@ fn CatalogBrandPanel(
     use rustok_ui_leptos::{Button, Input, Label};
     let locale = locale.as_deref();
     let heading = t(locale, "product-list-brand-filter", "Brand");
+    let section_label = heading.clone();
     let search_label = t(locale, "product-list-brand-search", "Search brands");
+    let submit_label = search_label.clone();
     let truncated = t(locale, "product-list-brand-truncated", "More brands are available. Search by name to narrow the list.");
     let empty = t(locale, "product-list-brand-empty", "No brands match this search.");
     if directory.entries.len() > 24 {
@@ -645,7 +651,7 @@ fn CatalogBrandPanel(
     let remove_brand = crate::core::clear_catalog_brand_href(&scoped, &controls);
     let remove_label = t(locale, "product-list-remove-brand", "Remove brand");
     view! {
-        <section aria-label=heading.clone() class="min-w-0 space-y-2 border-t border-border pt-3">
+        <section aria-label=section_label class="min-w-0 space-y-2 border-t border-border pt-3">
             <h3 class="text-sm font-semibold">{heading}</h3>
             <form method="get" action=base data-product-catalog-form="" class="space-y-2">
                 {list_view.then(|| view! { <input type="hidden" name="view" value="list" /> })}
@@ -653,10 +659,10 @@ fn CatalogBrandPanel(
                     <input type="hidden" name=field value=value />
                 })).collect_view()}
                 {(page > 1).then(|| view! { <input type="hidden" name="page" value=page.to_string() /> })}
-                <Label r#for="product-catalog-brand-search">{search_label.clone()}</Label>
+                <Label r#for="product-catalog-brand-search">{search_label}</Label>
                 <Input r#type="search" id="product-catalog-brand-search" name="brand_search"
-                    default_value=search render_value=true attr:maxlength="128" />
-                <Button r#type="submit" variant=ButtonVariant::Outline size=Size::Sm>{search_label}</Button>
+                    default_value=search.unwrap_or_default() render_value=true attr:maxlength="128" />
+                <Button r#type="submit" variant=ButtonVariant::Outline size=Size::Sm>{submit_label}</Button>
             </form>
             {show_empty.then(|| view! { <p class="text-sm text-muted-foreground">{empty}</p> })}
             <ul class="space-y-1">
@@ -693,8 +699,9 @@ fn CatalogCategoryHeader(
     } else {
         (navigation.child_label, navigation.children)
     };
+    let aria_label = section_label.clone();
     let category_links = (!links.is_empty()).then(|| view! {
-        <nav aria-label=section_label.clone() class="space-y-2">
+        <nav aria-label=aria_label class="space-y-2">
             <p class="text-sm font-medium text-foreground">{section_label}</p>
             <ul class="flex flex-wrap gap-2">
                 {links.into_iter().map(|link| view! {
@@ -1178,8 +1185,9 @@ fn SameBrandRail(
     locale: Option<String>,
 ) -> impl IntoView {
     let title = t(locale.as_deref(), "product.selected.sameBrand", "Same Brand");
+    let aria_label = title.clone();
     view! {
-        <aside aria-label=title.clone() class="min-w-0 space-y-3 rounded-lg border border-border bg-card p-3 sm:p-4">
+        <aside aria-label=aria_label class="min-w-0 space-y-3 rounded-lg border border-border bg-card p-3 sm:p-4">
             <h4 class="text-base font-semibold text-foreground">{title}</h4>
             <ul role="list" class="grid list-none gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-1">
                 {cards.into_iter().map(|card| {
@@ -1218,11 +1226,12 @@ fn ProductShare(href: String, locale: Option<String>) -> impl IntoView {
     let copied = t(locale, "product.selected.shareCopied", "Product link copied.");
     let manual = t(locale, "product.selected.shareManual", "Couldn’t copy automatically. Copy the link below.");
     let field = t(locale, "product.selected.shareField", "Product link");
+    let share_href = href.clone();
 
     view! {
         <div
             data-product-share="true"
-            data-product-share-href=href.clone()
+            data-product-share-href=share_href
             data-product-share-generation="0"
             data-product-share-copied=copied
             data-product-share-manual-message=manual
@@ -1368,12 +1377,13 @@ fn ProductGalleryImage(
     } else {
         format!("{enlarge_label}: {}", image.alt_text)
     };
+    let (loading, fetch_priority) = if eager { ("eager", "high") } else { ("lazy", "auto") };
     let photo = view! {
         <img
             src=image.url
             alt=image.alt_text
-            loading=if eager { "eager" } else { "lazy" }
-            attr:fetchpriority=if eager { "high" } else { "auto" }
+            loading=loading
+            fetchpriority=fetch_priority
             class="h-full w-full object-contain"
         />
     };
@@ -1419,7 +1429,9 @@ fn ProductGalleryDialog(id: String, locale: Option<String>, multiple: bool) -> i
     let locale = locale.as_deref();
     let title = t(locale, "product.selected.galleryTitle", "Product photos");
     let title_id = format!("{id}-title");
+    let labelled_by = title_id.clone();
     let viewport_id = format!("{id}-viewport");
+    let zoom_controls = viewport_id.clone();
     let close = t(locale, "product.selected.galleryClose", "Close photo viewer");
     let previous = t(locale, "product.selected.galleryPrevious", "Previous photo");
     let next = t(locale, "product.selected.galleryNext", "Next photo");
@@ -1433,7 +1445,7 @@ fn ProductGalleryDialog(id: String, locale: Option<String>, multiple: bool) -> i
         <dialog
             id=id
             data-product-gallery-lightbox="true"
-            aria-labelledby=title_id.clone()
+            aria-labelledby=labelled_by
             class="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overflow-hidden overscroll-none border-0 bg-black p-0 text-white backdrop:bg-black [&:not([open])]:hidden"
         >
             <div class="flex h-full min-h-0 flex-col">
@@ -1444,7 +1456,7 @@ fn ProductGalleryDialog(id: String, locale: Option<String>, multiple: bool) -> i
                     <div class="flex shrink-0 items-center gap-1">
                         <Button variant=ButtonVariant::Ghost size=Size::Icon aria_label=zoom.clone()
                             class=format!("{TOOL} aria-pressed:bg-white/20")
-                            attr:title=zoom attr:data-lightbox-zoom="true" attr:aria-pressed="false" attr:aria-controls=viewport_id.clone()>
+                            attr:title=zoom attr:data-lightbox-zoom="true" attr:aria-pressed="false" attr:aria-controls=zoom_controls>
                             <Icon name=IconName::Search size=20 />
                         </Button>
                         <span hidden>
@@ -1682,8 +1694,9 @@ fn CatalogRail(
 
     let page_size = controls_page_size.map(|size| {
         let label = t(locale.as_deref(), "product-list-per-page", "Products per page");
+        let aria_label = label.clone();
         view! {
-            <nav aria-label=label.clone() class="flex flex-wrap items-center gap-1">
+            <nav aria-label=aria_label class="flex flex-wrap items-center gap-1">
                 <span class="text-sm text-muted-foreground">{label}":"</span>
                 {crate::core::CATALOG_PAGE_SIZES.into_iter().map(|choice| {
                     let option_label = crate::i18n::format(
@@ -1838,8 +1851,9 @@ fn active_attribute_filter_links(
     }
     let locale = locale.map(str::to_owned);
     let heading = t(locale.as_deref(), "product-list-active-filters", "Active filters");
+    let aria_label = heading.clone();
     view! {
-        <nav aria-label=heading.clone() class="min-w-0 space-y-2">
+        <nav aria-label=aria_label class="min-w-0 space-y-2">
             <p class="text-sm font-medium text-foreground">{heading}</p>
             <ul class="flex flex-wrap gap-2">
                 {filters.into_iter().map(|filter| {
@@ -1981,8 +1995,9 @@ fn ShopPreviewError(
 pub fn ShopCatalogSearch(locale: String, catalog_href: String) -> impl IntoView {
     let labels = build_catalog_search_labels(Some(&locale));
     let submit = t(Some(&locale), "product-shop-search-submit", "Search catalog");
+    let aria_label = submit.clone();
     view! {
-        <form method="get" action=catalog_href role="search" aria-label=submit.clone()
+        <form method="get" action=catalog_href role="search" aria-label=aria_label
             class="flex max-w-2xl flex-col gap-2 sm:flex-row">
             <Input r#type="search" name="search" required=true aria_label=labels.search_label
                 placeholder=labels.search_placeholder class="min-h-11 w-full min-w-0 bg-background" />
@@ -2026,8 +2041,9 @@ pub fn ShopCatalogCategories(locale: String, catalog_href: String) -> impl IntoV
                             return ().into_any();
                         }
                         let title = t(Some(&locale), "product-shop-categories", "Shop by category");
+                        let aria_label = title.clone();
                         view! {
-                            <nav aria-label=title.clone() class="space-y-3">
+                            <nav aria-label=aria_label class="space-y-3">
                                 <h2 class="text-lg font-semibold text-foreground">{title}</h2>
                                 <ul class="grid grid-cols-1 list-none gap-3 sm:grid-cols-2 xl:grid-cols-4">
                                     {cards.into_iter().map(|card| view! {

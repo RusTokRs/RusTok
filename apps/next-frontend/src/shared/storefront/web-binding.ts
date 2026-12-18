@@ -1,6 +1,5 @@
 /** The deployment allowlist admits hosts, while Channels owns all target routing. */
 export type StorefrontWebBinding = { host: string; apiOrigin: string; tenant: string };
-export const GRAPHQL_WEB_BRIDGE_PATH = "/api/storefront-web-graphql";
 
 const REQUIRED_WEB_HOST = "x-rustok-required-web-host";
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;

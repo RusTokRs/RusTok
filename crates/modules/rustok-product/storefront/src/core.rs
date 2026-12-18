@@ -330,9 +330,13 @@ pub struct ProductCatalogRailLabels {
     pub image_alt_fallback: String,
 }
 
+pub(super) fn catalog_results_title(locale: Option<&str>) -> String {
+    t(locale, "product.list.title", "Published products")
+}
+
 pub fn build_product_catalog_rail_labels(locale: Option<&str>) -> ProductCatalogRailLabels {
     ProductCatalogRailLabels {
-        title: t(locale, "product.list.title", "Published products"),
+        title: catalog_results_title(locale),
         total_template: t(locale, "product.list.total", "{count} total"),
         empty_message: t(
             locale,
