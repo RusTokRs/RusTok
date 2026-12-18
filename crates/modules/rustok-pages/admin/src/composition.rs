@@ -2134,9 +2134,12 @@ fn PagesFlyBuilder(
             }
             #[cfg(not(target_arch = "wasm32"))]
             if shop_catalog || section_blocks.blog_editorial {
-                use crate::blog_editorial_settings::blog_editorial_settings;
+                use crate::blog_editorial_settings::{BlogArticleDirectory, blog_editorial_settings};
                 use crate::shop_catalog_settings::{ShopCategoryDirectory, shop_new_products_settings};
                 let category_locale = document_locale.clone();
+                let article_locale = document_locale.clone();
+                let article_directory = use_context::<BlogArticleDirectory>()
+                    .filter(|_| section_blocks.blog_editorial && can_edit);
                 let directory = use_context::<ShopCategoryDirectory>().filter(|_| shop_catalog && can_edit);
                 let categories = directory.map(|directory| Resource::new(
                     move || {
@@ -2157,7 +2160,15 @@ fn PagesFlyBuilder(
                 ));
                 provide_context(rustok_page_builder_admin::editor::SsrInspectorPropertySection(
                     Arc::new(move |controller, editable, locale| {
-                        let blog = section_blocks.blog_editorial.then(|| blog_editorial_settings(controller, editable, locale));
+                        let articles = article_directory.filter(|_| {
+                            editable && tenant.get_untracked().is_some()
+                                && current_user.get_untracked().is_some_and(|user| {
+                                    crate::effective_permissions_grant(&user.permissions, "blog_posts:read")
+                                })
+                        });
+                        let blog = section_blocks.blog_editorial.then(|| {
+                            blog_editorial_settings(controller, editable, locale, &article_locale, articles)
+                        });
                         let shop = shop_catalog.then(|| shop_new_products_settings(controller, editable, locale, categories));
                         view! { {blog}{shop} }.into_any()
                     }),

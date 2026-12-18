@@ -438,6 +438,12 @@ pages-builder-blog-editorial-install-error = Не удалось загрузи�
 pages-builder-blog-editorial-group = Редакционный блог
 
 pages-builder-blog-featured-settings = Настройки выбора редакции
+pages-builder-blog-featured-picker = Недавно опубликованные статьи
+pages-builder-blog-featured-picker-choose = Выберите статью по заголовку
+pages-builder-blog-featured-picker-apply = Выбрать статью
+pages-builder-blog-featured-picker-loading = Загрузка статей…
+pages-builder-blog-featured-picker-unavailable = Подсказки недоступны. Слаг можно ввести ниже.
+pages-builder-blog-featured-picker-empty = Пока нет опубликованных статей для выбора.
 pages-builder-blog-featured-slug = Слаг статьи
 pages-builder-blog-featured-slug-help = Укажи последнюю часть адреса статьи, например my-article. Пустое поле возвращает источник статьи, выбранный выше.
 pages-builder-blog-featured-slug-apply = Сохранить статью

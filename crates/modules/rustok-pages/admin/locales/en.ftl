@@ -442,6 +442,12 @@ pages-builder-blog-editorial-install-error = Could not load the Editorial Blog b
 pages-builder-blog-editorial-group = Editorial Blog
 
 pages-builder-blog-featured-settings = Editor’s pick settings
+pages-builder-blog-featured-picker = Recent published articles
+pages-builder-blog-featured-picker-choose = Choose by title
+pages-builder-blog-featured-picker-apply = Use this article
+pages-builder-blog-featured-picker-loading = Loading articles…
+pages-builder-blog-featured-picker-unavailable = Article suggestions are unavailable. You can enter a slug below.
+pages-builder-blog-featured-picker-empty = No published articles to suggest.
 pages-builder-blog-featured-slug = Article slug
 pages-builder-blog-featured-slug-help = Enter the last part of the article URL, such as my-article. Leave empty to use the article source above.
 pages-builder-blog-featured-slug-apply = Save article

@@ -9,15 +9,49 @@ use rustok_page_builder::blog_editorial_slot::{
 use rustok_page_builder_admin::AdminCanvasController;
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Select, SelectOption, Size};
 
+/// Presentation-only reference to an existing published Blog article.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct BlogArticleOption {
+    pub slug: String,
+    pub title: String,
+}
+
+pub type BlogArticleDirectoryFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Vec<BlogArticleOption>, String>> + Send>,
+>;
+
+/// Host-supplied integration. The Blog owner verifies the active admin and tenant.
+#[derive(Clone, Copy)]
+pub struct BlogArticleDirectory(pub fn(String) -> BlogArticleDirectoryFuture);
+
 pub(crate) fn blog_editorial_settings(
     controller: &AdminCanvasController,
     can_edit: bool,
     locale: Option<&str>,
+    article_locale: &str,
+    directory: Option<BlogArticleDirectory>,
 ) -> AnyView {
-    let featured = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Featured);
-    let latest = blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Latest);
-    let categories =
-        blog_slot_settings(controller, can_edit, locale, BlogEditorialSlot::Categories);
+    let featured = blog_slot_settings(
+        controller,
+        can_edit,
+        locale,
+        BlogEditorialSlot::Featured,
+        directory.map(|loader| (loader, article_locale)),
+    );
+    let latest = blog_slot_settings(
+        controller,
+        can_edit,
+        locale,
+        BlogEditorialSlot::Latest,
+        None,
+    );
+    let categories = blog_slot_settings(
+        controller,
+        can_edit,
+        locale,
+        BlogEditorialSlot::Categories,
+        None,
+    );
     view! { {featured}{latest}{categories} }.into_any()
 }
 
@@ -26,12 +60,15 @@ fn blog_slot_settings(
     can_edit: bool,
     locale: Option<&str>,
     slot: BlogEditorialSlot,
+    directory: Option<(BlogArticleDirectory, &str)>,
 ) -> AnyView {
     let attribute = match slot {
         BlogEditorialSlot::Latest => BLOG_LATEST_LIMIT_ATTRIBUTE,
         BlogEditorialSlot::Categories => BLOG_CATEGORY_DEPTH_ATTRIBUTE,
         BlogEditorialSlot::Featured => BLOG_FEATURED_SOURCE_ATTRIBUTE,
-        BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => return ().into_any(),
+        BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => {
+            return ().into_any();
+        }
     };
     let document = controller.editor().document();
     let blocks = controller
@@ -63,7 +100,9 @@ fn blog_slot_settings(
                 BlogEditorialSlot::Latest => BlogLatestLimit::from_attribute(raw).marker(),
                 BlogEditorialSlot::Categories => BlogCategoryDepth::from_attribute(raw).marker(),
                 BlogEditorialSlot::Featured => BlogFeaturedSource::from_attribute(raw).marker(),
-                BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => return None,
+                BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => {
+                    return None;
+                }
             };
             let manual_slug = (slot == BlogEditorialSlot::Featured).then(|| {
                 component
@@ -79,6 +118,13 @@ fn blog_slot_settings(
     if blocks.is_empty() {
         return ().into_any();
     }
+    // Load once for the inspector, only if at least one Featured marker is editable.
+    let articles = directory
+        .filter(|_| can_edit && blocks.iter().any(|(_, _, locked, _)| !locked))
+        .map(|(loader, article_locale)| {
+            let article_locale = article_locale.to_owned();
+            Resource::new(|| (), move |_| (loader.0)(article_locale.clone()))
+        });
 
     let (title, label, apply, help, options) = match slot {
         BlogEditorialSlot::Latest => {
@@ -180,7 +226,9 @@ fn blog_slot_settings(
                 ),
             ],
         ),
-        BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => return ().into_any(),
+        BlogEditorialSlot::Search | BlogEditorialSlot::Rss | BlogEditorialSlot::Tags => {
+            return ().into_any();
+        }
     };
     let slug_label = t(locale, "pages-builder-blog-featured-slug", "Article slug");
     let slug_help = t(
@@ -204,6 +252,11 @@ fn blog_slot_settings(
                 let apply_label = apply.clone();
                 let disabled = !can_edit || locked;
                 let source_id = id.clone();
+                let suggestions = if !disabled {
+                    articles.map(|articles| article_picker(id.clone(), articles, locale))
+                } else {
+                    None
+                };
                 let manual = manual_slug.map(|value| {
                     let slug_label = slug_label.clone();
                     let slug_help = slug_help.clone();
@@ -238,10 +291,83 @@ fn blog_slot_settings(
                         <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit"
                             class="w-fit" disabled=disabled>{apply_label}</Button>
                     </form>
+                    {suggestions}
                     {manual}
                 }
             }).collect_view()}
         </section>
+    }.into_any()
+}
+
+fn article_picker(
+    component: String,
+    articles: Resource<Result<Vec<BlogArticleOption>, String>>,
+    locale: Option<&str>,
+) -> AnyView {
+    let label = t(
+        locale,
+        "pages-builder-blog-featured-picker",
+        "Recent published articles",
+    );
+    let choose = t(
+        locale,
+        "pages-builder-blog-featured-picker-choose",
+        "Choose by title",
+    );
+    let apply = t(
+        locale,
+        "pages-builder-blog-featured-picker-apply",
+        "Use this article",
+    );
+    let loading = t(
+        locale,
+        "pages-builder-blog-featured-picker-loading",
+        "Loading articles…",
+    );
+    let unavailable = t(
+        locale,
+        "pages-builder-blog-featured-picker-unavailable",
+        "Article suggestions are unavailable. You can enter a slug below.",
+    );
+    let empty = t(
+        locale,
+        "pages-builder-blog-featured-picker-empty",
+        "No published articles to suggest.",
+    );
+    view! {
+        <Suspense fallback=move || view! { <p role="status" class="text-xs">{loading.clone()}</p> }>
+            {move || match articles.get() {
+                None => ().into_any(),
+                Some(Err(_)) => view! { <p class="text-xs text-muted-foreground">{unavailable.clone()}</p> }.into_any(),
+                Some(Ok(items)) if items.is_empty() => view! { <p class="text-xs text-muted-foreground">{empty.clone()}</p> }.into_any(),
+                Some(Ok(items)) => {
+                    let (component, label, choose, apply) =
+                        (component.clone(), label.clone(), choose.clone(), apply.clone());
+                    let options = items.into_iter().map(|article| {
+                        let title = format!("{} ({})", article.title, article.slug);
+                        view! { <option value=article.slug>{title}</option> }
+                    }).collect_view();
+                    view! {
+                        <form class="grid gap-2 pb-2" data-fly-intent-form="patch_component_property"
+                            data-pages-blog-featured-article-picker="true">
+                            <input type="hidden" name="component_id" value=component />
+                            <input type="hidden" name="kind" value="attribute" />
+                            <input type="hidden" name="name" value=BLOG_FEATURED_SLUG_ATTRIBUTE />
+                            <label class="grid gap-1 text-xs">
+                                <span>{label}</span>
+                                <select name="value" required class="w-full rounded border border-border bg-background px-2 py-1">
+                                    <option value="" disabled selected>{choose}</option>
+                                    {options}
+                                </select>
+                            </label>
+                            <Button variant=ButtonVariant::Outline size=Size::Sm r#type="submit" class="w-fit">
+                                {apply}
+                            </Button>
+                        </form>
+                    }.into_any()
+                }
+            }}
+        </Suspense>
     }.into_any()
 }
 

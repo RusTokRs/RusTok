@@ -26,7 +26,16 @@ pub use transport::{
     load_blog_page_builder_widget_property_schema, preview_blog_page_builder_widget,
     validate_blog_page_builder_widget_properties,
 };
+#[cfg(feature = "ssr")]
+pub use transport::load_page_builder_published_articles;
 pub use ui::BlogAdmin;
+
+/// A minimal published article choice for the Page Builder host.
+#[cfg(feature = "ssr")]
+pub struct BlogPublishedArticleOption {
+    pub slug: String,
+    pub title: String,
+}
 
 #[cfg(test)]
 mod tests;
