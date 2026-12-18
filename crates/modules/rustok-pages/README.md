@@ -428,6 +428,10 @@ Web target. Keep search and filters on the standard Blog archive; the editorial
 sections link there. Installations without Channels use the Blog module’s
 `storefront_home_page_id` setting.
 
+To add the same sections to an existing page, open the **Editorial Blog**
+category in the Fly block palette. It is available when Blog is enabled for
+the tenant. Both insertion and drag-and-drop create complete editable sections.
+
 The starter stores no Blog posts. Its versioned structural slots resolve the
 first page of published Blog content at delivery in both web hosts. The first
 post honors Blog’s pinned-first ranking; the categories shown are those of the

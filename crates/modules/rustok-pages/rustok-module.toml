@@ -131,6 +131,24 @@ format = "grapesjs"
 surface = "admin"
 
 [[fba.builder_consumer.contribution_manifest.admin]]
+role = "blog_editorial_blocks"
+id = "rustok.pages.blog-editorial-blocks"
+provider = "rustok.pages"
+required_capabilities = ["tree", "properties"]
+blocks = [
+  "rustok.pages.blog_featured",
+  "rustok.pages.blog_categories",
+  "rustok.pages.blog_latest",
+]
+
+[fba.builder_consumer.contribution_manifest.admin.messages]
+"pages.builder.contributions.blogEditorial" = "Editorial Blog sections"
+
+[fba.builder_consumer.contribution_manifest.admin.metadata]
+format = "grapesjs"
+surface = "admin"
+
+[[fba.builder_consumer.contribution_manifest.admin]]
 role = "metadata"
 id = "rustok.pages.metadata"
 provider = "rustok.pages"

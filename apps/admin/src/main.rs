@@ -40,10 +40,10 @@ async fn main() {
     use rustok_pages_admin::{
         BrowserIntentEnvelope, DOCUMENT_LOCALE_QUERY_KEY, DraftSessionOwner, FLY_CSRF_HEADER_NAME,
         PagesBrowserIntentAccessError, PagesBrowserIntentProblem, PagesBrowserIntentResponse,
-        PagesBuilderSaveSnapshot, csrf_secret_from_access_token,
-        dispatch_pages_browser_intent_with_shop_catalog, fetch_pages_builder_rollout_snapshot,
+        PagesBuilderSaveSnapshot, PagesSectionBlockAdmission, csrf_secret_from_access_token,
+        dispatch_pages_browser_intent_with_sections, fetch_pages_builder_rollout_snapshot,
         pages_editor_capabilities_for_snapshot, pages_editor_capability_policy_from_effective,
-        pages_intent_uses_shop_catalog, pages_shop_catalog_modules_enabled, verify_csrf_token,
+        pages_intent_uses_blog_editorial, pages_intent_uses_shop_catalog, verify_csrf_token,
     };
     use serde_json::{Value, json};
 
@@ -159,8 +159,10 @@ async fn main() {
         }
         // Palette admission mirrors the editor's effective module projection.
         // A caller cannot self-report module availability or reuse a stale draft to enable it.
-        let admit_shop_catalog =
-            if editor_capabilities.edit && pages_intent_uses_shop_catalog(&envelope) {
+        let section_blocks =
+            if editor_capabilities.edit
+                && (pages_intent_uses_shop_catalog(&envelope) || pages_intent_uses_blog_editorial(&envelope))
+            {
                 let modules =
                     rustok_admin::features::modules::transport::fetch_module_navigation_slugs(
                         Some(token.clone()),
@@ -171,12 +173,12 @@ async fn main() {
                     .map_err(|_| {
                         auth_error(
                             StatusCode::SERVICE_UNAVAILABLE,
-                            "Shop catalog block availability could not be verified",
+                            "Published section block availability could not be verified",
                         )
                     })?;
-                pages_shop_catalog_modules_enabled(modules.iter().map(String::as_str))
+                PagesSectionBlockAdmission::from_enabled_modules(modules.iter().map(String::as_str))
             } else {
-                false
+                PagesSectionBlockAdmission::default()
             };
         let snapshot = PagesBuilderSaveSnapshot {
             token: Some(token),
@@ -192,11 +194,11 @@ async fn main() {
                 user_id: verified_user.id,
             }),
         };
-        dispatch_pages_browser_intent_with_shop_catalog(
+        dispatch_pages_browser_intent_with_sections(
             snapshot,
             envelope,
             editor_capabilities,
-            admit_shop_catalog,
+            section_blocks,
         )
         .await
         .map(Json)

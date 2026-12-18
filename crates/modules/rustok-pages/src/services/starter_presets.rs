@@ -323,22 +323,6 @@ fn build_ecommerce_showcase_doc(title: &str) -> fly::FlyResult<ProjectDocument> 
 fn build_editorial_blog_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
     use rustok_page_builder::blog_editorial_slot::BlogEditorialSlot;
 
-    let section = |id: &str, label: &str, slot: BlogEditorialSlot| {
-        json!({
-            "id": id,
-            "type": "section",
-            "style": { "padding": "clamp(20px, 4vw, 52px) 0" },
-            "components": [
-                {
-                    "id": format!("{id}-title"), "type": "heading", "tagName": "h2",
-                    "content": label,
-                    "style": { "font-size": "clamp(22px, 4vw, 34px)", "margin": "0 0 16px" }
-                },
-                slot.component(&format!("{id}-data"), label)
-            ]
-        })
-    };
-
     wrap_page_document(
         title,
         vec![
@@ -347,21 +331,9 @@ fn build_editorial_blog_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
                 "content": "Stories",
                 "style": { "font-size": "clamp(34px, 6vw, 64px)", "line-height": "1.1" }
             }),
-            section(
-                "editorial-featured",
-                "Editor’s pick",
-                BlogEditorialSlot::Featured,
-            ),
-            section(
-                "editorial-categories",
-                "Explore categories",
-                BlogEditorialSlot::Categories,
-            ),
-            section(
-                "editorial-latest",
-                "Latest articles",
-                BlogEditorialSlot::Latest,
-            ),
+            json!(BlogEditorialSlot::Featured.section(Some("editorial-featured"), BlogEditorialSlot::Featured.default_title())),
+            json!(BlogEditorialSlot::Categories.section(Some("editorial-categories"), BlogEditorialSlot::Categories.default_title())),
+            json!(BlogEditorialSlot::Latest.section(Some("editorial-latest"), BlogEditorialSlot::Latest.default_title())),
         ],
     )
 }

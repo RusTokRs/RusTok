@@ -2,8 +2,9 @@ use crate::access::{pages_can_restore_body_revision, pages_editor_capability_pol
 use crate::browser_intent::{mark_stale_draft_conflict, pages_browser_draft_store};
 use crate::builder::{self, PagesBuilderFacade, PagesBuilderSaveSnapshot};
 use crate::contributions::{
-    build_pages_admin_contribution_registry_with_shop_catalog, install_pages_shop_catalog_blocks,
-    pages_admin_contribution_policy, pages_shop_catalog_modules_enabled,
+    PagesSectionBlockAdmission, build_pages_admin_contribution_registry_with_sections,
+    install_pages_blog_editorial_blocks, install_pages_shop_catalog_blocks,
+    pages_admin_contribution_policy,
 };
 use crate::core;
 use crate::core::pages_admin_section_for_subpath;
@@ -1965,11 +1966,12 @@ fn PagesFlyBuilder(
         RuntimeContextScenario::new("empty", "Empty", json!({})),
         RuntimeContextScenario::new("generated", "Generated example", generated_context.clone()),
     ]);
-    let shop_catalog = use_context::<rustok_ui_core::UiEnabledModules>().is_some_and(|enabled| {
-        pages_shop_catalog_modules_enabled(enabled.0.iter().map(String::as_str))
-    });
-    let contribution_assembly = Arc::new(build_pages_admin_contribution_registry_with_shop_catalog(
-        &pages_admin_contribution_policy(), shop_catalog,
+    let section_blocks = use_context::<rustok_ui_core::UiEnabledModules>()
+        .map(|enabled| PagesSectionBlockAdmission::from_enabled_modules(enabled.0.iter().map(String::as_str)))
+        .unwrap_or_default();
+    let shop_catalog = section_blocks.shop_catalog;
+    let contribution_assembly = Arc::new(build_pages_admin_contribution_registry_with_sections(
+        &pages_admin_contribution_policy(), section_blocks,
     ));
     let editor_policy = {
         let user = current_user.get();
@@ -2112,6 +2114,15 @@ fn PagesFlyBuilder(
 
     match controller {
         Ok(mut controller) => {
+            if section_blocks.blog_editorial {
+                let ui = use_context::<UiRouteContext>().unwrap_or_default().locale;
+                if let Err(error) = install_pages_blog_editorial_blocks(&mut controller, ui.as_deref()) {
+                    tracing::error!(%error, "failed to install the Pages Editorial Blog blocks");
+                    return view! {
+                        <p role="alert">{t(ui.as_deref(), "pages-builder-blog-editorial-install-error", "Could not load the Editorial Blog blocks. Reload the editor.")}</p>
+                    }.into_any();
+                }
+            }
             if shop_catalog {
                 let ui = use_context::<UiRouteContext>().unwrap_or_default().locale;
                 if let Err(error) = install_pages_shop_catalog_blocks(&mut controller, ui.as_deref()) {

@@ -431,3 +431,9 @@ pages-builder-shop-new-products-category-unavailable = Product categories are un
 pages-builder-shop-new-products-category-empty = No structural categories are available.
 pages-builder-shop-new-products-category-apply = Apply category
 pages-builder-shop-new-products-category-reset = Clear category filter
+
+pages-builder-blog-editorial-featured = Editor’s pick
+pages-builder-blog-editorial-categories = Explore categories
+pages-builder-blog-editorial-latest = Latest articles
+pages-builder-blog-editorial-install-error = Could not load the Editorial Blog blocks. Reload the editor.
+pages-builder-blog-editorial-group = Editorial Blog
