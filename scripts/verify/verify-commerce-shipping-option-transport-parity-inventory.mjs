@@ -148,7 +148,16 @@ for (const runtime of [
     '\n    };',
     `${runtime} selection`,
   );
-  const host = selection.indexOf(`let runtime = host\n            .shared_get::<${runtime}>()`);
+  const host = selection.indexOf(`host.shared_get::<${runtime}>()`) >= 0
+    ? selection.indexOf(`host.shared_get::<${runtime}>()`)
+    : selection.indexOf(`let runtime = host\n            .shared_get::<${runtime}>()`);
+  if (runtime === 'CommerceShippingOptionReadRuntime') {
+    const binding = selection.indexOf('let runtime = host\n            .shared_get::<ShippingOptionReadBinding>()');
+    const wrap = selection.indexOf(`${runtime}::new(binding.storefront, binding.admin)`);
+    if (!(binding >= 0 && binding < wrap && wrap < host)) {
+      failures.push('shipping option readers: expected the public binding before a precomposed runtime');
+    }
+  }
   const server = selection.indexOf(`server.shared_get::<${runtime}>()`);
   const builtin = selection.indexOf(`${runtime}::in_process(`);
   if (!(host >= 0 && host < server && server < builtin)) {

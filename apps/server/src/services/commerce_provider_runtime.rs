@@ -260,9 +260,14 @@ pub fn attach_commerce_provider_registries(
     #[cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
     let host = {
         use rustok_commerce::graphql_runtime::CommerceShippingOptionReadRuntime;
+        use rustok_fulfillment_ports::ShippingOptionReadBinding;
 
         let runtime = host
-            .shared_get::<CommerceShippingOptionReadRuntime>()
+            .shared_get::<ShippingOptionReadBinding>()
+            .map(|binding| {
+                CommerceShippingOptionReadRuntime::new(binding.storefront, binding.admin)
+            })
+            .or_else(|| host.shared_get::<CommerceShippingOptionReadRuntime>())
             .or_else(|| server.shared_get::<CommerceShippingOptionReadRuntime>())
             .unwrap_or_else(|| CommerceShippingOptionReadRuntime::in_process(server.db_clone()));
         server.shared_insert(runtime.clone());

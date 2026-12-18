@@ -293,11 +293,13 @@ The owner publishes the read traits, requests, and response types through
 Fulfillment engine, its storage, or its migrations. Fulfillment and Commerce
 both use these same types; the server owns selection and wrapping.
 
-The server uses the shipping option and Fulfillment lifecycle read runtimes
-registered by module extensions before checking its shared bindings. Only
-when neither source supplies a runtime does the server select the built-in
-reader. The selected binding is published to both the server and host
-contexts; a module does not need to alter Commerce to supply its readers.
+A module extension registers a `ShippingOptionReadBinding` with the two owner
+ports and does not depend on the Commerce wrapper. The server selects that
+pair ahead of any precomposed host or server runtime and applies Commerce's
+validation to both readers. Without the public binding, the server retains
+the configured host or server runtime, or uses the built-in readers when
+neither is configured. The selected runtime is shared by the transports.
+Shipment lifecycle reads use a separate runtime.
 
 Commerce admission checks the tenant and identity of projections returned by
 the host-selected shipping option reader. A single read must return the exact

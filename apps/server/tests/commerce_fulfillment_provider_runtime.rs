@@ -110,6 +110,20 @@ impl rustok_fulfillment_ports::ShippingOptionReadPort for ExternalShippingOption
     }
 }
 
+#[async_trait::async_trait]
+impl rustok_fulfillment_ports::ShippingOptionAdminReadPort for ExternalShippingOptions {
+    async fn list_all_shipping_option_projections(
+        &self,
+        context: rustok_api::PortContext,
+        _: rustok_fulfillment_ports::ListAllShippingOptionProjectionsRequest,
+    ) -> Result<Vec<rustok_fulfillment_ports::ShippingOptionResponse>, rustok_api::PortError> {
+        assert_eq!(context.tenant_id, self.tenant_id.to_string());
+        self.rows.clone().ok_or_else(|| {
+            rustok_api::PortError::unavailable("test.provider_offline", "private provider detail")
+        })
+    }
+}
+
 #[tokio::test]
 async fn storefront_lists_external_shipping_options_without_local_shipping_storage() {
     use axum::{
@@ -118,8 +132,7 @@ async fn storefront_lists_external_shipping_options_without_local_shipping_stora
         http::{Request, StatusCode},
     };
     use rustok_api::{ResolvedRequestLocale, TenantContext, TenantContextExtension};
-    use rustok_fulfillment::in_process_shipping_option_admin_read_port;
-    use rustok_fulfillment_ports::ShippingOptionResponse;
+    use rustok_fulfillment_ports::{ShippingOptionReadBinding, ShippingOptionResponse};
     use rustok_tenant::entities::{tenant, tenant_locale};
     use sea_orm::{ActiveModelTrait, Schema};
     use sea_orm_migration::SchemaManager;
@@ -207,13 +220,37 @@ async fn storefront_lists_external_shipping_options_without_local_shipping_stora
             rows,
             list_calls: AtomicUsize::new(0),
         });
-        extensions.insert(CommerceShippingOptionReadRuntime::new(
-            provider.clone(),
-            in_process_shipping_option_admin_read_port(db.clone()),
-        ));
+        // The module has only the owner contract; the server builds Commerce's wrapper.
+        extensions.insert(ShippingOptionReadBinding {
+            storefront: provider.clone(),
+            admin: provider.clone(),
+        });
+        // Confirm the public binding wins over precomposed server and host readers.
+        let cached = attach_commerce_provider_registries(host, &server).unwrap();
         let attached =
-            attach_commerce_provider_registries(extensions.apply_to_host_runtime(host), &server)
+            attach_commerce_provider_registries(extensions.apply_to_host_runtime(cached), &server)
                 .unwrap();
+        if expected_status == StatusCode::OK {
+            let selected = attached
+                .shared_get::<CommerceShippingOptionReadRuntime>()
+                .unwrap();
+            let admin_rows = selected
+                .shipping_option_admin_read_port()
+                .list_all_shipping_option_projections(
+                    rustok_api::PortContext::new(
+                        tenant.id.to_string(),
+                        rustok_api::PortActor::service("shipping-read-test"),
+                        "en",
+                        "shipping-read-test",
+                    )
+                    .with_deadline(std::time::Duration::from_secs(2)),
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(admin_rows.len(), 2);
+            assert_eq!(admin_rows[0].id, valid.id);
+        }
         let app = rustok_commerce::controllers::axum_router(&attached)
             .unwrap()
             .layer(Extension(TenantContextExtension(tenant.clone())))

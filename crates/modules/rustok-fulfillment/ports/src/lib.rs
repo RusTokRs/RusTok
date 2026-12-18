@@ -1,5 +1,7 @@
 //! Fulfillment-owned contracts for reading shipping options without the module runtime.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
@@ -33,6 +35,15 @@ pub trait ShippingOptionAdminReadPort: Send + Sync {
         context: PortContext,
         request: ListAllShippingOptionProjectionsRequest,
     ) -> Result<Vec<ShippingOptionResponse>, PortError>;
+}
+
+/// Module runtime binding for the two views of one shipping option catalog.
+/// The host selects both readers together, without filling in half the catalog
+/// from a different provider.
+#[derive(Clone)]
+pub struct ShippingOptionReadBinding {
+    pub storefront: Arc<dyn ShippingOptionReadPort>,
+    pub admin: Arc<dyn ShippingOptionAdminReadPort>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
