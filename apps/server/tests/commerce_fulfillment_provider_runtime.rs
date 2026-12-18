@@ -1,6 +1,9 @@
 #![cfg(all(feature = "mod-commerce", feature = "mod-fulfillment"))]
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use rustok_api::HostRuntimeContext;
 use rustok_commerce::graphql_runtime::{
@@ -72,5 +75,175 @@ async fn commerce_prefers_registered_fulfillment_readers_to_the_builtin_readers(
             &lifecycle.fulfillment_read_port(),
             &selected_lifecycle.fulfillment_read_port(),
         ));
+    }
+}
+
+struct ExternalShippingOptions {
+    tenant_id: uuid::Uuid,
+    rows: Option<Vec<rustok_fulfillment::ShippingOptionResponse>>,
+    list_calls: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl rustok_fulfillment::ShippingOptionReadPort for ExternalShippingOptions {
+    async fn list_shipping_option_projections(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_fulfillment::ListShippingOptionProjectionsRequest,
+    ) -> Result<Vec<rustok_fulfillment::ShippingOptionResponse>, rustok_api::PortError> {
+        self.list_calls.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(context.tenant_id, self.tenant_id.to_string());
+        assert!(context.channel.is_none());
+        assert_eq!(request.requested_locale.as_deref(), Some("en"));
+        assert_eq!(request.tenant_default_locale.as_deref(), Some("en"));
+        self.rows.clone().ok_or_else(|| {
+            rustok_api::PortError::unavailable("test.provider_offline", "private provider detail")
+        })
+    }
+
+    async fn read_shipping_option_projection(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_fulfillment::ReadShippingOptionProjectionRequest,
+    ) -> Result<rustok_fulfillment::ShippingOptionResponse, rustok_api::PortError> {
+        panic!("storefront shipping discovery must use the list contract")
+    }
+}
+
+#[tokio::test]
+async fn storefront_lists_external_shipping_options_without_local_shipping_storage() {
+    use axum::{
+        Extension,
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use rustok_api::{ResolvedRequestLocale, TenantContext, TenantContextExtension};
+    use rustok_fulfillment::{ShippingOptionResponse, in_process_shipping_option_admin_read_port};
+    use rustok_tenant::entities::{tenant, tenant_locale};
+    use sea_orm::{ActiveModelTrait, Schema};
+    use sea_orm_migration::SchemaManager;
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+    use uuid::Uuid;
+
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let manager = SchemaManager::new(&db);
+    let schema = Schema::new(sea_orm::DbBackend::Sqlite);
+    manager
+        .create_table(schema.create_table_from_entity(tenant::Entity))
+        .await
+        .unwrap();
+    manager
+        .create_table(schema.create_table_from_entity(tenant_locale::Entity))
+        .await
+        .unwrap();
+    let tenant_row = tenant::ActiveModel::new("External shipping", "external-shipping")
+        .insert(&db)
+        .await
+        .unwrap();
+    assert!(!manager.has_table("shipping_options").await.unwrap());
+
+    let tenant = TenantContext {
+        id: tenant_row.id,
+        name: tenant_row.name,
+        slug: tenant_row.slug,
+        domain: None,
+        settings: json!({}),
+        default_locale: "en".into(),
+        is_active: true,
+    };
+    let valid = ShippingOptionResponse {
+        id: Uuid::new_v4(),
+        tenant_id: tenant.id,
+        name: "External delivery".into(),
+        currency_code: "EUR".into(),
+        amount: "7.50".parse().unwrap(),
+        provider_id: "external".into(),
+        active: true,
+        allowed_shipping_profile_slugs: None,
+        metadata: json!({}),
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+        requested_locale: Some("en".into()),
+        effective_locale: Some("en".into()),
+        available_locales: vec!["en".into()],
+        translation_revision: "external".into(),
+        translations: vec![],
+    };
+    let usd = ShippingOptionResponse {
+        id: Uuid::new_v4(),
+        currency_code: "USD".into(),
+        ..valid.clone()
+    };
+    let foreign = ShippingOptionResponse {
+        tenant_id: Uuid::new_v4(),
+        name: "Foreign delivery".into(),
+        ..usd.clone()
+    };
+
+    for (rows, expected_status, code) in [
+        (Some(vec![valid.clone(), usd]), StatusCode::OK, None),
+        (
+            Some(vec![valid.clone(), foreign]),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Some("commerce_store_shipping_failed"),
+        ),
+        (
+            None,
+            StatusCode::SERVICE_UNAVAILABLE,
+            Some("commerce_store_shipping_unavailable"),
+        ),
+    ] {
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        server.shared_insert(events.clone());
+        let host = HostRuntimeContext::new(db.clone())
+            .with_shared_value(events)
+            .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()));
+        let mut extensions = ModuleRuntimeExtensions::default();
+        let provider = Arc::new(ExternalShippingOptions {
+            tenant_id: tenant.id,
+            rows,
+            list_calls: AtomicUsize::new(0),
+        });
+        extensions.insert(CommerceShippingOptionReadRuntime::new(
+            provider.clone(),
+            in_process_shipping_option_admin_read_port(db.clone()),
+        ));
+        let attached =
+            attach_commerce_provider_registries(extensions.apply_to_host_runtime(host), &server)
+                .unwrap();
+        let app = rustok_commerce::controllers::axum_router(&attached)
+            .unwrap()
+            .layer(Extension(TenantContextExtension(tenant.clone())))
+            .layer(Extension(ResolvedRequestLocale {
+                requested_locale: Some("en".into()),
+                effective_locale: "en".into(),
+            }));
+        let response = app
+            .oneshot(
+                Request::get("/store/shipping-options?currency_code=EUR")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(status, expected_status, "{body}");
+        assert_eq!(provider.list_calls.load(Ordering::Relaxed), 1);
+        if let Some(code) = code {
+            assert_eq!(body["code"], code, "{body}");
+            assert!(!body.to_string().contains("private provider detail"));
+            assert!(!body.to_string().contains("Foreign delivery"));
+            assert!(!body.to_string().contains("External delivery"));
+        } else {
+            let options = body.as_array().unwrap();
+            assert_eq!(options.len(), 1);
+            assert_eq!(options[0]["id"], json!(valid.id));
+            assert_eq!(options[0]["name"], valid.name);
+        }
     }
 }

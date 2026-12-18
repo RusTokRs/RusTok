@@ -301,6 +301,11 @@ reject the entire reply if any option belongs to a different tenant or has a
 nil identifier. There is no embedded retry after an owner reply fails these
 checks.
 
+The server regression mounts `GET /store/shipping-options` with only Tenant
+storage and a reader registered by a module extension. It verifies that a
+successful reply keeps currency filtering, a mixed-tenant reply fails as a
+whole, and a provider outage is not masked by an embedded lookup.
+
 ## Fulfillment carrier-label recovery
 
 The REST label retry delegates to the host-selected Fulfillment create command
