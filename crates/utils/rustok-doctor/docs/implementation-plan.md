@@ -508,10 +508,41 @@ the four cited Git objects available locally:
 cargo test --locked -p rustok-doctor pagination_replay_exact_historical_blobs -- --ignored --nocapture
 ```
 
-Record the actual candidate/legacy deltas before proposing any public
-diagnostic. Do not fork the existing wrong-operator rule or turn this
-owner-selected comparison into an unconditional site-wide warning.
-Scanned sources, the default CLI and the workflow are unchanged.
+**Verified outcome (2026-12-19).** Integration `7cdb78697d01`:
+[Doctor CI](https://github.com/RusTokRs/RusTok/actions/runs/50480169315/job/155760431170)
+passed 507 tests (four ignored) and the separate corpus observation. All
+three pagination cases passed; the optional Git-history test was not
+run in CI. The locked test-target compile and staged remediation gate
+(including scoped Clippy) passed before integration.
+
+A direct report-only replay ran the same candidate and span mapper on the
+four exact historical blobs and five current owner methods at
+`7339257c51fe8de50a4837f02cd0bc52b63ff70c`. The scanned input files and
+Doctor sources in scope are unchanged from the baseline and integration
+revisions respectively. The candidate recovered both legacy misses: Server
+parent `e40c50397fd8`, line 22, and Fulfillment parent `4842c410415f`,
+line 612. Neither repaired blob nor their two current copies produced a
+candidate. Three current review items remain:
+
+| Owner method | Arithmetic anchor | Query use |
+| --- | --- | --- |
+| Payment `list_collections` | [payment.rs:361](../../../../crates/modules/rustok-payment/src/services/payment.rs#L361) | `.offset(offset)` at line 384 |
+| Payment `list_refunds` | [payment.rs:476](../../../../crates/modules/rustok-payment/src/services/payment.rs#L476) | `.offset(offset)` at line 518 |
+| Commerce `list_shipping_profiles` | [shipping_profile.rs:114](../../../../crates/modules/rustok-commerce/src/services/shipping_profile.rs#L114) | `.offset(offset)` at line 140 |
+
+The page-size clamp does not bound the page factor in these three methods,
+and the multiplication is ordinary `u64` arithmetic. This is a source-backed
+review finding, not a reproduced endpoint failure. The owner should choose
+the out-of-range behavior before changing it. Compare the existing Product
+checked-offset path when the offset will be bound as a signed value; do
+not copy the Fulfillment saturation policy without reviewing that contract.
+
+The pilot has demonstrated incremental review value. Do not repeat its
+discovery or add another shape-only prototype for the same sites. Keep the
+existing wrong-operator rule and default scanner unchanged. The next
+product decision is whether to expose this evidence as opt-in advisory
+output and how to resolve the DTO owner without relying on a hand-picked
+test roster. No scanned source, workflow or default CLI was changed.
 
 ### Continuation protocol
 
