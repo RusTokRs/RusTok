@@ -5,20 +5,19 @@ use support::test_auth_config;
 
 use std::{error::Error, io, sync::Arc, time::Duration};
 
-use rustok_api::{Permission, PortActor, PortContext, PortErrorKind, TenantLocale};
-use rustok_auth::{
-    AuthAdminMutationContext, AuthModule, CreateOAuthAppCommand, OAuthAdminPort,
-    OAuthAppCreationResult, OAuthAppMutationRecord, OAuthAppSecretResult, UpdateOAuthAppCommand,
-};
-use rustok_core::{ModuleRegistry, UserRole};
+use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
+use rustok_auth::AuthModule;
+use rustok_core::ModuleRegistry;
 use rustok_migrations::Migrator;
 use rustok_server::{
     auth::AuthConfig,
     common::settings::RustokSettings,
+    models::oauth_apps,
     services::{
-        auth_admin_mutation_provider::ServerAuthAdminMutationProvider,
         module_event_dispatcher::build_shared_runtime_extensions_with_host_providers,
-        rbac_request_scope::{RbacRequestScope, with_rbac_request_scope},
+        oauth_app::{
+            CreateOAuthAppInput, CreateOAuthAppResult, OAuthAppService, UpdateOAuthAppInput,
+        },
         server_runtime_context::ServerRuntimeContext,
     },
 };
@@ -75,21 +74,18 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let other_tenant_id = Uuid::new_v4();
     let backfill_tenant_id = Uuid::new_v4();
-    let actor_id = Uuid::new_v4();
-    let other_actor_id = Uuid::new_v4();
     seed_tenant(&seed_connection, tenant_id, "oauth-translation").await?;
     seed_tenant(&seed_connection, other_tenant_id, "oauth-isolation").await?;
     seed_tenant(&seed_connection, backfill_tenant_id, "oauth-backfill").await?;
 
     verify_translation_journal_backfill(&seed_connection, backfill_tenant_id).await?;
 
-    let owner_runtime =
-        ServerRuntimeContext::new(seed_connection.clone(), RustokSettings::default());
-    let owner = ServerAuthAdminMutationProvider::new(&owner_runtime, auth_config.clone());
+    // Exercise durable OAuth owner mutations, then observe their effects
+    // through the registered Translation provider. Admin request admission
+    // is a separate contract; do not fabricate an authenticated RBAC scope.
     let created = create_app(
-        &owner,
+        &seed_connection,
         tenant_id,
-        actor_id,
         "en",
         "OAuth Source",
         "Primary source description",
@@ -99,9 +95,8 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     let app_id = created.app.id;
 
     let other_created = create_app(
-        &owner,
+        &seed_connection,
         other_tenant_id,
-        other_actor_id,
         "en",
         "Other Tenant OAuth",
         "Other tenant description",
@@ -241,7 +236,9 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .into());
     }
 
-    rotate_secret(&owner, tenant_id, actor_id, app_id, "en").await?;
+    OAuthAppService::rotate_secret(&seed_connection, tenant_id, app_id)
+        .await
+        .map_err(|error| test_error(format!("rotate fixture OAuth app secret: {error}")))?;
     let after_secret_rotation = seed_provider
         .read_resource(
             read_context(tenant_id, "after-secret-rotation"),
@@ -269,9 +266,8 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     }
 
     update_app(
-        &owner,
+        &seed_connection,
         tenant_id,
-        actor_id,
         app_id,
         "en",
         "OAuth Source v2",
@@ -455,9 +451,8 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .ok_or_else(|| test_error("first frozen OAuth cursor is missing"))?;
 
     update_app(
-        &owner,
+        &seed_connection,
         tenant_id,
-        actor_id,
         app_id,
         "en",
         "OAuth Source late",
@@ -527,7 +522,9 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
 
     let pre_revoke_revision = late_snapshot.summary.resource_revision.clone();
     let pre_revoke_source_revision = late_snapshot.source_revision.clone();
-    revoke_app(&owner, tenant_id, actor_id, app_id, "en").await?;
+    OAuthAppService::revoke_app(&seed_connection, tenant_id, app_id)
+        .await
+        .map_err(|error| test_error(format!("revoke fixture OAuth app: {error}")))?;
 
     let archived_snapshot = seed_provider
         .read_resource(read_context(tenant_id, "archived-read"), read_request)
@@ -803,16 +800,14 @@ fn registered_provider(
 }
 
 async fn create_app(
-    owner: &ServerAuthAdminMutationProvider,
+    db: &DatabaseConnection,
     tenant_id: Uuid,
-    actor_id: Uuid,
     locale: &str,
     name: &str,
     description: &str,
     slug: &str,
-) -> TestResult<OAuthAppCreationResult> {
-    let context = owner_context(tenant_id, actor_id, locale, "create");
-    let command = CreateOAuthAppCommand {
+) -> TestResult<CreateOAuthAppResult> {
+    let input = CreateOAuthAppInput {
         name: name.to_string(),
         slug: format!("{slug}-{}", tenant_id.simple()),
         description: Some(description.to_string()),
@@ -826,25 +821,23 @@ async fn create_app(
         grant_types: vec!["authorization_code".to_string()],
         granted_permissions: Vec::new(),
     };
-    Ok(with_rbac_request_scope(
-        Some(admin_scope(tenant_id, actor_id)),
-        owner.create_oauth_app(&context, command),
+    Ok(oauth_apps::scope_runtime_copy_locale(
+        locale.to_string(),
+        OAuthAppService::create_app(db, tenant_id, input),
     )
-    .await?)
+    .await
+    .map_err(|error| test_error(format!("create fixture OAuth app: {error}")))?)
 }
 
 async fn update_app(
-    owner: &ServerAuthAdminMutationProvider,
+    db: &DatabaseConnection,
     tenant_id: Uuid,
-    actor_id: Uuid,
     app_id: Uuid,
     locale: &str,
     name: &str,
     description: &str,
-) -> TestResult<OAuthAppMutationRecord> {
-    let context = owner_context(tenant_id, actor_id, locale, "update");
-    let command = UpdateOAuthAppCommand {
-        id: app_id,
+) -> TestResult<oauth_apps::Model> {
+    let input = UpdateOAuthAppInput {
         name: name.to_string(),
         description: Some(description.to_string()),
         icon_url: None,
@@ -856,66 +849,12 @@ async fn update_app(
         grant_types: vec!["authorization_code".to_string()],
         granted_permissions: Vec::new(),
     };
-    Ok(with_rbac_request_scope(
-        Some(admin_scope(tenant_id, actor_id)),
-        owner.update_oauth_app(&context, command),
+    Ok(oauth_apps::scope_runtime_copy_locale(
+        locale.to_string(),
+        OAuthAppService::update_app(db, tenant_id, app_id, input),
     )
-    .await?)
-}
-
-async fn rotate_secret(
-    owner: &ServerAuthAdminMutationProvider,
-    tenant_id: Uuid,
-    actor_id: Uuid,
-    app_id: Uuid,
-    locale: &str,
-) -> TestResult<OAuthAppSecretResult> {
-    let context = owner_context(tenant_id, actor_id, locale, "rotate-secret");
-    Ok(with_rbac_request_scope(
-        Some(admin_scope(tenant_id, actor_id)),
-        owner.rotate_oauth_app_secret(&context, app_id),
-    )
-    .await?)
-}
-
-async fn revoke_app(
-    owner: &ServerAuthAdminMutationProvider,
-    tenant_id: Uuid,
-    actor_id: Uuid,
-    app_id: Uuid,
-    locale: &str,
-) -> TestResult<OAuthAppMutationRecord> {
-    let context = owner_context(tenant_id, actor_id, locale, "revoke");
-    Ok(with_rbac_request_scope(
-        Some(admin_scope(tenant_id, actor_id)),
-        owner.revoke_oauth_app(&context, app_id),
-    )
-    .await?)
-}
-
-fn admin_scope(tenant_id: Uuid, actor_id: Uuid) -> RbacRequestScope {
-    RbacRequestScope::new(
-        tenant_id,
-        actor_id,
-        vec![Permission::SETTINGS_MANAGE],
-        UserRole::Admin,
-    )
-}
-
-fn owner_context(
-    tenant_id: Uuid,
-    actor_id: Uuid,
-    locale: &str,
-    suffix: &str,
-) -> AuthAdminMutationContext {
-    AuthAdminMutationContext {
-        actor_id,
-        tenant_id,
-        request_id: Some(format!("oauth-owner-postgres-{suffix}")),
-        locale: Some(locale.to_string()),
-        principal_kind: Some(rustok_api::AuthPrincipalKind::DirectUser),
-        credential_authority: rustok_auth::CredentialAuthority::TrustedInternal,
-    }
+    .await
+    .map_err(|error| test_error(format!("update fixture OAuth app: {error}")))?)
 }
 
 fn patch_from_snapshot(
