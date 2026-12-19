@@ -1845,6 +1845,11 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   remediation gate (all-targets Clippy), and diff check passed. Tests were
   left to CI. No production producer, rule catalog or autofix changed.
   Input main: `8e69b058248bb9d0445ed0e24a8af4f18551c39c`.
+  CI run `50478559693` (Doctor job `155755604914`, integration `82c32bfc`)
+  passed 504 Doctor tests (three ignored), including all four join-result
+  regressions, and the separate selected-corpus run. The two live owner
+  methods remained non-findings; the non-adjacent discard is a fixture,
+  not a confirmed production defect. The new-hygiene gate was skipped.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
