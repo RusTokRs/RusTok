@@ -15,6 +15,10 @@ Leptos storefront UI package for the `rustok-blog` module.
 - Participates in the manifest-driven UI composition path through `rustok-module.toml`.
 - Serves native RSS 2.0 through the Blog-owned feed projection (newest 25 public posts in first-publication order, ignoring pins), mounted as `/blog/feed.xml` and `/{locale}/blog/feed.xml` by the Leptos storefront host; deploys with `NEXT_PUBLIC_STOREFRONT_URL` or `NEXT_PUBLIC_SITE_URL` configured for absolute, trustworthy public links.
 - Owns dual-path read access for published posts and selected `?slug=` rendering.
+- Article layouts suggest up to three other published articles in the same
+  channel. They list the current category first, then fill from the unfiltered
+  Blog listing without including the open article. The archive's filters and
+  cursor never carry into this section. This matches the Next.js article view.
 - A nonblank `?q=` uses the canonical `rustok-search-storefront` native/GraphQL
   transport, not a substring filter on the Blog post page. It applies `category`,
   `tag`, locale and a nine-result offset before rendering canonical Blog cards;

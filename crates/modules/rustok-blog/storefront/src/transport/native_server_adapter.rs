@@ -501,16 +501,21 @@ async fn storefront_blog_native(
         let context =
             published_post_read_context(tenant_id, &requested_locale, request_context.as_ref())
                 .map_err(public_read_error)?;
-        let selected_post = service
-            .read_published_post(
-                context,
-                ReadBlogPublishedPost {
-                    slug: post_slug,
-                    fallback_locale: Some(fallback_locale.clone()),
-                },
-            )
-            .await
-            .map_err(public_read_error)?;
+        // Listing-only reads do not resolve an article, load its comments or read its author.
+        let selected_post = if post_slug.trim().is_empty() {
+            None
+        } else {
+            service
+                .read_published_post(
+                    context,
+                    ReadBlogPublishedPost {
+                        slug: post_slug,
+                        fallback_locale: Some(fallback_locale.clone()),
+                    },
+                )
+                .await
+                .map_err(public_read_error)?
+        };
 
         let selected_post = if let Some(post) = selected_post {
             let comments = comment_service(&runtime_ctx);

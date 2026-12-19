@@ -12,6 +12,7 @@ pub(super) fn BlogShowcase(
     search_total: Option<u64>,
     search_page: usize,
     recent_posts: Option<Result<Vec<BlogPostListItem>, String>>,
+    related_posts: Vec<BlogPostListItem>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let canonical_slug_writer = use_route_query_writer();
@@ -73,7 +74,6 @@ pub(super) fn BlogShowcase(
         }
     });
 
-    let related_title = t(locale.as_deref(), "blog.related.title", "Related articles");
     let next_page_label = t(locale.as_deref(), "blog.posts.nextPage", "Next page");
     let previous_page_label = t(locale.as_deref(), "blog.posts.previousPage", "Previous");
 
@@ -322,7 +322,7 @@ pub(super) fn BlogShowcase(
                 {filter_controls}
                 <div class=if has_sidebar { "min-w-0 space-y-6 lg:col-span-3" } else { "min-w-0 space-y-6" }>
                     {is_post_requested.then(|| view! {
-                        <SelectedPostCard post=data.selected_post comments_page layout />
+                        <SelectedPostCard post=data.selected_post comments_page layout related_posts />
                     })}
                     {if is_post_selected {
                         view! {
@@ -339,26 +339,9 @@ pub(super) fn BlogShowcase(
                         ().into_any()
                     }}
 
-                    {if is_post_selected {
-                        if !other_posts.is_empty() {
-                            view! {
-                                <div class="mt-8 border-t border-border pt-6">
-                                    <PublishedPostsList
-                                        items=other_posts
-                                        list_title=related_title
-                                    />
-                                </div>
-                            }
-                            .into_any()
-                        } else {
-                            ().into_any()
-                        }
-                    } else {
-                        view! {
-                            <PublishedPostsList items=other_posts compact=compact />
-                        }
-                        .into_any()
-                    }}
+                    {(!is_post_selected).then(|| view! {
+                        <PublishedPostsList items=other_posts compact=compact />
+                    })}
                     {feed_pagination.map(|(first, next)| view! {
                         <nav aria-label=t(locale.as_deref(), "blog.posts.pages", "Archive pages")
                             class="mt-6 flex justify-center gap-4">

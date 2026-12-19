@@ -104,8 +104,8 @@ pub fn BlogView() -> impl IntoView {
                         );
                         Suspend::new(async move {
                             match posts_resource.await {
-                                Ok((data, search_total, search_page, recent_posts)) => view! {
-                                    <BlogShowcase data comments_page search_total search_page recent_posts />
+                                Ok(transport::BlogPageData { data, search_total, search_page, recent_posts, related_posts }) => view! {
+                                    <BlogShowcase data comments_page search_total search_page recent_posts related_posts />
                                 }
                                 .into_any(),
                                 Err(err) => view! {

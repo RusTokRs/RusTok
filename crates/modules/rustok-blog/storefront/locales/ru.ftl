@@ -60,7 +60,7 @@ blog-filter-clearSearch = Сбросить поиск
 blog-filter-removeCategory = Убрать фильтр по рубрике
 blog-filter-removeTag = Убрать фильтр по тегу
 blog-filter-searchLabel = Поиск: «{ $searchQuery }»
-blog-related-title = Похожие статьи
+blog-related-title = Читайте также
 blog-scrollTop = Наверх
 blog-search-placeholder = Поиск по статьям и тегам...
 

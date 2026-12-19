@@ -586,3 +586,58 @@ fn draft_preview_copy_resolves_localized_strings() {
 fn visible_reading_time(minutes: u32, locale: &str) -> String {
     super::format_reading_time(minutes, Some(locale)).replace(['\u{2068}', '\u{2069}'], "")
 }
+
+#[test]
+fn related_articles_keep_category_priority_and_never_recommend_the_selected_article() {
+    use crate::model::{BlogPostDetail, BlogPostListItem};
+    let selected = BlogPostDetail {
+        id: "current".into(),
+        version: 1,
+        effective_locale: "en".into(),
+        title: "Current".into(),
+        slug: Some("current".into()),
+        excerpt: None,
+        content: None,
+        content_plain_text: None,
+        status: "published".into(),
+        published_at: None,
+        tags: Vec::new(),
+        featured_image_url: None,
+        author_profile: None,
+        category_id: Some("category".into()),
+        category_name: None,
+        public_comments: Default::default(),
+    };
+    let candidate = |id: &str, slug: Option<&str>| BlogPostListItem {
+        id: id.into(),
+        title: id.into(),
+        effective_locale: "en".into(),
+        slug: slug.map(str::to_owned),
+        excerpt: None,
+        status: "published".into(),
+        published_at: None,
+        tags: Vec::new(),
+        featured_image_url: None,
+        author_profile: None,
+        category_id: None,
+        category_name: None,
+    };
+    let mut related = Vec::new();
+    add_related_posts(&selected, &mut related, [
+        candidate("current", Some("current")),
+        candidate("category-first", Some("category-first")),
+        candidate("no-slug", None),
+    ]);
+    add_related_posts(&selected, &mut related, [
+        candidate("alias", Some("current")),
+        candidate("category-first", Some("retired")),
+        candidate("global-first", Some("global-first")),
+        candidate("duplicate-slug", Some("global-first")),
+        candidate("global-second", Some("global-second")),
+        candidate("over-limit", Some("over-limit")),
+    ]);
+    assert_eq!(
+        related.iter().map(|post| post.id.as_str()).collect::<Vec<_>>(),
+        ["category-first", "global-first", "global-second"],
+    );
+}

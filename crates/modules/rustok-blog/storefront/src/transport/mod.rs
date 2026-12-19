@@ -177,57 +177,86 @@ pub async fn fetch_post_by_preview_token(
 
 /// Compose owner feed and Search IO behind the module transport boundary.
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BlogPageData {
+    pub data: StorefrontBlogData,
+    pub search_total: Option<u64>,
+    pub search_page: usize,
+    pub recent_posts: Option<Result<Vec<crate::model::BlogPostListItem>, String>>,
+    pub related_posts: Vec<crate::model::BlogPostListItem>,
+}
+
+#[cfg(any(feature = "ssr", not(feature = "comment-island")))]
+async fn read_article_listing(
+    feed: &BlogStorefrontFetchRequest,
+    category_id: Option<String>,
+) -> Result<Vec<crate::model::BlogPostListItem>, String> {
+    let listing = BlogStorefrontFetchRequest {
+        post_slug: String::new(),
+        locale: feed.locale.clone(),
+        tag: None,
+        category_id,
+        posts_after: None,
+    };
+    fetch_blog(listing, 1).await.map(|result| result.posts.items).map_err(|error| error.to_string())
+}
+
+#[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 pub async fn fetch_blog_page(
     request: crate::core::BlogPageRequest,
     layout: crate::core::BlogLayout,
-) -> Result<
-    (
-        StorefrontBlogData,
-        Option<u64>,
-        usize,
-        Option<Result<Vec<crate::model::BlogPostListItem>, String>>,
-    ),
-    String,
-> {
-    let mut data = fetch_blog(request.feed.clone(), request.comments_page)
+) -> Result<BlogPageData, String> {
+    let mut feed = request.feed.clone();
+    if !layout.is_article() {
+        feed.post_slug.clear();
+    }
+    let mut data = fetch_blog(feed, request.comments_page)
         .await
         .map_err(|error| error.to_string())?;
-    if !layout.is_article() {
-        data.selected_post = None;
+    let selected = data.selected_post.as_ref();
+    let selected_id = selected.map(|post| post.id.as_str());
+    let has_sidebar = layout.listing_sidebar()
+        || (layout == crate::core::BlogLayout::Sidebar && selected.is_some());
+    let filtered_listing = request.feed.tag.is_some() || request.feed.category_id.is_some()
+        || request.feed.posts_after.is_some();
+
+    let mut related_posts = Vec::new();
+    if let Some(post) = selected
+        && let Some(category) = post.category_id.as_ref()
+    {
+        match read_article_listing(&request.feed, Some(category.clone())).await {
+            Ok(items) => crate::core::add_related_posts(post, &mut related_posts,
+                items.into_iter().take(4).filter(|candidate| candidate.category_id.as_ref() == Some(category))),
+            Err(error) => tracing::warn!(%error, "Blog related category listing is unavailable"),
+        }
     }
-    let selected_id = data.selected_post.as_ref().map(|post| post.id.as_str());
-    let recent_items = |items: Vec<crate::model::BlogPostListItem>| {
-        items
-            .into_iter()
+    let needs_related_fallback = selected.is_some() && related_posts.len() < 3;
+    let global_listing = if has_sidebar || needs_related_fallback {
+        Some(if filtered_listing {
+            read_article_listing(&request.feed, None).await
+        } else {
+            Ok(data.posts.items.clone())
+        })
+    } else {
+        None
+    };
+    if needs_related_fallback && let Some(post) = selected {
+        match global_listing.as_ref() {
+            Some(Ok(items)) => crate::core::add_related_posts(post, &mut related_posts, items.iter().take(5).cloned()),
+            Some(Err(error)) => tracing::warn!(%error, "Blog related fallback listing is unavailable"),
+            None => {}
+        }
+    }
+    let recent_posts = if has_sidebar {
+        global_listing.map(|result| result.map(|items| items.into_iter()
             .filter(|post| Some(post.id.as_str()) != selected_id)
             .take(4)
-            .collect()
-    };
-    let recent_posts = if layout.listing_sidebar()
-        || (layout == crate::core::BlogLayout::Sidebar && selected_id.is_some())
-    {
-        if request.feed.tag.is_none()
-            && request.feed.category_id.is_none()
-            && request.feed.posts_after.is_none()
-        {
-            Some(Ok(recent_items(data.posts.items.clone())))
-        } else {
-            let mut recent = request.feed.clone();
-            recent.tag = None;
-            recent.category_id = None;
-            recent.posts_after = None;
-            Some(
-                fetch_blog(recent, 1)
-                    .await
-                    .map(|result| recent_items(result.posts.items))
-                    .map_err(|error| error.to_string()),
-            )
-        }
+            .collect()))
     } else {
         None
     };
     let Some(query) = request.query else {
-        return Ok((data, None, request.search_page, recent_posts));
+        return Ok(BlogPageData { data, search_total: None, search_page: request.search_page, recent_posts, related_posts });
     };
     let filters = crate::core::blog_search_filters(&request.feed);
     let result = rustok_search_storefront::transport::fetch_search_page(
@@ -243,7 +272,7 @@ pub async fn fetch_blog_page(
     .map_err(|error| error.to_string())?;
     let total = result.total;
     data.posts = crate::core::map_blog_search_results(result)?;
-    Ok((data, Some(total), request.search_page, recent_posts))
+    Ok(BlogPageData { data, search_total: Some(total), search_page: request.search_page, recent_posts, related_posts })
 }
 
 #[cfg(test)]
