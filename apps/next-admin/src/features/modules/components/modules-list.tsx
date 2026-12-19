@@ -24,7 +24,8 @@ import {
   isModuleRefreshCurrent,
   moduleOrchestrationErrors,
   readModuleOrchestration,
-  reconcileModuleRegistry
+  reconcileModuleRegistry,
+  requireAcknowledgedModuleRevisions
 } from './module-refresh';
 
 import { Badge } from '@/shared/ui/shadcn/badge';
@@ -329,6 +330,7 @@ export function ModulesList({
   const transitionSelection = useRef<string | null>(null);
   const transitionKeys = useRef(new Map<string, string>());
   const lifecycleKeys = useRef(new Map<string, string>());
+  const acknowledgedLifecycleRevisions = useRef(new Map<string, number>());
   const [transitionScope, setTransitionScope] = useState<GqlOpts | null>(null);
   const [retentionHolds, setRetentionHolds] = useState<RetentionHold[]>([]);
   const [retentionScope, setRetentionScope] = useState<GqlOpts | null>(null);
@@ -409,6 +411,7 @@ export function ModulesList({
       transitionObservation.current = null;
       transitionKeys.current.clear();
       lifecycleKeys.current.clear();
+      acknowledgedLifecycleRevisions.current.clear();
       buildRefreshRequest.current += 1;
       catalogRequest.current += 1;
       orchestrationPending.current = false;
@@ -780,14 +783,25 @@ export function ModulesList({
         if (!isCurrent() || buildRequest !== buildRefreshRequest.current)
           return;
 
-        const { build, history, modules: composition } = observation;
-
+        const { build, history } = observation;
+        let composition = observation.modules;
+        if (composition.status === 'fulfilled') {
+          try {
+            requireAcknowledgedModuleRevisions(
+              composition.value[0].modules,
+              acknowledgedLifecycleRevisions.current
+            );
+          } catch (reason) {
+            composition = { status: 'rejected', reason };
+          }
+        }
         if (composition.status === 'fulfilled') {
           const [registry, installed] = composition.value;
           setModules((previous) =>
             reconcileModuleRegistry(previous, registry.modules)
           );
           setInstalledModules(installed);
+          acknowledgedLifecycleRevisions.current.clear();
         }
         // Do not release platform controls while the installed projection
         // is stale or the absence of an active build is unconfirmed.
@@ -796,7 +810,9 @@ export function ModulesList({
         else invalidatePlatformObservation();
         if (history.status === 'fulfilled') setBuildHistory(history.value);
 
-        setOrchestrationErrors(moduleOrchestrationErrors(observation));
+        setOrchestrationErrors(
+          moduleOrchestrationErrors({ build, history, modules: composition })
+        );
       } finally {
         await catalogRefresh;
         if (isCurrent()) orchestrationPending.current = false;
@@ -918,7 +934,8 @@ export function ModulesList({
     if (
       activeScope.current !== apiOpts ||
       tenantToggleScope.current === apiOpts ||
-      platformCommandScope.current === apiOpts
+      platformCommandScope.current === apiOpts ||
+      !platformObservation.current.known
     ) {
       return;
     }
@@ -949,6 +966,7 @@ export function ModulesList({
       );
       if (activeScope.current !== apiOpts) return;
       lifecycleKeys.current.delete(signature);
+      acknowledgedLifecycleRevisions.current.set(slug, updated.revision);
       toast.success(updated.enabled ? t('toast.enabled') : t('toast.disabled'));
     } catch (err) {
       if (activeScope.current === apiOpts) {
@@ -958,23 +976,11 @@ export function ModulesList({
       }
     } finally {
       if (activeScope.current === apiOpts) {
-        // Read owner state on both acknowledgement and uncertain response.
-        try {
-          const registry = await listModules(apiOpts);
-          if (activeScope.current === apiOpts)
-            setModules((previous) =>
-              reconcileModuleRegistry(previous, registry.modules)
-            );
-        } catch (error) {
-          if (activeScope.current === apiOpts) {
-            setModules([]);
-            toast.error(
-              error instanceof Error
-                ? error.message
-                : 'Unable to reconcile module registry'
-            );
-          }
-        }
+        // A receipt confirms recorded intent, not the effective policy shown
+        // in the registry. Preserve the last confirmed rows and block further
+        // edits until the owner read reaches the acknowledged revision.
+        invalidatePlatformObservation();
+        await refreshOrchestrationState();
         if (activeScope.current === apiOpts) router.refresh();
       }
       if (tenantToggleScope.current === apiOpts) {
@@ -1241,9 +1247,9 @@ export function ModulesList({
         cell: (build) => (
           <Badge
             variant={
-              build.status === 'completed'
+              build.status === 'SUCCESS'
                 ? 'secondary'
-                : build.status === 'failed'
+                : build.status === 'FAILED'
                   ? 'destructive'
                   : 'outline'
             }
@@ -1391,8 +1397,9 @@ export function ModulesList({
               <Switch
                 checked={tenantEnabled}
                 disabled={
+                  !platformStateKnown ||
                   Boolean(loading) ||
-                  platformLoading === module.moduleSlug ||
+                  Boolean(platformLoading) ||
                   !isInstalled
                 }
                 onCheckedChange={(checked) =>
@@ -1549,6 +1556,12 @@ export function ModulesList({
                     {latestBuild.progress}%
                   </span>
                 </div>
+                {latestBuild.manifestRef.startsWith('platform_candidate:') && (
+                  <p className='text-muted-foreground text-xs'>
+                    Candidate build only. A successful build does not install or
+                    remove the module on the running platform.
+                  </p>
+                )}
                 <Progress value={latestBuild.progress} />
                 <p className='text-muted-foreground text-xs'>
                   {activeBuild
@@ -1892,21 +1905,15 @@ export function ModulesList({
           }}
           onSaved={(slug, _newSettings, newRevision) => {
             if (activeScope.current !== settingsDialog.scope) return;
-            setModules((prev) =>
-              activeScope.current !== settingsDialog.scope
-                ? prev
-                : prev.map((m) =>
-                    m.moduleSlug === slug
-                      ? {
-                          ...m,
-                          lifecycleRevision: Math.max(
-                            m.lifecycleRevision,
-                            newRevision
-                          )
-                        }
-                      : m
-                  )
+            acknowledgedLifecycleRevisions.current.set(
+              slug,
+              Math.max(
+                acknowledgedLifecycleRevisions.current.get(slug) ?? 0,
+                newRevision
+              )
             );
+            invalidatePlatformObservation();
+            void refreshOrchestrationState();
           }}
           apiOpts={apiOpts}
           settingsExtension={
@@ -1962,18 +1969,16 @@ export function ModulesList({
             apiOpts={apiOpts}
             onModuleUpdated={(updated) => {
               if (activeScope.current !== apiOpts) return;
-              setModules((current) =>
-                current.map((module) =>
-                  module.moduleSlug === updated.moduleSlug &&
-                  updated.revision >= module.lifecycleRevision
-                    ? {
-                        ...module,
-                        enabled: updated.enabled,
-                        lifecycleRevision: updated.revision
-                      }
-                    : module
+              const { moduleSlug, revision } = updated;
+              acknowledgedLifecycleRevisions.current.set(
+                moduleSlug,
+                Math.max(
+                  acknowledgedLifecycleRevisions.current.get(moduleSlug) ?? 0,
+                  revision
                 )
               );
+              invalidatePlatformObservation();
+              void refreshOrchestrationState();
             }}
             onRefresh={() => {
               void refreshOrchestrationState();
@@ -2098,6 +2103,9 @@ export function ModulesList({
                           catalogMap.get(module.moduleSlug) ?? null
                         }
                         loading={Boolean(loading)}
+                        tenantToggleBlocked={
+                          !platformStateKnown || Boolean(platformLoading)
+                        }
                         platformLoading={platformLoading === module.moduleSlug}
                         platformInstalled
                         platformBusy={Boolean(
@@ -2118,8 +2126,9 @@ export function ModulesList({
                   <Card>
                     <CardContent className='pt-6'>
                       <p className='text-muted-foreground text-sm'>
-                        No optional modules are installed yet. Use the
-                        Marketplace tab to queue the first install.
+                        {platformStateKnown
+                          ? 'No optional modules are installed yet. Use the Marketplace tab to queue the first install.'
+                          : 'Installed modules could not be confirmed.'}
                       </p>
                     </CardContent>
                   </Card>
@@ -2213,8 +2222,9 @@ export function ModulesList({
             <Card>
               <CardContent className='pt-6'>
                 <p className='text-muted-foreground text-sm'>
-                  All optional registry modules are already installed in the
-                  platform manifest.
+                  {platformStateKnown
+                    ? 'All optional registry modules are already installed in the platform manifest.'
+                    : 'Available modules could not be confirmed.'}
                 </p>
               </CardContent>
             </Card>

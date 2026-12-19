@@ -2590,8 +2590,18 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   registry before persisting the active composition in `platform_state`. A
   rejected manifest leaves the active row absent so a corrected deployment can
   retry first startup. Subsequent starts read the active snapshot from the
-  database.
-- For control-plane composition install/uninstall/upgrade server uses a single orchestration path: full manifest validation, CAS-update `platform_state`, owner-operation receipt completion, and build enqueue are executed atomically within one transaction boundary. The authenticated transport supplies a positive expected revision and UUID idempotency key; the owner admits the immutable command before manifest adaptation and exact retries replay the original build. `platform_state.manifest_hash` is the SHA-256 canonical composition snapshot digest, `manifest_ref` is always `platform_state:<revision>`, and the build's `manifest_hash` is the distinct immutable execution-request identity over the snapshot, composition digest, deployment profile, and execution plan.
+  database. An explicitly configured manifest must be readable and valid;
+  the embedded default is only used when the implicit on-disk default is absent.
+- Composition install/uninstall/upgrade share owner admission and full manifest
+  validation. Managed native install/uninstall only enqueue an immutable
+  `platform_candidate:<revision>` build against the current serving base.
+  A candidate build never switches serving composition. Other admitted
+  composition writes, including upgrade, atomically CAS-update
+  `platform_state` and enqueue a `platform_state:<revision>` build. Both
+  paths commit build enqueue and the owner receipt together. The authenticated
+  transport supplies a positive expected revision and UUID idempotency key;
+  exact retries replay the original build. The build request identity is
+  distinct from the composition snapshot identity.
   New build receipts preserve the persisted execution plan and reason. Exact replay of receipts written before this fix preserves the original, possibly incomplete response; query the build read surface for current state.
 - Server module-control-plane adapters construct `ModuleControlPlane` once per scoped operation and obtain composition, lifecycle, installation, or sandbox-policy services only through that owner facade. Static tenant enablement, normalized settings, post-hook retry, and compensation share the owner-owned `module_static_tenant_lifecycle` aggregate: its inherited/default revision is zero, each authenticated command carries a tenant-matched `ModuleCommandContext` plus its aggregate revision, and its execution claim fails concurrent work closed. The lifecycle journal and settings receipt retain actor, trace, correlation, and idempotency evidence. Lifecycle replay matches tenant, idempotency key, module, requested state, expected revision, and recovery source when present; settings receipts also bind the actor. Trace and correlation remain observability evidence. The settings writer completes its exact owner-operation receipt in the same transaction as settings persistence, revision advancement, and claim release; direct model writes, server-built lifecycle state, and native settings write fallbacks are not production contracts. GraphQL derives tenant, actor, trace, and `modules:manage`, requires a non-nil UUID plus non-negative expected revision, and returns the owner-issued next revision. `module_operations` retains hook lifecycle status as `validated/running/committed_hook_pending/committed/committed_hook_failed/failed/orphaned`; only pre-validation failures create no journal row. GraphQL maps canonical lifecycle/recovery facts to transport errors (`BAD_USER_INPUT`, `IDEMPOTENCY_CONFLICT`, `REVISION_CONFLICT`, `MODULE_HOOK_FAILED`, `INTERNAL_ERROR`), with idempotency conflict non-retryable; admin/SSR clients must not remap these fields.
 - GraphQL `tenantModules` reads bounded explicit override/settings snapshots

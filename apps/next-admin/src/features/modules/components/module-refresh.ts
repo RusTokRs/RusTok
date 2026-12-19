@@ -71,3 +71,16 @@ export function reconcileModuleRegistry<
       : module;
   });
 }
+
+/** A write receipt confirms intent/revision, not effective policy. Do not
+ * publish a present registry row that predates an acknowledged write. */
+export function requireAcknowledgedModuleRevisions<
+  T extends { moduleSlug: string; lifecycleRevision: number }
+>(modules: T[], acknowledged: ReadonlyMap<string, number>): T[] {
+  for (const module of modules) {
+    if (module.lifecycleRevision < (acknowledged.get(module.moduleSlug) ?? 0)) {
+      throw new Error('Module registry is behind an acknowledged write');
+    }
+  }
+  return modules;
+}

@@ -109,7 +109,7 @@ pub async fn fetch_modules(
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<Vec<ModuleInfo>, ApiError> {
-    match selected_transport_path() {
+    let result = match selected_transport_path() {
         UiTransportPath::NativeServer => list_module_registry_native()
             .await
             .map_err(map_server_fn_error),
@@ -123,7 +123,8 @@ pub async fn fetch_modules(
             .await?;
             Ok(response.module_registry)
         }
-    }
+    };
+    require_complete_static_operator_list(result?, "Module registry")
 }
 
 pub async fn fetch_installed_modules(
@@ -142,9 +143,19 @@ pub async fn fetch_installed_modules(
                 tenant_slug,
             )
             .await?;
-            Ok(response.installed_modules)
+            require_complete_static_operator_list(response.installed_modules, "Installed modules")
         }
     }
+}
+
+/// Without a cursor or completeness marker a full page cannot prove absence.
+fn require_complete_static_operator_list<T>(rows: Vec<T>, label: &str) -> Result<Vec<T>, ApiError> {
+    if rows.len() >= 100 {
+        return Err(ApiError::Graphql(format!(
+            "{label} may be incomplete: the server returned its full list limit"
+        )));
+    }
+    Ok(rows)
 }
 
 /// Reads the immutable revision that every static module-set mutation must

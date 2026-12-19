@@ -1,6 +1,9 @@
 //! Compose all three actual settlement adapters under one journal lifecycle.
 //! The remote build worker is deterministic; Social Graph enters through its
 //! typed projection contract, while Forum uses the real category owner command.
+
+#![cfg(test)]
+
 use super::super::require_manifest_inventory;
 use super::*;
 use crate::services::{

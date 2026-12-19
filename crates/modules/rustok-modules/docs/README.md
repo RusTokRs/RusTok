@@ -45,6 +45,10 @@ verification remains required.
 ## Purpose
 
 This Core module owns the module platform control plane and artifact lifecycle.
+The static operator registry obtains effective tenant intent inputs and
+lifecycle revisions from one owner database snapshot, not from separately
+timed reads. The exact settings read binds the settings document to its own
+revision; an admin must not attach a newer registry revision to older settings.
 
 ## Functional preset selection
 

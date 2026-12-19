@@ -1,5 +1,8 @@
 //! Live Module Build owner handover. Only the isolated remote worker is
 //! replaced with a deterministic terminal-result port.
+
+#![cfg(test)]
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{

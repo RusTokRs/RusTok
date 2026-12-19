@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import {
   isModuleRefreshCurrent,
   readModuleOrchestration,
-  reconcileModuleRegistry
+  reconcileModuleRegistry,
+  requireAcknowledgedModuleRevisions
 } from './module-refresh.ts';
 
 test('only the current request in the same mounted scope may publish', async () => {
@@ -101,4 +102,16 @@ test('registry reconciliation preserves newer lifecycle state without retaining 
   );
   const newer = { ...updated, lifecycleRevision: 5 };
   assert.deepEqual(reconcileModuleRegistry([changed], [newer]), [newer]);
+});
+
+test('acknowledged toggle rejects a stale registry without inventing effective state', () => {
+  const acknowledged = new Map([['forum', 4]]);
+  const row = { moduleSlug: 'forum', enabled: false, lifecycleRevision: 3 };
+  assert.throws(() => requireAcknowledgedModuleRevisions([row], acknowledged));
+  const effective = [{ ...row, lifecycleRevision: 4 }];
+  assert.equal(
+    requireAcknowledgedModuleRevisions(effective, acknowledged),
+    effective
+  );
+  assert.deepEqual(requireAcknowledgedModuleRevisions([], acknowledged), []);
 });

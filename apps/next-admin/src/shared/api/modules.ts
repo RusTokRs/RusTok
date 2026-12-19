@@ -832,6 +832,17 @@ interface CompensateFailedModuleOperationResponse {
   compensateFailedModuleOperation: TenantModule;
 }
 
+const STATIC_OPERATOR_LIST_LIMIT = 100;
+
+function requireCompleteStaticOperatorList<T>(rows: T[], label: string): T[] {
+  if (rows.length >= STATIC_OPERATOR_LIST_LIMIT) {
+    throw new Error(
+      `${label} may be incomplete: the server returned its full list limit`
+    );
+  }
+  return rows;
+}
+
 export async function listModules(
   opts: GqlOpts = {}
 ): Promise<{ modules: ModuleInfo[] }> {
@@ -842,7 +853,12 @@ export async function listModules(
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
-  return { modules: data.moduleRegistry };
+  return {
+    modules: requireCompleteStaticOperatorList(
+      data.moduleRegistry,
+      'Module registry'
+    )
+  };
 }
 
 function isModuleSlug(value: unknown): value is string {
@@ -938,7 +954,10 @@ export async function listInstalledModules(
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
-  return data.installedModules;
+  return requireCompleteStaticOperatorList(
+    data.installedModules,
+    'Installed modules'
+  );
 }
 
 /** The exact owner read includes inherited settings before the first save. */

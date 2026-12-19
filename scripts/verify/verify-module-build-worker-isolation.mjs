@@ -124,8 +124,14 @@ try {
   }
 
   const serverManifest = fs.readFileSync(path.join(serverRoot, 'Cargo.toml'), 'utf8');
+  // Test fixtures may exercise the dispatcher without linking it into the
+  // server binary. Keep normal/build and target-scoped dependencies in scope.
+  const productionServerManifest = serverManifest
+    .split(/(?=^\s*\[)/m)
+    .filter((section) => !/^\s*\[[^\n\]]*\bdev-dependencies(?:[.\]])/m.test(section))
+    .join('');
   const forbiddenServerWorkerDependencies = forbiddenServerDependencies.filter((dependency) =>
-    new RegExp(`^${dependency.replaceAll('-', '\\-')}\\s*=`, 'm').test(serverManifest),
+    new RegExp(`^${dependency.replaceAll('-', '\\-')}\\s*=`, 'm').test(productionServerManifest),
   );
   if (forbiddenServerWorkerDependencies.length > 0) {
     fail(
@@ -135,7 +141,8 @@ try {
   const serverBuildViolations = rustFiles(path.join(serverRoot, 'src'))
     .filter((filePath) => {
       const source = fs.readFileSync(filePath, 'utf8');
-      return forbiddenServerSourcePatterns.some((pattern) => pattern.test(source));
+      const testOnly = /^(?:\s*\/\/[^\n]*\n)*\s*#!\[cfg\(test\)\]/.test(source);
+      return !testOnly && forbiddenServerSourcePatterns.some((pattern) => pattern.test(source));
     })
     .map(relative);
   if (serverBuildViolations.length > 0) {
@@ -155,8 +162,8 @@ try {
   }
   const dispatcherDelivery = fs.readFileSync(path.join(dispatcherRoot, 'src/lib.rs'), 'utf8');
   if (
-    !dispatcherDelivery.includes('parse_build_delivery(&consumed.envelope)?') ||
-    !dispatcherDelivery.includes('validate_delivery_envelope(envelope)?')
+    !/into_root_envelope\(\)[\s\S]*parse_build_delivery\(&envelope\)\?[\s\S]*verify_published_delivery\(&consumed\)[\s\S]*\*pending = Some/.test(dispatcherDelivery) ||
+    !/validate_delivery_envelope\(envelope\)\?[\s\S]*DomainEvent::ModuleBuildQueued[\s\S]*tenant_id != envelope\.tenant_id/.test(dispatcherDelivery)
   ) {
     fail('module build dispatcher must validate broker envelope and queued-event identity before owner delivery');
   }

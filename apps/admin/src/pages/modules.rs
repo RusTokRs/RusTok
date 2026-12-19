@@ -22,6 +22,7 @@ struct ModulesPageData {
     composition_snapshot: Option<ModuleCompositionSnapshot>,
     deployment: Option<ModuleDeploymentView>,
     installed_modules: Vec<InstalledModule>,
+    installed_modules_known: bool,
     tenant_modules: Vec<TenantModule>,
     active_build: Option<BuildJob>,
     active_build_known: bool,
@@ -58,6 +59,10 @@ pub fn Modules() -> impl IntoView {
                 {
                     return Err(ApiError::Unauthorized);
                 }
+                let active_build_result =
+                    transport::fetch_active_build(token_value.clone(), tenant_value.clone()).await;
+                let active_build_known = active_build_result.is_ok();
+                let active_build = active_build_result.ok().flatten();
                 let modules =
                     transport::fetch_modules(token_value.clone(), tenant_value.clone()).await?;
                 let marketplace_modules = transport::fetch_marketplace_modules(
@@ -93,20 +98,17 @@ pub fn Modules() -> impl IntoView {
                         .await
                         .ok()
                         .flatten();
-                let installed_modules =
+                let installed_result =
                     transport::fetch_installed_modules(token_value.clone(), tenant_value.clone())
-                        .await
-                        .unwrap_or_default();
+                        .await;
+                let installed_modules_known = installed_result.is_ok();
+                let installed_modules = installed_result.unwrap_or_default();
                 // An unavailable or capped tenant projection cannot establish that
                 // a missing module has no override; never substitute an empty list.
                 let tenant_modules = validated_tenant_modules(
                     transport::fetch_tenant_modules(token_value.clone(), tenant_value.clone())
                         .await,
                 )?;
-                let active_build_result =
-                    transport::fetch_active_build(token_value.clone(), tenant_value.clone()).await;
-                let active_build_known = active_build_result.is_ok();
-                let active_build = active_build_result.ok().flatten();
                 let build_history =
                     transport::fetch_build_history(token_value, tenant_value, 10, 0)
                         .await
@@ -119,6 +121,7 @@ pub fn Modules() -> impl IntoView {
                     composition_snapshot,
                     deployment,
                     installed_modules,
+                    installed_modules_known,
                     tenant_modules,
                     active_build,
                     active_build_known,
@@ -177,6 +180,7 @@ pub fn Modules() -> impl IntoView {
                                         marketplace_registry_freshness=data.marketplace_registry_freshness
                                         composition_snapshot=data.composition_snapshot
                                         installed_modules=data.installed_modules
+                                        installed_modules_known=data.installed_modules_known
                                         tenant_modules=data.tenant_modules
                                         active_build=data.active_build
                                         active_build_known=data.active_build_known

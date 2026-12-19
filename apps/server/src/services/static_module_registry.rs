@@ -78,20 +78,16 @@ impl StaticModuleRegistryReader for ServerStaticModuleRegistryReader {
         let lifecycle = ModuleControlPlane::new(self.db.clone())
             .lifecycle(&self.registry, manifest.settings.default_enabled.clone())
             .with_corequisites(co_requisites);
-        let enabled_modules = lifecycle
-            .effective_policy(query.tenant_id)
-            .await
-            .map_err(|error| unavailable(query.tenant_id, "effective policy", error))?
-            .into_enabled_modules();
-        let lifecycle_revisions = lifecycle
-            .static_lifecycle_snapshots(
+        let (policy, lifecycle_revisions) = lifecycle
+            .static_registry_lifecycle_snapshot(
                 query.tenant_id,
                 registry_modules
                     .iter()
                     .map(|module| module.slug().to_string()),
             )
             .await
-            .map_err(|error| unavailable(query.tenant_id, "lifecycle revisions", error))?;
+            .map_err(|error| unavailable(query.tenant_id, "tenant lifecycle snapshot", error))?;
+        let enabled_modules = policy.into_enabled_modules();
         let catalog_by_slug = project_entries(
             &self.db,
             &self.catalog,

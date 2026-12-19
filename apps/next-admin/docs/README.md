@@ -60,8 +60,9 @@ Local documentation for `apps/next-admin`.
 - Module polling and explicit refresh share one reconciliation path. It reads the owner build state every five seconds while active and every thirty seconds while idle, including builds started by another operator. After observing the build it rereads the registry and installed composition together, so completion does not leave the old installation list on screen. Failed composition reads preserve the last confirmed rows and block platform composition controls; build history failure does not block them. Leptos uses the same polling cadence, with optional WebSocket hints.
 - The static operator registry returns at most 100 entries without continuation
   in both native and GraphQL transports; GraphQL also caps the installed
-  composition at 100. Absence from a saturated list is not proof that a module
-  is missing. Complete operator inventory needs revision-bound pagination
+  composition at 100. The workspace treats a saturated read as unconfirmed
+  rather than inferring that unreturned modules are missing. Complete operator
+  inventory needs revision-bound pagination
   across both admin clients, separate from the enabled-slug navigation feed.
 - The module workspace uses one catalog publisher for filters, reconciliation and polling. Only the latest request in the same mounted API scope can publish; periodic polling does not overlap an active orchestration refresh or catalog read, and explicit reconciliation supersedes older reads.
 - the host module operator page reads `marketplaceRegistryFreshness` through
@@ -72,7 +73,9 @@ Local documentation for `apps/next-admin`.
   state and lifecycle revision before confirming success; tenant, actor, permission, correlation, replay, and lifecycle error
   semantics remain authenticated server and owner responsibilities rather than
   Next-local state. After a committed toggle the list rereads the registry in
-  the same tenant scope because an owner toggle can affect other entries;
+  the same tenant scope because an owner toggle can affect other entries.
+  A stale or failed read does not erase the last confirmed rows or authorize
+  another toggle; a receipt confirms intent, not effective availability;
 - opening module settings reads the current tenant module snapshot and its
   revision together; a failed or missing read blocks editing instead of
   substituting empty settings, and responses from a previous session are ignored.

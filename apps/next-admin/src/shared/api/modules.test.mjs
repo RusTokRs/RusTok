@@ -27,7 +27,7 @@ const js =
     )
     .replace(/export async function /g, 'async function ')
     .replace(/export const /g, 'const ') +
-  '\nmodule.exports = { getTenantModuleSettings, fetchEnabledModules, fetchRegistryPublishRequestStatus, getModuleDependencyPreview, holdRegistryPublishRequest, rollbackModuleTransition, toggleModule, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
+  '\nmodule.exports = { listModules, listInstalledModules, getTenantModuleSettings, fetchEnabledModules, fetchRegistryPublishRequestStatus, getModuleDependencyPreview, holdRegistryPublishRequest, rollbackModuleTransition, toggleModule, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
 
 function client(
   graphqlResult = { rollbackModuleTransition: { operationId: 'operation' } },
@@ -529,4 +529,18 @@ test('toggle confirms only the requested owner state and returns its real receip
       /does not match the request/
     );
   }
+});
+
+test('static operator lists reject an ambiguous full page without affecting short reads', async () => {
+  const full = Array.from({ length: 100 }, (_, id) => ({ id }));
+  const short = full.slice(0, 99);
+  const a = client({ moduleRegistry: full, installedModules: full }).api;
+  await assert.rejects(a.listModules(), /Module registry may be incomplete/);
+  await assert.rejects(
+    a.listInstalledModules(),
+    /Installed modules may be incomplete/
+  );
+  const b = client({ moduleRegistry: short, installedModules: short }).api;
+  assert.deepEqual(await b.listModules(), { modules: short });
+  assert.deepEqual(await b.listInstalledModules(), short);
 });
