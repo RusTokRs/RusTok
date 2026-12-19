@@ -100,6 +100,9 @@ drain old inventory readers before persisting versioned checkpoints.
   the native storefront share the immutable artifact entry. The native list
   reads current Pages membership from the owner. Each list response reads its
   total, rows, resolved translations and channels from one database snapshot.
+  The public GraphQL list uses an explicit locale filter or the negotiated
+  request locale before falling back to the tenant default, matching the
+  native storefront's locale precedence.
   Each SEO scan batch is likewise consistent; a later page or batch starts a
   fresh snapshot. Reads by ID likewise keep metadata and the authorized working
   copy in one snapshot. Reads by slug rank visible published translations and

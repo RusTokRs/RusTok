@@ -413,11 +413,12 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 test-only review threshold for a
-  pre-filter return (see D05.2). Next: find an owner-backed positive that
-  satisfies the threshold and review its evidence before adding any public
-  advisory. D04 and D05.2 acceptance remain pending; Doctor reports for
-  review and does not apply fixes.
+- Latest D05.2 checkpoint: no owner-backed positive was found for the
+  pre-filter return review threshold. Keep the prototype test-only; revisit
+  it if an owner supplies a representative positive. Next: review the
+  existing spawned-task inner-result rule against real supervision and
+  shutdown contracts before widening its flow coverage. Doctor reports for
+  review and does not apply fixes. D04 and D05.2 acceptance remain pending.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1786,6 +1787,44 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   run. The real locale return remains a non-candidate and D05.2 discovery
   still found no production shortlist. The new-hygiene gate was skipped;
   no public rule or cutover was enabled.
+
+  Owner-backed positive search (main `935ea977eb8d0e9f723fa7228e27c0c917ec0740`):
+  enumerate tracked Rust source paths under `apps/` and `crates/` with the
+  D05.2 production-path filter, then inspect textual `LocalCache<...>`
+  type applications and the corresponding owner call flow. The inventory
+  covered 6,099 eligible files. Seven files mentioned the generic type:
+  its own implementation and six application files. No explicit
+  `u64` payload was found. This is a bounded source inventory of the
+  current shape, not Rust type resolution, a proof of absence across
+  aliases and adapters, or a full repository audit.
+
+  - [Tenant locale](../../../../apps/server/src/middleware/locale.rs)
+    returns the filtered binding and stores `Arc<TenantLocaleSnapshot>`.
+    The return is not a bypass, and the payload is outside the explicit
+    Copy shape required by the experimental review threshold.
+  - [Channel resolution](../../../../apps/server/src/middleware/channel.rs)
+    rechecks its version after awaiting resolution and retries if it
+    changed. [Field definitions](../../../../apps/server/src/services/field_definition_cache_base.rs)
+    admit rows only on an entry-generation match; this is a projection
+    from a structured entry, not a return of a Copy value before filtering.
+    [Permissions](../../../../apps/server/src/services/rbac_runtime.rs)
+    compare the post-await token and the cached snapshot token before
+    returning a matching snapshot. The two Marketplace providers use
+    `Arc` payloads and coalesced loads, not the locale filter.
+  - No owner-backed positive met the threshold. Keep the locale prototype
+    test-only without making the existing cache rules looser or adding a
+    warning. No scanner, rule catalog, workflow, or runtime source changed
+    in this checkpoint.
+
+  Continue the independent D05.2 review of
+  `P-RUST-JOIN-INNER-RESULT-DISCARDED`. In
+  [materializer output collection](../../../../crates/workers/rustok-module-build-worker/src/materializer.rs),
+  a singly propagated join is the tail result, so the inner result is
+  returned, not discarded. In
+  [event initialization shutdown](../../../../apps/server/src/services/event_transport_factory.rs),
+  the owner deliberately distinguishes a failed join from an ordinary
+  startup rejection during shutdown. Use those contracts as separate
+  controls; do not infer a lost task error from the count of question marks.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.

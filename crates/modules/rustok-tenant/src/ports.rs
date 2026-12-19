@@ -112,7 +112,7 @@ impl TenantReadPort for crate::TenantService {
     ) -> Result<TenantReadProjection, PortError> {
         context.require_policy(PortCallPolicy::read())?;
         tracing::debug!("TenantReadPort::read_default_active_tenant");
-        let tenant = self.first_active_tenant().await.map_err(map_tenant_error)?;
+        let tenant = within_read_deadline(&context, self.first_active_tenant()).await?;
 
         Ok(TenantReadProjection {
             id: tenant.id,
@@ -135,9 +135,7 @@ impl TenantLocalePolicyPort for crate::TenantService {
         context.require_policy(PortCallPolicy::read())?;
         let tenant_id = parse_context_tenant_id(&context)?;
         tracing::debug!(tenant_id = %tenant_id, "TenantLocalePolicyPort::read_locale_policy");
-        self.read_locale_policy_owned(tenant_id)
-            .await
-            .map_err(map_tenant_error)
+        within_read_deadline(&context, self.read_locale_policy_owned(tenant_id)).await
     }
 }
 
@@ -153,12 +151,16 @@ impl crate::TenantService {
         validate_tenant_read_request(&request)?;
         tracing::debug!(?request.selector, request.include_inactive, "TenantReadPort::read_tenant");
 
-        let tenant = match request.selector {
-            TenantReadSelector::Id(id) => Self::get_tenant_on(db, id).await,
-            TenantReadSelector::Slug(slug) => Self::get_tenant_by_slug_on(db, &slug).await,
-            TenantReadSelector::Domain(domain) => Self::get_tenant_by_domain_on(db, &domain).await,
-        }
-        .map_err(map_tenant_error)?;
+        let tenant = within_read_deadline(&context, async {
+            match request.selector {
+                TenantReadSelector::Id(id) => Self::get_tenant_on(db, id).await,
+                TenantReadSelector::Slug(slug) => Self::get_tenant_by_slug_on(db, &slug).await,
+                TenantReadSelector::Domain(domain) => {
+                    Self::get_tenant_by_domain_on(db, &domain).await
+                }
+            }
+        })
+        .await?;
 
         if !request.include_inactive && !tenant.is_active {
             return Err(PortError::new(
@@ -221,6 +223,23 @@ impl crate::TenantService {
             .await
             .map_err(map_tenant_error)
     }
+}
+
+// Read policy validation rejects a missing budget before starting storage work.
+async fn within_read_deadline<T>(
+    context: &PortContext,
+    read: impl std::future::Future<Output = Result<T, crate::TenantError>>,
+) -> Result<T, PortError> {
+    let budget = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default());
+    tokio::time::timeout(budget, read)
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "port.deadline_exceeded",
+                "Tenant read exceeded the caller's deadline budget",
+            )
+        })?
+        .map_err(map_tenant_error)
 }
 
 fn parse_context_tenant_id(context: &PortContext) -> Result<Uuid, PortError> {

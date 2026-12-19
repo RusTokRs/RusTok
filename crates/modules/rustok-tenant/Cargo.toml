@@ -25,10 +25,10 @@ uuid.workspace = true
 chrono.workspace = true
 hex.workspace = true
 sha2.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 rustok-outbox.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true

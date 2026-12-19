@@ -12,6 +12,9 @@
 - **Port Capabilities**:
   - `TenantReadPort` (`tenant.read_projection`): Transport-neutral read projections by tenant id, slug, or domain.
   - `TenantLocalePolicyPort`: Read-only revisioned locale policy for module consumers.
+  - Tenant identity, default-active tenant and locale-policy reads bound storage
+    waits by the caller's deadline. Expiry returns retryable `port.deadline_exceeded`,
+    not a missing or inactive tenant. This does not change write semantics.
   - `TenantService::replace_locale_policy`: Tenant admin command only; requires `tenants:manage`.
   - In-process factory `in_process_tenant_storefront_ports(db)`.
 
