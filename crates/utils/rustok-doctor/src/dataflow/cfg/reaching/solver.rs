@@ -1881,6 +1881,7 @@ fn value_operand(
 pub(crate) struct ReturnDeclaration<'ast> {
     pub(crate) exit: &'ast syn::Expr,
     pub(crate) initializer: Option<&'ast syn::Expr>,
+    pub(crate) clear_after_call: bool,
     pub(crate) uncertain: bool,
     pub(crate) conditional: bool,
 }
@@ -1950,6 +1951,7 @@ pub(crate) fn visit_returns_after_calls<'ast>(
                     let mut observation = ReturnDeclaration {
                         exit,
                         initializer: None,
+                        clear_after_call: false,
                         uncertain: true,
                         conditional: root.optional
                             || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit))
@@ -1976,6 +1978,10 @@ pub(crate) fn visit_returns_after_calls<'ast>(
                                 .ok_or(super::GraphError::InvalidNode)?;
                             observation.initializer = rhs(&node.kind, definition.kind);
                             observation.uncertain = *unknown;
+                            if observation.initializer.is_some() {
+                                observation.clear_after_call =
+                                    !intervening_effect_on_route(analysis, anchor, use_node, &mut work)?;
+                            }
                         }
                     }
                     partial |= observation.initializer.is_none();
@@ -2090,7 +2096,7 @@ pub(crate) fn visit_rechecked_cache_reads(
                     }
                     // Stop if another unmodeled effect separates this
                     // specific await from the token's use in the check.
-                    if cache_read_barrier_before_check(analysis, read_node, token_usage, &mut work)? {
+                    if intervening_effect_on_route(analysis, read_node, token_usage, &mut work)? {
                         partial = true;
                         continue;
                     }
@@ -2109,11 +2115,11 @@ pub(crate) fn visit_rechecked_cache_reads(
     incomplete
 }
 
-// Restrict the gap to the last selected await and the first token
-// use. Traversing beyond that use would incorrectly treat a check call
-// or other next-iteration effects as intervening along a loop backedge.
+// Restrict the gap to the last selected operation and the first use.
+// Traversing beyond that use would incorrectly treat a check call or
+// other next-iteration effects as intervening along a loop backedge.
 #[cfg(test)]
-fn cache_read_barrier_before_check(
+fn intervening_effect_on_route(
     analysis: &Analysis<'_>,
     from: NodeId,
     to: NodeId,
@@ -2127,7 +2133,11 @@ fn cache_read_barrier_before_check(
     while let Some(node) = pending.pop() {
         work.charge(1)?;
         if node == from { continue; }
-        if node != to && analysis.barriers[node.0] { return Ok(true); }
+        if node != to && (analysis.barriers[node.0]
+            || matches!(&analysis.graph.nodes[node.0].kind, NodeKind::FieldAssign(_)))
+        {
+            return Ok(true);
+        }
         for edge in analysis.graph.predecessors(node)? {
             work.charge(1)?;
             let previous = edge.target;

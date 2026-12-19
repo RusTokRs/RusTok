@@ -116,7 +116,7 @@ const LOCALE_CACHE_OWNER: &str = "apps/server/src/middleware/locale.rs";
 // The LocalCache port returns Option<V>; this adapter is limited to the
 // explicitly selected locale owner and its LocalCache field. It does not
 // resolve arbitrary .filter methods or run closure bodies in the CFG.
-fn locale_get(file: &syn::File) -> Option<&syn::ImplItemFn> {
+fn locale_get(file: &syn::File) -> Option<(&syn::ImplItemFn, &syn::Type)> {
     use syn::{ImplItem, Item, Type, UseTree};
 
     let imports_local_cache = file.items.iter().any(|item| matches!(item,
@@ -129,16 +129,15 @@ fn locale_get(file: &syn::File) -> Option<&syn::ImplItemFn> {
         (item.ident == "TenantLocaleCache").then_some(item)
     });
     let owner = owners.next()?;
-    if owners.next().is_some() || !owner.attrs.iter().all(|attr| attr.path().is_ident("derive"))
-        || !owner.fields.iter().any(|field| {
-            field.attrs.is_empty() && field.ident.as_ref().is_some_and(|ident| ident == "cache")
-                && matches!(&field.ty, Type::Path(ty) if ty.qself.is_none()
-                    && ty.path.leading_colon.is_none() && ty.path.segments.len() == 1
-                    && ty.path.segments[0].ident == "LocalCache")
-        })
-    {
+    if owners.next().is_some() || !owner.attrs.iter().all(|attr| attr.path().is_ident("derive")) {
         return None;
     }
+    let cache = owner.fields.iter().find(|field| {
+        field.attrs.is_empty() && field.ident.as_ref().is_some_and(|ident| ident == "cache")
+            && matches!(&field.ty, Type::Path(ty) if ty.qself.is_none()
+                && ty.path.leading_colon.is_none() && ty.path.segments.len() == 1
+                && ty.path.segments[0].ident == "LocalCache")
+    })?;
     let mut methods = file.items.iter().filter_map(|item| {
         let Item::Impl(item) = item else { return None; };
         if item.trait_.is_some() || !item.attrs.is_empty() { return None; }
@@ -150,7 +149,47 @@ fn locale_get(file: &syn::File) -> Option<&syn::ImplItemFn> {
             && !crate::syntax::is_test_item(&function.attrs)).then_some(function)
     });
     let method = methods.next()?;
-    methods.next().is_none().then_some(method)
+    methods.next().is_none().then_some((method, &cache.ty))
+}
+
+// This is an explicit Copy control, not an inference about arbitrary
+// types or aliases. The real owner currently stores Arc snapshots.
+fn explicit_copy_test_shape(cache: &syn::Type, output: &syn::ReturnType) -> bool {
+    use syn::{GenericArgument::Type as TypeArgument, PathArguments, ReturnType, Type};
+
+    fn explicit_u64(ty: &Type) -> bool {
+        let Type::Path(ty) = ty else { return false; };
+        ty.qself.is_none() && ty.path.leading_colon.is_some()
+            && ty.path.segments.len() == 3
+            && ty.path.segments.iter().zip(["core", "primitive", "u64"])
+                .all(|(segment, name)| segment.ident == name && segment.arguments.is_empty())
+    }
+
+    let Type::Path(cache) = cache else { return false; };
+    let Some(cache) = cache.path.segments.last() else { return false; };
+    let PathArguments::AngleBracketed(cache_args) = &cache.arguments else { return false; };
+    let mut args = cache_args.args.iter();
+    let (Some(TypeArgument(_)), Some(TypeArgument(value)), None) =
+        (args.next(), args.next(), args.next())
+    else { return false; };
+    if !explicit_u64(value) { return false; }
+
+    let ReturnType::Type(_, output) = output else { return false; };
+    let Type::Path(output) = output.as_ref() else { return false; };
+    if output.qself.is_some() || output.path.leading_colon.is_none()
+        || output.path.segments.len() != 3
+    {
+        return false;
+    }
+    let (core, option, result) = (&output.path.segments[0], &output.path.segments[1], &output.path.segments[2]);
+    if core.ident != "core" || !core.arguments.is_empty() || option.ident != "option"
+        || !option.arguments.is_empty() || result.ident != "Option"
+    {
+        return false;
+    }
+    let PathArguments::AngleBracketed(result_args) = &result.arguments else { return false; };
+    result_args.args.len() == 1
+        && matches!(result_args.args.first(), Some(TypeArgument(ty)) if explicit_u64(ty))
 }
 
 fn direct_binding(pattern: &Pat) -> Option<&Ident> {
@@ -274,13 +313,51 @@ enum LocaleReturnOrigin {
     Unassessed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReviewBlocker {
+    UnknownOrigin,
+    PartialObservation,
+    ConditionalCompilation,
+    CopyEvidenceMissing,
+    EffectAfterFilter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LocaleReview {
+    NotApplicable,
+    Unassessed(ReviewBlocker),
+    ReviewOriginalReturn,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct LocaleReturned {
+    read: Range<usize>,
     filter: Range<usize>,
     exit: Range<usize>,
     origin: LocaleReturnOrigin,
     uncertain: bool,
     conditional: bool,
+    clear_after_filter: bool,
+    review: LocaleReview,
+}
+
+impl LocaleReturned {
+    fn review(&self, explicit_copy: bool, incomplete: bool) -> LocaleReview {
+        use LocaleReview::{NotApplicable, ReviewOriginalReturn, Unassessed};
+
+        match self.origin {
+            LocaleReturnOrigin::Filtered => NotApplicable,
+            LocaleReturnOrigin::Unassessed => Unassessed(ReviewBlocker::UnknownOrigin),
+            LocaleReturnOrigin::BeforeFilter if incomplete => Unassessed(ReviewBlocker::PartialObservation),
+            LocaleReturnOrigin::BeforeFilter if self.conditional => Unassessed(ReviewBlocker::ConditionalCompilation),
+            LocaleReturnOrigin::BeforeFilter if !explicit_copy => Unassessed(ReviewBlocker::CopyEvidenceMissing),
+            LocaleReturnOrigin::BeforeFilter if !self.clear_after_filter => Unassessed(ReviewBlocker::EffectAfterFilter),
+            // The exact adjacent, immediate Option filter receives a copy.
+            // Effects at that selected call are not broad permission to
+            // treat arbitrary calls or writes after it as transparent.
+            LocaleReturnOrigin::BeforeFilter => ReviewOriginalReturn,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -294,7 +371,8 @@ fn observe_locale_filter(path: &Path, original: &str) -> LocaleObservation {
     if path != Path::new(LOCALE_CACHE_OWNER) { return LocaleObservation::default(); }
     let Ok(file) = syn::parse_file(original) else { return LocaleObservation { incomplete: true, ..LocaleObservation::default() }; };
     let Some(map) = SourceMap::new(original, &file) else { return LocaleObservation { incomplete: true, ..LocaleObservation::default() }; };
-    let Some(owner) = locale_get(&file) else { return LocaleObservation::default(); };
+    let Some((owner, cache)) = locale_get(&file) else { return LocaleObservation::default(); };
+    let explicit_copy = explicit_copy_test_shape(cache, &owner.sig.output);
     let mut args = owner.sig.inputs.iter();
     let (Some(syn::FnArg::Receiver(receiver)), Some(syn::FnArg::Typed(tenant)), None) =
         (args.next(), args.next(), args.next())
@@ -355,8 +433,8 @@ fn observe_locale_filter(path: &Path, original: &str) -> LocaleObservation {
                 Some(initializer) if std::ptr::eq(initializer, site.read) => LocaleReturnOrigin::BeforeFilter,
                 _ => LocaleReturnOrigin::Unassessed,
             };
-            let (Some(filter), Some(exit)) = (
-                map.range(site.filter.span()), map.range(returned.exit.span()),
+            let (Some(read), Some(filter), Some(exit)) = (
+                map.range(site.read.span()), map.range(site.filter.span()), map.range(returned.exit.span()),
             ) else {
                 incomplete = true;
                 return;
@@ -365,11 +443,14 @@ fn observe_locale_filter(path: &Path, original: &str) -> LocaleObservation {
             if observed.ast.contains(&line) {
                 incomplete |= origin == LocaleReturnOrigin::Unassessed;
                 returns.push(LocaleReturned {
+                    read,
                     filter,
                     exit,
                     origin,
                     uncertain: returned.uncertain || origin == LocaleReturnOrigin::Unassessed,
                     conditional: filter_conditional || returned.conditional,
+                    clear_after_filter: returned.clear_after_call,
+                    review: LocaleReview::NotApplicable,
                 });
             }
         });
@@ -377,7 +458,11 @@ fn observe_locale_filter(path: &Path, original: &str) -> LocaleObservation {
     }
     returns.sort_by_key(|item| (item.exit.start, item.filter.start, item.origin, item.uncertain, item.conditional));
     returns.dedup();
-    LocaleObservation { reads, returns, incomplete: incomplete || flow_incomplete }
+    let incomplete = incomplete || flow_incomplete;
+    for returned in &mut returns {
+        returned.review = returned.review(explicit_copy, incomplete);
+    }
+    LocaleObservation { reads, returns, incomplete }
 }
 
 #[test]
@@ -393,6 +478,7 @@ fn locale_filter_observes_the_real_immediate_option_filter() {
     assert!(!read.conditional);
     let [returned] = observed.returns.as_slice() else { panic!("expected one returned value: {observed:?}"); };
     assert_eq!(returned.origin, LocaleReturnOrigin::Filtered);
+    assert_eq!(returned.review, LocaleReview::NotApplicable);
     assert_eq!(&source[returned.exit.clone()], "cached");
     // Report the static filter origin but retain unknown effects from the
     // intervening calls rather than certifying value preservation.
@@ -463,6 +549,60 @@ fn locale_filter_distinguishes_filtered_and_raw_returns_on_separate_paths() {
     assert_eq!(&fixture[filtered.exit.clone()], "return filtered");
     assert_eq!(raw.origin, LocaleReturnOrigin::BeforeFilter);
     assert_eq!(&fixture[raw.exit.clone()], "cached");
+}
+
+fn explicit_copy_fixture(recheck: &str) -> String {
+    locale_fixture(recheck)
+        .replace("LocalCache<Key, Value>", "LocalCache<Key, ::core::primitive::u64>")
+        .replace("Option<Value>", "::core::option::Option<::core::primitive::u64>")
+}
+
+#[test]
+fn locale_review_requires_an_explicit_copy_and_preserves_source_evidence() {
+    let path = Path::new(LOCALE_CACHE_OWNER);
+    let filter = "let filtered = cached.filter(|_| self.tenant_version(tenant) == Some(version));";
+    let fixture = explicit_copy_fixture(filter);
+    let observation = observe_locale_filter(path, &fixture);
+    let [item] = observation.returns.as_slice() else { panic!("{observation:?}"); };
+    assert_eq!(item.review, LocaleReview::ReviewOriginalReturn, "{observation:?}");
+    assert!(item.uncertain && item.clear_after_filter);
+    assert_eq!(&fixture[item.read.clone()], "self.cache.get(&self.cache_key(tenant, version)).await");
+    assert_eq!(&fixture[item.filter.clone()], "cached.filter(|_| self.tenant_version(tenant) == Some(version))");
+    assert_eq!(&fixture[item.exit.clone()], "cached");
+
+    for unproven in [
+        locale_fixture(filter),
+        fixture.replace("LocalCache<Key, ::core::primitive::u64>", "LocalCache<Key, u64>"),
+        fixture.replace("::core::option::Option<::core::primitive::u64>", "Option<::core::primitive::u64>"),
+    ] {
+        let observation = observe_locale_filter(path, &unproven);
+        let [item] = observation.returns.as_slice() else { panic!("{observation:?}"); };
+        assert_eq!(item.origin, LocaleReturnOrigin::BeforeFilter);
+        assert_eq!(item.review, LocaleReview::Unassessed(ReviewBlocker::CopyEvidenceMissing));
+    }
+}
+
+#[test]
+fn locale_review_does_not_promote_opaque_or_conditional_paths() {
+    let path = Path::new(LOCALE_CACHE_OWNER);
+    let filter = "let filtered = cached.filter(|_| self.tenant_version(tenant) == Some(version));";
+    for after in ["audit();", "refresh().await;", "if self.refresh_needed() {}", "self.counter.value = 1;"] {
+        let fixture = explicit_copy_fixture(&format!("{filter} {after}"));
+        let observation = observe_locale_filter(path, &fixture);
+        let [item] = observation.returns.as_slice() else { panic!("{after}: {observation:?}"); };
+        assert_eq!(item.origin, LocaleReturnOrigin::BeforeFilter, "{after}");
+        assert_eq!(item.review, LocaleReview::Unassessed(ReviewBlocker::EffectAfterFilter), "{after}");
+    }
+    let optional = explicit_copy_fixture(filter)
+        .replace("async fn get", r#"#[cfg(feature = "locale")] async fn get"#);
+    let observation = observe_locale_filter(path, &optional);
+    let [item] = observation.returns.as_slice() else { panic!("{observation:?}"); };
+    assert_eq!(item.review, LocaleReview::Unassessed(ReviewBlocker::ConditionalCompilation));
+
+    let mixed = explicit_copy_fixture(&format!("{filter} if self.replacement_needed() {{ return fallback(); }}"));
+    let observation = observe_locale_filter(path, &mixed);
+    assert!(observation.incomplete, "{observation:?}");
+    assert!(observation.returns.iter().all(|item| item.review != LocaleReview::ReviewOriginalReturn));
 }
 
 #[test]

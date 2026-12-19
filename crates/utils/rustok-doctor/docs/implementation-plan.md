@@ -413,11 +413,11 @@ target work and evidence, not functionality that already exists.
   scoped verification and D03 real-consumer exit evidence remain outstanding.
   No rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 test-only return provenance after
-  the immediate locale-cache filter (see D05.2). Next: review the evidence
-  required to distinguish a reportable pre-filter return from an unassessed
-  path with opaque effects. D04 and D05.2 acceptance remain pending;
-  Doctor reports for review and does not apply fixes.
+- Latest implementation slice: D05.2 test-only review threshold for a
+  pre-filter return (see D05.2). Next: find an owner-backed positive that
+  satisfies the threshold and review its evidence before adding any public
+  advisory. D04 and D05.2 acceptance remain pending; Doctor reports for
+  review and does not apply fixes.
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1762,6 +1762,24 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   return regressions. GitHub marked the overall run cancelled; the cited
   Doctor steps had already completed successfully. The new-hygiene gate
   was skipped. No production parity or activation is implied.
+  Review-threshold slice: an internal review candidate must return the
+  exact pre-filter declaration after the verified filter, be in a complete
+  non-conditional observation, and have an unobstructed modeled path from
+  that call to the returned use. The initial typed control requires an
+  explicit `::core::primitive::u64` payload in both the owner's LocalCache
+  field and the fully qualified Option return type; no Copy traits, type
+  aliases or compiler resolution are inferred. This admits a by-value
+  Option copy for the exact immediate-filter shape, not unknown effects
+  after it. Later calls, awaits and field writes block review even when the
+  declaration identity remains known. Filtered results are not candidates;
+  unresolved origins, missing type evidence and partial paths have
+  explicit blockers. The real locale owner still returns an `Arc`
+  snapshot and remains a negative control. The positive is a fixture only:
+  original read, filter and return byte ranges are preserved for review,
+  but there is no production witness, rule ID, warning or autofix.
+  The locked Doctor test-target compile check, scoped remediation gate
+  (all-targets Clippy), and diff check passed. Tests were left to CI.
+  Input main: `a0c4ac8d591bb4c484ffa359318c22b3e514cf18`.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
