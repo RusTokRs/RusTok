@@ -90,7 +90,9 @@ Native lifecycle and failure review also recognizes qualified blocking calls and
 
 Native iterator and transformation review also recognizes cloning before filtering, count comparisons used only for existence or for a literal
 Unicode scalar maximum, adjacent same-receiver sorts, local typed Vec sorting immediately before endpoint consumption, direct serde_json round trips, and formatted string-prefix rebuilding in loops. Intermediate Vec collection review includes direct chain/zip arguments and
-direct single-space joins of Unicode whitespace tokens. The adapter rule
+direct single-space joins of Unicode whitespace tokens. It also covers a
+named delimiter split immediately checked for a small fixed number of
+parts when the checked branch or predicate then reads the parts. The adapter rule
 also detects exact empty-token filters or standard trimming that a
 whitespace split already makes redundant. These are local
 candidates; iterator effects, tie ordering, conversion validation and actual

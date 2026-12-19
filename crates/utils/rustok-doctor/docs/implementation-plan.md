@@ -716,6 +716,52 @@ change. Repeat with `hygiene --path <file> --rule
 P-RUST-JSON-CLONE-FOR-STATUS --json`. The two focused matcher and
 catalog regressions passed.
 
+#### Code quality: unbounded split work before a fixed part count
+
+At `e34e8cd836c16f17b124d0d1e7872bca8981c698` the Forms validators
+in `crates/ui/rustok-ui-forms/src/validation.rs:421,449,477,506`
+collect all delimiter-separated parts before testing an exact small
+count. Forum admin's `looks_like_uuid` helper uses the same pattern
+in the slug rename, merge, split, fork and reply-range models. This
+is a collection cost check, not an opinion about what values these
+validators should accept.
+
+An isolated Rust 1.100.1 edition-2024 probe copied the four Forms
+functions and the Forum slug helper verbatim, stubbing only
+`FieldError::new`. Run `clippy-driver --edition=2024 --crate-type=lib
+--emit=metadata --error-format=json` with defaults, then with
+`-W clippy::all -W clippy::pedantic -W clippy::nursery
+-W clippy::needless_collect -W clippy::manual_split_once
+-W clippy::iter_count`. No diagnostic addressed the split
+materialization; several addressed unrelated nested if statements.
+The direct length-only `value.split('-').collect::<Vec<_>>().len()`
+control emitted `needless_collect` in the expanded profile.
+
+On a synthetic input of 100,000 separators, an optimized replay of
+the Forms date parser made 16 allocation calls requesting 4,194,240
+bytes cumulatively (not peak live memory), then rejected the string.
+A scratch bounded parser that read at most four parts rejected it
+with no allocation. Both versions agreed on the sampled valid and
+invalid values, including leading/trailing whitespace, extra and
+empty segments and non-ASCII input. The scratch parser is not an
+application change or a general validation equivalence proof.
+
+Existing `P-RUST-INTERMEDIATE-COLLECT` now recognizes an adjacent
+explicit Vec binding created by a direct literal-delimiter split,
+followed by a leading exact count (1–16, or two accepted counts)
+and a separate indexing or iteration use of those parts in the
+checked expression or branch. Bounded `splitn`, dynamic counts,
+length-only users and shadowed bindings are excluded from the new
+shape. The application code is untouched.
+
+The scoped CLI comparison across eight files found nine new findings:
+four in Forms and five in the Forum admin models. Fly's variable-arity
+locale parser stayed quiet and Pages retained its existing whitespace
+join finding unchanged. All eight parsed, and the previous findings
+were unchanged. Run `hygiene --path <file> --rule
+P-RUST-INTERMEDIATE-COLLECT --json` to reproduce. Both the new matcher
+test and existing whitespace-join regression passed.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.

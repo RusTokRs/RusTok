@@ -1875,6 +1875,69 @@ fn run(items: &[u32]) {
 }
 
 #[test]
+fn intermediate_collect_reports_split_before_fixed_arity_and_part_use() {
+    let source = r#"
+fn sample(value: &str, count: usize) {
+    {
+        let parts: Vec<&str> = value.split('-').collect(); // report here
+        if parts.len() == 3 && parts[0].len() == 4 {
+            consume(parts[2]);
+        }
+    }
+    {
+        let parts = value.split(":").collect::<std::vec::Vec<_>>(); // report here
+        if 2 == parts.len() || parts.len() == 3 {
+            consume(parts[0]);
+        }
+    }
+    {
+        let groups = value.split('-').collect::<Vec<_>>(); // report here
+        let accepted = groups.len() == 5 && groups.iter().all(|s| !s.is_empty());
+    }
+    {
+        let pieces = value.splitn(4, '-').collect::<Vec<_>>();
+        let accepted = pieces.len() == 3 && pieces.iter().all(|s| !s.is_empty());
+    }
+    {
+        let parts = value.split('-').collect::<Vec<_>>();
+        let accepted = parts.len() == 3;
+    }
+    {
+        let pieces: custom::Vec<_> = value.split('-').collect();
+        let accepted = pieces.len() == 3 && pieces.iter().all(|s| !s.is_empty());
+    }
+    {
+        let parts = value.split('-').collect::<Vec<_>>();
+        let accepted = parts.len() == count && parts.iter().all(|s| !s.is_empty());
+    }
+    {
+        let parts = value.split('-').collect::<Vec<_>>();
+        if parts.len() == 3 {
+            let parts = unrelated();
+            consume(parts[0]);
+        }
+    }
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report here").then_some(index + 1))
+        .collect();
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/parts.rs"), source)
+        .into_iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn intermediate_collect_detects_direct_single_space_whitespace_joins() {
     let source = r#"
 fn run(value: &str) {
