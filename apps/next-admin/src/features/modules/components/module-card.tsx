@@ -44,6 +44,7 @@ interface ModuleCardProps {
   platformLoading: boolean;
   platformInstalled: boolean;
   platformBusy: boolean;
+  tenantToggleBlocked?: boolean;
   platformVersion?: string | null;
   recommendedVersion?: string | null;
   onToggle?: (slug: string, enabled: boolean) => void;
@@ -61,6 +62,7 @@ export function ModuleCard({
   platformLoading,
   platformInstalled,
   platformBusy,
+  tenantToggleBlocked = false,
   platformVersion,
   recommendedVersion,
   onToggle,
@@ -219,7 +221,12 @@ export function ModuleCard({
               </span>
               <Switch
                 checked={tenantEnabled}
-                disabled={loading || platformLoading || !platformInstalled}
+                disabled={
+                  tenantToggleBlocked ||
+                  loading ||
+                  platformLoading ||
+                  !platformInstalled
+                }
                 onCheckedChange={(checked) =>
                   onToggle?.(module.moduleSlug, checked)
                 }

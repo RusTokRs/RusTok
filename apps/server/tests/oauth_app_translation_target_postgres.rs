@@ -30,10 +30,10 @@ use rustok_test_utils::{
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OwnerSlug, ReadTranslationResourceRequest, ResourceKind,
     TranslationDataClassification, TranslationFieldPatch, TranslationPatchRequest,
-    TranslationResourceLifecycle, TranslationTargetChangesRequest,
+    TranslationResourceIdentity, TranslationResourceLifecycle, TranslationTargetChangesRequest,
     TranslationTargetProgressRequest, TranslationTargetProvider, translation_target_registry,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::{MigratorTrait, SchemaManager};
 use uuid::Uuid;
 
@@ -612,9 +612,9 @@ async fn verify_translation_journal_backfill(
     tenant_id: Uuid,
 ) -> TestResult<()> {
     let auth_config = test_auth_config();
-    let mut migrations = rustok_auth::migrations::migrations();
-    let migration = migrations
-        .pop()
+    let migration = rustok_auth::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20260913_000010_add_oauth_app_translation_target")
         .ok_or_else(|| test_error("OAuth application Translation migration is missing"))?;
     let manager = SchemaManager::new(database);
     migration.down(&manager).await?;
@@ -669,6 +669,113 @@ async fn verify_translation_journal_backfill(
             "OAuth Translation migration did not backfill existing localized resources: {changes:?}"
         ))
         .into());
+    }
+    verify_exact_read_snapshot(
+        database,
+        provider,
+        tenant_id,
+        app_id,
+        changes.changes[0].identity.clone(),
+    )
+    .await
+}
+
+async fn verify_exact_read_snapshot(
+    database: &DatabaseConnection,
+    provider: Arc<dyn TranslationTargetProvider>,
+    tenant_id: Uuid,
+    app_id: Uuid,
+    identity: TranslationResourceIdentity,
+) -> TestResult<()> {
+    let request = ReadTranslationResourceRequest {
+        identity,
+        source_locale: TenantLocale::new("en")?,
+        target_locale: TenantLocale::new("fr")?,
+    };
+    let writer = database.begin().await?;
+    // Stall the reader's second SELECT without blocking its first SELECT on
+    // oauth_apps. Wait for the lock request rather than guessing with a sleep.
+    writer
+        .execute_unprepared("LOCK TABLE oauth_app_translations IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let mut reader = tokio::task::JoinSet::new();
+    let replica = Arc::clone(&provider);
+    let concurrent_request = request.clone();
+    reader.spawn(async move {
+        replica
+            .read_resource(
+                read_context(tenant_id, "concurrent-exact-read"),
+                concurrent_request,
+            )
+            .await
+    });
+    let wait_query = Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT EXISTS (
+            SELECT 1 FROM pg_locks
+            WHERE relation = 'oauth_app_translations'::regclass
+              AND mode = 'AccessShareLock' AND NOT granted
+        ) AS waiting",
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let waiting = writer
+                .query_one_raw(wait_query.clone())
+                .await?
+                .ok_or_else(|| sea_orm::DbErr::Custom("lock probe returned no row".into()))?;
+            if waiting.try_get::<bool>("", "waiting")? {
+                return Ok::<(), sea_orm::DbErr>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+
+    writer
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE oauth_apps SET is_active = FALSE WHERE tenant_id = $1 AND id = $2",
+            [tenant_id.into(), app_id.into()],
+        ))
+        .await?;
+    writer
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE oauth_app_translations SET name = $3 WHERE tenant_id = $1 AND app_id = $2 AND locale = 'en'",
+            [tenant_id.into(), app_id.into(), "Renamed OAuth".into()],
+        ))
+        .await?;
+    writer.commit().await?;
+
+    let reader_result = tokio::time::timeout(Duration::from_secs(10), reader.join_next())
+        .await?
+        .ok_or_else(|| test_error("overlapping OAuth reader did not run"))?;
+    let overlapping = reader_result??;
+    let settled = provider
+        .read_resource(read_context(tenant_id, "settled-exact-read"), request)
+        .await?;
+    for (snapshot, expected_lifecycle, expected_name) in [
+        (
+            overlapping,
+            TranslationResourceLifecycle::Active,
+            "Legacy OAuth",
+        ),
+        (
+            settled,
+            TranslationResourceLifecycle::Archived,
+            "Renamed OAuth",
+        ),
+    ] {
+        if snapshot.summary.lifecycle != expected_lifecycle
+            || !snapshot.fields.iter().any(|field| {
+                field.descriptor.key.as_str() == "name" && field.source_value == expected_name
+            })
+        {
+            return Err(test_error(format!(
+                "OAuth exact read mixed lifecycle and localized copy: {snapshot:?}"
+            ))
+            .into());
+        }
     }
     Ok(())
 }

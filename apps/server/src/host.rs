@@ -742,16 +742,23 @@ async fn with_runtime_shutdown<T>(
     }
 }
 
-/// Schedules worker shutdown if the host lifecycle future is cancelled or unwinds.
-/// Normal completion disarms the guard and performs an awaited drain instead.
+/// Closes admission if the host lifecycle future is cancelled or unwinds,
+/// then schedules the asynchronous worker drain.
 struct RuntimeShutdownOnDrop {
     ctx: ServerRuntimeContext,
+    http_shutdown: crate::services::stop_handle::HttpShutdown,
+    worker_stop: crate::services::stop_handle::StopHandle,
     armed: bool,
 }
 
 impl RuntimeShutdownOnDrop {
     fn new(ctx: ServerRuntimeContext) -> Self {
-        Self { ctx, armed: true }
+        Self {
+            http_shutdown: crate::services::stop_handle::HttpShutdown::ensure(&ctx),
+            worker_stop: crate::services::stop_handle::StopHandle::ensure(&ctx),
+            ctx,
+            armed: true,
+        }
     }
 
     fn disarm(&mut self) {
@@ -764,6 +771,10 @@ impl Drop for RuntimeShutdownOnDrop {
         if !self.armed {
             return;
         }
+        // The asynchronous drain may not be polled immediately or at all.
+        // Fence new work now, even when there is no live Tokio executor.
+        self.http_shutdown.request_stop();
+        self.worker_stop.request_stop();
         let ctx = self.ctx.clone();
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
@@ -1843,6 +1854,27 @@ mod tests {
                 assert!(result.to_string().contains("Module work scheduler"));
             }
         }
+    }
+
+    #[test]
+    fn host_lifecycle_drop_closes_admission_without_an_executor() {
+        use crate::services::stop_handle::{HttpShutdown, StopHandle};
+
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            Default::default(),
+        );
+        let http = HttpShutdown::ensure(&ctx);
+        let workers = StopHandle::ensure(&ctx);
+        let guard = super::RuntimeShutdownOnDrop::new(ctx);
+        assert!(http.admit_websocket().is_some());
+        assert!(!workers.is_stopping());
+
+        drop(guard);
+
+        assert!(http.is_stopping());
+        assert!(http.admit_websocket().is_none());
+        assert!(workers.is_stopping());
     }
 
     #[tokio::test]

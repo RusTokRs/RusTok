@@ -5,7 +5,7 @@ use crate::model::{
     StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind,
     StorefrontForumSavedQuoteReference,
 };
-use rustok_ui_core::css_hex_accent_class;
+use rustok_ui_core::{apply_ui_query_pairs, css_hex_accent_class};
 use uuid::Uuid;
 
 const FORUM_TOPIC_ROUTE_SHORT_ID_LEN: usize = 16;
@@ -109,12 +109,19 @@ pub fn forum_storefront_category_card_view_model(
     module_route_base: &str,
     item: &crate::model::ForumCategoryListItem,
     selected_category_id: Option<&str>,
+    tag_id: Option<Uuid>,
+    search: Option<&str>,
     labels: &ForumStorefrontCategoryRailLabels,
 ) -> ForumStorefrontCategoryCardViewModel {
     let is_active = selected_category_id == Some(item.id.as_str());
     ForumStorefrontCategoryCardViewModel {
-        href: category_href(item.effective_locale.as_str(), item.slug.as_str())
-            .unwrap_or_else(|| module_route_base.to_string()),
+        href: forum_storefront_feed_href(
+            category_href(item.effective_locale.as_str(), item.slug.as_str())
+                .as_deref()
+                .unwrap_or(module_route_base),
+            tag_id,
+            search,
+        ),
         is_active,
         container_class: forum_storefront_category_card_class(is_active),
         accent_class: forum_storefront_accent_class(item.color.as_deref()),
@@ -169,6 +176,36 @@ pub fn category_href(locale: &str, slug: &str) -> Option<String> {
     let locale = normalize_route_locale(locale)?;
     let slug = normalize_route_slug(slug)?;
     Some(format!("/{locale}/forum/c/{slug}"))
+}
+
+/// Carry only a validated tag on an already admitted local route.
+pub fn forum_storefront_tag_href(href: &str, tag: Option<Uuid>) -> String {
+    match tag.filter(|id| !id.is_nil()) {
+        Some(id) => apply_ui_query_pairs(href, &[("tag", Some(id.to_string()))]),
+        None => href.to_owned(),
+    }
+}
+
+/// Mirror the Forum owner's 200-code-point budget after lowercasing.
+pub fn forum_storefront_search_query(value: &str) -> Option<&str> {
+    let query = value.trim();
+    (!query.is_empty() && query.to_lowercase().chars().take(201).count() <= 200).then_some(query)
+}
+
+pub fn forum_storefront_search_href(href: &str, value: Option<&str>) -> String {
+    match value.and_then(forum_storefront_search_query) {
+        Some(query) => apply_ui_query_pairs(href, &[("search", Some(query.to_owned()))]),
+        None => href.to_owned(),
+    }
+}
+
+/// Compose the public feed filters without copying cursors or personal state.
+pub(crate) fn forum_storefront_feed_href(
+    href: &str,
+    tag: Option<Uuid>,
+    search: Option<&str>,
+) -> String {
+    forum_storefront_search_href(&forum_storefront_tag_href(href, tag), search)
 }
 
 /// Derive navigation only from categories already admitted for this viewer.
@@ -265,7 +302,8 @@ pub(crate) fn thread_reply_index(post: NonZeroUsize) -> Option<usize> {
     post.get().checked_sub(2)
 }
 
-pub(crate) fn forum_query_uuid(value: &str) -> Option<Uuid> {
+/// Parse the canonical hyphenated non-nil ID accepted in Forum query parameters.
+pub fn forum_query_uuid(value: &str) -> Option<Uuid> {
     let id = Uuid::parse_str(value).ok()?;
     (!id.is_nil() && id.to_string().eq_ignore_ascii_case(value)).then_some(id)
 }
@@ -467,6 +505,68 @@ pub fn forum_storefront_topic_accepts_reply(status: &str, is_locked: bool) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forum_search_navigation_combines_tag_and_search_when_switching_categories() {
+        let path = "/ru/forum/c/releases";
+        let tag = forum_query_uuid("550e8400-e29b-41d4-a716-446655440000").unwrap();
+        assert_eq!(
+            forum_storefront_feed_href(path, Some(tag), Some(" R&D ")),
+            format!("{path}?tag={tag}&search=R%26D")
+        );
+        assert_eq!(
+            forum_storefront_feed_href(path, None, Some(" release notes ")),
+            format!("{path}?search=release+notes")
+        );
+        assert_eq!(forum_storefront_feed_href(path, None, None), path);
+    }
+
+    #[test]
+    fn forum_search_navigation_round_trips_scope_and_user_text() {
+        let href = "/ru/forum/c/releases?tag=550e8400-e29b-41d4-a716-446655440000&search=old&search=stale#feed";
+        assert_eq!(
+            forum_storefront_search_href(href, Some("  R&D + #релиз  ")),
+            "/ru/forum/c/releases?tag=550e8400-e29b-41d4-a716-446655440000&search=R%26D+%2B+%23%D1%80%D0%B5%D0%BB%D0%B8%D0%B7#feed"
+        );
+        assert_eq!(
+            forum_storefront_search_href("/ru/forum", Some("  ")),
+            "/ru/forum"
+        );
+        assert!(forum_storefront_search_query(&"İ".repeat(100)).is_some());
+        assert!(forum_storefront_search_query(&"İ".repeat(101)).is_none());
+        assert!(forum_storefront_search_query(&"🙂".repeat(200)).is_some());
+        assert!(forum_storefront_search_query(&"🙂".repeat(201)).is_none());
+    }
+
+    #[test]
+    fn forum_search_navigation_does_not_infer_category_for_a_searched_feed() {
+        let mut selection = crate::model::ForumTopicSelection::default();
+        assert!(!selection.has_explicit_filter());
+        selection.search = Some("  ".into());
+        assert!(!selection.has_explicit_filter());
+        selection.search = Some("releases".into());
+        assert!(selection.has_explicit_filter());
+    }
+
+    #[test]
+    fn forum_tag_navigation_keeps_canonical_path_and_other_query_state() {
+        let href = "/ru/forum/c/releases";
+        let id = forum_query_uuid("550E8400-E29B-41D4-A716-446655440000").unwrap();
+        assert_eq!(
+            forum_storefront_tag_href(href, Some(id)),
+            format!("{href}?tag={id}")
+        );
+        assert_eq!(forum_storefront_tag_href(href, None), href);
+        assert_eq!(forum_storefront_tag_href(href, Some(Uuid::nil())), href);
+        assert_eq!(
+            forum_storefront_tag_href(
+                &format!("{href}?tag=old&view=topics&tag=other#feed"),
+                Some(id),
+            ),
+            format!("{href}?tag={id}&view=topics#feed")
+        );
+        assert!(forum_query_uuid(&format!("{id}&topic=other")).is_none());
+    }
 
     #[test]
     fn composer_gates_reply_on_topic_state() {
@@ -1313,6 +1413,10 @@ pub enum ForumTopicFeedMode {
 }
 
 impl crate::model::ForumTopicSelection {
+    pub(crate) fn has_explicit_filter(&self) -> bool {
+        self.tag_id.is_some() || self.search.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+
     pub fn mode(&self) -> ForumTopicFeedMode {
         if self.unread_only {
             ForumTopicFeedMode::Unread

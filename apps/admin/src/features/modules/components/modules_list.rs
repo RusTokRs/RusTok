@@ -316,14 +316,12 @@ fn retained_command_key<K: Eq + std::hash::Hash>(
         .clone()
 }
 
-// Rollback's owner contract is operation + reason, not the UI observation revision.
 fn transition_command_identity(
     operation_id: String,
     observed_revision: i64,
     action: TransitionAction,
-) -> (String, TransitionAction, Option<i64>) {
-    let revision = matches!(action, TransitionAction::Finalize).then_some(observed_revision);
-    (operation_id, action, revision)
+) -> (String, TransitionAction, i64) {
+    (operation_id, action, observed_revision)
 }
 
 fn admits_workspace_mutation(scope_current: bool, writing: bool, reconciling: bool) -> bool {
@@ -360,7 +358,7 @@ fn settings_expected_revision(
 ) -> Option<i64> {
     tenant_module
         .map(|module| module.revision)
-        .or(registry_revision)
+        .or_else(|| registry_revision.filter(|revision| *revision == 0))
 }
 
 fn schema_settings_payload(
@@ -534,6 +532,7 @@ pub fn ModulesList(
     marketplace_registry_freshness: Vec<MarketplaceRegistryFreshness>,
     composition_snapshot: Option<ModuleCompositionSnapshot>,
     installed_modules: Vec<InstalledModule>,
+    installed_modules_known: bool,
     tenant_modules: Vec<TenantModule>,
     active_build: Option<BuildJob>,
     active_build_known: bool,
@@ -549,6 +548,7 @@ pub fn ModulesList(
     let (tenant_module_list, set_tenant_module_list) = signal(tenant_modules);
     let (active_build_state, set_active_build_state) = signal(active_build);
     let active_build_confirmed = RwSignal::new(active_build_known);
+    let installed_composition_confirmed = RwSignal::new(installed_modules_known);
     let registry_confirmed = RwSignal::new(true);
     let tenant_reconciliation_required = RwSignal::new(false);
     let (build_history_state, set_build_history_state) = signal(build_history);
@@ -644,8 +644,7 @@ pub fn ModulesList(
     let transition_command_busy = RwSignal::new(false);
     let transition_read_pending = RwSignal::new(false);
     let transition_action_error = RwSignal::new(None::<String>);
-    let transition_keys =
-        RwSignal::new(HashMap::<(String, TransitionAction, Option<i64>), String>::new());
+    let transition_keys = RwSignal::new(HashMap::<(String, TransitionAction, i64), String>::new());
     let selected_transition = Signal::derive(move || {
         let values = query.get();
         values.get("op_id").or_else(|| values.get("operation_id"))
@@ -944,6 +943,7 @@ pub fn ModulesList(
     let platform_mutation_blocked = Signal::derive(move || {
         mutation_blocked.get()
             || !active_build_confirmed.get()
+            || !installed_composition_confirmed.get()
             || active_build_state.get().is_some()
     });
     let refresh_orchestration_state =
@@ -985,6 +985,18 @@ pub fn ModulesList(
                 if !response_is_current() {
                     return;
                 }
+                let build =
+                    transport::fetch_active_build(token_value.clone(), tenant_value.clone()).await;
+                if !response_is_current() {
+                    return;
+                }
+                match build {
+                    Ok(build) => {
+                        set_active_build_state.set(build);
+                        active_build_confirmed.set(true);
+                    }
+                    Err(_) => active_build_confirmed.set(false),
+                }
                 enabled_modules_for_refresh.refresh();
                 let modules =
                     transport::fetch_modules(token_value.clone(), tenant_value.clone()).await;
@@ -1003,21 +1015,26 @@ pub fn ModulesList(
                         )));
                     }
                 }
-                if tenant_reconciliation_required.get_untracked() {
+                {
+                    // A first save in another session can create an override.
+                    // Refresh this read even when no local mutation is pending.
                     let tenant_modules =
                         transport::fetch_tenant_modules(token_value.clone(), tenant_value.clone())
                             .await;
                     if !response_is_current() {
                         return;
                     }
-                    match transport::validated_tenant_modules(tenant_modules) {
+                    match tenant_modules {
                         Ok(modules) => {
                             set_tenant_module_list.set(modules);
                             tenant_reconciliation_required.set(false);
                         }
-                        Err(error) => set_form_state.set(FormState::with_form_error(format!(
-                            "Unable to reconcile tenant module settings: {error}. Writes remain blocked."
-                        ))),
+                        Err(error) => {
+                            tenant_reconciliation_required.set(true);
+                            set_form_state.set(FormState::with_form_error(format!(
+                                "Unable to reconcile tenant module settings: {error}. Writes remain blocked."
+                            )));
+                        }
                     }
                 }
                 let installed_result =
@@ -1027,10 +1044,16 @@ pub fn ModulesList(
                     return;
                 }
                 match installed_result {
-                    Ok(modules) => set_installed_module_list.set(modules),
-                    Err(error) => set_form_state.set(FormState::with_form_error(format!(
-                        "Failed to refresh installed modules: {error}"
-                    ))),
+                    Ok(modules) => {
+                        set_installed_module_list.set(modules);
+                        installed_composition_confirmed.set(true);
+                    }
+                    Err(error) => {
+                        installed_composition_confirmed.set(false);
+                        set_form_state.set(FormState::with_form_error(format!(
+                            "Failed to refresh installed modules: {error}"
+                        )));
+                    }
                 }
                 let snapshot = transport::fetch_module_composition_snapshot(
                     token_value.clone(),
@@ -1043,18 +1066,6 @@ pub fn ModulesList(
                 match snapshot {
                     Ok(snapshot) => set_composition_revision.set(Some(snapshot.revision)),
                     Err(_) => set_composition_revision.set(None),
-                }
-                let build =
-                    transport::fetch_active_build(token_value.clone(), tenant_value.clone()).await;
-                if !response_is_current() {
-                    return;
-                }
-                match build {
-                    Ok(build) => {
-                        set_active_build_state.set(build);
-                        active_build_confirmed.set(true);
-                    }
-                    Err(_) => active_build_confirmed.set(false),
                 }
                 let history = transport::fetch_build_history(
                     token_value.clone(),
@@ -1133,6 +1144,7 @@ pub fn ModulesList(
                         token_value.clone(),
                         tenant_value.clone(),
                         operation_id,
+                        revision,
                         reason,
                         key,
                     )
@@ -3163,7 +3175,7 @@ mod tests {
             transition_command_identity(op.clone(), 7, TransitionAction::Finalize),
             transition_command_identity(op.clone(), 8, TransitionAction::Finalize)
         );
-        assert_eq!(
+        assert_ne!(
             transition_command_identity(op.clone(), 7, TransitionAction::Rollback("reason".into())),
             transition_command_identity(op.clone(), 8, TransitionAction::Rollback("reason".into()))
         );
@@ -3467,7 +3479,8 @@ mod tests {
             settings_expected_revision(Some(&snapshot), Some(12)),
             Some(7)
         );
-        assert_eq!(settings_expected_revision(None, Some(12)), Some(12));
+        assert_eq!(settings_expected_revision(None, Some(12)), None);
+        assert_eq!(settings_expected_revision(None, Some(0)), Some(0));
         assert_eq!(settings_expected_revision(None, None), None);
     }
 

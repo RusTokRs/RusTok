@@ -96,21 +96,24 @@ impl ModuleRollbackMutation {
         &self,
         ctx: &Context<'_>,
         operation_id: Uuid,
+        expected_revision: i64,
         reason: String,
         idempotency_key: Uuid,
     ) -> Result<ArtifactRollback> {
         let (auth, tenant) = ensure_modules_manage_permission(ctx).await?;
+        let expected_checkpoint_revision = artifact_lifecycle_expected_revision(
+            operation_id,
+            expected_revision,
+            &reason,
+            idempotency_key,
+        )?;
         let trimmed_reason = reason.trim().to_string();
-        if operation_id.is_nil() || idempotency_key.is_nil() || trimmed_reason.is_empty() {
-            return Err(<async_graphql::FieldError as GraphQLError>::bad_user_input(
-                "Transition rollback requires non-nil operation and idempotency identities plus a non-empty reason",
-            ));
-        }
 
         let result = artifact_lifecycle_control_plane(ctx)?
             .installation()
             .rollback_transition_operation(TransitionRollbackRequest {
                 operation_id,
+                expected_checkpoint_revision: Some(expected_checkpoint_revision),
                 scope: tenant_artifact_scope(tenant.id),
                 context: module_command_context(auth.user_id, Some(tenant.id), idempotency_key),
                 reason: trimmed_reason,

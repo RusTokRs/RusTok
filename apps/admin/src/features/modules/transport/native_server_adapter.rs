@@ -575,6 +575,7 @@ pub async fn rollback_tenant_artifact_native(
 #[server(prefix = "/api/fn", endpoint = "admin/rollback-module-transition")]
 pub async fn rollback_module_transition_native(
     operation_id: String,
+    expected_revision: i64,
     reason: String,
     idempotency_key: String,
 ) -> Result<rustok_api::ArtifactRollbackView, ServerFnError> {
@@ -586,6 +587,12 @@ pub async fn rollback_module_transition_native(
             .map_err(|_| server_error("BAD_USER_INPUT: operation_id must be a UUID"))?;
         let idempotency_key_uuid = uuid::Uuid::parse_str(&idempotency_key)
             .map_err(|_| server_error("BAD_USER_INPUT: idempotency_key must be a UUID"))?;
+        let expected_checkpoint_revision = u64::try_from(expected_revision)
+            .ok()
+            .filter(|revision| *revision > 0)
+            .ok_or_else(|| {
+                server_error("BAD_USER_INPUT: rollback requires a positive checkpoint revision")
+            })?;
         let trimmed_reason = reason.trim().to_string();
         if operation_id_uuid.is_nil() || idempotency_key_uuid.is_nil() || trimmed_reason.is_empty()
         {
@@ -605,6 +612,7 @@ pub async fn rollback_module_transition_native(
             .installation()
             .rollback_transition_operation(rustok_modules::TransitionRollbackRequest {
                 operation_id: operation_id_uuid,
+                expected_checkpoint_revision: Some(expected_checkpoint_revision),
                 scope: rustok_modules::ModuleInstallationScope::Tenant {
                     tenant_id: tenant.id,
                 },
@@ -632,7 +640,7 @@ pub async fn rollback_module_transition_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (operation_id, reason, idempotency_key);
+        let _ = (operation_id, expected_revision, reason, idempotency_key);
         Err(ServerFnError::new(
             "admin/rollback-module-transition requires the `ssr` feature",
         ))
@@ -676,22 +684,30 @@ pub async fn module_navigation_slugs_native() -> Result<Vec<String>, ServerFnErr
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/module-registry")]
-pub async fn list_module_registry_native() -> Result<Vec<ModuleInfo>, ServerFnError> {
+pub async fn list_module_registry_native(
+    request: rustok_api::module_registry_contract::ModuleInventoryPageRequest,
+) -> Result<rustok_api::module_registry_contract::ModuleInventoryPage<ModuleInfo>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use leptos_axum::extract;
-
+        use rustok_api::module_registry_contract::module_inventory_page;
         let (_app_ctx, _auth, tenant) = modules_server_context().await?;
+        request
+            .validate()
+            .map_err(|error| server_error(error.to_string()))?;
         let request_context = extract::<rustok_api::RequestContext>()
             .await
             .map_err(|error| server_error(error.to_string()))?;
-        static_module_registry_views_native(rustok_modules::StaticModuleRegistryQuery {
+        let rows = static_module_registry_views_native(rustok_modules::StaticModuleRegistryQuery {
             tenant_id: tenant.id,
             preferred_locale: request_context.locale,
             fallback_locale: tenant.default_locale,
-            limit: rustok_modules::STATIC_MODULE_REGISTRY_MAX_LIMIT,
         })
-        .await
+        .await?;
+        module_inventory_page(tenant.id, "module_registry", request, rows, |row| {
+            &row.module_slug
+        })
+        .map_err(|error| server_error(error.to_string()))
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -702,12 +718,26 @@ pub async fn list_module_registry_native() -> Result<Vec<ModuleInfo>, ServerFnEr
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/installed-modules")]
-pub async fn list_installed_modules_native()
--> Result<Vec<rustok_api::StaticInstalledModuleView>, ServerFnError> {
+pub async fn list_installed_modules_native(
+    request: rustok_api::module_registry_contract::ModuleInventoryPageRequest,
+) -> Result<
+    rustok_api::module_registry_contract::ModuleInventoryPage<
+        rustok_api::StaticInstalledModuleView,
+    >,
+    ServerFnError,
+> {
     #[cfg(feature = "ssr")]
     {
-        let (_app_ctx, _auth, _tenant) = modules_server_context().await?;
-        static_installed_modules_native().await
+        use rustok_api::module_registry_contract::module_inventory_page;
+        let (_app_ctx, _auth, tenant) = modules_server_context().await?;
+        request
+            .validate()
+            .map_err(|error| server_error(error.to_string()))?;
+        let rows = static_installed_modules_native().await?;
+        module_inventory_page(tenant.id, "installed_modules", request, rows, |row| {
+            &row.slug
+        })
+        .map_err(|error| server_error(error.to_string()))
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -718,12 +748,26 @@ pub async fn list_installed_modules_native()
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/list-tenant-modules")]
-pub async fn list_tenant_modules_native()
--> Result<Vec<rustok_api::StaticTenantModuleView>, ServerFnError> {
+pub async fn list_tenant_modules_native(
+    request: rustok_api::module_registry_contract::ModuleInventoryPageRequest,
+) -> Result<
+    rustok_api::module_registry_contract::ModuleInventoryPage<rustok_api::StaticTenantModuleView>,
+    ServerFnError,
+> {
     #[cfg(feature = "ssr")]
     {
+        use rustok_api::module_registry_contract::MODULE_INVENTORY_SCAN_LIMIT;
+        use rustok_api::module_registry_contract::module_inventory_page;
         let (_app_ctx, _auth, tenant) = modules_server_context().await?;
-        static_tenant_module_views_native(tenant.id, 100).await
+        request
+            .validate()
+            .map_err(|error| server_error(error.to_string()))?;
+        let rows =
+            static_tenant_module_views_native(tenant.id, MODULE_INVENTORY_SCAN_LIMIT).await?;
+        module_inventory_page(tenant.id, "tenant_modules", request, rows, |row| {
+            &row.module_slug
+        })
+        .map_err(|error| server_error(error.to_string()))
     }
     #[cfg(not(feature = "ssr"))]
     {

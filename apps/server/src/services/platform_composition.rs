@@ -552,16 +552,41 @@ impl PlatformCompositionService {
     }
 
     fn bootstrap_manifest() -> Result<ModulesManifest, PlatformCompositionError> {
-        if let Ok(manifest) = ManifestManager::load() {
-            return Ok(manifest);
-        }
+        Self::read_bootstrap_manifest(
+            &ManifestManager::manifest_path(),
+            std::env::var_os("RUSTOK_MODULES_MANIFEST").is_some(),
+        )
+    }
 
-        let raw = include_str!("../../../../modules.toml");
-        toml::from_str(raw).map_err(|err| {
-            PlatformCompositionError::Manifest(ManifestError::Parse {
-                path: "embedded modules.toml".to_string(),
-                error: err.to_string(),
-            })
+    fn read_bootstrap_manifest(
+        path: &std::path::Path,
+        explicit: bool,
+    ) -> Result<ModulesManifest, PlatformCompositionError> {
+        let raw = match std::fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(error) if !explicit && error.kind() == std::io::ErrorKind::NotFound => {
+                return toml::from_str(include_str!("../../../../modules.toml")).map_err(|error| {
+                    ManifestError::Parse {
+                        path: "embedded modules.toml".into(),
+                        error: error.to_string(),
+                    }
+                    .into()
+                });
+            }
+            Err(error) => {
+                return Err(ManifestError::Read {
+                    path: path.display().to_string(),
+                    error: error.to_string(),
+                }
+                .into());
+            }
+        };
+        toml::from_str(&raw).map_err(|error| {
+            ManifestError::Parse {
+                path: path.display().to_string(),
+                error: error.to_string(),
+            }
+            .into()
         })
     }
 }
@@ -1016,6 +1041,28 @@ fn composition_failure(error: &PlatformCompositionError) -> PortError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bootstrap_only_falls_back_when_the_implicit_default_is_missing() {
+        let directory = tempfile::tempdir().unwrap();
+        let manifest = directory.path().join("modules.toml");
+        assert!(
+            super::PlatformCompositionService::read_bootstrap_manifest(&manifest, false).is_ok()
+        );
+        assert!(matches!(
+            super::PlatformCompositionService::read_bootstrap_manifest(&manifest, true),
+            Err(super::PlatformCompositionError::Manifest(
+                super::ManifestError::Read { .. }
+            ))
+        ));
+        std::fs::write(&manifest, "[invalid").unwrap();
+        assert!(matches!(
+            super::PlatformCompositionService::read_bootstrap_manifest(&manifest, false),
+            Err(super::PlatformCompositionError::Manifest(
+                super::ManifestError::Parse { .. }
+            ))
+        ));
+    }
+
     use super::static_installed_module_view;
     use crate::modules::InstalledManifestModule;
     use rustok_api::manifest_hash::hash_manifest_snapshot;

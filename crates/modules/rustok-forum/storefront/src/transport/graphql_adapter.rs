@@ -415,7 +415,7 @@ pub async fn fetch_storefront_forum_graphql(
                 .map(|topic| topic.category_id.clone())
         })
         .or_else(|| {
-            if selection.tag_id.is_some() {
+            if selection.has_explicit_filter() {
                 None
             } else {
                 categories.items.first().map(|item| item.id.clone())
@@ -460,7 +460,7 @@ pub async fn fetch_storefront_forum_graphql(
     };
 
     let resolved_topic_id = selected_topic_id.or_else(|| {
-        if selection.tag_id.is_some() {
+        if selection.has_explicit_filter() {
             None
         } else {
             topics.items.first().map(|item| item.id.clone())

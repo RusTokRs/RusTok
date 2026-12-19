@@ -14,6 +14,7 @@ mod parity_preview;
 mod sql;
 mod validation_preview;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -747,7 +748,9 @@ fn scan_crate_source_observed(
         cli_file,
     };
     let syntax = views.syntax.as_str();
-    let reactive = reactive_boundaries(syntax);
+    // Most files never reach the discarded-signal check. Walk delimiters
+    // only on demand and share the index across findings in this file.
+    let reactive = OnceCell::new();
     let publications = if parsed.is_none() || scan.vendored || scan.build_file {
         transactional_publications(syntax)
     } else {
@@ -1224,7 +1227,7 @@ struct RuleContext<'a> {
     async_depth: Option<usize>,
     depth: usize,
     statement_offset: usize,
-    reactive: &'a [usize],
+    reactive: &'a OnceCell<Vec<usize>>,
     publication: bool,
     includes: &'a BTreeMap<usize, (&'a str, String)>,
     has_shadow_shim: bool,
@@ -1377,7 +1380,8 @@ fn check_rules(
                 scan.add(number, TXN_ROLLBACK_SWALLOW, "Ignored Transaction Finalization Result", Severity::Critical,
                     format!("Ignored {operation} result on a transaction-like value."), fix);
             } else if re!(r"let\s+_\s*=\s*(?:\w+_)?(?:nonce|signal|state)\.get\(\);").is_match(&statement) {
-                let boundaries_before = reactive.partition_point(|boundary| *boundary <= statement_offset);
+                let boundaries = reactive.get_or_init(|| reactive_boundaries(scan.syntax));
+                let boundaries_before = boundaries.partition_point(|boundary| *boundary <= statement_offset);
                 if boundaries_before % 2 == 0 {
                     scan.add(number, LEPTOS_DEAD_SIGNAL, "Dead Reactive Signal Read", Severity::High,
                         "Discarded signal read outside a recognized reactive scope. Verify the actual reactive consumer.",

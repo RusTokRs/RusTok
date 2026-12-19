@@ -524,6 +524,186 @@ maintainer agreement before changing required checks or expanding
 gate scope. Keep traces, compiler observations and contract review
 opt-in. This checkpoint does not close D09 or enable a new gate.
 
+#### Production rollout: replay actual PR-shaped diffs
+
+Check the existing gate before adding any rule to a broader rollout.
+On input main `404cab5745788f4ef5ce2da61721db1c4febf7e8`, the
+current release scanner ran both JSON and the actual
+`--diff BASE --only-new --strict --suggest-fixes --github-annotations`
+invocation in isolated worktrees. For each sample use the historical
+commit as the checkout and its first parent as BASE:
+
+```text
+f616023e 65b67627 94805587 eca4357e e24ee294 45179347 28e87c05 ba9f3790
+1570be79 1872bae6 94b1e3a6 c9a55066 f81de17b 966a2cfa 42a339ee 4be80a6d
+```
+
+All 16 exits were zero. There were 191 Rust file selections counting
+repeated files across diffs, zero incomplete AST results, and 50
+matched pre-existing findings. The only two new findings were
+heuristic `P-LINT-SUPPRESSION` notices on unexplained
+`clippy::too_many_arguments` allowances in Product
+(`c9a55066`, `src/services/catalog/queries.rs:729,834`). They were
+reported as notices, not blocks. This is a bounded low-noise sample,
+not a false-positive estimate for all future PRs.
+
+The focused `pr_gate_keeps_notices_visible_and_separates_blockers_from_incomplete_results`
+regression exercises the workflow's flags together: a shifted existing
+finding remains omitted, a new heuristic stays visible with exit zero,
+a new high-confidence finding exits one, and an incomplete parse exits
+two. Keep this distinction; do not make heuristic notices blocking to
+force a nonempty gate. No CI workflow, application code or rule policy
+changed.
+
+**Entry point parity.** Built only `xtask` in the pinned workspace
+and compared its Doctor subcommand with the standalone release binary.
+Coverage JSON, a mixed source-rule review, the real annotated gate
+for `c9a55066`, and the missing-capture failure had identical stdout,
+stderr and exit status. `cargo xtask doctor coverage --json` also
+matched the standalone output. The new targeted CLI regression
+passed. Full CI, exhaustive corpus parity, and a production
+performance budget remain unverified.
+
+#### Production rollout: avoid the unused reactive delimiter pass
+
+Input main: `ae29538f8b3eea463de19aedde83b2dc154780bd`. D09.1 call-site
+review found that the lexical scanner indexed every delimiter for
+`P-LEPTOS-DEAD-SIGNAL` even though only its discarded-signal branch reads
+that index. Build it on the first qualifying read and reuse it for the
+rest of that file. Keep the same masked source, delimiter traversal,
+statement offset and finding policy. No rule IDs, behavior or application
+sources changed.
+
+Compared standalone `--release` binaries on the same host with Rust
+1.100.1, using `hygiene --path PATH --threads N --json`. Blog and Product
+use their `crates/modules/rustok-{blog,product}` directories. The synthetic
+directory has 32 UTF-8 Rust files, each with a function containing 900
+`total = total.saturating_add(1);` statements and Unicode comments, without
+a qualifying read. Each cell compares medians of three subprocesses per
+binary (wall time, files/second and peak process RSS). These measurements
+compare this change against its immediate base, not against D00; they
+are not a regression budget or a production SLO.
+
+| Workload | Workers | Seconds before → after | Files/s before → after | Peak MiB before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Blog | 1 | 0.990 → 0.839 | 292 → 344 | 24.8 → 24.9 |
+| Blog | 2 | 0.519 → 0.518 | 556 → 558 | 29.1 → 28.8 |
+| Blog | 4 | 0.489 → 0.374 | 591 → 772 | 36.8 → 36.4 |
+| Product | 1 | 1.666 → 1.679 | 192 → 190 | 35.1 → 34.8 |
+| Product | 2 | 1.424 → 1.428 | 224 → 223 | 42.4 → 42.1 |
+| Product | 4 | 1.043 → 0.886 | 306 → 360 | 59.2 → 58.8 |
+| Generated | 1 | 0.492 → 0.469 | 65 → 68 | 16.6 → 16.4 |
+| Generated | 2 | 0.495 → 0.289 | 65 → 111 | 20.4 → 20.0 |
+| Generated | 4 | 0.318 → 0.448 | 101 → 71 | 27.8 → 27.6 |
+
+The generated four-worker case was slower in the initial sample. A
+second run with ten pairs and alternating execution order did not
+repeat that result: median wall time 0.438 → 0.349 s and process CPU
+time 1.228 → 1.038 s. Do not treat either sample as a stable
+multithreaded speedup or slowdown.
+
+The report was byte-identical across versions and worker counts for each
+cohort: Blog 289 files / 30 findings, Product 319 / 163, and generated
+32 / 0. No selected file had incomplete AST coverage. The large-component
+regression checks inside/outside reactive reads with CRLF, Unicode
+literals and nested macros. Scoped tests: the new regression, the
+established hygiene examples and the PR gate exit-status regression.
+Full CI, the wider D09 stress corpus and an agreed performance budget
+remain open.
+
+#### Production rollout: stream Git snapshot reads per worker
+
+Input main: `86881041a96c87649d8c68282eff56028fc5c312`. The D09 hot-path review found that
+`hygiene --only-new` and `hygiene --staged` started a new Git process for
+each source blob. Reuse one lazy [batch reader](https://git-scm.com/docs/git-cat-file#_batch_output)
+per active scan worker. It reads one object at a time by exact ID and byte
+length; it does not cache a batch of source files or substitute working
+tree contents for staged or baseline bytes. Missing, truncated or non-UTF-8
+input fails the scan. Normal working-tree reads, manifest discovery and
+`hotspots` keep their previous paths.
+
+Compared pinned Rust 1.100.1 release binaries on the same host. The
+real replay used `hygiene --diff 4be80a6d92050dabd6adec01b1ad084b149f6b09 --only-new --json` on
+the input main checkout. The staged control used 160 one-line files
+with eight local `include!` findings. JSON matched byte-for-byte before
+and after and across worker counts. The real replay kept 4 new and
+36 matching baseline findings; neither workload had incomplete AST
+coverage. Counts include manifest-only `cat-file` calls (which still
+run individually). Timings are local medians of three untraced runs.
+
+| Workload | Files | Workers | Git cat-file processes | Seconds before → after |
+| --- | ---: | ---: | ---: | ---: |
+| RusToK baseline | 98 | 1 | 112 → 18 (1 batched) | 4.508 → 3.786 |
+| RusToK baseline | 98 | 4 | 112 → 21 (4 batched) | 4.234 → 4.233 |
+| Staged fixture | 160 | 1 | 160 → 1 (1 batched) | 1.227 → 0.194 |
+| Staged fixture | 160 | 4 | 160 → 4 (4 batched) | 1.073 → 0.308 |
+
+The staged fixture covers an empty blob, CRLF, UTF-8, no final newline,
+duplicate blob IDs and an index-only path. Invalid UTF-8 returns exit 2
+without a partial report. Both CLI regressions, the parallel baseline
+and patch-bytes regression, and the incomplete-baseline gate regression
+passed. Full CI and broader D09 acceptance remain open.
+
+#### Production rollout: stream large Markdown reports
+
+Input main: `57ff9e390fd95594511837cdb04da2d1b14dbd32`. Previously
+the Markdown formatter kept each rendered line and then joined the
+entire report into a second allocation. Write through a buffered file
+handle and explicitly surface a final flush failure. Keep the existing
+finding groups, escaping, output validation and patch preflight. JSON,
+CSV, terminal summaries, report paths and gating policy are unchanged.
+
+Compared standalone release binaries with Rust 1.100.1 using
+`hygiene --path PATH --threads N --json --markdown-report FILE`.
+Product is `crates/modules/rustok-product`; the generated cohort is
+72 Rust files with 350 direct `Option::expect` review candidates each
+and UTF-8 snippets. Its Markdown report is 7.2 MiB.
+Both Markdown and JSON were byte-identical across versions and worker
+counts for each cohort, with no incomplete AST results. Three samples
+per build and worker count; these are local medians, not a budget.
+
+| Workload | Files | Findings | Workers | Peak RSS MiB before → after | Seconds before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Product | 319 | 163 | 1 | 34.9 → 35.0 | 2.990 → 2.695 |
+| Product | 319 | 163 | 4 | 58.8 → 58.8 | 1.566 → 1.832 |
+| Generated | 72 | 25200 | 1 | 54.6 → 34.6 | 1.043 → 1.097 |
+| Generated | 72 | 25200 | 4 | 64.7 → 44.5 | 0.889 → 0.940 |
+
+The focused dense CLI test compares full CSV, JSON and Markdown across
+one and four workers and checks every finding location. Markdown prose,
+incomplete AST reporting and failed final flush were verified separately.
+Full CI and broader D09 acceptance remain open.
+
+#### Production rollout: stream advisory patches after preflight
+
+Input main: `9c9681ccdf71d8f440fbc2cf7ccc358beb590a20`. The advisory
+patch now keeps references to the scanned source and sorted findings,
+then writes through a buffered file handle instead of building a second
+whole-source copy. It validates every patch source before opening any output,
+as before. Patch context, file ordering, path quoting, line endings and
+comment placement are unchanged. Doctor still does not apply the patch.
+
+Compared Rust 1.100.1 release binaries with `hygiene --json --patch FILE`
+using a Product path scan and a generated staged scan of 24 Rust files
+with UTF-8, LF/CRLF and files without a final newline. Both JSON and patch
+bytes matched across builds and worker counts. Git preflight accepted
+both builds' worktree patches with `git apply --check` and staged patches
+with `git apply --cached --check`. The numbers are local medians of three
+processes per build and worker count, not a release budget.
+
+| Workload | Files | Findings | Patch MiB | Workers | Peak RSS MiB before → after | Seconds before → after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Product | 319 | 163 | 2.9 | 1 | 41.0 → 37.8 | 1.709 → 1.991 |
+| Product | 319 | 163 | 2.9 | 4 | 63.4 → 60.4 | 0.751 → 0.715 |
+| Generated staged | 24 | 1536 | 7.0 | 1 | 39.5 → 31.7 | 0.188 → 0.174 |
+| Generated staged | 24 | 1536 | 7.0 | 4 | 44.7 → 36.8 | 0.153 → 0.113 |
+
+The new regression checks every staged suggestion, deterministic bytes
+across one and four workers, and unchanged working-tree contents. The
+existing scoped tests also passed for CRLF/no final newline, path rejection
+before reports, symlink versus index behavior, parallel baseline and
+empty output files. Full CI and broader D09 acceptance remain open.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

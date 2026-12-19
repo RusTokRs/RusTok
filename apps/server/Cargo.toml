@@ -305,7 +305,7 @@ tower = { workspace = true, features = ["limit"] }
 leptos = { workspace = true, optional = true }
 leptos_axum = { workspace = true, optional = true }
 axum-extra = { version = "0.12", features = ["typed-header"] }
-sea-orm.workspace = true
+sea-orm = { workspace = true, features = ["stream"] }
 async-graphql = { workspace = true, features = ["dataloader"] }
 async-graphql-value.workspace = true
 serde.workspace = true

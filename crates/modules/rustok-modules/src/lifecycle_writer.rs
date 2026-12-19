@@ -1156,6 +1156,37 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             .await
     }
 
+    /// Reads the tenant overrides used for effective availability and the
+    /// static lifecycle CAS revisions in one database snapshot. A registry
+    /// row must not pair status from before a write with its new revision.
+    pub async fn static_registry_lifecycle_snapshot(
+        &self,
+        tenant_id: Uuid,
+        module_slugs: impl IntoIterator<Item = String>,
+    ) -> Result<
+        (
+            ModuleEffectivePolicy,
+            BTreeMap<String, StaticTenantLifecycleSnapshot>,
+        ),
+        ModuleLifecycleDbWriterError,
+    > {
+        let catalog = self.definition_catalog()?;
+        let runtime_inputs = self.runtime_policy_inputs(&catalog, tenant_id).await?;
+        let transaction = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(database_error)?;
+        let overrides =
+            crate::policy_revision_consumer::load_tenant_overrides(&transaction, tenant_id).await?;
+        let revisions = self
+            .static_lifecycle_snapshots_on(&transaction, tenant_id, module_slugs)
+            .await?;
+        transaction.commit().await.map_err(database_error)?;
+        let policy = self
+            .effective_policy_from_overrides(&catalog, overrides, &runtime_inputs)
+            .await?;
+        Ok((policy, revisions))
+    }
+
     async fn static_lifecycle_snapshots_on(
         &self,
         db: &impl ConnectionTrait,
@@ -2381,6 +2412,17 @@ mod tests {
             .register(SettingsTestModule)
             .register(ConnectorProjectionFixture);
         let writer = ModuleLifecycleDbWriter::new(db.clone(), &registry, vec![connector.into()]);
+        let (policy, revisions) = writer
+            .static_registry_lifecycle_snapshot(
+                tenant_id,
+                [connector.to_owned(), "forum".to_owned()],
+            )
+            .await
+            .unwrap();
+        assert!(policy.contains("forum"));
+        assert!(!policy.contains(connector));
+        assert_eq!(revisions[connector].revision, 7);
+        assert_eq!(revisions["forum"].revision, 0);
         let absent = ["forum".to_owned()].into();
         let before = writer
             .tenant_override_snapshots(tenant_id, 10)

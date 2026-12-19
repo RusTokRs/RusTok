@@ -330,7 +330,7 @@ async fn storefront_forum_native(
         let resolved_category_id =
             match exact_selected_category.as_ref().map(|category| category.id) {
                 Some(id) => Some(id),
-                None if selection.tag_id.is_some() => None,
+                None if selection.has_explicit_filter() => None,
                 None => parse_optional_uuid(
                     categories.first().map(|category| category.id.as_str()),
                     "category_id",
@@ -413,7 +413,7 @@ async fn storefront_forum_native(
             };
 
         let resolved_topic_id = requested_topic_id.or_else(|| {
-            if selection.tag_id.is_some() {
+            if selection.has_explicit_filter() {
                 None
             } else {
                 first_topic_id

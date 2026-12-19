@@ -6,7 +6,8 @@ into generated Rust that names `{leptos_crate}::{PascalSlug}Admin` and registers
 invariants behind that generated code are decidable without a compiler, but only two are checked by
 the build script itself:
 
-  A. `admin/Cargo.toml` exists if and only if `leptos_crate` is declared (build.rs checks this).
+  A. Routed and support declarations match `admin/Cargo.toml`; explicitly future UI may be
+     unpublished. The two declaration kinds are mutually exclusive (build.rs checks this).
   B. every generated `{leptos_crate}` is a dependency of `apps/admin` (E0433 otherwise).
   C. every generated component name appears in that crate's `src/lib.rs` (E0425/E0433 otherwise).
 
@@ -46,7 +47,7 @@ def main(argv: list[str]) -> int:
 
     problems: list[str] = []
     registered = 0
-    for spec in sorted(specs.values(), key=lambda value: str(value)):
+    for manifest_slug, spec in sorted(specs.items()):
         if not isinstance(spec, dict) or "path" not in spec:
             continue
         module_root = root / spec["path"]
@@ -55,25 +56,41 @@ def main(argv: list[str]) -> int:
             continue
 
         manifest = load(manifest_path)
-        admin_ui = (manifest.get("provides") or {}).get("admin_ui") or {}
-        leptos_crate = (admin_ui.get("leptos_crate") or "").strip() or None
-        ui_manifest = module_root / "admin" / "Cargo.toml"
+        module = manifest["module"]
+        slug = module["slug"]
+        if slug != manifest_slug:
+            problems.append(f"[A] {manifest_slug}: package manifest declares slug {slug!r}")
+            continue
 
-        if ui_manifest.exists() and leptos_crate is None:
+        provides = manifest.get("provides", {})
+        admin_ui = provides.get("admin_ui")
+        admin_support = provides.get("admin_support")
+        if admin_ui is not None and admin_support is not None:
+            problems.append(f"[A] {slug}: declares both admin surface and support")
+            continue
+
+        leptos_crate = ((admin_ui or admin_support or {}).get("leptos_crate") or "").strip()
+        ui_manifest = module_root / "admin" / "Cargo.toml"
+        future_ui = (
+            module.get("ui_classification") == "future_ui"
+            and admin_ui is None
+            and admin_support is None
+        )
+        if ui_manifest.exists() and not leptos_crate and not future_ui:
             problems.append(
-                f"[A] {spec['path']}: admin/Cargo.toml exists but [provides.admin_ui].leptos_crate "
-                "is missing (build.rs aborts)"
+                f"[A] {slug}: admin/Cargo.toml exists without a surface or support crate declaration"
             )
-        if not ui_manifest.exists() and leptos_crate is not None:
-            problems.append(
-                f"[A] {spec['path']}: leptos_crate is declared but admin/Cargo.toml is missing "
-                "(build.rs aborts)"
-            )
-        if leptos_crate is None:
+        elif not ui_manifest.exists() and leptos_crate:
+            problems.append(f"[A] {slug}: {leptos_crate!r} is declared but admin/Cargo.toml is missing")
+
+        # Support components are composed by their consumers, not registered by the host.
+        if admin_ui is None:
+            continue
+        if not leptos_crate:
+            problems.append(f"[A] {slug}: admin surface has no Leptos crate")
             continue
 
         registered += 1
-        slug = manifest["module"]["slug"]
         component = f"{pascal_case(slug)}Admin"
         crate_ident = leptos_crate.replace("-", "_")
 

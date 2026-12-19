@@ -1165,7 +1165,10 @@ open completion gates.
 
 OAuth translation snapshots use the `rustok-auth` lifecycle enum directly.
 Its serialized `active` and `archived` values match persisted owner lifecycle
-spelling; server translation queries use SeaQuery's expression trait.
+spelling. Exact reads and each inventory page use one read transaction so the
+application lifecycle and its localized copy come from the same committed
+snapshot. PostgreSQL uses read-only repeatable read; SQLite uses its transaction
+read snapshot.
 
 REST invite acceptance retains its tenant/auth middleware boundary and skips
 unrelated channel and guest-cart resolution. The early dispatcher calls the
@@ -2239,7 +2242,7 @@ tests for long chains and context-sensitive cycles are present but unrun.
   challenge and owner together. State changes after that read and sender/network
   latency can still make a link stale; confirmation remains authoritative.
   Source regressions unrun.
-- `host::run` owns YAML configuration loading, database connection and bounded worker shutdown for the pure Axum executable, including ordinary startup and bind failures; `services::server_bootstrap` owns startup validation, default-superadmin initialization, runtime/worker setup and router composition. If the host lifecycle future is cancelled or unwinds, its drop guard schedules worker shutdown on the active Tokio runtime; normal completion awaits the bounded drain. The optional Comments TCP listener and schedule-audit handoff worker use cancellation-safe startup reservations, reject a concurrent in-flight start rather than reporting false success, recheck shutdown before task admission, and do not treat an already-exited task as live. Rate-limit cleanup tasks, the optional Comments TCP listener and schedule-audit handoff worker, DLQ duplicate-alert tasks, Product channel/index workers, Social Graph Index worker/observers, Tenant cache/locale-generation listeners, Cache Redis and field-definition cache tasks, SEO redirect reconciliation, Channel/RBAC invalidation listeners, the RBAC generation watchdog, the Event forwarder, and both Forum Search workers are owned and joined/aborted by that drain. HTTP installer jobs are also held in a runtime-owned `JoinSet` and drained
+- `host::run` owns YAML configuration loading, database connection and bounded worker shutdown for the pure Axum executable, including ordinary startup and bind failures; `services::server_bootstrap` owns startup validation, default-superadmin initialization, runtime/worker setup and router composition. If the host lifecycle future is cancelled or unwinds, its drop guard closes HTTP/WebSocket and worker admission synchronously, then schedules the drain on the active Tokio runtime; normal completion awaits the bounded drain. The optional Comments TCP listener and schedule-audit handoff worker use cancellation-safe startup reservations, reject a concurrent in-flight start rather than reporting false success, recheck shutdown before task admission, and do not treat an already-exited task as live. Rate-limit cleanup tasks, the optional Comments TCP listener and schedule-audit handoff worker, DLQ duplicate-alert tasks, Product channel/index workers, Social Graph Index worker/observers, Tenant cache/locale-generation listeners, Cache Redis and field-definition cache tasks, SEO redirect reconciliation, Channel/RBAC invalidation listeners, the RBAC generation watchdog, the Event forwarder, and both Forum Search workers are owned and joined/aborted by that drain. HTTP installer jobs are also held in a runtime-owned `JoinSet` and drained
 before the event forwarder. The Outbox relay supervisor directly owns and gracefully drains its admitted pass before the host's bounded forced-abort fallback. This cannot guarantee cleanup after process abort/runtime destruction, and lower-level bootstrap callers still own their shutdown lifecycle.
 - Payment provider-event recovery checks host shutdown before each individual event claim, including after listing a tenant's retryable rows. The current admitted recovery finishes its journal transition; unadmitted rows are left for a subsequent sweep. The Event forwarder treats a closed or already-observed drain signal as terminal without restarting, while still draining its accepted queue. Source regressions authored, unrun.
 - Database selection is explicit: `DATABASE_URL` overrides `database.uri`; otherwise the configured URI is used as-is. The host never switches a PostgreSQL URI to SQLite based on its hostname. Configure `sqlite://...` directly when SQLite is intended.
@@ -2590,12 +2593,26 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   registry before persisting the active composition in `platform_state`. A
   rejected manifest leaves the active row absent so a corrected deployment can
   retry first startup. Subsequent starts read the active snapshot from the
-  database.
-- For control-plane composition install/uninstall/upgrade server uses a single orchestration path: full manifest validation, CAS-update `platform_state`, owner-operation receipt completion, and build enqueue are executed atomically within one transaction boundary. The authenticated transport supplies a positive expected revision and UUID idempotency key; the owner admits the immutable command before manifest adaptation and exact retries replay the original build. `platform_state.manifest_hash` is the SHA-256 canonical composition snapshot digest, `manifest_ref` is always `platform_state:<revision>`, and the build's `manifest_hash` is the distinct immutable execution-request identity over the snapshot, composition digest, deployment profile, and execution plan.
+  database. An explicitly configured manifest must be readable and valid;
+  the embedded default is only used when the implicit on-disk default is absent.
+- Composition install/uninstall/upgrade share owner admission and full manifest
+  validation. Managed native install/uninstall only enqueue an immutable
+  `platform_candidate:<revision>` build against the current serving base.
+  A candidate build never switches serving composition. Other admitted
+  composition writes, including upgrade, atomically CAS-update
+  `platform_state` and enqueue a `platform_state:<revision>` build. Both
+  paths commit build enqueue and the owner receipt together. The authenticated
+  transport supplies a positive expected revision and UUID idempotency key;
+  exact retries replay the original build. The build request identity is
+  distinct from the composition snapshot identity.
   New build receipts preserve the persisted execution plan and reason. Exact replay of receipts written before this fix preserves the original, possibly incomplete response; query the build read surface for current state.
 - Server module-control-plane adapters construct `ModuleControlPlane` once per scoped operation and obtain composition, lifecycle, installation, or sandbox-policy services only through that owner facade. Static tenant enablement, normalized settings, post-hook retry, and compensation share the owner-owned `module_static_tenant_lifecycle` aggregate: its inherited/default revision is zero, each authenticated command carries a tenant-matched `ModuleCommandContext` plus its aggregate revision, and its execution claim fails concurrent work closed. The lifecycle journal and settings receipt retain actor, trace, correlation, and idempotency evidence. Lifecycle replay matches tenant, idempotency key, module, requested state, expected revision, and recovery source when present; settings receipts also bind the actor. Trace and correlation remain observability evidence. The settings writer completes its exact owner-operation receipt in the same transaction as settings persistence, revision advancement, and claim release; direct model writes, server-built lifecycle state, and native settings write fallbacks are not production contracts. GraphQL derives tenant, actor, trace, and `modules:manage`, requires a non-nil UUID plus non-negative expected revision, and returns the owner-issued next revision. `module_operations` retains hook lifecycle status as `validated/running/committed_hook_pending/committed/committed_hook_failed/failed/orphaned`; only pre-validation failures create no journal row. GraphQL maps canonical lifecycle/recovery facts to transport errors (`BAD_USER_INPUT`, `IDEMPOTENCY_CONFLICT`, `REVISION_CONFLICT`, `MODULE_HOOK_FAILED`, `INTERNAL_ERROR`), with idempotency conflict non-retryable; admin/SSR clients must not remap these fields.
-- GraphQL `tenantModules` reads bounded explicit override/settings snapshots
-  through the module owner facade. It does not query `tenant_modules` or infer
+- GraphQL `moduleRegistry`, `installedModules` and `tenantModules` return
+  bounded owner pages with `rows`, `totalCount`, and `snapshot`. A continuation
+  uses the offset and snapshot of the first page; if the visible projection
+  changes, the client must start over. The same contract serves native Admin.
+  `tenantModules` reads explicit override/settings snapshots through the owner
+  facade. It does not query `tenant_modules` or infer
   effective availability; enabled/denied state remains owned by
   `ModuleEffectivePolicy`.
 - GraphQL `artifactTenantLifecycle` and `setArtifactTenantEnabled` expose the
@@ -2819,7 +2836,11 @@ preflight`, `install apply`, `install status`, and `seed apply`; apply uses
   The database baseline CLI does not profile the retired Content query as this dashboard path;
 - host-level user dashboard statistics and recent user activity via
   `services::dashboard_user_activity`; `RootQuery` only maps service DTO into GraphQL DTO and does not
-  contain SQL/read-model logic for these dashboard widgets;
+  contain SQL/read-model logic for these dashboard widgets. The host reader
+  compares decoded SQLite timestamps by instant for period counts and recent
+  activity, rather than relying on timestamp text ordering. Recent activity
+  retains only the requested number of rows; PostgreSQL still aggregates and
+  orders in SQL;
 - manifest-driven composition of owner-owned `flex::graphql::FlexQuery` / `flex::graphql::FlexMutation` and
   registration of the concrete persistence adapter in `FlexGraphqlRuntime`; standalone Flex
   and attached field-definition resolver/DTO/error/RBAC/event mapping is not placed in `apps/server`;

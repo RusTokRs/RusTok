@@ -383,20 +383,23 @@ function read(relativePath) {
   return readTree(path.join(root, relativePath), "utf8");
 }
 
-/// Removes `#[cfg(test)]` items (usually `mod tests { .. }`) so a test fixture
+/// Removes items that require `test`, including a leading `test` inside
+/// `all(...)`, so a test fixture
 /// that touches an owner table is not reported as a production control-plane
 /// write. Items after the test module — and `#[cfg(test)] use` lines — are cut
 /// by brace/semicolon matching rather than by truncating the whole tail, so
 /// production code that follows a test module is still scanned.
 function productionSource(source) {
-  const marker = "#[cfg(test)]";
+  const testOnly = /#\[cfg\(\s*(?:test\s*|all\(\s*test\s*,[^\n]*\)\s*)\)\]/g;
   let out = "";
   let cursor = 0;
   for (;;) {
-    const start = source.indexOf(marker, cursor);
-    if (start === -1) return out + source.slice(cursor);
+    testOnly.lastIndex = cursor;
+    const match = testOnly.exec(source);
+    if (!match) return out + source.slice(cursor);
+    const start = match.index;
     out += source.slice(cursor, start);
-    let index = start + marker.length;
+    let index = testOnly.lastIndex;
     let depth = 0;
     let terminated = false;
     while (index < source.length) {
@@ -440,7 +443,9 @@ function constructsOwnerService(source) {
 
 function isProductionSource(filePath) {
   const file = relative(filePath);
-  return !file.includes("/tests/") && !file.endsWith("/tests.rs");
+  return !file.includes("/tests/") &&
+    !file.endsWith("/tests.rs") &&
+    !/^(?:\s*\/\/[^\n]*\n)*\s*#!\[cfg\(test\)\]/.test(readTree(filePath, "utf8"));
 }
 
 try {

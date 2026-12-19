@@ -818,6 +818,8 @@ export type AppMessageKey =
   | 'Forum.replyToTopic'
   | 'Forum-retry'
   | 'Forum.retry'
+  | 'Forum-searchLink'
+  | 'Forum.searchLink'
   | 'Forum-searchPlaceholder'
   | 'Forum.searchPlaceholder'
   | 'Forum-sectionDescription'
@@ -2138,6 +2140,8 @@ export interface AppMessageArgs {
   'Forum.replyToTopic'?: Record<string, never>;
   'Forum-retry'?: Record<string, never>;
   'Forum.retry'?: Record<string, never>;
+  'Forum-searchLink'?: Record<string, never>;
+  'Forum.searchLink'?: Record<string, never>;
   'Forum-searchPlaceholder'?: Record<string, never>;
   'Forum.searchPlaceholder'?: Record<string, never>;
   'Forum-sectionDescription'?: Record<string, never>;
@@ -3459,6 +3463,8 @@ export interface AppMessages {
   'Forum.replyToTopic': Record<string, never>;
   'Forum-retry': Record<string, never>;
   'Forum.retry': Record<string, never>;
+  'Forum-searchLink': Record<string, never>;
+  'Forum.searchLink': Record<string, never>;
   'Forum-searchPlaceholder': Record<string, never>;
   'Forum.searchPlaceholder': Record<string, never>;
   'Forum-sectionDescription': Record<string, never>;

@@ -128,6 +128,7 @@ forum-feed-latest = Последние
 forum-feed-top = Популярные
 forum-feed-unread = Непрочитанные
 forum-feed-solved = Решённые
+forum-feed-searchLink = Ссылка на поиск
 forum-feed-search = Найти обсуждения
 forum-feed-clear = Сбросить фильтры
 forum-feed-tagFilter = Темы по тегу

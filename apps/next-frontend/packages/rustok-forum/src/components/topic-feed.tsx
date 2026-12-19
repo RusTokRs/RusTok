@@ -31,6 +31,7 @@ interface TopicFeedProps {
   total: number;
   activeTab: TopicFilterTab;
   searchQuery: string;
+  searchHref?: string;
   onSearchChange: (query: string) => void;
   onTabChange: (tab: TopicFilterTab) => void;
   isAuthenticated: boolean;
@@ -49,6 +50,7 @@ export function TopicFeed({
   total,
   activeTab,
   searchQuery,
+  searchHref,
   onSearchChange,
   onTabChange,
   isAuthenticated,
@@ -188,6 +190,12 @@ export function TopicFeed({
           )}
         </div>
       </div>
+
+      {searchHref && (
+        <Link href={searchHref} prefetch={false} className="inline-flex text-sm text-primary underline">
+          {forum('searchLink')}
+        </Link>
+      )}
 
       {/* Topic List */}
       {isLoading && topics.length === 0 ? (

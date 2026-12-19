@@ -8,6 +8,33 @@ export function normalizeForumTagId(value: string | null | undefined): string | 
     ? value.toLowerCase() : undefined;
 }
 
+/** Carry only the validated tag on an already admitted local route. */
+export function forumTagHref(href: string, value: string | null | undefined): string {
+  const tagId = normalizeForumTagId(value);
+  return tagId ? setForumQueryParam(href, 'tag', tagId) : href;
+}
+
+/** Mirror the Forum owner's 200-code-point budget after lowercasing. */
+export function normalizeForumSearch(value: string | null | undefined): string | undefined {
+  const search = value?.trim();
+  return search && [...search.toLowerCase()].length <= 200 ? search : undefined;
+}
+
+export function forumSearchHref(href: string, value: string | null | undefined): string {
+  const search = normalizeForumSearch(value);
+  return search ? setForumQueryParam(href, 'search', search) : href;
+}
+
+function setForumQueryParam(href: string, key: 'tag' | 'search', value: string): string {
+  const fragment = href.indexOf('#');
+  const path = fragment < 0 ? href : href.slice(0, fragment);
+  const suffix = fragment < 0 ? '' : href.slice(fragment);
+  const query = path.indexOf('?');
+  const params = new URLSearchParams(query < 0 ? '' : path.slice(query + 1));
+  params.set(key, value);
+  return `${query < 0 ? path : path.slice(0, query)}?${params}${suffix}`;
+}
+
 const ROUTE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function validForumRouteSegments(locale: string, slug: string): boolean {
@@ -49,7 +76,10 @@ export function forumCategoryContext(items: ForumCategoryListItem[], id: string 
   };
 }
 
-export function forumCategoryLink(category: ForumCategoryListItem, indexHref: string): string {
-  return forumCategoryHref(category.effectiveLocale, category.slug) ??
+export function forumCategoryLink(
+  category: ForumCategoryListItem, indexHref: string, tagId?: string, search?: string,
+): string {
+  const href = forumCategoryHref(category.effectiveLocale, category.slug) ??
     `${indexHref}?category=${encodeURIComponent(category.id)}`;
+  return forumSearchHref(forumTagHref(href, tagId), search);
 }

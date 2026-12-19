@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use rustok_api::StaticModuleRegistryView;
 use rustok_core::ModuleRegistry;
 use rustok_modules::{
-    ModuleControlPlane, STATIC_MODULE_REGISTRY_MAX_LIMIT, SharedStaticModuleRegistryReader,
-    StaticModuleRegistryQuery, StaticModuleRegistryReader, StaticModuleRegistryReaderError,
+    ModuleControlPlane, SharedStaticModuleRegistryReader, StaticModuleRegistryQuery,
+    StaticModuleRegistryReader, StaticModuleRegistryReaderError,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -69,29 +69,25 @@ impl StaticModuleRegistryReader for ServerStaticModuleRegistryReader {
             .map_err(|error| unavailable(query.tenant_id, "active composition", error))?;
         let co_requisites = ManifestManager::module_policy_corequisites(&manifest)
             .map_err(|error| unavailable(query.tenant_id, "module policy co-requisites", error))?;
-        let registry_modules = self
-            .registry
-            .list()
-            .into_iter()
-            .take(query.limit.clamp(1, STATIC_MODULE_REGISTRY_MAX_LIMIT) as usize)
-            .collect::<Vec<_>>();
+        let registry_modules = self.registry.list();
+        if registry_modules.len()
+            >= rustok_api::module_registry_contract::MODULE_INVENTORY_SCAN_LIMIT as usize
+        {
+            return Err(StaticModuleRegistryReaderError::Unavailable);
+        }
         let lifecycle = ModuleControlPlane::new(self.db.clone())
             .lifecycle(&self.registry, manifest.settings.default_enabled.clone())
             .with_corequisites(co_requisites);
-        let enabled_modules = lifecycle
-            .effective_policy(query.tenant_id)
-            .await
-            .map_err(|error| unavailable(query.tenant_id, "effective policy", error))?
-            .into_enabled_modules();
-        let lifecycle_revisions = lifecycle
-            .static_lifecycle_snapshots(
+        let (policy, lifecycle_revisions) = lifecycle
+            .static_registry_lifecycle_snapshot(
                 query.tenant_id,
                 registry_modules
                     .iter()
                     .map(|module| module.slug().to_string()),
             )
             .await
-            .map_err(|error| unavailable(query.tenant_id, "lifecycle revisions", error))?;
+            .map_err(|error| unavailable(query.tenant_id, "tenant lifecycle snapshot", error))?;
+        let enabled_modules = policy.into_enabled_modules();
         let catalog_by_slug = project_entries(
             &self.db,
             &self.catalog,

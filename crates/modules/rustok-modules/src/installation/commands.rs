@@ -86,11 +86,13 @@ impl ArtifactMigrationRollbackMode {
 }
 
 /// Immutable command envelope for a transition-scoped rollback selection. The caller
-/// supplies the active transition operation identity; the owner resolves the active
-/// installation and its retained predecessor release.
+/// supplies the active operation and, for a governed transition, the exact
+/// reviewed checkpoint revision. The owner selects the retained predecessor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransitionRollbackRequest {
     pub operation_id: Uuid,
+    /// Absent only for an activation that never created a governed checkpoint.
+    pub expected_checkpoint_revision: Option<u64>,
     pub scope: ModuleInstallationScope,
     pub context: ModuleCommandContext,
     pub reason: String,

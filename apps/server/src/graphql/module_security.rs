@@ -245,7 +245,7 @@ mod tests {
                 fragment ModuleFields on Query {
                     enabledModules
                     moduleEffectivePolicy { policyRevision }
-                    moduleRegistry { moduleSlug }
+                    moduleRegistry { rows { moduleSlug } }
                     artifactTenantLifecycle(
                         installationId: "00000000-0000-0000-0000-000000000000"
                     ) { expectedRevision }
@@ -330,7 +330,7 @@ mod tests {
     fn ignores_module_fields_in_unselected_operations() {
         let query = r#"
             query PublicInfo { ping }
-            query ModuleState { moduleRegistry { moduleSlug } }
+            query ModuleState { moduleRegistry { rows { moduleSlug } } }
         "#;
 
         let mut public = Request::new(query).operation_name("PublicInfo");
@@ -361,7 +361,7 @@ mod tests {
                 fragment A on Query { ...B }
                 fragment B on Query {
                     ...A
-                    moduleRegistry { moduleSlug }
+                    moduleRegistry { rows { moduleSlug } }
                 }
             "#,
         );

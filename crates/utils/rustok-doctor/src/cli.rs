@@ -493,13 +493,14 @@ fn scan(
         let mut failure = None;
         for chunk in targets.chunks(chunk_size) {
             let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
-                chunk
+                let mut reader = discovery::SourceReader::new(root);
+                let items = chunk
                     .iter()
                     .map(|target| {
                         let (previous, baseline_error) = if let Some(previous) =
                             baseline.and_then(|base| base.previous.get(&target.path))
                         {
-                            let source = discovery::read(root, previous)?;
+                            let source = reader.read(previous)?;
                             let dev_only =
                                 dev_only_crates_for_target(&previous.path, baseline_manifests_ref)
                                     .unwrap_or(empty_ref);
@@ -515,7 +516,7 @@ fn scan(
                         } else {
                             (Vec::new(), None)
                         };
-                        let source = discovery::read(root, target)?;
+                        let source = reader.read(target)?;
                         let dev_only = dev_only_crates_for_target(&target.path, manifests_ref)
                             .unwrap_or(empty_ref);
                         let (mut findings, ast_error) =
@@ -543,7 +544,9 @@ fn scan(
                             existing_findings,
                         })
                     })
-                    .collect::<Result<Vec<_>, String>>()
+                    .collect::<Result<Vec<_>, String>>()?;
+                reader.finish()?;
+                Ok(items)
             });
             match worker {
                 Ok(handle) => handles.push(handle),
@@ -862,30 +865,29 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
                 .any(|finding| finding.confidence == Confidence::High && finding.severity <= limit)
         }))
     };
-    // Validate and construct the patch before writing any requested report.
+    // Validate every patch input before opening any requested report.
     let patch = options
         .patch
         .as_ref()
-        .map(|_| report::patch(&root, &findings, &sources, options.staged))
+        .map(|_| report::prepare_patch(&root, &findings, &sources, options.staged))
         .transpose()?;
     if let Some(path) = &options.csv {
         report::write(&root, path, &report::csv(&findings)?)?;
     }
     if let Some(path) = &options.markdown {
-        report::write(
-            &root,
-            path,
-            &report::markdown(
+        report::write_buffered(&root, path, |output| {
+            report::markdown(
                 &findings,
                 count,
                 &description,
                 build_succeeded,
                 &ast_failures,
-            ),
-        )?;
+                output,
+            )
+        })?;
     }
-    if let (Some(path), Some(content)) = (&options.patch, &patch) {
-        report::write(&root, path, content)?;
+    if let (Some(path), Some(patch)) = (&options.patch, patch) {
+        report::write_buffered(&root, path, |output| patch.write(output))?;
     }
     if options.json {
         let payload = JsonReport {

@@ -123,16 +123,12 @@ pub enum StaticInstalledModuleReaderError {
 #[derive(Clone)]
 pub struct SharedStaticInstalledModuleReader(pub Arc<dyn StaticInstalledModuleReader>);
 
-/// Upper bound shared by GraphQL and native module-registry reads.
-pub const STATIC_MODULE_REGISTRY_MAX_LIMIT: u32 = 100;
-
 /// Request for one tenant- and locale-aware browser-safe module-registry view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StaticModuleRegistryQuery {
     pub tenant_id: Uuid,
     pub preferred_locale: String,
     pub fallback_locale: String,
-    pub limit: u32,
 }
 
 /// Host-composed read boundary for the canonical static module-registry view.

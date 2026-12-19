@@ -2,8 +2,9 @@ use rustok_api::PortError;
 use rustok_auth::{OAuthAppTranslationLifecycle, oauth_app_translation_locale_revision};
 use rustok_outbox::idempotency;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, FromQueryResult,
-    QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    AccessMode, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
+    EntityTrait, FromQueryResult, IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Statement,
+    TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
 use serde::{Deserialize, Serialize};
@@ -116,6 +117,23 @@ impl OAuthAppTranslationService {
         &self.db
     }
 
+    async fn begin_read_snapshot(&self) -> Result<DatabaseTransaction, sea_orm::DbErr> {
+        match self.db.get_database_backend() {
+            DbBackend::Postgres => {
+                self.db
+                    .begin_with_config(
+                        Some(IsolationLevel::RepeatableRead),
+                        Some(AccessMode::ReadOnly),
+                    )
+                    .await
+            }
+            DbBackend::Sqlite => self.db.begin().await,
+            backend => Err(sea_orm::DbErr::Custom(format!(
+                "OAuth translation snapshots do not support {backend:?}"
+            ))),
+        }
+    }
+
     pub async fn list_exact_resources(
         &self,
         tenant_id: Uuid,
@@ -149,7 +167,10 @@ impl OAuthAppTranslationService {
         if let Some(after) = after {
             query = query.filter(oauth_apps::Column::Id.gt(after));
         }
-        let mut apps = query.limit(u64::from(limit) + 1).all(&self.db).await?;
+        // The active-app filter and its localized payload must come from
+        // the same committed snapshot, even if a writer archives an app.
+        let txn = self.begin_read_snapshot().await?;
+        let mut apps = query.limit(u64::from(limit) + 1).all(&txn).await?;
         let has_more = apps.len() > usize::from(limit);
         if has_more {
             apps.truncate(usize::from(limit));
@@ -158,7 +179,8 @@ impl OAuthAppTranslationService {
 
         let app_ids: Vec<Uuid> = apps.iter().map(|app| app.id).collect();
         let mut translations_by_app =
-            oauth_apps::load_batch_translations(&self.db, tenant_id, &app_ids).await?;
+            oauth_apps::load_batch_translations(&txn, tenant_id, &app_ids).await?;
+        txn.commit().await?;
         let mut snapshots = Vec::with_capacity(apps.len());
         for app in apps {
             let translations = translations_by_app.remove(&app.id).unwrap_or_default();
@@ -183,8 +205,10 @@ impl OAuthAppTranslationService {
         let source_locale = canonical_locale(source_locale)?;
         let target_locale = canonical_locale(target_locale)?;
         validate_locale_pair(&source_locale, &target_locale)?;
-        let app = load_app(&self.db, tenant_id, app_id).await?;
-        let translations = oauth_apps::load_translations(&self.db, tenant_id, app_id).await?;
+        let txn = self.begin_read_snapshot().await?;
+        let app = load_app(&txn, tenant_id, app_id).await?;
+        let translations = oauth_apps::load_translations(&txn, tenant_id, app_id).await?;
+        txn.commit().await?;
         build_snapshot(app, translations, source_locale, target_locale)
     }
 

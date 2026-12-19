@@ -201,6 +201,38 @@ fn reports_historical_and_rollback_trigger_definitions_as_candidates() {
 }
 
 #[test]
+fn reactive_boundaries_keep_all_discarded_reads_in_a_large_component() {
+    let source = [
+        "fn component() {\r\n",
+        "    // create_effect(move |_| {\r\n",
+        "    let _ = early_signal.get();\r\n",
+        "    create_effect(move |_| {\r\n",
+        "        let _view = view! { {\r\n",
+        "            let _ = nested_signal.get();\r\n",
+        "        } };\r\n",
+        &"        consume(r#\"данные: } ] )\"#);\r\n".repeat(900),
+        "        let _ = live_signal.get();\r\n",
+        "    });\r\n",
+        "    let _ = late_state.get();\r\n",
+        "}\r\n",
+    ]
+    .concat();
+
+    let locations: Vec<_> = rustok_doctor::scan_source(Path::new("src/component.rs"), &source)
+        .into_iter()
+        .filter(|finding| finding.pattern_id == "P-LEPTOS-DEAD-SIGNAL")
+        .map(|finding| (finding.line, finding.content))
+        .collect();
+    assert_eq!(
+        locations,
+        [
+            (3, "let _ = early_signal.get();".to_owned()),
+            (910, "let _ = late_state.get();".to_owned()),
+        ]
+    );
+}
+
+#[test]
 fn preserves_established_hygiene_examples() {
     let examples: Vec<Value> =
         serde_json::from_str(include_str!("hygiene_examples.json")).expect("valid examples");

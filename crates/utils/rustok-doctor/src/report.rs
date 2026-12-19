@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::{Confidence, Evidence, Finding, Severity};
@@ -300,42 +300,42 @@ pub(crate) fn markdown(
     target: &str,
     build_succeeded: Option<bool>,
     ast_failures: &[AstParseFailure],
-) -> String {
+    output: &mut impl Write,
+) -> io::Result<()> {
     let high = findings
         .iter()
         .filter(|finding| finding.confidence == Confidence::High)
         .count();
-    let mut lines = vec![
-        "# RusToK Domain Hygiene & Invariant Verification Report".to_owned(),
-        String::new(),
-    ];
+    writeln!(
+        output,
+        "# RusToK Domain Hygiene & Invariant Verification Report\n"
+    )?;
     if let Some(success) = build_succeeded {
-        lines.extend([build_status(success).to_owned(), String::new()]);
+        writeln!(output, "{}\n", build_status(success))?;
     }
     if !ast_failures.is_empty() {
-        lines.extend(
-            ast_status(ast_failures)
-                .iter()
-                .map(|line| markdown_prose(line)),
-        );
-        lines.push(String::new());
+        for line in ast_status(ast_failures) {
+            writeln!(output, "{}", markdown_prose(&line))?;
+        }
+        writeln!(output)?;
     }
-    lines.extend([
-        format!("- **Target:** `{}`", markdown_cell(target)),
-        format!("- **Files Scanned:** {scanned}"),
-        format!(
-            "- **Findings:** {} ({high} high confidence, {} heuristic)",
-            findings.len(),
-            findings.len() - high
-        ),
-        String::new(),
-        "## Module Scorecard".to_owned(),
-        String::new(),
-        "| Module | P0 Critical | P1 High | P2 Medium | High confidence | Heuristic |".to_owned(),
-        "|---|---|---|---|---|---|".to_owned(),
-    ]);
+    writeln!(output, "- **Target:** `{}`", markdown_cell(target))?;
+    writeln!(output, "- **Files Scanned:** {scanned}")?;
+    writeln!(
+        output,
+        "- **Findings:** {} ({high} high confidence, {} heuristic)\n",
+        findings.len(),
+        findings.len() - high,
+    )?;
+    writeln!(output, "## Module Scorecard\n")?;
+    writeln!(
+        output,
+        "| Module | P0 Critical | P1 High | P2 Medium | High confidence | Heuristic |"
+    )?;
+    writeln!(output, "|---|---|---|---|---|---|")?;
     for (name, values) in scorecard(findings) {
-        lines.push(format!(
+        writeln!(
+            output,
             "| `{}` | {} | {} | {} | {} | {} |",
             markdown_cell(name),
             values[0],
@@ -343,31 +343,29 @@ pub(crate) fn markdown(
             values[2],
             values[3],
             values[4]
-        ));
+        )?;
     }
-    lines.extend([
-        String::new(),
-        "## Discovered Findings by Pattern".to_owned(),
-        String::new(),
-    ]);
+    writeln!(output, "\n## Discovered Findings by Pattern\n")?;
     for ((pattern, impact, name), items) in groups(findings) {
-        lines.push(format!(
-            "### `[{}]` {pattern}: {} ({} occurrence(s))",
+        writeln!(
+            output,
+            "### `[{}]` {pattern}: {} ({} occurrence(s))\n",
             severity(impact),
             name,
             items.len()
-        ));
-        lines.extend([
-            String::new(),
-            "| File | Line | Column | Confidence | Evidence | Snippet | Diagnostic | Recommendation |".to_owned(),
-            "|---|---|---|---|---|---|---|---|".to_owned(),
-        ]);
-        for finding in &items {
+        )?;
+        writeln!(
+            output,
+            "| File | Line | Column | Confidence | Evidence | Snippet | Diagnostic | Recommendation |"
+        )?;
+        writeln!(output, "|---|---|---|---|---|---|---|---|")?;
+        for finding in items {
             let snippet: String = finding.content.chars().take(60).collect();
             let snippet = markdown_cell(snippet.trim());
             let message = markdown_prose(&finding.message);
             let fix = markdown_prose(finding.suggested_fix.as_deref().unwrap_or(""));
-            lines.push(format!(
+            writeln!(
+                output,
                 "| `{}:{}` | {} | {} | {} | `{}` | `{}` | {} | {} |",
                 markdown_cell(&finding.file),
                 finding.line,
@@ -378,13 +376,15 @@ pub(crate) fn markdown(
                 snippet,
                 message,
                 fix
-            ));
+            )?;
         }
-        lines.push(String::new());
+        writeln!(output)?;
     }
-    lines.push("---".to_owned());
-    lines.push("Canonical Standards Reference: [`docs/standards/logic-hygiene-patterns.md`](docs/standards/logic-hygiene-patterns.md)".to_owned());
-    lines.join("\n")
+    writeln!(output, "---")?;
+    write!(
+        output,
+        "Canonical Standards Reference: [`docs/standards/logic-hygiene-patterns.md`](docs/standards/logic-hygiene-patterns.md)"
+    )
 }
 
 fn diff_path(prefix: &str, path: &str) -> String {
@@ -407,12 +407,20 @@ fn diff_path(prefix: &str, path: &str) -> String {
     quoted
 }
 
-pub(crate) fn patch(
+pub(crate) struct PatchPlan<'a>(Vec<PatchFile<'a>>);
+
+struct PatchFile<'a> {
+    path: &'a str,
+    source: &'a str,
+    findings: Vec<&'a Finding>,
+}
+
+pub(crate) fn prepare_patch<'a>(
     root: &Path,
-    findings: &[Finding],
-    sources: &BTreeMap<PathBuf, String>,
+    findings: &'a [Finding],
+    sources: &'a BTreeMap<PathBuf, String>,
     staged: bool,
-) -> Result<String, String> {
+) -> Result<PatchPlan<'a>, String> {
     let mut files: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
     for finding in findings
         .iter()
@@ -420,7 +428,7 @@ pub(crate) fn patch(
     {
         files.entry(&finding.file).or_default().push(finding);
     }
-    let mut patch = String::new();
+    let mut prepared = Vec::with_capacity(files.len());
     for (file, mut findings) in files {
         let path = Path::new(file);
         if path.is_absolute()
@@ -452,51 +460,73 @@ pub(crate) fn patch(
         let source = sources
             .get(path)
             .ok_or_else(|| format!("missing patch source: {file}"))?;
-        let newline = if source.contains("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        };
-        let lines: Vec<_> = source.split_inclusive('\n').collect();
-        let lacks_newline = !source.ends_with('\n');
-        let original_count = lines.len();
-        let added_count = findings.len() + 1;
-        let new_count = original_count + added_count;
-        patch.push_str(&format!(
-            "--- {}\n+++ {}\n@@ -1,{original_count} +1,{new_count} @@\n",
-            diff_path("a", file),
-            diff_path("b", file)
-        ));
-        for (index, line) in lines.iter().enumerate() {
-            if lacks_newline && index + 1 == lines.len() {
-                patch.push('-');
-                patch.push_str(line);
-                patch.push_str("\n\\ No newline at end of file\n+");
-                patch.push_str(line);
-                patch.push_str(newline);
+        findings.sort_by_key(|finding| finding.line);
+        prepared.push(PatchFile {
+            path: file,
+            source,
+            findings,
+        });
+    }
+    Ok(PatchPlan(prepared))
+}
+
+impl PatchPlan<'_> {
+    pub(crate) fn write(&self, output: &mut impl Write) -> io::Result<()> {
+        for PatchFile {
+            path,
+            source,
+            findings,
+        } in &self.0
+        {
+            let newline = if source.contains("\r\n") {
+                "\r\n"
             } else {
-                patch.push(' ');
-                patch.push_str(line);
+                "\n"
+            };
+            let lines = source.split_inclusive('\n');
+            let original_count = lines.clone().count();
+            let lacks_newline = !source.ends_with('\n');
+            let new_count = original_count + findings.len() + 1;
+            write!(
+                output,
+                "--- {}\n+++ {}\n@@ -1,{original_count} +1,{new_count} @@\n",
+                diff_path("a", path),
+                diff_path("b", path)
+            )?;
+            for (index, line) in lines.enumerate() {
+                if lacks_newline && index + 1 == original_count {
+                    write!(
+                        output,
+                        "-{line}\n\\ No newline at end of file\n+{line}{newline}"
+                    )?;
+                } else {
+                    write!(output, " {line}")?;
+                }
+            }
+            write!(output, "+{newline}")?;
+            for finding in findings {
+                write!(
+                    output,
+                    "+// REMEDIATION ({}, line {}): ",
+                    finding.pattern_id, finding.line
+                )?;
+                for (index, line) in finding
+                    .suggested_fix
+                    .as_deref()
+                    .unwrap_or("")
+                    .lines()
+                    .enumerate()
+                {
+                    if index != 0 {
+                        output.write_all(b" ")?;
+                    }
+                    output.write_all(line.as_bytes())?;
+                }
+                output.write_all(newline.as_bytes())?;
             }
         }
-        patch.push('+');
-        patch.push_str(newline);
-        findings.sort_by_key(|finding| finding.line);
-        for finding in findings {
-            let fix = finding
-                .suggested_fix
-                .as_deref()
-                .unwrap_or("")
-                .lines()
-                .collect::<Vec<_>>()
-                .join(" ");
-            patch.push_str(&format!(
-                "+// REMEDIATION ({}, line {}): {}{}",
-                finding.pattern_id, finding.line, fix, newline
-            ));
-        }
+        Ok(())
     }
-    Ok(patch)
 }
 
 pub(crate) fn annotations(
@@ -551,4 +581,32 @@ pub(crate) fn write(root: &Path, path: &Path, content: &str) -> Result<(), Strin
     let target = root.join(path);
     fs::write(&target, content).map_err(|error| format!("{}: {error}", target.display()))?;
     Ok(())
+}
+
+pub(crate) fn write_buffered(
+    root: &Path,
+    path: &Path,
+    render: impl FnOnce(&mut BufWriter<fs::File>) -> io::Result<()>,
+) -> Result<(), String> {
+    let target = root.join(path);
+    let with_path = |error| format!("{}: {error}", target.display());
+    let mut output = BufWriter::new(fs::File::create(&target).map_err(with_path)?);
+    render(&mut output)
+        .and_then(|()| output.flush())
+        .map_err(with_path)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buffered_report_propagates_final_flush_failure() {
+        let path = Path::new("/dev/full");
+        let failure = write_buffered(Path::new("/"), path, |output| {
+            markdown(&[], 0, "flush fixture", None, &[], output)
+        })
+        .unwrap_err();
+        assert!(failure.starts_with("/dev/full: "), "{failure}");
+    }
 }

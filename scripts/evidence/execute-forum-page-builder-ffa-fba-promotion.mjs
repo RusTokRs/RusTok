@@ -31,7 +31,7 @@ const REPO_DIGEST_PATTERN = /^[^@\s]+@sha256:[0-9a-f]{64}$/u;
 const CONFLICT_CODE = "MODULE_SETTINGS_SNAPSHOT_CONFLICT";
 
 const tenantModulesQuery =
-  "query FfaFbaPromotionTenantModules($limit: Int) { tenantModules(limit: $limit) { moduleSlug enabled settings revision } }";
+  "query FfaFbaPromotionTenantModules($limit: Int) { tenantModules(limit: $limit) { totalCount rows { moduleSlug enabled settings revision } } }";
 const casMutation =
   "mutation FfaFbaPromotionSettings($moduleSlug: String!, $expectedEnabled: Boolean!, $expectedSettings: String!, $settings: String!, $expectedRevision: Int!, $idempotencyKey: UUID!) { compareAndSwapModuleSettings(moduleSlug: $moduleSlug, expectedEnabled: $expectedEnabled, expectedSettings: $expectedSettings, settings: $settings, expectedRevision: $expectedRevision, idempotencyKey: $idempotencyKey) { moduleSlug enabled settings revision } }";
 const rolloutSnapshotQuery =
@@ -544,8 +544,11 @@ async function loadPagesModule(target) {
     { limit: 100 },
     "tenantModules promotion snapshot",
   );
-  const modules = result.data.tenantModules;
-  if (!Array.isArray(modules)) fail("tenantModules did not return an array");
+  const page = objectValue(result.data.tenantModules, "tenantModules page");
+  const modules = page.rows;
+  if (!Array.isArray(modules) || page.totalCount !== modules.length) {
+    fail("tenantModules fixture did not return a complete page");
+  }
   const pages = modules.find(
     (entry) =>
       entry !== null &&

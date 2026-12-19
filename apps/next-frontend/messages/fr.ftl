@@ -468,6 +468,7 @@ Forum-reply = Répondre
 Forum-replyToMessage = Répondre à ce message
 Forum-replyToTopic = Répondre à ce sujet
 Forum-retry = Réessayer
+Forum-searchLink = Lien vers cette recherche
 Forum-searchPlaceholder = Rechercher des discussions…
 Forum-share = Partager
 Forum-sectionDescription = Cette interface, inspirée de NodeBB, consulte les catégories, les sujets et les réponses via l’API GraphQL publique du forum.

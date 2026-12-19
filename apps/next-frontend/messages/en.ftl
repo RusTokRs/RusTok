@@ -474,6 +474,7 @@ Forum-reply = Reply
 Forum-replyToMessage = Reply to this message
 Forum-replyToTopic = Reply to this topic
 Forum-retry = Try again
+Forum-searchLink = Link to this search
 Forum-searchPlaceholder = Search discussions...
 Forum-share = Share
 Forum-sectionDescription = A NodeBB-inspired storefront surface that reads categories, topic feed, and thread replies through the forum module's public GraphQL contract.

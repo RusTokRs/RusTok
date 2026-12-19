@@ -317,7 +317,7 @@ mod parsed_document_policy_tests {
         for (schema, query) in [
             (&security, "{ users }"),
             (&security, "{ dashboardStats }"),
-            (&modules, "{ moduleRegistry }"),
+            (&modules, "{ moduleRegistry { rows { moduleSlug } } }"),
         ] {
             let response = schema.execute(parsed_request(query)).await;
             assert_eq!(response.errors.len(), 1, "{query}: {response:?}");

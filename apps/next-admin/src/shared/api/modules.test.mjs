@@ -27,7 +27,7 @@ const js =
     )
     .replace(/export async function /g, 'async function ')
     .replace(/export const /g, 'const ') +
-  '\nmodule.exports = { getTenantModuleSettings, fetchEnabledModules, fetchRegistryPublishRequestStatus, getModuleDependencyPreview, holdRegistryPublishRequest, rollbackModuleTransition, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
+  '\nmodule.exports = { listModules, listInstalledModules, listTenantModules, getTenantModuleSettings, fetchEnabledModules, fetchRegistryPublishRequestStatus, getModuleDependencyPreview, holdRegistryPublishRequest, rollbackModuleTransition, toggleModule, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
 
 function client(
   graphqlResult = { rollbackModuleTransition: { operationId: 'operation' } },
@@ -44,7 +44,9 @@ function client(
   };
   const graphqlRequest = async (...args) => {
     graphqlCalls.push(args);
-    return graphqlResult;
+    return typeof graphqlResult === 'function'
+      ? graphqlResult(...args)
+      : graphqlResult;
   };
   const readHttpError = async () => 'http-error';
   const require = (name) => {
@@ -287,9 +289,9 @@ test('registry status and decisions preserve the request identity and replay key
   });
 });
 
-test('transition rollback sends the owner operation and the supplied replay key', async () => {
+test('transition rollback sends the reviewed revision and the supplied replay key', async () => {
   const { api, graphqlCalls } = client();
-  await api.rollbackModuleTransition('operation', 'reason', 'replay-key', {
+  await api.rollbackModuleTransition('operation', 4, 'reason', 'replay-key', {
     token: 'token',
     tenantSlug: 'tenant'
   });
@@ -299,6 +301,7 @@ test('transition rollback sends the owner operation and the supplied replay key'
   );
   assert.deepEqual(graphqlCalls[0][1], {
     operationId: 'operation',
+    expectedRevision: 4,
     reason: 'reason',
     idempotencyKey: 'replay-key'
   });
@@ -486,4 +489,102 @@ test('settings read uses the exact owner and preserves first-save revision zero'
       /unavailable/
     );
   }
+});
+
+test('toggle confirms only the requested owner state and returns its real receipt', async () => {
+  const receipt = {
+    moduleSlug: 'forum',
+    enabled: false,
+    settings: '{}',
+    revision: 6
+  };
+  const { api, graphqlCalls } = client({ toggleModule: receipt });
+  const result = await api.toggleModule('forum', false, 5, 'same-command', {
+    tenantId: 'tenant',
+    expectedSessionId: 'session'
+  });
+  assert.deepEqual(result, receipt);
+  assert.deepEqual(graphqlCalls[0][1], {
+    moduleSlug: 'forum',
+    enabled: false,
+    expectedRevision: 5,
+    idempotencyKey: 'same-command'
+  });
+  assert.deepEqual(graphqlCalls[0][4], {
+    tenantId: 'tenant',
+    expectedSessionId: 'session'
+  });
+  for (const invalid of [
+    null,
+    { ...receipt, moduleSlug: 'blog' },
+    { ...receipt, enabled: true },
+    { ...receipt, settings: null },
+    { ...receipt, revision: 4 },
+    { ...receipt, revision: 5.5 }
+  ]) {
+    await assert.rejects(
+      client({ toggleModule: invalid }).api.toggleModule(
+        'forum',
+        false,
+        5,
+        'same-command'
+      ),
+      /does not match the request/
+    );
+  }
+});
+
+test('all static inventories read past page one under the original snapshot', async () => {
+  const rows = Array.from({ length: 101 }, (_, index) => {
+    const slug = 'module_' + index;
+    return { slug, moduleSlug: slug };
+  });
+  const a = client((_query, { offset, limit, snapshot }) => {
+    assert.equal(limit, 100);
+    assert.equal(snapshot, offset === 0 ? null : navigationSnapshot);
+    const page = {
+      rows: rows.slice(offset, offset + limit),
+      snapshot: navigationSnapshot,
+      totalCount: rows.length
+    };
+    return {
+      moduleRegistry: page,
+      installedModules: page,
+      tenantModules: page
+    };
+  });
+  assert.deepEqual(await a.api.listModules(), { modules: rows });
+  assert.deepEqual(await a.api.listInstalledModules(), rows);
+  assert.deepEqual(await a.api.listTenantModules(), rows);
+  assert.deepEqual(
+    a.graphqlCalls.map(([, page]) => page.offset),
+    [0, 100, 0, 100, 0, 100]
+  );
+});
+
+test('static inventory never publishes rows from a changed or malformed later page', async () => {
+  const rows = Array.from({ length: 100 }, (_, index) => ({
+    moduleSlug: 'module_' + index
+  }));
+  const first = { rows, snapshot: navigationSnapshot, totalCount: 101 };
+  const last = {
+    rows: [{ moduleSlug: 'module_100' }],
+    snapshot: navigationSnapshot,
+    totalCount: 101
+  };
+  for (const next of [
+    { ...last, snapshot: `sha256:${'b'.repeat(64)}` },
+    { ...last, totalCount: 102 },
+    { ...last, rows: [] },
+    { ...last, rows: [rows[0]] }
+  ]) {
+    const { api } = client((_query, { offset }) => ({
+      moduleRegistry: offset === 0 ? first : next
+    }));
+    await assert.rejects(api.listModules(), /Module inventory/);
+  }
+  const { api } = client({
+    moduleRegistry: { rows: [], snapshot: navigationSnapshot, totalCount: 0 }
+  });
+  assert.deepEqual(await api.listModules(), { modules: [] });
 });
