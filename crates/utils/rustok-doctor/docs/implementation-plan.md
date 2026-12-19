@@ -644,6 +644,36 @@ without a partial report. Both CLI regressions, the parallel baseline
 and patch-bytes regression, and the incomplete-baseline gate regression
 passed. Full CI and broader D09 acceptance remain open.
 
+#### Production rollout: stream large Markdown reports
+
+Input main: `57ff9e390fd95594511837cdb04da2d1b14dbd32`. Previously
+the Markdown formatter kept each rendered line and then joined the
+entire report into a second allocation. Write through a buffered file
+handle and explicitly surface a final flush failure. Keep the existing
+finding groups, escaping, output validation and patch preflight. JSON,
+CSV, terminal summaries, report paths and gating policy are unchanged.
+
+Compared standalone release binaries with Rust 1.100.1 using
+`hygiene --path PATH --threads N --json --markdown-report FILE`.
+Product is `crates/modules/rustok-product`; the generated cohort is
+72 Rust files with 350 direct `Option::expect` review candidates each
+and UTF-8 snippets. Its Markdown report is 7.2 MiB.
+Both Markdown and JSON were byte-identical across versions and worker
+counts for each cohort, with no incomplete AST results. Three samples
+per build and worker count; these are local medians, not a budget.
+
+| Workload | Files | Findings | Workers | Peak RSS MiB before → after | Seconds before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Product | 319 | 163 | 1 | 34.9 → 35.0 | 2.990 → 2.695 |
+| Product | 319 | 163 | 4 | 58.8 → 58.8 | 1.566 → 1.832 |
+| Generated | 72 | 25200 | 1 | 54.6 → 34.6 | 1.043 → 1.097 |
+| Generated | 72 | 25200 | 4 | 64.7 → 44.5 | 0.889 → 0.940 |
+
+The focused dense CLI test compares full CSV, JSON and Markdown across
+one and four workers and checks every finding location. Markdown prose,
+incomplete AST reporting and failed final flush were verified separately.
+Full CI and broader D09 acceptance remain open.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

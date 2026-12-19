@@ -875,17 +875,16 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         report::write(&root, path, &report::csv(&findings)?)?;
     }
     if let Some(path) = &options.markdown {
-        report::write(
-            &root,
-            path,
-            &report::markdown(
+        report::write_buffered(&root, path, |output| {
+            report::markdown(
                 &findings,
                 count,
                 &description,
                 build_succeeded,
                 &ast_failures,
-            ),
-        )?;
+                output,
+            )
+        })?;
     }
     if let (Some(path), Some(content)) = (&options.patch, &patch) {
         report::write(&root, path, content)?;

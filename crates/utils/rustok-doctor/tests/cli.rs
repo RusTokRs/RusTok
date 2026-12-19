@@ -993,44 +993,81 @@ fn text_reports_keep_untrusted_path_data_on_one_line() {
 }
 
 #[test]
-fn markdown_and_csv_include_every_json_finding() {
+fn markdown_and_csv_include_every_json_finding_in_a_dense_parallel_scan() {
     let dir = TempDir::new().unwrap();
-    let source = (0..25)
-        .map(|index| format!("fn example_{index}(v: Option<u8>) {{ v.unwrap(); }}\n"))
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    let source = (0..48)
+        .map(|index| {
+            format!("fn example_{index}(v: Option<u8>) {{ v.expect(\"данные | запись\"); }}\n")
+        })
         .collect::<String>();
-    fs::write(dir.path().join("source.rs"), source).unwrap();
-    let output = doctor(
-        dir.path(),
-        &[
-            "--path",
-            "source.rs",
-            "--json",
-            "--csv",
-            "all.csv",
-            "--markdown-report",
-            "all.md",
-        ],
-    );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let findings = json["findings"].as_array().unwrap();
-    assert_eq!(findings.len(), 25);
-    assert_eq!(findings[0]["evidence"]["kind"], "lexical");
-    let mut csv = csv::Reader::from_path(dir.path().join("all.csv")).unwrap();
-    assert_eq!(csv.records().count(), findings.len());
-    let markdown = fs::read_to_string(dir.path().join("all.md")).unwrap();
-    for finding in findings {
-        let line = finding["line"].as_u64().unwrap();
+    for file in 0..32 {
+        fs::write(root.join(format!("src/module_{file:02}.rs")), &source).unwrap();
+    }
+
+    let run = |threads, csv, markdown| {
+        let output = doctor(
+            root,
+            &[
+                "--path",
+                "src",
+                "--threads",
+                threads,
+                "--json",
+                "--csv",
+                csv,
+                "--markdown-report",
+                markdown,
+            ],
+        );
         assert!(
-            markdown.contains(&format!("`source.rs:{line}`")),
-            "missing line {line}"
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    let serial = run("1", "serial.csv", "serial.md");
+    let parallel = run("4", "parallel.csv", "parallel.md");
+    assert_eq!(serial, parallel);
+    for extension in ["csv", "md"] {
+        assert_eq!(
+            fs::read(root.join(format!("serial.{extension}"))).unwrap(),
+            fs::read(root.join(format!("parallel.{extension}"))).unwrap(),
         );
     }
+
+    let report: Value = serde_json::from_slice(&serial).unwrap();
+    assert_eq!(report["scanned_files"], 32);
+    assert_eq!(report["ast_parse_failures"], json!([]));
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 32 * 48);
+    let mut csv = csv::Reader::from_path(root.join("serial.csv")).unwrap();
+    let records = csv.records().collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(records.len(), findings.len());
+
+    let markdown = fs::read_to_string(root.join("serial.md")).unwrap();
+    let markdown_locations: Vec<_> = markdown
+        .lines()
+        .filter_map(|line| {
+            let code = line.strip_prefix("| `src/")?;
+            Some(code.split_once("` | ").unwrap().0)
+        })
+        .collect();
+    assert_eq!(markdown_locations.len(), findings.len());
     assert!(!markdown.contains("more occurrences"));
+    for ((finding, record), location) in findings.iter().zip(records).zip(markdown_locations) {
+        let file = finding["file"].as_str().unwrap();
+        let line = finding["line"].as_u64().unwrap();
+        assert_eq!(record.get(0), finding["pattern_id"].as_str());
+        assert_eq!(record.get(3), Some(file));
+        assert_eq!(record.get(4), Some(line.to_string().as_str()));
+        assert_eq!(
+            location,
+            format!("{}:{line}", file.strip_prefix("src/").unwrap())
+        );
+    }
 }
 
 #[test]

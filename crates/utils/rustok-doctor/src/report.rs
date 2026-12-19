@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::{Confidence, Evidence, Finding, Severity};
@@ -300,42 +300,42 @@ pub(crate) fn markdown(
     target: &str,
     build_succeeded: Option<bool>,
     ast_failures: &[AstParseFailure],
-) -> String {
+    output: &mut impl Write,
+) -> io::Result<()> {
     let high = findings
         .iter()
         .filter(|finding| finding.confidence == Confidence::High)
         .count();
-    let mut lines = vec![
-        "# RusToK Domain Hygiene & Invariant Verification Report".to_owned(),
-        String::new(),
-    ];
+    writeln!(
+        output,
+        "# RusToK Domain Hygiene & Invariant Verification Report\n"
+    )?;
     if let Some(success) = build_succeeded {
-        lines.extend([build_status(success).to_owned(), String::new()]);
+        writeln!(output, "{}\n", build_status(success))?;
     }
     if !ast_failures.is_empty() {
-        lines.extend(
-            ast_status(ast_failures)
-                .iter()
-                .map(|line| markdown_prose(line)),
-        );
-        lines.push(String::new());
+        for line in ast_status(ast_failures) {
+            writeln!(output, "{}", markdown_prose(&line))?;
+        }
+        writeln!(output)?;
     }
-    lines.extend([
-        format!("- **Target:** `{}`", markdown_cell(target)),
-        format!("- **Files Scanned:** {scanned}"),
-        format!(
-            "- **Findings:** {} ({high} high confidence, {} heuristic)",
-            findings.len(),
-            findings.len() - high
-        ),
-        String::new(),
-        "## Module Scorecard".to_owned(),
-        String::new(),
-        "| Module | P0 Critical | P1 High | P2 Medium | High confidence | Heuristic |".to_owned(),
-        "|---|---|---|---|---|---|".to_owned(),
-    ]);
+    writeln!(output, "- **Target:** `{}`", markdown_cell(target))?;
+    writeln!(output, "- **Files Scanned:** {scanned}")?;
+    writeln!(
+        output,
+        "- **Findings:** {} ({high} high confidence, {} heuristic)\n",
+        findings.len(),
+        findings.len() - high,
+    )?;
+    writeln!(output, "## Module Scorecard\n")?;
+    writeln!(
+        output,
+        "| Module | P0 Critical | P1 High | P2 Medium | High confidence | Heuristic |"
+    )?;
+    writeln!(output, "|---|---|---|---|---|---|")?;
     for (name, values) in scorecard(findings) {
-        lines.push(format!(
+        writeln!(
+            output,
             "| `{}` | {} | {} | {} | {} | {} |",
             markdown_cell(name),
             values[0],
@@ -343,31 +343,29 @@ pub(crate) fn markdown(
             values[2],
             values[3],
             values[4]
-        ));
+        )?;
     }
-    lines.extend([
-        String::new(),
-        "## Discovered Findings by Pattern".to_owned(),
-        String::new(),
-    ]);
+    writeln!(output, "\n## Discovered Findings by Pattern\n")?;
     for ((pattern, impact, name), items) in groups(findings) {
-        lines.push(format!(
-            "### `[{}]` {pattern}: {} ({} occurrence(s))",
+        writeln!(
+            output,
+            "### `[{}]` {pattern}: {} ({} occurrence(s))\n",
             severity(impact),
             name,
             items.len()
-        ));
-        lines.extend([
-            String::new(),
-            "| File | Line | Column | Confidence | Evidence | Snippet | Diagnostic | Recommendation |".to_owned(),
-            "|---|---|---|---|---|---|---|---|".to_owned(),
-        ]);
-        for finding in &items {
+        )?;
+        writeln!(
+            output,
+            "| File | Line | Column | Confidence | Evidence | Snippet | Diagnostic | Recommendation |"
+        )?;
+        writeln!(output, "|---|---|---|---|---|---|---|---|")?;
+        for finding in items {
             let snippet: String = finding.content.chars().take(60).collect();
             let snippet = markdown_cell(snippet.trim());
             let message = markdown_prose(&finding.message);
             let fix = markdown_prose(finding.suggested_fix.as_deref().unwrap_or(""));
-            lines.push(format!(
+            writeln!(
+                output,
                 "| `{}:{}` | {} | {} | {} | `{}` | `{}` | {} | {} |",
                 markdown_cell(&finding.file),
                 finding.line,
@@ -378,13 +376,15 @@ pub(crate) fn markdown(
                 snippet,
                 message,
                 fix
-            ));
+            )?;
         }
-        lines.push(String::new());
+        writeln!(output)?;
     }
-    lines.push("---".to_owned());
-    lines.push("Canonical Standards Reference: [`docs/standards/logic-hygiene-patterns.md`](docs/standards/logic-hygiene-patterns.md)".to_owned());
-    lines.join("\n")
+    writeln!(output, "---")?;
+    write!(
+        output,
+        "Canonical Standards Reference: [`docs/standards/logic-hygiene-patterns.md`](docs/standards/logic-hygiene-patterns.md)"
+    )
 }
 
 fn diff_path(prefix: &str, path: &str) -> String {
@@ -551,4 +551,32 @@ pub(crate) fn write(root: &Path, path: &Path, content: &str) -> Result<(), Strin
     let target = root.join(path);
     fs::write(&target, content).map_err(|error| format!("{}: {error}", target.display()))?;
     Ok(())
+}
+
+pub(crate) fn write_buffered(
+    root: &Path,
+    path: &Path,
+    render: impl FnOnce(&mut BufWriter<fs::File>) -> io::Result<()>,
+) -> Result<(), String> {
+    let target = root.join(path);
+    let with_path = |error| format!("{}: {error}", target.display());
+    let mut output = BufWriter::new(fs::File::create(&target).map_err(with_path)?);
+    render(&mut output)
+        .and_then(|()| output.flush())
+        .map_err(with_path)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buffered_report_propagates_final_flush_failure() {
+        let path = Path::new("/dev/full");
+        let failure = write_buffered(Path::new("/"), path, |output| {
+            markdown(&[], 0, "flush fixture", None, &[], output)
+        })
+        .unwrap_err();
+        assert!(failure.starts_with("/dev/full: "), "{failure}");
+    }
 }
