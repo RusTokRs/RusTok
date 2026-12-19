@@ -114,8 +114,8 @@ requireText(cargo, '"dep:rustok-channel-ports"', "SSR Channel port dependency");
 forbidText(native, "rustok_channel::ChannelService", "native Product may not construct Channel");
 forbidText(cargo, '"dep:rustok-channel"', "native Product may not link Channel directly");
 requireText(
-  body(native, "admit_product_buyer_request"),
-  'modules_available(host, tenant_id, request, &["commerce"], deadline)',
+  compact(body(native, "admit_product_buyer_request")),
+  compact('modules_available(host, tenant_id, request, &["commerce"], deadline)'),
   "catalog entry uses Channel capability",
 );
 

@@ -12,7 +12,9 @@ domain crates.
 - Does not depend on `apps/server`, `rustok-cli`, domain crates or terminal
   parsing libraries.
 - Uses `scripts/generate/generate-cli-registry.mjs --check` to keep generated
-  source in sync with root `cli-registry.toml` and module manifests.
+  source in sync with root `cli-registry.toml` and module manifests. Long feature
+  predicates are emitted in the workspace's rustfmt layout without requiring
+  a Rust toolchain in the scaffold's temporary workspace.
 - The generator also verifies that selected provider crates are declared as
   workspace dependencies of `rustok-cli-registry`.
 

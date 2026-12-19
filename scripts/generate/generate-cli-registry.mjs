@@ -197,7 +197,13 @@ function renderGenerated(providers) {
       if (provider.enabledBy) {
         const tests = provider.enabledBy.map((feature) => `feature = "${feature}"`);
         const cfg = tests.length === 1 ? tests[0] : `any(${tests.join(', ')})`;
-        lines.push(`        #[cfg(${cfg})]`);
+        const attribute = `        #[cfg(${cfg})]`;
+        // Match workspace rustfmt for nested attributes without requiring it in the scaffold's shadow workspace.
+        if (tests.length > 1 && attribute.length >= 92) {
+          lines.push('        #[cfg(any(', tests.map((test) => `            ${test}`).join(',\n'), '        ))]');
+        } else {
+          lines.push(attribute);
+        }
       }
       lines.push(renderProvider(provider));
     }

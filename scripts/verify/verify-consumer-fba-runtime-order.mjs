@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { isCurrentCommentsThreadContract, matchesBlogCommentsOperations } from './lib/comments-fba-contract.mjs';
 import { matchesMediaDependency, mediaFbaRegistryPath, mediaReadContractId } from './lib/media-fba-contract.mjs';
+import { containsMarker } from './lib/source-text.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -44,9 +45,10 @@ function assertOrdered(body, markers, label) {
 
 function verifyAssertions({ read }, assertions, label) {
   for (const assertion of assertions ?? []) {
-    const source = read(assertion.path);
+    // A wrapped call keeps the same first string argument.
+    const source = read(assertion.path).replace(/\(\s+(?=")/g, '(');
     for (const marker of assertion.markers ?? []) {
-      if (!source.includes(marker)) fail(`${label} ${assertion.name} missing ${marker}`);
+      if (!containsMarker(source, marker)) fail(`${label} ${assertion.name} missing ${marker}`);
     }
   }
 }

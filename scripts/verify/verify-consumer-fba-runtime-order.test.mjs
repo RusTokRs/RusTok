@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +22,7 @@ const files = [
   'crates/modules/rustok-media/contracts/media-fba-registry.json',
   'crates/modules/rustok-media/contracts/evidence/media-runtime-fallback-smoke.json',
   'crates/modules/rustok-media/src/ports.rs',
-  'crates/modules/rustok-media/src/dto.rs',
+  'crates/modules/rustok-media/ports/src/dto.rs',
   'crates/libs/rustok-seo-targets/src/lib.rs',
 ];
 
@@ -75,5 +76,19 @@ expectFailure(
   seoImageBoundaryDrift,
   /seo independent typed image boundary missing pub struct SeoTargetImageRecord/,
 );
+
+const wrappedMediaPolicy = fixture();
+try {
+  const mediaPorts = path.join(wrappedMediaPolicy, 'crates/modules/rustok-media/src/ports.rs');
+  const source = fs.readFileSync(mediaPorts, 'utf8');
+  const call = /PortError::unavailable\(\s*"media\.database"/;
+  assert.match(source, call);
+  fs.writeFileSync(mediaPorts, source.replace(call, 'PortError::unavailable(\n    "media.database"'));
+  verifyConsumerFbaRuntimeOrder({ root: wrappedMediaPolicy });
+  fs.writeFileSync(mediaPorts, source.replace(call, 'PortError::unavailable("media.other"'));
+  expectFailure(wrappedMediaPolicy, /seo media read policy missing PortError::unavailable\("media\.database"/);
+} finally {
+  fs.rmSync(wrappedMediaPolicy, { recursive: true, force: true });
+}
 
 console.log('consumer FBA runtime-order fixture regressions passed');
