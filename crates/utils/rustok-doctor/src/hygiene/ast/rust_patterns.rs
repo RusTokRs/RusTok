@@ -1444,7 +1444,10 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if method == "unwrap_or"
             && item.args.len() == 1
             && item.turbofish.is_none()
-            && item.args.first().is_some_and(eager_allocating_fallback)
+            && item.args.first().is_some_and(|fallback| {
+                eager_allocating_fallback(fallback)
+                    || eager_json_string_fallback(&item.receiver, fallback)
+            })
         {
             self.add(
                 item.span().start().line,
@@ -2868,6 +2871,37 @@ fn eager_allocating_fallback(expression: &Expr) -> bool {
         || matches!(strip_parens(expression), Expr::Macro(mac)
             if path_matches(&mac.mac.path, &["format", "std::format", "alloc::format"])
                 && !mac.mac.tokens.is_empty())
+}
+
+fn eager_json_string_fallback(receiver: &Expr, fallback: &Expr) -> bool {
+    // Limit the unqualified Value spelling to an explicit serde_json result.
+    if !single_argument_call(receiver, &["serde_json::to_value"]) {
+        return false;
+    }
+    let Expr::Call(variant) = strip_parens(fallback) else {
+        return false;
+    };
+    let Expr::Path(path) = variant.func.as_ref() else {
+        return false;
+    };
+    if !variant.attrs.is_empty()
+        || path.qself.is_some()
+        || !path_matches(&path.path, &["serde_json::Value::String", "Value::String"])
+        || variant.args.len() != 1
+    {
+        return false;
+    }
+    matches!(
+        variant.args.first().map(strip_parens),
+        Some(Expr::MethodCall(owned))
+            if owned.attrs.is_empty()
+                && owned.args.is_empty()
+                && owned.turbofish.is_none()
+                && (owned.method == "to_string" || owned.method == "to_owned")
+                && matches!(strip_parens(&owned.receiver), Expr::Lit(literal)
+                    if literal.attrs.is_empty()
+                        && matches!(&literal.lit, Lit::Str(value) if !value.value().is_empty()))
+    )
 }
 
 fn direct_poison_extractor(expression: &Expr) -> bool {

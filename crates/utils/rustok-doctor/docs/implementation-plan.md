@@ -474,6 +474,19 @@ occurrences in baseline counts, real quality gate failures, and rejection
 of gate or patch options in advisory mode. No workflow, application
 source, rule ID or confidence classification changed.
 
+#### Code quality: eager JSON fallback allocation
+
+Input main: `18817477c7022ae19126f24f938febfe91ab5670`. The default
+`hygiene` report previously missed `crates/ui/fly/src/model.rs:213`,
+where `set_document_kind` copies a nonempty string literal into
+a fallback JSON value even when `serde_json::to_value` succeeds. The existing
+`P-RUST-EAGER-FALLBACK-ALLOCATION` rule now reports that line. The scoped CLI
+comparison showed zero → one findings for this ID in Fly and zero → zero in
+`crates/workers/rustok-sandbox/src/wasm.rs`, where the fallback moves an
+already owned string. Both scans had complete AST coverage. The new focused
+regression and existing lifecycle/fallback test passed. The rule remains
+heuristic guidance; no application code, fallback policy, or gate changed.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.
