@@ -465,6 +465,7 @@ fn ForumShowcase(
     // acquire the identity of a newer request while its subtree is mounted.
     let topic_page_key = page_key;
     let reply_page_key = topic_page_key.clone();
+    let paging_selection = topic_selection.clone();
     let load_more_topics = Callback::new(move |_: ()| {
         if !scope.current()
             || topics_busy.get()
@@ -477,7 +478,7 @@ fn ForumShowcase(
         };
         let category_id = feed_category_id.clone();
         let locale = feed_locale.clone();
-        let requested_selection = topic_selection.clone();
+        let requested_selection = paging_selection.clone();
         let requested_key = topic_page_key.clone();
         set_topics_busy.set(true);
         set_topics_error.set(None);
