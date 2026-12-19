@@ -137,6 +137,16 @@ test('an empty tag selection is not an empty forum and has its own recovery link
   assert.match(feed, /href=\{clearTagHref\}/);
 });
 
+test('both read-only and personalized feeds request the card tag preview', () => {
+  const api = readFileSync(new URL('../api/forum.ts', import.meta.url), 'utf8');
+  for (const name of ['STOREFRONT_TOPICS_QUERY', 'STOREFRONT_UNREAD_TOPICS_QUERY']) {
+    const operation = api.split(`const ${name} = \``)[1]?.split('`')[0];
+    assert.match(operation ?? '', /tagTerms \{ id name \}/);
+  }
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /topic\.tagTerms\.map/);
+});
+
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {
   const id = '550e8400-e29b-41d4-a716-446655440000';
   assert.equal(normalizeForumTagId(id.toUpperCase()), id);

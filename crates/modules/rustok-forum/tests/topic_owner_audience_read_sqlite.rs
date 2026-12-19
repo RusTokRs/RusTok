@@ -1228,7 +1228,7 @@ async fn tag_filter_pages_visible_topics_and_rejects_another_selection_cursor() 
             TaxonomyTermKind::Tag,
             "forum",
             "en",
-            &["rust".into(), "other".into()],
+            &["rust", "other", "a", "b", "c", "d", "e"].map(str::to_owned),
         )
         .await
         .unwrap();
@@ -1242,12 +1242,28 @@ async fn tag_filter_pages_visible_topics_and_rejects_another_selection_cursor() 
         ).await;
     }
 
+    for term_id in terms.iter().copied().skip(2) {
+        selection_sql(
+            &fixture,
+            "INSERT INTO forum_topic_tags (id, tenant_id, topic_id, term_id, created_at) VALUES (?1, ?2, ?3, ?4, datetime(CURRENT_TIMESTAMP, '+1 minute'))",
+            vec![Uuid::new_v4().into(), fixture.tenant_id.into(), expected[0].into(), term_id.into()],
+        ).await;
+    }
+
     let filter = ListTopicsFilter {
         tag_id: Some(tag_id),
         ..list_filter(1, None)
     };
     let first = selected_owner_page(&fixture, filter.clone()).await.unwrap();
     assert_eq!(first.items[0].id, expected[0]);
+    assert_eq!(first.items[0].tag_terms.len(), 5);
+    assert!(first.items[0].tag_terms.iter().any(|tag| tag.id == tag_id));
+    assert!(
+        !first.items[0]
+            .tag_terms
+            .iter()
+            .any(|tag| tag.id == terms[1])
+    );
     let cursor = first.next_cursor.expect("second visible match");
     let second = selected_owner_page(
         &fixture,
@@ -1259,6 +1275,8 @@ async fn tag_filter_pages_visible_topics_and_rejects_another_selection_cursor() 
     .await
     .unwrap();
     assert_eq!(second.items[0].id, expected[1]);
+    assert_eq!(second.items[0].tag_terms.len(), 1);
+    assert_eq!(second.items[0].tag_terms[0].id, tag_id);
     assert!(
         second.next_cursor.is_none(),
         "hidden and differently tagged topics are not lookahead"

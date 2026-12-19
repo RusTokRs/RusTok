@@ -359,6 +359,15 @@ export function TopicFeed({
                       )}
                     </div>
 
+                    {topic.tagTerms.length > 0 && (
+                      <ul lang={locale} className="flex flex-wrap gap-1.5">
+                        {topic.tagTerms.map(({ id, name }) => (
+                          <li key={id} dir="auto" className="max-w-40 truncate rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground" title={name}>
+                            #{name}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <AuthorBadge authorId={topic.authorId} />
                   </div>
 

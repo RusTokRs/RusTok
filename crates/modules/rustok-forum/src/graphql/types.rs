@@ -108,6 +108,7 @@ pub struct GqlForumTopicListItem {
     pub metadata: Value,
     pub status: String,
     pub is_deleted: bool,
+    pub tag_terms: Vec<GqlForumTopicTag>,
     pub channel_slugs: Vec<String>,
     pub vote_score: i32,
     pub current_user_vote: Option<i32>,

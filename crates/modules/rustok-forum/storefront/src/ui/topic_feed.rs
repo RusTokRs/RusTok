@@ -41,12 +41,13 @@ pub fn ForumTopicFeed(
 
     let feed_tag = applied_selection.tag_id.map(|id| id.to_string());
     let mode = applied_selection.mode();
-    let can_reset_local_filters =
-        matches!(mode, ForumTopicFeedMode::Solved | ForumTopicFeedMode::Unread)
-            || applied_selection
-                .search
-                .as_deref()
-                .is_some_and(|query| !query.trim().is_empty());
+    let can_reset_local_filters = matches!(
+        mode,
+        ForumTopicFeedMode::Solved | ForumTopicFeedMode::Unread
+    ) || applied_selection
+        .search
+        .as_deref()
+        .is_some_and(|query| !query.trim().is_empty());
     let feed_tab = mode.query_value();
     let feed_search = applied_selection.search;
     let feed_label = t(locale.as_deref(), "forum.feed.label", "Topic feed");
@@ -162,6 +163,7 @@ pub fn ForumTopicFeed(
                         <div class="space-y-3">
                             {list.into_iter().map(|item| {
                                 let author_id = item.author_id.clone();
+                                let tag_lang = forum_storefront_content_lang(feed_locale.as_deref().unwrap_or_default());
                                 let slug_label = slug_message(
                                     feed_locale.as_deref(),
                                     "forum.topic.slug",
@@ -262,6 +264,15 @@ pub fn ForumTopicFeed(
                                                         class="mt-1 text-sm text-muted-foreground"
                                                     >{card.slug_label}</p>
                                                 </div>
+                                                {(!item.tag_terms.is_empty()).then(|| view! {
+                                                    <ul lang=tag_lang class="flex flex-wrap gap-1.5">
+                                                        {item.tag_terms.into_iter().map(|tag| view! {
+                                                            <li dir="auto" title=tag.name.clone() class="max-w-40 truncate rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground">
+                                                                {format!("#{}", tag.name)}
+                                                            </li>
+                                                        }).collect_view()}
+                                                    </ul>
+                                                })}
                                                 <ForumAuthorBadge author_id />
                                             </div>
                                             <div class="text-right">
@@ -355,7 +366,8 @@ fn ForumFilterReset(
             <button type="button" class=class on:click=move |_| on_reset.run(())>
                 {label.clone()}
             </button>
-        }.into_any(),
+        }
+        .into_any(),
     }
 }
 

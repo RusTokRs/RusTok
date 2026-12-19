@@ -23,6 +23,7 @@ export interface ForumTopicListItem {
   title: string;
   slug: string;
   status: string;
+  tagTerms: Array<{ id: string; name: string }>;
   isPinned: boolean;
   isLocked: boolean;
   replyCount: number;
@@ -160,7 +161,7 @@ const STOREFRONT_TOPICS_QUERY = `
     forumStorefrontAudienceTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) {
       nextCursor
       items {
-        id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore
+        id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore tagTerms { id name }
       }
     }
   }
@@ -172,7 +173,7 @@ const STOREFRONT_UNREAD_TOPICS_QUERY = `
       nextCursor
       items {
         id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt
-        readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread
+        readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread tagTerms { id name }
       }
     }
   }
@@ -244,7 +245,7 @@ const CREATE_REPLY_MUTATION = `
 const CREATE_TOPIC_MUTATION = `
   mutation CreateForumTopicWithQuotes($tenantId: UUID, $input: CreateForumTopicWithQuotesInput!) {
     createForumTopicWithQuotes(tenantId: $tenantId, input: $input) {
-      id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt updatedAt
+      id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt updatedAt tagTerms { id name }
     }
   }
 `;

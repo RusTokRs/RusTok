@@ -918,6 +918,14 @@ pub(super) fn map_topic_list_item(value: rustok_forum::TopicListItem) -> ForumTo
         author_id: value.author_id.map(|id| id.to_string()),
         title: value.title,
         slug: value.slug,
+        tag_terms: value
+            .tag_terms
+            .into_iter()
+            .map(|tag| crate::model::ForumTopicTag {
+                id: tag.id,
+                name: tag.name,
+            })
+            .collect(),
         status: value.status,
         is_pinned: value.is_pinned,
         is_locked: value.is_locked,
@@ -945,6 +953,15 @@ pub(super) fn map_unread_topic(
         author_id: value.topic.author_id.map(|id| id.to_string()),
         title: value.topic.title,
         slug: value.topic.slug,
+        tag_terms: value
+            .topic
+            .tag_terms
+            .into_iter()
+            .map(|tag| crate::model::ForumTopicTag {
+                id: tag.id,
+                name: tag.name,
+            })
+            .collect(),
         status: value.topic.status,
         is_pinned: value.topic.is_pinned,
         is_locked: value.topic.is_locked,
