@@ -31,8 +31,10 @@ impl ArtifactDataObjectLedgerRetentionSnapshot {
 }
 
 /// Deletes only object bytes that an owner transaction has explicitly marked
-/// unreferenced and an external retention snapshot permits. It is tenant-scoped
-/// so PostgreSQL RLS remains active during candidate discovery and completion.
+/// unreferenced and an external retention snapshot permits. The durable claim
+/// also fences namespace retention-hold admission in the database; a stale
+/// policy snapshot is not sufficient to authorize deletion. Candidate
+/// discovery and completion remain tenant-scoped.
 ///
 /// Each deletion uses the durable order required for external effects:
 ///

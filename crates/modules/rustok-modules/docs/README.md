@@ -112,7 +112,7 @@ a confirmed successful put still follows the existing owner effect protocol.
 Ambiguous writes can leave orphan bytes for offline reconciliation rather
 than risk deleting another owner's object.
 
-Private-object GC now takes a read-committed owner transaction, requires
+Private-object GC takes a read-committed owner transaction, requires
 the namespace root to exist, revalidates the candidate's owner, namespace
 and policy identity, and checks current live object references in addition
 to staging snapshot references before claiming deletion. This prevents a
@@ -120,8 +120,9 @@ premature queue row from authorizing deletion of currently referenced bytes.
 The new regression test covers a deterministic generated-key collision and
 an injected premature GC intent. Tests and PostgreSQL concurrency have
 not been executed. This is not a permanent physical-key non-reuse ledger:
-other storage paths, old keys after deletion, independent retention holds
-and interrupted private-object deletes still require stronger fencing.
+other storage paths, old keys after deletion, and interrupted private-object
+deletes still require stronger fencing. Namespace data-object holds and
+durable delete claims have their own mutual exclusion (see below).
 Published digest-addressed CAS still has no generation-conditioned delete.
 
 ### Permanent private upload key authority
@@ -2272,6 +2273,19 @@ The GraphQL retention lookup instead follows the caller's unresolved transition
 operations. Modules reads those checkpoint IDs and their active rollout holds in
 one database snapshot, using only the indexed operation keys. Shared CAS
 digests do not grant access to another tenant's rollout holds.
+
+### Data-object GC retention admission
+
+The maintenance snapshot is a scheduling filter, not deletion authority.
+Before granting a durable data-object delete claim, the database protects
+the whole namespace if it has a persisted data-object hold, including an
+elapsed hold awaiting reaping. A hold arriving after a durable delete claim
+cannot be admitted while the claim is outstanding. The PostgreSQL writers
+share a nonblocking namespace fence at read-committed isolation, and SQLite
+serializes their trigger checks in its writer. The fenced hold-side check
+reads candidate existence across tenant policies without exposing records.
+The cutover refuses conflicting persisted holds and claims rather than
+guessing which external storage effects have happened.
 
 ## Verification
 

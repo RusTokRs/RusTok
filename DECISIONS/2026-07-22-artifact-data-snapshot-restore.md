@@ -130,6 +130,15 @@ configuration changes at bucket scope. Policy readback is not proof of
 propagation, drained admitted requests, role issuance exclusion or
 privileged administrator isolation; no terminal release follows from it.
 
+The ordinary artifact-data object queue has a separate durable delete claim.
+A retention-policy snapshot may filter queued work, but cannot authorize a
+physical delete on its own. An object hold conservatively protects its
+namespace: hold admission and the durable delete claim share one database
+fence, so a persisted hold prevents the claim and an outstanding claim
+prevents a new hold from being accepted. An elapsed hold remains protective
+until it is reaped. This does not loosen any snapshot, restore, or external
+provider proof requirement.
+
 ## Consequences
 
 - Bounded export remains an operator data-transfer feature and is not a backup
