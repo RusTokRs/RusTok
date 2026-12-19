@@ -1685,6 +1685,13 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   The locked Doctor test-target compile check, scoped remediation gate
   (all-targets Clippy), and diff check passed. Tests were left to CI.
   Input main: `803f99d44c2465d4b0e5cca333547f8045c97568`.
+  CI run `50473215564` (Doctor job `155738845042`, integration
+  `f4b5b7d9`) passed 489 Doctor tests (three ignored), including all six
+  owner method controls, and the separate nine-file corpus observation.
+  The three added files had no legacy or preview hits, parse failures,
+  incomplete modeled observations, or invalid evidence. Production
+  discovery still shortlisted zero files; the new-hygiene gate was
+  skipped. No production parity or producer switch is approved.
 - [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
   results, loss-of-value, guard/reachability and branch-completeness rules.
   Preserve intentional defaults, recovery and side-effect evaluation.
