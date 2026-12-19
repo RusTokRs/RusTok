@@ -171,20 +171,17 @@ async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() 
     .await
     .unwrap();
     let now = chrono::Utc::now();
-    let policy = SnapshotArtifactDataObjectRetentionPolicy::new(
-        now,
-        HashMap::from([(
-            stored.storage_key.clone(),
-            ArtifactDataObjectRetentionRule {
-                delete_after: now,
-                legal_hold: false,
-                audit_hold: false,
-                rollback_hold: false,
-            },
-        )]),
-    );
-    let result = SeaOrmArtifactDataObjectGcService::new(database.clone(), storage.clone())
-        .sweep_tenant(scope.tenant_id, 10, &policy)
+    set_candidate_queued_at(
+        &database,
+        &stored.storage_key,
+        "2024-01-01T00:00:00.000+00:00",
+    )
+    .await;
+    let gc = SeaOrmArtifactDataObjectGcService::new(database.clone(), storage.clone());
+    let retention = gc.load_ledger_retention_snapshot().await.unwrap();
+    let mut cursor = ArtifactDataObjectGcCursor::default();
+    let result = gc
+        .sweep_tenant(scope.tenant_id, 10, &retention, &mut cursor)
         .await
         .unwrap();
     assert_eq!(result.deleted, 0);
@@ -227,8 +224,8 @@ async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() 
         .await
         .unwrap();
 
-    let result = SeaOrmArtifactDataObjectGcService::new(database.clone(), storage.clone())
-        .sweep_tenant(scope.tenant_id, 10, &policy)
+    let result = gc
+        .sweep_tenant(scope.tenant_id, 10, &retention, &mut cursor)
         .await
         .unwrap();
     assert_eq!(result.deleted, 1);
@@ -478,21 +475,23 @@ async fn object_delete_is_revisioned_idempotent_and_queues_private_bytes() {
         "queued object bytes remain until the GC claim commits"
     );
 
-    let now = chrono::Utc::now();
-    let retention = SnapshotArtifactDataObjectRetentionPolicy::new(
-        now,
-        HashMap::from([(
-            candidate_storage_key.clone(),
-            ArtifactDataObjectRetentionRule {
-                delete_after: now,
-                legal_hold: false,
-                audit_hold: false,
-                rollback_hold: false,
-            },
-        )]),
-    );
-    let gc_result = SeaOrmArtifactDataObjectGcService::new(database.clone(), storage.clone())
-        .sweep_tenant(scope.tenant_id, 10, &retention)
+    let gc = SeaOrmArtifactDataObjectGcService::new(database.clone(), storage.clone());
+    let mut cursor = ArtifactDataObjectGcCursor::default();
+    let retention = gc.load_ledger_retention_snapshot().await.unwrap();
+    let fresh = gc
+        .sweep_tenant(scope.tenant_id, 10, &retention, &mut cursor)
+        .await
+        .unwrap();
+    assert_eq!((fresh.deleted, fresh.retained), (0, 1));
+
+    set_candidate_queued_at(
+        &database,
+        &candidate_storage_key,
+        "2024-01-01T00:00:00.000+00:00",
+    )
+    .await;
+    let gc_result = gc
+        .sweep_tenant(scope.tenant_id, 10, &retention, &mut cursor)
         .await
         .expect("sweep queued object bytes");
     assert_eq!(gc_result.deleted, 1);
@@ -571,6 +570,199 @@ async fn object_delete_is_revisioned_idempotent_and_queues_private_bytes() {
             .await
             .expect("remove test storage");
     }
+}
+
+async fn set_candidate_queued_at(
+    database: &DatabaseConnection,
+    storage_key: &str,
+    queued_at: &str,
+) {
+    let update = database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_object_gc_candidates SET queued_at = ? WHERE storage_key = ?",
+            [queued_at.to_string().into(), storage_key.to_string().into()],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(update.rows_affected(), 1);
+}
+
+async fn queue_old_gc_fixture(
+    database: &DatabaseConnection,
+    storage: &StorageRuntime,
+    scope: &ArtifactDataScope,
+    candidate_id: u128,
+    storage_key: &str,
+) {
+    storage
+        .objects
+        .put(
+            &Path::from(storage_key),
+            Bytes::from_static(b"private object").into(),
+        )
+        .await
+        .unwrap();
+    let now = chrono::Utc::now();
+    queue_artifact_data_object_gc_candidate(
+        database,
+        &ControlPlaneInfrastructure::new(
+            Arc::new(CollisionClock(now)),
+            Arc::new(CollisionId(Uuid::from_u128(candidate_id))),
+        ),
+        scope,
+        storage_key,
+    )
+    .await
+    .unwrap();
+    // Exactly equal SQLite timestamps, including the zero fraction emitted by now_sql.
+    set_candidate_queued_at(database, storage_key, "2024-01-01T00:00:00.000+00:00").await;
+}
+
+#[tokio::test]
+async fn object_gc_drains_past_held_prefix_and_revisits_it_after_a_finite_round() {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    for migration in ModulesModule.migrations() {
+        migration
+            .up(&sea_orm_migration::SchemaManager::new(&db))
+            .await
+            .unwrap();
+    }
+    let tenant_id = Uuid::new_v4();
+    let held = test_scope(tenant_id, "held_module");
+    let other = test_scope(tenant_id, "other_module");
+    for scope in [&held, &other] {
+        setup_test_serving_namespace(&db, scope).await;
+    }
+    let storage = StorageRuntime::in_memory();
+    queue_old_gc_fixture(&db, &storage, &held, 1, "fixtures/held").await;
+    queue_old_gc_fixture(&db, &storage, &other, 2, "fixtures/eligible").await;
+
+    let hold_id = Uuid::new_v4();
+    let hold = crate::RetentionHoldRecord {
+        hold_id,
+        target: crate::RetentionTarget::ArtifactDataObject {
+            object_id: Uuid::new_v4(),
+            namespace_instance_id: held.namespace_instance_id,
+            state: crate::ArtifactObjectState::LogicallyDeleted,
+        },
+        kind: crate::RetentionHoldKind::LegalHold {
+            reference: "fixture".into(),
+        },
+        created_at: chrono::Utc::now(),
+    };
+    crate::RetentionHoldStore::insert_hold(&db, &hold)
+        .await
+        .unwrap();
+
+    let gc = SeaOrmArtifactDataObjectGcService::new(db.clone(), storage.clone());
+    let retention = gc.load_ledger_retention_snapshot().await.unwrap();
+    let mut cursor = ArtifactDataObjectGcCursor::default();
+    let first = gc
+        .sweep_tenant(tenant_id, 1, &retention, &mut cursor)
+        .await
+        .unwrap();
+    assert_eq!((first.retained, first.deleted), (1, 0));
+    assert!(!cursor.is_idle());
+    assert_eq!(
+        gc.sweep_tenant(Uuid::new_v4(), 1, &retention, &mut cursor)
+            .await,
+        Err(ArtifactDataError::InvalidObject)
+    );
+
+    queue_old_gc_fixture(&db, &storage, &other, 3, "fixtures/appended").await;
+    let second = gc
+        .sweep_tenant(tenant_id, 1, &retention, &mut cursor)
+        .await
+        .unwrap();
+    assert_eq!((second.retained, second.deleted), (0, 1));
+    assert!(
+        cursor.is_idle(),
+        "appends must not extend an existing round"
+    );
+    assert!(
+        storage
+            .objects
+            .head(&Path::from("fixtures/held"))
+            .await
+            .is_ok()
+    );
+    assert!(
+        storage
+            .objects
+            .head(&Path::from("fixtures/eligible"))
+            .await
+            .is_err()
+    );
+    assert!(
+        storage
+            .objects
+            .head(&Path::from("fixtures/appended"))
+            .await
+            .is_ok()
+    );
+
+    assert!(
+        crate::RetentionHoldStore::delete_hold(&db, hold_id)
+            .await
+            .unwrap()
+    );
+    let released = gc.load_ledger_retention_snapshot().await.unwrap();
+    // If a hold is admitted after the scheduling snapshot, the failed
+    // durable claim protects the bytes but cannot pin the scan position.
+    let late_hold_id = Uuid::new_v4();
+    crate::RetentionHoldStore::insert_hold(
+        &db,
+        &crate::RetentionHoldRecord {
+            hold_id: late_hold_id,
+            ..hold
+        },
+    )
+    .await
+    .unwrap();
+    let blocked = gc.sweep_tenant(tenant_id, 1, &released, &mut cursor).await;
+    assert!(matches!(blocked, Err(ArtifactDataError::Storage(message))
+        if message.contains("Data-object delete claim conflicts")));
+    assert!(
+        storage
+            .objects
+            .head(&Path::from("fixtures/held"))
+            .await
+            .is_ok()
+    );
+    let last = gc
+        .sweep_tenant(tenant_id, 1, &released, &mut cursor)
+        .await
+        .unwrap();
+    assert_eq!(last.deleted, 1);
+    assert!(cursor.is_idle());
+    assert!(
+        storage
+            .objects
+            .head(&Path::from("fixtures/appended"))
+            .await
+            .is_err()
+    );
+
+    assert!(
+        crate::RetentionHoldStore::delete_hold(&db, late_hold_id)
+            .await
+            .unwrap()
+    );
+    let released = gc.load_ledger_retention_snapshot().await.unwrap();
+    let retried = gc
+        .sweep_tenant(tenant_id, 1, &released, &mut cursor)
+        .await
+        .unwrap();
+    assert_eq!(retried.deleted, 1);
+    assert!(cursor.is_idle());
+    assert!(
+        storage
+            .objects
+            .head(&Path::from("fixtures/held"))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

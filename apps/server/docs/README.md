@@ -1025,6 +1025,11 @@ cursor; a short or empty page wraps to the first page. Discovery and retention
 snapshot failures keep the current cursor, while individual tenant failures
 do not prevent later tenants from receiving a sweep. The cursor is process-local
 and resets on restart; durable candidate rows provide restart recovery.
+Each tenant sweep uses a separate position in its candidate queue, so
+retention-held rows do not prevent later candidates from being examined. A
+round ends at its original queue tail even if new candidates arrive; after
+that, earlier candidates can be reconsidered. The host retains unfinished
+positions only for tenants it discovers in the queue.
 
 The same worker carries an installation-ID cursor for admission reverification.
 The owner returns the last row examined, including fresh rows, so the 32-candidate

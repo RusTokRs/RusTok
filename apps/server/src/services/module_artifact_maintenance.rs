@@ -1,5 +1,6 @@
 use sea_orm::DatabaseConnection;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -9,8 +10,8 @@ use uuid::Uuid;
 
 use rustok_modules::{
     AdmissionReverificationPolicyRevision, ArtifactAdmissionReverificationCommand,
-    ModuleCommandContext, ModuleControlPlane, ModuleInstallationError, ModuleInstallationScope,
-    TrustVerifier,
+    ArtifactDataObjectGcCursor, ModuleCommandContext, ModuleControlPlane, ModuleInstallationError,
+    ModuleInstallationScope, TrustVerifier,
 };
 use rustok_storage::StorageRuntime;
 use rustok_verification_transport::GrpcTrustVerifier;
@@ -221,6 +222,10 @@ pub fn spawn_module_artifact_maintenance_handle(
         // process restart starts at the first page; the durable candidate rows
         // remain authoritative and no tenant is lost when this cursor resets.
         let mut data_object_gc_tenant_cursor = None;
+        // Keep only unfinished per-tenant rounds. Moving cursors between
+        // rounds of tenant discovery also drops tenants no longer in the queue.
+        let mut data_object_gc_previous = HashMap::<Uuid, ArtifactDataObjectGcCursor>::new();
+        let mut data_object_gc_current = HashMap::new();
         // Admission reverification also scans bounded pages. Keep the last
         // examined installation ID so a persistent stale prefix or a large
         // fresh prefix cannot monopolize every maintenance pass.
@@ -340,14 +345,20 @@ pub fn spawn_module_artifact_maintenance_handle(
                                             stopped_during_page = true;
                                             break;
                                         }
-                                        match data_object_gc
-                                            .sweep_tenant_with_ledger_retention_snapshot(
+                                        let mut cursor =
+                                            data_object_gc_previous.remove(&tenant_id).unwrap_or_default();
+                                        let sweep = data_object_gc
+                                            .sweep_tenant(
                                                 tenant_id,
                                                 DATA_OBJECT_GC_CANDIDATES_PER_TENANT,
                                                 &retention,
+                                                &mut cursor,
                                             )
-                                            .await
-                                        {
+                                            .await;
+                                        if !cursor.is_idle() {
+                                            data_object_gc_current.insert(tenant_id, cursor);
+                                        }
+                                        match sweep {
                                             Ok(result) if result.deleted > 0 || result.retained > 0 => {
                                                 info!(
                                                     worker = "module_artifact_maintenance",
@@ -377,6 +388,9 @@ pub fn spawn_module_artifact_maintenance_handle(
                                     // wraps, while later tenants get a turn.
                                     if !stopped_during_page {
                                         data_object_gc_tenant_cursor = next_cursor;
+                                        if next_cursor.is_none() {
+                                            data_object_gc_previous = std::mem::take(&mut data_object_gc_current);
+                                        }
                                     }
                                 }
                                 Err(err) => {
@@ -396,6 +410,7 @@ pub fn spawn_module_artifact_maintenance_handle(
                             // Wrap on the next pass so newly queued work and
                             // previously failed/held tenants are revisited.
                             data_object_gc_tenant_cursor = None;
+                            data_object_gc_previous = std::mem::take(&mut data_object_gc_current);
                         }
                         Err(err) => {
                             // A failed discovery must retry the same page.

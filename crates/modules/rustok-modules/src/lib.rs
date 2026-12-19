@@ -385,9 +385,8 @@ pub use data::{
     ArtifactDataExportRequest, ArtifactDataExportResult, ArtifactDataIndexQuery,
     ArtifactDataMigrationCheckpointStore, ArtifactDataNamespace, ArtifactDataObject,
     ArtifactDataObjectBroker, ArtifactDataObjectContent, ArtifactDataObjectDeleteRequest,
-    ArtifactDataObjectDeleteResult, ArtifactDataObjectGcResult,
-    ArtifactDataObjectLedgerRetentionSnapshot, ArtifactDataObjectPage,
-    ArtifactDataObjectRetentionPolicy, ArtifactDataObjectRetentionRule, ArtifactDataObjectUpload,
+    ArtifactDataObjectDeleteResult, ArtifactDataObjectGcCursor, ArtifactDataObjectGcResult,
+    ArtifactDataObjectLedgerRetentionSnapshot, ArtifactDataObjectPage, ArtifactDataObjectUpload,
     ArtifactDataObjectUploadChunk, ArtifactDataObjectUploadCompleteRequest,
     ArtifactDataObjectUploadReapResult, ArtifactDataObjectUploadSession,
     ArtifactDataObjectUploadSessionRequest, ArtifactDataPage, ArtifactDataPageRequest,
@@ -403,8 +402,7 @@ pub use data::{
     SeaOrmArtifactDataObjectBroker, SeaOrmArtifactDataObjectCapabilityBroker,
     SeaOrmArtifactDataObjectCapabilityBrokerResolver, SeaOrmArtifactDataObjectGcService,
     SeaOrmArtifactDataObjectUploadService, SeaOrmArtifactDataPurgeService,
-    SeaOrmArtifactDataSchemaValidator, SnapshotArtifactDataObjectRetentionPolicy,
-    validate_artifact_data_key, validate_artifact_data_prefix,
+    SeaOrmArtifactDataSchemaValidator, validate_artifact_data_key, validate_artifact_data_prefix,
 };
 pub use data_snapshot::{
     ArtifactDataRestoreCancelRequest, ArtifactDataRestoreCancellation,

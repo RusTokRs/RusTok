@@ -2105,13 +2105,18 @@ inside its crate owner:
   an individual tenant-sweep failure does not block later tenants and is
   retried after the cursor wraps. The cursor is process-local, while candidate
   rows remain durable across restart. When a page has work, the worker loads
-  one `ArtifactDataObjectLedgerRetentionSnapshot` and
-  `sweep_tenant_with_ledger_retention_snapshot` reuses it for every tenant in
-  that page (a snapshot load failure deletes nothing). The sweep derives
-  per-object rules from the queue timestamp plus a fixed 7-day grace window
-  and retains any namespace under an active data-object hold wholesale
-  (over-retention is the safe direction while a namespace is under
-  investigation).
+  one `ArtifactDataObjectLedgerRetentionSnapshot` and reuses it in
+  `sweep_tenant` (a snapshot load failure deletes nothing). Within each
+  tenant, one bounded keyset page provides both eligibility facts and
+  candidate identities. A worker-local cursor advances in `(queued_at,
+  candidate_id)` order past retained candidates and retries failed effects
+  on the next round. Each round is bounded by the queue tail observed on its
+  first page, so new arrivals cannot indefinitely defer a return to the head.
+  The worker drops finished positions and prunes tenants no longer in the
+  queue. Restarts lose only scan positions, not durable candidates or claims.
+  Each candidate must pass the fixed 7-day grace period and namespace
+  retention check before the durable claim independently enforces the hold
+  fence and rechecks live references.
 
 - **Admission reverification.** Enabled only when
   `RUSTOK_MODULE_MAINTENANCE_VERIFICATION_ENDPOINT` (https, mTLS via the
