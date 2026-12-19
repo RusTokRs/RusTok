@@ -960,6 +960,26 @@ index-only files, generated and vendored exclusions, and unreadable
 UTF-8 returning exit 2 without a partial ranking. Neither application
 source nor CI configuration changed.
 
+#### Production rollout: batch reads of Cargo manifests from Git
+
+Input main: `526093ca5f279b25ede9ba75e2d822b04e681d44`. Source files
+already shared Git batch readers, but staged and base manifests still
+started one process per blob. Reuse a lazy batch when loading manifest
+contexts and when comparing changed manifests to the base. Current
+working-tree manifests are still read directly. Each batch is finished
+before scanning with the resulting dependency context.
+
+In an isolated 96-crate fixture, JSON was byte-identical for staged
+changes, source-only baseline comparisons, and manifest-only baseline
+comparisons. With one worker, Git tracing counted 97 to 2 `cat-file`
+processes for staged and source-only scans, and 193 to 3 for
+manifest-only scans. Three interleaved debug runs per case gave median
+staged times of 805 and 389 ms, and manifest-only times of 1,777 and
+453 ms. These are fixture observations, not a release budget. Seven
+focused tests passed, including opposite staged and working manifests
+in two crates and an invalid staged manifest that emits no partial
+report. Application sources and CI configuration were not changed.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working

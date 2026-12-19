@@ -365,6 +365,7 @@ fn load_dev_only_crates_by_manifest(
     targets: &[discovery::Target],
     manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
 ) -> Result<BTreeMap<PathBuf, BTreeSet<String>>, String> {
+    let mut reader = discovery::SourceReader::new(root);
     let mut manifests = BTreeMap::new();
     let mut absent = BTreeSet::new();
     for target in targets {
@@ -378,7 +379,7 @@ fn load_dev_only_crates_by_manifest(
                 let content = match manifest_blobs {
                     Some(tree) => tree
                         .get(&path)
-                        .map(|manifest| discovery::read(root, manifest))
+                        .map(|manifest| reader.read(manifest))
                         .transpose()?,
                     None => discovery::read_manifest(root, &path)?,
                 };
@@ -393,6 +394,7 @@ fn load_dev_only_crates_by_manifest(
             dir = current.parent();
         }
     }
+    reader.finish()?;
     Ok(manifests)
 }
 

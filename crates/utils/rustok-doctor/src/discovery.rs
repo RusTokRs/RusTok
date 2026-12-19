@@ -356,12 +356,13 @@ fn changed_manifest_dirs(
     tree: &BTreeMap<PathBuf, Target>,
     manifests: BTreeSet<PathBuf>,
 ) -> Result<BTreeSet<PathBuf>, String> {
+    let mut reader = SourceReader::new(root);
     let mut changed = BTreeSet::new();
     for path in manifests {
         let current = read_manifest(root, &path)?;
         let previous = tree
             .get(&path)
-            .map(|target| read(root, target))
+            .map(|target| reader.read(target))
             .transpose()?;
         let dev_only = |manifest: Option<&str>| {
             manifest
@@ -375,6 +376,7 @@ fn changed_manifest_dirs(
             changed.insert(parent.to_path_buf());
         }
     }
+    reader.finish()?;
     Ok(changed)
 }
 
@@ -666,17 +668,7 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
     Ok(selected.into_iter().collect())
 }
 
-pub(crate) fn read(root: &Path, target: &Target) -> Result<String, String> {
-    let bytes = if let Some(blob) = &target.blob {
-        git(root, &["cat-file", "blob", blob])?
-    } else {
-        fs::read(root.join(&target.path))
-            .map_err(|error| format!("{}: {error}", target.path.display()))?
-    };
-    String::from_utf8(bytes).map_err(|error| format!("{}: {error}", target.path.display()))
-}
-
-/// One lazy batch per scan worker. Working-tree reads never start Git.
+/// One lazy batch per reader. Working-tree reads never start Git.
 pub(crate) struct SourceReader<'a> {
     root: &'a Path,
     batch: Option<GitBlobBatch>,
@@ -688,18 +680,18 @@ impl<'a> SourceReader<'a> {
     }
 
     pub(crate) fn read(&mut self, target: &Target) -> Result<String, String> {
-        let Some(blob) = &target.blob else {
-            return read(self.root, target);
-        };
         let result = (|| {
-            if self.batch.is_none() {
-                self.batch = Some(GitBlobBatch::start(self.root)?);
-            }
-            let bytes = self
-                .batch
-                .as_mut()
-                .ok_or("missing Git batch reader")?
-                .read(blob)?;
+            let bytes = if let Some(blob) = &target.blob {
+                if self.batch.is_none() {
+                    self.batch = Some(GitBlobBatch::start(self.root)?);
+                }
+                self.batch
+                    .as_mut()
+                    .ok_or("missing Git batch reader")?
+                    .read(blob)?
+            } else {
+                fs::read(self.root.join(&target.path)).map_err(|error| error.to_string())?
+            };
             String::from_utf8(bytes).map_err(|error| error.to_string())
         })();
         result.map_err(|error| format!("{}: {error}", target.path.display()))

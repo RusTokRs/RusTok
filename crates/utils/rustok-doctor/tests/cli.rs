@@ -1149,23 +1149,53 @@ fn staged_scan_uses_index_manifests() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "--template="]);
-    fs::create_dir_all(root.join("owner/src")).unwrap();
-    fs::write(root.join("owner/src/lib.rs"), "use helper::Fixture;\n").unwrap();
-    let manifest = root.join("owner/Cargo.toml");
+    for owner in ["first", "second"] {
+        fs::create_dir_all(root.join(owner).join("src")).unwrap();
+        fs::write(
+            root.join(owner).join("src/lib.rs"),
+            "use helper::Fixture;\n",
+        )
+        .unwrap();
+    }
+    let manifests = ["first", "second"].map(|owner| root.join(owner).join("Cargo.toml"));
     let prod = "[dependencies]\nhelper = \"1\"\n";
     let dev = "[dev-dependencies]\nhelper = \"1\"\n";
-    for (staged, working_tree, expected) in [(dev, prod, 1), (prod, dev, 0)] {
-        fs::write(&manifest, staged).unwrap();
-        git(root, &["add", "owner"]);
-        fs::write(&manifest, working_tree).unwrap();
+    for (staged, working, expected_file) in [
+        ([dev, prod], [prod, dev], Some("first/src/lib.rs")),
+        ([prod, dev], [dev, prod], Some("second/src/lib.rs")),
+        ([prod, prod], [dev, dev], None),
+    ] {
+        for (path, content) in manifests.iter().zip(staged) {
+            fs::write(path, content).unwrap();
+        }
+        git(root, &["add", "--all"]);
+        for (path, content) in manifests.iter().zip(working) {
+            fs::write(path, content).unwrap();
+        }
         let output = doctor(root, &["--staged", "--strict", "--json"]);
+        let expected = i32::from(expected_file.is_some());
         assert_eq!(output.status.code(), Some(expected), "{output:?}");
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 2);
         assert_eq!(report["total_findings"], expected);
-        if expected == 1 {
+        if let Some(file) = expected_file {
             assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+            assert_eq!(report["findings"][0]["file"], file);
         }
     }
+
+    // One bad staged manifest stops the entire scan, even with a valid
+    // working-tree version and already-loaded manifests in the same batch.
+    fs::write(&manifests[1], [0xff]).unwrap();
+    git(root, &["add", "--", "second/Cargo.toml"]);
+    fs::write(&manifests[1], prod).unwrap();
+    let output = doctor(root, &["--staged", "--strict", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains(&format!(
+        "{}: invalid utf-8",
+        Path::new("second").join("Cargo.toml").display()
+    )));
 }
 
 #[test]
