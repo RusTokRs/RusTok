@@ -44,6 +44,12 @@ current stateless identity generator.
 
 **Open.** This section owns the generator work for the
 [unified FBA plan](../../docs/research/fluid-backend-architecture-unified-plan.md#native-scaffolding-and-public-contracts).
+For each operation, first define and stabilize the public contract in the
+owning module, including authority, errors, consistency and supported
+profiles. Verify that contract before changing the template. Then generate a
+new consumer, execute the operation through the selected binding without
+manual repairs, and record the two results separately in this plan. A
+pinned external package fixture is separate evidence when claiming P8.
 Use the existing planner, registration transaction and disposable matrix.
 Apply the following checks within gates 2–4 as affected contracts change.
 

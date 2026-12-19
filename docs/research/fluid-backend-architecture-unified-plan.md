@@ -88,7 +88,12 @@ Record an explicit reason for every inapplicable step.
 
 **Open, owned by xtask and the affected capability owners.** Include
 `cargo xtask scaffold` and `cargo xtask module new` in P1–P5. Start with
-the first published operation. When a provider moves to a public contract,
+the first published operation. Define and stabilize the owner contract
+before adding or changing scaffolding: document supported inputs, authority,
+errors and transaction guarantees, then verify them at the owner boundary.
+Only then migrate the template and exercise a newly generated consumer
+through the selected binding. Record owner-contract and generated-consumer
+evidence separately. When a provider moves to a public contract,
 check the templates that consume it in the same migration. Otherwise the
 next generated module can restore a dependency just removed from a migrated
 owner. Track implementation and fixture results in the
