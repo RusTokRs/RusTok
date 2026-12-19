@@ -1417,6 +1417,66 @@ fn patch_rejects_working_tree_symlinks_but_preserves_staged_blob_semantics() {
 }
 
 #[test]
+fn large_staged_patch_keeps_all_suggestions_and_is_worker_deterministic() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir(root.join("src")).unwrap();
+    let mut source = String::new();
+    for index in 0..64 {
+        source.push_str(&format!(
+            "fn example_{index}() {{ let _ = load(\"данные\").unwrap(); }}\r\n"
+        ));
+    }
+    source.push_str("// no final newline");
+    for index in 0..24 {
+        fs::write(root.join(format!("src/source {index:02}.rs")), &source).unwrap();
+    }
+    git(root, &["add", "--", "src"]);
+    let working = root.join("src/source 00.rs");
+    fs::write(&working, "fn working_only() {}\n").unwrap();
+    let run = |threads, patch| {
+        let output = doctor(
+            root,
+            &["--staged", "--threads", threads, "--patch", patch, "--json"],
+        );
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let serial = run("1", "serial.patch");
+    assert_eq!(serial, run("4", "parallel.patch"));
+    let patch = fs::read_to_string(root.join("serial.patch")).unwrap();
+    assert_eq!(
+        patch,
+        fs::read_to_string(root.join("parallel.patch")).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(&working).unwrap(),
+        "fn working_only() {}\n"
+    );
+    let report: Value = serde_json::from_slice(&serial).unwrap();
+    assert_eq!(report["scanned_files"], 24);
+    assert_eq!(report["ast_parse_failures"], json!([]));
+    let suggested = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["suggested_fix"].is_string())
+        .count();
+    assert!(suggested >= 24 * 64);
+    assert_eq!(
+        patch
+            .lines()
+            .filter(|line| line.starts_with("+// REMEDIATION"))
+            .count(),
+        suggested
+    );
+    assert_eq!(patch.matches("\\ No newline at end of file").count(), 24);
+    assert!(patch.contains("данные"));
+    git(root, &["apply", "--cached", "--check", "serial.patch"]);
+}
+
+#[test]
 fn patch_preserves_crlf_and_missing_final_newline() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

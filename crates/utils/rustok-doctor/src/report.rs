@@ -407,12 +407,20 @@ fn diff_path(prefix: &str, path: &str) -> String {
     quoted
 }
 
-pub(crate) fn patch(
+pub(crate) struct PatchPlan<'a>(Vec<PatchFile<'a>>);
+
+struct PatchFile<'a> {
+    path: &'a str,
+    source: &'a str,
+    findings: Vec<&'a Finding>,
+}
+
+pub(crate) fn prepare_patch<'a>(
     root: &Path,
-    findings: &[Finding],
-    sources: &BTreeMap<PathBuf, String>,
+    findings: &'a [Finding],
+    sources: &'a BTreeMap<PathBuf, String>,
     staged: bool,
-) -> Result<String, String> {
+) -> Result<PatchPlan<'a>, String> {
     let mut files: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
     for finding in findings
         .iter()
@@ -420,7 +428,7 @@ pub(crate) fn patch(
     {
         files.entry(&finding.file).or_default().push(finding);
     }
-    let mut patch = String::new();
+    let mut prepared = Vec::with_capacity(files.len());
     for (file, mut findings) in files {
         let path = Path::new(file);
         if path.is_absolute()
@@ -452,51 +460,73 @@ pub(crate) fn patch(
         let source = sources
             .get(path)
             .ok_or_else(|| format!("missing patch source: {file}"))?;
-        let newline = if source.contains("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        };
-        let lines: Vec<_> = source.split_inclusive('\n').collect();
-        let lacks_newline = !source.ends_with('\n');
-        let original_count = lines.len();
-        let added_count = findings.len() + 1;
-        let new_count = original_count + added_count;
-        patch.push_str(&format!(
-            "--- {}\n+++ {}\n@@ -1,{original_count} +1,{new_count} @@\n",
-            diff_path("a", file),
-            diff_path("b", file)
-        ));
-        for (index, line) in lines.iter().enumerate() {
-            if lacks_newline && index + 1 == lines.len() {
-                patch.push('-');
-                patch.push_str(line);
-                patch.push_str("\n\\ No newline at end of file\n+");
-                patch.push_str(line);
-                patch.push_str(newline);
+        findings.sort_by_key(|finding| finding.line);
+        prepared.push(PatchFile {
+            path: file,
+            source,
+            findings,
+        });
+    }
+    Ok(PatchPlan(prepared))
+}
+
+impl PatchPlan<'_> {
+    pub(crate) fn write(&self, output: &mut impl Write) -> io::Result<()> {
+        for PatchFile {
+            path,
+            source,
+            findings,
+        } in &self.0
+        {
+            let newline = if source.contains("\r\n") {
+                "\r\n"
             } else {
-                patch.push(' ');
-                patch.push_str(line);
+                "\n"
+            };
+            let lines = source.split_inclusive('\n');
+            let original_count = lines.clone().count();
+            let lacks_newline = !source.ends_with('\n');
+            let new_count = original_count + findings.len() + 1;
+            write!(
+                output,
+                "--- {}\n+++ {}\n@@ -1,{original_count} +1,{new_count} @@\n",
+                diff_path("a", path),
+                diff_path("b", path)
+            )?;
+            for (index, line) in lines.enumerate() {
+                if lacks_newline && index + 1 == original_count {
+                    write!(
+                        output,
+                        "-{line}\n\\ No newline at end of file\n+{line}{newline}"
+                    )?;
+                } else {
+                    write!(output, " {line}")?;
+                }
+            }
+            write!(output, "+{newline}")?;
+            for finding in findings {
+                write!(
+                    output,
+                    "+// REMEDIATION ({}, line {}): ",
+                    finding.pattern_id, finding.line
+                )?;
+                for (index, line) in finding
+                    .suggested_fix
+                    .as_deref()
+                    .unwrap_or("")
+                    .lines()
+                    .enumerate()
+                {
+                    if index != 0 {
+                        output.write_all(b" ")?;
+                    }
+                    output.write_all(line.as_bytes())?;
+                }
+                output.write_all(newline.as_bytes())?;
             }
         }
-        patch.push('+');
-        patch.push_str(newline);
-        findings.sort_by_key(|finding| finding.line);
-        for finding in findings {
-            let fix = finding
-                .suggested_fix
-                .as_deref()
-                .unwrap_or("")
-                .lines()
-                .collect::<Vec<_>>()
-                .join(" ");
-            patch.push_str(&format!(
-                "+// REMEDIATION ({}, line {}): {}{}",
-                finding.pattern_id, finding.line, fix, newline
-            ));
-        }
+        Ok(())
     }
-    Ok(patch)
 }
 
 pub(crate) fn annotations(

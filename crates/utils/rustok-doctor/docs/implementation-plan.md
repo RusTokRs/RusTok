@@ -674,6 +674,36 @@ one and four workers and checks every finding location. Markdown prose,
 incomplete AST reporting and failed final flush were verified separately.
 Full CI and broader D09 acceptance remain open.
 
+#### Production rollout: stream advisory patches after preflight
+
+Input main: `9c9681ccdf71d8f440fbc2cf7ccc358beb590a20`. The advisory
+patch now keeps references to the scanned source and sorted findings,
+then writes through a buffered file handle instead of building a second
+whole-source copy. It validates every patch source before opening any output,
+as before. Patch context, file ordering, path quoting, line endings and
+comment placement are unchanged. Doctor still does not apply the patch.
+
+Compared Rust 1.100.1 release binaries with `hygiene --json --patch FILE`
+using a Product path scan and a generated staged scan of 24 Rust files
+with UTF-8, LF/CRLF and files without a final newline. Both JSON and patch
+bytes matched across builds and worker counts. Git preflight accepted
+both builds' worktree patches with `git apply --check` and staged patches
+with `git apply --cached --check`. The numbers are local medians of three
+processes per build and worker count, not a release budget.
+
+| Workload | Files | Findings | Patch MiB | Workers | Peak RSS MiB before → after | Seconds before → after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Product | 319 | 163 | 2.9 | 1 | 41.0 → 37.8 | 1.709 → 1.991 |
+| Product | 319 | 163 | 2.9 | 4 | 63.4 → 60.4 | 0.751 → 0.715 |
+| Generated staged | 24 | 1536 | 7.0 | 1 | 39.5 → 31.7 | 0.188 → 0.174 |
+| Generated staged | 24 | 1536 | 7.0 | 4 | 44.7 → 36.8 | 0.153 → 0.113 |
+
+The new regression checks every staged suggestion, deterministic bytes
+across one and four workers, and unchanged working-tree contents. The
+existing scoped tests also passed for CRLF/no final newline, path rejection
+before reports, symlink versus index behavior, parallel baseline and
+empty output files. Full CI and broader D09 acceptance remain open.
+
 #### Executable report scope
 
 Input main: `3fc25e59bb93bfe083804efeff789d448ce272d4`. Default working
