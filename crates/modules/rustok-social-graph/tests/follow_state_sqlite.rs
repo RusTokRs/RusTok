@@ -5,10 +5,14 @@ use std::time::Duration;
 use rustok_api::{PortActor, PortContext, PortErrorKind};
 use rustok_core::MigrationSource;
 use rustok_social_graph::{
-    SetSocialRelationCommand, SocialGraphCommandPort, SocialGraphFollowReadPort, SocialGraphModule,
-    SocialGraphPairRequest, SocialRelationKind,
+    SetSocialRelationCommand, SocialGraphCommandPort, SocialGraphFollowBatchRequest,
+    SocialGraphFollowReadPort, SocialGraphModule, SocialGraphPairRequest,
+    SocialGraphPrivacyReadPort, SocialGraphService, SocialRelationKind,
 };
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    TransactionTrait,
+};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -105,8 +109,59 @@ async fn follow_state_read_retains_revision_for_conflict_recovery() {
     assert_eq!(mismatch.kind, PortErrorKind::Forbidden);
 }
 
+#[tokio::test]
+async fn authoritative_reads_honor_deadline_while_waiting_for_a_connection() {
+    let db = setup().await;
+    let service = SocialGraphService::new(db.clone());
+    let tenant = Uuid::new_v4();
+    let source = Uuid::new_v4();
+    let target = Uuid::new_v4();
+    let pair = SocialGraphPairRequest::new(source, target).unwrap();
+    let targets = SocialGraphFollowBatchRequest::new(source, vec![target]).unwrap();
+    let context = || user_context(tenant, source, "read").with_deadline(Duration::from_millis(30));
+    let held = db.begin().await.expect("reserve the only connection");
+
+    let (block, mute, follows, batch, state) =
+        tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(
+                SocialGraphPrivacyReadPort::blocks_between(&service, context(), pair),
+                SocialGraphPrivacyReadPort::source_mutes_target(&service, context(), pair),
+                SocialGraphPrivacyReadPort::source_follows_target(&service, context(), pair),
+                SocialGraphPrivacyReadPort::source_follows_targets(&service, context(), targets),
+                SocialGraphFollowReadPort::source_follow_state(&service, context(), pair),
+            )
+        })
+        .await
+        .expect("all owner reads must honor the shorter caller deadline");
+
+    for error in [
+        block.expect_err("blocked relation is unknown"),
+        mute.expect_err("muted relation is unknown"),
+        follows.expect_err("follow relation is unknown"),
+        batch.expect_err("follow batch is unknown"),
+        state.expect_err("revision-bearing follow state is unknown"),
+    ] {
+        assert_eq!(error.kind, PortErrorKind::Timeout);
+        assert_eq!(error.code, "port.deadline_exceeded");
+        assert!(error.retryable);
+    }
+
+    held.rollback().await.expect("release the connection");
+    let state = SocialGraphFollowReadPort::source_follow_state(
+        &service,
+        user_context(tenant, source, "retry"),
+        pair,
+    )
+    .await
+    .expect("a fresh read should acquire the released connection");
+    assert!(!state.following);
+    assert_eq!(state.revision, None);
+}
+
 async fn setup() -> DatabaseConnection {
-    let db = Database::connect("sqlite::memory:")
+    let mut options = ConnectOptions::new("sqlite::memory:");
+    options.max_connections(1);
+    let db = Database::connect(options)
         .await
         .expect("SQLite should connect");
     db.execute_unprepared(

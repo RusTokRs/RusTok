@@ -3,7 +3,7 @@ use rustok_api::{PortCallPolicy, PortContext, PortError};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::ports::{map_owner_error, parse_tenant_id, validate_source_actor};
+use crate::ports::{parse_tenant_id, validate_source_actor, with_owner_read_deadline};
 use crate::{SocialGraphPairRequest, SocialGraphService, SocialRelationKind};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -33,15 +33,16 @@ impl SocialGraphFollowReadPort for SocialGraphService {
         request.validate()?;
         validate_source_actor(&context, request.source_user_id)?;
 
-        let relation = self
-            .relation_state(
+        let relation = with_owner_read_deadline(
+            &context,
+            self.relation_state(
                 parse_tenant_id(&context)?,
                 request.source_user_id,
                 request.target_user_id,
                 SocialRelationKind::Follow,
-            )
-            .await
-            .map_err(map_owner_error)?;
+            ),
+        )
+        .await?;
 
         Ok(SocialGraphFollowState {
             target_user_id: request.target_user_id,

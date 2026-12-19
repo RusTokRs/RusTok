@@ -60,6 +60,11 @@ write-capable owner service used by GraphQL and native storefront composition.
 - `SocialGraphRelationEventMaintenancePort` owns bounded replay of authoritative facts.
 - `SocialRelationKind::{Block, Mute, Follow}` defines canonical persistence and event values.
 
+Authoritative privacy and follow-state reads bound storage work, including
+connection acquisition, by the caller's deadline. A timed-out read returns
+retryable `port.deadline_exceeded`, not a negative relation or an empty batch.
+Tenant scope, actor admission, and absent-relation semantics are unchanged.
+
 ## Command and receipt contract
 
 - Commands require a valid tenant, deadline, non-empty idempotency key, actor/source
