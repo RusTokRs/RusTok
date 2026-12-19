@@ -502,7 +502,7 @@ function TopicDetailContent({
                 {topic.title}
               </h1>
 
-              <TopicTags terms={topic.tagTerms} indexHref={indexHref} locale={topic.effectiveLocale} />
+              <TopicTags terms={topic.tagTerms} feedHref={returnHref ?? indexHref} locale={topic.effectiveLocale} />
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
                 <div className="flex items-center gap-3">

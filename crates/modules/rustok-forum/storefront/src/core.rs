@@ -742,6 +742,29 @@ mod tests {
     }
 
     #[test]
+    fn forum_tag_navigation_thread_replaces_only_the_return_tag() {
+        let index = "/ru/forum";
+        let category = "550e8400-e29b-41d4-a716-446655440000";
+        let tag = forum_query_uuid("11111111-2222-7333-8444-555555555555").unwrap();
+        let scoped = forum_storefront_feed_return_href(
+            index,
+            Some(category),
+            Some(category),
+            Some("release & notes"),
+            Some("unread"),
+        )
+        .unwrap();
+        assert_eq!(
+            forum_storefront_tag_href(&scoped, Some(tag)),
+            format!("{index}?category={category}&tag={tag}&search=release+%26+notes&tab=unread"),
+        );
+        assert_eq!(
+            forum_storefront_tag_href(index, Some(tag)),
+            format!("{index}?tag={tag}"),
+        );
+    }
+
+    #[test]
     fn composer_gates_reply_on_topic_state() {
         assert!(forum_storefront_topic_accepts_reply("open", false));
         assert!(forum_storefront_topic_accepts_reply("OPEN", false));

@@ -161,6 +161,23 @@ test('card tag links replace the tag and preserve the applied feed scope without
   assert.match(feed, /href=\{forumFeedHref\(feedHref, id, searchQuery, activeTab\)\}[\s\S]*?onClick=\{event => event\.stopPropagation\(\)\}/);
 });
 
+test('tag links in preview and standalone topics keep the original feed when known', () => {
+  const prior = '550e8400-e29b-41d4-a716-446655440000';
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const index = '/ru/modules/forum';
+  const returnHref = forumFeedReturnHref(index, { category: prior, tag: prior, search: 'release & notes', tab: 'unread' });
+  assert.equal(forumTagHref(returnHref ?? index, tag), `${index}?category=${prior}&tag=${tag}&search=release+%26+notes&tab=unread`);
+  assert.equal(forumTagHref(index, tag), `${index}?tag=${tag}`);
+  const section = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  assert.match(section, /<ThreadPanel\s+feedHref=\{forumFeedHref\(categoryHref, tagId, normalizedSearchQuery, activeTab\)\}/);
+  const preview = readFileSync(new URL('./thread-panel.tsx', import.meta.url), 'utf8');
+  assert.match(preview, /<TopicTags[^>]+feedHref=\{feedHref\}/);
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  assert.match(detail, /<TopicTags[^>]+feedHref=\{returnHref \?\? indexHref\}/);
+  const tags = readFileSync(new URL('./topic-tags.tsx', import.meta.url), 'utf8');
+  assert.match(tags, /href=\{forumTagHref\(feedHref, id\)\}/);
+});
+
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {
   const id = '550e8400-e29b-41d4-a716-446655440000';
   assert.equal(normalizeForumTagId(id.toUpperCase()), id);

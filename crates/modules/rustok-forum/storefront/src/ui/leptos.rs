@@ -426,6 +426,18 @@ fn ForumShowcase(
         )
         .unwrap_or_else(|| index_href.clone())
     });
+    let tag_feed_href = if full_topic {
+        feed_return_href
+            .clone()
+            .unwrap_or_else(|| index_href.clone())
+    } else {
+        forum_storefront_feed_href(
+            &feed_href,
+            tag_id,
+            topic_selection.search.as_deref(),
+            feed_tab,
+        )
+    };
     let search_link = if full_topic || (selected_category_id.is_some() && category_href.is_none()) {
         None
     } else {
@@ -834,6 +846,7 @@ fn ForumShowcase(
                             /> })}
                             <ForumThreadPanel
                                 full_topic
+                                tag_feed_href=tag_feed_href.clone()
                                 topic=selected_topic.clone()
                                 replies=replies_page
                                 paging_busy=replies_busy
@@ -1072,6 +1085,7 @@ fn ForumCategoryRail(
 #[component]
 fn ForumThreadPanel(
     full_topic: bool,
+    tag_feed_href: String,
     topic: Option<ForumTopicDetail>,
     replies: RwSignal<ForumReplyPage>,
     replies_total: u64,
@@ -1089,7 +1103,6 @@ fn ForumThreadPanel(
     on_load_more: Callback<ForumReplyNavigation>,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
-    let tag_index_href = route_context.module_route_base("forum");
     let locale = route_context.locale;
     let open_thread_title = t(locale.as_deref(), "forum.thread.openTitle", "Open a thread");
     let open_thread_body = t(
@@ -1310,7 +1323,7 @@ fn ForumThreadPanel(
                     <div class="flex flex-wrap gap-2">
                         {topic.tag_terms.into_iter().map(|tag| view! {
                             <a
-                                href=forum_storefront_tag_href(&tag_index_href, Some(tag.id))
+                                href=forum_storefront_tag_href(&tag_feed_href, Some(tag.id))
                                 data-forum-target-localized=""
                                 lang=content_lang.clone()
                                 dir="auto"

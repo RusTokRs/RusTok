@@ -16,7 +16,8 @@ the selected category and tag. A filtered list with no matches offers to
 clear the tag separately, leaving the other filters in place. Topic cards
 show up to five localized tag links. Selecting a tag there replaces the current
 tag while keeping the list's category, search, and tab. The topic still shows
-all of its tags.
+all of its tags. Tags inside an open topic replace the tag in the destination
+used by “Back to discussions”. A topic opened directly uses the forum-wide list.
 
 A topic opened from a filtered list carries the category, tag, search, and
 selected feed tab needed by “Back to discussions”. Unread state is resolved

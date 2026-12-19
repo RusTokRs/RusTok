@@ -32,7 +32,7 @@ continue from the retained cursor. If the owner cursor is exhausted without
 a match, the linked reply is unavailable; the topic still renders. No reply
 lookup or change to the owner transport is needed.
 
-A topic's tag chips open the forum index with `?tag=<taxonomy UUID>`.
+A topic's tag chips filter discussions with `?tag=<taxonomy UUID>`.
 Both web storefronts forward that ID on the first page and all continuations,
 including the unread feed. The Forum owner filters the existing tenant-scoped
 tag relation before pagination and still applies the current audience policy.
@@ -50,7 +50,8 @@ the selected category and tag. A filtered list with no matches offers to
 clear the tag separately, leaving the other filters in place. Topic cards
 show up to five localized tag links. Selecting a tag there replaces the current
 tag while keeping the list's category, search, and tab. The topic still shows
-all of its tags.
+all of its tags. Tags inside an open topic replace the tag in the destination
+used by “Back to discussions”. A topic opened directly uses the forum-wide list.
 
 A topic opened from a filtered list carries the category, tag, search, and
 selected feed tab needed by “Back to discussions”. Unread state is resolved
