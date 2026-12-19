@@ -103,7 +103,6 @@ async function BlogEditorialSlotData({
   publishedCategoriesOnly: boolean;
   showFeatured: boolean;
   showLatest: boolean;
-  latestTag?: string | undefined;
 }) {
   // Both story slots share the owner selection; the directory remains independent.
   if (input.section === "categories") {
@@ -114,7 +113,7 @@ async function BlogEditorialSlotData({
     tenantSlug, input.locale, showFeatured ? input.featuredPinnedOnly : null,
     showFeatured ? input.featuredSlug : null, showLatest, latestCategoryId, latestTag,
   );
-  return <BlogEditorialSection {...input} feed={feed} directory={null} latestCategoryId={latestCategoryId} />;
+  return <BlogEditorialSection {...input} feed={feed} directory={null} latestCategoryId={latestCategoryId} latestTag={latestTag} />;
 }
 
 async function BlogArchive({

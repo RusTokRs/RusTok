@@ -695,3 +695,4 @@ Blog-editorial-tagsUnavailable = Les mots-clés du blog sont temporairement indi
 Blog-editorial-rssHelp = Ajoutez l’adresse du flux à votre lecteur RSS pour recevoir les nouveaux articles.
 Blog-editorial-rssOpen = Ouvrir le flux RSS
 Blog-editorial-openArchive = Ouvrir les archives
+Blog-editorial-collectionArchive = Tous les articles de la sélection

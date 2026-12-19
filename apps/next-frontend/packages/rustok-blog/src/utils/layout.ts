@@ -72,3 +72,20 @@ export function blogEditorialCategoryHref(
     || feed.latest.some((post) => post.categoryId === categoryId);
   return matches ? blogCategoryArchiveHref(base, categoryId) : null;
 }
+
+export type BlogEditorialFilteredArchive = { href: string; kind: "category" | "collection" };
+
+/** The owner-selected latest cards confirm tagged links; the featured card does not. */
+export function blogEditorialLatestArchive(
+  base: string,
+  categoryId: string | null,
+  tag: string | undefined,
+  feed: BlogEditorialFeed | null,
+): BlogEditorialFilteredArchive | null {
+  if (tag) {
+    const confirmed = feed?.latest.some((post) => categoryId === null || post.categoryId === categoryId);
+    return confirmed ? { href: blogArchiveHref(base, { category: categoryId, tag }), kind: "collection" } : null;
+  }
+  const categoryArchive = blogEditorialCategoryHref(base, categoryId, feed);
+  return categoryArchive ? { href: categoryArchive, kind: "category" } : null;
+}

@@ -111,6 +111,7 @@ blog-editorial-empty = Здесь пока нет опубликованных �
 blog-editorial-manualUnavailable = Выбранная статья здесь недоступна.
 blog-editorial-categoryArchive = Все статьи рубрики
 blog-editorial-openArchive = Открыть архив
+blog-editorial-collectionArchive = Все статьи подборки
 blog-editorial-tagsEmpty = У опубликованных статей пока нет тегов.
 blog-editorial-tagsUnavailable = Теги блога временно недоступны.
 blog-editorial-rssHelp = Добавьте адрес ленты в приложение для чтения RSS, чтобы получать новые статьи.

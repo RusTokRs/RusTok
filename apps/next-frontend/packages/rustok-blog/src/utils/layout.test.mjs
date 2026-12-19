@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { blogArchiveHref, blogCategoryArchiveHref, blogEditorialCategoryHref, blogLayoutHref, blogSearchCategoryScope, parseBlogArticleLayout, parseBlogListingLayout } from './layout.ts';
+import { blogArchiveHref, blogCategoryArchiveHref, blogEditorialCategoryHref, blogEditorialLatestArchive, blogLayoutHref, blogSearchCategoryScope, parseBlogArticleLayout, parseBlogListingLayout } from './layout.ts';
 
 test('layout parsing accepts only layouts for the relevant page kind', () => {
   assert.equal(parseBlogListingLayout('compact'), 'compact');
@@ -62,4 +62,24 @@ test('editorial archive keeps only the confirmed category and the localized rout
   assert.equal(blogEditorialCategoryHref('/ru/stati', 'missing', feed), null);
   assert.equal(blogEditorialCategoryHref('/ru/stati', 'latest', null), null);
   assert.equal(blogEditorialCategoryHref('/ru/stati', null, feed), null);
+});
+
+
+test('latest collection archive keeps the exact tag and category on the localized route', () => {
+  const feed = { featured: { categoryId: 'featured' }, latest: [{ categoryId: 'recent' }] };
+  assert.deepEqual(blogEditorialLatestArchive('/ru/stati', null, 'rust & web', feed), {
+    href: '/ru/stati?view=archive&tag=rust+%26+web',
+    kind: 'collection',
+  });
+  assert.deepEqual(blogEditorialLatestArchive('/ru/stati', 'recent', 'rust & web', feed), {
+    href: '/ru/stati?view=archive&category=recent&tag=rust+%26+web',
+    kind: 'collection',
+  });
+  assert.equal(blogEditorialLatestArchive('/ru/stati', 'featured', 'rust', feed), null);
+  assert.equal(blogEditorialLatestArchive('/ru/stati', null, 'rust', { ...feed, latest: [] }), null);
+  assert.equal(blogEditorialLatestArchive('/ru/stati', null, 'rust', null), null);
+  assert.deepEqual(blogEditorialLatestArchive('/ru/stati', 'featured', undefined, feed), {
+    href: '/ru/stati?view=archive&category=featured',
+    kind: 'category',
+  });
 });

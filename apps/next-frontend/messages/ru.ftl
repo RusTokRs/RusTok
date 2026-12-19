@@ -701,6 +701,7 @@ Blog-editorial-categoriesUnavailable = Рубрики блога временн�
 Blog-editorial-manualUnavailable = Выбранная статья здесь недоступна.
 Blog-editorial-categoryArchive = Все статьи рубрики
 Blog-editorial-openArchive = Открыть архив
+Blog-editorial-collectionArchive = Все статьи подборки
 Blog-editorial-tagsEmpty = У опубликованных статей пока нет тегов.
 Blog-editorial-tagsUnavailable = Теги блога временно недоступны.
 Blog-editorial-rssHelp = Добавьте адрес ленты в приложение для чтения RSS, чтобы получать новые статьи.
