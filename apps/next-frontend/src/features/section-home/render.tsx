@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { BlogListingView } from "@rustok/blog-frontend";
 import { forLocale } from "@rustok/next-fluent/server";
 import { storefrontLanguageHref } from "@/shared/locale/public-path";
 import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
 import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
-import { blogIndexMetadata, renderBlogIndex } from "./blog-index";
+import { blogIndexMetadata, renderBlogIndex, type BlogArchiveView } from "./blog-index";
 import { renderForumIndex } from "./forum-index";
 import {
   admitSectionIndex, resolveSectionIndex, sectionIndexHref,
@@ -68,10 +69,18 @@ async function LanguageLinks({ locale, routes }: { locale: string; routes: Reado
   );
 }
 
-export async function renderSectionIndex(locale: string, requested: string, query: SectionQuery, legacy?: SectionIndex) {
-  const match = await admitSectionIndex(locale, requested, query, legacy);
+export async function renderSectionIndex(
+  locale: string,
+  requested: string,
+  query: SectionQuery,
+  { legacySection, blogArchiveView = BlogListingView }: {
+    legacySection?: SectionIndex;
+    blogArchiveView?: BlogArchiveView;
+  } = {},
+) {
+  const match = await admitSectionIndex(locale, requested, query, legacySection);
   const links = <LanguageLinks locale={locale} routes={match.routes} />;
   return match.section === "blog"
-    ? renderBlogIndex(locale, match.canonical, query, links)
+    ? renderBlogIndex(locale, match.canonical, query, blogArchiveView, links)
     : renderForumIndex(locale, query, links);
 }

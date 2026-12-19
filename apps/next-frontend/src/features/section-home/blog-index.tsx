@@ -25,7 +25,7 @@ import {
   fetchBlogCategoryDirectory,
   fetchBlogEditorialFeed,
   fetchBlogTags,
-  BlogListingView,
+  type BlogListingView,
   BlogEditorialSearch,
   BlogEditorialArchive,
   BlogEditorialRss,
@@ -40,6 +40,8 @@ import {
 } from "@rustok/blog-frontend";
 
 import { sectionIndexHref, type SectionQuery } from "./routes";
+
+export type BlogArchiveView = typeof BlogListingView;
 
 export async function blogIndexMetadata(locale: string, segment: string, routes: ReadonlyMap<string, string>): Promise<Metadata> {
   const isRu = locale === "ru";
@@ -117,12 +119,13 @@ async function BlogEditorialSlotData({
 }
 
 async function BlogArchive({
-  locale, indexHref, query, languageLinks,
+  locale, indexHref, query, languageLinks, view: View,
 }: {
   locale: string;
   indexHref: string;
   query: SectionQuery;
   languageLinks?: React.ReactNode;
+  view: BlogArchiveView;
 }) {
   const layout = parseBlogListingLayout(query.layout);
   const tenantSlug = getStorefrontTenantSlug();
@@ -233,7 +236,7 @@ async function BlogArchive({
   }
 
   return (
-    <BlogListingView
+    <View
       locale={locale}
       indexHref={indexHref}
       languageLinks={languageLinks}
@@ -255,12 +258,18 @@ async function BlogArchive({
   );
 }
 
-export async function renderBlogIndex(locale: string, segment: string, query: SectionQuery, languageLinks?: React.ReactNode) {
+export async function renderBlogIndex(
+  locale: string,
+  segment: string,
+  query: SectionQuery,
+  archiveView: BlogArchiveView,
+  languageLinks?: React.ReactNode,
+) {
   const indexHref = sectionIndexHref(locale, segment);
   const isBaseView = !["q", "search", "tag", "category", "after", "page", "view", "layout"]
     .some((key) => Object.hasOwn(query, key));
 
-  const archive = <BlogArchive locale={locale} indexHref={indexHref} query={query}
+  const archive = <BlogArchive locale={locale} indexHref={indexHref} query={query} view={archiveView}
     languageLinks={isBaseView ? undefined : languageLinks} />;
   if (!isBaseView) return archive;
 

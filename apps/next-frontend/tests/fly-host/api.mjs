@@ -62,6 +62,11 @@ const html = `<section data-testid="real-landing">
   <div id="panel" data-fly-target-id="panel" data-testid="real-panel">Panel</div>
   <button type="button" data-testid="real-buy" data-fly-action='${action}'>Buy</button>
 </section>`;
+const blogHome = `<section data-testid="published-blog-home">
+  <h1>Published Blog smoke homepage</h1>
+  <div data-rustok-blog-editorial="archive-v1"
+    data-rustok-blog-archive-label="Browse the smoke archive"></div>
+</section>`;
 
 function send(res, status, data) {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -83,8 +88,23 @@ createServer(async (req, res) => {
   const op = /\b(?:query|mutation)\s+(\w+)/.exec(payload.query ?? '')?.[1] ?? 'unknown';
   requests.push({ op, variables: payload.variables ?? null, tenant: req.headers['x-tenant-slug'] ?? null });
   if (op === 'EnabledModules') {
-    return send(res, 200, { data: { enabledModules: ['pages', 'cart', 'product', 'commerce'] } });
+    return send(res, 200, { data: { storefrontEnabledModules: ['pages', 'cart', 'product', 'commerce', 'blog'] } });
   }
+  if (op === 'StorefrontHomepageWebRoutes') {
+    return send(res, 200, { data: { storefrontHomepageWebRoutes: {
+      defaultBlogSegment: 'blog', defaultForumSegment: 'forum',
+      routes: [{ locale: 'en', blogSegment: 'blog', forumSegment: null }],
+    } } });
+  }
+  if (op === 'StorefrontSectionHome') {
+    const home = payload.variables?.section === 'BLOG'
+      ? { locale: 'en', html: blogHome, css: '', artifactHash: 'fake-blog-hash' }
+      : null;
+    return send(res, 200, { data: { storefrontSectionHome: home } });
+  }
+  if (op === 'BlogCategories') return send(res, 200, { data: { blogCategories: { items: [], total: 0 } } });
+  if (op === 'BlogTags') return send(res, 200, { data: { blogTags: { items: [], total: 0 } } });
+  if (op === 'PublishedPosts') return send(res, 200, { data: { posts: { items: [], nextCursor: null } } });
   if (op === 'StorefrontPage') {
     return send(res, 200, { data: { selectedPage: {
       id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', version: 1, status: 'published', effectiveLocale: 'en',

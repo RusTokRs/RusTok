@@ -5,5 +5,7 @@ export async function generateMetadata({ params }: IndexProps) {
 }
 
 export default async function Page({ params, searchParams }: IndexProps) {
-  return renderSectionIndex((await params).locale, "modules/forum", await searchParams, "forum");
+  return renderSectionIndex((await params).locale, "modules/forum", await searchParams, {
+    legacySection: "forum",
+  });
 }
