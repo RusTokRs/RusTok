@@ -1,3 +1,5 @@
+use std::{future::Future, time::Duration};
+
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::Error;
@@ -52,8 +54,8 @@ impl SearchQueryPort for PgSearchEngine {
         }
         request.tenant_id = Some(context_tenant_id);
         request.locale.get_or_insert_with(|| context.locale.clone());
-        self.search(request)
-            .await
+        within_read_deadline(&context, self.search(request))
+            .await?
             .map_err(search_error_to_port_error)
     }
 }
@@ -99,9 +101,28 @@ impl SearchSuggestionPort for PgSearchEngine {
         }
         request.tenant_id = context_tenant_id;
         request.locale.get_or_insert_with(|| context.locale.clone());
-        SearchSuggestionService::suggestions(self.connection(), request)
-            .await
-            .map_err(search_error_to_port_error)
+        within_read_deadline(
+            &context,
+            SearchSuggestionService::suggestions(self.connection(), request),
+        )
+        .await?
+        .map_err(search_error_to_port_error)
+    }
+}
+
+// The read policy requires a positive budget before either provider is invoked.
+async fn within_read_deadline<T>(
+    context: &PortContext,
+    read: impl Future<Output = T>,
+) -> Result<T, PortError> {
+    let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
+    let started = tokio::time::Instant::now();
+    match tokio::time::timeout(budget, read).await {
+        Ok(result) if started.elapsed() < budget => Ok(result),
+        _ => Err(PortError::timeout(
+            "port.deadline_exceeded",
+            "Search read exceeded the caller's deadline budget",
+        )),
     }
 }
 

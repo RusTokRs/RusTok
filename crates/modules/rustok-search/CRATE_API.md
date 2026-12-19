@@ -71,6 +71,7 @@
 
 ### Domain Invariants
 - Strict tenant isolation: Search requests cannot cross tenant boundaries; requests with nil or mismatched tenant IDs are rejected with `PortError::validation` or `PortError::forbidden`.
+- Both raw embedded read ports require a positive caller budget and enforce it across provider work, including waiting for a database connection. Expiry returns retryable `port.deadline_exceeded` with no partial result; this does not change storefront admission or imply server-side SQL cancellation.
 - Channel authority: Storefront searches must validate channel eligibility through `TrustedStorefrontChannel`.
 - Safe projection ingestion: Documents are idempotently ingested and updated through projection sources without data corruption on event replay.
 - Declared corpus: every source module is declared exactly once as `SearchAudienceClass::Public` or `SearchAudienceClass::Gated`; duplicate declarations are rejected and an undeclared module is never publicly discoverable.
