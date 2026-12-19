@@ -2764,8 +2764,7 @@ impl CommerceQuery {
                 event_bus.clone(),
             );
         let product = product_read_runtime
-            .read_port()
-            .read_storefront_product_projection(
+            .read_storefront_detail(
                 port_context.clone(),
                 rustok_product::StorefrontProductProjectionRequest {
                     subject,

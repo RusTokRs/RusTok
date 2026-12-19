@@ -1897,6 +1897,19 @@ distinct from a missing provider or incomplete reply. Do not query another
 owner's tables, add per-SKU RPC fanout, or change reservation/write behavior
 to make this read pass. Recheck the purchaser-facing step in both modes.
 
+The Inventory batch owner was then checked with a real separate Product
+identity provider and an isolated PostgreSQL Inventory database that did
+not contain either Product table. It returned 5 for the admitted SKU and
+refused an unknown SKU. Focused Inventory tests verified channel-specific
+quantities and a confirmed zero separately from incomplete scope.
+
+The buyer detail composition now selects this stock capability for an
+external Product at the host. Native Leptos, the storefront GraphQL detail
+used by Next, and Commerce REST detail use the same composed read.
+Owner DTO reads, the price quote, checkout, and reservation writes keep
+their existing paths. A missing stock capability fails the buyer detail
+rather than inventing zero. The new mounted-route evidence remains open.
+
 ## Open results
 
 1. Run the source guard before separate-process execution:

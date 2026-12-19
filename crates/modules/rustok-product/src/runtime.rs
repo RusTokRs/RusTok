@@ -90,6 +90,17 @@ impl ProductCatalogReadProfile {
     }
 }
 
+/// Buyer detail hydration selected by the host. This does not change owner
+/// identity reads, pricing quotes, checkout, or other catalog operations.
+#[async_trait::async_trait]
+pub trait ProductStorefrontStockHydrator: Send + Sync {
+    async fn hydrate_storefront_stock(
+        &self,
+        context: PortContext,
+        product: &mut crate::dto::ProductResponse,
+    ) -> Result<(), PortError>;
+}
+
 /// Canonical host-composed Product catalog read capability.
 ///
 /// Consumers receive this wrapper rather than constructing `CatalogService` directly. A host can
@@ -108,6 +119,7 @@ pub struct ProductCatalogReadRuntime {
     storefront_category_read_port:
         Option<Arc<dyn rustok_product_ports::ProductStorefrontCategoryReadPort>>,
     attached_values_read_port: Option<Arc<dyn ProductAttachedValuesReadPort>>,
+    storefront_stock: Option<Arc<dyn ProductStorefrontStockHydrator>>,
     profile: ProductCatalogReadProfile,
 }
 
@@ -126,6 +138,7 @@ impl ProductCatalogReadRuntime {
             storefront_tag_read_port: None,
             storefront_category_read_port: None,
             attached_values_read_port: None,
+            storefront_stock: None,
             profile,
         }
     }
@@ -256,6 +269,67 @@ impl ProductCatalogReadRuntime {
 
     pub fn read_port(&self) -> Arc<dyn ProductCatalogReadPort> {
         self.read_port.clone()
+    }
+
+    pub fn with_storefront_stock_hydrator(
+        mut self,
+        stock: Arc<dyn ProductStorefrontStockHydrator>,
+    ) -> Self {
+        self.storefront_stock = Some(stock);
+        self
+    }
+
+    /// The displayed buyer detail requires verified stock, while other consumers
+    /// can still read the selected Product authority without depending on Inventory.
+    pub async fn read_storefront_detail(
+        &self,
+        mut context: PortContext,
+        request: crate::StorefrontProductProjectionRequest,
+    ) -> Result<Option<crate::dto::ProductResponse>, PortError> {
+        if self.profile == ProductCatalogReadProfile::EmbeddedNative {
+            return self.read_port.read_storefront_product_projection(context, request).await;
+        }
+        context.require_policy(rustok_api::PortCallPolicy::read())?;
+        let missing_stock = || PortError::unavailable(
+            "product.storefront_stock_unavailable", "Product storefront stock is temporarily unavailable",
+        );
+        let tenant_id = context.tenant_id.parse::<uuid::Uuid>().ok()
+            .filter(|id| !id.is_nil())
+            .ok_or_else(missing_stock)?;
+        if request.public_channel_slug != context.channel {
+            return Err(PortError::validation(
+                "product.storefront_detail_channel_invalid", "Product storefront channel does not match the admitted request",
+            ));
+        }
+        let expected = match &request.subject {
+            crate::StorefrontProductProjectionSubject::ProductId { product_id } => Some(*product_id),
+            crate::StorefrontProductProjectionSubject::Handle { .. } => None,
+        };
+        let budget = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default().min(30_000));
+        let started = std::time::Instant::now();
+        tokio::time::timeout(budget, async {
+            context.deadline_ms = Some(budget.as_millis() as u64);
+            let Some(mut product) = self.read_port
+                .read_storefront_product_projection(context.clone(), request).await? else {
+                return Ok(None);
+            };
+            if product.id.is_nil() || expected.is_some_and(|expected| expected != product.id)
+                || product.tenant_id != tenant_id || product.status != crate::dto::ProductStatus::Active
+                || product.published_at.is_none()
+                || product.variants.iter().any(|sku| sku.product_id != product.id)
+            {
+                return Err(missing_stock());
+            }
+            if !product.variants.is_empty() {
+                let stock = self.storefront_stock.as_ref().ok_or_else(missing_stock)?;
+                context.deadline_ms = Some(budget.saturating_sub(started.elapsed()).as_millis() as u64);
+                context.require_policy(rustok_api::PortCallPolicy::read())?;
+                stock.hydrate_storefront_stock(context, &mut product).await?;
+            }
+            Ok(Some(product))
+        }).await.map_err(|_| PortError::timeout(
+            "product.storefront_detail_deadline", "Product storefront detail deadline elapsed",
+        ))?
     }
 
     /// Search must read the same owner service and collaborators selected for Product.

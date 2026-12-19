@@ -8,7 +8,7 @@ use rustok_inventory_ports::{
 };
 use rustok_product::{ProductVariantIdentitiesRequest, ProductVariantIdentityReadPort};
 use sea_orm::{
-    AccessMode, ConnectionTrait, DatabaseConnection, DbBackend, IsolationLevel, TransactionTrait,
+    AccessMode, DatabaseConnection, DbBackend, IsolationLevel, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -163,7 +163,7 @@ mod tests {
     use super::*;
     use rustok_api::{PortActor, PortErrorKind};
     use rustok_product::{ProductVariantIdentityListRequest, ProductVariantIdentitySnapshot};
-    use sea_orm::{Database, Statement};
+    use sea_orm::{ConnectionTrait, Database, Statement};
 
     const TENANT: Uuid = Uuid::from_u128(1);
     const PRODUCT: Uuid = Uuid::from_u128(2);

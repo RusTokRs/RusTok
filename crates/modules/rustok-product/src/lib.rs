@@ -140,7 +140,7 @@ pub use public_error::{ProductPublicError, map_product_public_error};
 pub use runtime::{
     ProductCatalogCommandProfile, ProductCatalogCommandRuntime, ProductCatalogReadProfile,
     ProductCatalogReadRuntime, ProductStorefrontCatalogListPort,
-    ProductStorefrontCatalogListRuntime,
+    ProductStorefrontCatalogListRuntime, ProductStorefrontStockHydrator,
 };
 #[cfg(feature = "server")]
 pub use rustok_product_ports::{

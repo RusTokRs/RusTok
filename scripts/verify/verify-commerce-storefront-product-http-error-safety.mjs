@@ -131,8 +131,8 @@ forbidText(detailHandler, 'product_id = %id', 'bounded mounted detail diagnostic
 
 for (const [value, label] of [
   ['ensure_storefront_channel_enabled(&runtime, &request_context).await?;', 'detail channel guard'],
-  ['runtime\n        .product_catalog_read_port()', 'detail host-selected Product read port'],
-  ['.read_storefront_product_projection(', 'detail owner read'],
+  ['runtime\n        .product_catalog_read_runtime()', 'detail host-selected Product read port'],
+  ['.read_storefront_detail(', 'detail owner read'],
   ['StorefrontProductProjectionSubject::ProductId { product_id: id }', 'detail Product identity'],
   ['locale: Some(request_context.locale.clone())', 'detail requested locale'],
   ['fallback_locale: Some(tenant.default_locale.clone())', 'detail fallback locale'],
@@ -152,7 +152,7 @@ for (const [value, label] of [
   ['product::Column::PublishedAt.is_not_null()', 'owner published filter'],
   ['product_channel_visibility_condition(', 'owner SQL channel visibility'],
   ['let total = query.clone().count(db).await?;', 'owner visible total'],
-  ['.checked_mul(per_page)', 'owner checked pagination offset'],
+  ['catalog_page_offset(page, per_page)?', 'owner checked pagination offset'],
   ['.offset(offset)', 'owner pagination offset'],
   ['.limit(per_page)', 'owner pagination limit'],
   ['.unwrap_or_default()', 'owner empty missing translation'],
@@ -166,7 +166,7 @@ if (!/\.load_product_tag_map\(\s*tenant_id,\s*&products,\s*locale,\s*Some\(fallb
 for (const [value, label] of [
   ['async fn read_storefront_product_projection(', 'Product detail owner capability'],
   ['StorefrontProductProjectionSubject::ProductId { product_id }', 'Product detail owner subject'],
-  ['get_published_product_by_id_with_locale_fallback(', 'Product published detail implementation'],
+  ['get_published_product_by_id_with_locale_fallback_in_context(', 'Product published detail implementation'],
 ]) requireText(productPorts, value, label);
 for (const [value, label] of [
   ['product.status != entities::product::ProductStatus::Active', 'detail active visibility'],
@@ -175,6 +175,7 @@ for (const [value, label] of [
   ['apply_public_channel_inventory_to_product(', 'detail public inventory'],
 ]) requireText(productQueries, value, label);
 
+requireText(productQueries, '.checked_mul(per_page)', 'owner checked pagination arithmetic');
 requireText(controller, 'pub async fn list_regions(', 'mounted region handler');
 requireText(controller, 'pub async fn list_shipping_options(', 'mounted shipping-options handler');
 forbidText(router, 'mod products_legacy', 'obsolete Product controller');

@@ -87,6 +87,10 @@ pub use product_inventory_port::{
 };
 #[cfg(feature = "server")]
 pub use services::public_channel::in_process_storefront_stock_read_port;
+#[cfg(feature = "server")]
+pub use rustok_inventory_ports::{
+    STOREFRONT_STOCK_READ_CLAIM, StorefrontStockReadPort, StorefrontStockRequest,
+};
 
 #[cfg(feature = "server")]
 pub use services::{

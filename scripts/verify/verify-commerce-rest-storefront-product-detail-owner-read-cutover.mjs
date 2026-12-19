@@ -74,8 +74,8 @@ for (const [value, label] of [
 ]) requireText(storeRouter, value, label);
 
 for (const [value, label] of [
-  ['runtime\n        .product_catalog_read_port()', 'host-selected Product read port'],
-  ['.read_storefront_product_projection(', 'owner storefront detail call'],
+  ['runtime\n        .product_catalog_read_runtime()', 'host-selected Product read port'],
+  ['.read_storefront_detail(', 'owner storefront detail call'],
   ['StorefrontProductProjectionRequest {', 'typed owner detail request'],
   ['StorefrontProductProjectionSubject::ProductId { product_id: id }', 'typed Product subject'],
   ['locale: Some(request_context.locale.clone())', 'requested locale forwarding'],
@@ -131,7 +131,7 @@ for (const [value, label] of [
   ['async fn read_storefront_product_projection(', 'Product owner storefront detail capability'],
   ['.require_policy(PortCallPolicy::read())', 'Product read admission'],
   ['StorefrontProductProjectionSubject::ProductId { product_id }', 'Product owner product-id dispatch'],
-  ['get_published_product_by_id_with_locale_fallback(', 'Product owner published detail implementation'],
+  ['get_published_product_by_id_with_locale_fallback_in_context(', 'Product owner published detail implementation'],
 ]) requireText(productPorts, value, label);
 
 for (const [value, label] of [

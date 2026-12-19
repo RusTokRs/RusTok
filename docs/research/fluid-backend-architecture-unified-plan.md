@@ -13,7 +13,8 @@ This is the **single current FBA implementation plan**. It sequences the
 [architecture vision](../architecture/overview.md#contract-first-fluid-architecture).
 The [embedded-first focus](#24-active-embedded-first-foundation-plan-2026-h2)
 still governs deployment. Owner plans and the [readiness board](../modules/registry.md#ffafba-readiness-board-module-owned-ui)
-record delivery. The stages below coordinate work across them.
+record delivery. Use the [module migration table](#public-contract-migration-by-module)
+to find an owner, its dependencies and the next check.
 
 ## Contract-first delivery
 
@@ -70,6 +71,213 @@ every step. Existing bounded work can provide evidence for several rows.
 | P7 · Client integration | P5 and the relevant P6 surface | [FFA and client owners](../UI/module-package-architecture.md) prove mounted routes, actions, denial and locale parity for supported hosts. Display selected and observed topology separately. |
 | P8 · Independent package | Required P3–P7 cases for one named profile | Build from a separate repository using released or pinned public inputs. Use [the external procedure](../backend/module-backend-verification.md#external-contract-evidence) to close M9.6 for Index or the corresponding owner case. No inherited claims across profiles. |
 | P9 · Package catalog | P8, Modules and operators | Verify immutable publisher and release lineage, dependency resolution, selective download, update, trust withdrawal, recovery and bounded catalog costs. Retain only selected dependencies in the runtime. |
+
+### Public contract migration by module
+
+**Inventory at `1872bae6c1` on 2026-12-19.** All 69 native module packages
+have a row. The [stock composition](../../modules.toml) selects 59 of them.
+[Digital Case](../../modules.digital-case.toml) adds two distinct owners to
+the inventory and [Marketplace](../../modules.marketplace.toml) adds seven.
+Security has a package manifest outside these selections. Each profile is
+evaluated separately. The union is an inventory, never a deployment recipe.
+
+Review every actual cross-owner operation, including Core services,
+optional modules, event-only integrations and consumers without published
+operations of their own. Keep private helpers and storage with their owner.
+Publish an operation when there is a consumer. Use the existing
+[Distribution queue](../modules/module-presets-plan.md#89-distribution-owner-port-migration)
+for sequencing and binding results. This table locates work across owners.
+It does not change delivery order, module selection or FBA readiness.
+
+| Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stock Core | 13 | 6 | 0 | 1 | 5 |
+| Stock Optional | 46 | 15 | 43 | 41 | 58 |
+| Additional profile owners | 9 | 0 | 17 | 1 | 13 |
+| Outside reviewed profiles | 1 | 0 | 1 | 1 | 0 |
+| **Total** | **69** | **21** | **61** | **44** | **76** |
+
+Jump to [Core](#stock-core), [Optional](#stock-optional),
+[Digital Case](#digital-case), [Marketplace](#marketplace),
+[unselected packages](#outside-reviewed-profiles) or [progress measures](#how-to-measure-progress).
+
+**Reading a row.** The module links to its implementation plan. A
+`ports` link opens its own nested contract package manifest. The
+example links to a source declaration or owner documentation. It can be
+a provider, consumer adapter or candidate for publication. Check its
+audience and actual caller before promising support. The last column is
+work to verify. For example, a Search source declaration still needs
+registration, delivery and authorized serving evidence.
+
+- **Requires** lists the package's `[dependencies]` in `rustok-module.toml`.
+  Check the selected composition separately. For example,
+  [DigiSeller](../../crates/modules/rustok-digiseller-connector/rustok-module.toml)
+  requires Digital Keys at package level.
+- **Imports** lists foreign owners by slug. **P** means a dependency on
+  their nested ports package. **R** means a dependency on their root
+  package. A dash means no declaration in that column. Injected ports,
+  shared libraries, callbacks, Events, SQL and host bindings can still
+  connect those owners. Trace them through the consumer.
+- **Review status** describes the example or pending check. *Review* has
+  a source reference and needs a consumer trace here. *Queued* points to
+  [open binding work](../modules/module-presets-plan.md#migration-queue).
+  *Pilot* and *Native tests* link to historical results for that scope.
+  *Unselected* requires a profile decision. See the owner plans and
+  [readiness board](../modules/registry.md#ffafba-readiness-board-module-owned-ui)
+  for existing results beyond these examples. No row certifies a whole module.
+
+#### Stock Core
+
+| Module and plan | Example boundary | Requires | Imports | Review status | Next check |
+| --- | --- | --- | --- | --- | --- |
+| [`modules`](../../crates/modules/rustok-modules/docs/implementation-plan.md) | [Module lifecycle](../../crates/modules/rustok-modules/docs/README.md) | — | **R** events | Queued | Verify Blog write admission against a concurrent tenant disable. |
+| [`auth`](../../crates/modules/rustok-auth/docs/implementation-plan.md) | [`AccessActivationPort`](../../crates/modules/rustok-auth/src/access_activation.rs) | — | **R** flex | Queued | Recheck credentials for a scheduled Blog write after revocation. |
+| [`cache`](../../crates/modules/rustok-cache/docs/implementation-plan.md) [ports](../../crates/modules/rustok-cache/ports/Cargo.toml) | [`CacheBackend`](../../crates/modules/rustok-cache/ports/src/lib.rs) | — | — | Review | Verify tenant isolation and refusal of unsupported atomic operations. |
+| [`channel`](../../crates/modules/rustok-channel/docs/implementation-plan.md) [ports](../../crates/modules/rustok-channel/ports/Cargo.toml) | [`ChannelShopRoutesReadPort`](../../crates/modules/rustok-channel/ports/src/shop_routes.rs) | — | — | Queued | Check channel and locale admission before Index selection. |
+| [`email`](../../crates/modules/rustok-email/docs/implementation-plan.md) [ports](../../crates/modules/rustok-email/ports/Cargo.toml) | [`EmailDeliveryPort`](../../crates/modules/rustok-email/ports/src/lib.rs) | — | — | Review | Trace a Forms delivery and reconcile an uncertain send before retry. |
+| [`index`](../../crates/modules/rustok-index/docs/implementation-plan.md) [ports](../../crates/modules/rustok-index/ports/Cargo.toml) | [`IndexSource`](../../crates/modules/rustok-index/ports/src/source.rs) | — | — | [Native tests](../../crates/modules/rustok-index/docs/implementation-plan.md#public-index-and-query-graph-contracts) | Verify Query Graph admission and live visibility with an independent supplier under M9.6. |
+| [`search`](../../crates/modules/rustok-search/docs/implementation-plan.md) [ports](../../crates/modules/rustok-search/ports/Cargo.toml) | [`SearchProjectionSource`](../../crates/modules/rustok-search/ports/src/embedded.rs) | — | **P** channel | Review | Trace Events to reindexing. Verify storefront audience before results, counts and suggestions. |
+| [`outbox`](../../crates/modules/rustok-outbox/docs/implementation-plan.md) | [`OutboxRelayPort`](../../crates/modules/rustok-outbox/src/ports.rs) | — | — | Review | Reconcile an interrupted relay and duplicate delivery by event identity. |
+| [`events`](../../crates/modules/rustok-events-module/docs/implementation-plan.md) | [`DatabaseEventWriter`](../../crates/modules/rustok-events-module/src/publisher.rs) | — | **R** iggy_connector, outbox | Review | Test committed delivery in outbox and iggy separately, including restart. |
+| [`iggy_connector`](../../crates/modules/rustok-iggy-connector/docs/implementation-plan.md) | [`IggyConnectorControl`](../../crates/modules/rustok-iggy-connector/src/control.rs) | — | — | Review | Reject an acknowledgement outside its connection and subscription scope. |
+| [`tenant`](../../crates/modules/rustok-tenant/docs/implementation-plan.md) | [`TenantLocalePolicyPort`](../../crates/modules/rustok-tenant/src/ports.rs) | — | — | Review | Check fallback against the effective tenant and refuse a foreign tenant. |
+| [`rbac`](../../crates/modules/rustok-rbac/docs/implementation-plan.md) [ports](../../crates/modules/rustok-rbac/ports/Cargo.toml) | [`NativePermissionDecisionPort`](../../crates/modules/rustok-rbac/ports/src/native_decision.rs) | — | — | Queued | Revoke a registered grant and repeat the protected operation. |
+| [`translation`](../../crates/modules/rustok-translation/docs/implementation-plan.md) | [`MachineTranslationPort`](../../crates/modules/rustok-translation/src/machine.rs) | — | **R** tenant | Review | Disable the provider and preserve human translations and owner approval. |
+
+#### Stock Optional
+
+| Module and plan | Example boundary | Requires | Imports | Review status | Next check |
+| --- | --- | --- | --- | --- | --- |
+| [`accounting`](../../crates/modules/rustok-accounting/docs/implementation-plan.md) [ports](../../crates/modules/rustok-accounting/ports/Cargo.toml) | [`AccountingDocumentPostingPort`](../../crates/modules/rustok-accounting/ports/src/lib.rs) | — | — | [Pilot](#first-command-through-the-selected-provider) | Pilot covers posting and repeat delivery. Check journal disclosure separately. |
+| [`ai`](../../crates/modules/rustok-ai/docs/implementation-plan.md) | [`AiStructuredTaskPort`](../../crates/modules/rustok-ai/src/ports.rs) | — | **R** alloy | Queued | Recheck integration settings and authority before model calls and owner writes. |
+| [`alloy`](../../crates/modules/alloy/docs/implementation-plan.md) | [`AlloyPublishedRhaiSourceProvider`](../../crates/modules/alloy/src/runner/import.rs) | — | **R** modules | Review | Verify only approved revisions run under current grants. |
+| [`billing`](../../crates/modules/rustok-billing/docs/implementation-plan.md) | [`BillingSearchProjectionSource`](../../crates/modules/rustok-billing/src/integrations/mod.rs) | — | **P** search | Review | Trace authorized billing projection and deletion. Check event publication. |
+| [`blog`](../../crates/modules/rustok-blog/docs/implementation-plan.md) [ports](../../crates/modules/rustok-blog/ports/Cargo.toml) | [`BlogEditorialDraftPort`](../../crates/modules/rustok-blog/ports/src/editorial_draft.rs) | channel, content, events, taxonomy | **P** channel, newsletter, profiles, search / **R** channel, comments, content, reactions | Queued | Verify an AI draft retry and scheduled publication after tenant disable. |
+| [`brand`](../../crates/modules/rustok-brand/docs/implementation-plan.md) | [`BrandReadPort`](../../crates/modules/rustok-brand/src/ports/brand.rs) | product | **P** media | Review | Check scoped brand reads when a Media asset is unavailable. |
+| [`calendar`](../../crates/modules/rustok-calendar/docs/implementation-plan.md) | [`CalendarSearchProjectionSource`](../../crates/modules/rustok-calendar/src/integrations/mod.rs) | — | **P** search | Review | Check appointment visibility after rescheduling and removal. |
+| [`calls`](../../crates/modules/rustok-calls/docs/implementation-plan.md) | [`CallsSearchProjectionSource`](../../crates/modules/rustok-calls/src/integrations/mod.rs) | — | **P** search | Review | Check revoked membership excludes private call metadata from discovery. |
+| [`cart`](../../crates/modules/rustok-cart/docs/implementation-plan.md) [ports](../../crates/modules/rustok-cart/ports/Cargo.toml) | [`CartCheckoutIdentityReadPort`](../../crates/modules/rustok-cart/ports/src/lib.rs) | fulfillment, region, tax | **P** fulfillment / **R** fulfillment, region, tax | Review | Preserve checkout identity across retries and test missing shipping options. |
+| [`comments`](../../crates/modules/rustok-comments/docs/implementation-plan.md) | [`CommentsThreadPort`](../../crates/modules/rustok-comments/src/ports.rs) | — | **R** content | Review | Reconcile Blog thread operations and authorization after closure. |
+| [`commerce`](../../crates/modules/rustok-commerce/docs/implementation-plan.md) | [Checkout orchestration](../../crates/modules/rustok-commerce/docs/README.md) | cart, fulfillment, inventory, order, payment, pricing, product, region, tenant | **P** cart, channel, customer, fulfillment, inventory, media / **R** brand, cart, channel, flex, fulfillment, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, order, payment, pricing, product, product_bundles, product_relations, region, tenant | Review | Separate provider calls from root composition. Verify digital checkout without physical fulfillment. |
+| [`content`](../../crates/modules/rustok-content/docs/implementation-plan.md) | [`ContentOrchestrationBridge`](../../crates/modules/rustok-content/src/services/content_orchestration_service.rs) | — | **P** search | Review | Trace route resolution to the source owner and reject unpublished targets. |
+| [`customer`](../../crates/modules/rustok-customer/docs/implementation-plan.md) [ports](../../crates/modules/rustok-customer/ports/Cargo.toml) | [`CustomerReadPort`](../../crates/modules/rustok-customer/ports/src/lib.rs) | — | **P** profiles | Review | Verify profile scope and prevent cross-tenant customer disclosure. |
+| [`deal`](../../crates/modules/rustok-deal/docs/implementation-plan.md) | [`DealSearchProjectionSource`](../../crates/modules/rustok-deal/src/integrations/mod.rs) | — | **P** search | Review | Check discovery after a deal changes visibility or leaves a pipeline. |
+| [`docs`](../../crates/modules/rustok-docs/docs/implementation-plan.md) | [`DocsSearchProjectionSource`](../../crates/modules/rustok-docs/src/search_projection.rs) | flex | **P** search | Review | Check document access after revision changes and Flex field updates. |
+| [`finance`](../../crates/modules/rustok-finance/docs/implementation-plan.md) | [`FinanceSearchProjectionSource`](../../crates/modules/rustok-finance/src/integrations/mod.rs) | — | **P** search | Review | Test removal of stale financial projections and denial of restricted reads. |
+| [`flex`](../../crates/modules/flex/docs/implementation-plan.md) [ports](../../crates/modules/flex/ports/Cargo.toml) | [`FlexAttachedSchemaReadPort`](../../crates/modules/flex/ports/src/lib.rs) | — | — | Review | Keep attached values in the donor transaction and reject stale schemas. |
+| [`forms`](../../crates/modules/rustok-forms/docs/implementation-plan.md) | [Submission intake](../../crates/modules/rustok-forms/docs/README.md) | email | **P** email | Review | Check persisted submission and Email retry without duplicate intake. |
+| [`forum`](../../crates/modules/rustok-forum/docs/implementation-plan.md) | [`ForumModerationReportPort`](../../crates/modules/rustok-forum/src/moderation_report.rs) | content, events, media, taxonomy | **P** channel, media, profiles, search / **R** content, flex, moderation, notifications, reactions | Review | Test report authorization and preservation of private topic visibility. |
+| [`fulfillment`](../../crates/modules/rustok-fulfillment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-fulfillment/ports/Cargo.toml) | [`ShippingOptionReadPort`](../../crates/modules/rustok-fulfillment/ports/src/lib.rs) | — | — | Review | Compare eligible options and refusal after a shipping method changes. |
+| [`groups`](../../crates/modules/rustok-groups/docs/implementation-plan.md) | [`GroupMembershipReadPort`](../../crates/modules/rustok-groups/src/ports.rs) | — | **R** moderation, notifications | Queued | Verify membership denial and the scoped Taxonomy binding. |
+| [`inventory`](../../crates/modules/rustok-inventory/docs/implementation-plan.md) [ports](../../crates/modules/rustok-inventory/ports/Cargo.toml) | [`InventoryReservationPort`](../../crates/modules/rustok-inventory/ports/src/lib.rs) | events, product | **R** product | Queued | Check reservation replay and stock freshness before Index filtering. |
+| [`media`](../../crates/modules/rustok-media/docs/implementation-plan.md) [ports](../../crates/modules/rustok-media/ports/Cargo.toml) | [`LocalizedMediaImportPort`](../../crates/modules/rustok-media/ports/src/localized_import.rs) | — | — | Queued | Revoke AI intent before import and retry a committed import by identity. |
+| [`messenger`](../../crates/modules/rustok-messenger/docs/implementation-plan.md) | [`MessengerPort`](../../crates/modules/rustok-messenger/src/ports/messenger_port.rs) | — | **R** notifications | Review | Check channel membership before message reads and notification delivery. |
+| [`moderation`](../../crates/modules/rustok-moderation/docs/implementation-plan.md) | [`ModerationCommandPort`](../../crates/modules/rustok-moderation/src/ports.rs) | — | — | Review | Replay a case decision and verify exactly one authorized owner effect. |
+| [`navigation`](../../crates/modules/rustok-navigation/docs/implementation-plan.md) | [Localized menu lookup](../../crates/modules/rustok-navigation/docs/README.md) | channel | **P** channel | Review | Test slot resolution across tenants, channels and missing locales. |
+| [`newsletter`](../../crates/modules/rustok-newsletter/docs/implementation-plan.md) [ports](../../crates/modules/rustok-newsletter/ports/Cargo.toml) | [`NewsletterCampaignPort`](../../crates/modules/rustok-newsletter/ports/src/lib.rs) | email | — | Review | Check subscription withdrawal and prevent duplicate campaign delivery. |
+| [`notifications`](../../crates/modules/rustok-notifications/docs/implementation-plan.md) | [`NotificationInboxStorefrontPort`](../../crates/modules/rustok-notifications/src/inbox_storefront_port.rs) | — | — | Review | Verify recipient filtering before inbox counts and pagination. |
+| [`order`](../../crates/modules/rustok-order/docs/implementation-plan.md) [ports](../../crates/modules/rustok-order/ports/Cargo.toml) | [`TenantOrderStatusReadPort`](../../crates/modules/rustok-order/ports/src/tenant_status.rs) | — | **R** flex | Queued | Disable AI enrichment and recheck tenant-wide Order read authority. |
+| [`page_builder`](../../crates/modules/rustok-page-builder/docs/implementation-plan.md) | [`PageBuilderPreviewRenderingPort`](../../crates/modules/rustok-page-builder/src/preview_port.rs) | — | — | Review | Keep preview authorization separate from public rendering. |
+| [`pages`](../../crates/modules/rustok-pages/docs/implementation-plan.md) | [`PageCacheInvalidationPort`](../../crates/modules/rustok-pages/src/cache_invalidation.rs) | content, events, page_builder | **P** channel, search / **R** channel, content, page_builder, tenant | Review | Verify published revisions after invalidation and reject expired previews. |
+| [`party`](../../crates/modules/rustok-party/docs/implementation-plan.md) | [`PartySearchProjectionSource`](../../crates/modules/rustok-party/src/integrations/mod.rs) | — | **P** search | Review | Exclude restricted counterparty records and replay a removal. |
+| [`payment`](../../crates/modules/rustok-payment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-payment/ports/Cargo.toml) | [`PaymentCollectionPort`](../../crates/modules/rustok-payment/ports/src/collection.rs) | — | — | Review | Resolve an uncertain collection by identity before repeating a charge. |
+| [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`StorefrontCardPriceReadPort`](../../crates/modules/rustok-pricing/ports/src/lib.rs) | product, region | **P** channel, product / **R** channel, product, region | Queued | Check channel, currency and effective price before filtering and totals. |
+| [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductCatalogReadPort`](../../crates/modules/rustok-product/ports/src/ports.rs) | taxonomy | **P** channel, flex, media, pricing, search, taxonomy / **R** events, flex | Queued | Verify Taxonomy rollback and Product visibility in the shared Index snapshot. |
+| [`product_bundles`](../../crates/modules/rustok-product-bundles/docs/implementation-plan.md) | [`BundlePort`](../../crates/modules/rustok-product-bundles/src/ports.rs) | product | **R** product | Review | Recheck component eligibility after a Product revision changes. |
+| [`product_relations`](../../crates/modules/rustok-product-relations/docs/implementation-plan.md) | [`ProductRelationsPort`](../../crates/modules/rustok-product-relations/src/ports/mod.rs) | product | **R** pricing, product | Review | Filter hidden related products before pagination and price display. |
+| [`profiles`](../../crates/modules/rustok-profiles/docs/implementation-plan.md) [ports](../../crates/modules/rustok-profiles/ports/Cargo.toml) | [`ProfileSummaryReader`](../../crates/modules/rustok-profiles/ports/src/provider.rs) | media, social_graph, taxonomy | **P** media / **R** social_graph, taxonomy | Review | Recheck privacy after a block and preserve the missing-avatar path. |
+| [`reactions`](../../crates/modules/rustok-reactions/docs/implementation-plan.md) | [`ReactionWritePort`](../../crates/modules/rustok-reactions/src/provider.rs) | events | — | Review | Verify source authorization and stable counts on duplicate delivery. |
+| [`region`](../../crates/modules/rustok-region/docs/implementation-plan.md) | [`RegionReadPort`](../../crates/modules/rustok-region/src/ports/read.rs) | — | — | Review | Check tenant and currency scope on an unavailable region. |
+| [`seo`](../../crates/modules/rustok-seo/docs/implementation-plan.md) | [`SeoMediaAssetReadProvider`](../../crates/modules/rustok-seo/src/services/mod.rs) | content | **P** media / **R** content, tenant | Review | Build without the Media runtime and test missing-image fallback. |
+| [`social_graph`](../../crates/modules/rustok-social-graph/docs/implementation-plan.md) | [`SocialGraphCommandPort`](../../crates/modules/rustok-social-graph/src/ports.rs) | events, index | **R** events, index, outbox | Review | Check blocking against stale Index data and replayed relation events. |
+| [`tasks`](../../crates/modules/rustok-tasks/docs/implementation-plan.md) | [`TasksSearchProjectionSource`](../../crates/modules/rustok-tasks/src/integrations/mod.rs) | — | **P** search | Review | Recheck task visibility after reassignment or deletion. |
+| [`tax`](../../crates/modules/rustok-tax/docs/implementation-plan.md) | [`TaxCalculationPort`](../../crates/modules/rustok-tax/src/ports/calculation.rs) | — | — | Review | Compare rounding and currency across cart and checkout callers. |
+| [`taxonomy`](../../crates/modules/rustok-taxonomy/docs/implementation-plan.md) [ports](../../crates/modules/rustok-taxonomy/ports/Cargo.toml) | [`TaxonomyTermNamesReadPort`](../../crates/modules/rustok-taxonomy/ports/src/lib.rs) | events | **P** search | Queued | Test scoped term selection, locale fallback and transaction rollback. |
+| [`workflow`](../../crates/modules/rustok-workflow/docs/implementation-plan.md) | [`WorkflowReadPort`](../../crates/modules/rustok-workflow/src/ports.rs) | — | **R** tenant | Review | Check trigger replay and prevent repeated execution of the same effect. |
+
+#### Digital Case
+
+| Module and plan | Example boundary | Requires | Imports | Review status | Next check |
+| --- | --- | --- | --- | --- | --- |
+| [`digital_key`](../../crates/modules/rustok-digital-key/docs/implementation-plan.md) | [`DocumentPostingProvider`](../../crates/modules/rustok-digital-key/src/integrations/mod.rs) | — | **P** accounting | [Pilot](#first-command-through-the-selected-provider) | Pilot covers receipt and issue posting. Verify inventory without Accounting and revoke journal access. |
+| [`digiseller_connector`](../../crates/modules/rustok-digiseller-connector/docs/implementation-plan.md) | [`StockGateway`](../../crates/modules/rustok-digiseller-connector/src/stock.rs) | digital_key | — | Review | Verify the Digital Keys package requirement and reject callbacks after disable. |
+
+#### Marketplace
+
+| Module and plan | Example boundary | Requires | Imports | Review status | Next check |
+| --- | --- | --- | --- | --- | --- |
+| [`marketplace`](../../crates/modules/rustok-marketplace/docs/implementation-plan.md) | [`MarketplaceFinancialCommandPort`](../../crates/modules/rustok-marketplace/src/financial_orchestration.rs) | marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller | **R** marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller | Review | Trace orchestration to each financial owner and recover a partial failure. |
+| [`marketplace_seller`](../../crates/modules/rustok-marketplace-seller/docs/implementation-plan.md) | [`MarketplaceSellerReadPort`](../../crates/modules/rustok-marketplace-seller/src/ports.rs) | events | — | Review | Recheck seller eligibility after suspension and membership changes. |
+| [`marketplace_listing`](../../crates/modules/rustok-marketplace-listing/docs/implementation-plan.md) | [`MarketplaceListingReadPort`](../../crates/modules/rustok-marketplace-listing/src/ports.rs) | marketplace_seller, product | **R** marketplace_seller, product | Queued | Verify listing revision and seller eligibility before Index selection. |
+| [`marketplace_allocation`](../../crates/modules/rustok-marketplace-allocation/docs/implementation-plan.md) | [`MarketplaceAllocationCommandPort`](../../crates/modules/rustok-marketplace-allocation/src/ports.rs) | marketplace_listing, marketplace_seller, order | — | Review | Repeat order-line allocation without changing seller or terms. |
+| [`marketplace_commission`](../../crates/modules/rustok-marketplace-commission/docs/implementation-plan.md) | [`MarketplaceCommissionCommandPort`](../../crates/modules/rustok-marketplace-commission/src/ports.rs) | marketplace_allocation | **R** marketplace_allocation | Review | Replay assessment using the original rule revision and amount. |
+| [`marketplace_balance`](../../crates/modules/rustok-marketplace-balance/docs/implementation-plan.md) | [`MarketplaceLedgerCommandPort`](../../crates/modules/rustok-marketplace-balance/src/ports.rs) | accounting, marketplace_commission | **R** accounting, marketplace_allocation, marketplace_commission | Review | Reconcile holds and Accounting entries after an uncertain commit. |
+| [`marketplace_payout`](../../crates/modules/rustok-marketplace-payout/docs/implementation-plan.md) | [`MarketplacePayoutCommandPort`](../../crates/modules/rustok-marketplace-payout/src/ports.rs) | marketplace_balance | **R** marketplace_balance | Review | Check available balance and prevent duplicate payout on retry. |
+
+#### Outside reviewed profiles
+
+| Module and plan | Example boundary | Requires | Imports | Review status | Next check |
+| --- | --- | --- | --- | --- | --- |
+| [`security`](../../crates/modules/rustok-security/docs/implementation-plan.md) | [`RateLimiterPort`](../../crates/modules/rustok-security/src/ports.rs) | outbox | **P** search | Unselected | Identify the first admitted consumer and profile. Verify enforcement before claiming activation. |
+
+#### How to measure progress
+
+The [Distribution queue](../modules/module-presets-plan.md#migration-queue)
+had **1 of 9** binding entries checked at this snapshot. Digital Keys and
+Accounting share that single result. One owner can participate in several
+bindings. Counting its row as complete would overstate migration progress.
+
+Use the [Stage A record](#31-required-record) in the linked owner plan for
+every operation. Record the consumer, provider, direction, profile, remaining
+violations, test command, result and revision. Link verified cases from
+the row, keep any remaining gap visible and update the [binding queue](../modules/module-presets-plan.md#migration-queue)
+when applicable. Count a shared path once under its provider. Count its
+distinct consumers and profiles separately when their behavior differs.
+
+| Measure | Numerator or count | Target |
+| --- | --- | ---: |
+| Inventory coverage | Unique rows / tracked native package manifests | 69/69 at baseline, maintain 100% |
+| Owner review | Owners with all incoming and outgoing paths classified and evidenced / all inventoried owners | 100% |
+| Contract migration | Consumer operations verified through the owner's published contract / all required cross-owner operations in scope | 100% |
+| Private access | Confirmed unauthorized reads or writes against another owner's tables, repositories or storage | 0 |
+| Implementation coupling | Confirmed unjustified dependencies on foreign implementations after feature and binding review | 0 |
+| Undeclared requirements | Mandatory runtime prerequisites missing from the applicable owner or composition contract | 0 |
+| Activation cycles | Cycles in required activation dependencies per supported composition | 0 |
+| Contract tests | Published operations with passing applicable success, denial, failure and recovery cases / published operations in scope | 100% |
+| Optional integrations | Bindings with verified absence, withdrawal, tenant isolation and re-enable behavior / optional bindings in scope | 100% |
+| Independent extensions | Supported extension points passing the [independent supplier procedure](../backend/module-backend-verification.md#external-contract-evidence) / points promised to independent suppliers in that profile | 100% |
+
+Only inventory coverage is complete by enumeration. Other platform totals
+remain unmeasured until owner records establish their denominators and
+findings. Report passed, failed, skipped and unknown counts separately.
+A skipped or unverified requirement stays open. Use *not applicable* only
+with an owner rationale, including when a denominator is empty. A module
+with no outbound service can close review with evidence for its actual
+consumer paths. No empty ports package is required.
+
+#### Refreshing the inventory
+
+1. Enumerate tracked `crates/modules/*/rustok-module.toml` files. Match
+   unique slugs, paths and Cargo packages against tracked root
+   `modules*.toml` profiles and `modules.toml.example`. List unmatched
+   packages explicitly. The [registry](../modules/registry.md#infrastructure-and-capability-crates)
+   covers support crates, hosts and composition adapters. Trace those
+   dependencies in owner records and the [baseline matrix](#baseline-matrix).
+2. Run `cargo metadata --locked --no-deps --format-version 1`. From each
+   owner root, match normal and build dependencies to other owner roots
+   and their nested ports packages. Include optional and target-specific
+   declarations. Deduplicate by consumer, provider and package kind.
+   Exclude self and development dependencies. Group counts by consumer.
+3. Cross-check `python3 scripts/architecture_dependency_guard.py --fba-inventory`.
+   It limits **both** ends to stock owners (59 pairs from 24 consumers at
+   this snapshot). The full package inventory has 76 root pairs from 29
+   consumers. Inspect the selected Cargo tree and host before classifying
+  any pair. Preserve [authorized Index snapshots](../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md)
+   and documented transaction boundaries.
+4. Refresh rows and counts together when packages, profiles or dependencies
+   change. Check each example against its owner and keep runtime results
+   tied to the tested revision. Use the [acceptance scenarios](#acceptance-scenarios)
+   for deployment and supplier claims.
 
 ### Baseline matrix
 

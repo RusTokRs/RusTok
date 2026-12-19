@@ -66,7 +66,7 @@ for (const [source, name, operation, port] of [
     native,
     "storefront_product_detail_native",
     '"storefront_product_detail"',
-    "read_storefront_product_projection",
+    "read_storefront_detail",
   ],
   [
     native,

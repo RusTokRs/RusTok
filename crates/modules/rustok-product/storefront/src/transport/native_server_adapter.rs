@@ -1106,7 +1106,7 @@ async fn storefront_product_detail_native(
         let locale = scope.locale(locale.as_deref());
         let product = product_read_call(
             &scope,
-            product_read_port(&scope).read_storefront_product_projection(
+            product_read_runtime(&scope).read_storefront_detail(
                 product_read_context(&scope, locale.clone(), scope.request.channel_slug.clone()),
                 rustok_product::StorefrontProductProjectionRequest {
                     subject,

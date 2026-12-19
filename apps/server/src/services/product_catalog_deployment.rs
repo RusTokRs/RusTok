@@ -9,6 +9,9 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 #[cfg(any(test, feature = "mod-product"))]
 use product_config::*;
 
+#[cfg(feature = "mod-inventory")]
+mod storefront_stock;
+
 /// Selects and connects the deployment-owned Product catalog provider before host composition.
 ///
 /// The default is the embedded owner service. When `grpc` is selected, invalid configuration,
@@ -88,6 +91,15 @@ pub async fn configure_product_catalog_deployment(ctx: &ServerRuntimeContext) ->
             if attached_values_enabled {
                 runtime = runtime.with_attached_values_read_port(provider);
             }
+            #[cfg(feature = "mod-inventory")]
+            let runtime = {
+                let identities = runtime.variant_identity_read_port().ok_or_else(|| {
+                    Error::Message("remote Product storefront stock needs selected SKU identities".to_owned())
+                })?;
+                runtime.with_storefront_stock_hydrator(Arc::new(
+                    storefront_stock::InventoryStorefrontHydrator::new(ctx.db_clone(), identities),
+                ))
+            };
             ctx.shared_insert(runtime);
 
             tracing::info!(

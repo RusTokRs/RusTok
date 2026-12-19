@@ -479,8 +479,8 @@ pub async fn show_product(
         public_channel_slug.as_deref(),
     );
     let product = runtime
-        .product_catalog_read_port()
-        .read_storefront_product_projection(
+        .product_catalog_read_runtime()
+        .read_storefront_detail(
             port_context.clone(),
             StorefrontProductProjectionRequest {
                 subject: StorefrontProductProjectionSubject::ProductId { product_id: id },

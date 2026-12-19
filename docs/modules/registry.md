@@ -13,7 +13,9 @@ This document captures the current map of platform modules, support crates,
 capability crates and host applications in RusToK.
 
 [Contract-first delivery](../research/fluid-backend-architecture-unified-plan.md#contract-first-delivery)
-links the cross-owner work. Check [profile evidence](../backend/module-backend-verification.md#fba-evidence)
+links the cross-owner work. The [module migration table](../research/fluid-backend-architecture-unified-plan.md#public-contract-migration-by-module)
+maps package requirements, dependencies and pending checks to owner plans.
+Check [profile evidence](../backend/module-backend-verification.md#fba-evidence)
 before relying on a status. `boundary_ready` may be static. Independent
 package compatibility requires a [separate check](../backend/module-backend-verification.md#external-contract-evidence).
 

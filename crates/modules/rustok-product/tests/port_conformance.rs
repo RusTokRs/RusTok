@@ -157,6 +157,41 @@ impl ProductCatalogReadPort for MockProductCatalogReadPort {
         }])
     }
 
+    async fn read_storefront_product_projection(
+        &self,
+        context: PortContext,
+        request: rustok_product::StorefrontProductProjectionRequest,
+    ) -> Result<Option<ProductResponse>, PortError> {
+        self.validate_context(&context)?;
+        match request.subject {
+            rustok_product::StorefrontProductProjectionSubject::ProductId { product_id }
+                if product_id != self.product_id => return Ok(None),
+            _ => {}
+        }
+        let mut product = self.product();
+        product.variants.push(VariantResponse {
+            id: self.variant_id,
+            revision: "1".into(),
+            product_id: self.product_id,
+            image_id: None,
+            sku: Some("test-sku".into()),
+            barcode: None,
+            shipping_profile_slug: None,
+            title: "Test SKU".into(),
+            translations: Vec::new(),
+            combination_identity: None,
+            axis_values: Vec::new(),
+            prices: Vec::new(),
+            inventory_quantity: 0,
+            inventory_policy: "deny".into(),
+            in_stock: false,
+            weight: None,
+            weight_unit: None,
+            position: 0,
+        });
+        Ok(Some(product))
+    }
+
     async fn read_storefront_variant_product_projection(
         &self,
         context: PortContext,
@@ -1092,4 +1127,59 @@ impl ProductAttachedValuesWritePort for MockProductCatalogCommandPort {
         );
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn external_storefront_detail_requires_inventory_without_changing_owner_reads() {
+    struct ConfirmedStock;
+
+    #[async_trait]
+    impl rustok_product::ProductStorefrontStockHydrator for ConfirmedStock {
+        async fn hydrate_storefront_stock(
+            &self,
+            scope: PortContext,
+            product: &mut ProductResponse,
+        ) -> Result<(), PortError> {
+            assert_eq!(scope.tenant_id, product.tenant_id.to_string());
+            assert_eq!(scope.channel.as_deref(), Some("web"));
+            assert!(scope.deadline_ms.is_some_and(|deadline| deadline > 0 && deadline <= 5_000));
+            assert_eq!(product.variants.len(), 1);
+            product.variants[0].inventory_quantity = 5;
+            product.variants[0].in_stock = true;
+            Ok(())
+        }
+    }
+
+    let tenant_id = Uuid::new_v4();
+    let product_id = Uuid::new_v4();
+    let owner = Arc::new(MockProductCatalogReadPort {
+        tenant_id, product_id, variant_id: Uuid::new_v4(),
+    });
+    let runtime = ProductCatalogReadRuntime::external(owner);
+    let ctx = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::service("trusted-product-catalog-conformance"),
+        "en",
+        "detail-stock",
+    ).with_channel("web").with_deadline(Duration::from_secs(5));
+    let request = rustok_product::StorefrontProductProjectionRequest {
+        subject: rustok_product::StorefrontProductProjectionSubject::ProductId { product_id },
+        locale: Some("en".into()), fallback_locale: None, public_channel_slug: Some("web".into()),
+    };
+    let raw = runtime.read_port()
+        .read_storefront_product_projection(ctx.clone(), request.clone()).await.unwrap().unwrap();
+    assert_eq!(raw.variants[0].inventory_quantity, 0);
+    assert_eq!(
+        runtime.read_storefront_detail(ctx.clone(), request.clone()).await.unwrap_err().code,
+        "product.storefront_stock_unavailable",
+    );
+    let bound = runtime.with_storefront_stock_hydrator(Arc::new(ConfirmedStock));
+    let buyer = bound.read_storefront_detail(ctx.clone(), request.clone()).await.unwrap().unwrap();
+    assert_eq!(buyer.variants[0].inventory_quantity, 5);
+    assert!(buyer.variants[0].in_stock);
+    let missing = rustok_product::StorefrontProductProjectionRequest {
+        subject: rustok_product::StorefrontProductProjectionSubject::ProductId { product_id: Uuid::new_v4() },
+        ..request
+    };
+    assert!(bound.read_storefront_detail(ctx, missing).await.unwrap().is_none());
 }
