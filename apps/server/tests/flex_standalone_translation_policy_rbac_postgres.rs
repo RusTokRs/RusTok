@@ -413,10 +413,11 @@ fn graphql_schema(db: DatabaseConnection) -> FlexPolicySchema {
         db.clone(),
         FieldDefRegistry::new(),
         Arc::new(UncachedFieldDefinitions),
-        Arc::new(FlexAttachedValuesGraphqlAdapter::new(db)),
+        Arc::new(FlexAttachedValuesGraphqlAdapter::new(db.clone())),
     );
 
     Schema::build(FlexQuery, FlexMutation, EmptySubscription)
+        .data(db)
         .data(runtime)
         .finish()
 }
@@ -661,6 +662,13 @@ async fn seed_tenant(
             "Flex standalone policy RBAC evidence".into(),
             format!("{slug_prefix}-{}", tenant_id.simple()).into(),
         ],
+    ))
+    .await?;
+    // The detached GraphQL adapter reads explicit tenant module intent.
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at) VALUES ($1, $2, 'flex', true, '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+        [Uuid::new_v4().into(), tenant_id.into()],
     ))
     .await?;
     Ok(())

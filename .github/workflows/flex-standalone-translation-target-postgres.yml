@@ -7,6 +7,7 @@ on:
       - "apps/server/src/services/flex_standalone_translation_owner.rs"
       - "apps/server/src/services/mod.rs"
       - "apps/server/tests/flex_standalone_translation_target_postgres.rs"
+      - "apps/server/tests/support/flex_journal_order.rs"
       - "crates/modules/flex/src/standalone*.rs"
       - "crates/modules/flex/src/migrations/**"
       - "crates/modules/flex/src/lib.rs"
@@ -22,6 +23,7 @@ on:
       - "apps/server/src/services/flex_standalone_translation_owner.rs"
       - "apps/server/src/services/mod.rs"
       - "apps/server/tests/flex_standalone_translation_target_postgres.rs"
+      - "apps/server/tests/support/flex_journal_order.rs"
       - "crates/modules/flex/src/standalone*.rs"
       - "crates/modules/flex/src/migrations/**"
       - "crates/modules/flex/src/lib.rs"
@@ -91,6 +93,21 @@ jobs:
           --features mod-flex
           --test flex_standalone_translation_target_postgres
           --no-run
+      - name: Enable logical WAL for the selected journal fixture
+        shell: bash
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET wal_level = logical'
+          docker restart "$POSTGRES_CONTAINER"
+          for attempt in {1..30}; do
+            if [[ "$(docker exec "$POSTGRES_CONTAINER" psql -U postgres -d postgres -Atqc 'SHOW wal_level' 2>/dev/null)" == logical ]]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "PostgreSQL logical WAL did not become ready" >&2
+          exit 1
       - name: Run Flex standalone registered provider PostgreSQL evidence
         run: >-
           cargo test --locked -p rustok-server --no-default-features

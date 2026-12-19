@@ -1,5 +1,7 @@
 #![cfg(feature = "mod-flex")]
 
+#[path = "support/flex_journal_order.rs"]
+mod flex_journal_order;
 mod support;
 
 use std::{collections::HashMap, error::Error, io, sync::Arc, time::Duration};
@@ -87,6 +89,7 @@ async fn check_selected_journal(url: &str, slot: &str) -> TestResult<()> {
         "m20260317_000001_create_flex_standalone_tables",
         "m20260405_000002_split_flex_schema_localized_fields",
         "m20260909_000002_add_schema_translation_change_journal",
+        "m20261219_000002_order_flex_schema_translation_change_commits",
     ];
     let mut applied = 0;
     for migration in Migrator::migrations() {
@@ -114,6 +117,7 @@ async fn check_selected_journal(url: &str, slot: &str) -> TestResult<()> {
     ctx.shared_insert(Arc::new(EventRuntime {
         delivery_profile: EventDeliveryProfile::OutboxIggy,
         iggy_mode: None,
+        iggy_consumer_runtime: None,
         transport: selected_transport,
         listener_bus: MemoryTransport::new().event_bus(),
         relay_config: None,
@@ -228,6 +232,40 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
 
     let auth_config = support::test_auth_config();
     let seed_provider = registered_provider(seed_connection.clone(), auth_config.clone())?;
+    let commit_order_tenant = Uuid::new_v4();
+    seed_tenant(&seed_connection, commit_order_tenant).await?;
+    let journal_fixture_schema = standalone
+        .create_schema(
+            commit_order_tenant,
+            None,
+            CreateFlexSchemaCommand {
+                slug: "commit_order_evidence".into(),
+                name: "Commit order evidence".into(),
+                description: None,
+                fields_config: vec![localized_definition(true)],
+                settings: None,
+                is_active: Some(true),
+            },
+        )
+        .await?;
+    flex_journal_order::assert_flex_value_journal_commit_order(
+        &seed_connection,
+        seed_provider.as_ref(),
+        read_context(commit_order_tenant, "commit-order-poll"),
+        |id| {
+            Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT rustok_flex_bump_standalone_translation_resource($1, $2, $3, 'active')",
+                [
+                    commit_order_tenant.into(),
+                    id.into(),
+                    journal_fixture_schema.id.into(),
+                ],
+            )
+        },
+    )
+    .await?;
+
     let listed = seed_provider
         .list_resources(
             read_context(tenant_id, "seed-list"),
