@@ -10,7 +10,10 @@ Issued units show the store binding's recorded sales channel and the external
 store and order in both operator inventory views.
 When Accounting is selected, an operator can post acquisition and issue
 documents through tenant posting rules from either admin client or the operator
-API. The inventory provides the source document IDs for journal lookup.
+API. Both inventories show separate Accounting journal links for receipts and
+write-offs while journal access is enabled. Each visible page sends its
+distinct batch and issue receipt IDs to Accounting without modifying stock
+filters, row identity or pagination.
 
 ### Optional DigiSeller connector
 
@@ -28,9 +31,9 @@ identity and the current standalone service until the cutover checks pass.
 - FFA status: `in_progress`. Leptos and Next.js both expose inventory, manual
   entry, file imports, invoice decisions and the Accounting workspace.
   Both read current operator capabilities and support shared and localized
-  document text. Separate receipt and issue columns linked to the full journal
-  remain in the [preset plan](../../../../docs/modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table). Inventory uses the owner
-  HTTP API. The Leptos Accounting transport is in single-adapter state,
+  document text and the receipt and issue
+  [journal columns](../../../../docs/modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table).
+  Inventory uses the owner HTTP API. The Leptos Accounting transport is in single-adapter state,
   GraphQL, native parity plan pending.
 - FBA status: `not_started`. The current profile is embedded. The Magento
   HTTP adapter is an external integration.

@@ -311,7 +311,15 @@ impl AccountingJournalService {
                 posted_at: None,
                 lines,
             };
-            let result = write_journal(&tx, tenant_id, id, input, None).await?;
+            let result = write_journal(
+                &tx,
+                tenant_id,
+                id,
+                input,
+                None,
+                Some(request.operation_type),
+            )
+            .await?;
             tx.commit().await?;
             Ok(result)
         })
@@ -386,7 +394,7 @@ impl AccountingJournalPort for AccountingJournalService {
                 }
                 JournalClaim::New(id) => id,
             };
-            let result = write_journal(&tx, tenant_id, id, input, None).await?;
+            let result = write_journal(&tx, tenant_id, id, input, None, None).await?;
             tx.commit().await?;
             Ok(result)
         })
@@ -447,8 +455,15 @@ impl AccountingJournalPort for AccountingJournalService {
                 posted_at: Some(Utc::now().max(original.posted_at)),
                 lines,
             };
-            let result =
-                write_journal(&tx, tenant_id, id, input, Some(original_transaction_id)).await?;
+            let result = write_journal(
+                &tx,
+                tenant_id,
+                id,
+                input,
+                Some(original_transaction_id),
+                None,
+            )
+            .await?;
             tx.commit().await?;
             Ok(result)
         })
@@ -679,6 +694,7 @@ async fn write_journal(
     id: Uuid,
     input: PostJournalTransactionInput,
     reverses_id: Option<Uuid>,
+    document_operation_type: Option<String>,
 ) -> AccountingResult<JournalTransactionResponse> {
     input.validate()?;
     let codes: BTreeSet<_> = input.lines.iter().map(|line| &line.account_code).collect();
@@ -718,14 +734,14 @@ async fn write_journal(
     let posted_at = input.posted_at.unwrap_or_else(Utc::now);
     let insert = tx.execute_raw(statement(tx,
         "INSERT INTO accounting_journal_transactions
-         (tenant_id, id, transaction_number, document_type, document_id, description, posted_at, reverses_id)
-         SELECT $1, $2, $3, $4, $5, $6, $7, $8 WHERE NOT EXISTS (
+         (tenant_id, id, transaction_number, document_type, document_id, description, posted_at, reverses_id, document_operation_type)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9 WHERE NOT EXISTS (
              SELECT 1 FROM accounting_journal_transactions
              WHERE tenant_id = $1 AND (id = $2 OR transaction_number = $3 OR reverses_id = $8)
          )
          ON CONFLICT DO NOTHING",
         [tenant_id.into(), id.into(), transaction_number.into(), input.document_type.into(),
-            input.document_id.into(), input.description.into(), posted_at.into(), reverses_id.into()],
+            input.document_id.into(), input.description.into(), posted_at.into(), reverses_id.into(), document_operation_type.into()],
     )).await?;
     if insert.rows_affected() == 0 {
         return Err(AccountingError::Conflict(if reverses_id.is_some() {

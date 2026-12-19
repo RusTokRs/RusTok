@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::actor::ActorName;
 use super::key_code::KeyCode;
 use leptos::{html, prelude::*, task::spawn_local};
@@ -8,7 +10,7 @@ use rustok_ui_leptos::{Button, Input, Textarea};
 use crate::{
     core::{IMPORT_FORMATS, handoff_status, issue_interval, manual_csv, stock_status},
     i18n::t,
-    model::{ReceiptInput, Unit, UnitFilter, UnitsPage},
+    model::{JournalFocus, ReceiptInput, StockJournalBatch, Unit, UnitFilter, UnitsPage},
     transport::{self, ImportError, Scope},
 };
 
@@ -95,6 +97,9 @@ pub(super) fn Inventory(
     can_receive: bool,
     reveal_allowed: bool,
     stock: RwSignal<u64>,
+    show_journal: Memo<bool>,
+    journal: RwSignal<u64>,
+    journal_focus: RwSignal<Option<JournalFocus>>,
 ) -> impl IntoView {
     let locale = StoredValue::new(locale);
     let text = move |key, fallback| locale.with_value(|locale| t(locale, key, fallback));
@@ -182,6 +187,48 @@ pub(super) fn Inventory(
                     && revision.try_get_untracked() == Some(request_revision)
                 {
                     result.set(Some(page));
+                }
+            });
+        }
+    });
+
+    let stock_links = RwSignal::new(None::<Result<StockJournalBatch, String>>);
+    let link_epoch = RwSignal::new(0_u64);
+    Effect::new(move |_| {
+        token.track();
+        journal.track();
+        let show = show_journal.get();
+        let page = result.get();
+        stock_links.set(None);
+        link_epoch.update_untracked(|epoch| *epoch = epoch.wrapping_add(1));
+        let epoch = link_epoch.get_untracked();
+        if let (true, Some(Ok(page)), Some(scope)) = (show, page, scope()) {
+            if page.units.is_empty() {
+                return;
+            }
+            let receive_ids = page
+                .units
+                .iter()
+                .map(|unit| unit.batch_id.clone())
+                .collect::<BTreeSet<_>>();
+            let issue_ids = page
+                .units
+                .iter()
+                .filter_map(|unit| unit.sale.as_ref().map(|sale| sale.receipt_id.clone()))
+                .collect::<BTreeSet<_>>();
+            let request_identity = identity();
+            spawn_local(async move {
+                let links = transport::stock_journal_links(
+                    scope,
+                    receive_ids.into_iter().collect(),
+                    issue_ids.into_iter().collect(),
+                )
+                .await;
+                if identity() == request_identity
+                    && show_journal.try_get_untracked() == Some(true)
+                    && link_epoch.try_get_untracked() == Some(epoch)
+                {
+                    stock_links.set(Some(links));
                 }
             });
         }
@@ -297,6 +344,20 @@ pub(super) fn Inventory(
             let allowed = untrack(can_reveal);
             return view! { <KeyCode id=unit.id allowed=allowed locale=locale /> }.into_any();
         }
+        if column == "receiptJournal" || column == "issueJournal" {
+            let receive = column == "receiptJournal";
+            let source = if receive {
+                Some(unit.batch_id)
+            } else {
+                unit.sale.map(|sale| sale.receipt_id)
+            };
+            return (move || {
+                stock_links.with(|links| {
+                    stock_journal_cell(receive, source.clone(), links, journal_focus, &locale)
+                })
+            })
+            .into_any();
+        }
         unit_cell(unit, &column, &locale)
     });
 
@@ -410,9 +471,16 @@ pub(super) fn Inventory(
                             filter.update(|filter| filter.cursors.push(cursor.clone()));
                         })),
                     };
+                    let mut visible_columns = columns.get_value();
+                    if show_journal.get() {
+                        visible_columns.extend([
+                            GridColumnDef::new("receiptJournal", text("digital-keys-journalReceiptColumn", "Receipt journal")).not_sortable(),
+                            GridColumnDef::new("issueJournal", text("digital-keys-journalIssueColumn", "Issue journal")).not_sortable(),
+                        ]);
+                    }
                     view! {
                         <DataGrid
-                            columns=columns.get_value()
+                            columns=visible_columns
                             data=RwSignal::new(page.units).into()
                             key_fn=|unit: &Unit| unit.id.clone()
                             cell_renderer=render_cell
@@ -425,6 +493,68 @@ pub(super) fn Inventory(
             }}
         </section>
     }
+}
+
+fn stock_journal_cell(
+    receive: bool,
+    source: Option<String>,
+    result: &Option<Result<StockJournalBatch, String>>,
+    focus: RwSignal<Option<JournalFocus>>,
+    locale: &str,
+) -> AnyView {
+    let Some(source) = source else {
+        return "—".into_any();
+    };
+    let text = |key, fallback| t(locale, key, fallback);
+    let unavailable = || {
+        text(
+            "digital-keys-journalLinksUnavailable",
+            "Journal unavailable",
+        )
+    };
+    let batch = match result {
+        None => return text("digital-keys-journalLinksLoading", "Loading journal…").into_any(),
+        Some(Err(_)) => return unavailable().into_any(),
+        Some(Ok(batch)) => batch,
+    };
+    let sources = if receive {
+        &batch.receives
+    } else {
+        &batch.issues
+    };
+    let Some(links) = sources.iter().find(|row| row.document_id == source) else {
+        return unavailable().into_any();
+    };
+    if links.entries.is_empty() && !links.incomplete {
+        return text("digital-keys-journalLinksEmpty", "Not posted").into_any();
+    }
+    let show_all = {
+        let source = source.clone();
+        move |_| {
+            focus.set(Some(JournalFocus {
+                document_id: source.clone(),
+                number: String::new(),
+            }))
+        }
+    };
+    let rows = links.entries.iter().cloned().map(|entry| {
+        let document_id = source.clone();
+        let number = entry.transaction_number.clone();
+        let open = move |_| focus.set(Some(JournalFocus { document_id: document_id.clone(), number: number.clone() }));
+        view! { <li attr:data-journal-id=entry.id>
+            <a class="underline" href="#digital-key-journal" on:click=open>{entry.transaction_number}</a>
+            {entry.is_storno.then(|| text("digital-keys-reversal", "Reversal"))}
+        </li> }
+    }).collect_view();
+    view! { <ul class="space-y-1">
+        {rows}
+        {links.incomplete.then(|| view! { <li>
+            <a class="underline" href="#digital-key-journal" on:click=show_all>
+                {text("digital-keys-journalLinksIncomplete", "View all in journal")}
+            </a>
+        </li> })}
+    </ul> }
+    .into_any()
 }
 
 fn unit_cell(unit: Unit, column: &str, locale: &str) -> AnyView {

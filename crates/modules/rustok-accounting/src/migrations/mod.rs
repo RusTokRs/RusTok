@@ -2,6 +2,7 @@ mod m20261209_000010_create_accounting_journal;
 mod m20261209_000011_create_accounting_document_fields;
 mod m20261209_000012_index_accounting_journal;
 mod m20261212_000001_add_accounting_journal_initiator;
+mod m20261219_000001_add_accounting_journal_operation;
 
 use rustok_core::{
     MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
@@ -14,6 +15,8 @@ const DOCUMENT_FIELDS: &str = "m20261209_000011_create_accounting_document_field
 const JOURNAL_INDEXES: &str = "m20261209_000012_index_accounting_journal";
 const JOURNAL_INITIATOR: &str = "m20261212_000001_add_accounting_journal_initiator";
 
+const JOURNAL_OPERATION: &str = "m20261219_000001_add_accounting_journal_operation";
+
 pub struct AccountingMigrationSource;
 
 impl MigrationSource for AccountingMigrationSource {
@@ -23,6 +26,7 @@ impl MigrationSource for AccountingMigrationSource {
             Box::new(m20261209_000011_create_accounting_document_fields::Migration),
             Box::new(m20261209_000012_index_accounting_journal::Migration),
             Box::new(m20261212_000001_add_accounting_journal_initiator::Migration),
+            Box::new(m20261219_000001_add_accounting_journal_operation::Migration),
         ]
     }
 
@@ -32,20 +36,27 @@ impl MigrationSource for AccountingMigrationSource {
             MigrationDependencyDescriptor::new(DOCUMENT_FIELDS, vec![JOURNAL]),
             MigrationDependencyDescriptor::new(JOURNAL_INDEXES, vec![JOURNAL]),
             MigrationDependencyDescriptor::new(JOURNAL_INITIATOR, vec![JOURNAL]),
+            MigrationDependencyDescriptor::new(JOURNAL_OPERATION, vec![JOURNAL_INITIATOR]),
         ]
     }
 
     fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
-        [JOURNAL, DOCUMENT_FIELDS, JOURNAL_INDEXES, JOURNAL_INITIATOR]
-            .into_iter()
-            .map(|migration| {
-                MigrationSafetyMetadata::new(
-                    migration,
-                    MigrationSafetyClass::AdditiveOnly,
-                    MigrationPhaseConstraint::PreActivation,
-                )
-            })
-            .collect()
+        [
+            JOURNAL,
+            DOCUMENT_FIELDS,
+            JOURNAL_INDEXES,
+            JOURNAL_INITIATOR,
+            JOURNAL_OPERATION,
+        ]
+        .into_iter()
+        .map(|migration| {
+            MigrationSafetyMetadata::new(
+                migration,
+                MigrationSafetyClass::AdditiveOnly,
+                MigrationPhaseConstraint::PreActivation,
+            )
+        })
+        .collect()
     }
 }
 

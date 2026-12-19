@@ -3,6 +3,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
+import type { GqlOpts } from '@/lib/graphql';
+import {
+  listStockJournalLinks,
+  type StockJournalBatch,
+  type StockJournalFocus,
+  type StockJournalLinks
+} from './accounting-api';
 import type { DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Card, CardContent } from '@/shared/ui/shadcn/card';
@@ -97,16 +104,61 @@ function errorKey(error: unknown) {
   return 'requestFailed';
 }
 
+function StockJournalCell({
+  source,
+  links,
+  state,
+  onOpen
+}: {
+  source?: string;
+  links?: StockJournalLinks;
+  state?: 'error' | 'loading';
+  onOpen?: (focus: StockJournalFocus) => void;
+}) {
+  const t = useTranslations('digital.keys');
+  if (!source) return '—';
+  if (state === 'loading')
+    return <span aria-busy>{t('journalLinksLoading')}</span>;
+  if (state === 'error' || !links) return t('journalLinksUnavailable');
+  const link = (number: string, label: string) => (
+    <a
+      className='underline'
+      href='#digital-key-journal'
+      onClick={() => onOpen?.({ documentId: source, number })}
+    >
+      {label}
+    </a>
+  );
+  if (!links.entries.length && !links.incomplete) return t('journalLinksEmpty');
+  return (
+    <ul className='space-y-1'>
+      {links.entries.map((entry) => (
+        <li key={entry.id}>
+          {link(entry.transactionNumber, entry.transactionNumber)}
+          {entry.isStorno && ` · ${t('reversal')}`}
+        </li>
+      ))}
+      {links.incomplete && <li>{link('', t('journalLinksIncomplete'))}</li>}
+    </ul>
+  );
+}
+
 export function Inventory({
   scope,
   canReceive,
   revealAllowed,
-  revision
+  revision,
+  journalScope,
+  journalRevision = 0,
+  onOpenJournal
 }: {
   scope: DashboardSessionScope;
   canReceive: boolean;
   revealAllowed: boolean;
   revision: number;
+  journalScope?: GqlOpts;
+  journalRevision?: number;
+  onOpenJournal?: (focus: StockJournalFocus) => void;
 }) {
   const t = useTranslations('digital.keys');
   const locale = useLocale();
@@ -126,6 +178,54 @@ export function Inventory({
   const busy = useRef(false);
   const importId = useRef<string | null>(null);
   const current = result?.selection === selection ? result : undefined;
+  const page = current?.page;
+  const [journalResult, setJournalResult] = useState<{
+    page: UnitsPage;
+    scope: GqlOpts;
+    revision: number;
+    data?: StockJournalBatch;
+  }>();
+  useEffect(() => {
+    setJournalResult(undefined);
+    if (!page?.units.length || !journalScope) return;
+    let cancelled = false;
+    const receives = [...new Set(page.units.map((unit) => unit.batch_id))];
+    const issues = [
+      ...new Set(
+        page.units.flatMap((unit) => (unit.sale ? [unit.sale.receipt_id] : []))
+      )
+    ];
+    const stamp = { page, scope: journalScope, revision: journalRevision };
+    listStockJournalLinks(journalScope, receives, issues).then(
+      (data) => {
+        if (!cancelled) setJournalResult({ ...stamp, data });
+      },
+      () => {
+        if (!cancelled) setJournalResult(stamp);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [page, journalScope, journalRevision]);
+  const journal =
+    journalResult?.page === page &&
+    journalResult?.scope === journalScope &&
+    journalResult?.revision === journalRevision
+      ? journalResult
+      : undefined;
+  const journalIndexes = useMemo(
+    () => ({
+      receives: new Map(
+        journal?.data?.receives.map((source) => [source.documentId, source])
+      ),
+      issues: new Map(
+        journal?.data?.issues.map((source) => [source.documentId, source])
+      )
+    }),
+    [journal]
+  );
+
   const canReveal = revealAllowed && current?.page?.can_reveal === true;
   const activeMode =
     !canReceive || (mode === 'manual' && !canReveal) ? null : mode;
@@ -342,13 +442,46 @@ export function Inventory({
           `${cost(unit.unit_cost)} ${unit.currency}`
       }
     ] satisfies ColumnDef<StockFeatures, Unit>[];
+    if (journalScope) {
+      const state = !journal ? 'loading' : journal.data ? undefined : 'error';
+      for (const [kind, title] of [
+        ['receives', 'journalReceiptColumn'],
+        ['issues', 'journalIssueColumn']
+      ] as const) {
+        definitions.push({
+          id: kind === 'receives' ? 'receiptJournal' : 'issueJournal',
+          header: t(title),
+          cell: ({ row: { original: unit } }) => {
+            const source =
+              kind === 'receives' ? unit.batch_id : unit.sale?.receipt_id;
+            return (
+              <StockJournalCell
+                source={source}
+                state={state}
+                links={source ? journalIndexes[kind].get(source) : undefined}
+                onOpen={onOpenJournal}
+              />
+            );
+          }
+        });
+      }
+    }
     return definitions.map((column) => ({
       ...column,
       meta: { label: column.header },
       enableColumnFilter: false,
       enableSorting: false
     }));
-  }, [canReveal, locale, scope, t]);
+  }, [
+    canReveal,
+    locale,
+    scope,
+    t,
+    journalScope,
+    journal,
+    journalIndexes,
+    onOpenJournal
+  ]);
   const nextCursor = current?.page?.next_before_id;
   return (
     <section className='space-y-4' aria-label={t('inventory')}>

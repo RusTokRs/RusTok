@@ -984,6 +984,18 @@ export type AppMessageKey =
   | 'digital.keys.issuedThrough'
   | 'digital-keys-journal'
   | 'digital.keys.journal'
+  | 'digital-keys-journalIssueColumn'
+  | 'digital.keys.journalIssueColumn'
+  | 'digital-keys-journalLinksEmpty'
+  | 'digital.keys.journalLinksEmpty'
+  | 'digital-keys-journalLinksIncomplete'
+  | 'digital.keys.journalLinksIncomplete'
+  | 'digital-keys-journalLinksLoading'
+  | 'digital.keys.journalLinksLoading'
+  | 'digital-keys-journalLinksUnavailable'
+  | 'digital.keys.journalLinksUnavailable'
+  | 'digital-keys-journalReceiptColumn'
+  | 'digital.keys.journalReceiptColumn'
   | 'digital-keys-key'
   | 'digital.keys.key'
   | 'digital-keys-keyCode'
@@ -4790,6 +4802,18 @@ export interface AppMessageArgs {
   'digital.keys.issuedThrough'?: Record<string, never>;
   'digital-keys-journal'?: Record<string, never>;
   'digital.keys.journal'?: Record<string, never>;
+  'digital-keys-journalIssueColumn'?: Record<string, never>;
+  'digital.keys.journalIssueColumn'?: Record<string, never>;
+  'digital-keys-journalLinksEmpty'?: Record<string, never>;
+  'digital.keys.journalLinksEmpty'?: Record<string, never>;
+  'digital-keys-journalLinksIncomplete'?: Record<string, never>;
+  'digital.keys.journalLinksIncomplete'?: Record<string, never>;
+  'digital-keys-journalLinksLoading'?: Record<string, never>;
+  'digital.keys.journalLinksLoading'?: Record<string, never>;
+  'digital-keys-journalLinksUnavailable'?: Record<string, never>;
+  'digital.keys.journalLinksUnavailable'?: Record<string, never>;
+  'digital-keys-journalReceiptColumn'?: Record<string, never>;
+  'digital.keys.journalReceiptColumn'?: Record<string, never>;
   'digital-keys-key'?: Record<string, never>;
   'digital.keys.key'?: Record<string, never>;
   'digital-keys-keyCode'?: Record<string, never>;
@@ -8597,6 +8621,18 @@ export interface AppMessages {
   'digital.keys.issuedThrough': Record<string, never>;
   'digital-keys-journal': Record<string, never>;
   'digital.keys.journal': Record<string, never>;
+  'digital-keys-journalIssueColumn': Record<string, never>;
+  'digital.keys.journalIssueColumn': Record<string, never>;
+  'digital-keys-journalLinksEmpty': Record<string, never>;
+  'digital.keys.journalLinksEmpty': Record<string, never>;
+  'digital-keys-journalLinksIncomplete': Record<string, never>;
+  'digital.keys.journalLinksIncomplete': Record<string, never>;
+  'digital-keys-journalLinksLoading': Record<string, never>;
+  'digital.keys.journalLinksLoading': Record<string, never>;
+  'digital-keys-journalLinksUnavailable': Record<string, never>;
+  'digital.keys.journalLinksUnavailable': Record<string, never>;
+  'digital-keys-journalReceiptColumn': Record<string, never>;
+  'digital.keys.journalReceiptColumn': Record<string, never>;
   'digital-keys-key': Record<string, never>;
   'digital.keys.key': Record<string, never>;
   'digital-keys-keyCode': Record<string, never>;

@@ -24,6 +24,44 @@ pub struct AccountingJournalPage {
 }
 
 #[derive(SimpleObject)]
+struct AccountingStockJournalLinks {
+    receives: Vec<AccountingStockSourceLinks>,
+    issues: Vec<AccountingStockSourceLinks>,
+}
+
+#[derive(SimpleObject)]
+struct AccountingStockSourceLinks {
+    document_id: Uuid,
+    entries: Vec<AccountingStockJournalLink>,
+    incomplete: bool,
+}
+
+#[derive(SimpleObject)]
+struct AccountingStockJournalLink {
+    id: Uuid,
+    transaction_number: String,
+    is_storno: bool,
+}
+
+impl From<(Uuid, crate::services::stock_links::StockJournalLinks)> for AccountingStockSourceLinks {
+    fn from((document_id, links): (Uuid, crate::services::stock_links::StockJournalLinks)) -> Self {
+        Self {
+            document_id,
+            entries: links
+                .entries
+                .into_iter()
+                .map(|entry| AccountingStockJournalLink {
+                    id: entry.id,
+                    transaction_number: entry.transaction_number,
+                    is_storno: entry.is_storno,
+                })
+                .collect(),
+            incomplete: links.incomplete,
+        }
+    }
+}
+
+#[derive(SimpleObject)]
 pub struct AccountingJournalDocument {
     id: Uuid,
     transaction_number: String,
@@ -91,6 +129,43 @@ impl AccountingQuery {
         Ok(AccountingJournalPage {
             entries: page.entries.into_iter().map(Into::into).collect(),
             next_before_id: page.next_before_id,
+        })
+    }
+
+    /// Read compact Accounting links for the currently visible stock page.
+    async fn accounting_digital_key_links(
+        &self,
+        ctx: &Context<'_>,
+        receive_ids: Vec<Uuid>,
+        issue_ids: Vec<Uuid>,
+    ) -> Result<AccountingStockJournalLinks> {
+        let (auth, tenant) = require_accounting_reader(ctx)?;
+        if !has_effective_permission(&auth.permissions, &Permission::DIGITAL_KEYS_READ) {
+            return Err(FieldError::permission_denied(
+                "Digital Keys read access required",
+            ));
+        }
+        require_modules_enabled(ctx, &["accounting", "digital_key"]).await?;
+        let context = PortContext::new(
+            tenant.id.to_string(),
+            PortActor::user(auth.user_id.to_string()),
+            &tenant.default_locale,
+            Uuid::new_v4().to_string(),
+        )
+        .with_deadline(Duration::from_secs(5));
+        let links = AccountingJournalService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .digital_key_journal_links(context, receive_ids, issue_ids)
+            .await
+            .map_err(|error| {
+                if error.kind == PortErrorKind::Validation {
+                    FieldError::bad_user_input(&error.message)
+                } else {
+                    FieldError::internal_error("Stock journal links are unavailable")
+                }
+            })?;
+        Ok(AccountingStockJournalLinks {
+            receives: links.receives.into_iter().map(Into::into).collect(),
+            issues: links.issues.into_iter().map(Into::into).collect(),
         })
     }
 

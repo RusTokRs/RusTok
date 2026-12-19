@@ -2,7 +2,7 @@ use rustok_graphql::{GraphqlRequest, execute_without_redirects_metadata, graphql
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::model::{Field, FieldDefinition, FieldValues, JournalPage};
+use crate::model::{Field, FieldDefinition, FieldValues, JournalPage, StockJournalBatch};
 
 #[derive(Clone)]
 pub struct Scope {
@@ -49,6 +49,30 @@ pub async fn journal(
         json!({"before":before,"number":number,"documentId":document_id}),
     ).await?;
     Ok(data.accounting_journal)
+}
+
+pub async fn stock_journal_links(
+    scope: Scope,
+    receive_ids: Vec<String>,
+    issue_ids: Vec<String>,
+) -> Result<StockJournalBatch, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        accounting_digital_key_links: StockJournalBatch,
+    }
+    let data: Data = scope
+        .execute(
+            "query DigitalKeyStockJournalLinks($receiveIds:[UUID!]!,$issueIds:[UUID!]!) {
+            accountingDigitalKeyLinks(receiveIds:$receiveIds,issueIds:$issueIds) {
+                receives { documentId incomplete entries { id transactionNumber isStorno } }
+                issues { documentId incomplete entries { id transactionNumber isStorno } }
+            }
+        }",
+            json!({"receiveIds":receive_ids, "issueIds":issue_ids}),
+        )
+        .await?;
+    Ok(data.accounting_digital_key_links)
 }
 
 pub async fn actor_name(scope: Scope, id: &str) -> Result<Option<String>, String> {

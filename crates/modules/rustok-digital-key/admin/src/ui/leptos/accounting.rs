@@ -115,6 +115,7 @@ pub(super) fn Accounting(
     locale: String,
     access: Workspace,
     revision: RwSignal<u64>,
+    focus: RwSignal<Option<crate::model::JournalFocus>>,
 ) -> impl IntoView {
     let flex_enabled = access.can_read_fields;
     let locale = StoredValue::new(locale);
@@ -131,8 +132,10 @@ pub(super) fn Accounting(
             locale: locale.try_get_value()?,
         })
     };
-    let is_current = move |(stamp, slug, submitted_token): (u64, String, String)| {
-        generation.try_get_untracked() == Some(stamp)
+    let request_epoch = RwSignal::new(0_u64);
+    let is_current = move |(epoch, stamp, slug, submitted_token): (u64, u64, String, String)| {
+        request_epoch.try_get_untracked() == Some(epoch)
+            && generation.try_get_untracked() == Some(stamp)
             && tenant.try_get_untracked().flatten().as_deref() == Some(slug.as_str())
             && token.try_get_untracked().flatten().as_deref() == Some(submitted_token.as_str())
     };
@@ -160,6 +163,7 @@ pub(super) fn Accounting(
             return;
         };
         let request = (
+            request_epoch.get_untracked(),
             generation.get_untracked(),
             scope.tenant.clone(),
             scope.token.clone(),
@@ -212,6 +216,8 @@ pub(super) fn Accounting(
         generation.track();
         let credential = token.get();
         let tenant_slug = tenant.get();
+        let requested = focus.get();
+        request_epoch.update_untracked(|epoch| *epoch = epoch.wrapping_add(1));
         busy.set(false);
         page.set(None);
         fields.set(None);
@@ -223,7 +229,15 @@ pub(super) fn Accounting(
         cursors.set(Vec::new());
         feedback.set(None);
         if credential.is_some() && tenant_slug.is_some() {
-            load(Vec::new(), (None, None));
+            let (number, document) = requested.map_or((None, None), |requested| {
+                (
+                    rustok_ui_core::normalize_ui_text(&requested.number),
+                    Some(requested.document_id),
+                )
+            });
+            search.set(number.clone().unwrap_or_default());
+            set_document_id.set(document.clone().unwrap_or_default());
+            load(Vec::new(), (number, document));
         }
     });
     // A confirmed posting refreshes the journal without discarding an open Flex draft.
@@ -238,6 +252,7 @@ pub(super) fn Accounting(
         };
         seen.set(wanted);
         let request = (
+            request_epoch.get_untracked(),
             generation.get_untracked(),
             scope.tenant.clone(),
             scope.token.clone(),
@@ -264,6 +279,7 @@ pub(super) fn Accounting(
             return;
         };
         let request = (
+            request_epoch.get_untracked(),
             generation.get_untracked(),
             scope.tenant.clone(),
             scope.token.clone(),
@@ -297,6 +313,7 @@ pub(super) fn Accounting(
             return;
         };
         let request = (
+            request_epoch.get_untracked(),
             generation.get_untracked(),
             scope.tenant.clone(),
             scope.token.clone(),
@@ -380,6 +397,7 @@ pub(super) fn Accounting(
             return;
         }
         let request = (
+            request_epoch.get_untracked(),
             generation.get_untracked(),
             scope.tenant.clone(),
             scope.token.clone(),

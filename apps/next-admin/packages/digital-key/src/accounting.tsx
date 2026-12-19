@@ -32,6 +32,7 @@ import {
   updateValues,
   type Field,
   type JournalPage,
+  type StockJournalFocus,
   type Values
 } from './accounting-api';
 import { InventoryError, postMovement, type Workspace } from './inventory-api';
@@ -143,36 +144,50 @@ const emptyJournalFilter = { number: '', documentId: '' };
 export function AccountingSection({
   scope,
   access,
-  revision
+  revision,
+  focus
 }: {
   scope: GqlOpts;
   access: Workspace;
   revision: number;
+  focus?: StockJournalFocus;
 }) {
   const locale = useLocale();
   const t = useTranslations('digital.keys');
   const [opened, setOpened] = useState(false);
+  const [activated, setActivated] = useState(false);
+  useEffect(() => {
+    if (focus) {
+      setOpened(true);
+      setActivated(true);
+    }
+  }, [focus]);
 
   return (
     <details
+      id='digital-key-journal'
+      open={opened}
       className='rounded-lg border p-4'
       onToggle={(event) => {
-        if (event.currentTarget.open) setOpened(true);
+        setOpened(event.currentTarget.open);
+        if (event.currentTarget.open) setActivated(true);
       }}
     >
       <summary className='cursor-pointer font-medium'>{t('title')}</summary>
-      {opened && (
+      {activated && (
         <AccountingWorkspace
           key={JSON.stringify([
             locale,
             access.can_read_fields,
             access.can_create_fields,
-            access.can_edit_fields
+            access.can_edit_fields,
+            focus
           ])}
           opts={{ ...scope, locale }}
           locale={locale}
           access={access}
           revision={revision}
+          initialFilter={focus ?? emptyJournalFilter}
         />
       )}
     </details>
@@ -183,12 +198,14 @@ function AccountingWorkspace({
   opts,
   locale,
   access,
-  revision
+  revision,
+  initialFilter
 }: {
   opts: GqlOpts;
   locale: string;
   access: Workspace;
   revision: number;
+  initialFilter: StockJournalFocus;
 }) {
   const flexEnabled = access.can_read_fields === true;
   const t = useTranslations('digital.keys');
@@ -210,9 +227,9 @@ function AccountingWorkspace({
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [editor, setEditor] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [documentId, setDocumentId] = useState('');
-  const [filter, setFilter] = useState(emptyJournalFilter);
+  const [search, setSearch] = useState(initialFilter.number);
+  const [documentId, setDocumentId] = useState(initialFilter.documentId);
+  const [filter, setFilter] = useState(initialFilter);
   const [fieldKey, setFieldKey] = useState('');
   const [label, setLabel] = useState('');
   const [kind, setKind] = useState('text');
@@ -232,7 +249,7 @@ function AccountingWorkspace({
     running.current = true;
     setBusy(true);
     Promise.allSettled([
-      listJournal(initial, null, emptyJournalFilter),
+      listJournal(initial, null, initialFilter),
       flexEnabled ? listFields(initial) : null
     ]).then(([journal, definitions]) => {
       if (cancelled) return;

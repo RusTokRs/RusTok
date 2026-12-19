@@ -98,6 +98,23 @@ test('stock remains usable across accounting, Flex and operator permission chang
   let reads = 0;
   let loads = 0;
   let fieldLoads = 0;
+  let stockLinkReads = 0;
+  let failStockLinks = false;
+  let journalFocus: unknown;
+  const stockUnit = {
+    id: 'key-1',
+    batch_id: 'batch',
+    pool: 'XBOX',
+    source: 'fixture',
+    location: 'local',
+    received_at: 10000,
+    recorded_by: 'user',
+    unit_cost: '2.50',
+    currency: 'USD',
+    issued_at: null,
+    sale: null
+  };
+
   const order = {
     id: 'test',
     invoice_number: 'N123',
@@ -139,7 +156,21 @@ test('stock remains usable across accounting, Flex and operator permission chang
       default:
         loads++;
         return Response.json({
-          units: [],
+          units: [
+            stockUnit,
+            {
+              ...stockUnit,
+              id: 'key-2',
+              issued_at: 20000,
+              sale: {
+                receipt_id: 'batch',
+                channel: 'Magento',
+                store_id: 'shop',
+                order_id: 'order',
+                paid_at: 10000
+              }
+            }
+          ],
           next_before_id: null,
           can_reveal: reveal
         });
@@ -148,7 +179,38 @@ test('stock remains usable across accounting, Flex and operator permission chang
   const graphqlScope = {
     graphql: async <V, T>(query: string, variables?: V) => {
       assert.ok(accounting);
-      if (query.includes('DigitalKeyJournal'))
+      if (query.includes('DigitalKeyStockJournalLinks')) {
+        stockLinkReads++;
+        if (failStockLinks) throw Error('Journal temporarily unavailable');
+        assert.deepEqual(variables, {
+          receiveIds: ['batch'],
+          issueIds: ['batch']
+        });
+        return {
+          accountingDigitalKeyLinks: {
+            receives: [
+              {
+                documentId: 'batch',
+                incomplete: false,
+                entries: [
+                  { id: 'journal', transactionNumber: 'J1', isStorno: false }
+                ]
+              }
+            ],
+            issues: [
+              {
+                documentId: 'batch',
+                incomplete: true,
+                entries: [
+                  { id: 'issue', transactionNumber: 'J2', isStorno: true }
+                ]
+              }
+            ]
+          }
+        } as T;
+      }
+      if (query.includes('DigitalKeyJournal')) {
+        journalFocus = variables;
         return {
           accountingJournal: {
             entries: [
@@ -164,6 +226,7 @@ test('stock remains usable across accounting, Flex and operator permission chang
             nextBeforeId: null
           }
         } as T;
+      }
       assert.ok(flex);
       if (query.includes('DigitalKeyFields')) {
         fieldLoads++;
@@ -241,6 +304,9 @@ test('stock remains usable across accounting, Flex and operator permission chang
       /Add keys|Digital key accounting|Post stock movement/
     );
     assert.equal(fieldLoads, 0);
+    assert.equal(stockLinkReads, 0);
+    assert.doesNotMatch(text(), /Receipt journal|Issue journal/);
+
     reveal = true;
     await focus();
     assert.match(text(), /Add keys/);
@@ -266,7 +332,25 @@ test('stock remains usable across accounting, Flex and operator permission chang
     accounting = true;
     await focus();
     assert.match(text(), /Post stock movement/);
-    await click('Digital key accounting', 'summary');
+    assert.equal(stockLinkReads, 1);
+    assert.match(text(), /Receipt journal/);
+    assert.match(text(), /Issue journal/);
+    assert.match(text(), /View all in journal/);
+    const links = [
+      ...document.querySelectorAll<HTMLAnchorElement>(
+        'a[href="#digital-key-journal"]'
+      )
+    ];
+    assert.deepEqual(
+      links.map((link) => link.textContent?.trim()),
+      ['J1', 'J1', 'J2', 'View all in journal']
+    );
+    await click('J1', 'a[href="#digital-key-journal"]');
+    assert.deepEqual(journalFocus, {
+      before: null,
+      documentId: 'batch',
+      number: 'J1'
+    });
     await click('J1');
     const memo = document.querySelector<HTMLInputElement>(
       'input[value="stored"]'
@@ -287,6 +371,12 @@ test('stock remains usable across accounting, Flex and operator permission chang
     assert.match(text(), /J1/);
     assert.doesNotMatch(text(), /Accounting document fields|Save fields/);
     assert.equal(fieldLoads, 1);
+    failStockLinks = true;
+    await click('Refresh');
+    assert.match(text(), /Journal unavailable/);
+    assert.doesNotMatch(text(), /Not posted/);
+    assert.match(text(), /XBOX/);
+    failStockLinks = false;
     accounting = false;
     await focus();
     assert.doesNotMatch(
@@ -294,6 +384,7 @@ test('stock remains usable across accounting, Flex and operator permission chang
       /J1|Post stock movement|Accounting document fields/
     );
     assert.match(text(), /Import file/);
+    assert.doesNotMatch(text(), /Receipt journal|Issue journal/);
     accounting = true;
     flex = true;
     manage = false;

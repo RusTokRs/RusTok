@@ -561,7 +561,7 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
         ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
             Ok(ModuleEffectivePolicyView {
                 policy_revision: "test".into(),
-                decisions: ["accounting", "flex"]
+                decisions: ["accounting", "flex", "digital_key"]
                     .into_iter()
                     .map(|slug| ModuleEffectivePolicyDecisionView {
                         module_slug: slug.into(),
@@ -676,6 +676,47 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
                 Some(&async_graphql::Value::from("PERMISSION_DENIED")),
             );
         }
+    }
+    for (actor, actual_tenant, permissions, allowed) in [
+        (
+            AuthPrincipalKind::DirectUser,
+            tenant,
+            vec![Permission::ACCOUNTING_READ, Permission::DIGITAL_KEYS_READ],
+            true,
+        ),
+        (
+            AuthPrincipalKind::DirectUser,
+            tenant,
+            vec![Permission::ACCOUNTING_READ],
+            false,
+        ),
+        (
+            AuthPrincipalKind::DirectUser,
+            tenant,
+            vec![Permission::DIGITAL_KEYS_READ],
+            false,
+        ),
+        (
+            AuthPrincipalKind::DirectUser,
+            other,
+            vec![Permission::ACCOUNTING_READ, Permission::DIGITAL_KEYS_READ],
+            false,
+        ),
+        (
+            AuthPrincipalKind::Service,
+            tenant,
+            vec![Permission::ACCOUNTING_READ, Permission::DIGITAL_KEYS_READ],
+            false,
+        ),
+    ] {
+        let response = schema.execute(Request::new(
+            "{ accountingDigitalKeyLinks(receiveIds:[],issueIds:[]) { receives { documentId } issues { documentId } } }"
+        ).data(AuthPrincipalContext { kind: actor })
+            .data(AuthContext {
+                user_id: operator, session_id: Uuid::new_v4(), tenant_id: actual_tenant,
+                permissions, client_id: None, scopes: vec![], grant_type: "direct".into(),
+            })).await;
+        assert_eq!(response.errors.is_empty(), allowed, "{:?}", response.errors);
     }
     let journal_id = digital_journal.unwrap();
     let query = format!("{{accountingDocumentAnnotationEditor(journalId:\"{journal_id}\")}}");
@@ -833,4 +874,167 @@ async fn postgres_replays_concurrent_posts_and_retains_storno() {
         .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn stock_links_separate_same_uuid_operations_and_keep_reversals() {
+    verify_stock_links(setup().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires RUSTOK_ACCOUNTING_POSTGRES_TEST_URL and create schema privilege"]
+async fn postgres_stock_links_separate_same_uuid_operations_and_keep_reversals() {
+    let url = std::env::var("RUSTOK_ACCOUNTING_POSTGRES_TEST_URL").unwrap();
+    let admin = Database::connect(&url).await.unwrap();
+    let schema = format!("stock_links_{}", Uuid::new_v4().simple());
+    admin
+        .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+        .await
+        .unwrap();
+    let mut options = ConnectOptions::new(url);
+    options.set_schema_search_path(&schema);
+    verify_stock_links(setup_on(Database::connect(options).await.unwrap()).await).await;
+    admin
+        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}
+
+async fn verify_stock_links(
+    (db, tenant, other, service): (DatabaseConnection, Uuid, Uuid, AccountingJournalService),
+) {
+    provision_chart(&service, tenant).await;
+    provision_chart(&service, other).await;
+    let shared = Uuid::new_v4();
+    let empty = Uuid::new_v4();
+    let legacy = Uuid::new_v4();
+    let unknown = Uuid::new_v4();
+    for (tenant_id, operation) in [(tenant, "receive"), (tenant, "issue"), (other, "receive")] {
+        service
+            .create_posting_rule(
+                context(tenant_id, operation),
+                PostingRule {
+                    document_type: "digital_key".into(),
+                    operation_type: operation.into(),
+                    debit_account_code: "inventory".into(),
+                    credit_account_code: "clearing".into(),
+                    description_template: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let post = |tenant_id, operation: &str, key: &str| {
+        service.post_document(
+            context(tenant_id, key),
+            PostingRuleRequest {
+                document_type: "digital_key".into(),
+                operation_type: operation.into(),
+                document_id: shared,
+                amounts: vec![PostingRuleAmount {
+                    amount_minor: 250,
+                    currency_code: "USD".into(),
+                    party_id: None,
+                    contract_id: None,
+                    item_id: Some(Uuid::new_v4()),
+                    warehouse_id: None,
+                }],
+            },
+            None,
+        )
+    };
+    let receipt = post(tenant, "receive", "receipt").await.unwrap();
+    let issue = post(tenant, "issue", "issue").await.unwrap();
+    let foreign = post(other, "receive", "receipt").await.unwrap();
+    let reversal = service
+        .post_storno_reversal(context(tenant, "reverse"), issue.id, None)
+        .await
+        .unwrap();
+
+    let mut entry = journal();
+    entry.document_type = "digital_key".into();
+    entry.document_id = Some(legacy);
+    for line in &mut entry.lines {
+        line.currency_code = currency(&line.currency_code).unwrap();
+    }
+    let mut old_context = context(tenant, &format!("digital_key:receive:{legacy}"));
+    old_context.actor = PortActor::service("digital_key");
+    let tx = db.begin().await.unwrap();
+    let JournalClaim::New(legacy_id) = claim(
+        &tx,
+        &old_context,
+        tenant,
+        "document",
+        request_digest(&entry).unwrap(),
+        None,
+    )
+    .await
+    .unwrap() else {
+        panic!("expected fresh receipt");
+    };
+    write_journal(&tx, tenant, legacy_id, entry, None, None)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut unmapped = journal();
+    unmapped.transaction_number = Some("unclassified".into());
+    unmapped.document_type = "digital_key".into();
+    unmapped.document_id = Some(unknown);
+    service
+        .post_transaction(context(tenant, "unclassified"), unmapped)
+        .await
+        .unwrap();
+
+    let batch = service
+        .digital_key_journal_links(
+            context(tenant, "read"),
+            vec![shared, shared, empty, legacy, unknown],
+            vec![shared, unknown],
+        )
+        .await
+        .unwrap();
+    assert_eq!(batch.receives.len(), 4);
+    assert_eq!(batch.receives[&shared].entries[0].id, receipt.id);
+    assert!(!batch.receives[&shared].incomplete);
+    assert!(
+        !batch.receives[&shared]
+            .entries
+            .iter()
+            .any(|entry| entry.id == foreign.id)
+    );
+    assert_eq!(
+        batch.issues[&shared]
+            .entries
+            .iter()
+            .map(|e| (e.id, e.is_storno))
+            .collect::<Vec<_>>(),
+        vec![(reversal.id, true), (issue.id, false)]
+    );
+    assert_eq!(batch.receives[&legacy].entries[0].id, legacy_id);
+    assert!(batch.receives[&empty].entries.is_empty());
+    assert!(!batch.receives[&empty].incomplete);
+    for links in [&batch.receives[&unknown], &batch.issues[&unknown]] {
+        assert!(links.incomplete);
+        assert!(links.entries.is_empty());
+    }
+    for i in 0..8 {
+        post(tenant, "receive", &format!("extra-{i}"))
+            .await
+            .unwrap();
+    }
+    let capped = service
+        .digital_key_journal_links(context(tenant, "read"), vec![shared], vec![])
+        .await
+        .unwrap();
+    assert_eq!(capped.receives[&shared].entries.len(), 8);
+    assert!(capped.receives[&shared].incomplete);
+    assert_eq!(
+        service
+            .digital_key_journal_links(context(tenant, "read"), vec![shared; 201], vec![])
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
 }

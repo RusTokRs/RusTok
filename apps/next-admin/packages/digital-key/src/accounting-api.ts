@@ -41,6 +41,39 @@ function execute<T>(
   );
 }
 
+export type StockJournalFocus = { documentId: string; number: string };
+
+export type StockJournalLinks = {
+  documentId: string;
+  entries: { id: string; transactionNumber: string; isStorno: boolean }[];
+  incomplete: boolean;
+};
+
+export type StockJournalBatch = {
+  receives: StockJournalLinks[];
+  issues: StockJournalLinks[];
+};
+
+export async function listStockJournalLinks(
+  opts: GqlOpts,
+  receiveIds: string[],
+  issueIds: string[]
+) {
+  const { accountingDigitalKeyLinks } = await execute<{
+    accountingDigitalKeyLinks: StockJournalBatch;
+  }>(
+    opts,
+    `query DigitalKeyStockJournalLinks($receiveIds:[UUID!]!,$issueIds:[UUID!]!) {
+      accountingDigitalKeyLinks(receiveIds:$receiveIds,issueIds:$issueIds) {
+        receives { documentId incomplete entries { id transactionNumber isStorno } }
+        issues { documentId incomplete entries { id transactionNumber isStorno } }
+      }
+    }`,
+    { receiveIds, issueIds }
+  );
+  return accountingDigitalKeyLinks;
+}
+
 export async function listJournal(
   opts: GqlOpts,
   before: string | null,

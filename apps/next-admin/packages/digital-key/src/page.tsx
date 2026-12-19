@@ -10,6 +10,7 @@ import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import { Button } from '@/shared/ui/shadcn/button';
 import type { GqlOpts } from '@/lib/graphql';
 import { AccountingSection, PostMovement } from './accounting';
+import type { StockJournalFocus } from './accounting-api';
 import { Inventory } from './inventory';
 import { Orders } from './orders';
 import { loadWorkspace, type Workspace } from './inventory-api';
@@ -50,12 +51,17 @@ export function StockWorkspace({
   const t = useTranslations('digital.keys');
   const [stockRevision, setStockRevision] = useState(0);
   const [journalRevision, setJournalRevision] = useState(0);
+  const [journalFocus, setJournalFocus] = useState<StockJournalFocus>();
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<{
     modules: string;
     access: Workspace | null;
   }>();
   const access = result?.modules === modules ? result.access : undefined;
+  useEffect(() => {
+    if (!access?.can_read_journal) setJournalFocus(undefined);
+  }, [access?.can_read_journal]);
+
   const stockChanged = useCallback(() => setStockRevision((n) => n + 1), []);
   useEffect(() => {
     let pending: AbortController | undefined;
@@ -103,6 +109,9 @@ export function StockWorkspace({
             scope={scope}
             revision={stockRevision}
             canReceive={access.can_receive === true}
+            journalScope={access.can_read_journal ? graphqlScope : undefined}
+            journalRevision={journalRevision}
+            onOpenJournal={setJournalFocus}
           />
           <Orders
             scope={scope}
@@ -121,6 +130,7 @@ export function StockWorkspace({
               scope={graphqlScope}
               access={access}
               revision={journalRevision}
+              focus={journalFocus}
             />
           )}
         </>

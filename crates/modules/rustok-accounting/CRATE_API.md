@@ -105,6 +105,24 @@ user was recorded. Historical service entries without recorded user evidence
 return null. Direct user journal operations derive attribution from their
 existing receipt actor.
 
+## Digital Keys posting references
+
+`accountingDigitalKeyLinks(receiveIds, issueIds)` is an Accounting GraphQL read
+for the visible stock page. Both owners must be enabled for the current tenant
+and the direct operator must have `accounting:read` and `digital_keys:read`.
+Pass only stock batch and issue receipt UUIDs from that page. The total request
+is capped at 200 references before deduplication. No stock or customer
+details, ledger lines or secrets are part of the call.
+
+The result separates receipt and issue even if they have the same UUID. Each
+source returns at most eight journal IDs and transaction numbers, with reversal
+flags. A reversal inherits the original journal's source. New rule postings
+retain their explicit operation; older Digital Keys service postings are
+classified only when the immutable receipt proves the exact source identity.
+`incomplete` asks the client to link to the full journal because more entries
+exist or a legacy entry cannot be assigned safely. An empty complete result
+means no classified posting; a failed read is not an empty result.
+
 ## Document custom fields
 
 Use the Flex attached entity type `accounting.document` with the posted

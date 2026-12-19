@@ -88,6 +88,7 @@ mod tests {
                 "m20261209_000011_create_accounting_document_fields",
                 "m20261209_000012_index_accounting_journal",
                 "m20261212_000001_add_accounting_journal_initiator",
+                "m20261219_000001_add_accounting_journal_operation",
             ],
         );
 

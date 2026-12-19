@@ -28,6 +28,18 @@ pub fn DigitalKeyAdmin() -> impl IntoView {
     let revision = RwSignal::new(0_u64);
     let stock = RwSignal::new(0_u64);
     let journal = RwSignal::new(0_u64);
+    let journal_focus = RwSignal::new(None::<crate::model::JournalFocus>);
+    let show_journal = Memo::new(move |_| {
+        access
+            .get()
+            .and_then(Result::ok)
+            .is_some_and(|access| access.can_read_journal)
+    });
+    Effect::new(move |_| {
+        if !show_journal.get() {
+            journal_focus.set(None);
+        }
+    });
     let refresh = move || reload.update(|n| *n = n.wrapping_add(1));
     #[cfg(target_arch = "wasm32")]
     Effect::new(move |_| {
@@ -43,6 +55,7 @@ pub fn DigitalKeyAdmin() -> impl IntoView {
         token.track();
         tenant.track();
         access.set(None);
+        journal_focus.set(None);
     });
     Effect::new(move |_| {
         reload.track();
@@ -96,7 +109,7 @@ pub fn DigitalKeyAdmin() -> impl IntoView {
                     None => view! { <p role="status">{t(&locale,"digital-keys-loadingKeys","Loading keys…")}</p> }.into_any(),
                     Some(Err(())) => view! { <p role="alert">{t(&locale,"digital-keys-unavailable","Digital Keys is unavailable.")}</p> }.into_any(),
                     Some(Ok((can_receive, reveal_allowed))) => view! {
-                        <inventory::Inventory locale=locale can_receive=can_receive reveal_allowed=reveal_allowed stock=stock />
+                        <inventory::Inventory locale=locale can_receive=can_receive reveal_allowed=reveal_allowed stock=stock show_journal=show_journal journal=journal journal_focus=journal_focus />
                     }.into_any()
                 }
             }}
@@ -107,7 +120,7 @@ pub fn DigitalKeyAdmin() -> impl IntoView {
                 let locale = locale.get().unwrap_or_else(|| "en".into());
                 view! {
                     {access.can_post.then(|| view! { <accounting::PostMovement locale=locale.clone() posted=posted /> })}
-                    {access.can_read_journal.then(|| view! { <AccountingSection locale=locale access=access revision=journal /> })}
+                    {access.can_read_journal.then(|| view! { <AccountingSection locale=locale access=access revision=journal focus=journal_focus /> })}
                 }
             })}
         </div>
@@ -115,19 +128,30 @@ pub fn DigitalKeyAdmin() -> impl IntoView {
 }
 
 #[component]
-fn AccountingSection(locale: String, access: Workspace, revision: RwSignal<u64>) -> impl IntoView {
+fn AccountingSection(
+    locale: String,
+    access: Workspace,
+    revision: RwSignal<u64>,
+    focus: RwSignal<Option<crate::model::JournalFocus>>,
+) -> impl IntoView {
     let details = NodeRef::<html::Details>::new();
     let opened = RwSignal::new(false);
+    Effect::new(move |_| {
+        if let (Some(_), Some(element)) = (focus.get(), details.get()) {
+            element.set_open(true);
+            opened.set(true);
+        }
+    });
     let summary = t(&locale, "digital-keys-title", "Digital key accounting");
     view! {
-        <details class="rounded-lg border p-4" node_ref=details on:toggle=move |_| {
+        <details id="digital-key-journal" class="rounded-lg border p-4" node_ref=details on:toggle=move |_| {
             if details.get_untracked().is_some_and(|element| element.open()) {
                 opened.set(true);
             }
         }>
             <summary class="cursor-pointer font-medium">{summary}</summary>
             <Show when=move || opened.get()>
-                <accounting::Accounting locale=locale.clone() access=access revision=revision />
+                <accounting::Accounting locale=locale.clone() access=access revision=revision focus=focus />
             </Show>
         </details>
     }

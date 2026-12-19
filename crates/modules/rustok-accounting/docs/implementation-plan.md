@@ -21,8 +21,9 @@ find and inspect a journal, reverse a posting and request trial balance.
 - Rollback unit: Component.
 - Native migrations: `m20261209_000010_create_accounting_journal`,
   `m20261209_000011_create_accounting_document_fields`,
-  `m20261209_000012_index_accounting_journal`, and
-  `m20261212_000001_add_accounting_journal_initiator`.
+  `m20261209_000012_index_accounting_journal`,
+  `m20261212_000001_add_accounting_journal_initiator`, and
+  `m20261219_000001_add_accounting_journal_operation`.
 - Supported migration policy: additive pre-activation.
 - Recovery invariants: restore chart, rules, journal, posting lines, sequence
   and request receipts together with the separate document annotations.

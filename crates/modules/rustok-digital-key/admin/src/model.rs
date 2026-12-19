@@ -34,6 +34,35 @@ pub struct Field {
 
 pub type FieldValues = BTreeMap<String, Value>;
 
+#[derive(Clone, Debug)]
+pub struct JournalFocus {
+    pub document_id: String,
+    pub number: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockJournalBatch {
+    pub receives: Vec<StockSourceLinks>,
+    pub issues: Vec<StockSourceLinks>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockSourceLinks {
+    pub document_id: String,
+    pub entries: Vec<StockJournalEntry>,
+    pub incomplete: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockJournalEntry {
+    pub id: String,
+    pub transaction_number: String,
+    pub is_storno: bool,
+}
+
 #[derive(Clone)]
 pub struct FieldDefinition {
     pub key: String,
