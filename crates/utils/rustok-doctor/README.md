@@ -16,6 +16,26 @@ The live [implementation plan](docs/implementation-plan.md) tracks the approved
 shared data-flow and code-security redesign, verification checkpoints and next
 work. The behavior below describes the current implementation.
 
+## Current scope: code quality, not business contracts
+
+While RusToK's owner contracts are still changing, Doctor development is
+limited to implementation quality: findings a reviewer can assess from
+the source, compiler evidence, or an established language or library
+contract. Examples include unreachable or duplicated code, ignored errors
+with evidence of an unused result, unnecessary work, and locally provable
+arithmetic or resource-handling mistakes. Doctor explains the evidence;
+it does not edit scanned code.
+
+Do not infer what a feature should do from a name, a familiar-looking
+query, or a historical fix. Behavior that depends on a product policy,
+permission, business state, or an evolving owner contract belongs in
+owner review or owner tests, not in new Doctor diagnostics or gates.
+Existing reports still include legacy heuristics; the narrower scope
+does not by itself change the executable rule set. See the [scope decision
+and transition](docs/implementation-plan.md#scope-decision-code-quality-only).
+
+## Shipped scanner behavior
+
 The scanner combines lexical checks with a best-effort syn AST pass
 for the rules in the [hygiene catalog](../../../docs/standards/logic-hygiene-patterns.md).
 AST findings are heuristic: the scanner does not resolve Rust types, expand

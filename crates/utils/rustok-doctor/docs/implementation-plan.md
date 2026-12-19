@@ -7,9 +7,10 @@ target work and evidence, not functionality that already exists.
 
 ## Resume here
 
-- Active work: **historical defect replay** (see the evidence-first checkpoint
-  below). **D04 — SQL and validation migration** remains the first pending
-  migration gate; D00–D03 exit verification is still pending.
+- Active scope: **code quality only**. Apply the
+  [current scope decision](#scope-decision-code-quality-only) before choosing
+  work from this plan. Keep existing historical evidence. Contract-dependent
+  migrations and experiments are deferred; this does not close their gates.
 - D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
   for real report and performance evidence. D00 is not fully verified.
 - D01.1 implementation slice: binding table and bounded single-root Syn
@@ -426,6 +427,40 @@ target work and evidence, not functionality that already exists.
 - Outstanding evidence: scoped build, tests, Clippy, remediation gate, and measured
   release-mode performance. A connector-only source review is not a passing test.
 
+### Scope decision: code quality only
+
+Maintainer decision, 2026-12-19. Until owner contracts stabilize, focus on
+what is wrong with the implementation, not what the feature ought to do.
+This scope takes priority over older migration and replay tasks below.
+
+- **In scope:** clear source or compiler evidence of dead/duplicated
+  code, unintended dropped results, avoidable operations or allocations,
+  and local arithmetic or resource-handling mistakes whose meaning is
+  established by Rust, a library contract, or the immediate code. Keep
+  uncertainty visible. No automatic changes to scanned source.
+- **Out of scope for new diagnostics:** correctness that depends on an
+  evolving domain contract: eligibility for a page, authorization and
+  validation policy, transaction/event/cache order, and business units,
+  amounts or state transitions. If two reasonable owner contracts can
+  make the same code right or wrong, the evidence is not a Doctor
+  finding. Use owner review or owner tests instead.
+- **Deferred:** do not expand, enable or turn the Media/Forum page-membership
+  comparisons into public checks. Preserve their historical evidence and
+  regression fixtures. Apply the same restriction to other owner-dependent
+  D04/D05 work; don't reopen parked tracks merely to keep the plan moving.
+  The existing opt-in pagination arithmetic report is not a membership
+  check; no new default producer or gate is approved here.
+- **Transition from existing output:** the current executable report is
+  still mixed. For example, the remaining-amount heuristic relies on
+  business meaning, unlike a discarded arithmetic expression identified
+  in local code. Before changing defaults, inventory existing executable
+  rule IDs by evidence, not by whether they are lexical, AST-based or
+  high-confidence. Separate contract-dependent advisories from the
+  default quality report and CI gate with reviewable report/exit-code
+  regression cases; retain catalog history, and do not silently remove
+  useful diagnostics. Next, work only on source-quality checks with
+  actionable evidence and real positive and negative controls.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.
@@ -753,8 +788,8 @@ For every new conversation about continuing Doctor, read root
 this plan, the local owner contract, the active phase's relevant source and tests,
 and the [canonical rule catalog](../../../../docs/standards/logic-hygiene-patterns.md).
 Refresh main before work and again before integrating. Work on the first
-unchecked dependency-ready task; do not restart completed phases or invent
-parallel plans. Use the graph tools when available and manual source/reference
+unchecked dependency-ready task within the active scope above; do not restart
+completed or deferred phases or invent parallel plans. Use the graph tools when available and manual source/reference
 inspection otherwise. This is component development, not activation of the
 repository-wide audit ledgers.
 
@@ -803,8 +838,9 @@ its timing and peak RSS are not established.
 
 ## Target and boundaries
 
-Build a compact, shared, intraprocedural analysis core inside Doctor, and a
-first-class code-security rule category and scan mode. A substantial rewrite
+The longer-term target is a compact, shared, intraprocedural analysis core
+inside Doctor and a first-class code-security rule category and scan mode.
+The active scope above constrains which parts can move forward now. A substantial rewrite
 of the existing flow-dependent internals is explicitly in scope, up to replacing
 them completely where the new core establishes better evidence. Migrate by
 verified vertical slices, not an unverified big-bang rewrite.
