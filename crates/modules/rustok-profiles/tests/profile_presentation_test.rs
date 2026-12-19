@@ -353,6 +353,45 @@ async fn mention_port_returns_only_admitted_identities_in_the_requested_tenant()
 }
 
 #[tokio::test]
+async fn mention_lookup_does_not_depend_on_profile_presentation_storage() {
+    use rustok_profiles_ports::ProfileMentionReader;
+    use sea_orm::ConnectionTrait;
+
+    let db = support::setup_profiles_test_db().await;
+    let tenant = Uuid::new_v4();
+    let user = Uuid::new_v4();
+    create_profile(
+        &db,
+        tenant,
+        user,
+        "plain-profile",
+        "Plain Profile",
+        ProfileVisibility::Public,
+    )
+    .await;
+
+    // Identity lookup should work even when its caller cannot load the localized
+    // profile copy or taxonomy attachments.
+    db.execute_unprepared("DROP TABLE profile_translations")
+        .await
+        .expect("remove copy storage from the isolated fixture");
+    db.execute_unprepared("DROP TABLE profile_tags")
+        .await
+        .expect("remove tag storage from the isolated fixture");
+
+    let reader = ProfileService::new(db);
+    let handles = [" PLAIN-PROFILE ", "plain-profile"].map(str::to_string);
+    let targets = reader
+        .find_mention_targets(tenant, &handles, Some("fr"), Some("en"))
+        .await
+        .expect("identity should not load profile copy or tags");
+    assert_eq!(targets.len(), 1);
+    let target = &targets["plain-profile"];
+    assert_eq!((target.tenant_id, target.user_id), (tenant, user));
+    assert_eq!(target.handle, "plain-profile");
+}
+
+#[tokio::test]
 async fn mention_revalidation_uses_uncommitted_state_on_the_caller_transaction() {
     use rustok_profiles_ports::ProfileMentionTransactionReader;
     use sea_orm::TransactionTrait;

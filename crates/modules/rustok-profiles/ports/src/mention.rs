@@ -27,6 +27,9 @@ pub trait ProfileMentionReader: Send + Sync {
     ///
     /// Omit missing and ineligible targets alike. Profiles owns admission:
     /// only active profiles with public or authenticated visibility qualify.
+    /// Eligibility is independent of localized profile copy and tags. The
+    /// optional locale hints are retained for existing callers but do not
+    /// affect the returned identity.
     /// This is a mention eligibility read for a composing owner, not a profile
     /// presentation grant or permission to deliver a notification.
     async fn find_mention_targets(

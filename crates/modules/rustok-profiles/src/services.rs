@@ -391,6 +391,16 @@ impl ProfileService {
         .ok_or(ProfileError::ProfileNotFound(user_id))
     }
 
+    pub(crate) async fn load_mention_identity_rows(
+        &self,
+        tenant_id: Uuid,
+        handles: impl IntoIterator<Item = String>,
+    ) -> Result<Vec<entities::profile::Model>, sea_orm::DbErr> {
+        crate::reader::mention_identity_selection(tenant_id, handles)
+            .all(&self.db)
+            .await
+    }
+
     pub async fn find_profile_records_by_handles(
         &self,
         tenant_id: Uuid,
