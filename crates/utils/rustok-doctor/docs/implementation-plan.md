@@ -518,6 +518,21 @@ and sub-microsecond rejection with a byte-length guard. Near the limit,
 a blanket replacement recommendation. The rule does not modify limits or
 the scanned source.
 
+#### Focused reports for evidence review
+
+Input main: `10708c5bb7051242f706ee72864e63851e9f349b`. Use `--rule IDS`
+to compare one or more exact executable rule IDs without editing the
+catalog or filtering JSON externally. Apply the same selection to current
+and baseline findings before matching; preserve file selection, AST
+coverage reporting, and the code-quality/contract-review boundary.
+Focused reports cannot drive gates, generate patches, or emit CI
+annotations. The default report is unchanged.
+
+On Blog, the normal report returned 45 findings and the focused
+`P-RUST-CHAR-COUNT-FOR-LIMIT` report returned the matching 3, with identical
+289-file selection and no parse failures. Two focused CLI tests and two
+existing scope/gate tests passed.
+
 ### Evidence-first continuation and parked checks
 
 Decision recorded at input main `fd53c388c307978e77c598cc70a891029b06a513`.

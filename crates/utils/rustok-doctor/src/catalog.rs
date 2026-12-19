@@ -284,6 +284,10 @@ pub(crate) mod rule {
     }
 }
 
+pub(crate) fn executable_rule(id: &str) -> bool {
+    rule::ACTIVE.iter().any(|rule| rule.id == id)
+}
+
 pub(crate) fn code_quality_rule(id: &str) -> bool {
     static CODE_QUALITY_IDS: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
         rule::ACTIVE

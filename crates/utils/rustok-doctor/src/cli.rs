@@ -34,6 +34,7 @@ struct Options {
     annotations: bool,
     fail_on: Option<Severity>,
     ignored: BTreeSet<String>,
+    selected_rules: BTreeSet<String>,
     threads: Option<usize>,
     cargo_diagnostics: Option<PathBuf>,
 }
@@ -51,7 +52,7 @@ fn usage(stdout: &mut impl Write) -> std::io::Result<()> {
     )?;
     writeln!(
         stdout,
-        "  [--severity P0|P1|P2] [--confidence high|heuristic] [--strict | --fail-on P0|P1|P2] [--ignore-rule IDS]"
+        "  [--severity P0|P1|P2] [--confidence high|heuristic] [--strict | --fail-on P0|P1|P2] [--rule IDS | --ignore-rule IDS]"
     )?;
     writeln!(
         stdout,
@@ -124,6 +125,17 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
             "--github-annotations" => options.annotations = true,
             "--fail-on" => options.fail_on = Some(parse_severity(&value()?)?),
             "--cargo-diagnostics" => options.cargo_diagnostics = Some(value()?.into()),
+            "--rule" => {
+                for rule in value()?.split(',').map(str::trim) {
+                    if rule.is_empty() {
+                        return Err("--rule requires comma-separated pattern IDs".to_owned());
+                    }
+                    if !crate::catalog::executable_rule(rule) {
+                        return Err(format!("--rule: no executable Doctor rule with ID {rule}"));
+                    }
+                    options.selected_rules.insert(rule.to_owned());
+                }
+            }
             "--ignore-rule" => {
                 for rule in value()?.split(',').map(str::trim) {
                     if rule.is_empty() {
@@ -177,6 +189,22 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
     {
         return Err("--include-contract-review is advisory only; incompatible with --strict, --fail-on, --patch, --github-annotations, or --suggest-fixes".to_owned());
     }
+    if !options.selected_rules.is_empty() {
+        if gate.is_some() || options.patch.is_some() || options.annotations {
+            return Err("--rule is for focused reports; incompatible with --strict, --fail-on, --patch, or --github-annotations".to_owned());
+        }
+        if !options.ignored.is_empty() {
+            return Err("--rule and --ignore-rule are mutually exclusive".to_owned());
+        }
+        if !options.include_contract_review
+            && let Some(id) = options
+                .selected_rules
+                .iter()
+                .find(|id| !crate::catalog::code_quality_rule(id))
+        {
+            return Err(format!("--rule {id} requires --include-contract-review"));
+        }
+    }
     if let Some(gate) = gate {
         if options.severity.is_some_and(|limit| limit < gate) {
             return Err(
@@ -210,6 +238,7 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
             || options.annotations
             || options.cargo_diagnostics.is_some()
             || !options.ignored.is_empty()
+            || !options.selected_rules.is_empty()
             || options.threads.is_some())
     {
         return Err("hotspots accepts selection, --top and --json options".to_owned());
@@ -367,7 +396,9 @@ struct ScannedFile {
 }
 
 fn in_report_scope(options: &Options, finding: &Finding) -> bool {
-    options.include_contract_review || crate::catalog::code_quality_rule(finding.pattern_id)
+    (options.include_contract_review || crate::catalog::code_quality_rule(finding.pattern_id))
+        && (options.selected_rules.is_empty()
+            || options.selected_rules.contains(finding.pattern_id))
 }
 
 fn selected_finding(options: &Options, finding: &Finding) -> bool {
@@ -399,6 +430,8 @@ struct JsonReport<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     cargo_diagnostics: Option<CargoReport>,
     findings: &'a [Finding],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule_filter: Option<&'a BTreeSet<String>>,
     scanned_files: usize,
     target: &'a str,
     total_findings: usize,
@@ -715,6 +748,15 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     if options.include_contract_review {
         description.push_str(" (includes contract-review advisories)");
     }
+    if !options.selected_rules.is_empty() {
+        let ids = options
+            .selected_rules
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        description.push_str(&format!(" (only rules: {ids})"));
+    }
     validate_outputs(&root, &targets, &options)?;
     let cargo_diagnostics = options
         .cargo_diagnostics
@@ -832,6 +874,7 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
                 build_succeeded: success,
             }),
             findings: &findings,
+            rule_filter: (!options.selected_rules.is_empty()).then_some(&options.selected_rules),
             scanned_files: count,
             target: &description,
             total_findings: findings.len(),

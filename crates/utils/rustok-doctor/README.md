@@ -6,6 +6,7 @@
 ```text
 cargo xtask doctor coverage
 cargo xtask doctor hygiene --crate product
+cargo xtask doctor hygiene --crate blog --rule P-RUST-CHAR-COUNT-FOR-LIMIT
 cargo xtask doctor hygiene --changed
 cargo xtask doctor hygiene --diff main --only-new --strict --suggest-fixes
 cargo xtask doctor hygiene --staged --strict
