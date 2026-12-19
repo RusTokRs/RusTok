@@ -188,7 +188,7 @@ test('selection invalidates the page key and search is debounced without local f
   );
   assert.match(
     source,
-    /JSON\.stringify\(\[viewerKey, selectedCategoryId, activeTab, normalizedSearchQuery\]\)/,
+    /JSON\.stringify\(\[viewerKey, selectedCategoryId, tagId, activeTab, normalizedSearchQuery\]\)/,
   );
   assert.match(
     source,
