@@ -1499,3 +1499,10 @@ Blue or Small as the valid alternatives and refuse to show results or
 facets when the indexed copy is missing. Chromium clicks both real facet
 links before checking the impossible combination. This is correctness
 evidence, not a measurement of the production HTTP burst limit.
+
+The exact catalog transports share input validation. A malformed axis ID
+is a caller error: GraphQL reports `BAD_USER_INPUT`, and the mounted native
+endpoint returns HTTP 400. An unavailable provider or a stale copy still
+returns no items, totals or facets. The focused Leptos HTTP tests and the
+Search GraphQL unit suite passed locally. This does not change the
+single-snapshot owner reads or enable the public pilot.
