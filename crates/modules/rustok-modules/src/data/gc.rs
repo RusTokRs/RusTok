@@ -13,24 +13,6 @@ use super::objects_persistence::*;
 use super::types::*;
 use super::*;
 
-/// Point-in-time set of artifact-data namespace instances protected by
-/// active retention holds. It is deliberately just the held namespace
-/// identities, not a general retention policy: which queued objects become
-/// deletable, and when, is still derived per tenant by the GC service from
-/// candidate queue timestamps and the fixed grace window.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ArtifactDataObjectLedgerRetentionSnapshot {
-    captured_at: DateTime<Utc>,
-    held_namespace_instances: HashSet<Uuid>,
-}
-
-impl ArtifactDataObjectLedgerRetentionSnapshot {
-    /// Number of namespace instances retained by this snapshot.
-    pub fn held_namespace_count(&self) -> usize {
-        self.held_namespace_instances.len()
-    }
-}
-
 /// Worker-local position in one finite round of a tenant's candidate queue.
 /// This is only scheduling state; dropping it restarts the scan, not deletion.
 #[derive(Default)]
@@ -89,11 +71,10 @@ impl CandidateOrderKey {
     }
 }
 
-/// Deletes only object bytes that an owner transaction has explicitly marked
-/// unreferenced and an external retention snapshot permits. The durable claim
-/// also fences namespace retention-hold admission in the database; a stale
-/// policy snapshot is not sufficient to authorize deletion. Candidate
-/// discovery and completion remain tenant-scoped.
+/// Deletes only unreferenced object bytes explicitly queued by the owner
+/// in namespaces without persisted holds. The durable claim fences hold
+/// admission in the database; a scheduling read alone cannot authorize
+/// deletion. Candidate discovery and completion remain tenant-scoped.
 ///
 /// Each deletion uses the durable order required for external effects:
 ///
@@ -125,7 +106,6 @@ impl SeaOrmArtifactDataObjectGcService {
         &self,
         tenant_id: Uuid,
         limit: u32,
-        retention: &ArtifactDataObjectLedgerRetentionSnapshot,
         cursor: &mut ArtifactDataObjectGcCursor,
     ) -> Result<ArtifactDataObjectGcResult, ArtifactDataError> {
         if tenant_id.is_nil()
@@ -138,6 +118,7 @@ impl SeaOrmArtifactDataObjectGcService {
         {
             return Err(ArtifactDataError::InvalidObject);
         }
+        let checked_at = Utc::now();
         let transaction = self.db.begin().await.map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id).await?;
         let backend =
@@ -195,6 +176,22 @@ impl SeaOrmArtifactDataObjectGcService {
         let tail_id = p(values.len());
         values.push((i64::from(limit) + 1).into());
         let page_limit = p(values.len());
+        // Use the namespace index and the same persisted-hold predicate as the
+        // delete-claim triggers. Elapsed holds still protect until reaped.
+        // This is a scheduling hint only; the claim rechecks under its fence.
+        let hold_predicate = match backend {
+            SupportedBackend::Postgres => {
+                "target->>'target_type' = 'ArtifactDataObject'
+                 AND target #>> '{identity,namespace_instance_id}' = candidate.namespace_instance_id::text"
+            }
+            SupportedBackend::Sqlite => {
+                "json_extract(target, '$.target_type') = 'ArtifactDataObject'
+                 AND replace(lower(json_extract(target, '$.identity.namespace_instance_id')), '-', '') =
+                     CASE WHEN typeof(candidate.namespace_instance_id) = 'blob'
+                          THEN lower(hex(candidate.namespace_instance_id))
+                          ELSE replace(lower(candidate.namespace_instance_id), '-', '') END"
+            }
+        };
         let rows = transaction
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -202,7 +199,9 @@ impl SeaOrmArtifactDataObjectGcService {
                     "SELECT candidate.candidate_id, candidate.tenant_id, candidate.data_owner_id,
                             candidate.namespace_instance_id, candidate.policy_revision, candidate.storage_key,
                             candidate.queued_at, namespace.module_slug, namespace.data_contract_revision,
-                            namespace.data_contract_digest
+                            namespace.data_contract_digest,
+                            EXISTS (SELECT 1 FROM module_retention_holds
+                                    WHERE {hold_predicate}) AS namespace_held
                      FROM module_artifact_data_object_gc_candidates candidate
                      JOIN module_artifact_data_namespaces namespace
                        ON namespace.tenant_id = candidate.tenant_id AND namespace.data_owner_id = candidate.data_owner_id
@@ -233,17 +232,16 @@ impl SeaOrmArtifactDataObjectGcService {
             let queued_at = backend
                 .datetime_from_row(&row, "queued_at")
                 .map_err(storage_error)?;
+            let namespace_held = backend
+                .bool_from_row(&row, "namespace_held")
+                .map_err(storage_error)?;
             let candidate = artifact_data_object_gc_candidate_from_row(row, backend)?;
             let grace_elapsed = queued_at
                 .checked_add_signed(Duration::seconds(
                     ARTIFACT_DATA_OBJECT_GC_RETENTION_WINDOW_SECONDS,
                 ))
-                .is_some_and(|delete_after| delete_after <= retention.captured_at);
-            if !grace_elapsed
-                || retention
-                    .held_namespace_instances
-                    .contains(&candidate.scope.namespace_instance_id)
-            {
+                .is_some_and(|delete_after| delete_after <= checked_at);
+            if !grace_elapsed || namespace_held {
                 result.retained = result
                     .retained
                     .checked_add(1)
@@ -351,36 +349,6 @@ impl SeaOrmArtifactDataObjectGcService {
         }
         transaction.commit().await.map_err(storage_error)?;
         Ok(tenant_ids)
-    }
-
-    /// Loads the namespace instances protected by active data-object
-    /// retention holds. Production callers that sweep several tenants in
-    /// one maintenance pass load this snapshot once and reuse it for each
-    /// tenant, rather than reloading and reparsing the whole durable hold
-    /// ledger per tenant. A load failure is an error: callers must skip
-    /// deletion for the pass instead of treating unknown hold state as no
-    /// holds.
-    pub async fn load_ledger_retention_snapshot(
-        &self,
-    ) -> Result<ArtifactDataObjectLedgerRetentionSnapshot, ArtifactDataError> {
-        let captured_at = Utc::now();
-        let hold_records = crate::RetentionHoldStore::list_active_holds(&self.db)
-            .await
-            .map_err(storage_error)?;
-        let mut held_namespace_instances = HashSet::new();
-        for record in hold_records {
-            if let crate::RetentionTarget::ArtifactDataObject {
-                namespace_instance_id,
-                ..
-            } = record.target
-            {
-                held_namespace_instances.insert(namespace_instance_id);
-            }
-        }
-        Ok(ArtifactDataObjectLedgerRetentionSnapshot {
-            captured_at,
-            held_namespace_instances,
-        })
     }
 
     async fn claim_candidate(

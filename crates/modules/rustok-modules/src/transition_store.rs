@@ -599,8 +599,8 @@ impl RetentionHoldStore {
     }
 
     /// Loads retention holds that still protect their targets now. Expired
-    /// rollout-window rows are durable until the reaper deletes them, but
-    /// they are not active and must not block collection or projections.
+    /// rollout-window rows are excluded from this active-only projection.
+    /// A persisted row can still fence a destructive claim until reaped.
     pub async fn list_active_holds<C: ConnectionTrait>(
         db: &C,
     ) -> Result<Vec<RetentionHoldRecord>, TransitionStoreError> {

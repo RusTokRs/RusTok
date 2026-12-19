@@ -317,10 +317,8 @@ pub fn spawn_module_artifact_maintenance_handle(
                         break;
                     }
 
-                    // Tenant data-object garbage collection. The
-                    // retention-hold snapshot is loaded once for the pass
-                    // (and only when at least one tenant has candidates),
-                    // then reused for every tenant sweep.
+                    // Each tenant sweep checks persisted holds for its own
+                    // bounded candidate page, without reading the full ledger.
                     let data_object_gc = control_plane.artifact_data_object_gc(storage.clone());
                     match data_object_gc
                         .tenants_with_candidates_after(
@@ -334,74 +332,58 @@ pub fn spawn_module_artifact_maintenance_handle(
                                 break;
                             }
                             let next_cursor = next_data_object_gc_tenant_cursor(&tenant_ids);
-                            match data_object_gc.load_ledger_retention_snapshot().await {
-                                Ok(retention) => {
-                                    let mut stopped_during_page = false;
-                                    for tenant_id in tenant_ids {
-                                        // A tenant sweep already underway must
-                                        // finish; unstarted tenants remain
-                                        // eligible for the next host instance.
-                                        if !may_admit_next_worker_operation(&stop_rx) {
-                                            stopped_during_page = true;
-                                            break;
-                                        }
-                                        let mut cursor =
-                                            data_object_gc_previous.remove(&tenant_id).unwrap_or_default();
-                                        let sweep = data_object_gc
-                                            .sweep_tenant(
-                                                tenant_id,
-                                                DATA_OBJECT_GC_CANDIDATES_PER_TENANT,
-                                                &retention,
-                                                &mut cursor,
-                                            )
-                                            .await;
-                                        if !cursor.is_idle() {
-                                            data_object_gc_current.insert(tenant_id, cursor);
-                                        }
-                                        match sweep {
-                                            Ok(result) if result.deleted > 0 || result.retained > 0 => {
-                                                info!(
-                                                    worker = "module_artifact_maintenance",
-                                                    instance_id,
-                                                    tenant_id = %tenant_id,
-                                                    deleted = result.deleted,
-                                                    retained = result.retained,
-                                                    held_namespaces = retention.held_namespace_count(),
-                                                    "Swept tenant artifact data objects"
-                                                );
-                                            }
-                                            Ok(_) => {}
-                                            Err(err) => {
-                                                error!(
-                                                    worker = "module_artifact_maintenance",
-                                                    instance_id,
-                                                    tenant_id = %tenant_id,
-                                                    error = %err,
-                                                    "Tenant artifact data object sweep failed"
-                                                );
-                                            }
-                                        }
+                            let mut stopped_during_page = false;
+                            for tenant_id in tenant_ids {
+                                // A tenant sweep already underway must
+                                // finish; unstarted tenants remain
+                                // eligible for the next host instance.
+                                if !may_admit_next_worker_operation(&stop_rx) {
+                                    stopped_during_page = true;
+                                    break;
+                                }
+                                let mut cursor =
+                                    data_object_gc_previous.remove(&tenant_id).unwrap_or_default();
+                                let sweep = data_object_gc
+                                    .sweep_tenant(
+                                        tenant_id,
+                                        DATA_OBJECT_GC_CANDIDATES_PER_TENANT,
+                                        &mut cursor,
+                                    )
+                                    .await;
+                                if !cursor.is_idle() {
+                                    data_object_gc_current.insert(tenant_id, cursor);
+                                }
+                                match sweep {
+                                    Ok(result) if result.deleted > 0 || result.retained > 0 => {
+                                        info!(
+                                            worker = "module_artifact_maintenance",
+                                            instance_id,
+                                            tenant_id = %tenant_id,
+                                            deleted = result.deleted,
+                                            retained = result.retained,
+                                            "Swept tenant artifact data objects"
+                                        );
                                     }
-                                    // Advance even if one tenant sweep failed:
-                                    // the failed tenant remains in the durable
-                                    // inventory and is retried after the cursor
-                                    // wraps, while later tenants get a turn.
-                                    if !stopped_during_page {
-                                        data_object_gc_tenant_cursor = next_cursor;
-                                        if next_cursor.is_none() {
-                                            data_object_gc_previous = std::mem::take(&mut data_object_gc_current);
-                                        }
+                                    Ok(_) => {}
+                                    Err(err) => {
+                                        error!(
+                                            worker = "module_artifact_maintenance",
+                                            instance_id,
+                                            tenant_id = %tenant_id,
+                                            error = %err,
+                                            "Tenant artifact data object sweep failed"
+                                        );
                                     }
                                 }
-                                Err(err) => {
-                                    // Preserve the cursor so a failed snapshot
-                                    // cannot skip an entirely unprocessed page.
-                                    error!(
-                                        worker = "module_artifact_maintenance",
-                                        instance_id,
-                                        error = %err,
-                                        "Loading the data-object retention snapshot failed; no data-object deletion this pass"
-                                    );
+                            }
+                            // Advance even if one tenant sweep failed:
+                            // the failed tenant remains in the durable
+                            // inventory and is retried after the cursor
+                            // wraps, while later tenants get a turn.
+                            if !stopped_during_page {
+                                data_object_gc_tenant_cursor = next_cursor;
+                                if next_cursor.is_none() {
+                                    data_object_gc_previous = std::mem::take(&mut data_object_gc_current);
                                 }
                             }
                         }

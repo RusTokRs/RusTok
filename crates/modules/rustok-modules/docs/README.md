@@ -2100,15 +2100,13 @@ inside its crate owner:
   bounded page of tenants holding queued candidates in ascending UUID order.
   The host retains the exclusive cursor across maintenance passes and wraps
   after a short or empty page, so persistent retention-held candidates or a
-  large backlog in early tenants cannot starve later tenants. A discovery or
-  retention-snapshot failure preserves the cursor and retries that page;
-  an individual tenant-sweep failure does not block later tenants and is
-  retried after the cursor wraps. The cursor is process-local, while candidate
-  rows remain durable across restart. When a page has work, the worker loads
-  one `ArtifactDataObjectLedgerRetentionSnapshot` and reuses it in
-  `sweep_tenant` (a snapshot load failure deletes nothing). Within each
-  tenant, one bounded keyset page provides both eligibility facts and
-  candidate identities. A worker-local cursor advances in `(queued_at,
+  large backlog in early tenants cannot starve later tenants. Discovery
+  failures preserve the tenant cursor. A tenant-page read failure admits no
+  deletes for that page and does not block later tenants. Within each tenant,
+  one bounded keyset page provides both candidate identities and indexed
+  namespace-hold existence, including elapsed holds pending reaping. The
+  scan does not decode payloads or load unrelated ledger entries. A
+  worker-local cursor advances in `(queued_at,
   candidate_id)` order past retained candidates and retries failed effects
   on the next round. Each round is bounded by the queue tail observed on its
   first page, so new arrivals cannot indefinitely defer a return to the head.
@@ -2281,7 +2279,7 @@ digests do not grant access to another tenant's rollout holds.
 
 ### Data-object GC retention admission
 
-The maintenance snapshot is a scheduling filter, not deletion authority.
+The candidate page checks indexed hold existence for scheduling only.
 Before granting a durable data-object delete claim, the database protects
 the whole namespace if it has a persisted data-object hold, including an
 elapsed hold awaiting reaping. A hold arriving after a durable delete claim

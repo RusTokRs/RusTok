@@ -106,9 +106,8 @@ below wherever they differ.
   `module_artifact_maintenance` worker drives published-blob GC (retention
   decided per pass from the durable hold ledger via
   `SeaOrmArtifactBlobRetentionPolicy`), tenant data-object GC
-  (one `ArtifactDataObjectLedgerRetentionSnapshot` per non-empty pass is
-  reused by `sweep_tenant` across tenants; each tenant uses a bounded
-  candidate cursor before wrapping back to the queue head;
+  (indexed hold-existence checks in each bounded tenant candidate page;
+  each tenant uses a candidate cursor before wrapping back to the queue head;
   7-day post-queue grace, namespace holds retain wholesale), and, when the
   `RUSTOK_MODULE_MAINTENANCE_VERIFICATION_*` environment contract is
   configured in this snapshot, current-policy reverification of stale
