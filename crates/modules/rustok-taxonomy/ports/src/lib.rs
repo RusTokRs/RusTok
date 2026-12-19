@@ -39,6 +39,8 @@ pub struct ReadTaxonomyTermNamesRequest {
 /// Resolves names for terms attached by another owner. Taxonomy scopes the read
 /// to the authenticated tenant and uses its canonical locale fallback rules.
 /// Missing and foreign-tenant IDs are both absent from the result.
+/// An empty batch returns an empty map only after validating the caller and
+/// both requested and optional fallback locale; no storage lookup is needed.
 #[async_trait]
 pub trait TaxonomyTermNamesReadPort: Send + Sync {
     async fn read_term_names(

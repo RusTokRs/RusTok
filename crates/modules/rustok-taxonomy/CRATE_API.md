@@ -36,8 +36,11 @@
 
 ## Minimum Contract Set
 - `rustok-taxonomy-ports::TaxonomyTermNamesReadPort`: Bounded tenant-scoped name
-  resolution with embedded and authenticated gRPC providers. The standalone
-  `rustok-taxonomy-service` binary serves this read profile.
+  resolution with embedded and authenticated gRPC providers. Missing and
+  foreign-tenant IDs are both omitted. The caller, deadline, and requested
+  and fallback locales are validated even for an empty batch; a valid
+  empty batch avoids storage. The standalone `rustok-taxonomy-service`
+  binary serves this read profile.
 - `TaxonomyService`: Canonical dictionary service for managing shared and module-local terms.
 - `TaxonomyOwnerReader` & `TaxonomyOwnerCategoryReader`: Read ports for owner categories and term hierarchies.
 - `TaxonomyOwnerReader::load_scoped_terms_in` and `TaxonomyService::resolve_term_id_for_module_in` read scoped vocabulary in the consuming owner's transaction.

@@ -399,6 +399,47 @@ async fn published_term_names_port_enforces_tenant_capability_and_bounds() {
     assert_eq!(error.code, "taxonomy.term_name_ids_invalid");
 }
 
+#[tokio::test]
+async fn published_term_names_validates_locales_even_when_no_ids_are_requested() {
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use rustok_taxonomy_ports::{ReadTaxonomyTermNamesRequest, TAXONOMY_TERM_NAMES_READ_CLAIM};
+
+    let (_, service) = setup().await;
+    let context = PortContext::new(
+        Uuid::new_v4().to_string(),
+        PortActor::service("product"),
+        "en",
+        "term-names-empty",
+    )
+    .with_deadline(std::time::Duration::from_secs(2))
+    .with_claim(TAXONOMY_TERM_NAMES_READ_CLAIM);
+    let request = ReadTaxonomyTermNamesRequest {
+        term_ids: Vec::new(),
+        fallback_locale: Some("fr".into()),
+    };
+    assert!(
+        service
+            .read_term_names(context.clone(), request.clone())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let invalid_requested = PortContext {
+        locale: "-".into(),
+        ..context.clone()
+    };
+    let invalid_fallback = ReadTaxonomyTermNamesRequest {
+        fallback_locale: Some("-".into()),
+        ..request.clone()
+    };
+    for (context, request) in [(invalid_requested, request), (context, invalid_fallback)] {
+        let error = service.read_term_names(context, request).await.unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::Validation);
+        assert_eq!(error.code, "taxonomy.term_names_context_invalid");
+    }
+}
+
 async fn product_catalog_with_remote_taxonomy_fixture(
     taxonomy: Arc<dyn TaxonomyTermNamesReadPort>,
     tenant_id: Uuid,

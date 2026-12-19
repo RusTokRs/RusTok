@@ -52,6 +52,12 @@ running on a separate database. The two Product storefront list ports returned
 the tag and reported retryable unavailability after Taxonomy stopped. The
 Taxonomy binary also rejected an unmigrated PostgreSQL database at startup.
 
+On 2026-12-19, `cargo test --locked --offline -p rustok-taxonomy --test owner_read`
+passed all 6 native tests. An empty batch now validates both locales before
+returning an empty result without a storage lookup. The focused run covers
+the embedded Product catalog through the published read port; it does not
+rerun gRPC, PostgreSQL, or server factory-selection tests.
+
 Taxonomy uses the shared locale selection in `rustok-api::locale`. The
 `mod-taxonomy` host and distribution features select Taxonomy independently of
 Content. The mounted translation provider uses the host-selected Events

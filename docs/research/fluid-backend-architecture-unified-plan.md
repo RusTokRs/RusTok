@@ -53,6 +53,21 @@ cargo test --locked -p rustok-distribution --lib --no-default-features --feature
 has embedded adapters in source. Verify the selected paths before changing
 their deployment. Record each result under the relevant consumer.
 
+Start this binding with Product's portable, read-only `read_term_names`.
+Verify its contract independently before taking on Product's
+transaction-bound tag creation and Groups' scope and transaction cases.
+Those are separate work items, not evidence inherited from the read.
+Do not change scaffolding for a contract that has not passed its owner and
+consumer checks. Keep Events migration out of this slice.
+
+On 2026-12-19, the [Taxonomy owner read suite](../../crates/modules/rustok-taxonomy/tests/owner_read.rs)
+passed on SQLite (6 executed). The portable read rejects invalid locales
+even for empty batches, preserves tenant and locale fallback, and hydrates
+a term through Product's catalog consumer on a separate SQLite database.
+The base ports dependency tree excludes the owner runtime, database drivers
+and gRPC. The server-selected factory and Product and Groups write cases
+remain open; this is not remote or scaffolding evidence.
+
 | Consumer path | Existing boundary | Evidence still needed for this entry |
 | --- | --- | --- |
 | [Product](../../crates/modules/rustok-distribution/src/product_taxonomy_port.rs) | `read_term_names` uses a portable contract. `resolve_term_names_in_tx` and `ensure_product_tags_in_tx` share the caller transaction. | Compare the explicit factory with [server selection](../../apps/server/src/services/commerce_provider_runtime.rs). Check locale fallback and tenant scope. Force a rollback after tag creation and assert no partial write. |

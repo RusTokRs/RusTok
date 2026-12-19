@@ -771,11 +771,11 @@ impl TaxonomyService {
         fallback_locale: Option<&str>,
         deadline: Option<std::time::Instant>,
     ) -> TaxonomyResult<HashMap<Uuid, String>> {
+        let locale = normalize_locale(locale)?;
+        let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
         if term_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let locale = normalize_locale(locale)?;
-        let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
         if let Some(deadline) = deadline {
             crate::term_names::set_lookup_timeout(conn, deadline).await?;
         }
