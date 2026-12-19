@@ -480,6 +480,39 @@ as additional negatives. Keep the existing rule unchanged; no candidate
 was run here and no scanner, CI workflow, or scanned source was changed.
 No suite or endpoint tests were run locally.
 
+#### Candidate replay: bounded page-offset review
+
+Input main: `e849482ddbb5758edc342f21a5e215e73b5aa2f6`. The candidate is
+test-only. It compares with the unchanged legacy producer and returns a
+source range and the two factor bounds, not a public rule, fix, or warning.
+Its harness pairs an explicit owner method with a separately reviewed DTO
+declaration. It requires primitive `u64` fields and a direct product:
+either the receiver's tail calculation or three adjacent immutable
+pagination bindings. The bounded calculation supports literal
+`min`/`max`/`clamp` and saturating subtraction; it emits evidence only
+when multiplying the modeled maxima cannot fit in `u64`. A bounded page
+or checked/saturating product is not a candidate. Earlier relevant owner
+access, shadowing, and opaque syntax block the local proof rather than
+inviting a guess. This is not a type resolver, a general range analysis,
+a database-range rule, a proof of endpoint reachability, or automatic
+analysis of all DTOs.
+
+The regular suite pairs original arithmetic excerpts from both historical
+before/after repairs with whole-file current Payment, Commerce, Server and
+Fulfillment observations and bounded/unsupported controls. The checked
+Product calculation is outside this candidate's reviewed inherent-method
+shape. For a full historical replay rather than the pinned excerpts, with
+the four cited Git objects available locally:
+
+```text
+cargo test --locked -p rustok-doctor pagination_replay_exact_historical_blobs -- --ignored --nocapture
+```
+
+Record the actual candidate/legacy deltas before proposing any public
+diagnostic. Do not fork the existing wrong-operator rule or turn this
+owner-selected comparison into an unconditional site-wide warning.
+Scanned sources, the default CLI and the workflow are unchanged.
+
 ### Continuation protocol
 
 For every new conversation about continuing Doctor, read root
